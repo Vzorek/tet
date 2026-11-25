@@ -1,0 +1,120 @@
+cmake_minimum_required(VERSION 3.20)
+project(tet_lvar_tests LANGUAGES CXX)
+
+enable_testing()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_executable(finite_set_tests finite_set_tests.cpp)
+target_include_directories(finite_set_tests PRIVATE ../include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(finite_set_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME finite_set_tests COMMAND finite_set_tests)
+
+add_executable(scalar_lvar_tests scalar_lvar_tests.cpp)
+target_include_directories(scalar_lvar_tests PRIVATE ../include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(scalar_lvar_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME scalar_lvar_tests COMMAND scalar_lvar_tests)
+
+add_executable(network_levels_lvar_tests network_levels_lvar_tests.cpp)
+target_include_directories(network_levels_lvar_tests PRIVATE ../include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(network_levels_lvar_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME network_levels_lvar_tests COMMAND network_levels_lvar_tests)
+
+if (NOT TARGET schwi)
+    add_subdirectory(../../schwi schwi_build)
+endif()
+add_executable(lvar_schwi_tests lvar_schwi_tests.cpp)
+target_include_directories(lvar_schwi_tests PRIVATE
+    ../include ../../disnet/include ../../disnet/test ../../utility/include)
+target_link_libraries(lvar_schwi_tests PRIVATE schwi)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(lvar_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME lvar_schwi_tests COMMAND lvar_schwi_tests)
+set_tests_properties(lvar_schwi_tests PROPERTIES TIMEOUT 30)
+
+add_executable(mechanics_schwi_tests mechanics_schwi_tests.cpp)
+target_include_directories(mechanics_schwi_tests PRIVATE
+    ../include ../../disnet/include ../../disnet/test ../../utility/include)
+target_link_libraries(mechanics_schwi_tests PRIVATE schwi)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(mechanics_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME mechanics_schwi_tests COMMAND mechanics_schwi_tests)
+set_tests_properties(mechanics_schwi_tests PROPERTIES TIMEOUT 30)
+
+option(TET_BUILD_RUNTIME_TESTS "Build real Jaculus/Chronicler/Schwi integration" ON)
+if (TET_BUILD_RUNTIME_TESTS)
+    enable_language(C)
+    include(FetchContent)
+    FetchContent_Declare(jac_machine
+        GIT_REPOSITORY https://github.com/jaculus-org/Jaculus-machine.git
+        GIT_TAG 6208a5b1e0f256eeebf0d73dbc974aa014c2bed0)
+    FetchContent_MakeAvailable(jac_machine)
+    find_program(NODE_EXECUTABLE node REQUIRED)
+    set(TET_NODE_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/../ts/node_modules" CACHE PATH "Installed esbuild and TypeScript modules")
+    include(../cmake/runtime_source.cmake)
+    set(GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    tet_generate_runtime_source(${GENERATED_DIR})
+
+    # One game package per example game: <game>/package.hpp in namespace <game>_package.
+    set(GAME_PACKAGES)
+    foreach(game beacon button-door expedition radio-line river-crossing)
+        string(REPLACE "-" "_" game_namespace "${game}_package")
+        file(GLOB_RECURSE game_sources CONFIGURE_DEPENDS ../design/lvars/${game}/*.ts)
+        add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${game}/package.hpp
+            COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/build.mjs
+                ${CMAKE_CURRENT_SOURCE_DIR}/../design/lvars/${game}/manifest.json
+                ${CMAKE_CURRENT_BINARY_DIR}/${game} ${TET_NODE_MODULES} ${game_namespace}
+            DEPENDS ${game_sources} ../ts/build.mjs ../ts/runtime.js
+                ../design/lvars/interface.d.ts ../design/lvars/${game}/manifest.json
+            VERBATIM)
+        list(APPEND GAME_PACKAGES ${CMAKE_CURRENT_BINARY_DIR}/${game}/package.hpp)
+    endforeach()
+    add_custom_target(game_packages DEPENDS ${GAME_PACKAGES})
+
+    add_executable(package_tests package_tests.cpp)
+    add_dependencies(package_tests game_packages)
+    target_include_directories(package_tests PRIVATE ../include ${CMAKE_CURRENT_BINARY_DIR})
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(package_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME package_tests COMMAND package_tests)
+    add_test(NAME package_checks COMMAND ${NODE_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/package_checks.mjs
+        ${CMAKE_CURRENT_BINARY_DIR}/beacon
+        ${CMAKE_CURRENT_BINARY_DIR}/button-door ${CMAKE_CURRENT_BINARY_DIR}/expedition
+        ${CMAKE_CURRENT_BINARY_DIR}/radio-line ${CMAKE_CURRENT_BINARY_DIR}/river-crossing)
+
+    # Tet itself is header-only; only Chronicler needs compiling for the host.
+    add_library(tet_runtime STATIC ../../chronicler/chronicler.cpp)
+    target_include_directories(tet_runtime PUBLIC ../include ${GENERATED_DIR} ../../chronicler/include host_flash)
+    target_link_libraries(tet_runtime PUBLIC jac-machine)
+    add_executable(runtime_schwi_tests runtime_schwi_tests.cpp)
+    add_dependencies(runtime_schwi_tests game_packages)
+    target_include_directories(runtime_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(runtime_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME runtime_schwi_tests COMMAND runtime_schwi_tests)
+    set_tests_properties(runtime_schwi_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(run_control_schwi_tests run_control_schwi_tests.cpp)
+    add_dependencies(run_control_schwi_tests game_packages)
+    target_include_directories(run_control_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(run_control_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME run_control_schwi_tests COMMAND run_control_schwi_tests)
+    set_tests_properties(run_control_schwi_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(river_crossing_schwi_tests river_crossing_schwi_tests.cpp)
+    add_dependencies(river_crossing_schwi_tests game_packages)
+    target_include_directories(river_crossing_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(river_crossing_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME river_crossing_schwi_tests COMMAND river_crossing_schwi_tests)
+    set_tests_properties(river_crossing_schwi_tests PROPERTIES TIMEOUT 60)
+endif()

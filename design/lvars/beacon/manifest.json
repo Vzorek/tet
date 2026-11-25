@@ -1,0 +1,8 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "beacon", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "beacon": { "entry": "classes/beacon.ts", "adapters": { "example-button-lamp": "adapters/button-lamp.ts" } }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "river-crossing", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "bridge": { "entry": "classes/bridge.ts", "adapters": { "example-button": "adapters/bridge-button.ts" } },
+    "camp": { "entry": "classes/camp.ts", "adapters": { "example-keypad": "adapters/camp-keypad.ts" } },
+    "gate": { "entry": "classes/gate.ts", "adapters": { "example-board": "adapters/gate-board.ts" } }
+  }
+}

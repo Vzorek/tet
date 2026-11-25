@@ -1,0 +1,9 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "three-button-door", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "station": { "entry": "classes/station.ts", "adapters": { "example-button": "adapters/button.ts" } },
+    "door": { "entry": "classes/door.ts", "adapters": { "example-lock": "adapters/lock.ts" } }
+  }
+}

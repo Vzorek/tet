@@ -1,0 +1,9 @@
+dependencies:
+  idf:
+    version: ">=5.0"
+  chronicler:
+    override_path: ../chronicler
+  jac-device:
+    path: src
+    git: https://github.com/jaculus-org/Jaculus-machine.git
+    version: v0.0.12

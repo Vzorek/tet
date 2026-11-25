@@ -1,0 +1,6 @@
+{
+  "name": "@bricks/tet-lvar-build",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "esbuild": "0.25.12", "typescript": "5.9.3" }
+}

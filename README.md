@@ -1,0 +1,111 @@
+# Tet LVar runtime
+
+The beacon, button-and-door, expedition, radio-line and river-crossing games execute through Jaculus v0.0.12,
+the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
+events, outputs, radio delivery, and NOR flash operations. Game handlers,
+merging, logging, recovery, and replication run in the production runtime.
+
+## Build and run
+
+From the repository root:
+
+```sh
+npm install --prefix tet/ts
+cmake -S tet/test -B /tmp/tet-full-build -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/tet-full-build -j3
+ctest --test-dir /tmp/tet-full-build --output-on-failure
+```
+
+CMake fetches pinned Jaculus sources, which fetch their pinned QuickJS sources.
+Offline builds can set `FETCHCONTENT_SOURCE_DIR_JAC_MACHINE` and
+`FETCHCONTENT_SOURCE_DIR_QUICKJS`. The QuickJS override must include the CMake
+file and allocator patch required by that Jaculus version. Select an existing
+Node dependency installation with `TET_NODE_MODULES`.
+`TET_BUILD_RUNTIME_TESTS=OFF` builds only the earlier building-block tests.
+
+`ts/build.mjs` turns a game manifest into a game package. A manifest lists each
+class with its adapters, one per hardware type it supports. It names no devices; which device plays which class
+is a setup (see `design/distribution.md`).
+
+The build type-checks TypeScript and bundles each class with each of its adapters.
+It rejects cross-class implementation imports. It then
+runs every bundle once under Node with a recording stub of the native module. That
+checks the class registers itself completely, and extracts its configured choices
+and the shared state definition. For each game it emits:
+
+- `package.bin`: the package, decoded by `include/bricks/tet/package.hpp`.
+- `package.hpp`: the same bytes and package id as C++, for host tests and the
+  test firmware.
+- `package.json` and `bundles/`: a readable descriptor and each bundle's code.
+
+Bundles import `tet`, which is `ts/runtime.js` built into the firmware through the
+generated header `bricks/tet/runtime_source.hpp` (`cmake/runtime_source.cmake`).
+A bundle is under 1 KB.
+
+The package id is its truncated SHA-256 and travels in every envelope as the
+definition id, next to the loaded schema fingerprint. A device's writer identity
+is its MAC. These identifiers detect mismatches and are not authentication.
+
+## Execution
+
+```text
+hardware input -> JS adapter -> declarative handler -> concrete modifications
+  -> Chronicler commit -> RAM apply -> push -> Disnet/radio -> peer commit
+  -> local threshold evaluation -> JS hardware renderer
+```
+
+The production modules are `engine.hpp`, `envelope.hpp`, `runner.hpp`,
+`journal.hpp`, `package.hpp`, `run_control.hpp`, `time_sync.hpp` and `device.hpp`. `ts/runtime.js` implements the authoring interface in Jaculus.
+
+`Device` follows run control: it stores the root's register, loads the session's
+bundle paused, starts, pauses and switches runs, and keeps the game clock. Connect
+`device.send`, `device.send_nearby` (one hop), `device.receive`, `device.input` and
+`device.poll`. The manifest's optional `game.pausedEvents` (`discard` or `keep`)
+decides about events made during a pause the device had not heard of; see
+`design/distribution.md`.
+
+To use a Runner without run control, construct Journal over a dedicated Chronicler instance, then Runner using the
+generated definition and game-run identity. Connect `runner.send` to routed
+Disnet send, delivered payloads to `runner.receive`, and hardware event names to
+`runner.input`. Call `runner.poll` with monotonically increasing milliseconds;
+apply `runner.render()`'s JSON result to hardware. Calls must be serialized.
+Runner/Journal exclusively own writes to their log.
+
+A handler prepares its complete batch before persistence. One Chronicler record
+commits that batch before RAM changes or transmission. Counter adds become
+cumulative writer totals, or amounts in games that discard paused events. Receiving or replaying records never executes handlers.
+Duplicate identities do not append again; conflicting reuse is rejected. A log
+append failure faults the runner until recovery.
+
+Explicit checkpoints contain materialized state, seen modification identities,
+and the last local sequence. Recovery restores the latest committed checkpoint
+and applies its later records. It scans the log to locate the checkpoint but
+does not apply the covered prefix. Chronicler excludes a torn final record.
+Gossip reads one retained modification record per period; it never broadcasts
+checkpoints. Replay and gossip read one bounded record at a time.
+
+## Current limits
+
+- Full history is retained. Journal refuses an append that would wrap over it.
+- Checkpoints must fit one Chronicler record/sector. Larger games need a
+  multi-record checkpoint protocol.
+- Gossip cycles through the full history. Missing-range anti-entropy remains
+  an optimization to implement.
+- State and seen IDs live in RAM; seen IDs grow with history. Preparing a batch
+  temporarily copies state. Long games need explicit memory budgeting.
+- JavaScript heap is capped at 512 KiB per device, with a 100 ms watchdog. Native
+  state uses separate memory. Initial limits: 256 fields, 65,535 set members,
+  256 network nodes,
+  ten operations per handler batch, and the selected router's packet size.
+- Fields (flag, set, maximum, counter, network, levels and records of them),
+  immediate operations, `together`, and threshold rendering are supported.
+  `derive` and `after` explicitly reject registration pending durable continuations.
+- Hardware inputs are payload-free. Duplicate physical events/item scans need
+  additional identity handling; packet retries are already idempotent.
+- Tests restart application/Jaculus/Chronicler over retained flash while keeping
+  the routing session. Full radio reboot identity handling and physical ESP
+  hardware have not been tested here.
+
+The ESP-IDF component links the same runtime sources. Host flash shims are confined
+to `tet/test/host_flash` and are not used by firmware. See `tet/test/README.md` for
+coverage details.

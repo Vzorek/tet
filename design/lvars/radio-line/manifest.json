@@ -1,0 +1,18 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "radio-line", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "control": { "entry": "classes/control.ts", "adapters": { "example-button": "adapters/control-button.ts" } },
+    "mast": {
+      "entry": "classes/mast.ts",
+      "adapters": { "example-button": "adapters/mast-button.ts", "example-button-lamp": "adapters/mast-button-lamp.ts" }
+    },
+    "generator": { "entry": "classes/generator.ts", "adapters": { "example-crank": "adapters/generator-crank.ts" } },
+    "antenna": {
+      "entry": "classes/antenna.ts",
+      "adapters": { "example-sign": "adapters/antenna-sign.ts", "example-lamp": "adapters/antenna-lamp.ts" }
+    },
+    "cache": { "entry": "classes/cache.ts", "adapters": { "example-lock": "adapters/cache-lock.ts" } }
+  }
+}

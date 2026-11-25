@@ -1,0 +1,13 @@
+build/
+managed_components/
+sdkconfig.old
+compile_commands.json
+.cache/
+sdkconfig
+.gdb_history
+tmp_*
+build*
+.codex
+.pi
+.claude
+.worktrees

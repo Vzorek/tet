@@ -1,0 +1,11 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "expedition", "revision": 1, "pausedEvents": "keep" },
+  "state": "shared/state.ts",
+  "classes": {
+    "alarm-station": { "entry": "classes/alarm-station.ts", "adapters": { "example-button": "adapters/alarm.ts" } },
+    "checkpoint-station": { "entry": "classes/checkpoint-station.ts", "adapters": { "example-button": "adapters/checkpoint.ts" } },
+    "collector": { "entry": "classes/collector.ts", "adapters": { "example-button": "adapters/collector.ts" } },
+    "board": { "entry": "classes/board.ts", "adapters": { "example-board": "adapters/board.ts" } }
+  }
+}
