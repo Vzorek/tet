@@ -78,10 +78,20 @@ struct Register {
     bool operator==(const Register&) const = default;
 };
 
+/**
+ * @brief A register as sent to other devices, with the sender's clock.
+ *
+ * Wire format: the register, then u64 time, little endian; 0 if unknown.
+ */
+struct RegisterPacket {
+    Register state;
+    std::uint64_t time = 0;
+};
+
 namespace detail {
 
 constexpr std::uint8_t register_magic = 'R';
-constexpr std::uint8_t register_version = 1;
+constexpr std::uint8_t register_version = 2;
 
 } // namespace detail
 
@@ -108,8 +118,7 @@ inline std::vector<std::uint8_t> encode(const Register& state) {
 /**
  * @throws std::runtime_error If the bytes are malformed.
  */
-inline Register decode_register(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+inline Register decode_register(detail::Reader& in) {
 
     if (in.get(1) != detail::register_magic || in.get(1) != detail::register_version)
         throw std::runtime_error("unknown register format");
@@ -127,8 +136,41 @@ inline Register decode_register(std::span<const std::uint8_t> bytes) {
         boundaries.push_back(i == 0 ? in.get(8) : boundaries.back() + in.get(4));
     }
 
-    if (out.seq == 0 || out.root == 0 || !out.timeline.valid() || in.remaining() != 0)
+    if (out.seq == 0 || out.root == 0 || !out.timeline.valid())
         throw std::runtime_error("invalid register");
+
+    return out;
+}
+
+/**
+ * @throws std::runtime_error If the bytes are malformed.
+ */
+inline Register decode_register(std::span<const std::uint8_t> bytes) {
+    detail::Reader in{bytes};
+    auto out = decode_register(in);
+
+    if (in.remaining() != 0)
+        throw std::runtime_error("trailing bytes in a register");
+
+    return out;
+}
+
+inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
+    auto out = encode(packet.state);
+    detail::put(out, packet.time, 8);
+    return out;
+}
+
+/**
+ * @throws std::runtime_error If the bytes are malformed.
+ */
+inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes) {
+    detail::Reader in{bytes};
+    RegisterPacket out{decode_register(in)};
+    out.time = in.get(8);
+
+    if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)
+        throw std::runtime_error("invalid register packet");
 
     return out;
 }

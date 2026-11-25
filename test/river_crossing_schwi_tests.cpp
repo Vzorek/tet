@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <random>
 
 namespace {
 using namespace bricks::tet::test;
@@ -63,6 +64,7 @@ struct Board {
     Policy policy;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
+    std::mt19937_64 random{index};
     esp_partition_t control_flash{8 * 4096};
     esp_partition_t journal_flash;
     SchwiTransport transport;
@@ -82,8 +84,9 @@ struct Board {
 
     void boot() {
         device.reset();
-        device = std::make_unique<Device>(&control_flash, &journal_flash, index + 1, Router::max_payload_size,
-                                          index == Root, [this](std::uint64_t) { return loadout(index, policy); });
+        device = std::make_unique<Device>(
+            &control_flash, &journal_flash, index + 1, Router::max_payload_size, index == Root,
+            [this] { return random(); }, [this](std::uint64_t) { return loadout(index, policy); });
         device->send = [this](const std::vector<std::uint8_t>& bytes) { router.send(packet(bytes)); };
         device->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router.send(packet(bytes), 0); };
     }

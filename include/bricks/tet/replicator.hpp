@@ -1,0 +1,390 @@
+#pragma once
+
+#include "bricks/tet/library.hpp"
+#include "bricks/tet/wire.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace bricks::tet {
+
+/**
+ * @brief Spreads library objects between neighbours.
+ *
+ * A device asks for the objects it needs until a neighbour sends all their chunks. Every device
+ * serves every object it holds, so objects cross the network hop by hop. An object is stored only
+ * once its hash matches.
+ *
+ * Wire formats, little endian:
+ * Advertise 'A', u8 version, u64 mac, str8 hardware, u8 root, u8 count x {u8 kind, u64 id};
+ * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
+ * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
+ */
+class Replicator {
+  public:
+    static constexpr std::uint8_t advertise_magic = 'A';
+    static constexpr std::uint8_t want_magic = 'W';
+    static constexpr std::uint8_t chunk_magic = 'K';
+
+    /**
+     * @brief A device heard from.
+     */
+    struct Peer {
+        std::string hardware;
+        bool is_root;
+        std::uint64_t heard_ms;
+    };
+
+    std::function<void(const std::vector<std::uint8_t>&)> send_nearby; ///< Broadcasts to neighbours; may be empty.
+    std::map<std::uint64_t, Peer> _peers;                              ///< By MAC.
+
+    /**
+     * @param mac Identity of this device.
+     * @param limit Largest packet the transport can carry; the same on all devices.
+     * @param is_root A root keeps every object it hears of, other devices only setups and what they need.
+     * @param random Source of random numbers, for jitter.
+     */
+    Replicator(Library& library, std::uint64_t mac, std::string hardware, std::size_t limit, bool is_root,
+               std::function<std::uint64_t()> random)
+        : m_library(library), m_mac(mac), m_hardware(std::move(hardware)), m_limit(limit), m_is_root(is_root),
+          m_random(std::move(random)) {
+        if (limit < s_chunk_header + 32 || m_hardware.size() > 64)
+            throw std::runtime_error("transport packets are too small");
+    }
+
+    /**
+     * @brief Objects this device needs, most important first.
+     */
+    void require(std::vector<std::uint64_t> ids) {
+        m_required = std::move(ids);
+    }
+
+    static bool handles(std::uint8_t magic) {
+        return magic == advertise_magic || magic == want_magic || magic == chunk_magic;
+    }
+
+    /**
+     * @brief Handle a packet. Malformed ones are ignored.
+     */
+    void receive(std::span<const std::uint8_t> bytes, std::uint64_t now) {
+        try {
+            detail::Reader in{bytes};
+            const auto magic = in.get(1);
+
+            if (in.get(1) != s_version)
+                return;
+
+            if (magic == advertise_magic)
+                receive_advertise(in, now);
+            else if (magic == want_magic)
+                receive_want(in, now);
+            else if (magic == chunk_magic)
+                receive_chunk(in, now);
+        } catch (const std::runtime_error&) {
+        }
+    }
+
+    /**
+     * @brief Advertise, ask for missing objects and serve others.
+     */
+    void poll(std::uint64_t now) {
+        if (now >= m_next_advertise_ms) {
+            m_next_advertise_ms = now + s_advertise_period_ms + jitter(s_advertise_period_ms / 4);
+            advertise();
+        }
+
+        std::erase_if(m_offers, [&](const auto& offer) {
+            return m_library.contains(offer.first) || now > offer.second + s_offer_timeout_ms;
+        });
+        ask(now);
+        serve(now);
+    }
+
+  private:
+    struct Assembly {
+        std::size_t size = 0; ///< 0 until the first chunk.
+        std::vector<std::uint8_t> bytes;
+        std::vector<bool> missing;
+        std::uint64_t next_want_ms = 0;
+        std::uint64_t retry_ms = s_want_period_ms;
+    };
+
+    struct Pending {
+        std::uint64_t id;
+        std::uint16_t index;
+        std::uint64_t due_ms;
+    };
+
+    static constexpr std::uint8_t s_version = 1;
+    static constexpr std::size_t s_chunk_header = 1 + 1 + 8 + 4 + 2;
+    static constexpr std::uint64_t s_advertise_period_ms = 2000;
+    static constexpr std::uint64_t s_offer_timeout_ms = 30'000;
+    static constexpr std::uint64_t s_want_period_ms = 300;
+    static constexpr std::uint64_t s_max_want_period_ms = 3000;
+    static constexpr std::uint64_t s_full_retry_ms = 10'000;
+    static constexpr std::uint64_t s_serve_jitter_ms = 60;
+    static constexpr std::size_t s_chunks_per_poll = 2;
+    static constexpr std::size_t s_max_assemblies = 2; ///< Objects fetched at once, as they are assembled in RAM.
+    static constexpr std::size_t s_max_offers = 64;
+    static constexpr std::size_t s_max_rejected = 64;
+
+    Library& m_library;
+    std::uint64_t m_mac;
+    std::string m_hardware;
+    std::size_t m_limit;
+    bool m_is_root;
+    std::function<std::uint64_t()> m_random;
+    std::vector<std::uint64_t> m_required;
+    std::map<std::uint64_t, std::uint64_t> m_offers; ///< Advertised objects worth fetching, and when last heard.
+    std::map<std::uint64_t, Assembly> m_assemblies;
+    std::set<std::uint64_t> m_rejected; ///< Intact objects this firmware cannot read.
+    std::vector<Pending> m_pending;
+    std::uint64_t m_next_advertise_ms = 0;
+    std::size_t m_advertise_cursor = 0;
+
+    std::uint64_t jitter(std::uint64_t range) {
+        return m_random() % range;
+    }
+
+    std::size_t chunk_size() const {
+        return m_limit - s_chunk_header;
+    }
+
+    std::size_t chunk_count(std::size_t size) const {
+        return (size + chunk_size() - 1) / chunk_size();
+    }
+
+    void transmit(const std::vector<std::uint8_t>& bytes) const {
+        if (send_nearby)
+            send_nearby(bytes);
+    }
+
+    /// One packet's worth of objects at a time, in turn.
+    void advertise() {
+        std::vector<std::uint8_t> out{advertise_magic, s_version};
+        detail::put(out, m_mac, 8);
+        detail::put_string(out, m_hardware, 1);
+        detail::put(out, m_is_root, 1);
+
+        const auto& items = m_library.items();
+        const auto room = std::min<std::size_t>((m_limit - out.size() - 1) / 9, 255);
+        const auto count = std::min(room, items.size());
+        detail::put(out, count, 1);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& item = items[m_advertise_cursor++ % items.size()];
+            detail::put(out, static_cast<std::uint8_t>(item.kind), 1);
+            detail::put(out, item.id, 8);
+        }
+
+        transmit(out);
+    }
+
+    void receive_advertise(detail::Reader& in, std::uint64_t now) {
+        const auto mac = in.get(8);
+        auto hardware = in.get_string(1);
+        const bool is_root = in.get(1) != 0;
+        const auto count = in.get(1);
+
+        if (in.remaining() != count * 9)
+            return;
+
+        _peers[mac] = {std::move(hardware), is_root, now};
+
+        for (std::uint64_t i = 0; i < count; ++i) {
+            const auto kind = static_cast<ObjectKind>(in.get(1));
+            const auto id = in.get(8);
+            const bool worth = kind == ObjectKind::Setup || m_is_root;
+            const bool room = m_offers.size() < s_max_offers || m_offers.contains(id);
+
+            if (worth && room && !m_library.contains(id) && !m_rejected.contains(id))
+                m_offers[id] = now;
+        }
+    }
+
+    std::vector<std::uint64_t> wanted() const {
+        std::vector<std::uint64_t> out;
+
+        for (const auto id : m_required) {
+            if (id != 0 && !m_library.contains(id) && !m_rejected.contains(id))
+                out.push_back(id);
+        }
+
+        for (const auto& [id, heard] : m_offers) {
+            if (std::find(out.begin(), out.end(), id) == out.end())
+                out.push_back(id);
+        }
+
+        if (out.size() > s_max_assemblies)
+            out.resize(s_max_assemblies);
+
+        return out;
+    }
+
+    void ask(std::uint64_t now) {
+        const auto ids = wanted();
+
+        std::erase_if(m_assemblies,
+                      [&](const auto& entry) { return std::find(ids.begin(), ids.end(), entry.first) == ids.end(); });
+
+        for (const auto id : ids) {
+            auto& assembly = m_assemblies[id];
+
+            if (now < assembly.next_want_ms)
+                continue;
+
+            assembly.next_want_ms = now + assembly.retry_ms + jitter(assembly.retry_ms / 2);
+            assembly.retry_ms = std::min(assembly.retry_ms * 2, s_max_want_period_ms);
+            transmit(want(id, assembly));
+        }
+    }
+
+    static std::vector<std::uint8_t> want(std::uint64_t id, const Assembly& assembly) {
+        std::vector<std::uint8_t> out{want_magic, s_version};
+        detail::put(out, id, 8);
+        detail::put(out, assembly.size, 4);
+
+        std::vector<std::uint8_t> bitmap((assembly.missing.size() + 7) / 8);
+
+        for (std::size_t i = 0; i < assembly.missing.size(); ++i) {
+            if (assembly.missing[i])
+                bitmap[i / 8] |= static_cast<std::uint8_t>(1U << (i % 8));
+        }
+
+        detail::put(out, bitmap.size(), 1);
+        out.insert(out.end(), bitmap.begin(), bitmap.end());
+        return out;
+    }
+
+    /// Answers are delayed at random, so that usually only one holder sends a chunk.
+    void receive_want(detail::Reader& in, std::uint64_t now) {
+        const auto id = in.get(8);
+        const auto size = in.get(4);
+        const auto length = in.get(1);
+
+        if (in.remaining() != length)
+            return;
+
+        const auto* item = m_library.find(id);
+
+        if (!item || (size != 0 && size != item->size))
+            return;
+
+        const auto bitmap = in.bytes.subspan(in.offset);
+        const auto count = chunk_count(item->size);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const bool missing = size == 0 || (i / 8 < length && (bitmap[i / 8] >> (i % 8) & 1) != 0);
+            const bool queued = std::any_of(m_pending.begin(), m_pending.end(),
+                                            [&](const Pending& p) { return p.id == id && p.index == i; });
+
+            if (missing && !queued)
+                m_pending.push_back({id, static_cast<std::uint16_t>(i), now + jitter(s_serve_jitter_ms)});
+        }
+    }
+
+    void serve(std::uint64_t now) {
+        for (std::size_t sent = 0; sent < s_chunks_per_poll; ++sent) {
+            const auto is_due = [&](const Pending& p) { return p.due_ms <= now; };
+            const auto due = std::count_if(m_pending.begin(), m_pending.end(), is_due);
+
+            if (due == 0)
+                return;
+
+            // At random, so that several holders share the work instead of all sending the same chunk.
+            auto skipped = static_cast<std::ptrdiff_t>(m_random() % static_cast<std::uint64_t>(due));
+            const auto it = std::find_if(m_pending.begin(), m_pending.end(),
+                                         [&](const Pending& p) { return is_due(p) && skipped-- == 0; });
+            const auto pending = *it;
+            m_pending.erase(it);
+            const auto* item = m_library.find(pending.id);
+
+            if (!item)
+                continue;
+
+            std::vector<std::uint8_t> out{chunk_magic, s_version};
+            detail::put(out, pending.id, 8);
+            detail::put(out, item->size, 4);
+            detail::put(out, pending.index, 2);
+
+            const auto bytes = m_library.read(pending.id, pending.index * chunk_size(), chunk_size());
+            out.insert(out.end(), bytes.begin(), bytes.end());
+            transmit(out);
+        }
+    }
+
+    void receive_chunk(detail::Reader& in, std::uint64_t now) {
+        const auto id = in.get(8);
+        const auto size = in.get(4);
+        const auto index = in.get(2);
+        const auto bytes = in.bytes.subspan(in.offset);
+
+        // Another holder answered.
+        std::erase_if(m_pending, [&](const Pending& p) { return p.id == id && p.index == index; });
+
+        const auto it = m_assemblies.find(id);
+
+        if (it == m_assemblies.end() || size == 0 || size > Library::max_object_size || index >= chunk_count(size))
+            return;
+
+        const auto offset = index * chunk_size();
+        auto& assembly = it->second;
+
+        if (bytes.size() != std::min<std::size_t>(chunk_size(), size - offset))
+            return;
+
+        if (assembly.size == 0) {
+            assembly.size = size;
+            assembly.bytes.resize(size);
+            assembly.missing.assign(chunk_count(size), true);
+        }
+
+        if (assembly.size != size || !assembly.missing[index])
+            return;
+
+        std::copy(bytes.begin(), bytes.end(), assembly.bytes.begin() + static_cast<std::ptrdiff_t>(offset));
+        assembly.missing[index] = false;
+
+        // Ask again only once the chunks stop coming.
+        assembly.retry_ms = s_want_period_ms;
+        assembly.next_want_ms = now + s_want_period_ms + jitter(s_want_period_ms / 2);
+
+        if (std::find(assembly.missing.begin(), assembly.missing.end(), true) == assembly.missing.end())
+            finish(id, assembly, now);
+    }
+
+    void finish(std::uint64_t id, Assembly& assembly, std::uint64_t now) {
+        const auto bytes = std::move(assembly.bytes);
+        assembly = {};
+        assembly.next_want_ms = now + s_want_period_ms;
+
+        // Damaged on the way, so start over.
+        if (object_id(bytes) != id)
+            return;
+
+        try {
+            validate_object(bytes);
+        } catch (const std::exception&) {
+            if (m_rejected.size() == s_max_rejected)
+                m_rejected.clear();
+
+            m_rejected.insert(id);
+            m_offers.erase(id);
+            return;
+        }
+
+        assembly.next_want_ms = now + s_full_retry_ms;
+        m_library.put(bytes);
+        m_assemblies.erase(id);
+    }
+};
+
+} // namespace bricks::tet

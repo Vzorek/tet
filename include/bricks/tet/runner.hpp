@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -21,7 +22,7 @@ namespace bricks::tet {
 /**
  * @brief One device's replica of the game state.
  *
- * Journals each batch before committing it, gossips the journal, and rebuilds state from it on boot.
+ * Journals each batch before committing it, pushes local ones, and rebuilds state from the journal on boot.
  */
 class Runner {
   public:
@@ -70,13 +71,14 @@ class Runner {
     void recover() {
         m_engine.reset();
         _seen.clear();
+        m_records.clear();
         _sequence = 0;
         _recovery_batches = 0;
         _recovered_checkpoint = false;
         _latest_time = 0;
 
         const auto count = m_journal.size();
-        const auto start = find_recovery_start();
+        const auto start = index_journal();
 
         for (std::size_t i = start; i < count; ++i) {
             const auto record = decode(m_journal.at(i));
@@ -131,6 +133,7 @@ class Runner {
         next_seen.emplace(m_writer, record.sequence);
 
         append_or_fault(bytes);
+        m_records[{m_writer, record.sequence}] = m_journal.size() - 1;
         _latest_time = std::max(_latest_time, record.time);
 
         if (counts(record))
@@ -175,6 +178,7 @@ class Runner {
         next_seen.emplace(record.origin, record.sequence);
 
         append_or_fault(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+        m_records[{record.origin, record.sequence}] = m_journal.size() - 1;
         _latest_time = std::max(_latest_time, record.time);
 
         if (counts(record))
@@ -185,25 +189,11 @@ class Runner {
     }
 
     /**
-     * @brief Rebroadcast the next journaled batch, at most once per gossip period.
-     * @param now_ms Current time in milliseconds.
+     * @brief A journaled batch, or nothing if it is not held.
      */
-    void poll(std::uint64_t now_ms) {
-        if (_faulted || !send || now_ms < m_next_gossip_ms)
-            return;
-
-        m_next_gossip_ms = now_ms + m_gossip_period_ms;
-        const auto count = m_journal.size();
-
-        for (std::size_t attempt = 0; attempt < count; ++attempt) {
-            m_gossip_cursor %= count;
-            const auto bytes = m_journal.at(m_gossip_cursor++);
-
-            if (decode(bytes).kind == Envelope::Kind::Modifications) {
-                send(bytes);
-                return;
-            }
-        }
+    std::vector<std::uint8_t> find(const Envelope::Id& id) const {
+        const auto it = m_records.find(id);
+        return it == m_records.end() ? std::vector<std::uint8_t>{} : m_journal.at(it->second);
     }
 
     /**
@@ -240,13 +230,12 @@ class Runner {
     std::uint64_t m_definition;
     std::uint64_t m_writer;
     std::size_t m_packet_limit;
+    std::map<Envelope::Id, std::size_t> m_records; ///< Journal index of every batch.
     bool m_discards;
     Timeline m_timeline;
-    std::size_t m_gossip_cursor = 0;
-    std::uint64_t m_next_gossip_ms = 0;
-    std::uint64_t m_gossip_period_ms = 20;
 
-    std::size_t find_recovery_start() const {
+    /// Index every batch, and find the record that recovery starts from.
+    std::size_t index_journal() {
         std::size_t start = 0;
 
         for (std::size_t i = 0; i < m_journal.size(); ++i) {
@@ -255,7 +244,9 @@ class Runner {
             if (record.run != m_run || record.definition != m_definition || record.schema != m_engine.schema_id())
                 throw std::runtime_error("journal belongs to another game run/definition");
 
-            if (record.kind == Envelope::Kind::Checkpoint && is_usable(record))
+            if (record.kind == Envelope::Kind::Modifications)
+                m_records[{record.origin, record.sequence}] = i;
+            else if (is_usable(record))
                 start = i;
         }
 
@@ -320,19 +311,9 @@ class Runner {
 
     // A known identity is a duplicate only if byte-identical to the journaled batch.
     Receive classify_known(const Envelope& record, std::span<const std::uint8_t> bytes) const {
-        for (std::size_t i = 0; i < m_journal.size(); ++i) {
-            const auto previous_bytes = m_journal.at(i);
-            const auto previous = decode(previous_bytes);
-
-            if (previous.kind != Envelope::Kind::Modifications || previous.origin != record.origin ||
-                previous.sequence != record.sequence)
-                continue;
-
-            const bool identical = std::equal(bytes.begin(), bytes.end(), previous_bytes.begin(), previous_bytes.end());
-            return identical ? Receive::Duplicate : Receive::Rejected;
-        }
-
-        return Receive::Rejected;
+        const auto previous = find({record.origin, record.sequence});
+        const bool identical = std::equal(bytes.begin(), bytes.end(), previous.begin(), previous.end());
+        return identical ? Receive::Duplicate : Receive::Rejected;
     }
 
     void append_or_fault(const std::vector<std::uint8_t>& bytes) {

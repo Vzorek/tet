@@ -17,6 +17,29 @@ inline void put(std::vector<std::uint8_t>& out, std::uint64_t value, unsigned wi
 }
 
 /**
+ * @brief Append a string prefixed by its length in `width` bytes.
+ * @throws std::runtime_error If it is too long.
+ */
+inline void put_string(std::vector<std::uint8_t>& out, const std::string& text, unsigned width) {
+    if (text.size() >> (8 * width) != 0)
+        throw std::runtime_error("string too long");
+
+    put(out, text.size(), width);
+    out.insert(out.end(), text.begin(), text.end());
+}
+
+/**
+ * @brief Append a 16-bit element count.
+ * @throws std::runtime_error If it is too large.
+ */
+inline void put_count(std::vector<std::uint8_t>& out, std::size_t count) {
+    if (count > 0xFFFF)
+        throw std::runtime_error("list too long");
+
+    put(out, count, 2);
+}
+
+/**
  * @brief Bounds-checked little-endian reader.
  */
 struct Reader {

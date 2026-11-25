@@ -1,7 +1,7 @@
 # Tet LVar runtime
 
-The beacon, button-and-door, expedition, radio-line and river-crossing games execute through Jaculus v0.0.12,
-the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
+The beacon, button-and-door, expedition, radio-line, river-crossing and flood-watch
+games execute through Jaculus v0.0.12, the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
 events, outputs, radio delivery, and NOR flash operations. Game handlers,
 merging, logging, recovery, and replication run in the production runtime.
 
@@ -55,7 +55,12 @@ hardware input -> JS adapter -> declarative handler -> concrete modifications
 ```
 
 The production modules are `engine.hpp`, `envelope.hpp`, `runner.hpp`,
-`journal.hpp`, `package.hpp`, `run_control.hpp`, `time_sync.hpp` and `device.hpp`. `ts/runtime.js` implements the authoring interface in Jaculus.
+`journal.hpp`, `package.hpp`, `objects.hpp`, `library.hpp`, `replicator.hpp`,
+`run_control.hpp`, `game_clock.hpp`, `gossip.hpp`, `relay.hpp`, `device.hpp` and `node.hpp`. `ts/runtime.js` implements the authoring interface in Jaculus.
+
+`Node` is everything a board runs: the object library, its replication between
+neighbours, and a `Device` playing the part the current setup gives to the board's MAC.
+Give it four partitions (register, journal, two for the library).
 
 `Device` follows run control: it stores the root's register, loads the session's
 bundle paused, starts, pauses and switches runs, and keeps the game clock. Connect
@@ -67,7 +72,7 @@ decides about events made during a pause the device had not heard of; see
 To use a Runner without run control, construct Journal over a dedicated Chronicler instance, then Runner using the
 generated definition and game-run identity. Connect `runner.send` to routed
 Disnet send, delivered payloads to `runner.receive`, and hardware event names to
-`runner.input`. Call `runner.poll` with monotonically increasing milliseconds;
+`runner.input`. Give a `Gossip` the runner's `_seen` and `find`, and poll it;
 apply `runner.render()`'s JSON result to hardware. Calls must be serialized.
 Runner/Journal exclusively own writes to their log.
 
@@ -81,16 +86,14 @@ Explicit checkpoints contain materialized state, seen modification identities,
 and the last local sequence. Recovery restores the latest committed checkpoint
 and applies its later records. It scans the log to locate the checkpoint but
 does not apply the covered prefix. Chronicler excludes a torn final record.
-Gossip reads one retained modification record per period; it never broadcasts
-checkpoints. Replay and gossip read one bounded record at a time.
+New events are pushed once; `gossip.hpp` finds and sends what neighbours lack, and never
+sends checkpoints. Replay and gossip read one bounded record at a time.
 
 ## Current limits
 
 - Full history is retained. Journal refuses an append that would wrap over it.
 - Checkpoints must fit one Chronicler record/sector. Larger games need a
   multi-record checkpoint protocol.
-- Gossip cycles through the full history. Missing-range anti-entropy remains
-  an optimization to implement.
 - State and seen IDs live in RAM; seen IDs grow with history. Preparing a batch
   temporarily copies state. Long games need explicit memory budgeting.
 - JavaScript heap is capped at 512 KiB per device, with a 100 ms watchdog. Native

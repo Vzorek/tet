@@ -1,5 +1,6 @@
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
+#include "bricks/tet/gossip.hpp"
 #include "bricks/tet/package.hpp"
 #include "bricks/tet/runner.hpp"
 #include "package.hpp"
@@ -7,6 +8,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_netif.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -160,7 +162,31 @@ void run(bricks::chronicler::Chronicler& log, bricks::tet::Runner& runner, Route
 
         router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes});
     };
-    router.register_callback([&](Packet packet) { stats.count(runner.receive(packet.payload)); });
+
+    bricks::tet::Gossip gossip(Router::max_payload_size,
+                               [] { return (std::uint64_t{esp_random()} << 32) | esp_random(); });
+    const auto now = [] { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); };
+    const bricks::tet::Gossip::View view{1, run_id, true, &runner._seen,
+                                         [&](const bricks::tet::Envelope::Id& id) { return runner.find(id); }};
+
+    gossip.send_nearby = [&](const std::vector<std::uint8_t>& bytes) {
+        if (isolated)
+            return;
+
+        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, 0);
+    };
+    router.register_callback([&](Packet packet) {
+        if (!packet.payload.empty() && bricks::tet::Gossip::handles(packet.payload[0])) {
+            gossip.receive(packet.payload, now(), view);
+            return;
+        }
+
+        const auto result = runner.receive(packet.payload);
+        stats.count(result);
+
+        if (result == bricks::tet::Runner::Receive::Accepted)
+            gossip.changed();
+    });
 
     const auto status = [&] { print_status(runner, log.size(), stats); };
 
@@ -187,6 +213,7 @@ void run(bricks::chronicler::Chronicler& log, bricks::tet::Runner& runner, Route
             switch (command) {
             case 'p':
                 runner.input("buttonPressed");
+                gossip.changed();
                 printf("TET PRESS\n");
                 status();
                 break;
@@ -225,7 +252,7 @@ void run(bricks::chronicler::Chronicler& log, bricks::tet::Runner& runner, Route
             fflush(stdout);
         }
 
-        runner.poll(esp_timer_get_time() / 1000);
+        gossip.poll(now(), view);
 
         const auto output = runner.render();
 

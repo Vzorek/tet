@@ -1,9 +1,11 @@
 #pragma once
 
+#include "bricks/tet/game_clock.hpp"
+#include "bricks/tet/gossip.hpp"
 #include "bricks/tet/journal.hpp"
+#include "bricks/tet/relay.hpp"
 #include "bricks/tet/run_control.hpp"
 #include "bricks/tet/runner.hpp"
-#include "bricks/tet/time_sync.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -33,9 +35,12 @@ class Device {
         std::string choices; ///< JSON object.
         std::string code;
         Package::PausedEvents paused_events;
+        bool is_relay = false; ///< No part in the session: store and pass on its events only. Must stay so.
     };
 
     using FindLoadout = std::function<std::optional<Loadout>(std::uint64_t session)>;
+
+    static constexpr std::uint8_t push_ttl = 2; ///< Forwarding of pushes; gossip reaches the rest.
 
     std::function<void(const std::vector<std::uint8_t>&)> send;        ///< Broadcasts a packet; may be empty.
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby; ///< Broadcasts to neighbours only; may be empty.
@@ -48,12 +53,23 @@ class Device {
      * @param writer Stable identity of this device.
      * @param limit Largest packet the transport can carry.
      * @param is_root Whether this device issues commands and defines the game clock.
+     * @param random Source of random numbers, for jitter.
      * @param find Looks up this device's part in a session; empty if unassigned or not stored yet.
      */
     Device(chronicler::PartitionHandle control, chronicler::PartitionHandle journal, std::uint64_t writer,
-           std::size_t limit, bool is_root, FindLoadout find)
+           std::size_t limit, bool is_root, std::function<std::uint64_t()> random, FindLoadout find)
         : m_find(std::move(find)), m_control(chronicler::Chronicler::load_or_create(control, 1, false)),
-          m_journal_flash(journal), m_clock(writer), m_writer(writer), m_limit(limit), m_is_root(is_root) {
+          m_journal_flash(journal), m_gossip(limit, std::move(random)), m_writer(writer), m_limit(limit),
+          m_is_root(is_root) {
+        m_gossip.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            if (send_nearby)
+                send_nearby(bytes);
+        };
+        m_gossip.send_register = [this](std::uint64_t local_ms) {
+            if (send_nearby && !m_restarted)
+                send_nearby(encode(RegisterPacket{m_register, m_clock.stamp(local_ms)}));
+        };
+
         restore_register();
         m_restarted = commands_session();
         open_journal();
@@ -84,7 +100,7 @@ class Device {
             next.timeline.toggle(m_clock.now(local_ms));
         }
 
-        command(std::move(next));
+        command(std::move(next), local_ms);
     }
 
     /**
@@ -110,6 +126,7 @@ class Device {
             return false;
 
         m_runner->input(hardware_event, event_time(local_ms));
+        m_gossip.changed();
         return true;
     }
 
@@ -118,30 +135,26 @@ class Device {
      */
     Runner::Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
         if (!bytes.empty() && bytes[0] == detail::register_magic)
-            return receive_register(bytes);
+            return receive_register(bytes, local_ms);
 
-        if (!bytes.empty() && bytes[0] == detail::time_magic)
-            return receive_time(bytes, local_ms);
+        if (!bytes.empty() && Gossip::handles(bytes[0])) {
+            m_gossip.receive(bytes, local_ms, view());
+            return Runner::Receive::Accepted;
+        }
 
-        return m_runner ? m_runner->receive(bytes) : Runner::Receive::Rejected;
+        return receive_event(bytes);
     }
 
     /**
-     * @brief Advertise the register and gossip events. Retries loading a session that was not stored yet.
+     * @brief Gossip with neighbours. Retries loading a session that was not stored yet.
      */
     void poll(std::uint64_t local_ms) {
-        if (!m_runner)
+        if (!m_runner && !m_relay)
             load();
-
-        if (m_register.seq != 0 && !m_restarted && local_ms >= m_next_advertise_ms) {
-            m_next_advertise_ms = local_ms + m_advertise_period_ms;
-            advertise();
-        }
 
         poll_clock(local_ms);
 
-        if (m_runner)
-            m_runner->poll(local_ms);
+        m_gossip.poll(local_ms, view());
     }
 
     /**
@@ -154,7 +167,7 @@ class Device {
         return m_runner->render(!running());
     }
 
-    const TimeSync& clock() const {
+    const GameClock& clock() const {
         return m_clock;
     }
 
@@ -167,6 +180,13 @@ class Device {
      */
     Runner* runner() {
         return m_runner.get();
+    }
+
+    /**
+     * @brief The current run's events, if this device only passes them on.
+     */
+    const Relay* relay() const {
+        return m_relay.get();
     }
 
     const Journal& journal() const {
@@ -184,8 +204,10 @@ class Device {
     std::unique_ptr<chronicler::Chronicler> m_log;
     std::unique_ptr<Journal> m_journal;
     std::unique_ptr<Runner> m_runner;
+    std::unique_ptr<Relay> m_relay;
     Register m_register;
-    TimeSync m_clock;
+    GameClock m_clock;
+    Gossip m_gossip;
     std::uint64_t m_writer;
     std::size_t m_limit;
     bool m_is_root;
@@ -195,8 +217,6 @@ class Device {
     std::uint64_t m_saved_time = 0;            ///< Last stored game clock.
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_failed_run = 0;
-    std::uint64_t m_next_advertise_ms = 0;
-    std::uint64_t m_advertise_period_ms = 200;
 
     void restore_register() {
         if (m_control.size() == 0)
@@ -209,6 +229,7 @@ class Device {
         detail::Reader in{bytes};
         m_saved_time = in.get(8);
         m_register = decode_register(std::span(bytes).subspan(in.offset));
+        m_clock.passed(earliest_time(), 0);
     }
 
     /// Erasing another run here finishes a switch interrupted by a restart.
@@ -227,6 +248,7 @@ class Device {
 
     void erase_journal() {
         m_runner.reset();
+        m_relay.reset();
         m_journal.reset();
         m_log.reset();
         m_log = std::make_unique<chronicler::Chronicler>(chronicler::Chronicler::create(m_journal_flash, 1, false));
@@ -244,6 +266,12 @@ class Device {
             return;
 
         try {
+            if (loadout->is_relay) {
+                m_relay = std::make_unique<Relay>(*m_log, m_register.run, loadout->definition);
+                m_gossip.changed();
+                return;
+            }
+
             m_runner = std::make_unique<Runner>(*m_journal, m_register.run, loadout->definition, m_writer,
                                                 loadout->code, loadout->choices, loadout->class_name, m_limit,
                                                 loadout->paused_events, m_register.timeline);
@@ -253,6 +281,7 @@ class Device {
             return;
         }
 
+        m_gossip.changed();
         m_runner->send = [this](const std::vector<std::uint8_t>& bytes) {
             if (send)
                 send(bytes);
@@ -283,7 +312,8 @@ class Device {
 
         auto next = m_register;
         next.timeline.toggle(m_clock.now(local_ms));
-        command(std::move(next));
+
+        command(std::move(next), local_ms);
     }
 
     /// A restarted root first asks its neighbours, so that it resumes the clock it defined before.
@@ -294,14 +324,11 @@ class Device {
             if (local_ms >= *m_boot_ms + s_reference_delay_ms)
                 define_clock(local_ms);
 
-            if (m_clock.synchronized())
-                pause_after_restart();
+            if (m_clock._synchronized)
+                pause_after_restart(local_ms);
 
             save_clock(local_ms);
         }
-
-        if (const auto request = m_clock.poll(local_ms); request && send_nearby)
-            send_nearby(encode(*request));
     }
 
     void note_boot(std::uint64_t local_ms) {
@@ -314,18 +341,18 @@ class Device {
         std::uint64_t earliest = 0;
 
         if (m_register.seq != 0) {
-            if (!m_clock.synchronized())
+            if (!m_clock._synchronized)
                 m_last_alive = earliest_time() + s_save_period_ms;
 
             earliest = earliest_time() + s_lost_time_ms;
         }
 
-        m_clock.become_reference(earliest, local_ms);
+        m_clock.define(earliest, local_ms);
     }
 
     /// A game never runs on across a restart of the root. The pause takes effect at the boot or, if the
     /// clock was lost, when the root was last alive.
-    void pause_after_restart() {
+    void pause_after_restart(std::uint64_t local_ms) {
         if (!m_restarted)
             return;
 
@@ -336,7 +363,7 @@ class Device {
 
         auto next = m_register;
         next.timeline.toggle(m_last_alive.value_or(m_clock.now(*m_boot_ms)));
-        command(std::move(next));
+        command(std::move(next), local_ms);
     }
 
     void begin_command(std::uint64_t local_ms) {
@@ -345,7 +372,7 @@ class Device {
 
         note_boot(local_ms);
         define_clock(local_ms);
-        pause_after_restart();
+        pause_after_restart(local_ms);
     }
 
     bool running() const {
@@ -366,45 +393,88 @@ class Device {
         return time == 0 ? 0 : std::max(time, m_register.timeline._boundaries.back());
     }
 
-    void command(Register next) {
+    void command(Register next, std::uint64_t local_ms) {
         ++next.seq;
         adopt(std::move(next));
-        advertise();
+
+        if (send)
+            send(encode(RegisterPacket{m_register, m_clock.stamp(local_ms)}));
     }
 
-    Runner::Receive receive_register(std::span<const std::uint8_t> bytes) {
-        Register received;
+    Gossip::View view() const {
+        Gossip::View out{m_register.seq, m_register.run, m_clock._synchronized, nullptr, nullptr};
+
+        if (m_runner) {
+            out.seen = &m_runner->_seen;
+            out.find = [this](const Envelope::Id& id) { return m_runner->find(id); };
+        } else if (m_relay) {
+            out.seen = &m_relay->_seen;
+            out.find = [this](const Envelope::Id& id) { return m_relay->find(id); };
+        }
+
+        return out;
+    }
+
+    Runner::Receive receive_event(std::span<const std::uint8_t> bytes) {
+        if (m_relay) {
+            if (!m_relay->receive(bytes))
+                return note_heard(bytes, Runner::Receive::Duplicate);
+
+            return note_heard(bytes, Runner::Receive::Accepted);
+        }
+
+        return note_heard(bytes, m_runner ? m_runner->receive(bytes) : Runner::Receive::Rejected);
+    }
+
+    Runner::Receive note_heard(std::span<const std::uint8_t> bytes, Runner::Receive result) {
+        if (result == Runner::Receive::Rejected)
+            return result;
+
+        if (result == Runner::Receive::Accepted)
+            m_gossip.changed();
 
         try {
-            received = decode_register(bytes);
+            const auto record = decode(bytes);
+            m_gossip.heard({record.origin, record.sequence});
         } catch (const std::exception&) {
             return Runner::Receive::Rejected;
         }
 
-        if (received.seq <= m_register.seq)
-            return Runner::Receive::Duplicate;
+        return result;
+    }
 
+    Runner::Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        RegisterPacket packet;
+
+        try {
+            packet = decode_register_packet(bytes);
+        } catch (const std::exception&) {
+            return Runner::Receive::Rejected;
+        }
+
+        auto& received = packet.state;
         const bool same = received.session == m_register.session || received.run == m_register.run;
 
         if (m_register.seq != 0 && same && received.root != m_register.root)
             return Runner::Receive::Rejected;
 
-        adopt(std::move(received));
-        advertise();
-        return Runner::Receive::Accepted;
-    }
+        if (received.seq >= m_register.seq)
+            m_gossip.heard_register(packet.time != 0);
 
-    Runner::Receive receive_time(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
-        try {
-            const auto response = m_clock.receive(decode_time(bytes), local_ms);
+        const bool is_new = received.seq > m_register.seq;
 
-            if (response && send_nearby)
-                send_nearby(encode(*response));
-        } catch (const std::exception&) {
-            return Runner::Receive::Rejected;
+        if (is_new) {
+            adopt(std::move(received));
+
+            if (!m_register.timeline._boundaries.empty())
+                m_clock.passed(m_register.timeline._boundaries.back(), local_ms);
         }
 
-        return Runner::Receive::Accepted;
+        // A new command brings the time along; otherwise a clock is only replaced if there is none.
+        if (is_new || !m_clock._synchronized)
+            m_clock.set(packet.time, local_ms);
+
+        return is_new ? Runner::Receive::Accepted : Runner::Receive::Duplicate;
     }
 
     /// The clock is stored with the register, so that neither can push the other out of the log.
@@ -419,7 +489,7 @@ class Device {
 
     /// Root: remember that it was alive, for a restart that loses the clock.
     void save_clock(std::uint64_t local_ms) {
-        if (!running() || !m_clock.synchronized() || local_ms < m_next_save_ms)
+        if (!running() || !m_clock._synchronized || local_ms < m_next_save_ms)
             return;
 
         const auto time = m_clock.now(local_ms);
@@ -434,11 +504,10 @@ class Device {
 
         const bool switched = next.run != m_register.run;
         m_register = std::move(next);
+        m_gossip.changed();
 
-        if (m_register.root != m_writer) {
+        if (m_register.root != m_writer)
             m_restarted = false;
-            m_clock.resign();
-        }
 
         if (switched) {
             _error.clear();
@@ -448,11 +517,6 @@ class Device {
         } else if (m_runner) {
             m_runner->set_timeline(m_register.timeline);
         }
-    }
-
-    void advertise() {
-        if (send)
-            send(encode(m_register));
     }
 };
 

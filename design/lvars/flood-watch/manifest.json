@@ -1,0 +1,16 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "flood-watch", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "control": { "entry": "classes/control.ts", "adapters": { "example-button": "adapters/control-button.ts" } },
+    "bridge": { "entry": "classes/bridge.ts", "adapters": { "example-button-lamp": "adapters/bridge-button-lamp.ts" } },
+    "depot": { "entry": "classes/depot.ts", "adapters": { "example-button-lamp": "adapters/depot-button-lamp.ts" } },
+    "beacon": { "entry": "classes/beacon.ts", "adapters": { "example-button-lamp": "adapters/beacon-button-lamp.ts" } },
+    "gauge": { "entry": "classes/gauge.ts", "adapters": { "example-button": "adapters/gauge-button.ts" } },
+    "badge": { "entry": "classes/badge.ts", "adapters": { "example-badge": "adapters/badge.ts" } },
+    "dam": { "entry": "classes/dam.ts", "adapters": { "example-sign": "adapters/dam-sign.ts" } },
+    "siren": { "entry": "classes/siren.ts", "adapters": { "example-lamp": "adapters/siren-lamp.ts" } },
+    "chest": { "entry": "classes/chest.ts", "adapters": { "example-lock": "adapters/chest-lock.ts" } }
+  }
+}

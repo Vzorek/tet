@@ -66,7 +66,7 @@ if (TET_BUILD_RUNTIME_TESTS)
 
     # One game package per example game: <game>/package.hpp in namespace <game>_package.
     set(GAME_PACKAGES)
-    foreach(game beacon button-door expedition radio-line river-crossing)
+    foreach(game beacon button-door expedition flood-watch radio-line river-crossing)
         string(REPLACE "-" "_" game_namespace "${game}_package")
         file(GLOB_RECURSE game_sources CONFIGURE_DEPENDS ../design/lvars/${game}/*.ts)
         add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${game}/package.hpp
@@ -91,7 +91,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/package_checks.mjs
         ${CMAKE_CURRENT_BINARY_DIR}/beacon
         ${CMAKE_CURRENT_BINARY_DIR}/button-door ${CMAKE_CURRENT_BINARY_DIR}/expedition
-        ${CMAKE_CURRENT_BINARY_DIR}/radio-line ${CMAKE_CURRENT_BINARY_DIR}/river-crossing)
+        ${CMAKE_CURRENT_BINARY_DIR}/radio-line ${CMAKE_CURRENT_BINARY_DIR}/river-crossing
+        ${CMAKE_CURRENT_BINARY_DIR}/flood-watch)
 
     # Tet itself is header-only; only Chronicler needs compiling for the host.
     add_library(tet_runtime STATIC ../../chronicler/chronicler.cpp)
@@ -103,6 +104,36 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(runtime_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME runtime_schwi_tests COMMAND runtime_schwi_tests)
     set_tests_properties(runtime_schwi_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(library_tests library_tests.cpp)
+    add_dependencies(library_tests game_packages)
+    target_include_directories(library_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(library_tests PRIVATE tet_runtime)
+    add_test(NAME library_tests COMMAND library_tests)
+    set_tests_properties(library_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(node_schwi_tests node_schwi_tests.cpp)
+    add_dependencies(node_schwi_tests game_packages)
+    target_include_directories(node_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(node_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME node_schwi_tests COMMAND node_schwi_tests)
+    set_tests_properties(node_schwi_tests PROPERTIES TIMEOUT 120)
+
+    add_executable(gossip_schwi_tests gossip_schwi_tests.cpp)
+    add_dependencies(gossip_schwi_tests game_packages)
+    target_include_directories(gossip_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(gossip_schwi_tests PRIVATE tet_runtime schwi)
+    target_compile_options(gossip_schwi_tests PRIVATE -O2)
+    add_test(NAME gossip_schwi_tests COMMAND gossip_schwi_tests)
+    set_tests_properties(gossip_schwi_tests PROPERTIES TIMEOUT 120)
+
+    add_executable(field_schwi_tests field_schwi_tests.cpp)
+    add_dependencies(field_schwi_tests game_packages)
+    target_include_directories(field_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(field_schwi_tests PRIVATE tet_runtime schwi)
+    target_compile_options(field_schwi_tests PRIVATE -O2) # Long games; minutes without optimization.
+    add_test(NAME field_schwi_tests COMMAND field_schwi_tests)
+    set_tests_properties(field_schwi_tests PROPERTIES TIMEOUT 300)
 
     add_executable(run_control_schwi_tests run_control_schwi_tests.cpp)
     add_dependencies(run_control_schwi_tests game_packages)

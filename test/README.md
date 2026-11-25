@@ -109,5 +109,20 @@ policies: any route and different patrols, a partition with an unheard pause, re
 checkpoint recovery, all 120 delivery orders of five events with duplicates, and
 malformed modifications rejected as whole batches.
 
+`library_tests` covers hashing, setups and sessions, the game cache, and a power cut at
+every flash write of a compaction. `node_schwi_tests` runs six blank boards in a line that
+fetch a game from the root, with lost and damaged packets, restarts, invalid parts and new
+revisions.
+
+`gossip_schwi_tests` covers the exchange between neighbours, its traffic, circular buffers,
+and a walking transceiver that links two stations.
+
+`field_schwi_tests` plays whole games of `flood-watch`: 18 stations at ten places that
+cannot hear each other, and eight walking players whose badges are the only link. Players
+choose where to go by what their badge shows. It covers distribution, play to the end with
+pauses, restarts, packet loss and drifting clocks under both `pausedEvents` policies, a root
+restart and a change of session. An independent model computes from the events what every
+board must show and hold. Run it with a number to play that many seeds.
+
 The commands above now build the full tests by default and require the Node and
 Jaculus dependencies described in `tet/README.md`.

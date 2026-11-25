@@ -7,14 +7,15 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <random>
 
 namespace {
 using namespace bricks::tet::test;
 using bricks::tet::Device;
+using bricks::tet::GameClock;
 using bricks::tet::Register;
+using bricks::tet::RegisterPacket;
 using bricks::tet::Timeline;
-using bricks::tet::TimePacket;
-using bricks::tet::TimeSync;
 using Policy = bricks::tet::Package::PausedEvents;
 
 constexpr std::uint64_t first_session = 100, second_session = 200;
@@ -33,19 +34,19 @@ struct Board {
     bool is_root;
     std::chrono::milliseconds booted{0}; ///< Simulation time of the last boot.
     std::uint64_t skew;                  ///< Local clock at the first boot.
+    std::mt19937_64 random{index};
     esp_partition_t control_flash{8 * 4096};
     esp_partition_t journal_flash;
     SchwiTransport transport;
-    Router router;
+    std::unique_ptr<Router> router;
     std::unique_ptr<Device> device;
     std::chrono::milliseconds now{0};
 
     Board(std::size_t i, Policy p)
         : index(i), policy(p), is_root(i == Root), skew(1000 + 777'777 * i),
-          transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}), router(transport) {
+          transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}) {
         boot();
-        transport.register_callback([this](Packet packet) { router.handle_packet(packet); });
-        router.register_callback([this](Packet packet) { device->receive(packet.payload, local()); });
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
     std::uint64_t local() const {
@@ -64,13 +65,16 @@ struct Board {
 
     void boot() {
         device.reset();
-        device = std::make_unique<Device>(&control_flash, &journal_flash, index + 1, Router::max_payload_size, is_root,
-                                          [this](std::uint64_t session) { return loadout(session); });
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = Device::push_ttl});
+        router->register_callback([this](Packet packet) { device->receive(packet.payload, local()); });
+        device = std::make_unique<Device>(
+            &control_flash, &journal_flash, index + 1, Router::max_payload_size, is_root, [this] { return random(); },
+            [this](std::uint64_t session) { return loadout(session); });
         device->send = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
-            router.send(packet(bytes));
+            router->send(packet(bytes));
         };
-        device->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router.send(packet(bytes), 0); };
+        device->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 0); };
     }
 
     /// A restart loses the local clock.
@@ -364,16 +368,53 @@ void loading_another_session_discards_the_old_one() {
     field.both_show(no_bars, "devices no longer hold the first session's events");
 }
 
-void clocks_agree_over_several_hops() {
+void a_command_tells_the_time() {
     Field field;
     field.load();
-    field.pass(5000ms);
 
-    for (std::size_t i = 0; i < Count; ++i) {
-        const auto difference = std::abs(field.clock(i) - field.clock(Root));
-        require(difference <= field.device(i).clock().error(field.board(i).local()), "the error bound must hold");
-        require(difference <= 10, "clocks must agree despite skewed local clocks");
-    }
+    for (std::size_t i = 0; i < Count; ++i)
+        require(field.device(i).clock()._synchronized && std::abs(field.clock(i) - field.clock(Root)) <= 100,
+                "the time comes with the register");
+
+    // With the push itself, without any gossip.
+    field.act(Root, [](Device& d, std::uint64_t local) { d.load_session(second_session, 2, local); });
+    field.restart(North);
+    field.act(Root, [](Device& d, std::uint64_t local) { d.load_session(first_session, 3, local); });
+    field.now += 10ms;
+    field.sim.run_until(schwi::Simulation::TimePoint{field.now});
+    require(field.device(North).clock()._synchronized, "one push is enough");
+    field.pass(1000ms);
+
+    // A command also corrects a clock that drifted.
+    field.board(North).skew += 600;
+    require(std::abs(field.clock(North) - field.clock(Root)) >= 500, "the clock drifted");
+    field.start();
+    require(std::abs(field.clock(North) - field.clock(Root)) <= 100, "a command corrects the clock");
+
+    // A register without a time can still prove the clock wrong.
+    field.isolate(Sign);
+    auto ahead = field.device(Sign).state();
+    ++ahead.seq;
+    ahead.timeline.toggle(static_cast<std::uint64_t>(field.clock(Sign)) + 60'000);
+    field.act(Sign, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{ahead}), local); });
+    require(!field.device(Sign).clock()._synchronized, "a clock behind a known pause is given up");
+
+    field.restart(North);
+    require(!field.device(North).clock()._synchronized, "a restart loses the clock");
+    field.pass(1000ms);
+    require(std::abs(field.clock(North) - field.clock(Root)) <= 200, "and a neighbour answers its hello with the time");
+}
+
+void a_missed_push_is_asked_for() {
+    Field field;
+    field.load();
+    field.isolate(Sign);
+    field.start();
+    field.pass(5000ms);
+    field.connect(Sign);
+    field.pass(6000ms);
+    require(field.device(Sign).state().timeline.running() && std::abs(field.clock(Sign) - field.clock(Root)) <= 200,
+            "a device that missed the start gets the register and the time from its neighbours");
 }
 
 void restarting_the_root_pauses_the_game(Policy policy) {
@@ -390,7 +431,7 @@ void restarting_the_root_pauses_the_game(Policy policy) {
     field.pass(600ms);
     require(!field.device(North).state().timeline.running(), "the game is paused once the root is back");
     require(field.device(North).state().run == 1, "a root restart keeps the run");
-    require(std::abs(static_cast<double>(field.device(North).state().timeline._boundaries.back()) - before) <= 40,
+    require(std::abs(static_cast<double>(field.device(North).state().timeline._boundaries.back()) - before) <= 250,
             "the pause takes effect when the root booted");
     field.crank(North, 1, false);
 
@@ -398,7 +439,7 @@ void restarting_the_root_pauses_the_game(Policy policy) {
     field.connect(South);
     field.pass(1500ms);
     field.both_show(keeps ? two_bars : one_bar, "a pause by restart is a pause like any other");
-    require(std::abs(field.clock(Root) - field.clock(North)) <= 10, "the root takes its clock back");
+    require(std::abs(field.clock(Root) - field.clock(North)) <= 250, "the root takes its clock back");
 
     field.start();
     field.crank(South, 1);
@@ -457,7 +498,7 @@ void restarted_root_keeps_asking_before_it_defines_the_clock() {
     field.pass(1000ms);
     field.connect(Root);
     field.pass(600ms);
-    require(std::abs(field.clock(Root) - field.clock(North)) <= 10, "a lost first request must not leave it behind");
+    require(std::abs(field.clock(Root) - field.clock(North)) <= 250, "a lost first request must not leave it behind");
 }
 
 void event_after_a_start_is_not_before_it() {
@@ -470,7 +511,7 @@ void event_after_a_start_is_not_before_it() {
     auto state = field.device(South).state();
     ++state.seq;
     state.timeline._boundaries = {static_cast<std::uint64_t>(field.clock(South)) + 50};
-    field.act(South, [&](Device& d, std::uint64_t local) { d.receive(encode(state), local); });
+    field.act(South, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{state}), local); });
     field.crank(South, 1);
     require(field.shows(South) == one_bar, "an event made after hearing the start must count");
 }
@@ -490,12 +531,12 @@ void lonely_restarted_root_replaces_the_clock(Policy policy) {
     require(field.clock(Root) > field.clock(North), "a lost clock skips ahead");
 
     field.connect(Root);
-    field.pass(25000ms);
-    require(std::abs(field.clock(Root) - field.clock(North)) <= 10, "the field follows the root's new clock");
+    field.pass(5000ms);
     field.both_show(policy == Policy::Keep ? two_bars : one_bar, "the pause is dated to when the root was last alive");
     field.crank(North, 1, false);
 
     field.start();
+    require(std::abs(field.clock(Root) - field.clock(North)) <= 200, "the field follows the root's new clock");
     field.crank(North, 4);
     field.pass(600ms);
     field.both_show(two_bars, "play goes on after an explicit start");
@@ -541,6 +582,27 @@ void register_survives_a_wrapping_log() {
     require(field.device(Root).state() == state, "the newest register must survive");
 }
 
+void a_clock_from_before_a_lost_one_is_given_up() {
+    Field field;
+    field.load();
+    field.start();
+    field.pass(3000ms);
+
+    // The root loses its clock, and Sign misses the pause, the next start and its push.
+    field.isolate(Sign);
+    field.isolate(Root);
+    field.restart(Root);
+    field.pass(5000ms);
+    field.connect(Root);
+    field.pass(5000ms);
+    field.start();
+    require(field.clock(North) > field.clock(Sign) + 1'000'000, "the field follows the new clock");
+    field.connect(Sign);
+    field.pass(8000ms);
+    require(std::abs(field.clock(Sign) - field.clock(Root)) <= 200,
+            "a device that missed it all asks for the new clock");
+}
+
 void only_the_root_commands() {
     Field field;
     bool refused = false;
@@ -561,13 +623,13 @@ void only_the_root_commands() {
     --stale.seq;
     stale.session = 7;
 
-    field.act(North, [&](Device& d, std::uint64_t local) { d.receive(encode(stale), local); });
+    field.act(North, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{stale}), local); });
 
     auto unordered = state;
     ++unordered.seq;
     unordered.timeline._boundaries = {5, 5};
 
-    for (auto bytes : {encode(unordered), std::vector<std::uint8_t>{'R', 1}, std::vector<std::uint8_t>{'C', 1, 9}})
+    for (auto bytes : {encode(RegisterPacket{unordered}), encode(state), std::vector<std::uint8_t>{'R', 2}})
         field.act(North, [&](Device& d, std::uint64_t local) {
             require(d.receive(bytes, local) == bricks::tet::Runner::Receive::Rejected,
                     "malformed packets are rejected");
@@ -603,7 +665,7 @@ void sessions_are_bound_to_their_root() {
     field.restart(South);
     field.pass(5000ms);
     require(field.device(North).state() == state, "restarting another root must not pause the session");
-    require(std::abs(field.clock(South) - field.clock(Root)) <= 10, "another root follows the session's clock");
+    require(std::abs(field.clock(South) - field.clock(Root)) <= 200, "another root follows the session's clock");
     field.crank(South, 1);
     require(refuses(field, South, [](Device& d, std::uint64_t local) { d.pause(local); }) &&
                 refuses(field, South, [](Device& d, std::uint64_t local) { d.start(local); }) &&
@@ -618,7 +680,7 @@ void sessions_are_bound_to_their_root() {
         forged.run = variant == 1 ? 77 : state.run;
         forged.session = variant == 2 ? 78 : state.session;
         field.act(North, [&](Device& d, std::uint64_t local) {
-            require(d.receive(encode(forged), local) == bricks::tet::Runner::Receive::Rejected,
+            require(d.receive(encode(RegisterPacket{forged}), local) == bricks::tet::Runner::Receive::Rejected,
                     "devices must not let another root take the session over");
         });
     }
@@ -635,40 +697,35 @@ void sessions_are_bound_to_their_root() {
 
     field.act(South, [](Device& d, std::uint64_t local) { d.start(local); });
     field.pass(3000ms);
-    require(std::abs(field.clock(Root) - field.clock(South)) <= 10, "the first root follows the new clock");
-    require(field.device(Root).clock().synchronized() &&
-                field.device(Root).clock().error(field.board(Root).local()) > 0,
-            "the first root no longer defines the clock");
+    require(std::abs(field.clock(Root) - field.clock(South)) <= 200, "the first root follows the new clock");
     field.crank(North, 5);
     field.pass(600ms);
     field.both_show(two_bars, "the second root's session is playable");
 }
 
-void time_exchange() {
-    TimeSync root(1), device(2);
-    root.become_reference(0, 0);
+void clocks() {
+    GameClock clock;
+    require(clock.stamp(50) == 0, "unknown at first");
+    clock.set(0, 50);
+    require(clock.stamp(50) == 0, "an unknown time changes nothing");
+    clock.set(5000, 1000);
+    require(clock.stamp(1500) == 5500, "follows the local clock");
+    clock.define(90'000, 1500);
+    require(clock.stamp(1500) == 5500, "a known clock is not redefined");
+    clock.set(5200, 1500);
+    require(clock.stamp(1500) == 5200, "and can be corrected");
+    clock.passed(6000, 1500);
+    require(clock.stamp(1500) == 5200, "less than a second is drift");
+    clock.passed(60'000, 1500);
+    require(clock.stamp(1500) == 0, "a clock proven wrong is given up");
+    clock.set(50'000, 1500);
+    require(clock.stamp(1500) == 0, "and not replaced by one known to be behind");
+    clock.set(59'500, 1500);
+    require(clock.stamp(1500) == 59'500, "but by a plausible one");
 
-    // The device's clock started 500 ms late; the request takes 2 ms and the answer 10 ms.
-    const auto request = *device.poll(1000);
-    const auto response = *root.receive(request, 1502);
-    device.receive(response, 1012);
-    require(device.synchronized(), "an answer synchronizes");
-    const auto difference = std::abs(static_cast<double>(device.now(1012)) - 1512.0);
-    require(difference <= device.error(1012) && device.error(1012) <= 7, "asymmetric delays stay within the bound");
-    require(device.error(1'001'012) > device.error(1012), "the error grows with age");
-
-    const auto settled = device.now(2000);
-    device.receive({TimePacket::Kind::Response, 2, 999, 99'999, 0}, 1013);
-    device.receive({TimePacket::Kind::Response, 3, 1000, 99'999, 0}, 1013);
-    require(device.now(2000) == settled, "answers to other requests are ignored");
-
-    const auto second = *device.poll(1250);
-    device.receive({TimePacket::Kind::Response, 2, second.sent, 600, 0}, 1252);
-    require(device.now(2000) == settled, "the game clock never jumps back");
-
-    TimeSync stranger(3);
-    require(!stranger.receive(second, 5), "an unsynchronized device does not answer");
-    require(!device.receive(*root.poll(1800), 1300), "a device that cannot help stays quiet");
+    GameClock root;
+    root.define(700'000, 10);
+    require(root.stamp(20) == 700'010, "the root defines it, after a known time");
 }
 
 void timelines() {
@@ -708,7 +765,7 @@ void timelines() {
 
 int main() {
     timelines();
-    time_exchange();
+    clocks();
     only_the_root_commands();
     sessions_are_bound_to_their_root();
     session_loads_paused_and_starts_on_command();
@@ -719,7 +776,9 @@ int main() {
     restarts_keep_the_run_and_what_counts();
     checkpoints_do_not_bring_discarded_events_back();
     loading_another_session_discards_the_old_one();
-    clocks_agree_over_several_hops();
+    a_command_tells_the_time();
+    a_missed_push_is_asked_for();
+    a_clock_from_before_a_lost_one_is_given_up();
     restarting_the_root_pauses_the_game(Policy::Keep);
     restarting_the_root_pauses_the_game(Policy::Discard);
     restarting_everything(true);

@@ -1,3 +1,4 @@
+#include "bricks/tet/gossip.hpp"
 #include "bricks/tet/runner.hpp"
 #include "support/schwi_common.hpp"
 #include "bricks/tet/package.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <random>
 
 namespace {
 using namespace bricks::tet::test;
@@ -106,7 +108,10 @@ struct Device {
     std::unique_ptr<Chronicler> log;
     std::unique_ptr<Journal> journal;
     std::unique_ptr<Runner> runner;
+    std::mt19937_64 random;
+    bricks::tet::Gossip gossip{Router::max_payload_size, [this] { return random(); }};
     std::string output;
+    std::uint64_t now = 0;
     bool disconnected = false;
     std::size_t sent = 0;
     std::size_t rejected = 0;
@@ -114,13 +119,32 @@ struct Device {
     Device(std::size_t index, const Setup& s, Assignment a)
         : setup(s), assignment(std::move(a)), transport(SchwiAddress{static_cast<std::uint8_t>(index + 1)}),
           router(transport) {
+        random.seed(index);
         boot();
         transport.register_callback([this](Packet packet) { router.handle_packet(packet); });
+        gossip.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            router.send(
+                {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes}, 0);
+        };
         router.register_callback([this](Packet packet) {
-            if (runner->receive(packet.payload) == bricks::tet::Runner::Receive::Rejected)
+            if (!packet.payload.empty() && bricks::tet::Gossip::handles(packet.payload[0])) {
+                gossip.receive(packet.payload, now, view());
+                return;
+            }
+
+            const auto result = runner->receive(packet.payload);
+
+            if (result == bricks::tet::Runner::Receive::Rejected)
                 ++rejected;
+            else if (result == bricks::tet::Runner::Receive::Accepted)
+                gossip.changed();
+
             output = runner->render();
         });
+    }
+
+    bricks::tet::Gossip::View view() const {
+        return {1, 71, true, &runner->_seen, [this](const bricks::tet::Envelope::Id& id) { return runner->find(id); }};
     }
 
     void boot() {
@@ -161,13 +185,15 @@ struct Game {
                 auto& d = *node.device;
                 d.transport.bind(ctx);
                 d.runner->input(event.name);
+                d.gossip.changed();
                 d.output = d.runner->render();
             }),
             schwi::on<Poll>([](schwi::Context& ctx, Node& node, const Poll&) {
                 auto& d = *node.device;
                 d.transport.bind(ctx);
-                d.runner->poll(
+                d.now = static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch()).count());
+                d.gossip.poll(d.now, d.view());
                 d.output = d.runner->render();
             }),
             schwi::on<Inject>([](schwi::Context& ctx, Node& node, const Inject& event) {
@@ -266,16 +292,16 @@ void partition_checkpoint_and_replay() {
             "boot must restore committed checkpoint");
     game.sim.set_position(game.nodes[2], {10.0, 0.0});
     game.sim.set_position(game.nodes[3], {15.0, 0.0});
-    game.polls(101ms, 301ms);
-    game.run(320ms);
+    game.polls(101ms, 4301ms);
+    game.run(4320ms);
     game.unlocked();
     require(door.log->size() == 4, "checkpoint and three distinct modifications must be retained");
     door.boot();
     game.unlocked();
     require(door.runner->_recovered_checkpoint && door.runner->_recovery_batches == 2,
             "boot must replay only the suffix after checkpoint");
-    game.polls(321ms, 421ms);
-    game.run(440ms);
+    game.polls(4321ms, 4421ms);
+    game.run(4440ms);
     require(door.log->size() == 4, "recovery must retain duplicate suppression metadata");
     // A station's completed handler is not re-executed during boot.
     auto& station = game.device(0);
@@ -364,27 +390,27 @@ void expedition_runs_real_definitions_and_counter_recovery() {
     require(board.output == pending, "counter checkpoint must restore pending thresholds");
     game.sim.set_position(game.nodes[3], {15.0, 0.0});
     game.sim.set_position(game.nodes[4], {20.0, 0.0});
-    game.polls(101ms, 401ms);
-    game.run(420ms);
+    game.polls(101ms, 6401ms);
+    game.run(6420ms);
     require(board.output == five, "five deposits must not become six through repeated gossip");
-    game.sim.at(421ms, game.nodes[3], Input{"buttonPressed"});
-    game.run(440ms);
+    game.sim.at(6421ms, game.nodes[3], Input{"buttonPressed"});
+    game.run(6440ms);
     require(board.output == complete, "sixth deposit must open depot and combined extraction output");
     auto& south = game.device(3);
     south.runner->checkpoint();
     south.boot();
     require(south.runner->_recovered_checkpoint, "collector must load its writer total from checkpoint");
-    game.sim.at(441ms, game.nodes[3], Input{"buttonPressed"});
-    game.run(460ms);
+    game.sim.at(6441ms, game.nodes[3], Input{"buttonPressed"});
+    game.run(6460ms);
     const auto records = south.journal->records();
     const auto last = bricks::tet::decode(records.back());
     require(last.modifications.size() == 1 && last.modifications[0].kind == bricks::tet::Modification::Kind::Counter &&
                 last.modifications[0].value == 4 && last.modifications[0].writer == south.assignment.writer,
             "real JS add after reboot must continue cumulative writer total, not restart or double replay");
     const auto board_records = board.log->size();
-    game.sim.at(461ms, game.nodes[3], Inject{records.back()});
-    game.polls(481ms, 681ms);
-    game.run(700ms);
+    game.sim.at(6461ms, game.nodes[3], Inject{records.back()});
+    game.polls(6481ms, 6681ms);
+    game.run(6700ms);
     require(board.output == complete && board.log->size() == board_records,
             "duplicate counter records must not re-execute add");
     board.boot();
