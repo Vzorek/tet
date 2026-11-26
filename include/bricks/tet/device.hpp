@@ -74,6 +74,7 @@ class Device {
         m_restarted = commands_session();
         open_journal();
         load();
+        m_clock.passed(earliest_time(), 0);
     }
 
     Device(const Device&) = delete;
@@ -158,13 +159,13 @@ class Device {
     }
 
     /**
-     * @brief Current hardware output, or nothing if no session runs here.
+     * @brief Hardware output as of the last poll, or nothing if no session runs here.
      */
     std::optional<std::string> render() {
         if (!m_runner)
             return std::nullopt;
 
-        return m_runner->render(!running());
+        return m_runner->render(!running(), m_now);
     }
 
     const GameClock& clock() const {
@@ -214,6 +215,7 @@ class Device {
     bool m_restarted = false; ///< Root: the pause owed for a restart was not issued yet.
     std::optional<std::uint64_t> m_boot_ms;
     std::optional<std::uint64_t> m_last_alive; ///< Root: latest time it can have stopped, if it lost the clock.
+    std::uint64_t m_now = 0;                   ///< Never goes back, unless the timeline changes.
     std::uint64_t m_saved_time = 0;            ///< Last stored game clock.
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_failed_run = 0;
@@ -229,7 +231,6 @@ class Device {
         detail::Reader in{bytes};
         m_saved_time = in.get(8);
         m_register = decode_register(std::span(bytes).subspan(in.offset));
-        m_clock.passed(earliest_time(), 0);
     }
 
     /// Erasing another run here finishes a switch interrupted by a restart.
@@ -326,9 +327,10 @@ class Device {
 
             if (m_clock._synchronized)
                 pause_after_restart(local_ms);
-
-            save_clock(local_ms);
         }
+
+        save_clock(local_ms);
+        m_now = std::max(m_now, m_clock.now(local_ms));
     }
 
     void note_boot(std::uint64_t local_ms) {
@@ -387,10 +389,11 @@ class Device {
         return m_runner ? std::max(last, m_runner->_latest_time) : last;
     }
 
-    /// An event follows the start it obeyed, even if this clock is slightly behind the root's.
+    /// An event follows the start it obeyed, even if this clock is slightly behind the root's. Without a
+    /// clock that start is all there is: the event counts, and times measured from it run early.
     std::uint64_t event_time(std::uint64_t local_ms) const {
         const auto time = m_clock.stamp(local_ms);
-        return time == 0 ? 0 : std::max(time, m_register.timeline._boundaries.back());
+        return std::max(time, m_register.timeline._boundaries.back());
     }
 
     void command(Register next, std::uint64_t local_ms) {
@@ -487,7 +490,7 @@ class Device {
         m_control.push(bytes, true);
     }
 
-    /// Root: remember that it was alive, for a restart that loses the clock.
+    /// Remember the time, for a restart that loses the clock.
     void save_clock(std::uint64_t local_ms) {
         if (!running() || !m_clock._synchronized || local_ms < m_next_save_ms)
             return;
@@ -504,6 +507,7 @@ class Device {
 
         const bool switched = next.run != m_register.run;
         m_register = std::move(next);
+        m_now = 0;
         m_gossip.changed();
 
         if (m_register.root != m_writer)

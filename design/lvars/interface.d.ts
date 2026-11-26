@@ -103,6 +103,31 @@ export declare namespace operations {
 
 export declare function all(...thresholds: readonly Threshold[]): Threshold;
 
+// Game time, in milliseconds. It stands still during pauses.
+export declare function seconds(n: number): number;
+export declare function minutes(n: number): number;
+
+// Established once the threshold has been established for that long. It is
+// measured from the game time of the events that established it, not from when
+// they arrived: every device, also one that was off, computes the same. An event
+// that arrives late can only make it earlier. Nothing is stored or sent.
+export declare function since(threshold: Threshold, duration: number): Threshold;
+// Established once the game has been running for that long.
+export declare function elapsed(duration: number): Threshold;
+
+// An amount for every full period since a threshold was established; with
+// several thresholds, each contributes from its own time on.
+export interface Flow {
+  readonly every: number;
+}
+export declare function every(
+  period: number, sources?: Threshold | readonly Threshold[], amount?: number): Flow;
+
+// A counter plus flows. It only grows; nothing can be taken out.
+export declare function total(counter: GCounter, ...flows: readonly Flow[]): {
+  atLeast(value: number): Threshold;
+};
+
 // Output expressions are deliberately separate from gameplay operations.
 // Pending means "not established in this replica", not globally false.
 export interface Output<T> {

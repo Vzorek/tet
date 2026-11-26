@@ -1,7 +1,7 @@
 # Tet LVar runtime
 
-The beacon, button-and-door, expedition, radio-line, river-crossing and flood-watch
-games execute through Jaculus v0.0.12, the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
+The beacon, button-and-door, expedition, radio-line, river-crossing, flood-watch and
+pump-house games execute through mJaculus with mQuickJS, the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
 events, outputs, radio delivery, and NOR flash operations. Game handlers,
 merging, logging, recovery, and replication run in the production runtime.
 
@@ -16,11 +16,10 @@ cmake --build /tmp/tet-full-build -j3
 ctest --test-dir /tmp/tet-full-build --output-on-failure
 ```
 
-CMake fetches pinned Jaculus sources, which fetch their pinned QuickJS sources.
-Offline builds can set `FETCHCONTENT_SOURCE_DIR_JAC_MACHINE` and
-`FETCHCONTENT_SOURCE_DIR_QUICKJS`. The QuickJS override must include the CMake
-file and allocator patch required by that Jaculus version. Select an existing
-Node dependency installation with `TET_NODE_MODULES`.
+CMake builds the local `mjaculus` component and fetches pinned mQuickJS sources.
+Offline builds can set `FETCHCONTENT_SOURCE_DIR_MQUICKJS` to a checkout of the
+pinned revision. Select an existing Node dependency installation with
+`TET_NODE_MODULES`. See `mjaculus/README.md` for the C++ compatibility surface.
 `TET_BUILD_RUNTIME_TESTS=OFF` builds only the earlier building-block tests.
 
 `ts/build.mjs` turns a game manifest into a game package. A manifest lists each
@@ -38,9 +37,14 @@ and the shared state definition. For each game it emits:
   test firmware.
 - `package.json` and `bundles/`: a readable descriptor and each bundle's code.
 
-Bundles import `tet`, which is `ts/runtime.js` built into the firmware through the
-generated header `bricks/tet/runtime_source.hpp` (`cmake/runtime_source.cmake`).
-A bundle is under 1 KB.
+Authoring sources import `tet`. The build resolves these imports to the firmware
+interface and lowers bundles to synchronous ES5 scripts for mQuickJS. The shared
+`ts/runtime.js` is compiled separately into `bricks/tet/runtime_source.hpp`
+(`cmake/runtime_source.cmake`), so each game package excludes the runtime.
+Existing ES-module packages need rebuilding. Runtime identity registries use
+strong references until engine destruction; mQuickJS does not provide weak
+collections or `Object.freeze`, so declaration objects are not frozen on-device.
+C++ still validates operations and replication state.
 
 The package id is its truncated SHA-256 and travels in every envelope as the
 definition id, next to the loaded schema fingerprint. A device's writer identity
@@ -56,7 +60,7 @@ hardware input -> JS adapter -> declarative handler -> concrete modifications
 
 The production modules are `engine.hpp`, `envelope.hpp`, `runner.hpp`,
 `journal.hpp`, `package.hpp`, `objects.hpp`, `library.hpp`, `replicator.hpp`,
-`run_control.hpp`, `game_clock.hpp`, `gossip.hpp`, `relay.hpp`, `device.hpp` and `node.hpp`. `ts/runtime.js` implements the authoring interface in Jaculus.
+`run_control.hpp`, `game_clock.hpp`, `gossip.hpp`, `relay.hpp`, `device.hpp` and `node.hpp`. `ts/runtime.js` implements the authoring interface in mJaculus.
 
 `Node` is everything a board runs: the object library, its replication between
 neighbours, and a `Device` playing the part the current setup gives to the board's MAC.
@@ -96,8 +100,9 @@ sends checkpoints. Replay and gossip read one bounded record at a time.
   multi-record checkpoint protocol.
 - State and seen IDs live in RAM; seen IDs grow with history. Preparing a batch
   temporarily copies state. Long games need explicit memory budgeting.
-- JavaScript heap is capped at 512 KiB per device, with a 100 ms watchdog. Native
-  state uses separate memory. Initial limits: 256 fields, 65,535 set members,
+- JavaScript arena is fixed at 16K words (64 KiB on ESP32, 128 KiB on 64-bit
+  hosts), with a 100 ms handler watchdog and a 2 s script-loading watchdog.
+  Native state uses separate memory. Initial limits: 256 fields, 65,535 set members,
   256 network nodes,
   ten operations per handler batch, and the selected router's packet size.
 - Fields (flag, set, maximum, counter, network, levels and records of them),

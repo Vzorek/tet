@@ -128,7 +128,7 @@ class Runner {
         if (bytes.size() > m_packet_limit)
             throw std::runtime_error("handler batch exceeds transport payload");
 
-        auto next = m_engine.stage(record.modifications);
+        auto next = m_engine.stage(record.modifications, record.time);
         auto next_seen = _seen;
         next_seen.emplace(m_writer, record.sequence);
 
@@ -169,7 +169,7 @@ class Runner {
             if (record.origin == m_writer)
                 return Receive::Rejected;
 
-            next = m_engine.stage(record.modifications);
+            next = m_engine.stage(record.modifications, record.time);
         } catch (const std::exception&) {
             return Receive::Rejected;
         }
@@ -203,24 +203,31 @@ class Runner {
         if (_faulted)
             throw std::runtime_error("runner requires recovery");
 
-        const Envelope record{Envelope::Kind::Checkpoint,
-                              m_run,
-                              m_definition,
-                              m_writer,
-                              _sequence,
-                              m_engine.schema_id(),
-                              m_engine.snapshot(),
-                              _seen,
-                              _latest_time,
-                              static_cast<std::uint16_t>(m_timeline._boundaries.size())};
+        Envelope record{Envelope::Kind::Checkpoint,
+                        m_run,
+                        m_definition,
+                        m_writer,
+                        _sequence,
+                        m_engine.schema_id(),
+                        {},
+                        _seen,
+                        _latest_time,
+                        static_cast<std::uint16_t>(m_timeline._boundaries.size())};
+
+        for (const auto& [modification, time] : m_engine.snapshot()) {
+            record.modifications.push_back(modification);
+            record.times.push_back(time);
+        }
+
         append_or_fault(encode(record));
     }
 
     /**
      * @brief Render the device output from the current state.
+     * @param now Game clock.
      */
-    std::string render(bool paused = false) {
-        return m_engine.render(paused);
+    std::string render(bool paused = false, std::uint64_t now = 0) {
+        return m_engine.render(paused, m_timeline, now);
     }
 
   private:
@@ -268,7 +275,9 @@ class Runner {
         if (record.origin != m_writer)
             throw std::runtime_error("checkpoint belongs to another device");
 
-        m_engine.commit(m_engine.stage(record.modifications));
+        for (std::size_t i = 0; i < record.modifications.size(); ++i)
+            m_engine.commit(m_engine.stage({record.modifications[i]}, record.times[i]));
+
         _seen = record.seen;
         _sequence = record.sequence;
         _latest_time = record.time;
@@ -283,7 +292,7 @@ class Runner {
             throw std::runtime_error("invalid modification writer");
 
         if (counts(record))
-            m_engine.commit(m_engine.stage(record.modifications));
+            m_engine.commit(m_engine.stage(record.modifications, record.time));
 
         _latest_time = std::max(_latest_time, record.time);
         _seen.emplace(record.origin, record.sequence);

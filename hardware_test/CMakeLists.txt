@@ -1,4 +1,4 @@
 cmake_minimum_required(VERSION 3.16)
-set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../chronicler" "${TET_JACULUS_SOURCE}/src")
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../chronicler" "${CMAKE_CURRENT_LIST_DIR}/../../mjaculus")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(tet_hardware_test)

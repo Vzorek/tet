@@ -7,6 +7,7 @@
 #include "bricks/tet/lvar/maximum.hpp"
 #include "bricks/tet/lvar/network.hpp"
 #include "bricks/tet/modification.hpp"
+#include "bricks/tet/run_control.hpp"
 #include "bricks/tet/runtime_source.hpp"
 
 #include <jac/machine/functionFactory.h>
@@ -17,10 +18,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -32,8 +36,11 @@ constexpr double max_safe_integer = 9007199254740991.0;
 constexpr std::size_t max_fields = 256;
 constexpr std::size_t max_set_members = 65535;
 constexpr std::size_t max_batch_size = 10;
-constexpr std::size_t js_memory_limit = 512 * 1024;
+// mQuickJS reserves its whole arena up front. Keep the same word budget
+// on 32-bit MCUs (64 KiB) and 64-bit hosts (128 KiB).
+constexpr std::size_t js_memory_limit = 16 * 1024 * sizeof(JSWord);
 constexpr std::chrono::milliseconds js_watchdog_timeout{100};
+constexpr std::chrono::milliseconds js_load_watchdog_timeout{2000};
 
 inline std::uint32_t length(jac::Array array) {
     return static_cast<std::uint32_t>(array.length());
@@ -86,26 +93,36 @@ class Engine {
     using State = std::variant<lvar::Flag, lvar::FiniteSet, lvar::Maximum, lvar::GCounter, lvar::Network, lvar::Levels>;
 
     /**
+     * @brief A modification and the time of its event.
+     */
+    struct TimedModification {
+        Modification modification;
+        std::uint64_t time;
+    };
+
+    /**
      * @brief One named field of the global state.
      */
     struct Field {
         std::string path;
         std::vector<std::string> members;
         State state;
+        bool timed = false;                     ///< Whether the game asks when thresholds were established.
+        std::vector<TimedModification> history; ///< Timed fields: what made the state, by time, without redundancy.
     };
 
     /**
      * @brief Load the firmware runtime and a game bundle, and check that it registered completely.
-     * @param code Game bundle, an ES module importing `tet`.
+     * @param code Game bundle compiled for mQuickJS.
      * @param configuration Device choices, as a JSON object.
      * @param expected_role Device class the code must register.
      * @throws std::runtime_error If the definition is incomplete or mismatched.
      */
     Engine(const std::string& code, const std::string& configuration, const std::string& expected_role)
         : m_machine(std::make_unique<jac::MachineBase>()), m_configuration(configuration) {
+        m_machine->setMemoryLimit(detail::js_memory_limit);
         m_machine->initialize();
-        JS_SetMemoryLimit(m_machine->runtime(), detail::js_memory_limit);
-        m_machine->setWatchdogTimeout(detail::js_watchdog_timeout);
+        m_machine->setWatchdogTimeout(detail::js_load_watchdog_timeout);
         m_machine->setWatchdogHandler([] { return true; });
         m_machine->newModule("tet-native", [this](jac::Module& module) { install_native_module(module); });
 
@@ -116,6 +133,7 @@ class Engine {
             throw std::runtime_error("incomplete or mismatched device definition");
 
         m_sealed = true;
+        m_machine->setWatchdogTimeout(detail::js_watchdog_timeout);
     }
 
     Engine(const Engine&) = delete;
@@ -142,7 +160,7 @@ class Engine {
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto modification = read_operation(staged, array.get<jac::Object>(i), writer, amounts);
 
-            if (apply(staged, modification) == lvar::Change::Invalid)
+            if (apply(staged, modification, std::numeric_limits<std::uint64_t>::max()) == lvar::Change::Invalid)
                 throw std::runtime_error("invalid operation");
 
             result.push_back(modification);
@@ -153,13 +171,14 @@ class Engine {
 
     /**
      * @brief Apply modifications to a copy of the current state.
+     * @param time Time of their event. Their order of arrival does not matter.
      * @throws std::runtime_error If any modification is invalid.
      */
-    std::vector<Field> stage(const std::vector<Modification>& modifications) const {
+    std::vector<Field> stage(const std::vector<Modification>& modifications, std::uint64_t time) const {
         auto next = m_fields;
 
         for (const auto& modification : modifications) {
-            if (apply(next, modification) == lvar::Change::Invalid)
+            if (apply(next, modification, time) == lvar::Change::Invalid)
                 throw std::runtime_error("invalid replicated modification");
         }
 
@@ -183,20 +202,34 @@ class Engine {
     /**
      * @brief Modifications that rebuild the current state from bottom.
      */
-    std::vector<Modification> snapshot() const {
-        std::vector<Modification> result;
+    std::vector<TimedModification> snapshot() const {
+        std::vector<TimedModification> result;
 
-        for (std::size_t i = 0; i < m_fields.size(); ++i)
-            append_snapshot(result, static_cast<std::uint16_t>(i), m_fields[i].state);
+        for (std::size_t i = 0; i < m_fields.size(); ++i) {
+            if (m_fields[i].timed) {
+                result.insert(result.end(), m_fields[i].history.begin(), m_fields[i].history.end());
+                continue;
+            }
+
+            std::vector<Modification> modifications;
+            append_snapshot(modifications, static_cast<std::uint16_t>(i), m_fields[i].state);
+
+            for (const auto& modification : modifications)
+                result.push_back({modification, 0});
+        }
 
         return result;
     }
 
     /**
      * @brief Run the device's render function on the current state.
+     * @param timeline Relates event times to game time.
+     * @param now Current time.
      */
-    std::string render(bool paused) {
+    std::string render(bool paused, const Timeline& timeline, std::uint64_t now) {
         m_machine->resetWatchdog();
+        m_timeline = &timeline;
+        m_game_time = timeline.elapsed(now);
         m_rendering = true;
         struct ResetRendering {
             bool& flag;
@@ -224,6 +257,8 @@ class Engine {
     std::string m_configuration;
     std::string m_role;
     std::uint64_t m_schema_id = 0;
+    const Timeline* m_timeline = nullptr; ///< While rendering.
+    std::uint64_t m_game_time = 0;
     bool m_sealed = false;
     bool m_rendering = false;
     bool m_defined = false;
@@ -259,34 +294,212 @@ class Engine {
         m_defined = true;
     }
 
+    /// Remember from now on when the field changed.
+    void mark_timed(const std::string& path) {
+        if (m_sealed)
+            throw std::runtime_error("timed thresholds must be declared while loading");
+
+        const auto index = field_index(m_fields, path);
+        m_fields[index].timed = m_bottom[index].timed = true;
+    }
+
     /**
-     * @brief Threshold read on one field. Only allowed while rendering.
-     * @param json Query with `path`, `kind` and optional `value`.
+     * @brief Threshold read. Only allowed while rendering.
+     * @param json A query: one field's threshold, or one over time. The runtime splits up `all`.
      * @return True once the threshold is established.
      */
     bool observe(const std::string& json) {
         if (!m_rendering)
             throw std::runtime_error("nonblocking observations are only available while rendering");
 
-        auto query = parse(json).to<jac::Object>();
-        const auto& field = m_fields[field_index(m_fields, query.get<std::string>("path"))];
+        return holds(parse(json).to<jac::Object>());
+    }
+
+    bool holds(jac::Object query) {
         const auto kind = query.get<std::string>("kind");
 
+        if (kind == "since") {
+            const auto time = established_at(query);
+            return time && *time <= m_game_time;
+        }
+
+        if (kind == "total")
+            return read_total(query).at(m_game_time) >= detail::to_natural(query.get<jac::Value>("value"));
+
+        const auto& field = m_fields[field_index(m_fields, query.get<std::string>("path"))];
+        return observe_state(field, field.state, query);
+    }
+
+    /**
+     * @brief Game time since which a threshold is established.
+     *
+     * Follows from the events and their times alone. An event that arrives late can only make it earlier.
+     */
+    std::optional<std::uint64_t> established_at(jac::Object query) {
+        const auto kind = query.get<std::string>("kind");
+
+        if (kind == "all") {
+            auto items = query.get<jac::Array>("items");
+            const auto count = detail::length(items);
+            std::uint64_t latest = 0;
+
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const auto time = established_at(items.get<jac::Object>(i));
+
+                if (!time)
+                    return std::nullopt;
+
+                latest = std::max(latest, *time);
+            }
+
+            return latest;
+        }
+
+        if (kind == "since") {
+            const auto time = established_at(query.get<jac::Object>("query"));
+            return time ? std::optional(*time + detail::to_natural(query.get<jac::Value>("duration"))) : std::nullopt;
+        }
+
+        if (kind == "total")
+            return read_total(query).reaches(detail::to_natural(query.get<jac::Value>("value")), m_game_time);
+
+        const auto& field = m_fields[field_index(m_fields, query.get<std::string>("path"))];
+
+        if (!field.timed)
+            throw std::runtime_error("threshold was not declared as timed");
+
+        auto state = bottom_of(field.state);
+
+        if (observe_state(field, state, query))
+            return 0;
+
+        for (const auto& entry : field.history) {
+            apply_state(state, entry.modification);
+
+            if (observe_state(field, state, query))
+                return m_timeline->elapsed(entry.time);
+        }
+
+        return std::nullopt;
+    }
+
+    /**
+     * @brief A counter together with what flows into it over game time.
+     */
+    struct Total {
+        struct Step {
+            std::uint64_t time;
+            std::uint64_t sum; ///< Of the counter from then on.
+        };
+
+        struct Flow {
+            std::uint64_t since;
+            std::uint64_t every;
+            std::uint64_t amount;
+        };
+
+        std::vector<Step> steps;
+        std::vector<Flow> flows;
+
+        static std::uint64_t add(std::uint64_t a, std::uint64_t b) {
+            return a > std::numeric_limits<std::uint64_t>::max() - b ? std::numeric_limits<std::uint64_t>::max()
+                                                                     : a + b;
+        }
+
+        std::uint64_t at(std::uint64_t time) const {
+            std::uint64_t out = 0;
+
+            for (const auto& step : steps) {
+                if (step.time <= time)
+                    out = step.sum;
+            }
+
+            for (const auto& flow : flows) {
+                if (flow.since <= time)
+                    out = add(out, (time - flow.since) / flow.every * flow.amount);
+            }
+
+            return out;
+        }
+
+        /// The first time at which the total is at least `value`, if that is not after `end`.
+        std::optional<std::uint64_t> reaches(std::uint64_t value, std::uint64_t end) const {
+            if (at(end) < value)
+                return std::nullopt;
+
+            std::uint64_t begin = 0;
+
+            while (begin < end) {
+                const auto middle = begin + (end - begin) / 2;
+
+                if (at(middle) >= value)
+                    end = middle;
+                else
+                    begin = middle + 1;
+            }
+
+            return end;
+        }
+    };
+
+    Total read_total(jac::Object query) {
+        const auto& field = m_fields[field_index(m_fields, query.get<std::string>("path"))];
+
+        if (!field.timed || !std::holds_alternative<lvar::GCounter>(field.state))
+            throw std::runtime_error("total requires a timed counter");
+
+        Total out;
+        auto state = bottom_of(field.state);
+
+        for (const auto& entry : field.history) {
+            apply_state(state, entry.modification);
+            std::uint64_t sum = 0;
+
+            for (const auto& contribution : std::get<lvar::GCounter>(state)._totals)
+                sum = Total::add(sum, contribution.total);
+
+            out.steps.push_back({m_timeline->elapsed(entry.time), sum});
+        }
+
+        auto flows = query.get<jac::Array>("flows");
+        const auto flow_count = detail::length(flows);
+
+        for (std::uint32_t i = 0; i < flow_count; ++i) {
+            auto flow = flows.get<jac::Object>(i);
+            const auto every = detail::to_natural(flow.get<jac::Value>("every"));
+            const auto amount = detail::to_natural(flow.get<jac::Value>("amount"));
+            auto sources = flow.get<jac::Array>("sources");
+            const auto source_count = detail::length(sources);
+
+            if (every == 0)
+                throw std::runtime_error("flow without a period");
+
+            for (std::uint32_t j = 0; j < source_count; ++j) {
+                if (const auto since = established_at(sources.get<jac::Object>(j)))
+                    out.flows.push_back({*since, every, amount});
+            }
+        }
+
+        return out;
+    }
+
+    static bool observe_state(const Field& field, const State& state, jac::Object query) {
+        const auto kind = query.get<std::string>("kind");
         auto result = lvar::Observation::Invalid;
 
-        if (const auto* set = std::get_if<lvar::FiniteSet>(&field.state); set && kind == "containsAll") {
+        if (const auto* set = std::get_if<lvar::FiniteSet>(&state); set && kind == "containsAll") {
             result = set->contains_all(member_indices(field, query.get<jac::Array>("value")));
-        } else if (const auto* network = std::get_if<lvar::Network>(&field.state); network && kind == "connected") {
+        } else if (const auto* network = std::get_if<lvar::Network>(&state); network && kind == "connected") {
             result = network->connected(member_indices(field, query.get<jac::Array>("value")));
-        } else if (const auto* levels = std::get_if<lvar::Levels>(&field.state); levels && kind == "reachedBy") {
+        } else if (const auto* levels = std::get_if<lvar::Levels>(&state); levels && kind == "reachedBy") {
             auto value = query.get<jac::Object>("value");
             result = levels->reached_by(detail::to_natural(value.get<jac::Value>("devices")),
                                         detail::to_natural(value.get<jac::Value>("level")));
-        } else if (const auto* flag = std::get_if<lvar::Flag>(&field.state); flag && kind == "raised") {
+        } else if (const auto* flag = std::get_if<lvar::Flag>(&state); flag && kind == "raised") {
             result = flag->raised();
-        } else if (const auto* maximum = std::get_if<lvar::Maximum>(&field.state); maximum && kind == "atLeast") {
+        } else if (const auto* maximum = std::get_if<lvar::Maximum>(&state); maximum && kind == "atLeast") {
             result = maximum->at_least(detail::to_integer(query.get<jac::Value>("value")));
-        } else if (const auto* counter = std::get_if<lvar::GCounter>(&field.state); counter && kind == "atLeast") {
+        } else if (const auto* counter = std::get_if<lvar::GCounter>(&state); counter && kind == "atLeast") {
             result = counter->at_least(detail::to_natural(query.get<jac::Value>("value")));
         }
 
@@ -311,29 +524,12 @@ class Engine {
     }
 
     /**
-     * @brief Evaluate a module and run its pending jobs to completion.
-     * @param name Module name; other modules import it by this name.
+     * @brief Evaluate a prebundled synchronous script.
+     * @param name Source filename for diagnostics.
      */
     void eval(const std::string& code, const std::string& name) {
         m_machine->resetWatchdog();
-        auto promise = m_machine->eval(code, name, jac::EvalFlags::Module);
-        auto* context = m_machine->context().get();
-
-        while (JS_PromiseState(context, promise.getVal()) == JS_PROMISE_PENDING) {
-            JSContext* job = nullptr;
-            const auto result = JS_ExecutePendingJob(m_machine->runtime(), &job);
-
-            if (result < 0)
-                throw jac::ContextRef(job).getException();
-
-            if (result == 0)
-                throw std::runtime_error("definition did not settle");
-        }
-
-        if (JS_PromiseState(context, promise.getVal()) == JS_PROMISE_REJECTED) {
-            jac::Value error(context, JS_PromiseResult(context, promise.getVal()));
-            throw std::runtime_error(error.toString());
-        }
+        m_machine->eval(code, name);
     }
 
     jac::Value parse(const std::string& json) {
@@ -351,6 +547,7 @@ class Engine {
         // The allowed values are for the build probe; the runtime validates against them itself.
         module.addExport("choice", ff.newFunction([this](std::string name, jac::Value) { return choice(name); }));
         module.addExport("defineState", ff.newFunction([this](std::string json) { define_state(json); }));
+        module.addExport("timed", ff.newFunction([this](std::string path) { mark_timed(path); }));
         module.addExport("observe", ff.newFunction([this](std::string json) { return observe(json); }));
 
         module.addExport("className", ff.newFunction([this](std::string name) {
@@ -463,15 +660,69 @@ class Engine {
         return (value >> 32) == 0 && (value >> 16) < (value & 0xFFFF);
     }
 
-    static lvar::Change apply(std::vector<Field>& fields, const Modification& m) {
+    static lvar::Change apply(std::vector<Field>& fields, const Modification& m, std::uint64_t time) {
         if (m.field >= fields.size())
             return lvar::Change::Invalid;
 
         if (!m.has_writer() && m.writer != 0)
             return lvar::Change::Invalid;
 
-        auto& state = fields[m.field].state;
+        auto& field = fields[m.field];
 
+        if (!field.timed)
+            return apply_state(field.state, m);
+
+        auto state = field.state;
+        const auto change = apply_state(state, m);
+
+        // Nothing new, unless it happened before what made the state.
+        if (change == lvar::Change::Invalid ||
+            (change == lvar::Change::Unchanged && (field.history.empty() || field.history.back().time <= time)))
+            return change;
+
+        const auto order = [](const TimedModification& a, const TimedModification& b) {
+            return std::tie(a.time, a.modification.kind, a.modification.writer, a.modification.value) <
+                   std::tie(b.time, b.modification.kind, b.modification.writer, b.modification.value);
+        };
+        const TimedModification added{m, time};
+        field.history.insert(std::upper_bound(field.history.begin(), field.history.end(), added, order), added);
+
+        // Keep only what changes the state in the order of time.
+        field.state = bottom_of(field.state);
+        std::erase_if(field.history, [&](const TimedModification& entry) {
+            return apply_state(field.state, entry.modification) != lvar::Change::Changed;
+        });
+
+        return lvar::Change::Changed;
+    }
+
+    /// The empty state of the same definition.
+    static State bottom_of(const State& state) {
+        struct Visitor {
+            State operator()(const lvar::Flag&) const {
+                return lvar::Flag{};
+            }
+            State operator()(const lvar::FiniteSet& set) const {
+                return lvar::FiniteSet{set._member_count};
+            }
+            State operator()(const lvar::Maximum& maximum) const {
+                return lvar::Maximum{maximum._min, maximum._max};
+            }
+            State operator()(const lvar::GCounter& counter) const {
+                return lvar::GCounter{counter._max_per_writer};
+            }
+            State operator()(const lvar::Network& network) const {
+                return lvar::Network{network._leaders.size()};
+            }
+            State operator()(const lvar::Levels& levels) const {
+                return lvar::Levels{levels._max};
+            }
+        };
+
+        return std::visit(Visitor{}, state);
+    }
+
+    static lvar::Change apply_state(State& state, const Modification& m) {
         switch (m.kind) {
         case Modification::Kind::Include:
             if (auto* set = std::get_if<lvar::FiniteSet>(&state); set && m.value < set->_member_count)

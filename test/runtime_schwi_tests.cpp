@@ -360,6 +360,7 @@ void invalid_packets_do_not_change_flash_or_output() {
     game.sim.at(26ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
     wrong = bricks::tet::decode(valid);
     wrong.kind = bricks::tet::Envelope::Kind::Checkpoint;
+    wrong.times.assign(wrong.modifications.size(), 0);
     game.sim.at(27ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
     game.run(50ms);
     game.locked();

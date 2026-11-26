@@ -48,7 +48,7 @@ void button_door_describes_classes_and_bundles() {
 
     const auto& code = package.bundle("station", "example-button").code;
 
-    require(code.find("from \"tet\"") != std::string::npos, "bundles import the firmware runtime");
+    require(code.find("__tet.") != std::string::npos, "bundles use the firmware runtime");
     require(code.find("tet-native") == std::string::npos, "bundles do not embed the runtime");
     require(code.find("defineDeviceClass(\"door\"") == std::string::npos, "bundles exclude foreign classes");
 

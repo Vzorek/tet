@@ -1,6 +1,6 @@
 # Four-board hardware test
 
-`run_hardware.py` flashes and exercises the actual Tet JS Engine/Runner/Jaculus,
+`run_hardware.py` flashes and exercises the actual Tet JS Engine/Runner/mJaculus,
 Chronicler, and Disnet Flood over ESP-NOW channel 6. It requires Python with
 pyserial and esptool. Claim four ESP32-C3 boards together through benchd first.
 Use only paths returned by that current claim, renew while needed, and release
@@ -55,8 +55,7 @@ node tet/ts/build.mjs tet/design/lvars/button-door/manifest.json /tmp/tet-packag
 for role in north-station south-station west-station entrance; do
   idf.py -C tet/hardware_test -B /tmp/tet-hardware-build \
     -DTET_PACKAGE_DIR=/tmp/tet-package -DTET_ROLE="$role" \
-    -DTET_JACULUS_SOURCE=/tmp/tet-jaculus-v0.0.12 \
-    -DFETCHCONTENT_SOURCE_DIR_QUICKJS=/tmp/tet-quickjs build || break
+    -DFETCHCONTENT_SOURCE_DIR_MQUICKJS=/tmp/mquickjs build || break
   filename="$role"
   if [ "$role" = north-station ]; then filename=north; fi
   cp /tmp/tet-hardware-build/tet_hardware_test.bin "/tmp/tet-firmware/$filename.bin"
@@ -65,3 +64,19 @@ done
 
 The 2026-11-14 session tested the supplied prebuilt images; it did not rebuild them.
 See `evidence/RESULTS.md` for the actual outcome and limitations.
+
+For a one-board mQuickJS smoke check, build/flash the `north-station` image using
+the current benchd lease's console path. `smoke_mquickjs.py` appends 20 local
+inputs without erasing or checkpointing existing journal records, then verifies
+the exact sequence and journal replay after reboot:
+
+```sh
+python tet/hardware_test/smoke_mquickjs.py --port "$LAB_DUT_CONSOLE" \
+  --phase input --evidence /tmp/tet-mquickjs-smoke-NEW
+# Call benchd wait_ready for the current lease after the requested reboot.
+python tet/hardware_test/smoke_mquickjs.py --port "$LAB_DUT_CONSOLE" \
+  --phase recover --evidence /tmp/tet-mquickjs-smoke-NEW
+```
+
+Both phases must print `BOARD CHECK PASSED`. Release the lease afterward. This
+checks one device's runtime and persistence, not multi-board radio convergence.

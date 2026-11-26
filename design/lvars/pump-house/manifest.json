@@ -1,0 +1,11 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "pump-house", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "pump": { "entry": "classes/pump.ts", "adapters": { "example-button-lamp": "adapters/pump-button-lamp.ts" } },
+    "well": { "entry": "classes/well.ts", "adapters": { "example-button": "adapters/well-button.ts" } },
+    "boiler": { "entry": "classes/boiler.ts", "adapters": { "example-button": "adapters/boiler-button.ts" } },
+    "gauge": { "entry": "classes/gauge.ts", "adapters": { "example-board": "adapters/gauge-board.ts" } }
+  }
+}

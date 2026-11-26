@@ -1,0 +1,447 @@
+// One image for every board: what a board plays follows from the setup and its MAC. Inputs, outputs
+// and root commands go over the serial console, one command per line.
+#include "bricks/disnet/esp_now.hpp"
+#include "bricks/disnet/flood.hpp"
+#include "bricks/tet/node.hpp"
+
+#include "driver/usb_serial_jtag.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Transport = bricks::disnet::esp_now::EspNow;
+using Router = bricks::disnet::Flood<Transport>;
+using Packet = bricks::disnet::TransportPacket<Transport::Address>;
+using bricks::tet::Device;
+using bricks::tet::Node;
+
+constexpr const char* hardware = "c3-console";
+constexpr std::uint8_t radio_channel = 6;
+/// BENCH ONLY, remove for the field: the lowest power allowed (8 × 0.25 dBm = 2 dBm), because the bench hub cannot
+/// power several boards transmitting at full power. Goes together with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER in
+/// sdkconfig.defaults.
+constexpr std::int8_t radio_power = 8;
+constexpr std::size_t max_queued_packets = 32;
+constexpr TickType_t loop_period = pdMS_TO_TICKS(20);
+
+/// Packets from the ESP-NOW callback, drained by the main loop.
+std::mutex incoming_mutex;
+std::deque<Packet> incoming;
+
+struct Stats {
+    std::map<char, unsigned> sent; ///< By packet kind.
+    unsigned received = 0;
+    unsigned overflowed = 0;
+    std::int64_t longest_loop_us = 0;
+};
+
+Stats stats;
+
+/// Test aids: pretend that some boards are out of reach, or that the radio loses packets.
+struct Reach {
+    std::set<std::uint64_t> allowed; ///< Empty for everyone.
+    bool isolated = false;
+    unsigned loss_percent = 0;
+
+    bool hears(std::uint64_t mac) const {
+        return !isolated && (allowed.empty() || allowed.contains(mac)) && esp_random() % 100 >= loss_percent;
+    }
+};
+
+Reach reach;
+
+std::uint64_t to_u64(const std::uint8_t* mac) {
+    std::uint64_t out = 0;
+
+    for (int i = 0; i < 6; ++i)
+        out = (out << 8) | mac[i];
+
+    return out;
+}
+
+std::uint64_t device_mac() {
+    std::uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+    return to_u64(mac);
+}
+
+std::uint64_t random_u64() {
+    return (std::uint64_t{esp_random()} << 32) | esp_random();
+}
+
+std::uint64_t now_ms() {
+    return static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+}
+
+void init_radio() {
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    wifi_init_config_t wifi = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&wifi));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    ESP_ERROR_CHECK(esp_wifi_set_channel(radio_channel, WIFI_SECOND_CHAN_NONE));
+    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(radio_power));
+
+    ESP_ERROR_CHECK(esp_now_init());
+    esp_now_peer_info_t peer{};
+    std::memset(peer.peer_addr, 0xFF, sizeof(peer.peer_addr));
+    peer.channel = radio_channel;
+    peer.ifidx = WIFI_IF_STA;
+    ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+}
+
+const esp_partition_t* find_partition(const char* label) {
+    const auto* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label);
+
+    if (!partition)
+        throw std::runtime_error(std::string("missing partition ") + label);
+
+    return partition;
+}
+
+bool load_is_root() {
+    nvs_handle_t nvs;
+    std::uint8_t value = 0;
+
+    if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
+        nvs_get_u8(nvs, "root", &value);
+        nvs_close(nvs);
+    }
+
+    return value != 0;
+}
+
+void store_is_root(bool is_root) {
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_set_u8(nvs, "root", is_root));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+}
+
+/// BENCH ONLY: whom to hear survives restarts, so that a restarted board never hears boards outside the test.
+/// An image flashed without erasing NVS keeps it too; `hear` without addresses clears it.
+void load_allowed() {
+    nvs_handle_t nvs;
+
+    if (nvs_open("tet", NVS_READONLY, &nvs) != ESP_OK)
+        return;
+
+    std::uint64_t macs[32];
+    std::size_t size = sizeof(macs);
+
+    if (nvs_get_blob(nvs, "hear", macs, &size) == ESP_OK)
+        reach.allowed.insert(macs, macs + size / sizeof(macs[0]));
+
+    nvs_close(nvs);
+}
+
+void store_allowed() {
+    std::vector<std::uint64_t> macs(reach.allowed.begin(), reach.allowed.end());
+    macs.resize(std::min<std::size_t>(macs.size(), 32));
+
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
+
+    if (macs.empty())
+        nvs_erase_key(nvs, "hear");
+    else
+        ESP_ERROR_CHECK(nvs_set_blob(nvs, "hear", macs.data(), macs.size() * sizeof(macs[0])));
+
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+}
+
+void restart() {
+    printf("TET RESTARTING\n");
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_restart();
+}
+
+void print_status(Node& node, bool is_root) {
+    auto& device = node.device();
+    const auto& state = device.state();
+    const auto* runner = device.runner();
+    const auto* relay = device.relay();
+
+    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx boundaries=%u running=%d "
+           "clock=%d time=%llu items=%u records=%u seen=%u relay=%d received=%u overflowed=%u sent=",
+           device_mac(), is_root, state.seq, state.session, state.run,
+           static_cast<unsigned>(state.timeline._boundaries.size()), state.timeline.running(),
+           device.clock()._synchronized, device.clock().now(now_ms()),
+           static_cast<unsigned>(node.library().items().size()), static_cast<unsigned>(device.journal().size()),
+           static_cast<unsigned>(runner  ? runner->_seen.size()
+                                 : relay ? relay->_seen.size()
+                                         : 0),
+           relay != nullptr, stats.received, stats.overflowed);
+
+    for (const auto& [kind, count] : stats.sent)
+        printf("%c:%u,", kind, count);
+
+    printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" output=%s\n",
+           static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
+           static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
+           static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.render().value_or("null").c_str());
+    fflush(stdout);
+    stats.longest_loop_us = 0;
+}
+
+/// Console commands. Every one is answered with a line starting with TET OK, or TET ERROR.
+class Console {
+  public:
+    Console(Node& node, bool is_root) : m_node(node), m_is_root(is_root) {}
+
+    void poll() {
+        char buffer[64];
+        int count;
+
+        while ((count = usb_serial_jtag_read_bytes(buffer, sizeof(buffer), 0)) > 0) {
+            for (int i = 0; i < count; ++i) {
+                if (buffer[i] != '\n') {
+                    m_line += buffer[i];
+                    continue;
+                }
+
+                execute();
+                m_line.clear();
+            }
+        }
+    }
+
+  private:
+    Node& m_node;
+    bool m_is_root;
+    std::string m_line;
+    std::vector<std::uint8_t> m_data;
+
+    void execute() {
+        std::istringstream in(m_line);
+        std::string name;
+        in >> name;
+
+        try {
+            run(name, in);
+        } catch (const std::exception& error) {
+            printf("TET ERROR %s: %s\n", name.c_str(), error.what());
+        }
+
+        fflush(stdout);
+    }
+
+    static std::uint64_t read_hex(std::istringstream& in) {
+        std::string text;
+        in >> text;
+        return std::strtoull(text.c_str(), nullptr, 16);
+    }
+
+    void run(const std::string& name, std::istringstream& in) {
+        std::uint64_t result = 0;
+
+        if (name.empty())
+            return;
+
+        if (name == "status") {
+            print_status(m_node, m_is_root);
+            return;
+        }
+
+        if (name == "data") {
+            std::string hex;
+            in >> hex;
+
+            for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
+                m_data.push_back(static_cast<std::uint8_t>(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
+
+            result = m_data.size();
+        } else if (name == "put") {
+            const auto data = std::move(m_data);
+            m_data.clear();
+            result = m_node.library().put(data);
+        } else if (name == "has") {
+            result = m_node.library().contains(read_hex(in));
+        } else if (name == "create") {
+            result = m_node.create_session(read_hex(in), now_ms());
+        } else if (name == "load") {
+            m_node.load_session(read_hex(in), now_ms());
+        } else if (name == "start") {
+            m_node.start(now_ms());
+        } else if (name == "pause") {
+            m_node.pause(now_ms());
+        } else if (name == "in") {
+            std::string event;
+            in >> event;
+            result = m_node.input(event, now_ms());
+        } else if (name == "checkpoint") {
+            m_node.device().runner()->checkpoint();
+        } else if (name == "root") {
+            store_is_root(read_hex(in) != 0);
+        } else if (name == "isolate") {
+            reach.isolated = read_hex(in) != 0;
+        } else if (name == "hear") {
+            // Together with the radio callback, which reads this.
+            std::lock_guard lock(incoming_mutex);
+            reach.allowed.clear();
+            std::uint64_t mac;
+
+            while ((mac = read_hex(in)) != 0)
+                reach.allowed.insert(mac);
+
+            store_allowed();
+        } else if (name == "loss") {
+            reach.loss_percent = static_cast<unsigned>(read_hex(in));
+        } else if (name == "wipe") {
+            for (const auto* label : {"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"}) {
+                const auto* partition = find_partition(label);
+                ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
+            }
+
+            restart();
+        } else if (name == "wipelib") {
+            for (const auto* label : {"tet_lib_a", "tet_lib_b"}) {
+                const auto* partition = find_partition(label);
+                ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
+            }
+
+            restart();
+        } else if (name == "peers") {
+            for (const auto& [mac, peer] : m_node.replicator()._peers)
+                printf("TET PEER %012llx %s root=%d %llu ms ago\n", mac, peer.hardware.c_str(), peer.is_root,
+                       now_ms() - peer.heard_ms);
+
+            result = m_node.replicator()._peers.size();
+        } else if (name == "restart") {
+            restart();
+        } else if (name == "crash") {
+            abort();
+        } else {
+            throw std::runtime_error("unknown command");
+        }
+
+        printf("TET OK %s %llx\n", name.c_str(), result);
+    }
+};
+
+[[noreturn]] void run() {
+    init_radio();
+
+    auto& transport = Transport::singleton();
+    Router router(transport, Router::Config{.ttl = Device::push_ttl});
+    transport.register_callback([](Packet packet) {
+        std::lock_guard lock(incoming_mutex);
+
+        if (!reach.hears(to_u64(packet.source.data())))
+            return;
+
+        if (incoming.size() < max_queued_packets)
+            incoming.push_back(std::move(packet));
+        else
+            ++stats.overflowed;
+    });
+
+    const bool is_root = load_is_root();
+    Node node({find_partition("tet_control"), find_partition("tet_log"), find_partition("tet_lib_a"),
+               find_partition("tet_lib_b")},
+              device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
+
+    const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+        if (reach.isolated)
+            return;
+
+        ++stats.sent[static_cast<char>(bytes[0])];
+        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
+    };
+    node.send = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, Device::push_ttl); };
+    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, 0); };
+    router.register_callback([&](Packet packet) {
+        ++stats.received;
+        node.receive(packet.payload, now_ms());
+    });
+
+    Console console(node, is_root);
+    std::string shown = "?";
+
+    printf("TET READY %012llx root=%d reset=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()));
+    fflush(stdout);
+
+    while (true) {
+        const auto began = esp_timer_get_time();
+
+        try {
+            std::deque<Packet> batch;
+            {
+                std::lock_guard lock(incoming_mutex);
+                batch.swap(incoming);
+            }
+
+            for (const auto& packet : batch)
+                router.handle_packet(packet);
+
+            node.poll(now_ms());
+            console.poll();
+
+            const auto output = node.render().value_or("null");
+
+            if (output != shown) {
+                shown = output;
+                printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
+                fflush(stdout);
+            }
+        } catch (const std::exception& error) {
+            printf("TET FAIL %s\n", error.what());
+            fflush(stdout);
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+
+        stats.longest_loop_us = std::max(stats.longest_loop_us, esp_timer_get_time() - began);
+        vTaskDelay(loop_period);
+    }
+}
+
+} // namespace
+
+extern "C" void app_main() {
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 2048};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    ESP_ERROR_CHECK(nvs_flash_init());
+    load_allowed();
+
+    try {
+        run();
+    } catch (const std::exception& error) {
+        while (true) {
+            printf("TET FAIL boot: %s\n", error.what());
+            fflush(stdout);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+}

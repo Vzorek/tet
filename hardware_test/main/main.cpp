@@ -270,6 +270,7 @@ void run(bricks::chronicler::Chronicler& log, bricks::tet::Runner& runner, Route
 
 extern "C" void app_main() {
     try {
+        init_console();
         init_radio();
 
         auto& transport = Transport::singleton();
@@ -290,7 +291,6 @@ extern "C" void app_main() {
         bricks::tet::Runner runner(journal, run_id, game_package::id, device_mac(), bundle.code, role.choices,
                                    role.class_name, Router::max_payload_size, package.paused_events);
 
-        init_console();
         run(log, runner, router);
     } catch (const std::exception& error) {
         printf("TET FAIL %s\n", error.what());

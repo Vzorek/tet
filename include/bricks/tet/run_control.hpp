@@ -44,6 +44,20 @@ struct Timeline {
     }
 
     /**
+     * @brief Game time at a time: for how long the run had been running.
+     */
+    std::uint64_t elapsed(std::uint64_t time) const {
+        std::uint64_t out = 0;
+
+        for (std::size_t i = 0; i < _boundaries.size() && _boundaries[i] < time; i += 2) {
+            const bool ended = i + 1 < _boundaries.size() && _boundaries[i + 1] < time;
+            out += (ended ? _boundaries[i + 1] : time) - _boundaries[i];
+        }
+
+        return out;
+    }
+
+    /**
      * @brief Start or pause, depending on the current phase.
      * @throws std::runtime_error If the run has been paused too often.
      */

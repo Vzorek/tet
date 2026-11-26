@@ -1,0 +1,198 @@
+"""Drives boards running tet/firmware over benchd lease paths. Meant to run under `benchd lease ... -- python`."""
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+
+import serial
+
+
+class BoardError(RuntimeError):
+    pass
+
+
+class Board:
+    """One leased board. Reopens its port when the board resets and drops off USB."""
+
+    def __init__(self, name, path, log):
+        assert path.startswith('/run/benchd/'), 'only lease paths may be used'
+        self.name, self.path, self.log = name, path, log
+        self.port, self.buffer, self.lines = None, '', []
+        self.output, self.mac, self.fails = None, None, []
+
+    def flash(self, build, erase=False, reset='hard-reset', attempts=3):
+        # A watchdog reset drops the board off USB, and not every host finds it again.
+        command = [sys.executable, '-m', 'esptool', '--chip', 'esp32c3', '--port', self.path, '--before', 'usb-reset',
+                   '--after', reset, 'write-flash', '--flash-size', '4MB', *(['--erase-all'] if erase else []),
+                   '0x0', f'{build}/bootloader/bootloader.bin',
+                   '0x8000', f'{build}/partition_table/partition-table.bin',
+                   '0x10000', f'{build}/tet_firmware.bin']
+        for attempt in range(attempts):
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.log(f'{self.name}: flashing -> {result.returncode}')
+            if result.returncode == 0:
+                return
+            self.log(result.stdout[-2000:])
+            subprocess.run(['benchd', 'wait-ready'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        raise BoardError(f'{self.name}: flashing failed')
+
+    def open(self, timeout=40):
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                self.close()
+                self.port = serial.Serial(self.path, 115200, timeout=0)
+                return
+            except (serial.SerialException, OSError) as error:
+                if time.monotonic() > end:
+                    raise BoardError(f'{self.name}: does not come back: {error}') from error
+                subprocess.run(['benchd', 'wait-ready', '--settle', '1s'], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+                time.sleep(.5)
+
+    def close(self):
+        if self.port:
+            try:
+                self.port.close()
+            except OSError:
+                pass
+        self.port = None
+
+    def pump(self):
+        if not self.port:
+            return
+        try:
+            data = self.port.read(8192)
+        except (serial.SerialException, OSError):
+            self.log(f'{self.name}: port lost, reopening')
+            self.open()
+            return
+        self.buffer += data.decode(errors='replace')
+        while '\n' in self.buffer:
+            line, self.buffer = self.buffer.split('\n', 1)
+            line = line.strip()
+            if not line:
+                continue
+            self.log(f'{self.name}< {line}')
+            # Boot output may end mid-line before a reply.
+            if 'TET ' in line:
+                line = line[line.index('TET '):]
+            if line.startswith('TET OUTPUT '):
+                self.output = line.split(' ', 3)[3]
+            if line.startswith('TET READY '):
+                self.mac = int(line.split()[2], 16)
+            if 'TET FAIL' in line or 'Guru Meditation' in line or 'abort()' in line or 'assert failed' in line:
+                self.fails.append(line)
+            self.lines.append(line)
+
+    def write(self, text):
+        for attempt in range(3):
+            try:
+                self.port.write((text + '\n').encode())
+                self.port.flush()
+                return
+            except (serial.SerialException, OSError):
+                self.open()
+        raise BoardError(f'{self.name}: cannot write')
+
+
+class Bench:
+    def __init__(self, boards, log):
+        self.boards, self.log = boards, log
+
+    def wait(self, seconds=None, until=None, limit=20):
+        end = time.monotonic() + (seconds if seconds is not None else limit)
+        while time.monotonic() < end:
+            for board in self.boards:
+                board.pump()
+            if until and until():
+                return True
+            time.sleep(.005)
+        return until is None
+
+    def command(self, board, text, timeout=8):
+        """Run a command, returning the number it answers with."""
+        name = text.split()[0]
+        start = len(board.lines)
+        if not text.startswith('data'):
+            self.log(f'{board.name}> {text}')
+        board.write(text)
+        found = []
+
+        def answered():
+            for line in board.lines[start:]:
+                if line.startswith(f'TET OK {name} ') or line.startswith(f'TET ERROR {name}:'):
+                    found.append(line)
+            return bool(found)
+
+        if not self.wait(until=answered, limit=timeout):
+            raise BoardError(f'{board.name}: no answer to {text[:40]}')
+        if found[0].startswith('TET ERROR'):
+            raise BoardError(f'{board.name}: {found[0]}')
+        return int(found[0].split()[3], 16)
+
+    def status(self, board, timeout=8):
+        start = len(board.lines)
+        board.write('status')
+        found = []
+
+        def answered():
+            found.extend(line for line in board.lines[start:] if line.startswith('TET STATUS '))
+            return bool(found)
+
+        if not self.wait(until=answered, limit=timeout):
+            raise BoardError(f'{board.name}: no status')
+        head, output = found[0].split(' output=', 1)
+        values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', head))
+        out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'run') else v.strip('"')
+               for k, v in values.items()}
+        out['sent'] = {k: int(n) for k, n in re.findall(r'(\w):(\d+)', values.get('sent', ''))}
+        out['output'] = output
+        return out
+
+    def restart(self, board, text='restart'):
+        """Restart a board and wait until it runs again."""
+        start = len(board.lines)
+        self.log(f'{board.name}> {text}')
+        board.write(text)
+        ready = lambda: any(line.startswith('TET READY') for line in board.lines[start:])
+        if not self.wait(until=ready, limit=30):
+            # The greeting may be lost while USB comes back.
+            board.open()
+            if self.status(board)['uptime'] > 35000:
+                raise BoardError(f'{board.name}: did not restart')
+
+    def put(self, board, data):
+        for i in range(0, len(data), 64):
+            self.command(board, 'data ' + data[i:i + 64].hex())
+        return self.command(board, 'put')
+
+
+def string(text):
+    raw = text.encode()
+    return struct.pack('<H', len(raw)) + raw
+
+
+def setup(name, revision, game, entries):
+    out = b'S\x01' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
+    for mac, class_name, choices in entries:
+        out += struct.pack('<Q', mac) + string(class_name) + struct.pack('<H', len(choices))
+        for key, value in choices.items():
+            out += string(key) + string(value)
+    return out
+
+
+def leased_boards(log):
+    paths = {k: v for k, v in sorted(os.environ.items()) if re.fullmatch(r'LAB_\w+_CONSOLE', k)}
+    return [Board(name, path, log) for name, path in zip('ABCDE', paths.values())]
+
+
+def make_log(filename):
+    out, start = open(filename, 'w', buffering=1), time.monotonic()
+
+    def log(text):
+        out.write(f'{time.monotonic() - start:8.3f} {text}\n')
+
+    return log

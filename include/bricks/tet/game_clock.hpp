@@ -51,12 +51,19 @@ struct GameClock {
 
     /**
      * @brief Note a time that has passed. A clock that is behind it is wrong, and given up.
+     *
+     * While the clock is unknown, `now` is the least it can be.
      */
     void passed(std::uint64_t time, std::uint64_t local_ms) {
         _earliest = std::max(_earliest, time);
 
-        if (now(local_ms) + tolerance_ms < time)
-            _synchronized = false;
+        if (_synchronized && now(local_ms) + tolerance_ms >= time)
+            return;
+
+        _synchronized = false;
+
+        if (now(local_ms) < time)
+            _offset = static_cast<std::int64_t>(time) - static_cast<std::int64_t>(local_ms);
     }
 };
 

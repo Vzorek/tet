@@ -1,5 +1,7 @@
 // Compile-time contract checks, not runtime/convergence tests.
-import { all, defineDeviceClass, defineState, LVar, operations, render } from './interface';
+import {
+  all, defineDeviceClass, defineState, elapsed, every, LVar, minutes, operations, render, seconds, since, total,
+} from './interface';
 
 const state = defineState({
   puzzle: LVar.record({
@@ -33,6 +35,16 @@ paths.connected(['castle']);
 skills.reach(1, 'other-device');
 // @ts-expect-error There is no exact current-level read.
 skills.get();
+
+const pumped = total(supplies, every(seconds(10), state.puzzle.complete.raised(), 2));
+root.render({ full: render.choose(all(pumped.atLeast(50), elapsed(minutes(5))), true, false) });
+since(pumped.atLeast(10), seconds(30));
+// @ts-expect-error Only counters can be filled.
+total(state.progress);
+// @ts-expect-error Flows depend on thresholds, not on values.
+every(seconds(1), state.puzzle.complete);
+// @ts-expect-error There is no exact current value.
+pumped.get();
 
 root.derive('complete-puzzle', all(
   state.puzzle.pressed.containsAll(['north', 'south']),

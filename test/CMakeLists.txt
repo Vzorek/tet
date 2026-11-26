@@ -50,14 +50,10 @@ endif()
 add_test(NAME mechanics_schwi_tests COMMAND mechanics_schwi_tests)
 set_tests_properties(mechanics_schwi_tests PROPERTIES TIMEOUT 30)
 
-option(TET_BUILD_RUNTIME_TESTS "Build real Jaculus/Chronicler/Schwi integration" ON)
+option(TET_BUILD_RUNTIME_TESTS "Build real mJaculus/Chronicler/Schwi integration" ON)
 if (TET_BUILD_RUNTIME_TESTS)
     enable_language(C)
-    include(FetchContent)
-    FetchContent_Declare(jac_machine
-        GIT_REPOSITORY https://github.com/jaculus-org/Jaculus-machine.git
-        GIT_TAG 6208a5b1e0f256eeebf0d73dbc974aa014c2bed0)
-    FetchContent_MakeAvailable(jac_machine)
+    add_subdirectory(../../mjaculus mjaculus_build)
     find_program(NODE_EXECUTABLE node REQUIRED)
     set(TET_NODE_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/../ts/node_modules" CACHE PATH "Installed esbuild and TypeScript modules")
     include(../cmake/runtime_source.cmake)
@@ -66,14 +62,14 @@ if (TET_BUILD_RUNTIME_TESTS)
 
     # One game package per example game: <game>/package.hpp in namespace <game>_package.
     set(GAME_PACKAGES)
-    foreach(game beacon button-door expedition flood-watch radio-line river-crossing)
+    foreach(game beacon button-door expedition flood-watch pump-house radio-line river-crossing)
         string(REPLACE "-" "_" game_namespace "${game}_package")
         file(GLOB_RECURSE game_sources CONFIGURE_DEPENDS ../design/lvars/${game}/*.ts)
         add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${game}/package.hpp
             COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/build.mjs
                 ${CMAKE_CURRENT_SOURCE_DIR}/../design/lvars/${game}/manifest.json
                 ${CMAKE_CURRENT_BINARY_DIR}/${game} ${TET_NODE_MODULES} ${game_namespace}
-            DEPENDS ${game_sources} ../ts/build.mjs ../ts/runtime.js
+            DEPENDS ${game_sources} ../ts/build.mjs ../ts/runtime.js ../ts/mquickjs.mjs
                 ../design/lvars/interface.d.ts ../design/lvars/${game}/manifest.json
             VERBATIM)
         list(APPEND GAME_PACKAGES ${CMAKE_CURRENT_BINARY_DIR}/${game}/package.hpp)
@@ -92,12 +88,13 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${CMAKE_CURRENT_BINARY_DIR}/beacon
         ${CMAKE_CURRENT_BINARY_DIR}/button-door ${CMAKE_CURRENT_BINARY_DIR}/expedition
         ${CMAKE_CURRENT_BINARY_DIR}/radio-line ${CMAKE_CURRENT_BINARY_DIR}/river-crossing
-        ${CMAKE_CURRENT_BINARY_DIR}/flood-watch)
+        ${CMAKE_CURRENT_BINARY_DIR}/flood-watch ${CMAKE_CURRENT_BINARY_DIR}/pump-house)
 
     # Tet itself is header-only; only Chronicler needs compiling for the host.
     add_library(tet_runtime STATIC ../../chronicler/chronicler.cpp)
+    add_dependencies(tet_runtime tet_runtime_source)
     target_include_directories(tet_runtime PUBLIC ../include ${GENERATED_DIR} ../../chronicler/include host_flash)
-    target_link_libraries(tet_runtime PUBLIC jac-machine)
+    target_link_libraries(tet_runtime PUBLIC mjaculus::mjaculus)
     add_executable(runtime_schwi_tests runtime_schwi_tests.cpp)
     add_dependencies(runtime_schwi_tests game_packages)
     target_include_directories(runtime_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
@@ -126,6 +123,14 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_compile_options(gossip_schwi_tests PRIVATE -O2)
     add_test(NAME gossip_schwi_tests COMMAND gossip_schwi_tests)
     set_tests_properties(gossip_schwi_tests PROPERTIES TIMEOUT 120)
+
+    add_executable(time_schwi_tests time_schwi_tests.cpp)
+    add_dependencies(time_schwi_tests game_packages)
+    target_include_directories(time_schwi_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(time_schwi_tests PRIVATE tet_runtime schwi)
+    target_compile_options(time_schwi_tests PRIVATE -O2)
+    add_test(NAME time_schwi_tests COMMAND time_schwi_tests)
+    set_tests_properties(time_schwi_tests PROPERTIES TIMEOUT 120)
 
     add_executable(field_schwi_tests field_schwi_tests.cpp)
     add_dependencies(field_schwi_tests game_packages)

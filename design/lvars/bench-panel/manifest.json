@@ -1,0 +1,8 @@
+{
+  "formatVersion": "tet-game-1",
+  "game": { "name": "bench-panel", "revision": 1 },
+  "state": "shared/state.ts",
+  "classes": {
+    "panel": { "entry": "classes/panel.ts", "adapters": { "c3-console": "adapters/console.ts" } }
+  }
+}

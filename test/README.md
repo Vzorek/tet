@@ -117,6 +117,10 @@ revisions.
 `gossip_schwi_tests` covers the exchange between neighbours, its traffic, circular buffers,
 and a walking transceiver that links two stations.
 
+`time_schwi_tests` covers thresholds over game time with `pump-house`: exact moments, the
+same result for every order of arrival with restarts and checkpoints, that nothing is taken
+back, and boards that catch up after being out of reach or off.
+
 `field_schwi_tests` plays whole games of `flood-watch`: 18 stations at ten places that
 cannot hear each other, and eight walking players whose badges are the only link. Players
 choose where to go by what their badge shows. It covers distribution, play to the end with

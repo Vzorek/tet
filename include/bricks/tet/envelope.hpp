@@ -18,7 +18,7 @@ namespace bricks::tet {
  * Wire format, little endian: 'T', u8 version, u8 kind, u64 run, u64 definition,
  * u64 origin, u64 sequence, u64 schema, u16 count, count x {u16 field, u8 kind,
  * u64 value, u64 writer}, u64 time, then for checkpoints u16 boundaries,
- * u16 seen, seen x {u64, u64}.
+ * count x u64 time, u16 seen, seen x {u64, u64}.
  */
 struct Envelope {
     /**
@@ -44,12 +44,13 @@ struct Envelope {
     std::set<Id> seen;
     std::uint64_t time = 0;       ///< Game clock of the event, 0 if unknown; for checkpoints the latest one covered.
     std::uint16_t boundaries = 0; ///< Checkpoint: length of the timeline it was made under.
+    std::vector<std::uint64_t> times = {}; ///< Checkpoint: time of each modification.
 };
 
 namespace detail {
 
 constexpr std::uint8_t envelope_magic = 'T';
-constexpr std::uint8_t envelope_version = 2;
+constexpr std::uint8_t envelope_version = 3;
 constexpr std::size_t envelope_max_count = 65535;
 constexpr std::size_t modification_wire_size = 2 + 1 + 8 + 8;
 constexpr std::size_t modification_id_wire_size = 8 + 8;
@@ -85,6 +86,13 @@ inline std::vector<std::uint8_t> encode(const Envelope& record) {
 
     if (record.kind == Envelope::Kind::Checkpoint) {
         detail::put(out, record.boundaries, 2);
+
+        if (record.times.size() != record.modifications.size())
+            throw std::runtime_error("checkpoint without times");
+
+        for (const auto time : record.times)
+            detail::put(out, time, 8);
+
         detail::put(out, record.seen.size(), 2);
 
         for (const auto& [origin, sequence] : record.seen) {
@@ -138,6 +146,9 @@ inline Envelope decode(std::span<const std::uint8_t> bytes) {
 
     if (out.kind == Envelope::Kind::Checkpoint) {
         out.boundaries = static_cast<std::uint16_t>(in.get(2));
+
+        for (std::size_t i = 0; i < count; ++i)
+            out.times.push_back(in.get(8));
 
         const auto seen_count = in.get(2);
 

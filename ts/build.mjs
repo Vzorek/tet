@@ -8,6 +8,7 @@
 //   package.hpp   the package embedded as C++, for host tests and test firmware
 //   bundles/      each bundle's JavaScript, for inspection
 import fs from 'node:fs';
+import { lowerScript, firmwareInterfacePlugin } from './mquickjs.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -67,6 +68,7 @@ export const choice = (name, allowed) => { probe.choices.push({ name, allowed })
 export const defineState = json => { probe.schemas.push(json); };
 export const className = name => { probe.classNames.push(name); };
 export const install = () => { probe.installs++; };
+export const timed = () => {};
 export const observe = () => false;
 `;
 
@@ -84,10 +86,9 @@ async function bundleFor(className, adapter) {
     ...common,
     stdin: entryFor(className, adapter),
     metafile: true,
-    external: ['tet', 'tet-native'],
-    plugins: [{ name: 'tet-interface', setup(b) {
-      b.onResolve({ filter: /\/interface$/ }, () => ({ path: 'tet', external: true }));
-    } }],
+    format: 'iife',
+    target: 'esnext',
+    plugins: [firmwareInterfacePlugin()],
   });
 
   const inputs = Object.keys(result.metafile.inputs).map(p => path.resolve(root, p));
@@ -97,7 +98,7 @@ async function bundleFor(className, adapter) {
   for (const [other, filename] of entries)
     if (other !== className && inputs.includes(filename)) fail(`${className}: imports class ${other}`);
 
-  return { code: result.outputFiles[0].text, inputs };
+  return { code: lowerScript(ts, result.outputFiles[0].text), inputs };
 }
 
 // Probe: the same bundle with the real runtime and a recording native stub, run in Node.

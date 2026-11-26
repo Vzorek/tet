@@ -403,6 +403,7 @@ void a_relay_is_a_circular_buffer() {
     require(!relay->receive(encode(wrong)), "another game");
     wrong = event(2, 1);
     wrong.kind = Envelope::Kind::Checkpoint;
+    wrong.times.assign(1, 0);
     require(!relay->receive(encode(wrong)), "a checkpoint");
     require(!relay->receive(std::vector<std::uint8_t>{'T', 2}), "noise");
 }
