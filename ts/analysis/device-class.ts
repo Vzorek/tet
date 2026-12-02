@@ -303,6 +303,27 @@ export function readDeviceClasses(
     return node;
   }
 
+  // `{ hosts: ["box"], stateOnly: ["peek"] }`: names are resolved once every class is known.
+  function proxiedOptions(node: ts.Expression) {
+    const options = properties(node, ["hosts", "stateOnly"], "proxied class options");
+    const names = (key: string, required: boolean) => {
+      const input = options.get(key);
+      if (!input) {
+        if (required) fail(node, `A proxied class requires ${key}.`);
+        return { values: [] as string[], nodes: [] as ts.Expression[] };
+      }
+      const list = expr.resolve(input);
+      if (!ts.isArrayLiteralExpression(list)) fail(input, `Declare proxied ${key} as a static array of names.`);
+      const values = list.elements.map(element => nameOf(element, `proxied ${key} entry`));
+      if (new Set(values).size !== values.length) fail(input, `Proxied ${key} lists a name twice.`);
+      if (required && !values.length) fail(input, `A proxied class requires at least one host class.`);
+      return { values, nodes: [...list.elements] };
+    };
+    const hosts = names("hosts", true);
+    const stateOnly = names("stateOnly", false);
+    return { node, hosts: hosts.values, hostNodes: hosts.nodes, stateOnly: stateOnly.values, stateOnlyNodes: stateOnly.nodes };
+  }
+
   function properties(
     input: ts.Expression | undefined, keys: readonly string[], label: string,
   ): Map<string, ts.Expression> {
@@ -392,14 +413,24 @@ export function readDeviceClasses(
   const classes = constructors.map(definition => {
     const [nameNode, schemaNode, optionsNode] = definition.arguments!;
     const name = nameOf(nameNode, "device-class name");
-    const options = optionsNode && properties(optionsNode, ["singleton"], "device class options");
+    const options = optionsNode && properties(optionsNode, ["singleton", "proxied"], "device class options");
     const singletonNode = options && options.get("singleton");
     const singleton = singletonNode ? expr.literal(singletonNode) : false;
     if (typeof singleton !== "boolean") fail(singletonNode, "Use a literal boolean singleton option.");
-    return { definition, name, singleton, schemaNode };
+    const proxiedNode = options && options.get("proxied");
+    const proxied = proxiedNode && proxiedOptions(proxiedNode);
+    if (proxied && singleton) fail(proxiedNode, "A proxied class runs on cards; it cannot be the singleton.");
+    return { definition, name, singleton, schemaNode, proxied };
   }).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
   const names = new Set<string>();
   let singletonClass: ts.NewExpression | undefined;
+  for (const { proxied } of classes) {
+    for (const [index, host] of (proxied?.hosts ?? []).entries()) {
+      const target = classes.find(item => item.name === host);
+      if (!target) fail(proxied!.hostNodes[index], `Proxied class host "${host}" is not a device class of this package.`);
+      if (target.proxied) fail(proxied!.hostNodes[index], `Proxied class host "${host}" is itself proxied; a host must be a board.`);
+    }
+  }
   for (const { definition, name, singleton } of classes) {
     if (names.has(name)) fail(definition, `Duplicate device class "${name}".`);
     names.add(name);
@@ -409,9 +440,15 @@ export function readDeviceClasses(
     }
   }
 
-  const games = classes.map(({ definition, name, singleton, schemaNode }, index) => {
+  const games = classes.map(({ definition, name, singleton, schemaNode, proxied }, index) => {
     const classInfo = { name, code: index + 1, singleton };
     const game: NativeGame = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
+    if (proxied) {
+      game.proxied = {
+        hosts: proxied.hosts.map(host => classes.findIndex(item => item.name === host)),
+        stateOnly: proxied.stateOnly, node: proxied.node,
+      };
+    }
     const resolved = expr.resolve(schemaNode);
     const legacy = ts.isCallExpression(resolved) && callKind(resolved) === "object";
     if (legacy) game.legacyObject = true;
@@ -898,7 +935,9 @@ export function readDeviceClasses(
       .filter(field => field.scope !== "environment" || game.classInfo!.singleton)
       .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
     game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
-    game.targets = [...environmentTargets, ...game.targets.filter(target => target.scope !== "environment")];
+    // A card has no radio: it never sees environment fields, so a proxied class carries only its own.
+    game.targets = [...game.proxied ? [] : environmentTargets,
+      ...game.targets.filter(target => target.scope !== "environment")];
     if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
     lowerEvents(definition, game);
     game.requiredRoot = requiredRoot;

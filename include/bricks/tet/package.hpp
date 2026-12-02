@@ -1,7 +1,8 @@
 #pragma once
 
-#include "bricks/tet/wire.hpp"
+#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/root_type.hpp"
+#include "bricks/tet/wire.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -215,8 +216,11 @@ struct PackageSource {
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
- * u16 classes x {str16 name, u8 flags, u8 required x u16 key index, str32 logic},
+ * u16 classes x {str16 name, u8 flags, [proxy], u8 required x u16 key index, str32 logic},
  * u16 adapters x {u16 class index, str8 hardware, str32 code}.
+ * Class flags: b0 singleton, b1 owner scoped, b2 proxied. A proxied class has its card layout after the flags:
+ * u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry payload words,
+ * u64 recorded event mask (bit e - 1 for event e). See tet/docs/proxied-devices.md#card-layout.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, adapters by class index then hardware bytes. The schema hash is FNV-1a 32 over the encoded key table,
  * from its count to its last label byte; it is for diagnostics and not checked.
@@ -280,12 +284,49 @@ struct PackageIndex {
         bool operator==(const Environment&) const = default;
     };
 
+    /**
+     * @brief Card layout of a proxied class: a card carries its state between readers of the host classes.
+     *
+     * Pages from `first_page`: a header, two state slots of `fields + targets` words and a ring of `ring` events of
+     * `entry_words` payload words each. See tet/docs/proxied-devices.md#card-layout.
+     */
+    struct Proxy {
+        std::uint32_t hosts;      ///< Bit i: readers playing class index i may run this class.
+        std::uint8_t first_page;  ///< First card page used.
+        std::uint8_t pages;       ///< Card pages reserved from `first_page`.
+        std::uint8_t ring;        ///< Ring entries.
+        std::uint8_t fields;      ///< Scalar fields in a state slot.
+        std::uint8_t targets;     ///< Monotonic fields in a state slot, after the scalars.
+        std::uint8_t entry_words; ///< Payload words in a ring entry: the event code and recorded inputs.
+        std::uint64_t recorded;   ///< Bit e - 1: event e is kept in the ring until the root confirms its report.
+
+        static constexpr std::size_t header_words = 7;
+        static constexpr std::size_t slot_overhead = 4;  ///< Revision, event count, pending mask, checksum.
+        static constexpr std::size_t entry_overhead = 3; ///< Event number, executing host, checksum.
+
+        std::size_t slot_words() const {
+            return std::size_t{fields} + targets + slot_overhead;
+        }
+
+        std::size_t entry_size() const {
+            return std::size_t{entry_words} + entry_overhead;
+        }
+
+        /// Pages the layout occupies from `first_page`.
+        std::size_t used_pages() const {
+            return header_words + 2 * slot_words() + std::size_t{ring} * entry_size();
+        }
+
+        bool operator==(const Proxy&) const = default;
+    };
+
     struct Class {
         std::string name;
         bool singleton;
         bool owner_scoped;
         std::vector<std::uint16_t> required; ///< Indexes into `keys`.
         Range logic;
+        std::optional<Proxy> proxy{}; ///< Set for a proxied class, which cards carry instead of boards.
 
         bool operator==(const Class&) const = default;
     };
@@ -520,6 +561,30 @@ inline void read_environment(RangedReader& in, PackageIndex& out) {
     }
 }
 
+/// A proxied class's card layout; its host mask is checked once every class is known.
+inline PackageIndex::Proxy read_proxy(RangedReader& in) {
+    namespace limits = bayou::device_limits;
+    PackageIndex::Proxy proxy{.hosts = static_cast<std::uint32_t>(in.get(4)),
+                              .first_page = static_cast<std::uint8_t>(in.get(1)),
+                              .pages = static_cast<std::uint8_t>(in.get(1)),
+                              .ring = static_cast<std::uint8_t>(in.get(1)),
+                              .fields = static_cast<std::uint8_t>(in.get(1)),
+                              .targets = static_cast<std::uint8_t>(in.get(1)),
+                              .entry_words = static_cast<std::uint8_t>(in.get(1)),
+                              .recorded = in.get(8)};
+
+    const auto fits = proxy.first_page >= limits::card_first_page && proxy.used_pages() <= proxy.pages &&
+                      proxy.first_page + std::size_t{proxy.pages} <= limits::card_first_page + limits::card_pages;
+    const auto sized = proxy.ring <= limits::card_ring && proxy.fields <= limits::fields &&
+                       proxy.targets <= limits::targets && proxy.entry_words >= 1 &&
+                       proxy.entry_words <= limits::card_payload_words;
+
+    if (!proxy.hosts || !fits || !sized || (proxy.recorded && !proxy.ring))
+        throw std::runtime_error("invalid proxied class card layout");
+
+    return proxy;
+}
+
 inline void read_classes(RangedReader& in, PackageIndex& out) {
     const auto count = in.get(2);
 
@@ -531,11 +596,15 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
         const auto flags = in.get(1);
 
-        if (flags > 3)
+        // A proxied class has no device of its own, so it cannot be the singleton.
+        if (flags > 7 || (flags & 5) == 5)
             throw std::runtime_error("invalid package class flags");
 
         type.singleton = (flags & 1) != 0;
         type.owner_scoped = (flags & 2) != 0;
+
+        if (flags & 4)
+            type.proxy = read_proxy(in);
 
         const auto required = in.get(1);
 
@@ -562,6 +631,19 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             throw std::runtime_error("package has more than one singleton class");
 
         out.classes.push_back(std::move(type));
+    }
+
+    // A card runs on readers that play a class of their own, never on another proxied class's cards.
+    for (const auto& type : out.classes) {
+        if (!type.proxy)
+            continue;
+
+        for (std::size_t host = 0; host < 32; ++host) {
+            const auto selected = (type.proxy->hosts >> host) & 1;
+
+            if (selected && (host >= out.classes.size() || out.classes[host].proxy))
+                throw std::runtime_error("invalid proxied class hosts");
+        }
     }
 }
 

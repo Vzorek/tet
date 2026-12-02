@@ -85,8 +85,17 @@ export interface PackageMetadata {
   /** Declared with definePackage; the build option may also set it. */
   pausedEvents?: "keep" | "discard";
 }
+/** A class that cards carry, run by readers of its host classes during a tap. */
+export interface ProxiedClass {
+  /** Indexes of the classes whose readers may run it, in build (name) order. */
+  hosts: number[];
+  /** Events kept only in the card's state slots, not in its event ring. */
+  stateOnly: string[];
+  node: ts.Node;
+}
 export interface NativeGame {
   requiredRoot?: "mini" | "full";
+  proxied?: ProxiedClass;
   classInfo?: { name: string; code: number; singleton: boolean };
   legacyObject?: true;
   /** Sorted setup key names; positions are the native reference backend's keys. */

@@ -12,6 +12,7 @@ import type { SetupKeyHash } from "./setup-keys.js";
 import { runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems } from "./device-limits.js";
+import { cardLayout } from "./card-layout.js";
 import { verifyScopedGame, applyScopedVerification, type ScopedOperationVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
 
@@ -105,7 +106,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       return { diagnostics, files: [], verification };
     }
     // Capacity errors share GAME1005 with the package index limits.
-    const limits = games.flatMap(g => deviceLimitProblems(g, pausedEvents));
+    const layouts = games.map(cardLayout);
+    const limits = [...games.flatMap(g => deviceLimitProblems(g, pausedEvents)), ...layouts.flatMap(layout => layout.problems)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
         problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
@@ -130,6 +132,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
         requiredKeys: g.requiredKeys ?? [], logic: sources[i],
+        ...(layouts[i].layout ? { proxy: layouts[i].layout } : {}),
       })),
       adapters: bundled.adapters,
     };

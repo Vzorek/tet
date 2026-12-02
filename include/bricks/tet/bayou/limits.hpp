@@ -29,4 +29,16 @@ inline constexpr std::size_t seals = 8;
 /// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
 inline constexpr std::size_t checkpoint_bytes = 4079;
 
+/// First card page a proxied class may use: the first user page of MIFARE Ultralight and NTAG21x cards.
+inline constexpr std::size_t card_first_page = 4;
+/// Card pages a proxied class may use from `card_first_page`: pages 4 to 100, as the routing game's cards.
+inline constexpr std::size_t card_pages = 97;
+/// Ring entries on one card; a slot marks the unconfirmed ones in one 32-bit word.
+inline constexpr std::size_t card_ring = 32;
+/// Payload words of one card event: the event code plus up to four recorded input words. A bridge report carries
+/// them with three words of its own in one event payload.
+inline constexpr std::size_t card_payload_words = 5;
+/// Proxied classes one reader can host.
+inline constexpr std::size_t hosted_classes = 4;
+
 } // namespace bricks::tet::bayou::device_limits

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/bayou/card_report.hpp"
 #include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/setup.hpp"
@@ -57,6 +58,10 @@ class JsGame {
         }
 
         bool operator()(const State& state, const Payload& payload, const ExecutionContext& context) const {
+            // A card report rides in its reader's history and is never executed.
+            if (CardReport::marks(payload[0]))
+                return CardReport::decode(payload).has_value();
+
             if (!game->valid_payload(payload))
                 return false;
 
@@ -76,6 +81,9 @@ class JsGame {
         }
 
         void operator()(State& state, const Payload& payload, const ExecutionContext& context) const {
+            if (CardReport::marks(payload[0]))
+                return;
+
             game->run(state, payload, context, reconciliation ? 2 : 1);
         }
     };
@@ -87,6 +95,9 @@ class JsGame {
         }
 
         std::optional<StableContribution> operator()(const Payload& payload) const {
+            if (CardReport::marks(payload[0]))
+                return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
+
             if (!game->valid_payload(payload))
                 return std::nullopt;
 
@@ -149,6 +160,18 @@ class JsGame {
 
     bool owner_scoped() const {
         return m_owner_scoped;
+    }
+
+    std::size_t field_count() const {
+        return m_field_count;
+    }
+
+    std::size_t target_count() const {
+        return m_target_count;
+    }
+
+    std::size_t event_count() const {
+        return m_event_count;
     }
 
     App application() {
@@ -236,9 +259,12 @@ class JsGame {
 
     /**
      * Hardware adapters record input words once; replay never invokes them. The adapter is called as
-     * `adapter(event, now)` and can read the board's game time; a timed event records that game time.
+     * `adapter(event, now)` and can read the board's game time; a timed event records that game time. A proxied
+     * class's adapter runs on a reader during a tap and is called as `adapter(event, now, host)`, where `host` is
+     * the reader's owner id.
      */
-    std::optional<Payload> input(const std::string& event, const State& state, BoardTime time) {
+    std::optional<Payload> input(const std::string& event, const State& state, BoardTime time,
+                                 std::optional<std::uint32_t> host = std::nullopt) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -248,7 +274,9 @@ class JsGame {
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
         m_machine.resetWatchdog();
-        const auto values = m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
+        const auto values = host ? m_adapter->template call<jac::Array>(event, static_cast<double>(time.now),
+                                                                        static_cast<double>(*host))
+                                 : m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
         if (values.length() == 0)
             return std::nullopt;
 

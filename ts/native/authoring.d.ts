@@ -268,9 +268,10 @@ export interface AdapterGame<C> {
 export interface Adapter {
   /**
    * Return an event payload, or undefined to ignore the hardware event. `now` is the
-   * board's local clock in ms, a hardware value that differs between boards.
+   * board's local clock in ms, a hardware value that differs between boards. For a proxied
+   * class, the adapter runs on the reader during a tap and `host` is the reader's owner id.
    */
-  input(event: string, now: number): AdapterInput | undefined;
+  input(event: string, now: number, host?: number): AdapterInput | undefined;
   /** Presentation only; `paused` is the run's pause status and `now` the board's local clock in ms. */
   render(paused: boolean, now: number): string;
 }
@@ -280,8 +281,23 @@ export interface Adapter {
  * Adapters are synchronous: async functions, generators, Promise and import() are rejected.
  */
 export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
+/**
+ * A proxied class runs on cards (MIFARE Ultralight / NTAG): a reader of a host class runs it during a
+ * tap, against the state the card carries. Its events reach the root as reports in the reader's history.
+ */
+export interface ProxiedOptions {
+  /** Names of the classes whose readers may run this class. */
+  readonly hosts: readonly string[];
+  /**
+   * Events kept only in the card's state slots. Every other event also stays in the card's ring until
+   * the root confirms its report, so a report lost with a reader is sent again by the next reader.
+   * Events contributing to monotonic fields always use the ring.
+   */
+  readonly stateOnly?: readonly string[];
+}
 export interface DeviceClassOptions {
   readonly singleton?: boolean;
+  readonly proxied?: ProxiedOptions;
 }
 export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record<never, never>> {
   readonly info: InfoHandles<I>;

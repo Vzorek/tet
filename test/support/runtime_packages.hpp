@@ -22,6 +22,7 @@ struct PackageSpec {
         bool owner_scoped = false;
         std::vector<std::uint16_t> required{};
         std::string logic{};
+        std::optional<PackageIndex::Proxy> proxy{};
     };
 
     struct Adapter {
@@ -79,7 +80,18 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
     for (const auto& type : spec.classes) {
         detail::put_string(out, type.name, 2);
-        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0), 1);
+        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.proxy ? 4 : 0), 1);
+
+        if (const auto& proxy = type.proxy) {
+            detail::put(out, proxy->hosts, 4);
+
+            for (const auto byte :
+                 {proxy->first_page, proxy->pages, proxy->ring, proxy->fields, proxy->targets, proxy->entry_words})
+                detail::put(out, byte, 1);
+
+            detail::put(out, proxy->recorded, 8);
+        }
+
         detail::put(out, type.required.size(), 1);
 
         for (const auto index : type.required)
@@ -122,7 +134,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                                .singleton = type.singleton,
                                .owner_scoped = type.owner_scoped,
                                .required = type.required,
-                               .logic = text(type.logic)});
+                               .logic = text(type.logic),
+                               .proxy = type.proxy});
 
     for (const auto& adapter : index.adapters)
         out.adapters.push_back(

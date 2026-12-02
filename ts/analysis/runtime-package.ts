@@ -1,3 +1,4 @@
+import type { CardLayout } from "./card-layout.js";
 import type { EnvironmentInitializer, SetupKey } from "./native-model.js";
 import { fnv1a32 } from "./setup-keys.js";
 
@@ -52,12 +53,21 @@ export interface RuntimePackage {
     /** Stable keys, each present in `keys`. */
     requiredKeys: readonly number[];
     logic: string;
+    /** Set for a proxied class: its card layout (class flag b2). */
+    proxy?: CardLayout;
   }[];
   adapters: readonly { className: string; hardware: string; code: string }[];
 }
 
 class Writer {
   readonly chunks: Buffer[] = [];
+
+  u64(value: bigint, label: string): void {
+    if (value < 0n || value >= 1n << 64n) throw Error(`Package ${label} ${value} does not fit in 64 bits`);
+    const buffer = Buffer.alloc(8);
+    buffer.writeBigUInt64LE(value);
+    this.chunks.push(buffer);
+  }
 
   integer(value: number, bytes: 1 | 2 | 4, label: string): void {
     if (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * bytes)) {
@@ -132,7 +142,16 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(game.classes.length, 2, "class count");
   for (const device of game.classes) {
     out.string(device.name, 2, "class name");
-    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1, 1, "class flags");
+    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.proxy) << 2, 1, "class flags");
+    if (device.proxy) {
+      const proxy = device.proxy;
+      out.integer(proxy.hosts, 4, "proxy hosts");
+      for (const [value, label] of [[proxy.firstPage, "first page"], [proxy.pages, "pages"], [proxy.ring, "ring"],
+        [proxy.fields, "fields"], [proxy.targets, "targets"], [proxy.entryWords, "entry words"]] as const) {
+        out.integer(value, 1, `proxy ${label}`);
+      }
+      out.u64(proxy.recorded, "proxy recorded events");
+    }
     out.integer(device.requiredKeys.length, 1, "required key count");
     for (const key of device.requiredKeys) {
       const position = index.get(key);

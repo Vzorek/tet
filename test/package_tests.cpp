@@ -199,7 +199,7 @@ void malformed_packages() {
     require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
 
     auto flags = bytes;
-    flags[116] = 4;
+    flags[116] = 8;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -460,9 +460,47 @@ void environment_start_values() {
 
 } // namespace
 
+/// A proxied class's card layout after its flags, as the TypeScript build encodes it (`proxied.test.ts`).
+void shared_proxy_golden_package(const std::string& path) {
+    std::ifstream input(path);
+    const std::string hex{std::istreambuf_iterator<char>(input), {}};
+    const auto bytes = from_hex(hex);
+    require(!bytes.empty(), "the shared proxy golden package is readable");
+
+    const auto index = decode_package_index(bytes);
+    require(index.classes.size() == 2 && !index.classes[0].proxy && index.classes[1].proxy, "the truck is proxied");
+    require(*index.classes[1].proxy == PackageIndex::Proxy{.hosts = 1,
+                                                           .first_page = 4,
+                                                           .pages = 97,
+                                                           .ring = 12,
+                                                           .fields = 3,
+                                                           .targets = 1,
+                                                           .entry_words = 3,
+                                                           .recorded = 0b1110},
+            "card layout");
+    require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
+
+    // A proxied class cannot be the singleton: it has no device of its own.
+    const std::string_view name{"\x05\x00truck", 7}; // The class name, not the package name "trucks".
+    auto flags = bytes;
+    const auto at = std::search(flags.begin(), flags.end(), name.begin(), name.end()) + name.size();
+    require(*at == 6, "flags follow the name");
+    *at = 7;
+    bool refused = false;
+
+    try {
+        decode_package_index(flags);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused, "a proxied singleton is refused");
+}
+
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: package_tests <package-v4-golden.hex>");
+    require(argc == 3, "usage: package_tests <package-v4-golden.hex> <package-v4-proxy-golden.hex>");
     shared_golden_package(argv[1]);
+    shared_proxy_golden_package(argv[2]);
     golden_package();
     malformed_packages();
     index_read_cost();

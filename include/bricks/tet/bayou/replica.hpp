@@ -231,6 +231,25 @@ class Replica {
         return index ? &m_records[*index].operation : nullptr;
     }
 
+    /// An operation retained here or, once retired, in the trusted full archive.
+    bool find_operation(OperationId id, OperationType& out) const {
+        if (const auto* retained = operation(id)) {
+            out = *retained;
+            return true;
+        }
+
+        return lookup_retired(id, out);
+    }
+
+    /// Whether an operation is committed. Compaction retires only the committed prefix, so a retired one is.
+    bool is_committed(OperationId id) const {
+        if (retired(id))
+            return true;
+
+        const auto index = find(id, m_size);
+        return index && m_records[*index].committed;
+    }
+
     std::optional<OperationId> committed_id(std::uint32_t position) const {
         if (position < compacted_count() || position >= committed_count())
             return std::nullopt;

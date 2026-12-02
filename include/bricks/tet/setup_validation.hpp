@@ -30,6 +30,7 @@ struct SetupProblem {
         DuplicateMac,       ///< A device is listed twice.
         NoAdapter,          ///< The device was heard with a hardware type its class has no adapter for.
         UnseenHardware,     ///< Warning: the device was never heard, so its adapter cannot be checked.
+        ProxiedClass,       ///< The entry assigns a proxied class, which cards carry, to a device.
     };
 
     Code code;
@@ -108,6 +109,13 @@ class SetupValidator {
         }
 
         const auto& type = m_index.classes[*class_index];
+
+        if (type.proxy) {
+            add(Code::ProxiedClass, entry.mac,
+                "class " + entry.class_name + " is proxied: cards carry it, not devices");
+            return;
+        }
+
         check_values(entry, type);
         check_adapter(entry, *class_index);
     }

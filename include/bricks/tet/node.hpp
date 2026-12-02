@@ -3,6 +3,7 @@
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/bayou/gossip.hpp"
 #include "bricks/tet/bayou/history_router.hpp"
+#include "bricks/tet/bayou/proxy.hpp"
 #include "bricks/tet/bayou/relay.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/bayou/resident_games.hpp"
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -237,6 +239,8 @@ class Node {
         m_replicator.poll(local_ms);
         m_device.poll(local_ms);
         load();
+        // Before the histories commit and compact what arrived since the last poll.
+        collect_card_reports();
         m_histories.poll(local_ms, [&] { return m_device.time(local_ms); });
 
         if (!m_local)
@@ -249,6 +253,50 @@ class Node {
         // Only the owner's board submits its scheduled events, and only while the run is running here.
         if (m_device.active())
             m_local->fire(m_device.time(local_ms), m_device.game_time(local_ms));
+    }
+
+    /**
+     * @brief Run one tap of a card on this reader: the card's class executes `input` against the card's state.
+     *
+     * While paused no event runs; confirmed ring entries are still cleared and pending ones reported. See
+     * tet/docs/proxied-devices.md.
+     */
+    bayou::ProxyHost::Tap tap(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
+        load();
+
+        if (!m_proxy || !m_local)
+            return {};
+
+        const auto now = m_device.time(local_ms);
+        const auto time = board_time(local_ms);
+        auto& own = *m_local;
+        return m_proxy->tap(card, input, time, m_device.active(), own.replica(),
+                            [&](const bayou::SessionGame::Payload& report) -> std::optional<std::uint32_t> {
+                                if (own.submit(report, now, time.game) != bayou::Result::Applied)
+                                    return std::nullopt;
+
+                                return own.replica().progress().received[own.replica().local_origin()];
+                            });
+    }
+
+    /**
+     * @brief Provision a card of a proxied class for this run, with logical id `card_id`.
+     * @throws std::runtime_error If this board hosts no such class.
+     */
+    bayou::CardStore::Status provision_card(bayou::CardSession& card, const std::string& class_name,
+                                            std::uint32_t card_id, bayou::CardStore::Commit& result) {
+        load();
+        const auto index = m_proxy_classes.find(class_name);
+
+        if (!m_proxy || index == m_proxy_classes.end())
+            throw std::runtime_error("this board hosts no proxied class " + class_name);
+
+        return m_proxy->provision(card, index->second, card_id, result);
+    }
+
+    /// Root: reports of card events collected from readers' histories, or nothing without proxied classes.
+    const bayou::CardReports* card_reports() const {
+        return m_card_reports.get();
     }
 
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
@@ -339,7 +387,11 @@ class Node {
     std::unique_ptr<bayou::ResidentGames<>> m_classes;
     std::unique_ptr<bayou::SessionGame> m_game;
     bayou::OwnerSession* m_local = nullptr;
-    std::uint64_t m_run = 0; ///< Run that m_status describes.
+    std::unique_ptr<bayou::ProxyHost> m_proxy;                      ///< Proxied classes this board's readers run.
+    std::map<std::string, std::uint32_t> m_proxy_classes;           ///< Their class codes by name.
+    std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what readers reported of cards.
+    std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
+    std::uint64_t m_run = 0;                                        ///< Run that m_status describes.
     Status m_status = Status::Idle;
     std::optional<std::uint64_t> m_attempted; ///< Library version of the last attempt that waited.
     std::string m_problem;
@@ -501,6 +553,10 @@ class Node {
 
     void unload() {
         m_device.announce_clock(false);
+        m_proxy.reset();
+        m_proxy_classes.clear();
+        m_card_reports.reset();
+        m_reporters.clear();
         m_local = nullptr;
         m_gossip.close();
         m_relay.close();
@@ -642,7 +698,8 @@ class Node {
             }
 
             const auto& limits = m_services.memory;
-            const auto engines = replayed.count() + (own ? 1 : 0);
+            const auto hosted = own ? hosted_count(index, *own_class) : 0;
+            const auto engines = replayed.count() + (own ? 1 : 0) + hosted;
 
             if (!limits.class_arena_bytes || engines > limits.total_arena_bytes / limits.class_arena_bytes)
                 throw std::runtime_error("session exceeds the root's JS arena budget");
@@ -657,6 +714,12 @@ class Node {
         const auto arena = m_is_root ? m_services.memory.class_arena_bytes : bayou::SessionGame::arena_bytes;
         m_game = bayou::load_class<bayou::SessionGame>(index, code, *own_class,
                                                        index.adapter_range(*own_class, m_hardware), arena);
+    }
+
+    /// Proxied classes a reader of class index `host` runs, each in its own engine.
+    static std::size_t hosted_count(const PackageIndex& index, std::size_t host) {
+        return std::count_if(index.classes.begin(), index.classes.end(),
+                             [&](const auto& type) { return type.proxy && ((type.proxy->hosts >> host) & 1); });
     }
 
     /**
@@ -727,15 +790,58 @@ class Node {
             m_device.recovered_time(history->recovered_time());
             auto& added = m_histories.add(
                 {.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
+            m_reporters.emplace_back(owner_id, class_id - 1);
 
             if (entry.mac != m_mac)
                 continue;
 
             m_local = &added;
+            open_proxy(session, index, class_id - 1, control.run, owner_id);
 
             if (!linked)
                 m_gossip.open(
                     {.epoch = static_cast<std::uint32_t>(control.run), .owner = owner_id, .history = m_local});
+        }
+
+        if (m_is_root && linked)
+            open_card_reports(index);
+    }
+
+    /// Proxied classes this board's own class may host, with their adapters for this board's hardware.
+    void open_proxy(const Session& session, const PackageIndex& index, std::size_t own_class, std::uint64_t run,
+                    std::uint32_t owner_id) {
+        const auto arena = m_is_root ? m_services.memory.class_arena_bytes : bayou::ProxyHost::arena_bytes;
+        auto proxy = std::make_unique<bayou::ProxyHost>(index, m_library.package_code(session.game), own_class,
+                                                        m_hardware, static_cast<std::uint32_t>(run), owner_id, arena);
+
+        if (proxy->empty())
+            return;
+
+        for (std::size_t i = 0; i < index.classes.size(); ++i) {
+            if (index.classes[i].proxy)
+                m_proxy_classes.emplace(index.classes[i].name, static_cast<std::uint32_t>(i + 1));
+        }
+
+        m_proxy = std::move(proxy);
+    }
+
+    void open_card_reports(const PackageIndex& index) {
+        std::vector<std::uint32_t> hosts;
+
+        for (const auto& type : index.classes)
+            hosts.push_back(type.proxy ? type.proxy->hosts : 0);
+
+        if (std::any_of(hosts.begin(), hosts.end(), [](auto mask) { return mask != 0; }))
+            m_card_reports = std::make_unique<bayou::CardReports>(std::move(hosts));
+    }
+
+    void collect_card_reports() {
+        if (!m_card_reports)
+            return;
+
+        for (const auto& [owner, class_index] : m_reporters) {
+            if (const auto* history = m_histories.find(owner))
+                m_card_reports->scan(owner, class_index, history->replica());
         }
     }
 };

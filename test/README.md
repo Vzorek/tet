@@ -54,6 +54,12 @@ records (every varint at five bytes) and checks that it compacts into one
 4,079-byte checkpoint while one operation more does not. It prints the host RAM
 of a device session. See [device limits](../docs/runtime.md#device-limits).
 
+`bayou_proxy_tests` carries fake NTAG215 cards of the `card-trucks` example
+between two box readers and a full root: state continuity, re-reports and the
+root's card view, removal during every write of a tap, a reader dying before its
+report, a full ring, reader reboot and refused cards. It prints the reader RAM of
+a hosted class. See [proxied devices](../docs/proxied-devices.md).
+
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss. It measures register packets per second in agreeing
 neighbourhoods and how long commands, rejoins, restarts and newcomers take, and
