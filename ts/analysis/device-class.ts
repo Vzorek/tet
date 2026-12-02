@@ -1,0 +1,672 @@
+import { resolve } from "node:path";
+import ts from "typescript";
+import { expressions } from "./expressions.js";
+import { InvalidDefinition, type Action, type Capture, type FieldScope, type Initializer, type NativeGame } from "./native-model.js";
+
+const maxEntries = 32;
+const maxElements = 64;
+// In a 192-byte frame, 8 bytes of Disnet framing, 9 bytes of link envelope
+// and 48 bytes of fixed worst-case codec overhead leave 25 u32 words, including the opcode.
+const maxInputWords = 24;
+const maxU32 = 0xffff_ffff;
+
+export function readDeviceClasses(
+  program: ts.Program, authoringFiles: readonly string[], diagnostics: ts.Diagnostic[],
+): NativeGame[] | undefined {
+  const checker = program.getTypeChecker();
+  const sources = program.getSourceFiles().filter(source =>
+    !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source));
+  const expr = expressions(checker, sources, { rejectDuplicateProperties: true });
+  const framework = new Set(authoringFiles.map(file => resolve(file)));
+  const factories = new Map<ts.Symbol, string>();
+  const namespaces = new Map<ts.Symbol, string>();
+
+  function unalias(symbol: ts.Symbol): ts.Symbol {
+    return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  }
+
+  for (const candidate of framework) {
+    const file = program.getSourceFile(candidate);
+    const module = file && checker.getSymbolAtLocation(file);
+    if (!module) continue;
+    for (const symbol of checker.getExportsOfModule(module)) {
+      if (["DeviceClass", "sequence", "object", "all", "definePackage"].includes(symbol.name)) {
+        factories.set(unalias(symbol), symbol.name);
+      }
+      if (["event", "random", "setup", "local", "neighborhood", "global", "environment"].includes(symbol.name)) namespaces.set(unalias(symbol), symbol.name);
+    }
+  }
+
+  function referenceSymbol(node: ts.Expression): ts.Symbol | undefined {
+    if (ts.isIdentifier(node)) return expr.symbol(node);
+    if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+    const owner = referenceSymbol(expr.resolve(node.expression));
+    if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
+    const member = checker.getExportsOfModule(owner).find(item => item.name === node.name.text);
+    return member && unalias(member);
+  }
+
+  function isDeviceConstructor(node: ts.Expression): node is ts.NewExpression {
+    if (!ts.isNewExpression(node)) return false;
+    const symbol = referenceSymbol(expr.resolve(node.expression));
+    return !!symbol && factories.get(symbol) === "DeviceClass";
+  }
+
+  function namespaceMember(callee: ts.Expression): string | undefined {
+    if (!ts.isPropertyAccessExpression(callee) || callee.questionDotToken) return;
+    const owner = expr.resolve(callee.expression);
+    const ownerSymbol = referenceSymbol(owner);
+    const namespace = ownerSymbol && (namespaces.get(ownerSymbol) ?? namespaceMember(owner));
+    if (!namespace || !ownerSymbol) return;
+    const member = checker.getExportsOfModule(ownerSymbol).find(item => item.name === callee.name.text);
+    if (member && referenceSymbol(callee) === unalias(member)) return `${namespace}.${callee.name.text}`;
+  }
+
+  function callKind(call: ts.CallExpression): string | undefined {
+    if (call.questionDotToken) return;
+    const callee = expr.resolve(call.expression);
+    const symbol = referenceSymbol(callee);
+    const factory = symbol && factories.get(symbol);
+    if (factory && factory !== "DeviceClass") return factory;
+    const member = namespaceMember(callee);
+    if (member) return member;
+    const direct = expr.unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(direct) || direct.questionDotToken) return;
+    const declaration = checker.getResolvedSignature(call)?.declaration;
+    if (!declaration || (!ts.isMethodSignature(declaration) && !ts.isMethodDeclaration(declaration)) ||
+        !framework.has(resolve(declaration.getSourceFile().fileName))) return;
+    const owner = declaration.parent;
+    if ((ts.isInterfaceDeclaration(owner) || ts.isClassDeclaration(owner)) && owner.name &&
+        ts.isIdentifier(declaration.name) && direct.name.text === declaration.name.text) {
+      return `${owner.name.text}.${declaration.name.text}`;
+    }
+  }
+
+  const rootFiles = new Set(program.getRootFileNames().map(file => resolve(file)));
+  const defaults = sources.filter(source => rootFiles.has(resolve(source.fileName)))
+    .flatMap(source => source.statements.filter(ts.isExportAssignment)).filter(statement => !statement.isExportEquals);
+  function packageCall(statement: ts.ExportAssignment, respectWrites = true): ts.CallExpression | undefined {
+    const node = expr.resolve(statement.expression, respectWrites);
+    return ts.isCallExpression(node) && callKind(node) === "definePackage" ? node : undefined;
+  }
+  function exportedClasses(statement: ts.ExportAssignment, respectWrites = true): ts.Expression[] {
+    const wrapper = packageCall(statement, respectWrites);
+    const input = wrapper ? wrapper.arguments[0] && expr.properties(wrapper.arguments[0])?.get("classes") : statement.expression;
+    if (!input) throw new InvalidDefinition(wrapper ?? statement, "A package requires a static classes array.");
+    const exported = expr.resolve(input, respectWrites);
+    if (wrapper && !ts.isArrayLiteralExpression(exported))
+      throw new InvalidDefinition(input, "A package requires a static classes array.");
+    return ts.isArrayLiteralExpression(exported)
+      ? exported.elements.map(element => expr.resolve(element, respectWrites))
+      : [exported];
+  }
+
+  const definitions = defaults.filter(statement => packageCall(statement, false) || exportedClasses(statement, false).some(isDeviceConstructor));
+  if (!definitions.length) return;
+  if (definitions.length !== 1) {
+    throw new InvalidDefinition(definitions[1], "A native package must have one default export of its device classes.");
+  }
+  const wrapper = packageCall(definitions[0]);
+  let requiredRoot: "mini" | "full" = "mini";
+  if (wrapper) {
+    if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
+    const options = properties(wrapper.arguments[0], ["root", "classes"], "package");
+    const root = options.get("root");
+    const value = root ? expr.literal(root) : "mini";
+    if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
+    requiredRoot = value;
+  }
+  const declarations = exportedClasses(definitions[0]);
+  if (!declarations.length) throw new InvalidDefinition(definitions[0], "A package requires at least one device class.");
+  const constructors = declarations.filter(isDeviceConstructor);
+  if (declarations.length !== constructors.length || new Set(constructors).size !== constructors.length) {
+    throw new InvalidDefinition(definitions[0], "Export distinct static, immutable device class declarations.");
+  }
+
+  function fail(node: ts.Node | undefined, message: string): never {
+    throw new InvalidDefinition(node ?? definitions[0], message);
+  }
+
+  function nameOf(node: ts.Expression | undefined, label: string): string {
+    return identifier(node, node && expr.literal(node), label);
+  }
+
+  function identifier(node: ts.Node | undefined, name: unknown, label: string): string {
+    if (typeof name !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) || name.includes("__")) {
+      fail(node, `The ${label} must be a literal identifier with letters, digits, or single underscores.`);
+    }
+    return name;
+  }
+
+  function u32(node: ts.Expression | undefined, label: string, min = 0, max = maxU32): number {
+    const value = node && expr.literal(node);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+      fail(node, `The ${label} must be a literal integer from ${min} through ${max}.`);
+    }
+    return value;
+  }
+
+  function memberOwner(call: ts.CallExpression): ts.Expression {
+    const callee = expr.unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee)) fail(call, "Expected a direct framework method call.");
+    return expr.resolve(callee.expression);
+  }
+
+  const arities = new Map([
+    ["object", 1], ["definePackage", 1], ["setup.fromBundle", 1], ["setup.random.u32", 2],
+    ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
+    ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
+    ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
+    ["U32Field.subtractClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
+  ]);
+  const scopes = new Set(["local", "neighborhood", "global", "environment"]);
+  const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
+
+  function register(call: ts.CallExpression): void {
+    const owner = memberOwner(call);
+    const events = isDeviceConstructor(owner) && eventsByClass.get(owner);
+    if (!events) fail(call, "Register events on an exported device class.");
+    if (!ts.isExpressionStatement(call.parent) || !ts.isSourceFile(call.parent.parent)) {
+      fail(call, "Register events in top-level expression statements.");
+    }
+    const name = nameOf(call.arguments[0], "event name");
+    if (events.has(name)) fail(call, `Duplicate event "${name}".`);
+    events.set(name, call);
+    if (events.size > maxEntries) fail(call, `At most ${maxEntries} events are supported.`);
+  }
+
+  function staticExpression(input: ts.Expression): void {
+    const node = expr.unwrap(input);
+    if (ts.isCallExpression(node)) {
+      const kind = callKind(node);
+      if (!kind) fail(node, "Native device classes support only static framework calls.");
+      const arity = arities.get(kind);
+      if (arity !== undefined && node.arguments.length !== arity) {
+        fail(node, `${kind} requires ${arity} arguments.`);
+      }
+      if (kind !== "sequence" && kind !== "all" && node.arguments.some(ts.isSpreadElement)) {
+        fail(node, "Only sequences and predicate conjunctions support spread arguments.");
+      }
+      if (kind === "DeviceClass.registerEvent") register(node);
+      staticExpression(node.expression);
+      for (const argument of node.arguments) staticExpression(argument);
+      return;
+    }
+    if (ts.isNewExpression(node)) {
+      if (!isDeviceConstructor(node) || !eventsByClass.has(node)) {
+        fail(node, "Export each static DeviceClass constructor from the native package.");
+      }
+      if (!node.arguments || node.arguments.length < 2 || node.arguments.length > 3 ||
+          node.arguments.some(ts.isSpreadElement)) {
+        fail(node, "A device class requires a name, a schema, and optional options.");
+      }
+      staticExpression(node.expression);
+      for (const argument of node.arguments ?? []) staticExpression(argument);
+      return;
+    }
+    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
+      staticExpression(node.expression);
+      return;
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      for (const element of node.elements) staticExpression(element);
+      return;
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      for (const property of node.properties) {
+        if (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name)) {
+          staticExpression(property.initializer);
+        } else if (ts.isSpreadAssignment(property)) {
+          staticExpression(property.expression);
+        } else if (!ts.isShorthandPropertyAssignment(property) || property.objectAssignmentInitializer) {
+          fail(property, "Native objects require static property assignments.");
+        }
+      }
+      return;
+    }
+    if (ts.isSpreadElement(node)) {
+      staticExpression(node.expression);
+      return;
+    }
+    if (ts.isIdentifier(node) || ts.isLiteralExpression(node) || node.kind === ts.SyntaxKind.TrueKeyword ||
+        node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword ||
+        (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken &&
+         ts.isNumericLiteral(node.operand))) return;
+    fail(node, "Native device classes support only static expressions.");
+  }
+
+  for (const source of sources) {
+    if (framework.has(resolve(source.fileName))) continue;
+    for (const statement of source.statements) {
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement) ||
+          ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
+          ts.isEmptyStatement(statement)) continue;
+      if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const)) {
+        for (const declaration of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(declaration.name) || !declaration.initializer) {
+            fail(declaration, "Native declarations require a const identifier with a static initializer.");
+          }
+          staticExpression(declaration.initializer);
+        }
+      } else if (ts.isExportAssignment(statement) && statement === definitions[0]) {
+        staticExpression(statement.expression);
+      } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
+                 callKind(statement.expression) === "DeviceClass.registerEvent") {
+        staticExpression(statement.expression);
+      } else {
+        fail(statement, "Native device classes require top-level const declarations and event registrations.");
+      }
+    }
+  }
+
+  function frameworkCall(input: ts.Expression | undefined, kind: string, message: string): ts.CallExpression {
+    const node = input && expr.resolve(input);
+    if (!node || !ts.isCallExpression(node) || callKind(node) !== kind) fail(input, message);
+    return node;
+  }
+
+  function properties(
+    input: ts.Expression | undefined, keys: readonly string[], label: string,
+  ): Map<string, ts.Expression> {
+    const entries = input && expr.properties(input);
+    if (!entries) fail(input, `Declare ${label} with a static object with distinct keys.`);
+    for (const [name, value] of entries) {
+      if (!keys.includes(name)) fail(value, `Unsupported ${label} property "${name}".`);
+    }
+    return entries;
+  }
+
+  const bundle = new Map<string, Extract<Initializer, { kind: "bundle" }>>();
+  function initializer(
+    input: ts.Expression | undefined, kind: "number" | "flag" | "counter", min: number, max: number,
+  ): Initializer {
+    const node = input && expr.resolve(input);
+    if (node && ts.isCallExpression(node)) {
+      switch (callKind(node)) {
+        case "setup.fromBundle": {
+          const key = expr.literal(node.arguments[0]);
+          if (typeof key !== "string" || key.length === 0) fail(node, "Use a nonempty literal setup bundle key.");
+          const existing = bundle.get(key);
+          if (existing) return existing;
+          const descriptor = { kind: "bundle" as const, key: 0 };
+          bundle.set(key, descriptor);
+          return descriptor;
+        }
+        case "setup.random.u32": {
+          if (kind === "flag") fail(node, "A flag initializer must be a boolean or setup bundle value.");
+          const low = u32(node.arguments[0], "setup random minimum", min, max);
+          const high = u32(node.arguments[1], "setup random maximum", low, max);
+          return { kind: "random", min: low, max: high };
+        }
+      }
+    }
+    if (kind === "flag") {
+      const value = input ? expr.literal(input) : false;
+      if (typeof value !== "boolean") fail(input, "A flag initializer must be a literal boolean or setup bundle value.");
+      return { kind: "literal", value: Number(value) };
+    }
+    return { kind: "literal", value: input ? u32(input, "initial field value", min, max) : 0 };
+  }
+
+  if (constructors.length > maxEntries) fail(definitions[0], `At most ${maxEntries} device classes are supported.`);
+  const classes = constructors.map(definition => {
+    const [nameNode, schemaNode, optionsNode] = definition.arguments!;
+    const name = nameOf(nameNode, "device-class name");
+    const options = optionsNode && properties(optionsNode, ["singleton"], "device class options");
+    const singletonNode = options && options.get("singleton");
+    const singleton = singletonNode ? expr.literal(singletonNode) : false;
+    if (typeof singleton !== "boolean") fail(singletonNode, "Use a literal boolean singleton option.");
+    return { definition, name, singleton, schemaNode };
+  }).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+  const names = new Set<string>();
+  let singletonClass: ts.NewExpression | undefined;
+  for (const { definition, name, singleton } of classes) {
+    if (names.has(name)) fail(definition, `Duplicate device class "${name}".`);
+    names.add(name);
+    if (singleton) {
+      if (singletonClass) fail(definition, "A native package supports only one singleton device class.");
+      singletonClass = definition;
+    }
+  }
+
+  const games = classes.map(({ definition, name, singleton, schemaNode }, index) => {
+    const classInfo = { name, code: index + 1, singleton };
+    const game: NativeGame = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
+    const resolved = expr.resolve(schemaNode);
+    const legacy = ts.isCallExpression(resolved) && callKind(resolved) === "object";
+    if (legacy) game.legacyObject = true;
+    const schema = legacy
+      ? new Map([["state", schemaNode]])
+      : properties(schemaNode, ["info", "state"], "the device schema");
+    let fieldCode = 0;
+    for (const section of ["info", "state"] as const) {
+      const input = schema.get(section);
+      if (section === "info" && !input) continue;
+      const object = frameworkCall(input, "object", `Declare device ${section} with a static object codec.`);
+      const codecs = expr.properties(object.arguments[0]);
+      if (!codecs) fail(object, `Device ${section} requires a static object with distinct codec keys.`);
+      for (const name of [...codecs.keys()].sort()) {
+        const input = codecs.get(name)!;
+        identifier(input, name, `${section} field name`);
+        const codec = expr.resolve(input);
+        if (!ts.isCallExpression(codec)) fail(input, "Declare each field with a supported codec.");
+        const [scopeName, factory] = callKind(codec)?.split(".") ?? [];
+        if (!scopes.has(scopeName) || !["number", "Flag", "GCounter"].includes(factory)) {
+          fail(codec, "Use a scoped number, Flag, or GCounter codec.");
+        }
+        const scope = scopeName as FieldScope;
+        const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag" : "counter";
+        if (scope === "environment" && (!singleton || section === "info" || codecKind === "number")) {
+          fail(codec, "Declare environment Flags and GCounters in the singleton device class state.");
+        }
+        let min = 0;
+        let max = codecKind === "flag" ? 1 : maxU32;
+        let initial = codec.arguments[0];
+        if (codecKind === "number" && codec.arguments.length === 2) {
+          const limits = properties(codec.arguments[0], ["min", "max"], "integer codec bounds");
+          min = u32(limits.get("min"), "integer codec minimum");
+          max = u32(limits.get("max"), "integer codec maximum", min);
+          initial = codec.arguments[1];
+        } else if (codec.arguments.length > 1) {
+          fail(codec, "Provide one initializer, with optional bounds before a number initializer.");
+        }
+        const init = initializer(initial, codecKind, min, max);
+        const metadata = { name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode };
+        if (codecKind === "number" || section === "info") {
+          game.fields.push({ ...metadata, codecKind, min, max, value: init.kind === "literal" ? init.value : min });
+        } else {
+          game.targets.push({ ...metadata, kind: codecKind });
+        }
+        if (game.fields.length > maxEntries || game.targets.length > maxEntries) {
+          fail(codec, `At most ${maxEntries} scalar fields and ${maxEntries} monotonic fields are supported per class.`);
+        }
+      }
+    }
+    return { definition, game };
+  });
+
+  const root = games.find(({ definition }) => definition === singletonClass);
+  const environmentTargets = root?.game.targets.filter(target => target.scope === "environment") ?? [];
+  const bundleKeys = [...bundle.keys()].sort();
+  bundleKeys.forEach((key, index) => { bundle.get(key)!.key = index + 1; });
+
+  function lowerEvents(definition: ts.NewExpression, game: NativeGame): void {
+    const events = eventsByClass.get(definition)!;
+    const fieldCodes = new Map(game.fields.map(({ name, section }, index) => [`${section}.${name}`, index + 1]));
+    const targetCodes = new Map(game.targets
+      .map(({ name, scope }, index) => [`${scope === "environment" ? "environment" : "state"}.${name}`, index + 1]));
+
+    function fieldReference(input: ts.Expression): { owner: ts.Expression; section: string; name: string } | undefined {
+      const field = expr.resolve(input);
+      if (!ts.isPropertyAccessExpression(field) || field.questionDotToken) return;
+      const section = expr.resolve(field.expression);
+      if (!ts.isPropertyAccessExpression(section) || section.questionDotToken ||
+          (section.name.text !== "info" && section.name.text !== "state")) return;
+      return { owner: expr.resolve(section.expression), section: section.name.text, name: field.name.text };
+    }
+
+    function scalarCode(input: ts.Expression): number | undefined {
+      const ref = fieldReference(input);
+      if (ref?.owner !== definition) return;
+      const code = fieldCodes.get(`${ref.section}.${ref.name}`);
+      if (code !== undefined && game.fields[code - 1].codecKind !== "flag") return code;
+    }
+
+    function targetCode(input: ts.Expression): number | undefined {
+      const ref = fieldReference(input);
+      if (ref?.section !== "state") return;
+      if (ref.owner === root?.definition) {
+        const shared = targetCodes.get(`environment.${ref.name}`);
+        if (shared !== undefined) return shared;
+      }
+      if (ref.owner === definition) return targetCodes.get(`state.${ref.name}`);
+    }
+
+    function updateCode(call: ts.CallExpression): number {
+      const code = scalarCode(memberOwner(call));
+      if (code === undefined || game.fields[code - 1].section !== "state") {
+        fail(call, "Update a number field in this device class's state.");
+      }
+      return code;
+    }
+
+    function contributionCode(call: ts.CallExpression, kind: "flag" | "counter"): number {
+      const owner = memberOwner(call);
+      const code = targetCode(owner);
+      if (code === undefined || game.targets[code - 1].kind !== kind) {
+        const ref = fieldReference(owner);
+        if (ref && root && ref.owner === root.definition && definition !== root.definition) {
+          fail(call, "Only environment fields accept contributions from outside the singleton device class.");
+        }
+        fail(call, "Contribute to this device class's state or a singleton environment field.");
+      }
+      return code;
+    }
+
+    type CaptureSlot = { descriptor: Capture; list: boolean };
+    type Binding = { call: ts.CallExpression; slots: Map<string, CaptureSlot> };
+
+    function bounds(input: ts.Expression | undefined, namespace: "event" | "random"): Pick<Capture, "min" | "max"> {
+      const call = frameworkCall(input, `${namespace}.u32`, `Declare this capture with ${namespace}.u32.`);
+      const min = u32(call.arguments[0], `${namespace} lower bound`);
+      const max = u32(call.arguments[1], `${namespace} upper bound`, min);
+      return { min, max };
+    }
+
+    function binding(input: ts.Expression): Binding {
+      const call = expr.resolve(input);
+      const kind = ts.isCallExpression(call) && callKind(call);
+      if (!ts.isCallExpression(call) || (kind !== "random.capture" && kind !== "event.capture")) {
+        fail(input, "Register captures with a static random.capture or event.capture binding.");
+      }
+      const values = call.arguments[0] && expr.properties(call.arguments[0]);
+      if (!values || values.size > maxEntries) {
+        fail(call, `Captures require a static object with up to ${maxEntries} distinct keys.`);
+      }
+      let elements = 0;
+      let inputWords = 0;
+      const slots = new Map<string, CaptureSlot>();
+      for (const name of [...values.keys()].sort()) {
+        const value = values.get(name)!;
+        identifier(value, name, "capture name");
+        const spec = expr.resolve(value);
+        const specKind = ts.isCallExpression(spec) && callKind(spec);
+        const recorded = specKind === "event.u32" || specKind === "event.list";
+        if (recorded && kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
+        const namespace = recorded ? "event" : "random";
+        const list = ts.isCallExpression(spec) && specKind === `${namespace}.list`;
+        const count = list ? u32(spec.arguments[0], `${namespace} list length`, 1, maxElements) : 1;
+        const range = bounds(list ? spec.arguments[1] : value, namespace);
+        elements += count;
+        if (elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
+        const descriptor: Capture = { name, code: slots.size + 1, ...range, count };
+        if (recorded) {
+          descriptor.payloadWord = inputWords + 1;
+          inputWords += count;
+          if (inputWords > maxInputWords) {
+            fail(value, `At most ${maxInputWords} recorded input words fit in one owner-link operation.`);
+          }
+        }
+        slots.set(name, { list, descriptor });
+      }
+      return { call, slots };
+    }
+
+    function captureSlot(input: ts.Expression, captures: Binding | undefined): CaptureSlot {
+      const access = expr.resolve(input);
+      if (!ts.isPropertyAccessExpression(access) || expr.resolve(access.expression) !== captures?.call) {
+        fail(input, "The operand must use the capture binding registered on this event.");
+      }
+      const slot = captures.slots.get(access.name.text);
+      if (!slot) fail(input, `Unknown capture "${access.name.text}".`);
+      return slot;
+    }
+
+    function operand(input: ts.Expression, captures: Binding | undefined): Omit<Action, "code" | "kind"> {
+      if (expr.literal(input) !== undefined) return { value: u32(input, "update amount") };
+      const node = expr.resolve(input);
+      if (ts.isCallExpression(node) && callKind(node) === "CapturedList.at") {
+        const slot = captureSlot(memberOwner(node), captures);
+        if (!slot.list) fail(input, "Only captured lists support indexed operands.");
+        const element = u32(node.arguments[0], "capture index", 0, slot.descriptor.count - 1);
+        return { value: 0, capture: slot.descriptor.code, element };
+      }
+      if (ts.isPropertyAccessExpression(node)) {
+        const code = scalarCode(node);
+        if (code !== undefined) return { value: 0, valueField: code };
+        if (fieldReference(node)) fail(input, "Use a numeric scalar field from this device class as the operand.");
+        const owner = expr.resolve(node.expression);
+        if (node.name.text === "length" && ts.isPropertyAccessExpression(owner)) {
+          const slot = captureSlot(owner, captures);
+          if (!slot.list) fail(input, "Only captured lists have a length.");
+          return { value: slot.descriptor.count };
+        }
+        const slot = captureSlot(node, captures);
+        if (slot.list) fail(input, "Select a captured list element with a literal .at(index) call.");
+        return { value: 0, capture: slot.descriptor.code, element: 0 };
+      }
+      fail(input, "An update amount must be a literal u32, a numeric device field, or a registered capture.");
+    }
+
+    function flatten<T>(
+      input: ts.Expression, read: (node: ts.CallExpression) => T, limit: number,
+    ): T[] {
+      const active = new Set<ts.Expression>();
+      const memo = new Map<ts.Expression, T[]>();
+
+      function visit(expression: ts.Expression): T[] {
+        const node = expr.resolve(expression);
+        const cached = memo.get(node);
+        if (cached) return cached;
+        if (active.has(node)) fail(expression, "A sequence cannot contain itself.");
+        active.add(node);
+        const result: T[] = [];
+        const children = ts.isArrayLiteralExpression(node) ? node.elements :
+          ts.isCallExpression(node) && callKind(node) === "sequence" ? node.arguments : undefined;
+        if (children) {
+          for (const child of children) {
+            if (ts.isSpreadElement(child)) {
+              const array = expr.resolve(child.expression);
+              if (!ts.isArrayLiteralExpression(array)) fail(child, "Action spreads require a static array.");
+              result.push(...visit(array));
+            } else {
+              result.push(...visit(child));
+            }
+            if (result.length > limit) fail(expression, `This action supports at most ${limit} updates.`);
+          }
+        } else if (ts.isCallExpression(node)) {
+          result.push(read(node));
+        } else {
+          fail(expression, "An action must be a static field action, action array, or sequence.");
+        }
+        active.delete(node);
+        memo.set(node, result);
+        return result;
+      }
+
+      return visit(input);
+    }
+
+    for (const name of [...events.keys()].sort()) {
+      const event = events.get(name)!;
+      const [, first, second, third, fourth] = event.arguments;
+      if (event.arguments.length === 2) {
+        const stable = flatten(first, call => {
+          switch (callKind(call)) {
+            case "FlagField.raise":
+              return { code: contributionCode(call, "flag"), value: 1 };
+            case "GCounterField.add":
+              return { code: contributionCode(call, "counter"), value: u32(call.arguments[0], "counter contribution", 1) };
+            default:
+              fail(call, "A stable event must raise a flag or add to a counter.");
+          }
+        }, 1);
+        if (stable.length !== 1) fail(first, "A stable event must make exactly one contribution.");
+        game.operations.push({ name, predicate: 0, apply: [], reconcile: [], contribution: stable[0], sourceNode: event });
+        continue;
+      }
+      if (event.arguments.length !== 4 && event.arguments.length !== 5) fail(event, "Unsupported event registration.");
+      const captures = fourth && binding(first);
+      const dependency = fourth ? second : first;
+      const guards: ts.CallExpression[] = [];
+      const activeGuards = new Set<ts.Expression>();
+      const readGuards = (expression: ts.Expression): void => {
+        const node = expr.resolve(expression);
+        if (activeGuards.has(node)) fail(expression, "A predicate conjunction cannot contain itself.");
+        activeGuards.add(node);
+        if (ts.isCallExpression(node) && callKind(node) === "all") {
+          if (!node.arguments.length) fail(node, "A predicate conjunction requires at least one dependency.");
+          for (const child of node.arguments) {
+            if (ts.isSpreadElement(child)) {
+              const values = expr.resolve(child.expression);
+              if (!ts.isArrayLiteralExpression(values) || !values.elements.length)
+                fail(child, "Predicate spreads require a nonempty static array.");
+              for (const value of values.elements) {
+                if (ts.isSpreadElement(value)) fail(value, "Nested predicate spreads are unsupported.");
+                readGuards(value);
+              }
+            } else readGuards(child);
+          }
+        } else {
+          guards.push(frameworkCall(node, "ReadableU32Field.atLeast", "An event dependency must be a field atLeast predicate or all conjunction."));
+          if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
+        }
+        activeGuards.delete(node);
+      };
+      readGuards(dependency);
+      const predicates = guards.map((guard, index) => {
+        const guardOwner = memberOwner(guard);
+        const guardField = scalarCode(guardOwner);
+        if (guardField === undefined) {
+          if (targetCode(guardOwner) !== undefined)
+            fail(guard, "Tentative event dependencies currently require scalar fields.");
+          fail(guard, "Test a numeric scalar field on this device class.");
+        }
+        const threshold = operand(guard.arguments[0], captures);
+        game.predicates.push({
+          name: `${name}Dependency${guards.length > 1 ? index + 1 : ""}`,
+          source: "field", code: guardField, ...threshold,
+        });
+        return game.predicates.length;
+      });
+      const readAction = (call: ts.CallExpression): Action => {
+        const kind = callKind(call);
+        const code = updateCode(call);
+        const value = call.arguments[0];
+        if (!value) fail(call, "A field update requires an operand.");
+        switch (kind) {
+          case "U32Field.set": return { code, kind: "set", ...operand(value, captures) };
+          case "U32Field.add": return { code, kind: "add", ...operand(value, captures) };
+          case "U32Field.subtract": return { code, kind: "subtract", ...operand(value, captures) };
+          case "U32Field.subtractClamped": return { code, kind: "subtractClamped", ...operand(value, captures) };
+          default: fail(call, "Use a u32 field set, add, subtract, or subtractClamped action.");
+        }
+      };
+      game.operations.push({
+        name, predicate: predicates[0],
+        ...(predicates.length > 1 ? { predicates } : {}),
+        sourceNode: dependency,
+        apply: flatten(fourth ? third : second, readAction, maxElements),
+        reconcile: flatten(fourth ?? third, readAction, maxElements),
+        captures: captures && [...captures.slots.values()].map(slot => slot.descriptor),
+        rejectOnSubmit: true,
+      });
+
+    }
+
+  }
+
+  return games.map(({ definition, game }) => {
+    game.bundleKeys = bundleKeys;
+    game.targets = [...environmentTargets, ...game.targets.filter(target => target.scope !== "environment")];
+    if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
+    lowerEvents(definition, game);
+    game.requiredRoot = requiredRoot;
+    if (requiredRoot === "mini") {
+      const reconciled = game.operations.find(operation => operation.predicate !== 0 || operation.reconcile.length !== 0);
+      if (reconciled) fail(reconciled.sourceNode ?? definition,
+        'Reconciliation requires a full root. Export definePackage({ root: "full", classes: [...] }).');
+    }
+    return game;
+  });
+}

@@ -42,11 +42,13 @@ struct Board {
     std::unique_ptr<Node> node;
     double loss = 0;
     bool corrupt_chunks = false;
+    bricks::tet::RootType root_capability = bricks::tet::RootType::Mini;
     std::size_t chunks_sent = 0;
     std::size_t wants_sent = 0;
 
     explicit Board(std::size_t i)
-        : index(i), skew(1000 + 333'333 * i), random(i), transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}) {
+        : index(i), skew(1000 + 333'333 * i), random(i),
+          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
@@ -58,8 +60,10 @@ struct Board {
     void boot() {
         node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = bricks::tet::Device::push_ttl});
-        node = std::make_unique<Node>(Node::Storage{&control, &journal, &first, &second}, mac(index), hardware[index],
-                                      Router::max_payload_size, index == Root, [this] { return random(); });
+        node = std::make_unique<Node>(
+            Node::Storage{.control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
+            mac(index), hardware[index], Router::max_payload_size, index == Root, [this] { return random(); },
+            root_capability);
         node->send = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes)); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
@@ -98,19 +102,19 @@ struct Field {
     std::mt19937_64 random{42};
 
     Field() {
-        const auto type =
-            sim.add_device_class([index = std::size_t{0}]() mutable { return State{std::make_unique<Board>(index++)}; },
-                                 schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                                     bind(ctx, *state.board);
-                                     act.run(state.board->local());
-                                 }),
-                                 schwi::on<schwi::PacketReceived>(
-                                     [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
-                                         bind(ctx, *state.board);
+        const auto type = sim.add_device_class(
+            [index = std::size_t{0}]() mutable { return State{.board = std::make_unique<Board>(index++)}; },
+            schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
+                bind(ctx, *state.board);
+                act.run(state.board->local());
+            }),
+            schwi::on<schwi::PacketReceived>(
+                [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
+                    bind(ctx, *state.board);
 
-                                         if (std::uniform_real_distribution<>(0, 1)(random) >= state.board->loss)
-                                             state.board->transport.handle_radio_receive(event.payload);
-                                     }));
+                    if (std::uniform_real_distribution<>(0, 1)(random) >= state.board->loss)
+                        state.board->transport.handle_radio_receive(event.payload);
+                }));
 
         for (std::size_t i = 0; i < Count; ++i) {
             nodes.push_back(sim.add_device(type));
@@ -133,29 +137,29 @@ struct Field {
 
     /// Boards stand in a line and hear only their direct neighbours.
     void connect(std::size_t i) {
-        sim.set_position(nodes[i], {5.0 * i, 0.0});
+        sim.set_position(nodes[i], {.x = 5.0 * i, .y = 0.0});
     }
 
     void isolate(std::size_t i) {
-        sim.set_position(nodes[i], {1000.0 * (i + 1), 0.0});
+        sim.set_position(nodes[i], {.x = 1000.0 * (i + 1), .y = 0.0});
     }
 
     /// Everyone hears everyone.
     void gather() {
         for (std::size_t i = 0; i < Count; ++i)
-            sim.set_position(nodes[i], {0.5 * i, 0.0});
+            sim.set_position(nodes[i], {.x = 0.5 * i, .y = 0.0});
     }
 
     void act(std::size_t i, std::function<void(Node&, std::uint64_t)> action) {
         now += 5ms;
-        sim.at(now, nodes[i], Act{[this, i, action](std::uint64_t local) { action(node(i), local); }});
+        sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
         sim.run_until(schwi::Simulation::TimePoint{now});
     }
 
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
-                sim.at(now + 20ms, nodes[i], Act{[this, i](std::uint64_t local) { node(i).poll(local); }});
+                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
@@ -203,13 +207,13 @@ std::vector<std::uint8_t> beacon(std::uint8_t revision) {
 }
 
 Setup lineup(std::uint32_t revision = 1, const std::string& team = "red") {
-    return {"friday",
-            revision,
-            "radio-line",
-            {{mac(Mast), "mast", {{"team", team}, {"site", "creek"}}},
-             {mac(Generator), "generator", {{"team", team}}},
-             {mac(Sign), "antenna", {{"team", team}}},
-             {mac(Far), "antenna", {{"team", team}}}}};
+    return {.name = "friday",
+            .revision = revision,
+            .game = "radio-line",
+            .entries = {{.mac = mac(Mast), .class_name = "mast", .choices = {{"team", team}, {"site", "creek"}}},
+                        {.mac = mac(Generator), .class_name = "generator", .choices = {{"team", team}}},
+                        {.mac = mac(Sign), .class_name = "antenna", .choices = {{"team", team}}},
+                        {.mac = mac(Far), .class_name = "antenna", .choices = {{"team", team}}}}};
 }
 
 /// Chunks of the radio line game.
@@ -328,7 +332,11 @@ void new_revisions_apply_to_new_sessions() {
 
     // Another setup, of another game, on the same boards.
     const auto party =
-        field.put(Root, encode(Setup{"party", 1, "beacon", {{mac(Spare), "beacon", {}}, {mac(Far), "beacon", {}}}}));
+        field.put(Root, encode(Setup{.name = "party",
+                                     .revision = 1,
+                                     .game = "beacon",
+                                     .entries = {{.mac = mac(Spare), .class_name = "beacon", .choices = {}},
+                                                 {.mac = mac(Far), .class_name = "beacon", .choices = {}}}}));
     field.pass(15'000ms);
 
     for (std::size_t i = 0; i < Count; ++i)
@@ -418,13 +426,60 @@ void only_stored_sessions_can_be_loaded() {
     require(refused(Root, [=](Node& n, std::uint64_t t) { n.create_session(setup, t); }), "the game is missing");
     require(refused(Root, [](Node& n, std::uint64_t t) { n.load_session(5, t); }), "the session is missing");
     field.put(Root, radio_line());
-    const auto foreign = field.put(Root, encode(Session{1, radio_line_package::id, setup, mac(Far)}));
+    const auto foreign =
+        field.put(Root, encode(Session{.nonce = 1, .game = radio_line_package::id, .setup = setup, .root = mac(Far)}));
     require(refused(Root, [=](Node& n, std::uint64_t t) { n.load_session(foreign, t); }), "another root's session");
     require(field.node(Root).device().state().seq == 0, "nothing was loaded");
 
     field.put(Far, radio_line());
     field.put(Far, encode(lineup()));
     require(refused(Far, [=](Node& n, std::uint64_t t) { n.create_session(setup, t); }), "only the root commands");
+}
+
+void root_capability_gates_commands_but_not_peers() {
+    using bricks::tet::RootType;
+    Field field;
+    auto bytes = radio_line();
+    const auto root_offset = 2 + 2 + std::string_view("radio-line").size() + 4 + 1;
+    bytes[root_offset] = 1;
+    const auto game = field.put(Root, bytes);
+    const auto setup = field.put(Root, encode(lineup()));
+    const auto session =
+        field.put(Root, encode(Session{.nonce = 123, .game = game, .setup = setup, .root = mac(Root)}));
+    const auto rejects = [](auto&& action) {
+        try {
+            action();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+    field.act(Root, [&](Node& node, std::uint64_t time) {
+        require(!node.can_host(game), "mini root does not offer a full game");
+        require(rejects([&] { node.create_session(setup, time); }), "mini cannot create full session");
+        require(rejects([&] { node.load_session(session, time); }), "mini cannot load full session");
+        require(rejects([&] { node.device().load_session(session, 321, time); }),
+                "device access cannot bypass package gate");
+        require(node.device().state().seq == 0, "refusal leaves register unchanged");
+    });
+    field.board(Root).root_capability = RootType::Full;
+    field.restart(Root);
+    field.act(Root, [&](Node& node, std::uint64_t time) {
+        require(node.can_host(game), "full root offers full game");
+        node.load_session(session, time);
+    });
+    field.gather();
+    field.pass(10s);
+    field.start();
+    require(field.node(Mast).device().runner() != nullptr, "ordinary peer plays full package");
+    require(field.node(Mast).problem().empty(), "peer is not mistaken for a mini root");
+    field.board(Root).root_capability = RootType::Mini;
+    field.restart(Root);
+    field.act(Root, [&](Node& node, std::uint64_t time) {
+        require(rejects([&] { node.start(time); }), "downgraded root cannot restart full game");
+        require(rejects([&] { node.device().start(time); }), "direct device start remains gated after recovery");
+    });
 }
 
 void malformed_packets_are_ignored() {
@@ -453,6 +508,7 @@ void malformed_packets_are_ignored() {
 
 int main() {
     only_stored_sessions_can_be_loaded();
+    root_capability_gates_commands_but_not_peers();
     malformed_packets_are_ignored();
     blank_boards_fetch_everything(0);
     blank_boards_fetch_everything(0.3);

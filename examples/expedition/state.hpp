@@ -24,7 +24,10 @@ struct Expedition {
     ExpeditionOutput render() const {
         const bool gate = checkpoint.at_least(3) == lvar::Observation::Established;
         const bool depot = supplies.at_least(6) == lvar::Observation::Established;
-        return {alarm.raised() == lvar::Observation::Established, gate, depot, gate && depot};
+        return {.alarm_on = alarm.raised() == lvar::Observation::Established,
+                .checkpoint_gate_open = gate,
+                .supply_depot_open = depot,
+                .extraction_ready = gate && depot};
     }
 };
 

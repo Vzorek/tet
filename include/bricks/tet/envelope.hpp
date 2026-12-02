@@ -109,7 +109,7 @@ inline std::vector<std::uint8_t> encode(const Envelope& record) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Envelope decode(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+    detail::Reader in{.bytes = bytes};
 
     if (in.get(1) != detail::envelope_magic || in.get(1) != detail::envelope_version)
         throw std::runtime_error("unknown packet format");

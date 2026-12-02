@@ -166,19 +166,19 @@ void levels() {
     Levels skills{3};
     check(skills.reached_by(0, 1) == Observation::Established);
     check(skills.reached_by(1, 1) == Observation::Pending);
-    check(skills.reach({7, 2}) == Change::Changed);
-    check(skills.reach({7, 2}) == Change::Unchanged);
-    check(skills.reach({7, 1}) == Change::Unchanged); // Out of order.
+    check(skills.reach({.writer = 7, .level = 2}) == Change::Changed);
+    check(skills.reach({.writer = 7, .level = 2}) == Change::Unchanged);
+    check(skills.reach({.writer = 7, .level = 1}) == Change::Unchanged); // Out of order.
     check(skills.reached_by(1, 2) == Observation::Established);
     check(skills.reached_by(2, 1) == Observation::Pending); // One device counts once.
-    check(skills.reach({3, 1}) == Change::Changed);
+    check(skills.reach({.writer = 3, .level = 1}) == Change::Changed);
     check(skills.reached_by(2, 1) == Observation::Established);
     check(skills.reached_by(2, 2) == Observation::Pending);
-    check(skills._entries == std::vector<Levels::Entry>{{3, 1}, {7, 2}});
+    check(skills._entries == std::vector<Levels::Entry>{{.writer = 3, .level = 1}, {.writer = 7, .level = 2}});
 
-    check(skills.reach({3, 0}) == Change::Invalid);
-    check(skills.reach({3, 4}) == Change::Invalid);
-    check(skills.reach({9, std::numeric_limits<std::uint64_t>::max()}) == Change::Invalid);
+    check(skills.reach({.writer = 3, .level = 0}) == Change::Invalid);
+    check(skills.reach({.writer = 3, .level = 4}) == Change::Invalid);
+    check(skills.reach({.writer = 9, .level = std::numeric_limits<std::uint64_t>::max()}) == Change::Invalid);
     check(skills.reached_by(1, 0) == Observation::Invalid);
     check(skills.reached_by(1, 4) == Observation::Invalid);
     check(skills.reached_by(std::numeric_limits<std::uint64_t>::max(), 1) == Observation::Pending);
@@ -190,23 +190,24 @@ void levels() {
 
     Levels invalid{3};
 
-    for (const auto& entries :
-         {std::vector<Levels::Entry>{{1, 1}, {2, 4}}, std::vector<Levels::Entry>{{1, 1}, {2, 0}},
-          std::vector<Levels::Entry>{{1, 1}, {1, 2}}, std::vector<Levels::Entry>{{2, 1}, {1, 1}}}) {
+    for (const auto& entries : {std::vector<Levels::Entry>{{.writer = 1, .level = 1}, {.writer = 2, .level = 4}},
+                                std::vector<Levels::Entry>{{.writer = 1, .level = 1}, {.writer = 2, .level = 0}},
+                                std::vector<Levels::Entry>{{.writer = 1, .level = 1}, {.writer = 1, .level = 2}},
+                                std::vector<Levels::Entry>{{.writer = 2, .level = 1}, {.writer = 1, .level = 1}}}) {
         invalid._entries = entries;
         check(skills.merge(invalid) == Change::Invalid);
         check(skills._entries.size() == 2); // No partial merge of a valid prefix.
-        check(invalid.reach({5, 1}) == Change::Invalid);
+        check(invalid.reach({.writer = 5, .level = 1}) == Change::Invalid);
         check(invalid.reached_by(0, 1) == Observation::Invalid);
     }
 
     check(!Levels{0}.valid());
-    check(Levels{0}.reach({1, 0}) == Change::Invalid);
+    check(Levels{0}.reach({.writer = 1, .level = 0}) == Change::Invalid);
 
     Levels many{1};
 
     for (std::uint64_t i = 65; i > 0; --i)
-        check(many.reach({i * 1000, 1}) == Change::Changed);
+        check(many.reach({.writer = i * 1000, .level = 1}) == Change::Changed);
 
     check(many.reached_by(65, 1) == Observation::Established);
     check(many.reached_by(66, 1) == Observation::Pending);
@@ -218,7 +219,7 @@ Levels levels_of(unsigned index) {
     // Each of three writers is absent or has reached level 1 or 2.
     for (std::uint64_t writer = 0; writer < 3; ++writer, index /= 3) {
         if (index % 3 != 0)
-            out.reach({writer, index % 3});
+            out.reach({.writer = writer, .level = index % 3});
     }
 
     return out;

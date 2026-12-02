@@ -1,5 +1,18 @@
 # Tet LVar runtime
 
+Bayou game definitions are TypeScript; state types, actions, replay, stable
+effects, commitment, binary transport and persistence are C++.
+`npm run build --prefix tet/ts` analyzes the game and emits native rule tables
+plus numeric JavaScript registration data. Operation, field, predicate and target
+names become codes in the build group. Generated stable-effect descriptors can
+be omitted from packets and recovered from their operation codes.
+
+See [native Bayou games](design/bayou-native.md) for the architecture, code format,
+memory limits and Schwi/Chronicler integration. Messages use bounded binary
+records and u32 metadata, with no JSON, digests, negotiation or fragmentation.
+The earlier TypeScript replication implementation remains a host test reference;
+it is not included in native games. The existing C++/mQuickJS LVar path below is unchanged.
+
 The beacon, button-and-door, expedition, radio-line, river-crossing, flood-watch and
 pump-house games execute through mJaculus with mQuickJS, the C++ LVars, Chronicler, Disnet, and Schwi. Simulation supplies hardware
 events, outputs, radio delivery, and NOR flash operations. Game handlers,
@@ -20,7 +33,9 @@ CMake builds the local `mjaculus` component and fetches pinned mQuickJS sources.
 Offline builds can set `FETCHCONTENT_SOURCE_DIR_MQUICKJS` to a checkout of the
 pinned revision. Select an existing Node dependency installation with
 `TET_NODE_MODULES`. See `mjaculus/README.md` for the C++ compatibility surface.
-`TET_BUILD_RUNTIME_TESTS=OFF` builds only the earlier building-block tests.
+`TET_BUILD_RUNTIME_TESTS=OFF` skips mQuickJS tests while retaining native Bayou,
+Chronicler, Schwi and lattice tests. The native game test still uses the host
+TypeScript compiler and Z3 to generate its C++ tables.
 
 `ts/build.mjs` turns a game manifest into a game package. A manifest lists each
 class with its adapters, one per hardware type it supports. It names no devices; which device plays which class

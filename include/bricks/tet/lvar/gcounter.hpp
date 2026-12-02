@@ -71,7 +71,7 @@ struct GCounter {
         if (amount > _max_per_writer - current)
             return std::nullopt;
 
-        return Contribution{writer, current + amount};
+        return Contribution{.writer = writer, .total = current + amount};
     }
 
     /**

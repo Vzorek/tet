@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/wire.hpp"
+#include "bricks/tet/root_type.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -17,7 +18,8 @@ namespace bricks::tet {
  *
  * Names no devices; a setup assigns classes to devices. Produced by `ts/build.mjs`.
  *
- * Wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 paused events, str32 schema,
+ * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 paused events,
+ * u8 root requirement, str32 schema,
  * u16 classes x {str16 name, u16 choices x {str16 name, u16 allowed x str16}},
  * u16 bundles x {str16 class, str16 hardware, str32 code}. strN is a uN length
  * followed by that many bytes.
@@ -61,7 +63,8 @@ struct Package {
     std::string name;           ///< Stable across versions.
     std::uint32_t revision = 0; ///< Increases per version of the same name.
     PausedEvents paused_events = PausedEvents::Discard;
-    std::string schema; ///< State definition, as passed to `defineState`.
+    RootType required_root = RootType::Mini; ///< Version 1 packages default to mini.
+    std::string schema;                      ///< State definition, as passed to `defineState`.
     std::vector<Class> classes;
     std::vector<Bundle> bundles;
 
@@ -85,7 +88,7 @@ struct Package {
 namespace detail {
 
 constexpr std::uint8_t package_magic = 'G';
-constexpr std::uint8_t package_version = 1;
+constexpr std::uint8_t package_version = 2;
 
 } // namespace detail
 
@@ -94,9 +97,13 @@ constexpr std::uint8_t package_version = 1;
  * @throws std::runtime_error If the bytes are malformed or inconsistent.
  */
 inline Package decode_package(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+    detail::Reader in{.bytes = bytes};
 
-    if (in.get(1) != detail::package_magic || in.get(1) != detail::package_version)
+    if (in.get(1) != detail::package_magic)
+        throw std::runtime_error("unsupported Tet package");
+
+    const auto version = in.get(1);
+    if (version != 1 && version != detail::package_version)
         throw std::runtime_error("unsupported Tet package");
 
     Package out;
@@ -109,16 +116,24 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
         throw std::runtime_error("invalid package paused events");
 
     out.paused_events = static_cast<Package::PausedEvents>(paused_events);
+    if (version >= 2) {
+        const auto root = in.get(1);
+        if (root > static_cast<std::uint8_t>(RootType::Full))
+            throw std::runtime_error("invalid package root requirement");
+
+        out.required_root = static_cast<RootType>(root);
+    }
+
     out.schema = in.get_string(4);
 
     const auto class_count = in.get(2);
 
     for (std::uint64_t i = 0; i < class_count; ++i) {
-        Package::Class type{in.get_string(2), {}};
+        Package::Class type{.name = in.get_string(2), .choices = {}};
         const auto choice_count = in.get(2);
 
         for (std::uint64_t j = 0; j < choice_count; ++j) {
-            Package::Choice choice{in.get_string(2), {}};
+            Package::Choice choice{.name = in.get_string(2), .allowed = {}};
             const auto allowed_count = in.get(2);
 
             for (std::uint64_t k = 0; k < allowed_count; ++k)
@@ -142,7 +157,7 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
     const auto bundle_count = in.get(2);
 
     for (std::uint64_t i = 0; i < bundle_count; ++i) {
-        Package::Bundle bundle{in.get_string(2), in.get_string(2), in.get_string(4)};
+        Package::Bundle bundle{.class_name = in.get_string(2), .hardware = in.get_string(2), .code = in.get_string(4)};
 
         const auto known = std::any_of(out.classes.begin(), out.classes.end(),
                                        [&](const Package::Class& c) { return c.name == bundle.class_name; });

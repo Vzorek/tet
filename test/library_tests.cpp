@@ -59,7 +59,11 @@ std::vector<std::uint8_t> beacon(std::uint8_t revision) {
 }
 
 Setup lineup(std::uint32_t revision) {
-    return {"evening", revision, "beacon", {{1, "beacon", {}}, {2, "beacon", {{"team", "red"}}}}};
+    return {.name = "evening",
+            .revision = revision,
+            .game = "beacon",
+            .entries = {{.mac = 1, .class_name = "beacon", .choices = {}},
+                        {.mac = 2, .class_name = "beacon", .choices = {{"team", "red"}}}}};
 }
 
 struct Flash {
@@ -94,7 +98,7 @@ void hashes() {
 
 void objects() {
     const auto setup = lineup(3);
-    const Session session{1, 2, 3, 4};
+    const Session session{.nonce = 1, .game = 2, .setup = 3, .root = 4};
     require(decode_setup(encode(setup)) == setup && decode_session(encode(session)) == session, "round trip");
 
     for (const auto& bytes : {encode(setup), encode(session)}) {
@@ -110,17 +114,26 @@ void objects() {
     twice.entries[1].mac = 1;
     require(throws([&] { decode_setup(encode(twice)); }), "a device has one entry");
 
-    require(choices_json({1, "c", {{"a", "x\"\\\n"}, {"b", "y"}}}) == R"({"a":"x\"\\\u000a","b":"y"})", "escaping");
+    require(choices_json({.mac = 1, .class_name = "c", .choices = {{"a", "x\"\\\n"}, {"b", "y"}}}) ==
+                R"({"a":"x\"\\\u000a","b":"y"})",
+            "escaping");
 
     const auto game = decode_package(radio_line_package::package);
-    const Setup::Entry good{1, "mast", {{"site", "creek"}, {"team", "red"}}};
+    const Setup::Entry good{.mac = 1, .class_name = "mast", .choices = {{"site", "creek"}, {"team", "red"}}};
     require(!entry_problem(game, good, "example-button"), "a valid entry");
     require(entry_problem(game, good, "example-sign").has_value(), "no adapter");
-    require(entry_problem(game, {1, "tower", {}}, "example-button").has_value(), "unknown class");
-    require(entry_problem(game, {1, "mast", {{"team", "red"}}}, "example-button").has_value(), "missing choice");
-    require(entry_problem(game, {1, "mast", {{"site", "creek"}, {"team", "green"}}}, "example-button").has_value(),
+    require(entry_problem(game, {.mac = 1, .class_name = "tower", .choices = {}}, "example-button").has_value(),
+            "unknown class");
+    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"team", "red"}}}, "example-button")
+                .has_value(),
+            "missing choice");
+    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"site", "creek"}, {"team", "green"}}},
+                          "example-button")
+                .has_value(),
             "invalid choice");
-    require(entry_problem(game, {1, "mast", {{"team", "red"}, {"team", "red"}}}, "example-button").has_value(),
+    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"team", "red"}, {"team", "red"}}},
+                          "example-button")
+                .has_value(),
             "repeated choice");
 }
 
@@ -169,7 +182,7 @@ void games_are_a_cache() {
     Flash flash(6);
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
-    const auto session = library->put(encode(Session{1, 2, 3, 4}));
+    const auto session = library->put(encode(Session{.nonce = 1, .game = 2, .setup = 3, .root = 4}));
     const auto pinned = library->put(beacon(200));
     library->pin({pinned});
     const auto favourite = library->put(beacon(201));
@@ -231,7 +244,7 @@ void a_full_library_refuses() {
         const auto before = library->items().size();
 
         try {
-            library->put(encode(Session{i, 2, 3, 4}));
+            library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4}));
         } catch (const std::runtime_error&) {
             full = true;
             require(library->items().size() == before, "a refused object changes nothing");
@@ -244,7 +257,7 @@ void a_full_library_refuses() {
     require(library->items().size() == count && std::ranges::equal(library->read(game), beacon(1)), "still intact");
 
     // Use records must not break a full library.
-    const auto other = object_id(encode(Session{0, 2, 3, 4}));
+    const auto other = object_id(encode(Session{.nonce = 0, .game = 2, .setup = 3, .root = 4}));
     require(library->contains(other), "the first session is stored");
 
     for (int i = 0; i < 3000; ++i) {

@@ -42,14 +42,17 @@ class Node {
      * @param hardware Hardware type, which selects the adapter.
      * @param limit Largest packet the transport can carry; the same on all boards.
      * @param random Source of random numbers.
+     * @param root_capability Local hardware capability; affects only root commands, never peer admission.
      */
     Node(Storage storage, std::uint64_t mac, std::string hardware, std::size_t limit, bool is_root,
-         std::function<std::uint64_t()> random)
-        : m_mac(mac), m_hardware(std::move(hardware)), m_random(std::move(random)),
-          m_library(storage.first_library, storage.second_library),
+         std::function<std::uint64_t()> random, RootType root_capability = RootType::Mini)
+        : m_mac(mac), m_is_root(is_root), m_root_capability(root_capability), m_hardware(std::move(hardware)),
+          m_random(std::move(random)), m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
-          m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
-                   [this](std::uint64_t session) { return find_loadout(session); }) {
+          m_device(
+              storage.control, storage.journal, mac, limit, is_root, m_random,
+              [this](std::uint64_t session) { return find_loadout(session); },
+              [this](std::uint64_t session) { authorize_root_session(session); }) {
         m_device.send = [this](const std::vector<std::uint8_t>& bytes) {
             if (send)
                 send(bytes);
@@ -75,7 +78,14 @@ class Node {
         if (!game)
             throw std::runtime_error("game " + setup.game + " is not in the library");
 
-        const auto id = m_library.put(encode(Session{m_random(), *game, setup_id, m_mac}));
+        if (!m_is_root)
+            throw std::runtime_error("only the root issues commands");
+
+        if (!can_host(*game))
+            throw std::runtime_error("game requires a full root");
+
+        const auto id =
+            m_library.put(encode(Session{.nonce = m_random(), .game = *game, .setup = setup_id, .root = m_mac}));
         load_session(id, local_ms);
         return id;
     }
@@ -131,6 +141,11 @@ class Node {
         return m_problem.empty() ? m_device._error : m_problem;
     }
 
+    /// Use when offering games on this root. Peers may still cache and play full games.
+    bool can_host(std::uint64_t game_id) const {
+        return m_is_root && supports_root(m_root_capability, decode_package(m_library.read(game_id)).required_root);
+    }
+
     Library& library() {
         return m_library;
     }
@@ -145,6 +160,8 @@ class Node {
 
   private:
     std::uint64_t m_mac;
+    bool m_is_root;
+    RootType m_root_capability;
     std::string m_hardware;
     std::function<std::uint64_t()> m_random;
     std::string m_problem;
@@ -153,6 +170,18 @@ class Node {
     Library m_library;
     Replicator m_replicator;
     Device m_device;
+
+    void authorize_root_session(std::uint64_t session_id) const {
+        const auto session = decode_session(m_library.read(session_id));
+        if (!m_is_root)
+            throw std::runtime_error("only the root issues commands");
+
+        if (session.root != m_mac)
+            throw std::runtime_error("the session is bound to another root");
+
+        if (!can_host(session.game))
+            throw std::runtime_error("game requires a full root");
+    }
 
     /// Fetch and keep everything reachable from the register.
     void follow_register() {
@@ -208,6 +237,9 @@ class Node {
     /// @throws std::runtime_error If an object is missing.
     Device::Loadout read_loadout(std::uint64_t session_id) {
         const auto session = decode_session(m_library.read(session_id));
+        if (m_is_root && session.root == m_mac)
+            authorize_root_session(session_id);
+
         const auto setup = decode_setup(m_library.read(session.setup));
         const auto* entry = setup.find(m_mac);
 
@@ -222,8 +254,11 @@ class Node {
 
         m_library.touch(session.game);
 
-        return {session.game, entry->class_name, choices_json(*entry), game.bundle(entry->class_name, m_hardware).code,
-                game.paused_events};
+        return {.definition = session.game,
+                .class_name = entry->class_name,
+                .choices = choices_json(*entry),
+                .code = game.bundle(entry->class_name, m_hardware).code,
+                .paused_events = game.paused_events};
     }
 };
 

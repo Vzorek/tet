@@ -245,7 +245,7 @@ class Library {
                 return std::nullopt;
 
             if (i == 0)
-                epoch = detail::Reader{record, 1}.get(8);
+                epoch = detail::Reader{.bytes = record, .offset = 1}.get(8);
 
             if (record[0] == commit_record)
                 return epoch;
@@ -289,7 +289,7 @@ class Library {
 
         for (std::size_t i = 0; i < m_journal->size(); ++i) {
             const auto record = m_journal->at(i);
-            detail::Reader in{record};
+            detail::Reader in{.bytes = record};
             const auto type = in.get(1);
 
             if (type == used_record)
@@ -304,7 +304,7 @@ class Library {
 
             // A write interrupted by a restart leaves an incomplete object, which is ignored.
             if (offset == 0)
-                partial = Partial{id, static_cast<std::size_t>(size), 0, {}};
+                partial = Partial{.id = id, .size = static_cast<std::size_t>(size), .received = 0, .records = {}};
 
             if (!partial || partial->id != id || offset != partial->received)
                 continue;
@@ -323,7 +323,7 @@ class Library {
 
     void add(std::uint64_t id, ObjectKind kind, std::size_t size, std::vector<std::size_t> records) {
         if (!contains(id))
-            m_items.push_back({id, kind, size, std::move(records)});
+            m_items.push_back({.id = id, .kind = kind, .size = size, .records = std::move(records)});
 
         if (kind == ObjectKind::Game)
             mark_used(id);

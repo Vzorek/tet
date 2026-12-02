@@ -91,7 +91,7 @@ class Gossip {
      */
     void receive(std::span<const std::uint8_t> bytes, std::uint64_t now, const View& view) {
         try {
-            detail::Reader in{bytes};
+            detail::Reader in{.bytes = bytes};
             const auto magic = in.get(1);
 
             if (in.get(1) != s_version)
@@ -377,7 +377,7 @@ class Gossip {
             if (origin < first || origin > last || (i != 0 && origin <= theirs.back().first))
                 return;
 
-            theirs.emplace_back(origin, Extent{contiguous, bitmap});
+            theirs.emplace_back(origin, Extent{.contiguous = contiguous, .bitmap = bitmap});
         }
 
         // What they lack.
@@ -399,7 +399,7 @@ class Gossip {
             std::any_of(m_pending.begin(), m_pending.end(), [&](const Pending& p) { return p.id == id; });
 
         if (!queued && m_pending.size() < s_max_pending)
-            m_pending.push_back({id, now + jitter(s_serve_jitter_ms)});
+            m_pending.push_back({.id = id, .due_ms = now + jitter(s_serve_jitter_ms)});
     }
 
     /// At random, so that several holders share the work instead of all sending the same event.

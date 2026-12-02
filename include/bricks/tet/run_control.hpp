@@ -160,7 +160,7 @@ inline Register decode_register(detail::Reader& in) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Register decode_register(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+    detail::Reader in{.bytes = bytes};
     auto out = decode_register(in);
 
     if (in.remaining() != 0)
@@ -179,8 +179,8 @@ inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
-    RegisterPacket out{decode_register(in)};
+    detail::Reader in{.bytes = bytes};
+    RegisterPacket out{.state = decode_register(in)};
     out.time = in.get(8);
 
     if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)

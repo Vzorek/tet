@@ -51,7 +51,7 @@ struct WalkingField {
 
         Board(std::size_t i, const BoardSpec& s, std::mt19937_64 engine)
             : index(i), spec(s), random(engine), rate(1.0 + (static_cast<double>(random() % 41) - 20.0) * 1e-6),
-              skew(random() % 1'000'000), transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}) {
+              skew(random() % 1'000'000), transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
             boot();
             transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
         }
@@ -63,8 +63,10 @@ struct WalkingField {
         void boot() {
             node.reset();
             router = std::make_unique<Router>(transport, Router::Config{.ttl = Device::push_ttl});
-            node = std::make_unique<Node>(Node::Storage{&control, &journal, &first, &second}, mac(index), spec.hardware,
-                                          Router::max_payload_size, index == 0, [this] { return random(); });
+            node = std::make_unique<Node>(
+                Node::Storage{
+                    .control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
+                mac(index), spec.hardware, Router::max_payload_size, index == 0, [this] { return random(); });
             node->send = [this](const auto& bytes) { router->send(packet(bytes)); };
             node->send_nearby = [this](const auto& bytes) { router->send(packet(bytes), 0); };
             router->register_callback([this](Packet received) { node->receive(received.payload, local()); });
@@ -114,7 +116,7 @@ struct WalkingField {
         const auto type = sim.add_device_class(
             [this, index = std::size_t{0}]() mutable {
                 const auto i = index++;
-                return State{std::make_unique<Board>(i, specs[i], sim.make_random_engine())};
+                return State{.board = std::make_unique<Board>(i, specs[i], sim.make_random_engine())};
             },
             schwi::on<Poll>([this](schwi::Context& ctx, State& state, const Poll&) {
                 bind(ctx, *state.board);
@@ -179,11 +181,11 @@ struct WalkingField {
 
     /// Everything a setup needs to know about this field.
     Setup setup(std::string name, std::uint32_t revision, std::string game) const {
-        Setup out{std::move(name), revision, std::move(game), {}};
+        Setup out{.name = std::move(name), .revision = revision, .game = std::move(game), .entries = {}};
 
         for (std::size_t i = 0; i < specs.size(); ++i) {
             if (!specs[i].class_name.empty())
-                out.entries.push_back({mac(i), specs[i].class_name, specs[i].choices});
+                out.entries.push_back({.mac = mac(i), .class_name = specs[i].class_name, .choices = specs[i].choices});
         }
 
         return out;
@@ -197,12 +199,13 @@ struct WalkingField {
 
             schwi::ObjectiveMovement movement{.objectives = {},
                                               .initial_objective = specs[i].place,
-                                              .speed = {1.5, 3.0},
+                                              .speed = {.min = 1.5, .max = 3.0},
                                               .update_interval = std::chrono::milliseconds{500},
                                               .strategy = {}};
 
             for (const auto& place : places)
-                movement.objectives.push_back({place, {5, 15}, {}});
+                movement.objectives.push_back(
+                    {.position = place, .dwell_seconds = {.min = 5, .max = 15}, .transitions = {}});
 
             movement.strategy = [this, i](const schwi::Simulation&, schwi::DeviceHandle, std::size_t here,
                                           std::span<const schwi::ObjectiveTransition>) {
@@ -210,7 +213,7 @@ struct WalkingField {
                 std::vector<schwi::ObjectiveTransition> out;
 
                 for (std::size_t place = 0; place < weights.size(); ++place)
-                    out.push_back({place, place == here ? 0.0 : weights[place]});
+                    out.push_back({.target = place, .weight = place == here ? 0.0 : weights[place]});
 
                 return out;
             };
@@ -220,12 +223,12 @@ struct WalkingField {
 
     /// Let something happen at a board after a delay, unless the simulation ends before.
     void later(std::size_t i, std::chrono::milliseconds delay, std::function<void(Node&, std::uint64_t)> action) {
-        sim.after(delay, nodes[i], Act{[this, i, action] { action(node(i), board(i).local()); }});
+        sim.after(delay, nodes[i], Act{.run = [this, i, action] { action(node(i), board(i).local()); }});
     }
 
     void act(std::size_t i, std::function<void(Node&, std::uint64_t)> action) {
         now += std::chrono::milliseconds{1};
-        sim.at(now, nodes[i], Act{[this, i, action] { action(node(i), board(i).local()); }});
+        sim.at(now, nodes[i], Act{.run = [this, i, action] { action(node(i), board(i).local()); }});
         sim.run_until(schwi::Simulation::TimePoint{now});
     }
 
@@ -261,7 +264,7 @@ struct WalkingField {
         walks.clear();
 
         for (std::size_t i = 0; i < specs.size(); ++i)
-            sim.set_position(nodes[i], {places[0].x + 0.3 * static_cast<double>(i), places[0].y});
+            sim.set_position(nodes[i], {.x = places[0].x + 0.3 * static_cast<double>(i), .y = places[0].y});
     }
 
     /// Everyone returns to where they belong.

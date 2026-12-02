@@ -44,7 +44,7 @@ struct Board {
 
     Board(std::size_t i, Policy p)
         : index(i), policy(p), is_root(i == Root), skew(1000 + 777'777 * i),
-          transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}) {
+          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
@@ -60,7 +60,11 @@ struct Board {
         static const auto package = bricks::tet::decode_package(radio_line_package::package);
         const auto& bundle =
             index == Sign ? package.bundle("antenna", "example-sign") : package.bundle("generator", "example-crank");
-        return Device::Loadout{radio_line_package::id, bundle.class_name, R"({"team":"red"})", bundle.code, policy};
+        return Device::Loadout{.definition = radio_line_package::id,
+                               .class_name = bundle.class_name,
+                               .choices = R"({"team":"red"})",
+                               .code = bundle.code,
+                               .paused_events = policy};
     }
 
     void boot() {
@@ -102,7 +106,9 @@ struct Field {
 
     explicit Field(Policy policy = Policy::Discard) {
         const auto type = sim.add_device_class(
-            [policy, index = std::size_t{0}]() mutable { return Node{std::make_unique<Board>(index++, policy)}; },
+            [policy, index = std::size_t{0}]() mutable {
+                return Node{.board = std::make_unique<Board>(index++, policy)};
+            },
             schwi::on<Act>([](schwi::Context& ctx, Node& node, const Act& act) {
                 bind(ctx, *node.board);
                 act.run(node.board->local());
@@ -133,23 +139,24 @@ struct Field {
 
     /// Devices stand in a line and hear only their direct neighbours.
     void connect(std::size_t i) {
-        sim.set_position(nodes[i], {5.0 * i, 0.0});
+        sim.set_position(nodes[i], {.x = 5.0 * i, .y = 0.0});
     }
 
     void isolate(std::size_t i) {
-        sim.set_position(nodes[i], {1000.0 * (i + 1), 0.0});
+        sim.set_position(nodes[i], {.x = 1000.0 * (i + 1), .y = 0.0});
     }
 
     void act(std::size_t i, std::function<void(Device&, std::uint64_t)> action) {
         now += 5ms;
-        sim.at(now, nodes[i], Act{[this, i, action](std::uint64_t local) { action(device(i), local); }});
+        sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(device(i), local); }});
         sim.run_until(schwi::Simulation::TimePoint{now});
     }
 
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
-                sim.at(now + 20ms, nodes[i], Act{[this, i](std::uint64_t local) { device(i).poll(local); }});
+                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { device(i).poll(local); }});
+
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
     }
@@ -396,7 +403,7 @@ void a_command_tells_the_time() {
     auto ahead = field.device(Sign).state();
     ++ahead.seq;
     ahead.timeline.toggle(static_cast<std::uint64_t>(field.clock(Sign)) + 60'000);
-    field.act(Sign, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{ahead}), local); });
+    field.act(Sign, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{.state = ahead}), local); });
     require(!field.device(Sign).clock()._synchronized, "a clock behind a known pause is given up");
 
     field.restart(North);
@@ -511,7 +518,7 @@ void event_after_a_start_is_not_before_it() {
     auto state = field.device(South).state();
     ++state.seq;
     state.timeline._boundaries = {static_cast<std::uint64_t>(field.clock(South)) + 50};
-    field.act(South, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{state}), local); });
+    field.act(South, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{.state = state}), local); });
     field.crank(South, 1);
     require(field.shows(South) == one_bar, "an event made after hearing the start must count");
 }
@@ -623,13 +630,13 @@ void only_the_root_commands() {
     --stale.seq;
     stale.session = 7;
 
-    field.act(North, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{stale}), local); });
+    field.act(North, [&](Device& d, std::uint64_t local) { d.receive(encode(RegisterPacket{.state = stale}), local); });
 
     auto unordered = state;
     ++unordered.seq;
     unordered.timeline._boundaries = {5, 5};
 
-    for (auto bytes : {encode(RegisterPacket{unordered}), encode(state), std::vector<std::uint8_t>{'R', 2}})
+    for (auto bytes : {encode(RegisterPacket{.state = unordered}), encode(state), std::vector<std::uint8_t>{'R', 2}})
         field.act(North, [&](Device& d, std::uint64_t local) {
             require(d.receive(bytes, local) == bricks::tet::Runner::Receive::Rejected,
                     "malformed packets are rejected");
@@ -680,7 +687,7 @@ void sessions_are_bound_to_their_root() {
         forged.run = variant == 1 ? 77 : state.run;
         forged.session = variant == 2 ? 78 : state.session;
         field.act(North, [&](Device& d, std::uint64_t local) {
-            require(d.receive(encode(RegisterPacket{forged}), local) == bricks::tet::Runner::Receive::Rejected,
+            require(d.receive(encode(RegisterPacket{.state = forged}), local) == bricks::tet::Runner::Receive::Rejected,
                     "devices must not let another root take the session over");
         });
     }
@@ -739,7 +746,7 @@ void timelines() {
                 timeline.running_at(21),
             "boundaries belong to the phase they begin");
 
-    Register state{3, 4, 5, 6, {}};
+    Register state{.seq = 3, .session = 4, .run = 5, .root = 6, .timeline = {}};
 
     for (std::size_t i = 0; i < Timeline::max_boundaries; ++i)
         state.timeline.toggle(1000 * (i + 1));

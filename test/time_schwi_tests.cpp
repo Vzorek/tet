@@ -138,7 +138,7 @@ struct Gauge {
 
     /// Totals for games that keep events, amounts for those that discard.
     void receive(const Event& e, const std::vector<Event>& all) {
-        Modification m{e.field, Modification::Kind::Raise, 1, 0};
+        Modification m{.field = e.field, .kind = Modification::Kind::Raise, .value = 1, .writer = 0};
 
         if (e.field == Running) {
             m.kind = Modification::Kind::Include;
@@ -156,7 +156,15 @@ struct Gauge {
             }
         }
 
-        const Envelope record{Envelope::Kind::Modifications, 1, 2, e.origin, e.sequence, schema(), {m}, {}, e.time};
+        const Envelope record{.kind = Envelope::Kind::Modifications,
+                              .run = 1,
+                              .definition = 2,
+                              .origin = e.origin,
+                              .sequence = e.sequence,
+                              .schema = schema(),
+                              .modifications = {m},
+                              .seen = {},
+                              .time = e.time};
         require(runner->receive(encode(record)) == Runner::Receive::Accepted, "the event must be accepted");
     }
 
@@ -178,7 +186,11 @@ std::vector<Event> random_events(std::mt19937_64& random, std::uint64_t end) {
 
         for (std::uint64_t i = 0; i < times.size(); ++i) {
             const auto field = static_cast<std::uint16_t>(random() % 3);
-            out.push_back({origin, i + 1, times[i], field, field == Running ? random() % 2 : 1 + random() % 6});
+            out.push_back({.origin = origin,
+                           .sequence = i + 1,
+                           .time = times[i],
+                           .field = field,
+                           .value = field == Running ? random() % 2 : 1 + random() % 6});
         }
     }
 
@@ -204,7 +216,7 @@ void the_same_for_every_order(Policy policy) {
 
     for (int round = 0; round < 150; ++round) {
         const auto timeline = random_timeline(random);
-        Model model{random_events(random, 300'000), timeline, policy};
+        Model model{.events = random_events(random, 300'000), .timeline = timeline, .policy = policy};
         auto early = timeline;
 
         if (round % 3 == 0)
@@ -291,7 +303,8 @@ void exact_moments() {
             "game time stands still during pauses");
 
     Gauge gauge(Policy::Discard, timeline);
-    const std::vector<Event> events{{1, 1, 20'000, Boiler, 0}, {2, 1, 20'000, Running, 0}};
+    const std::vector<Event> events{{.origin = 1, .sequence = 1, .time = 20'000, .field = Boiler, .value = 0},
+                                    {.origin = 2, .sequence = 1, .time = 20'000, .field = Running, .value = 0}};
     gauge.receive(events[0], events);
     const auto has = [&](std::uint64_t now, const char* name) {
         return gauge.shows(now).find("\"" + std::string(name) + "\":true") != std::string::npos;
@@ -306,7 +319,7 @@ void exact_moments() {
     require(!has(639'999, "evening") && has(640'000, "evening"), "ten minutes of running");
 
     // Learning that the pump was switched on earlier is just more catching up.
-    const Event earlier{3, 1, 10'500, Running, 0};
+    const Event earlier{.origin = 3, .sequence = 1, .time = 10'500, .field = Running, .value = 0};
     gauge.receive(earlier, {earlier});
     require(!has(140'499, "half") && has(140'500, "half"), "from the earliest event");
     require(!has(260'499, "steam") && has(260'500, "steam"), "and everything after it");
@@ -314,23 +327,24 @@ void exact_moments() {
 
 /// Real boards: a station that learns of everything late, or was off, shows the same at once.
 void late_boards_catch_up() {
-    WalkingField field(11, 0.1,
-                       {{"example-root", "", {}, 0},
-                        {"example-button-lamp", "pump", {{"pump", "north"}}, 0},
-                        {"example-button", "boiler", {}, 0},
-                        {"example-board", "gauge", {}, 0},
-                        {"example-board", "gauge", {}, 1}},
-                       {{0, 0}, {100, 0}});
+    WalkingField field(
+        11, 0.1,
+        {{.hardware = "example-root", .class_name = "", .choices = {}, .place = 0},
+         {.hardware = "example-button-lamp", .class_name = "pump", .choices = {{"pump", "north"}}, .place = 0},
+         {.hardware = "example-button", .class_name = "boiler", .choices = {}, .place = 0},
+         {.hardware = "example-board", .class_name = "gauge", .choices = {}, .place = 0},
+         {.hardware = "example-board", .class_name = "gauge", .choices = {}, .place = 1}},
+        {{.x = 0, .y = 0}, {.x = 100, .y = 0}});
     enum : std::size_t { Root, Pump, Fire, Near, Far };
     field.node(Root).library().put(pump_house_package::package);
     const auto setup = field.node(Root).library().put(encode(field.setup("s", 1, "pump-house")));
-    field.sim.set_position(field.nodes[Far], {1, 0});
+    field.sim.set_position(field.nodes[Far], {.x = 1, .y = 0});
     field.act(Root, [=](Node& n, std::uint64_t t) { n.create_session(setup, t); });
     field.pass(20s);
     require(field.node(Far).device().runner() != nullptr, "the game is everywhere");
 
     // The far gauge is out of reach when the game starts.
-    field.sim.set_position(field.nodes[Far], {100, 0});
+    field.sim.set_position(field.nodes[Far], {.x = 100, .y = 0});
     field.act(Root, [](Node& n, std::uint64_t t) { n.start(t); });
     field.pass(5s);
     field.act(Pump, [](Node& n, std::uint64_t t) { n.input("buttonPressed", t); });
@@ -346,12 +360,12 @@ void late_boards_catch_up() {
     require(field.node(Near).render() == expected, "150 s of game time");
     require(field.node(Far).render() == nothing, "the far gauge has heard nothing");
 
-    field.sim.set_position(field.nodes[Far], {5, 0});
+    field.sim.set_position(field.nodes[Far], {.x = 5, .y = 0});
     field.pass(2s);
     require(field.node(Far).render() == expected, "it catches up at once when somebody comes by");
 
     // Off for a while, alone afterwards: what it knew stays, and time goes on from there.
-    field.sim.set_position(field.nodes[Far], {100, 0});
+    field.sim.set_position(field.nodes[Far], {.x = 100, .y = 0});
     field.pass(5s);
     field.restart(Far);
     field.pass(1s);
@@ -368,7 +382,10 @@ void late_boards_catch_up() {
 
 /// A restarted board without a clock must never be ahead of the others.
 void an_unknown_clock_is_never_ahead() {
-    WalkingField field(12, 0, {{"example-root", "", {}, 0}, {"example-board", "gauge", {}, 0}}, {{0, 0}});
+    WalkingField field(12, 0,
+                       {{.hardware = "example-root", .class_name = "", .choices = {}, .place = 0},
+                        {.hardware = "example-board", .class_name = "gauge", .choices = {}, .place = 0}},
+                       {{.x = 0, .y = 0}});
     field.node(0).library().put(pump_house_package::package);
     const auto setup = field.node(0).library().put(encode(field.setup("s", 1, "pump-house")));
     field.act(0, [=](Node& n, std::uint64_t t) { n.create_session(setup, t); });
@@ -377,7 +394,7 @@ void an_unknown_clock_is_never_ahead() {
     field.pass(595s);
     require(field.node(1).render()->find("\"evening\":false") != std::string::npos, "not evening yet");
 
-    field.sim.set_position(field.nodes[1], {500, 0});
+    field.sim.set_position(field.nodes[1], {.x = 500, .y = 0});
 
     for (int i = 0; i < 20; ++i) {
         field.restart(1);
@@ -385,7 +402,7 @@ void an_unknown_clock_is_never_ahead() {
         require(field.node(1).render()->find("\"evening\":false") != std::string::npos, "still not");
     }
 
-    field.sim.set_position(field.nodes[1], {1, 0});
+    field.sim.set_position(field.nodes[1], {.x = 1, .y = 0});
     field.pass(8s);
     require(field.node(1).render()->find("\"evening\":true") != std::string::npos, "now it is");
 }

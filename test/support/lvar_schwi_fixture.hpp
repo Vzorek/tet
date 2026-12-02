@@ -33,7 +33,7 @@ struct Node {
 
     Node(std::uint8_t address, std::size_t count, std::size_t button_member, const std::vector<std::size_t>& required)
         : button(button_member), pressed(count), all(required),
-          transport(std::make_unique<SchwiTransport>(SchwiAddress{address})),
+          transport(std::make_unique<SchwiTransport>(SchwiAddress{.value = address})),
           router(std::make_unique<Router>(*transport)) {}
 
     void render() {
@@ -43,6 +43,7 @@ struct Node {
         require(!unlocked || next, "an established door threshold must never become pending");
         if (!unlocked && next)
             ++unlock_transitions;
+
         unlocked = next;
     }
 
@@ -56,6 +57,7 @@ struct Node {
             std::copy(bytes.begin() + 1, bytes.end(), snapshot._bits.begin());
             result = pressed.merge(snapshot);
         }
+
         rejected += result == Change::Invalid;
         duplicates += result == Change::Unchanged;
         render();
@@ -89,6 +91,7 @@ struct Game {
         require(count > 0 && count <= 256, "fixture include encoding uses one-byte member indices");
         for (auto member : members)
             require(member < count, "fixture button must belong to runtime universe");
+
         const std::vector<std::size_t> required(members.begin(), members.end());
         auto device_class = sim.add_device_class(
             [count, members, required, next = std::uint8_t{0}]() mutable {
@@ -116,12 +119,13 @@ struct Game {
                     ++node.dropped_radio_packets;
                     return;
                 }
+
                 node.bind(ctx);
                 node.transport->handle_radio_receive(event.payload);
             }));
         for (std::size_t i = 0; i < 4; ++i) {
             nodes.push_back(sim.add_device(device_class));
-            sim.set_position(nodes.back(), {static_cast<double>(i) * 5.0, 0.0});
+            sim.set_position(nodes.back(), {.x = static_cast<double>(i) * 5.0, .y = 0.0});
         }
     }
 
@@ -137,6 +141,7 @@ struct Game {
         for (const auto node : nodes)
             require(sim.state(node).pressed.contains_all(sim.state(node).all) == Observation::Established,
                     "every replica must establish all three presses");
+
         require(door().unlocked, "door output must be unlocked after convergence");
     }
 

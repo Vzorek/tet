@@ -24,7 +24,7 @@ std::vector<schwi::Position> places() {
     std::vector<schwi::Position> out;
 
     for (std::size_t i = 0; i < PlaceCount; ++i)
-        out.push_back({70.0 * static_cast<double>(i % 5), 70.0 * static_cast<double>(i / 5)});
+        out.push_back({.x = 70.0 * static_cast<double>(i % 5), .y = 70.0 * static_cast<double>(i / 5)});
 
     return out;
 }
@@ -35,29 +35,33 @@ std::vector<BoardSpec> boards() {
     const auto site = [](const char* name) { return std::pair<std::string, std::string>{"site", name}; };
 
     std::vector<BoardSpec> out = {
-        {"example-root", "", {}, Camp},
-        {"example-button", "control", {}, Camp},
-        {lamp, "bridge", {{"bridge", "camp-mill"}}, Mill},
-        {lamp, "bridge", {{"bridge", "mill-ford"}}, Ford},
-        {lamp, "bridge", {{"bridge", "mill-island"}}, Island},
-        {lamp, "bridge", {{"bridge", "ford-village"}}, Village},
-        {lamp, "depot", {team("red")}, Quarry},
-        {lamp, "depot", {team("blue")}, Quarry},
-        {lamp, "beacon", {team("red"), site("ridge")}, Ridge},
-        {lamp, "beacon", {team("blue"), site("ridge")}, Ridge},
-        {lamp, "beacon", {team("red"), site("tower")}, Tower},
-        {lamp, "beacon", {team("blue"), site("tower")}, Tower},
-        {"example-button", "gauge", {{"level", "rising"}}, Ridge},
-        {"example-button", "gauge", {{"level", "critical"}}, Tower},
-        {"example-sign", "dam", {team("red")}, DamPlace},
-        {"example-sign", "dam", {team("blue")}, DamPlace},
-        {"example-lamp", "siren", {}, Village},
-        {"example-lock", "chest", {}, DamPlace},
+        {.hardware = "example-root", .class_name = "", .choices = {}, .place = Camp},
+        {.hardware = "example-button", .class_name = "control", .choices = {}, .place = Camp},
+        {.hardware = lamp, .class_name = "bridge", .choices = {{"bridge", "camp-mill"}}, .place = Mill},
+        {.hardware = lamp, .class_name = "bridge", .choices = {{"bridge", "mill-ford"}}, .place = Ford},
+        {.hardware = lamp, .class_name = "bridge", .choices = {{"bridge", "mill-island"}}, .place = Island},
+        {.hardware = lamp, .class_name = "bridge", .choices = {{"bridge", "ford-village"}}, .place = Village},
+        {.hardware = lamp, .class_name = "depot", .choices = {team("red")}, .place = Quarry},
+        {.hardware = lamp, .class_name = "depot", .choices = {team("blue")}, .place = Quarry},
+        {.hardware = lamp, .class_name = "beacon", .choices = {team("red"), site("ridge")}, .place = Ridge},
+        {.hardware = lamp, .class_name = "beacon", .choices = {team("blue"), site("ridge")}, .place = Ridge},
+        {.hardware = lamp, .class_name = "beacon", .choices = {team("red"), site("tower")}, .place = Tower},
+        {.hardware = lamp, .class_name = "beacon", .choices = {team("blue"), site("tower")}, .place = Tower},
+        {.hardware = "example-button", .class_name = "gauge", .choices = {{"level", "rising"}}, .place = Ridge},
+        {.hardware = "example-button", .class_name = "gauge", .choices = {{"level", "critical"}}, .place = Tower},
+        {.hardware = "example-sign", .class_name = "dam", .choices = {team("red")}, .place = DamPlace},
+        {.hardware = "example-sign", .class_name = "dam", .choices = {team("blue")}, .place = DamPlace},
+        {.hardware = "example-lamp", .class_name = "siren", .choices = {}, .place = Village},
+        {.hardware = "example-lock", .class_name = "chest", .choices = {}, .place = DamPlace},
     };
 
     for (const auto* name : {"red", "blue"}) {
         for (std::size_t i = 0; i < badges_per_team; ++i)
-            out.push_back({"example-badge", "badge", {team(name)}, Camp, true});
+            out.push_back({.hardware = "example-badge",
+                           .class_name = "badge",
+                           .choices = {team(name)},
+                           .place = Camp,
+                           .carried = true});
     }
 
     return out;
@@ -131,6 +135,7 @@ struct Model {
                 team.sandbags[m.writer] += m.value;
             else
                 team.sandbags[m.writer] = std::max(team.sandbags[m.writer], m.value);
+
             break;
 
         case 2:
@@ -209,16 +214,22 @@ struct Model {
 
         if (entry.class_name == "bridge")
             return R"({"lampOn":)" + boolean(route()) + "}";
+
         if (entry.class_name == "depot")
             return R"({"lampOn":)" + boolean(team.filled()) + "}";
+
         if (entry.class_name == "beacon")
             return R"({"lampOn":)" + boolean(team.beacons.contains(choice.ends_with("ridge") ? 0 : 1)) + "}";
+
         if (entry.class_name == "dam")
             return R"({"text":")" + std::string(paused ? "PAUSED" : sealed(team) ? "SEALED" : "OPEN") + R"("})";
+
         if (entry.class_name == "siren")
             return R"({"lampOn":)" + boolean(!evacuated()) + "}";
+
         if (entry.class_name == "chest")
             return R"({"unlocked":)" + boolean(saved()) + "}";
+
         if (entry.class_name == "badge")
             return R"({"sandbags":)" + boolean(team.filled()) + R"(,"beacons":)" + boolean(team.lit()) +
                    R"(,"trained":)" + boolean(team.trained()) + R"(,"route":)" + boolean(route()) + R"(,"water":)" +
@@ -298,12 +309,16 @@ struct Game {
 
         if (!has(*badge, "sandbags"))
             weights[Quarry] += 4;
+
         if (!has(*badge, "beacons"))
             weights[Ridge] += 2, weights[Tower] += 2;
+
         if (!has(*badge, "trained"))
             weights[Lookout] += 3;
+
         if (!has(*badge, "route"))
             weights[Mill] += 1.5, weights[Ford] += 1.5, weights[Village] += 1.5, weights[Island] += 0.5;
+
         if (!has(*badge, "water"))
             weights[Tower] += 2;
 
@@ -324,7 +339,7 @@ struct Game {
                 require(!has(last.text, goal) || has(text, goal), "a goal must not be lost");
         }
 
-        last = {seq, text};
+        last = {.seq = seq, .text = text};
     }
 
     std::uint64_t session() {

@@ -55,7 +55,11 @@ struct Crowd {
 
     Gossip::View view(std::size_t i) {
         auto& d = *devices[i];
-        return {d.seq, 7, d.has_clock, &d.seen, [&d](const Envelope::Id& id) -> std::vector<std::uint8_t> {
+        return {.seq = d.seq,
+                .run = 7,
+                .has_clock = d.has_clock,
+                .seen = &d.seen,
+                .find = [&d](const Envelope::Id& id) -> std::vector<std::uint8_t> {
                     if (!d.seen.contains(id) || d.dropped.contains(id))
                         return {};
 
@@ -74,7 +78,7 @@ struct Crowd {
             return;
         }
 
-        bricks::tet::detail::Reader in{bytes, 1};
+        bricks::tet::detail::Reader in{.bytes = bytes, .offset = 1};
 
         if (bytes[0] == 'R') {
             const auto seq = in.get(8);
@@ -365,7 +369,15 @@ void malformed_packets_are_ignored() {
 }
 
 Envelope event(std::uint64_t origin, std::uint64_t sequence) {
-    return {Envelope::Kind::Modifications, 5, 6, origin, sequence, 7, {{0, Modification::Kind::Raise, 1, 0}}, {}, 8};
+    return {.kind = Envelope::Kind::Modifications,
+            .run = 5,
+            .definition = 6,
+            .origin = origin,
+            .sequence = sequence,
+            .schema = 7,
+            .modifications = {{.field = 0, .kind = Modification::Kind::Raise, .value = 1, .writer = 0}},
+            .seen = {},
+            .time = 8};
 }
 
 void a_relay_is_a_circular_buffer() {
@@ -410,12 +422,13 @@ void a_relay_is_a_circular_buffer() {
 
 /// Two stations that never meet, and a board without a part that walks between them.
 void a_transceiver_links_stations(bool restarts) {
-    WalkingField field(9, 0.2,
-                       {{"example-root", "", {}, 0},
-                        {"example-button-lamp", "beacon", {}, 0},
-                        {"example-button-lamp", "beacon", {}, 1},
-                        {"example-transceiver", "", {}, 0, true}},
-                       {{0, 0}, {100, 0}});
+    WalkingField field(
+        9, 0.2,
+        {{.hardware = "example-root", .class_name = "", .choices = {}, .place = 0},
+         {.hardware = "example-button-lamp", .class_name = "beacon", .choices = {}, .place = 0},
+         {.hardware = "example-button-lamp", .class_name = "beacon", .choices = {}, .place = 1},
+         {.hardware = "example-transceiver", .class_name = "", .choices = {}, .place = 0, .carried = true}},
+        {{.x = 0, .y = 0}, {.x = 100, .y = 0}});
     constexpr std::size_t carrier = 3;
     field.choose = [](std::size_t) { return std::vector<double>{1, 1}; };
     field.node(0).library().put(beacon_package::package);

@@ -40,7 +40,7 @@ void button_door_describes_classes_and_bundles() {
     require(package.classes.size() == 2 && package.bundles.size() == 2, "one bundle per class and hardware type");
 
     const auto& station = package.classes[0];
-    const Package::Choice button{"button", {"north", "south", "west"}};
+    const Package::Choice button{.name = "button", .allowed = {"north", "south", "west"}};
 
     require(station.name == "station" && station.choices.size() == 1 && station.choices[0] == button,
             "build probe records configured choices");
@@ -73,6 +73,25 @@ void expedition_shares_hardware_between_classes() {
     require(package.bundle("board", "example-board").hardware == "example-board", "board bundle");
 }
 
+void root_requirements_and_legacy_packages() {
+    using bricks::tet::RootType;
+    using bricks::tet::supports_root;
+    const auto offset = 2 + 2 + std::string_view("three-button-door").size() + 4 + 1;
+    std::vector<std::uint8_t> bytes(std::begin(button_door_package::package), std::end(button_door_package::package));
+    require(bytes[1] == 2 && decode_package(bytes).required_root == RootType::Mini, "new packages default to mini");
+    bytes[offset] = 1;
+    require(decode_package(bytes).required_root == RootType::Full, "full requirement survives decoding");
+    require(!supports_root(RootType::Mini, RootType::Full), "mini cannot host full games");
+    require(supports_root(RootType::Full, RootType::Mini) && supports_root(RootType::Full, RootType::Full),
+            "full can host both package kinds");
+    require(!bricks::tet::root_hard_features(RootType::Mini), "full hardware does not enable mini hard features");
+    bytes[offset] = 2;
+    require(rejects(bytes), "unknown root requirement rejected");
+    bytes.erase(bytes.begin() + offset);
+    bytes[1] = 1;
+    require(decode_package(bytes).required_root == RootType::Mini, "legacy v1 packages retain mini semantics");
+}
+
 void malformed_packages_are_rejected() {
     const std::span<const std::uint8_t> valid(button_door_package::package);
 
@@ -89,9 +108,9 @@ void malformed_packages_are_rejected() {
     require(rejects(bytes), "wrong magic is rejected");
     bytes[0] = 'G';
 
-    bytes[1] = 2;
+    bytes[1] = 99;
     require(rejects(bytes), "unknown version is rejected");
-    bytes[1] = 1;
+    bytes[1] = 2;
 
     const auto paused_events = 1 + 1 + 2 + std::string_view("three-button-door").size() + 4;
     bytes[paused_events] = 2;
@@ -104,5 +123,6 @@ int main() {
     button_door_describes_classes_and_bundles();
     expedition_shares_hardware_between_classes();
     malformed_packages_are_rejected();
+    root_requirements_and_legacy_packages();
     std::cout << "Package tests passed\n";
 }

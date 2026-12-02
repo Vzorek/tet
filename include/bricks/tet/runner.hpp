@@ -120,9 +120,15 @@ class Runner {
         if (_sequence == std::numeric_limits<std::uint64_t>::max())
             throw std::runtime_error("modification sequence exhausted");
 
-        const Envelope record{
-            Envelope::Kind::Modifications, m_run, m_definition, m_writer, _sequence + 1, m_engine.schema_id(),
-            std::move(modifications),      {},    time};
+        const Envelope record{.kind = Envelope::Kind::Modifications,
+                              .run = m_run,
+                              .definition = m_definition,
+                              .origin = m_writer,
+                              .sequence = _sequence + 1,
+                              .schema = m_engine.schema_id(),
+                              .modifications = std::move(modifications),
+                              .seen = {},
+                              .time = time};
         const auto bytes = encode(record);
 
         if (bytes.size() > m_packet_limit)
@@ -203,16 +209,16 @@ class Runner {
         if (_faulted)
             throw std::runtime_error("runner requires recovery");
 
-        Envelope record{Envelope::Kind::Checkpoint,
-                        m_run,
-                        m_definition,
-                        m_writer,
-                        _sequence,
-                        m_engine.schema_id(),
-                        {},
-                        _seen,
-                        _latest_time,
-                        static_cast<std::uint16_t>(m_timeline._boundaries.size())};
+        Envelope record{.kind = Envelope::Kind::Checkpoint,
+                        .run = m_run,
+                        .definition = m_definition,
+                        .origin = m_writer,
+                        .sequence = _sequence,
+                        .schema = m_engine.schema_id(),
+                        .modifications = {},
+                        .seen = _seen,
+                        .time = _latest_time,
+                        .boundaries = static_cast<std::uint16_t>(m_timeline._boundaries.size())};
 
         for (const auto& [modification, time] : m_engine.snapshot()) {
             record.modifications.push_back(modification);

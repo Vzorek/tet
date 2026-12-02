@@ -56,25 +56,25 @@ static void counters() {
     check(a.at_least(1) == Observation::Pending); // Preparing is not committing.
     check(a.apply(*first) == Change::Changed);
     check(a.apply(*first) == Change::Unchanged);
-    check(b.apply({1, 3}) == Change::Changed);
+    check(b.apply({.writer = 1, .total = 3}) == Change::Changed);
     check(a.at_least(5) == Observation::Pending);
     check(a.merge(b) == Change::Changed);
     check(a.at_least(5) == Observation::Established);
     check(a.at_least(6) == Observation::Pending);
-    check(a.apply({1, 1}) == Change::Unchanged); // Out-of-order cumulative total.
+    check(a.apply({.writer = 1, .total = 1}) == Change::Unchanged); // Out-of-order cumulative total.
     check(a.merge(b) == Change::Unchanged);
     check(!a.prepare_add(0, 9));
-    check(a.apply({0, 11}) == Change::Invalid);
+    check(a.apply({.writer = 0, .total = 11}) == Change::Invalid);
     check(a.at_least(0) == Observation::Established);
     check(a.at_least(31) == Observation::Pending);
     check(a.merge(GCounter{9}) == Change::Invalid);
     GCounter invalid{10};
-    invalid._totals = {{0, 10}, {1, 10}, {2, 11}};
+    invalid._totals = {{.writer = 0, .total = 10}, {.writer = 1, .total = 10}, {.writer = 2, .total = 11}};
     check(a.merge(invalid) == Change::Invalid);
     check(a.at_least(6) == Observation::Pending); // No partial merge of valid prefix.
-    invalid._totals = {{1, 2}, {1, 3}};
+    invalid._totals = {{.writer = 1, .total = 2}, {.writer = 1, .total = 3}};
     check(a.merge(invalid) == Change::Invalid); // Duplicate writer identities.
-    invalid._totals = {{2, 2}, {1, 3}};
+    invalid._totals = {{.writer = 2, .total = 2}, {.writer = 1, .total = 3}};
     check(a.merge(invalid) == Change::Invalid); // Noncanonical order.
     invalid._totals.clear();
     check(a.merge(invalid) == Change::Unchanged);
@@ -93,24 +93,25 @@ static void counters() {
 
     const auto max = std::numeric_limits<std::uint64_t>::max();
     GCounter big{max};
-    check(big.apply({0, max}) == Change::Changed);
+    check(big.apply({.writer = 0, .total = max}) == Change::Changed);
     check(!big.prepare_add(0, 1));
     check(big.at_least(max) == Observation::Established);
-    check(big.apply({max, max}) == Change::Changed);
+    check(big.apply({.writer = max, .total = max}) == Change::Changed);
     check(big.at_least(max) == Observation::Established); // Mathematical sum exceeds uint64_t.
     GCounter many{2};
     check(many._totals.empty());
     for (std::uint64_t i = 0; i < 65; ++i)
-        check(many.apply({100000 + i * 1000, 2}) == Change::Changed);
+        check(many.apply({.writer = 100000 + i * 1000, .total = 2}) == Change::Changed);
+
     check(many._totals.size() == 65);
     check(many.at_least(130) == Observation::Established);
     check(many.at_least(131) == Observation::Pending);
-    check(many.apply({7, 0}) == Change::Unchanged); // Zero needs no writer entry.
+    check(many.apply({.writer = 7, .total = 0}) == Change::Unchanged); // Zero needs no writer entry.
     check(many._totals.size() == 65);
 
     GCounter north{10}, south{10};
-    north.apply({900000, 2});
-    south.apply({42, 3});
+    north.apply({.writer = 900000, .total = 2});
+    south.apply({.writer = 42, .total = 3});
     auto ns = north;
     auto sn = south;
     check(ns.merge(south) == Change::Changed);
@@ -129,9 +130,9 @@ static void join_laws() {
         for (std::uint64_t b = 0; b < 3; ++b)
             for (std::uint64_t c = 0; c < 3; ++c) {
                 GCounter x{2}, y{2}, z{2};
-                x.apply({0, a});
-                y.apply({0, b});
-                z.apply({1, c});
+                x.apply({.writer = 0, .total = a});
+                y.apply({.writer = 0, .total = b});
+                z.apply({.writer = 1, .total = c});
                 auto xy = x;
                 xy.merge(y);
                 auto yx = y;

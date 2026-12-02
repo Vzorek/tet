@@ -31,11 +31,13 @@ const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
 
 if (manifest.formatVersion !== 'tet-game-1') fail('unsupported manifest format');
 
-const { name, revision, pausedEvents = 'discard' } = manifest.game ?? {};
+const { name, revision, pausedEvents = 'discard', root: requiredRoot = 'mini' } = manifest.game ?? {};
 
 if (typeof name !== 'string' || !name) fail('missing game name');
 if (!Number.isInteger(revision) || revision < 0 || revision > 0xffffffff) fail('invalid game revision');
 if (!['keep', 'discard'].includes(pausedEvents)) fail('pausedEvents must be keep or discard');
+
+if (!['mini', 'full'].includes(requiredRoot)) fail('game.root must be mini or full');
 
 const state = path.resolve(root, manifest.state);
 const classes = Object.entries(manifest.classes ?? {});
@@ -188,10 +190,11 @@ const putString = (text, width) => {
 const putCount = items => { if (items.length > 0xffff) fail('package list too long'); put(items.length, 2); };
 
 put('G'.charCodeAt(0), 1);
-put(1, 1);
+put(2, 1);
 putString(name, 2);
 put(revision, 4);
 put(pausedEvents === 'discard' ? 1 : 0, 1);
+put(requiredRoot === 'full' ? 1 : 0, 1);
 putString(schema, 4);
 
 putCount(descriptors);
@@ -225,7 +228,7 @@ for (const bundle of bundles)
   fs.writeFileSync(path.join(outputDir, 'bundles', `${bundle.class}.${bundle.hardware}.js`), bundle.code);
 
 fs.writeFileSync(path.join(outputDir, 'package.json'), JSON.stringify({
-  id, name, revision, pausedEvents, size: bytes.length, schema: JSON.parse(schema), classes: descriptors,
+  id, name, revision, pausedEvents, root: requiredRoot, size: bytes.length, schema: JSON.parse(schema), classes: descriptors,
   bundles: bundles.map(b => ({
     class: b.class, hardware: b.hardware, size: Buffer.byteLength(b.code),
     inputs: b.inputs.filter(p => fs.existsSync(p)).map(p => path.relative(root, p)),

@@ -8,6 +8,53 @@ cmake --build /tmp/tet-lvar-build -j2
 ctest --test-dir /tmp/tet-lvar-build --output-on-failure
 ```
 
+`bayou_journal_tests` and `chronicler_preserving_tests` exercise the bounded
+Bayou storage path using the real Chronicler and simulated NOR flash, including
+checkpoint reserve, wraparound, recovery, write cuts and erase failures.
+`bayou_journal_schwi_tests` adds Schwi radio partitions/reconnection, out-of-order
+and duplicate retries, application restart, and refusal without an acknowledgment
+when storage fills. Its fixed contribution table is a small test model, not the
+TypeScript Bayou engine. These three targets also build with
+`-DTET_BUILD_RUNTIME_TESTS=OFF`; they do not require mQuickJS.
+
+`bayou_replica_tests`, `bayou_game_tests`, `bayou_transport_tests` and
+`bayou_native_journal_tests` exercise the C++ state, action interpreter, binary
+transport and durable replica directly. `bayou_native_schwi_tests` builds the
+TypeScript declaration in `ts/native` into native C++ tables and runs the actual
+replica, scheduler and Chronicler journal under Schwi. It checks timeout/late
+reconciliation, compiled numeric effect references, and checkpoint restart
+under two radio delivery schedules. No JavaScript game runtime is loaded.
+
+`bayou_combat_schwi_tests` runs the [Last shot combat game](../ts/native/partitioned-combat/README.md)
+on four simulated devices. A kills B while partitioned from an already-committed
+environmental death of A. Reconciliation keeps B dead, catches A's local health
+display up over one second, and forbids further attacks once A learns the truth.
+Seven scenarios cover both attack directions, late and invalidated-precondition
+reconciliation, loss, duplicates, commitment and offline journal recovery.
+The game is rebuilt from its public TypeScript definition during normal CMake
+builds, and this regression runs in CTest, including with runtime tests disabled.
+
+`bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).
+Unlike the older shared-history fixture, each player stores only its own state
+and root replays separate owner journals. Five schedules test partitioned hits,
+cross-owner receipt gaps, loss, reordering, duplicates, background load and a
+sender reboot before the hit arrives. `bayou_owner_link_tests`, `bayou_evidence_tests`
+and `bayou_publication_tests` cover bounded routing, input references and scoped
+publication, including shared root airtime and environment component merging.
+
+`bayou_compaction_schwi_tests` runs 480 operations through four hot history slots,
+with partitioned execution, repeated compaction and restart. Root keeps the full
+file archive and serves old records after hot-cache eviction. The companion
+`bayou_compaction_tests`, `bayou_compact_journal_tests` and
+`bayou_root_archive_tests` check stable summaries, proof retention, power-cut
+recovery and exact historical lookup. See [history compaction](../design/history-compaction.md).
+
+For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
+the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
+scenario includes full-capacity admission, actual ESP-NOW duplicate delivery,
+checkpoint/reboot recovery and measured packet/RAM bounds. The legacy physical
+regression remains `tet/firmware/bench_test.py`.
+
 `finite_set_tests` covers lattice laws, positive thresholds, invalid input,
 and runtime universe sizes from 1 to 257 members. The universe size is supplied
 at construction, as it will be by the JavaScript definition loader. Storage is
@@ -130,3 +177,26 @@ board must show and hold. Run it with a number to play that many seeds.
 
 The commands above now build the full tests by default and require the Node and
 Jaculus dependencies described in `tet/README.md`.
+
+## Deterministic capture regressions
+
+`bayou_random_tests` and `bayou_capture_game_tests` exercise the
+[scavenger device class](../ts/native/scavenger/README.md), built from the public
+codec/action API. They check deterministic scalar and full-list capture reads,
+action operands, local admission, late and failed-precondition reconciliation,
+duplicate/reordered delivery, binary packet size and journal recovery. Both run
+in the normal CTest suite, including with `TET_BUILD_RUNTIME_TESTS=OFF`.
+
+## Large review and benchmark workloads
+
+The [2026-12-02 review](reports/large-review-2026-12-02/README.md) records the
+correctness findings, open authoring gaps, resource limits and reproduction
+commands. It includes three [larger TS games](../ts/native/stress-games/README.md).
+`bayou_large_review_tests`, `bayou_large_storage_tests`, benchmark smoke profiles
+and the four-node `bayou_stress_schwi_tests` run in normal CTest.
+
+For extended runs, invoke `bayou_stress_schwi_tests --large`,
+`python3 tet/test/run_large_benchmark.py` from the repository root, and the
+[storage fault matrix](storage_faults/README.md). Host object sizes exclude
+platform costs; concurrent root memory and sequential owner sweeps are different
+measurements. Hardware reproduction requires a Benchd claim.

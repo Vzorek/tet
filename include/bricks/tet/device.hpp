@@ -55,19 +55,21 @@ class Device {
      * @param is_root Whether this device issues commands and defines the game clock.
      * @param random Source of random numbers, for jitter.
      * @param find Looks up this device's part in a session; empty if unassigned or not stored yet.
+     * @param authorize_root_session Optional package/root-capability gate; throws before load or start.
      */
     Device(chronicler::PartitionHandle control, chronicler::PartitionHandle journal, std::uint64_t writer,
-           std::size_t limit, bool is_root, std::function<std::uint64_t()> random, FindLoadout find)
-        : m_find(std::move(find)), m_control(chronicler::Chronicler::load_or_create(control, 1, false)),
-          m_journal_flash(journal), m_gossip(limit, std::move(random)), m_writer(writer), m_limit(limit),
-          m_is_root(is_root) {
+           std::size_t limit, bool is_root, std::function<std::uint64_t()> random, FindLoadout find,
+           std::function<void(std::uint64_t)> authorize_root_session = {})
+        : m_find(std::move(find)), m_authorize_root_session(std::move(authorize_root_session)),
+          m_control(chronicler::Chronicler::load_or_create(control, 1, false)), m_journal_flash(journal),
+          m_gossip(limit, std::move(random)), m_writer(writer), m_limit(limit), m_is_root(is_root) {
         m_gossip.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             if (send_nearby)
                 send_nearby(bytes);
         };
         m_gossip.send_register = [this](std::uint64_t local_ms) {
             if (send_nearby && !m_restarted)
-                send_nearby(encode(RegisterPacket{m_register, m_clock.stamp(local_ms)}));
+                send_nearby(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}));
         };
 
         restore_register();
@@ -86,6 +88,9 @@ class Device {
      * @throws std::runtime_error If the session is bound to another root.
      */
     void load_session(std::uint64_t session, std::uint64_t run, std::uint64_t local_ms) {
+        if (m_authorize_root_session)
+            m_authorize_root_session(session);
+
         if (m_register.seq != 0 && m_register.session == session)
             require_binding();
 
@@ -200,6 +205,7 @@ class Device {
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000; ///< Longer than any unheard play.
 
     FindLoadout m_find;
+    std::function<void(std::uint64_t)> m_authorize_root_session;
     chronicler::Chronicler m_control;
     chronicler::PartitionHandle m_journal_flash;
     std::unique_ptr<chronicler::Chronicler> m_log;
@@ -228,7 +234,7 @@ class Device {
         std::vector<std::uint8_t> bytes(m_control.entry_size(last));
         m_control.read(last, bytes);
 
-        detail::Reader in{bytes};
+        detail::Reader in{.bytes = bytes};
         m_saved_time = in.get(8);
         m_register = decode_register(std::span(bytes).subspan(in.offset));
     }
@@ -300,6 +306,9 @@ class Device {
     }
 
     void set_running(bool running, std::uint64_t local_ms) {
+        if (running && m_register.seq != 0 && m_authorize_root_session)
+            m_authorize_root_session(m_register.session);
+
         if (m_register.seq != 0)
             require_binding();
 
@@ -401,11 +410,15 @@ class Device {
         adopt(std::move(next));
 
         if (send)
-            send(encode(RegisterPacket{m_register, m_clock.stamp(local_ms)}));
+            send(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}));
     }
 
     Gossip::View view() const {
-        Gossip::View out{m_register.seq, m_register.run, m_clock._synchronized, nullptr, nullptr};
+        Gossip::View out{.seq = m_register.seq,
+                         .run = m_register.run,
+                         .has_clock = m_clock._synchronized,
+                         .seen = nullptr,
+                         .find = nullptr};
 
         if (m_runner) {
             out.seen = &m_runner->_seen;

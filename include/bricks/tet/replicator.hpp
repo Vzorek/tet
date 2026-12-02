@@ -76,7 +76,7 @@ class Replicator {
      */
     void receive(std::span<const std::uint8_t> bytes, std::uint64_t now) {
         try {
-            detail::Reader in{bytes};
+            detail::Reader in{.bytes = bytes};
             const auto magic = in.get(1);
 
             if (in.get(1) != s_version)
@@ -197,7 +197,7 @@ class Replicator {
         if (in.remaining() != count * 9)
             return;
 
-        _peers[mac] = {std::move(hardware), is_root, now};
+        _peers[mac] = {.hardware = std::move(hardware), .is_root = is_root, .heard_ms = now};
 
         for (std::uint64_t i = 0; i < count; ++i) {
             const auto kind = static_cast<ObjectKind>(in.get(1));
@@ -287,7 +287,8 @@ class Replicator {
                                             [&](const Pending& p) { return p.id == id && p.index == i; });
 
             if (missing && !queued)
-                m_pending.push_back({id, static_cast<std::uint16_t>(i), now + jitter(s_serve_jitter_ms)});
+                m_pending.push_back(
+                    {.id = id, .index = static_cast<std::uint16_t>(i), .due_ms = now + jitter(s_serve_jitter_ms)});
         }
     }
 

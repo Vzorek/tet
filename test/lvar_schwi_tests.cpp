@@ -28,17 +28,18 @@ static void partition_heals_through_gossip() {
     Game game{65, {0, 8, 64}};
     // Two disconnected groups: north/south and west/door. Each group retains
     // its contributions; neither can establish the complete threshold.
-    game.sim.set_position(game.nodes[2], {100.0, 0.0});
-    game.sim.set_position(game.nodes[3], {105.0, 0.0});
+    game.sim.set_position(game.nodes[2], {.x = 100.0, .y = 0.0});
+    game.sim.set_position(game.nodes[3], {.x = 105.0, .y = 0.0});
     for (std::size_t i = 0; i < 3; ++i)
         game.sim.at(1ms, game.nodes[i], Press{});
+
     game.gossip_between(20ms, 80ms);
     game.run_until(100ms);
     for (const auto node : game.nodes)
         require(!game.sim.state(node).unlocked, "a partition must not manufacture missing presses");
 
-    game.sim.set_position(game.nodes[2], {10.0, 0.0});
-    game.sim.set_position(game.nodes[3], {15.0, 0.0});
+    game.sim.set_position(game.nodes[2], {.x = 10.0, .y = 0.0});
+    game.sim.set_position(game.nodes[3], {.x = 15.0, .y = 0.0});
     game.run_until(120ms);
     require(!game.door().unlocked, "restoring reachability alone does not deliver previously lost pushes");
     game.gossip_between(121ms, 181ms);
@@ -52,6 +53,7 @@ static void gossip_repairs_lost_pushes() {
     game.door().drop_radio = true;
     for (std::size_t i = 0; i < 3; ++i)
         game.sim.at(1ms, game.nodes[i], Press{});
+
     game.run_until(40ms);
     require(game.door().dropped_radio_packets > 0, "loss injection must actually discard radio traffic");
     require(!game.door().unlocked, "a device that missed every push must remain locked");
@@ -67,10 +69,11 @@ static void duplicate_and_invalid_messages_cannot_unlock_early_or_relock() {
     Game game;
     for (int time = 1; time < 10; ++time)
         game.sim.at(std::chrono::milliseconds{time}, game.nodes[0], Press{});
-    game.sim.at(12ms, game.nodes[0], SendPayload{{1, 3}});    // Member outside the universe.
-    game.sim.at(13ms, game.nodes[0], SendPayload{{2, 0x80}}); // Invalid padding.
-    game.sim.at(14ms, game.nodes[0], SendPayload{{2}});       // Truncated snapshot.
-    game.sim.at(15ms, game.nodes[0], SendPayload{{99, 7}});   // Unknown operation.
+
+    game.sim.at(12ms, game.nodes[0], SendPayload{.bytes = {1, 3}});    // Member outside the universe.
+    game.sim.at(13ms, game.nodes[0], SendPayload{.bytes = {2, 0x80}}); // Invalid padding.
+    game.sim.at(14ms, game.nodes[0], SendPayload{.bytes = {2}});       // Truncated snapshot.
+    game.sim.at(15ms, game.nodes[0], SendPayload{.bytes = {99, 7}});   // Unknown operation.
     game.run_until(40ms);
     require(!game.door().unlocked, "repeated presses of one button must not satisfy all three");
     require(game.door().duplicates >= 8, "fresh packets must exercise LVar duplicate handling");
@@ -81,7 +84,7 @@ static void duplicate_and_invalid_messages_cannot_unlock_early_or_relock() {
     game.run_until(60ms);
     game.require_converged();
     // An old empty snapshot arrives after complete state, followed by retries.
-    game.sim.at(61ms, game.nodes[0], SendPayload{{2, 0}});
+    game.sim.at(61ms, game.nodes[0], SendPayload{.bytes = {2, 0}});
     game.sim.at(62ms, game.nodes[0], Press{});
     game.gossip_between(81ms, 121ms);
     game.run_until(140ms);

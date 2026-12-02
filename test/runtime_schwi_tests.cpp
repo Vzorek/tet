@@ -45,49 +45,83 @@ struct Setup {
 };
 
 Setup beacon() {
-    return {beacon_package::id,
-            bricks::tet::decode_package(beacon_package::package),
-            {{"beacon", "example-button-lamp", "{}", mac(1)},
-             {"beacon", "example-button-lamp", "{}", mac(2)},
-             {"beacon", "example-button-lamp", "{}", mac(3)}}};
+    return {
+        .game = beacon_package::id,
+        .package = bricks::tet::decode_package(beacon_package::package),
+        .entries = {{.class_name = "beacon", .hardware = "example-button-lamp", .choices = "{}", .writer = mac(1)},
+                    {.class_name = "beacon", .hardware = "example-button-lamp", .choices = "{}", .writer = mac(2)},
+                    {.class_name = "beacon", .hardware = "example-button-lamp", .choices = "{}", .writer = mac(3)}}};
 }
 
 Setup button_door() {
-    return {button_door_package::id,
-            bricks::tet::decode_package(button_door_package::package),
-            {{"station", "example-button", R"({"button":"north"})", mac(1)},
-             {"station", "example-button", R"({"button":"south"})", mac(2)},
-             {"station", "example-button", R"({"button":"west"})", mac(3)},
-             {"door", "example-lock", "{}", mac(4)}}};
+    return {.game = button_door_package::id,
+            .package = bricks::tet::decode_package(button_door_package::package),
+            .entries = {{.class_name = "station",
+                         .hardware = "example-button",
+                         .choices = R"({"button":"north"})",
+                         .writer = mac(1)},
+                        {.class_name = "station",
+                         .hardware = "example-button",
+                         .choices = R"({"button":"south"})",
+                         .writer = mac(2)},
+                        {.class_name = "station",
+                         .hardware = "example-button",
+                         .choices = R"({"button":"west"})",
+                         .writer = mac(3)},
+                        {.class_name = "door", .hardware = "example-lock", .choices = "{}", .writer = mac(4)}}};
 }
 
 Setup expedition() {
-    return {expedition_package::id,
-            bricks::tet::decode_package(expedition_package::package),
-            {{"alarm-station", "example-button", "{}", mac(1)},
-             {"checkpoint-station", "example-button", "{}", mac(2)},
-             {"collector", "example-button", "{}", mac(3)},
-             {"collector", "example-button", "{}", mac(4)},
-             {"board", "example-board", "{}", mac(5)}}};
+    return {.game = expedition_package::id,
+            .package = bricks::tet::decode_package(expedition_package::package),
+            .entries = {
+                {.class_name = "alarm-station", .hardware = "example-button", .choices = "{}", .writer = mac(1)},
+                {.class_name = "checkpoint-station", .hardware = "example-button", .choices = "{}", .writer = mac(2)},
+                {.class_name = "collector", .hardware = "example-button", .choices = "{}", .writer = mac(3)},
+                {.class_name = "collector", .hardware = "example-button", .choices = "{}", .writer = mac(4)},
+                {.class_name = "board", .hardware = "example-board", .choices = "{}", .writer = mac(5)}}};
 }
 
 Setup radio_line() {
-    return {radio_line_package::id,
-            bricks::tet::decode_package(radio_line_package::package),
-            {{"control", "example-button", "{}", mac(1)},
-             {"mast", "example-button-lamp", R"({"team":"red","site":"creek"})", mac(2)},
-             {"mast", "example-button", R"({"team":"red","site":"meadow"})", mac(3)},
-             {"mast", "example-button-lamp", R"({"team":"red","site":"ridge"})", mac(4)},
-             {"generator", "example-crank", R"({"team":"red"})", mac(5)},
-             {"generator", "example-crank", R"({"team":"red"})", mac(6)},
-             {"antenna", "example-sign", R"({"team":"red"})", mac(7)},
-             {"antenna", "example-lamp", R"({"team":"red"})", mac(8)},
-             {"cache", "example-lock", "{}", mac(9)},
-             {"antenna", "example-sign", R"({"team":"blue"})", mac(10)},
-             {"mast", "example-button-lamp", R"({"team":"blue","site":"creek"})", mac(11)},
-             {"mast", "example-button-lamp", R"({"team":"blue","site":"meadow"})", mac(12)},
-             {"mast", "example-button-lamp", R"({"team":"blue","site":"ridge"})", mac(13)},
-             {"generator", "example-crank", R"({"team":"blue"})", mac(14)}}};
+    return {
+        .game = radio_line_package::id,
+        .package = bricks::tet::decode_package(radio_line_package::package),
+        .entries = {
+            {.class_name = "control", .hardware = "example-button", .choices = "{}", .writer = mac(1)},
+            {.class_name = "mast",
+             .hardware = "example-button-lamp",
+             .choices = R"({"team":"red","site":"creek"})",
+             .writer = mac(2)},
+            {.class_name = "mast",
+             .hardware = "example-button",
+             .choices = R"({"team":"red","site":"meadow"})",
+             .writer = mac(3)},
+            {.class_name = "mast",
+             .hardware = "example-button-lamp",
+             .choices = R"({"team":"red","site":"ridge"})",
+             .writer = mac(4)},
+            {.class_name = "generator", .hardware = "example-crank", .choices = R"({"team":"red"})", .writer = mac(5)},
+            {.class_name = "generator", .hardware = "example-crank", .choices = R"({"team":"red"})", .writer = mac(6)},
+            {.class_name = "antenna", .hardware = "example-sign", .choices = R"({"team":"red"})", .writer = mac(7)},
+            {.class_name = "antenna", .hardware = "example-lamp", .choices = R"({"team":"red"})", .writer = mac(8)},
+            {.class_name = "cache", .hardware = "example-lock", .choices = "{}", .writer = mac(9)},
+            {.class_name = "antenna", .hardware = "example-sign", .choices = R"({"team":"blue"})", .writer = mac(10)},
+            {.class_name = "mast",
+             .hardware = "example-button-lamp",
+             .choices = R"({"team":"blue","site":"creek"})",
+             .writer = mac(11)},
+            {.class_name = "mast",
+             .hardware = "example-button-lamp",
+             .choices = R"({"team":"blue","site":"meadow"})",
+             .writer = mac(12)},
+            {.class_name = "mast",
+             .hardware = "example-button-lamp",
+             .choices = R"({"team":"blue","site":"ridge"})",
+             .writer = mac(13)},
+            {.class_name = "generator",
+             .hardware = "example-crank",
+             .choices = R"({"team":"blue"})",
+             .writer = mac(14)}}};
 }
 
 std::unique_ptr<Runner> make_runner(Journal& journal, const Setup& setup, const Assignment& device) {
@@ -117,7 +151,7 @@ struct Device {
     std::size_t rejected = 0;
 
     Device(std::size_t index, const Setup& s, Assignment a)
-        : setup(s), assignment(std::move(a)), transport(SchwiAddress{static_cast<std::uint8_t>(index + 1)}),
+        : setup(s), assignment(std::move(a)), transport(SchwiAddress{.value = static_cast<std::uint8_t>(index + 1)}),
           router(transport) {
         random.seed(index);
         boot();
@@ -144,7 +178,11 @@ struct Device {
     }
 
     bricks::tet::Gossip::View view() const {
-        return {1, 71, true, &runner->_seen, [this](const bricks::tet::Envelope::Id& id) { return runner->find(id); }};
+        return {.seq = 1,
+                .run = 71,
+                .has_clock = true,
+                .seen = &runner->_seen,
+                .find = [this](const bricks::tet::Envelope::Id& id) { return runner->find(id); }};
     }
 
     void boot() {
@@ -179,7 +217,7 @@ struct Game {
         const auto role = sim.add_device_class(
             [this, index = std::size_t{0}]() mutable {
                 const auto selected = index++;
-                return Node{std::make_unique<Device>(selected, setup, setup.entries[selected])};
+                return Node{.device = std::make_unique<Device>(selected, setup, setup.entries[selected])};
             },
             schwi::on<Input>([](schwi::Context& ctx, Node& node, const Input& event) {
                 auto& d = *node.device;
@@ -206,28 +244,34 @@ struct Game {
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, Node& node, const schwi::PacketReceived& event) {
                 if (node.device->disconnected)
                     return;
+
                 node.device->transport.bind(ctx);
                 node.device->transport.handle_radio_receive(event.payload);
             }));
         for (std::size_t i = 0; i < setup.entries.size(); ++i) {
             nodes.push_back(sim.add_device(role));
-            sim.set_position(nodes.back(), {5.0 * i, 0.0});
+            sim.set_position(nodes.back(), {.x = 5.0 * i, .y = 0.0});
         }
     }
+
     Device& device(std::size_t i) {
         return *sim.state(nodes[i]).device;
     }
+
     void run(std::chrono::milliseconds until) {
         sim.run_until(schwi::Simulation::TimePoint{until});
     }
+
     void polls(std::chrono::milliseconds first, std::chrono::milliseconds last) {
         for (auto time = first; time <= last; time += 20ms)
             for (auto node : nodes)
                 sim.at(time, node, Poll{});
     }
+
     void locked() {
         require(device(3).output == "{\"unlocked\":false}", "actual JS hardware renderer must keep door locked");
     }
+
     void unlocked() {
         require(device(3).output == "{\"unlocked\":true}", "actual JS hardware renderer must unlock door");
     }
@@ -239,7 +283,7 @@ void beacon_lights_every_device() {
     for (std::size_t i = 0; i < 3; ++i)
         require(game.device(i).output == R"({"lampOn":false})", "beacons must start dark");
 
-    game.sim.at(1ms, game.nodes[0], Input{"buttonPressed"});
+    game.sim.at(1ms, game.nodes[0], Input{.name = "buttonPressed"});
     game.polls(20ms, 200ms);
     game.run(220ms);
 
@@ -257,11 +301,11 @@ void button_orders() {
     do {
         Game game;
         game.locked();
-        game.sim.at(1ms, game.nodes[order[0]], Input{"buttonPressed"});
-        game.sim.at(20ms, game.nodes[order[1]], Input{"buttonPressed"});
+        game.sim.at(1ms, game.nodes[order[0]], Input{.name = "buttonPressed"});
+        game.sim.at(20ms, game.nodes[order[1]], Input{.name = "buttonPressed"});
         game.run(40ms);
         game.locked();
-        game.sim.at(41ms, game.nodes[order[2]], Input{"buttonPressed"});
+        game.sim.at(41ms, game.nodes[order[2]], Input{.name = "buttonPressed"});
         game.run(41ms);
         game.locked();
         game.run(60ms);
@@ -276,10 +320,11 @@ void button_orders() {
 
 void partition_checkpoint_and_replay() {
     Game game;
-    game.sim.set_position(game.nodes[2], {100.0, 0.0});
-    game.sim.set_position(game.nodes[3], {105.0, 0.0});
+    game.sim.set_position(game.nodes[2], {.x = 100.0, .y = 0.0});
+    game.sim.set_position(game.nodes[3], {.x = 105.0, .y = 0.0});
     for (std::size_t i = 0; i < 3; ++i)
-        game.sim.at(1ms, game.nodes[i], Input{"buttonPressed"});
+        game.sim.at(1ms, game.nodes[i], Input{.name = "buttonPressed"});
+
     game.polls(20ms, 80ms);
     game.run(100ms);
     game.locked();
@@ -290,8 +335,8 @@ void partition_checkpoint_and_replay() {
     game.locked();
     require(door.runner->_recovered_checkpoint && door.runner->_recovery_batches == 0,
             "boot must restore committed checkpoint");
-    game.sim.set_position(game.nodes[2], {10.0, 0.0});
-    game.sim.set_position(game.nodes[3], {15.0, 0.0});
+    game.sim.set_position(game.nodes[2], {.x = 10.0, .y = 0.0});
+    game.sim.set_position(game.nodes[3], {.x = 15.0, .y = 0.0});
     game.polls(101ms, 4301ms);
     game.run(4320ms);
     game.unlocked();
@@ -314,23 +359,24 @@ void failed_commit_is_not_visible_or_pushed() {
     Game game;
     auto& north = game.device(0);
     north.flash.writes_until_failure = 2; // Header and payload written; CRC commit marker fails.
-    game.sim.at(2ms, game.nodes[0], Input{"buttonPressed"});
+    game.sim.at(2ms, game.nodes[0], Input{.name = "buttonPressed"});
     bool failed = false;
     try {
         game.run(10ms);
     } catch (const std::runtime_error&) {
         failed = true;
     }
+
     require(failed && north.runner->_faulted, "storage failure must stop gameplay commits");
     require(north.sent == 0 && north.runner->_seen.empty(), "uncommitted action must not be published or applied");
     north.flash.writes_until_failure = -1;
     north.boot();
     require(north.log->size() == 0 && north.runner->_sequence == 0, "torn modification must not replay");
-    game.sim.at(11ms, game.nodes[1], Input{"buttonPressed"});
-    game.sim.at(12ms, game.nodes[2], Input{"buttonPressed"});
+    game.sim.at(11ms, game.nodes[1], Input{.name = "buttonPressed"});
+    game.sim.at(12ms, game.nodes[2], Input{.name = "buttonPressed"});
     game.run(30ms);
     game.locked();
-    game.sim.at(31ms, game.nodes[0], Input{"buttonPressed"});
+    game.sim.at(31ms, game.nodes[0], Input{.name = "buttonPressed"});
     game.run(50ms);
     game.unlocked();
     north.boot();
@@ -339,34 +385,35 @@ void failed_commit_is_not_visible_or_pushed() {
 
 void invalid_packets_do_not_change_flash_or_output() {
     Game game;
-    game.sim.at(1ms, game.nodes[0], Input{"buttonPressed"});
+    game.sim.at(1ms, game.nodes[0], Input{.name = "buttonPressed"});
     game.run(20ms);
     auto valid = game.device(0).journal->records().front();
     auto wrong = bricks::tet::decode(valid);
     wrong.run++;
-    game.sim.at(21ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
+    game.sim.at(21ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
     wrong = bricks::tet::decode(valid);
     wrong.definition++;
-    game.sim.at(22ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
+    game.sim.at(22ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
     wrong = bricks::tet::decode(valid);
     wrong.modifications[0].value = 2; // Same ID, conflicting operation.
-    game.sim.at(23ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
+    game.sim.at(23ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
     wrong.sequence++;
     wrong.modifications[0].value = 999;
-    game.sim.at(24ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
-    game.sim.at(25ms, game.nodes[0], Inject{{'T', 1}});
+    game.sim.at(24ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
+    game.sim.at(25ms, game.nodes[0], Inject{.bytes = {'T', 1}});
     wrong = bricks::tet::decode(valid);
     wrong.schema++;
-    game.sim.at(26ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
+    game.sim.at(26ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
     wrong = bricks::tet::decode(valid);
     wrong.kind = bricks::tet::Envelope::Kind::Checkpoint;
     wrong.times.assign(wrong.modifications.size(), 0);
-    game.sim.at(27ms, game.nodes[0], Inject{bricks::tet::encode(wrong)});
+    game.sim.at(27ms, game.nodes[0], Inject{.bytes = bricks::tet::encode(wrong)});
     game.run(50ms);
     game.locked();
     require(game.device(3).rejected == 7, "all invalid packets must traverse radio and be rejected");
     require(game.device(3).log->size() == 1, "rejected packets must not enter Chronicler");
 }
+
 void expedition_runs_real_definitions_and_counter_recovery() {
     Game game(expedition());
     auto& board = game.device(4);
@@ -375,33 +422,35 @@ void expedition_runs_real_definitions_and_counter_recovery() {
     const std::string five = R"({"alarm":"on","checkpointGate":"open","supplyDepot":"closed","extraction":"waiting"})";
     const std::string complete = R"({"alarm":"on","checkpointGate":"open","supplyDepot":"open","extraction":"ready"})";
     require(board.output == pending, "actual board adapter must render initial thresholds");
-    game.sim.set_position(game.nodes[3], {100.0, 0.0});
-    game.sim.set_position(game.nodes[4], {105.0, 0.0});
-    game.sim.at(1ms, game.nodes[0], Input{"buttonPressed"});
-    game.sim.at(1ms, game.nodes[1], Input{"buttonPressed"});
+    game.sim.set_position(game.nodes[3], {.x = 100.0, .y = 0.0});
+    game.sim.set_position(game.nodes[4], {.x = 105.0, .y = 0.0});
+    game.sim.at(1ms, game.nodes[0], Input{.name = "buttonPressed"});
+    game.sim.at(1ms, game.nodes[1], Input{.name = "buttonPressed"});
     for (int i = 1; i <= 3; ++i)
-        game.sim.at(std::chrono::milliseconds{i}, game.nodes[2], Input{"buttonPressed"});
+        game.sim.at(std::chrono::milliseconds{i}, game.nodes[2], Input{.name = "buttonPressed"});
+
     for (int i = 1; i <= 2; ++i)
-        game.sim.at(std::chrono::milliseconds{i}, game.nodes[3], Input{"buttonPressed"});
+        game.sim.at(std::chrono::milliseconds{i}, game.nodes[3], Input{.name = "buttonPressed"});
+
     game.polls(20ms, 80ms);
     game.run(100ms);
     require(board.output == pending, "partitioned board sees two supplies and no remote alarm/checkpoint");
     board.runner->checkpoint();
     board.boot();
     require(board.output == pending, "counter checkpoint must restore pending thresholds");
-    game.sim.set_position(game.nodes[3], {15.0, 0.0});
-    game.sim.set_position(game.nodes[4], {20.0, 0.0});
+    game.sim.set_position(game.nodes[3], {.x = 15.0, .y = 0.0});
+    game.sim.set_position(game.nodes[4], {.x = 20.0, .y = 0.0});
     game.polls(101ms, 6401ms);
     game.run(6420ms);
     require(board.output == five, "five deposits must not become six through repeated gossip");
-    game.sim.at(6421ms, game.nodes[3], Input{"buttonPressed"});
+    game.sim.at(6421ms, game.nodes[3], Input{.name = "buttonPressed"});
     game.run(6440ms);
     require(board.output == complete, "sixth deposit must open depot and combined extraction output");
     auto& south = game.device(3);
     south.runner->checkpoint();
     south.boot();
     require(south.runner->_recovered_checkpoint, "collector must load its writer total from checkpoint");
-    game.sim.at(6441ms, game.nodes[3], Input{"buttonPressed"});
+    game.sim.at(6441ms, game.nodes[3], Input{.name = "buttonPressed"});
     game.run(6460ms);
     const auto records = south.journal->records();
     const auto last = bricks::tet::decode(records.back());
@@ -409,7 +458,7 @@ void expedition_runs_real_definitions_and_counter_recovery() {
                 last.modifications[0].value == 4 && last.modifications[0].writer == south.assignment.writer,
             "real JS add after reboot must continue cumulative writer total, not restart or double replay");
     const auto board_records = board.log->size();
-    game.sim.at(6461ms, game.nodes[3], Inject{records.back()});
+    game.sim.at(6461ms, game.nodes[3], Inject{.bytes = records.back()});
     game.polls(6481ms, 6681ms);
     game.run(6700ms);
     require(board.output == complete && board.log->size() == board_records,
@@ -440,7 +489,7 @@ void radio_line_is_won_by_both_teams_across_a_partition() {
         require(game.device(device).output == output, message);
     };
     const auto press = [&](std::chrono::milliseconds at, std::size_t device, const char* event = "buttonPressed") {
-        game.sim.at(at, game.nodes[device], Input{event});
+        game.sim.at(at, game.nodes[device], Input{.name = event});
     };
     const std::string raise = R"({"text":"RAISE MASTS"})", fuel = R"({"text":"ADD FUEL"})";
     const std::string wait = R"({"text":"WAIT FOR STORM"})", on_air = R"json({"text":"ON AIR (long)"})json";
@@ -458,8 +507,10 @@ void radio_line_is_won_by_both_teams_across_a_partition() {
     press(421ms, RedRidge);
     for (int i = 0; i < 6; ++i)
         press(425ms + i * 2ms, RedGenerator, "crankTurned");
+
     for (int i = 0; i < 3; ++i)
         press(425ms + i * 2ms, RedSpare, "crankTurned");
+
     game.polls(440ms, 1400ms);
     game.run(1420ms);
     shows(RedSign, fuel, "nine turns must not fill the tank");
@@ -471,7 +522,7 @@ void radio_line_is_won_by_both_teams_across_a_partition() {
 
     // The blue half of the field moves out of radio range.
     for (std::size_t i = BlueSign; i <= BlueGenerator; ++i)
-        game.sim.set_position(game.nodes[i], {500.0 + 5.0 * i, 0.0});
+        game.sim.set_position(game.nodes[i], {.x = 500.0 + 5.0 * i, .y = 0.0});
 
     press(1421ms, RedSpare, "crankTurned");
     game.polls(1440ms, 2400ms);
@@ -491,8 +542,10 @@ void radio_line_is_won_by_both_teams_across_a_partition() {
     // Blue finishes while cut off; it cannot know about the storm yet.
     for (std::size_t i = BlueCreek; i <= BlueRidge; ++i)
         press(3421ms, i);
+
     for (int i = 0; i < 10; ++i)
         press(3425ms + i * 2ms, BlueGenerator, "crankTurned");
+
     game.polls(3460ms, 4600ms);
     game.run(4620ms);
     shows(BlueSign, wait, "blue plays on without the rest of the network");
@@ -507,7 +560,8 @@ void radio_line_is_won_by_both_teams_across_a_partition() {
 
     // The halves meet again.
     for (std::size_t i = BlueSign; i <= BlueGenerator; ++i)
-        game.sim.set_position(game.nodes[i], {5.0 * i, 0.0});
+        game.sim.set_position(game.nodes[i], {.x = 5.0 * i, .y = 0.0});
+
     game.polls(4640ms, 7600ms);
     game.run(7620ms);
     shows(BlueSign, on_air, "blue learns of the storm");
@@ -546,16 +600,16 @@ void restarting_every_device_mid_session_loses_nothing() {
 
     // Out of range of everyone, so a device's own flash is its only memory.
     for (std::size_t i = 0; i < count; ++i)
-        game.sim.set_position(game.nodes[i], {500.0 * i, 0.0});
+        game.sim.set_position(game.nodes[i], {.x = 500.0 * i, .y = 0.0});
 
     for (std::size_t i = red_creek; i < red_generator; ++i)
-        game.sim.at(1ms, game.nodes[i], Input{"buttonPressed"});
+        game.sim.at(1ms, game.nodes[i], Input{.name = "buttonPressed"});
 
     // Restart after every turn: a lost total would be reported as a smaller one.
     for (int turn = 0; turn < 5; ++turn) {
         const auto at = 10ms + turn * 10ms;
-        game.sim.at(at, game.nodes[red_generator], Input{"crankTurned"});
-        game.sim.at(at, game.nodes[red_spare], Input{"crankTurned"});
+        game.sim.at(at, game.nodes[red_generator], Input{.name = "crankTurned"});
+        game.sim.at(at, game.nodes[red_spare], Input{.name = "crankTurned"});
         game.run(at + 5ms);
         restart_all();
     }
@@ -564,7 +618,7 @@ void restarting_every_device_mid_session_loses_nothing() {
 
     // Back in range, the events of all devices combine, across restarts again.
     for (std::size_t i = 0; i < count; ++i)
-        game.sim.set_position(game.nodes[i], {5.0 * i, 0.0});
+        game.sim.set_position(game.nodes[i], {.x = 5.0 * i, .y = 0.0});
 
     game.polls(80ms, 1500ms);
     game.run(1520ms);
@@ -572,7 +626,7 @@ void restarting_every_device_mid_session_loses_nothing() {
     require(game.device(red_sign).log->size() == 13, "no event may be lost or duplicated");
     restart_all();
 
-    game.sim.at(1521ms, game.nodes[red_spare], Input{"crankTurned"});
+    game.sim.at(1521ms, game.nodes[red_spare], Input{.name = "crankTurned"});
     game.run(1540ms);
     require(game.device(red_spare).runner->_sequence == 6, "play continues from the kept sequence");
 }
@@ -594,6 +648,7 @@ void full_journal_preserves_history() {
             break;
         }
     }
+
     require(full && committed > 0 && log.size() == committed,
             "full log must fail without erasing earlier modifications");
     runner.reset();

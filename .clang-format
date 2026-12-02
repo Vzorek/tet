@@ -9,5 +9,7 @@ AlignConsecutiveDeclarations: false
 BinPackArguments: true
 BinPackParameters: true
 AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
 SpaceBeforeParens: ControlStatements
 PointerAlignment: Left

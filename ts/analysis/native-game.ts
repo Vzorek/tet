@@ -1,0 +1,712 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import type { Expr, VerificationQuery, VerificationResult } from "../verification/model.js";
+import { verify } from "../verification/verifier.js";
+import { expressions, type Literal } from "./expressions.js";
+import { loadProject } from "./project.js";
+import { readDeviceClasses } from "./device-class.js";
+import { verifyScopedGame, applyScopedVerification, type ScopedOperationVerification } from "./scoped-verification.js";
+import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
+
+const maxU32 = 0xffff_ffff;
+const maxTableSize = 32;
+const maxActions = 8;
+const authoringFiles = [
+  fileURLToPath(new URL("../native/authoring.d.ts", import.meta.url)),
+  fileURLToPath(new URL("../../native/authoring.d.ts", import.meta.url)),
+];
+
+export interface NativeBuildOptions {
+  timeoutMs?: number;
+  authoringFileName?: string;
+}
+
+export interface NativeBuildResult {
+  diagnostics: readonly ts.Diagnostic[];
+  files: readonly string[];
+  verification?: readonly ScopedOperationVerification[];
+}
+
+function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
+  return {
+    file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(),
+    code, source: "GAME", category: required ? ts.DiagnosticCategory.Error : ts.DiagnosticCategory.Warning, messageText,
+  };
+}
+
+function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
+
+export async function buildNativeGame(project: string, outDir: string, options: NativeBuildOptions = {}): Promise<NativeBuildResult> {
+  const { program, diagnostics: compilerDiagnostics } = loadProject(project);
+  if (!program || compilerDiagnostics.some(isError)) return { diagnostics: compilerDiagnostics, files: [] };
+  const diagnostics = [...compilerDiagnostics];
+  let game: Game | undefined;
+  let classes: Game[] | undefined;
+  try {
+    classes = readDeviceClasses(program, options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles, diagnostics);
+    if (!classes) game = await readGame(program, options, diagnostics);
+  } catch (error) {
+    if (!(error instanceof InvalidDefinition)) throw error;
+    diagnostics.push(diagnostic(error.node, 1003, error.message));
+    return { diagnostics, files: [] };
+  }
+  if (diagnostics.some(isError)) return { diagnostics, files: [] };
+  const verification: ScopedOperationVerification[] = [];
+  for (const scoped of classes ?? []) {
+    const results = await verifyScopedGame(scoped, { timeoutMs: options.timeoutMs });
+    applyScopedVerification(scoped, results, diagnostics);
+    verification.push(...results);
+  }
+
+  const output = resolve(outDir);
+  const files = [resolve(output, "game.hpp"), resolve(output, "game.js")];
+  const header = classes ? cppClasses(classes) : cppGame(game!);
+  const javascript = jsGame(classes ? numericClasses(classes) : numericGame(game!));
+  await mkdir(output, { recursive: true });
+  await Promise.all([writeFile(files[0], header, "utf8"), writeFile(files[1], javascript, "utf8")]);
+  return { diagnostics, files, ...(classes ? { verification } : {}) };
+}
+
+async function readGame(program: ts.Program, options: NativeBuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
+  const checker = program.getTypeChecker();
+  const sources = program.getSourceFiles().filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source));
+  const expr = expressions(checker, sources, { rejectDuplicateProperties: true });
+  const factories = new Set<ts.Symbol>();
+  for (const candidate of options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles) {
+    const file = program.getSourceFile(candidate);
+    const module = file && checker.getSymbolAtLocation(file);
+    const factory = module && checker.getExportsOfModule(module).find(symbol => symbol.name === "defineGame");
+    if (factory) factories.add(factory.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(factory) : factory);
+  }
+
+  function isFactory(call: ts.CallExpression): boolean {
+    const symbol = expr.referenceSymbol(expr.resolve(call.expression));
+    return symbol !== undefined && factories.has(symbol);
+  }
+
+  expr.scanEscapes(isFactory);
+  const entryFiles = new Set(program.getRootFileNames().map(file => resolve(file)));
+  const entries = sources.filter(source => entryFiles.has(resolve(source.fileName)));
+  const definitions: ts.CallExpression[] = [];
+  for (const source of entries) {
+    for (const statement of source.statements) {
+      if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
+      const call = expr.resolve(statement.expression);
+      if (ts.isCallExpression(call) && isFactory(call)) definitions.push(call);
+    }
+  }
+  if (definitions.length !== 1) {
+    const source = definitions[1] ?? entries[0] ?? sources[0];
+    if (!source) throw new Error("The project has no TypeScript game source.");
+    throw new InvalidDefinition(source, "The project must default-export one statically resolved framework defineGame declaration.");
+  }
+  const definition = definitions[0];
+  const root = properties(definition.arguments[0], "game definition");
+  assertKeys(root, ["fields", "targets", "predicates", "operations"], definition);
+
+  function properties(node: ts.Expression | undefined, label: string): Map<string, ts.Expression> {
+    const entries = node && expr.properties(node);
+    if (!entries) throw new InvalidDefinition(node ?? definition, `The ${label} must be a static object with distinct keys.`);
+    return entries;
+  }
+
+  function assertKeys(entries: ReadonlyMap<string, ts.Expression>, keys: readonly string[], fallback: ts.Node): void {
+    for (const [key, node] of entries) {
+      if (!keys.includes(key)) throw new InvalidDefinition(node ?? fallback, `Unsupported native game property "${key}".`);
+    }
+  }
+
+  function requireValue(node: ts.Expression | undefined, label: string): Literal {
+    const value = node && expr.literal(node);
+    if (value === undefined) throw new InvalidDefinition(node ?? definition, `The ${label} must be literal data.`);
+    return value;
+  }
+
+  function u32(node: ts.Expression | undefined, label: string, min = 0): number {
+    const value = requireValue(node, label);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > maxU32) {
+      throw new InvalidDefinition(node ?? definition, `The ${label} must be an unsigned 32-bit integer of at least ${min}.`);
+    }
+    return value;
+  }
+
+  function named(entries: Map<string, ts.Expression>, category: string): [string, ts.Expression][] {
+    if (entries.size > maxTableSize) throw new InvalidDefinition(definition, `At most ${maxTableSize} ${category} can be declared.`);
+    return [...entries.keys()].sort().map(name => {
+      const node = entries.get(name)!;
+      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) || name.includes("__")) {
+        throw new InvalidDefinition(node, `Invalid identifier "${name}" in the ${category} table.`);
+      }
+      return [name, node];
+    });
+  }
+
+  function code(node: ts.Expression | undefined, table: readonly { name: string }[], label: string): number {
+    const value = requireValue(node, label);
+    const index = table.findIndex(entry => entry.name === value);
+    if (index < 0) throw new InvalidDefinition(node ?? definition, `Unknown ${label}: ${String(value)}.`);
+    return index + 1;
+  }
+
+  const fields = named(properties(root.get("fields"), "field table"), "fields")
+    .map(([name, value]) => ({ name, value: u32(value, `initial value of ${name}`) }));
+  const targets = named(properties(root.get("targets"), "target table"), "targets").map(([name, node]): Target => {
+    const kind = requireValue(node, "target kind");
+    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node, "Native targets support flag and counter.");
+    return { name, kind };
+  });
+  const predicates = named(properties(root.get("predicates"), "predicate table"), "predicates").map(([name, node]): Predicate => {
+    const fieldsOfPredicate = properties(node, "predicate");
+    assertKeys(fieldsOfPredicate, ["source", "name", "atLeast"], node);
+    const source = requireValue(fieldsOfPredicate.get("source"), "predicate source");
+    if (source !== "field" && source !== "target") throw new InvalidDefinition(node, "Predicate source must be a field or target.");
+    const sourceCode = code(fieldsOfPredicate.get("name"), source === "field" ? fields : targets, source);
+    const value = u32(fieldsOfPredicate.get("atLeast"), "predicate threshold", source === "target" ? 1 : 0);
+    if (source === "target" && targets[sourceCode - 1].kind === "flag" && value !== 1) {
+      throw new InvalidDefinition(node, "A flag threshold must be 1.");
+    }
+    return { name, source, code: sourceCode, value };
+  });
+  const operations: Operation[] = [];
+
+  function actions(node: ts.Expression | undefined, label: string): Action[] {
+    if (!node) return [];
+    const array = expr.resolve(node);
+    if (!ts.isArrayLiteralExpression(array) || array.elements.length > maxActions) {
+      throw new InvalidDefinition(node, `The ${label} must be an array of at most ${maxActions} literal actions.`);
+    }
+    return array.elements.map(element => {
+      const action = properties(element, "field update");
+      assertKeys(action, ["field", "kind", "value"], element);
+      const field = code(action.get("field"), fields, "field");
+      const kind = requireValue(action.get("kind"), "update kind");
+      if (kind !== "add" && kind !== "subtract") throw new InvalidDefinition(element, "Unsupported field update.");
+      return { code: field, kind, value: u32(action.get("value"), "update amount") };
+    });
+  }
+
+  for (const [name, node] of named(properties(root.get("operations"), "operation table"), "operations")) {
+    const fieldsOfOperation = properties(node, "operation");
+    assertKeys(fieldsOfOperation, ["predicate", "apply", "reconcile", "contribution", "requiresStable", "verification"], node);
+    const predicateName = fieldsOfOperation.get("predicate");
+    const predicate = predicateName ? code(predicateName, predicates, "predicate") : 0;
+    const guard = predicates[predicate - 1];
+    const apply = actions(fieldsOfOperation.get("apply"), "apply list");
+    const reconcile = actions(fieldsOfOperation.get("reconcile"), "reconcile list");
+    const requiredNode = fieldsOfOperation.get("requiresStable");
+    const required = requiredNode ? requireValue(requiredNode, "stability requirement") : false;
+    if (typeof required !== "boolean") throw new InvalidDefinition(requiredNode ?? node, "requiresStable must be boolean.");
+
+    const contributionNode = fieldsOfOperation.get("contribution");
+    let contribution: Contribution | undefined;
+    if (contributionNode) {
+      const data = properties(contributionNode, "permanent contribution");
+      assertKeys(data, ["target", "value"], contributionNode);
+      const target = code(data.get("target"), targets, "target");
+      const value = u32(data.get("value"), "contribution amount", 1);
+      if (targets[target - 1].kind === "flag" && value !== 1) {
+        throw new InvalidDefinition(contributionNode, "A flag contribution must be 1.");
+      }
+      contribution = { code: target, value };
+    }
+
+    const stableByConstruction = contribution !== undefined && guard?.source !== "field" && !apply.length && !reconcile.length;
+    if ((required || contribution) && !stableByConstruction) {
+      const path = guard ? `${name} -> ${guard.name}` : name;
+      diagnostics.push(diagnostic(node, 1001,
+        `${path}: No permanent contribution is established by this operation's guard and updates.`));
+    }
+    if (!required && !contribution && guard?.source === "field") {
+      diagnostics.push(diagnostic(node, 1001,
+        `${name} -> ${guard.name}: A concurrent operation may invalidate this mutable field predicate before replay.`,
+        false));
+    }
+    if (!contribution && guard?.source === "target") {
+      diagnostics.push(diagnostic(predicateName ?? node, 1003,
+        `${name}: A ledger guard requires a permanent contribution in this native game subset.`));
+    }
+
+    const verification = fieldsOfOperation.get("verification");
+    if (verification) {
+      const raw = expr.literal(verification);
+      const queries = raw === undefined ? [undefined] : Array.isArray(raw) ? raw : [raw];
+      for (const query of queries) {
+        const result = await verifyNative(query, options.timeoutMs);
+        if (result.status === "disproven") {
+          diagnostics.push(diagnostic(verification, 1002,
+            `${name}: The property is false in the supplied model. Counterexample: ${JSON.stringify(result.counterexample)}`,
+            required || contribution !== undefined));
+        } else if (result.status === "unknown") {
+          diagnostics.push(diagnostic(verification, 1003, `${name}: The property could not be established in the supplied model. ${result.reason}`,
+            required || contribution !== undefined));
+        }
+      }
+    }
+    operations.push({ name, predicate, apply, reconcile, contribution });
+  }
+  return { fields, targets, predicates, operations };
+}
+
+async function verifyNative(value: Literal | undefined, timeoutMs?: number): Promise<VerificationResult> {
+  if (value === undefined || !value || typeof value !== "object" || Array.isArray(value)) {
+    return { status: "unknown", reason: "A native proof must be literal model data." };
+  }
+  const query = value as unknown as VerificationQuery;
+  if (!query.model?.fields || typeof query.model.fields !== "object" || Array.isArray(query.model.fields)) {
+    return { status: "unknown", reason: "A native proof must declare the bounded fields in its model." };
+  }
+  const domain: Expr[] = [];
+  for (const [name, sort] of Object.entries(query.model.fields)) {
+    if (sort !== "int") continue;
+    const field = { kind: "field", name } as const;
+    domain.push({ kind: "ge", left: field, right: { kind: "int", value: 0 } });
+    domain.push({ kind: "le", left: field, right: { kind: "int", value: maxU32 } });
+  }
+  if (query.model.invariant) domain.push(query.model.invariant);
+  return verify({ ...query, model: { ...query.model, invariant: { kind: "and", operands: domain } } }, { timeoutMs });
+}
+
+function cppGame(game: Game): string {
+  return [...cppHeader(), ...cppTables(game), cppLegacyGame(game), "}", ""].join("\n");
+}
+
+function cppHeader(scoped = false, eventInputs = false): string[] {
+  return [
+    "#pragma once",
+    ...(scoped ? ["#include <algorithm>"] : []),
+    "#include <array>",
+    ...(scoped ? ["#include <cstddef>"] : []),
+    "#include <cstdint>",
+    ...(scoped ? ["#include <optional>", "#include <span>", "#include <string_view>"] : []),
+    '#include "bricks/tet/bayou/game.hpp"',
+    ...(scoped ? ['#include "bricks/tet/bayou/setup.hpp"', '#include "bricks/tet/root_type.hpp"'] : []),
+    ...(eventInputs ? ['#include "bricks/tet/bayou/owner_link.hpp"'] : []),
+    "",
+    "namespace tet_generated_game {",
+    "using namespace bricks::tet::bayou;",
+    "",
+  ];
+}
+
+function cppSymbol(prefix: string, name: string, code: number): string {
+  return `inline constexpr std::uint32_t ${prefix}_${name} = ${code}u;`;
+}
+
+function cppTables(game: Game): string[] {
+  const lines: string[] = [];
+  for (const [prefix, table] of [
+    ...(game.classInfo ? [] : [["field", game.fields], ["target", game.targets]] as const),
+    ["predicate", game.predicates], ["operation", game.operations],
+  ] as const) {
+    table.forEach(({ name }, index) => lines.push(cppSymbol(prefix, name, index + 1)));
+  }
+  lines.push("", `inline constexpr std::array<Lattice, ${game.targets.length}> targets{{`);
+  for (const { kind } of game.targets) lines.push(`    Lattice::${kind === "flag" ? "Flag" : "Counter"},`);
+  lines.push("}};", "");
+
+  for (const [index, operation] of game.operations.entries()) {
+    const number = index + 1;
+    if (operation.captures?.length) {
+      lines.push(`namespace captures_${operation.name} {`);
+      for (const capture of operation.captures) {
+        lines.push(`inline constexpr std::uint32_t capture_${capture.name} = ${capture.code}u;`);
+      }
+      for (const capture of operation.captures) {
+        if (capture.payloadWord) {
+          lines.push(`inline constexpr std::size_t input_word_${capture.name} = ${capture.payloadWord}u;`);
+        }
+      }
+      lines.push("}");
+      lines.push(`inline constexpr std::array<RandomCapture, ${operation.captures.length}> captures_${number}{{`);
+      for (const capture of operation.captures) {
+        const payloadWord = capture.payloadWord ? `, .payload_word = ${capture.payloadWord}u` : "";
+        lines.push(`    {.code = ${capture.code}u, .min = ${capture.min}u, .max = ${capture.max}u, .count = ${capture.count}u${payloadWord}},`);
+      }
+      lines.push("}};");
+    }
+    const applicationGuards = operationPredicates(game, operation).filter(guard => guard.source === "field");
+    lines.push(`inline constexpr std::array<Predicate, ${applicationGuards.length}> predicate_${number}{{`);
+    for (const applicationGuard of applicationGuards) {
+      const operand = applicationGuard.valueField ? `, .value_field = ${applicationGuard.valueField}u` : "";
+      const capture = applicationGuard.capture
+        ? `, .capture = ${applicationGuard.capture}u, .element = ${applicationGuard.element ?? 0}u` : "";
+      lines.push(`    {.field = ${applicationGuard.code - 1}u, .comparison = Compare::GreaterEqual, .value = ${applicationGuard.value}u${operand}${capture}},`);
+    }
+    lines.push("}};");
+    for (const key of ["apply", "reconcile"] as const) {
+      lines.push(`inline constexpr std::array<Action, ${operation[key].length}> ${key}_${number}{{`);
+      for (const action of operation[key]) {
+        const update = { add: "Add", subtract: "Subtract", subtractClamped: "SubtractClamped", set: "Set" }[action.kind];
+        const capture = action.capture
+          ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
+        const operand = action.valueField ? `, .value_field = ${action.valueField}u` : "";
+        lines.push(`    {.field = ${action.code - 1}u, .update = Update::${update}, .value = ${action.value}u${capture}${operand}},`);
+      }
+      lines.push("}};");
+    }
+  }
+
+  lines.push("", `inline constexpr std::array<OperationDef, ${game.operations.length}> operations{{`);
+  for (const [index, operation] of game.operations.entries()) {
+    const number = index + 1;
+    const guard = game.predicates[operation.predicate - 1];
+    const ledgerGuard = guard?.source === "target" ? guard : undefined;
+    const stable = operation.contribution;
+    const authorization = ledgerGuard ? "Stable" : "Unconditional";
+    const threshold = ledgerGuard
+      ? `, .threshold = ${ledgerGuard.code - 1}u, .threshold_value = ${ledgerGuard.value}u`
+      : "";
+    const contribution = stable
+      ? `{.authorization = Authorization::${authorization}, .target = ${stable.code - 1}u, .value = ${stable.value}u${threshold}}`
+      : "{}";
+    const captures = operation.captures?.length ? `, .captures = captures_${number}` : "";
+    const admission = operation.rejectOnSubmit ? ", .reject_on_submit = true" : "";
+    lines.push(`    {.code = ${number}u, .predicates = predicate_${number}, .apply = apply_${number}, .reconcile = reconcile_${number}, .stable = ${contribution}${captures}${admission}},`);
+  }
+  lines.push("}};");
+  if (game.classInfo || hasBounds(game)) {
+    lines.push(`inline constexpr std::array<FieldBounds, ${game.fields.length}> bounds{{`);
+    for (const field of game.fields) {
+      lines.push(`    {.min = ${field.min ?? 0}u, .max = ${field.max ?? maxU32}u},`);
+    }
+    lines.push("}};");
+  }
+  return lines;
+}
+
+function hasBounds(game: Game): boolean {
+  return game.fields.some(field => field.min !== undefined || field.max !== undefined);
+}
+
+function cppLegacyGame(game: Game): string {
+  return `inline constexpr Game<${game.fields.length}> game{.initial = {${game.fields.map(field => `${field.value}u`).join(", ")}}, .operations = operations${hasBounds(game) ? ", .bounds = bounds" : ""}};`;
+}
+
+function numericGame(game: Game) {
+  const payloadWords = eventPayloadWords(game);
+  return {
+    ...(!game.classInfo || game.fields.every(field => field.initializer?.kind === "literal")
+      ? { fields: game.fields.map(field => field.value) } : {}),
+    ...(hasBounds(game)
+      ? { bounds: game.fields.map(f => [f.min ?? 0, f.max ?? maxU32]) } : {}),
+    ...(payloadWords > 1 ? { eventPayloadWords: payloadWords } : {}),
+    targets: game.targets.map(target => target.kind === "flag" ? 1 : 2),
+    predicates: game.predicates.map(predicate => [
+      predicate.source === "field" ? 1 : 2, predicate.code, predicate.value,
+      ...(predicate.valueField || predicate.capture ? [predicate.valueField ?? 0] : []),
+      ...(predicate.capture ? [predicate.capture, predicate.element ?? 0] : []),
+    ]),
+    operations: game.operations.map((operation, index) => [
+      index + 1,
+      operation.predicates ?? operation.predicate,
+      operation.apply.map(numericAction),
+      operation.reconcile.map(numericAction),
+      operation.contribution ? [operation.contribution.code, operation.contribution.value] : [],
+      ...(operation.captures?.length || operation.rejectOnSubmit
+        ? [(operation.captures ?? []).map(c => [c.code, c.min, c.max, c.count, ...(c.payloadWord ? [c.payloadWord] : [])])] : []),
+      ...(operation.rejectOnSubmit ? [1] : []),
+    ]),
+  };
+}
+
+function jsGame(instructions: object): string {
+  return `// Generated game registration data. Dispatch and state live in C++.\nexport default ${JSON.stringify(instructions)};\n`;
+}
+
+function numericAction(action: Action): number[] {
+  const update = { add: 1, subtract: 2, subtractClamped: 3, set: 4 }[action.kind];
+  return [
+    action.code, update, action.value,
+    ...(action.capture || action.valueField ? [action.capture ?? 0, action.element ?? 0] : []),
+    ...(action.valueField ? [action.valueField] : []),
+  ];
+}
+
+const scopes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as const;
+const sections = { info: 1, state: 2 } as const;
+const codecs = { number: 1, flag: 2, counter: 3 } as const;
+
+type ScopedField = Field | Target;
+
+function ownedFields(game: Game): ScopedField[] {
+  return [...game.fields, ...game.targets]
+    .filter(field => field.ownerClass === game.classInfo!.code)
+    .sort((a, b) => a.fieldCode! - b.fieldCode!);
+}
+
+function fieldBounds(field: ScopedField): [number, number] {
+  return "kind" in field ? [0, field.kind === "flag" ? 1 : maxU32] : [field.min ?? 0, field.max ?? maxU32];
+}
+
+function initializerParts(init: Initializer): [number, number, number] {
+  switch (init.kind) {
+    case "literal": return [1, init.value, 0];
+    case "random": return [2, init.min, init.max];
+    case "bundle": return [3, init.key, 0];
+  }
+}
+
+function numericSetup(field: ScopedField): number[] {
+  return [field.ownerClass! * 0x1_0000 + field.fieldCode!, ...fieldBounds(field), ...initializerParts(field.initializer!)];
+}
+
+function numericBinding(field: ScopedField): number[] {
+  return [
+    field.ownerClass!, field.fieldCode!,
+    scopes[field.scope!], sections[field.section!], codecs["kind" in field ? field.kind : field.codecKind!],
+    ...fieldBounds(field),
+  ];
+}
+
+function legacyClass(game: Game): boolean {
+  return game.legacyObject === true && !game.classInfo!.singleton &&
+    game.fields.every(field => field.scope === "local" && field.initializer?.kind === "literal") &&
+    game.targets.every(target => target.scope === "global" &&
+      target.initializer?.kind === "literal" && target.initializer.value === 0);
+}
+
+function operationPayloadWords(operation: Operation): number {
+  let words = 1;
+  for (const capture of operation.captures ?? []) {
+    if (capture.payloadWord) words = Math.max(words, capture.payloadWord + capture.count);
+  }
+  return words;
+}
+
+function eventPayloadWords(game: Game): number {
+  return Math.max(1, ...game.operations.map(operationPayloadWords));
+}
+
+function numericClasses(games: Game[]): object {
+  return {
+    ...(games.length === 1 && legacyClass(games[0]) ? numericGame(games[0]) : {}),
+    requiredRoot: games[0].requiredRoot === "full" ? 1 : 0,
+    bundleKeyCount: games[0].bundleKeys!.length,
+    classes: games.map(game => ({
+      code: game.classInfo!.code, singleton: Number(game.classInfo!.singleton),
+      ...numericGame(game),
+      fieldBindings: game.fields.map(numericBinding),
+      targetBindings: game.targets.map(numericBinding),
+      setup: ownedFields(game).map(numericSetup),
+    })),
+  };
+}
+
+function cppSetup(name: string, fields: readonly ScopedField[]): string[] {
+  return [
+    `inline constexpr std::array<SetupField, ${fields.length}> ${name}{{`,
+    ...fields.map(field => {
+      const [code, min, max, kind, first, last] = numericSetup(field);
+      return `    {.code = ${code}u, .bounds = {.min = ${min}u, .max = ${max}u}, .initializer = {.kind = InitKind::${["Literal", "Random", "Bundle"][kind - 1]}, .first = ${first}u, .last = ${last}u}},`;
+    }),
+    "}};",
+    `static_assert(valid_setup(${name}));`,
+  ];
+}
+
+function cppBindings(name: string, fields: readonly ScopedField[]): string[] {
+  return [
+    `inline constexpr std::array<FieldBinding, ${fields.length}> ${name}{{`,
+    ...fields.map(field => {
+      const [ownerClass, fieldCode, scope, section, codec, min, max] = numericBinding(field);
+      return `    {.owner_class = ${ownerClass}u, .field_code = ${fieldCode}u, .scope = ${scope}u, .section = ${section}u, .codec = ${codec}u, .min = ${min}u, .max = ${max}u},`;
+    }),
+    "}};",
+  ];
+}
+
+function cppNames(game: Game): string[] {
+  const lines: string[] = [];
+  for (const section of ["info", "state", "environment"] as const) {
+    lines.push(`namespace ${section} {`);
+    game.fields.forEach((field, index) => {
+      if (field.section === section) lines.push(cppSymbol("field", field.name, index + 1));
+    });
+    game.targets.forEach((target, index) => {
+      if ((target.scope === "environment" ? "environment" : "state") === section) {
+        lines.push(cppSymbol("target", target.name, index + 1));
+      }
+    });
+    lines.push("}");
+  }
+  return lines;
+}
+
+function cppEventPayload(game: Game, words: number): string[] {
+  return [
+    `inline constexpr std::size_t event_payload_words = ${words};`,
+    "using EventPayload = WordPayload<event_payload_words>;",
+    `inline constexpr std::array<std::size_t, ${game.operations.length}> event_input_word_counts{{`,
+    ...game.operations.map(operation => `    ${operationPayloadWords(operation) - 1}u,`),
+    "}};",
+    "static_assert(PacketCodec<2, event_payload_words>::max_packet_bytes <= LinkEnvelope<>::max_payload_bytes);",
+    "// Supply the input words in payload order, excluding the operation code.",
+    "constexpr std::optional<EventPayload> pack_event_payload(",
+    "    std::uint32_t opcode, std::span<const FieldValue> input) {",
+    "    if (opcode == 0 || opcode > operations.size()) return std::nullopt;",
+    "    if (input.size() != event_input_word_counts[opcode - 1]) return std::nullopt;",
+    "    EventPayload payload{opcode};",
+    "    std::copy(input.begin(), input.end(), payload.begin() + 1);",
+    "    if (!GameDefinition::valid_payload(operations[opcode - 1], payload)) return std::nullopt;",
+    "    return payload;",
+    "}",
+  ];
+}
+
+function cppClass(game: Game, environment: readonly Target[], legacy: boolean): string[] {
+  const { name, code, singleton } = game.classInfo!;
+  const payloadWords = eventPayloadWords(game);
+  const application = payloadWords > 1 ? "operations, bounds, event_payload_words" : "operations, bounds";
+  const owned = ownedFields(game);
+  const usesEnvironment = environment.some(target => target.ownerClass !== code);
+  const from = (field: ScopedField) => field.ownerClass === code
+    ? `values[${owned.indexOf(field)}]`
+    : `environment.values[${environment.indexOf(field as Target)}]`;
+  const describe = (field: ScopedField) => field.ownerClass === code
+    ? `setup_fields[${owned.indexOf(field)}]`
+    : `environment_setup[${environment.indexOf(field as Target)}]`;
+  return [
+    `namespace class_${name} {`,
+    `inline constexpr std::uint32_t class_code = ${code}u;`,
+    `inline constexpr bool singleton = ${singleton};`,
+    ...cppNames(game),
+    ...cppBindings("field_bindings", game.fields),
+    ...cppBindings("target_bindings", game.targets),
+    ...cppSetup("setup_fields", owned),
+    ...cppTables(game),
+    `using GameDefinition = Game<${game.fields.length}>;`,
+    ...(payloadWords > 1 ? cppEventPayload(game, payloadWords) : []),
+    "struct InitialValues {",
+    "    GameDefinition::State fields;",
+    `    std::array<FieldValue, ${game.targets.length}> targets;`,
+    "};",
+    "constexpr std::optional<InitialValues> resolve_initial(",
+    `    const SetupContext& owner_context${usesEnvironment ? ", const EnvironmentInitial& environment" : ""}) {`,
+    ...(usesEnvironment ? ["    if (!valid_environment_initial(environment)) return std::nullopt;"] : []),
+    `    std::array<FieldValue, ${owned.length}> values{};`,
+    "    if (!resolve_setup(setup_fields, owner_context, values)) return std::nullopt;",
+    `    return InitialValues{.fields = {${game.fields.map(from).join(", ")}}, .targets = {${game.targets.map(from).join(", ")}}};`,
+    "}",
+    "constexpr GameDefinition bind_game(const InitialValues& initial) {",
+    "    return {.initial = initial.fields, .operations = operations, .bounds = bounds};",
+    "}",
+    "// Install both fields and target baselines before using the replica.",
+    "constexpr auto bind_application(const InitialValues& initial) {",
+    `    auto application = game_application<${application}>(initial.fields);`,
+    "    application.requires_initialization = true;",
+    "    application.owner_scoped = true;",
+    "    return application;",
+    "}",
+    "// Construct a replica for journal recovery. Installing setup enables its operation paths.",
+    "constexpr auto bootstrap_application() {",
+    `    auto application = game_application<${application}>(GameDefinition::State{});`,
+    "    application.requires_initialization = true;",
+    "    application.owner_scoped = true;",
+    "    return application;",
+    "}",
+    "constexpr bool valid_initial(const InitialValues& initial) {",
+    ...game.fields.map((field, index) =>
+      `    if (!matches_setup(${describe(field)}, initial.fields[${index}])) return false;`),
+    ...game.targets.map((target, index) =>
+      `    if (!matches_setup(${describe(target)}, initial.targets[${index}])) return false;`),
+    "    return bind_game(initial).valid();",
+    "}",
+    `inline constexpr std::size_t setup_word_count = ${game.fields.length + game.targets.length};`,
+    "constexpr bool resolve_initial_words(",
+    "    const SetupContext& owner_context,",
+    ...(usesEnvironment ? ["    const EnvironmentInitial& environment,"] : []),
+    "    std::span<FieldValue, setup_word_count> words) {",
+    `    const auto initial = resolve_initial(owner_context${usesEnvironment ? ", environment" : ""});`,
+    "    if (!initial) return false;",
+    "    auto position = std::copy(initial->fields.begin(), initial->fields.end(), words.begin());",
+    "    std::copy(initial->targets.begin(), initial->targets.end(), position);",
+    "    return true;",
+    "}",
+    "template<class ReplicaType>",
+    "bool install_initial_words(ReplicaType& replica, std::span<const FieldValue, setup_word_count> words) {",
+    "    InitialValues initial{};",
+    "    std::copy_n(words.begin(), initial.fields.size(), initial.fields.begin());",
+    "    std::copy_n(words.begin() + initial.fields.size(), initial.targets.size(), initial.targets.begin());",
+    "    return valid_initial(initial) && replica.initialize(initial.fields, initial.targets);",
+    "}",
+    ...(legacy ? [
+      ...game.fields.map(({ name }, index) => cppSymbol("field", name, index + 1)),
+      ...game.targets.map(({ name }, index) => cppSymbol("target", name, index + 1)),
+      cppLegacyGame(game),
+    ] : []),
+    "}",
+    "",
+  ];
+}
+
+function cppEnvironment(targets: readonly Target[]): string[] {
+  if (!targets.length) return [];
+  return [
+    `inline constexpr std::uint32_t environment_owner_class = ${targets[0].ownerClass}u;`,
+    ...cppSetup("environment_setup", targets),
+    "struct EnvironmentInitial {",
+    `    std::array<FieldValue, ${targets.length}> values;`,
+    "};",
+    "constexpr std::optional<EnvironmentInitial> resolve_environment(const SetupContext& owner_context) {",
+    "    EnvironmentInitial initial{};",
+    "    if (!resolve_setup(environment_setup, owner_context, initial.values)) return std::nullopt;",
+    "    return initial;",
+    "}",
+    "constexpr bool valid_environment_initial(const EnvironmentInitial& initial) {",
+    "    for (std::size_t i = 0; i < initial.values.size(); ++i) {",
+    "        if (!matches_setup(environment_setup[i], initial.values[i])) return false;",
+    "    }",
+    "    return true;",
+    "}",
+    "",
+  ];
+}
+
+function cppBundleKey(value: string): string {
+  const bytes = Buffer.from(value, "utf8");
+  const escaped = Array.from(bytes, byte => "\\" + byte.toString(8).padStart(3, "0")).join("");
+  return `    {"${escaped}", ${bytes.length}},`;
+}
+
+function cppClasses(games: Game[]): string {
+  const keys = games[0].bundleKeys!;
+  const environment = games[0].targets.filter(target => target.scope === "environment");
+  const legacy = games.length === 1 && legacyClass(games[0]);
+  return [
+    ...cppHeader(true, games.some(game => eventPayloadWords(game) > 1)),
+    `inline constexpr bricks::tet::RootType required_root = bricks::tet::RootType::${games[0].requiredRoot === "full" ? "Full" : "Mini"};`,
+    "constexpr bool can_host(bricks::tet::RootType capability) { return bricks::tet::supports_root(capability, required_root); }",
+    "inline constexpr bool hard_root_features = bricks::tet::root_hard_features(required_root);",
+    "// Binding arrays follow the scalar and target operand tables, respectively.",
+    "struct FieldBinding {",
+    "    std::uint32_t owner_class;",
+    "    std::uint32_t field_code;",
+    "    std::uint32_t scope;   // Local, neighborhood, global, environment (1 through 4)",
+    "    std::uint32_t section; // Info, state (1 through 2)",
+    "    std::uint32_t codec;   // Number, flag, counter (1 through 3)",
+    "    std::uint32_t min = 0;",
+    "    std::uint32_t max = 0xffffffffu;",
+    "};",
+    `inline constexpr std::array<std::string_view, ${keys.length}> bundle_keys{{`,
+    ...keys.map(cppBundleKey),
+    "}};",
+    "",
+    "constexpr bool matches_setup(const SetupField& field, FieldValue value) {",
+    "    if (value < field.bounds.min || value > field.bounds.max) return false;",
+    "    switch (field.initializer.kind) {",
+    "    case InitKind::Literal: return value == field.initializer.first;",
+    "    case InitKind::Random: return value >= field.initializer.first && value <= field.initializer.last;",
+    "    case InitKind::Bundle: return true;",
+    "    }",
+    "    return false;",
+    "}",
+    "",
+    ...cppEnvironment(environment),
+    ...games.flatMap(game => cppClass(game, environment, legacy)),
+    ...(legacy ? [`using namespace class_${games[0].classInfo!.name};`, ""] : []),
+    "}",
+    "",
+  ].join("\n");
+}

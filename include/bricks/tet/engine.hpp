@@ -215,7 +215,7 @@ class Engine {
             append_snapshot(modifications, static_cast<std::uint16_t>(i), m_fields[i].state);
 
             for (const auto& modification : modifications)
-                result.push_back({modification, 0});
+                result.push_back({.modification = modification, .time = 0});
         }
 
         return result;
@@ -231,12 +231,17 @@ class Engine {
         m_timeline = &timeline;
         m_game_time = timeline.elapsed(now);
         m_rendering = true;
-        struct ResetRendering {
-            bool& flag;
+        class ResetRendering {
+          public:
+            explicit ResetRendering(bool& flag) : m_flag(flag) {}
+
             ~ResetRendering() {
-                flag = false;
+                m_flag = false;
             }
-        } reset{m_rendering};
+
+          private:
+            bool& m_flag;
+        } reset(m_rendering);
 
         return m_render->call<std::string>(paused);
     }
@@ -458,7 +463,7 @@ class Engine {
             for (const auto& contribution : std::get<lvar::GCounter>(state)._totals)
                 sum = Total::add(sum, contribution.total);
 
-            out.steps.push_back({m_timeline->elapsed(entry.time), sum});
+            out.steps.push_back({.time = m_timeline->elapsed(entry.time), .sum = sum});
         }
 
         auto flows = query.get<jac::Array>("flows");
@@ -476,7 +481,7 @@ class Engine {
 
             for (std::uint32_t j = 0; j < source_count; ++j) {
                 if (const auto since = established_at(sources.get<jac::Object>(j)))
-                    out.flows.push_back({*since, every, amount});
+                    out.flows.push_back({.since = *since, .every = every, .amount = amount});
             }
         }
 
@@ -684,7 +689,7 @@ class Engine {
             return std::tie(a.time, a.modification.kind, a.modification.writer, a.modification.value) <
                    std::tie(b.time, b.modification.kind, b.modification.writer, b.modification.value);
         };
-        const TimedModification added{m, time};
+        const TimedModification added{.modification = m, .time = time};
         field.history.insert(std::upper_bound(field.history.begin(), field.history.end(), added, order), added);
 
         // Keep only what changes the state in the order of time.
@@ -702,18 +707,23 @@ class Engine {
             State operator()(const lvar::Flag&) const {
                 return lvar::Flag{};
             }
+
             State operator()(const lvar::FiniteSet& set) const {
                 return lvar::FiniteSet{set._member_count};
             }
+
             State operator()(const lvar::Maximum& maximum) const {
                 return lvar::Maximum{maximum._min, maximum._max};
             }
+
             State operator()(const lvar::GCounter& counter) const {
                 return lvar::GCounter{counter._max_per_writer};
             }
+
             State operator()(const lvar::Network& network) const {
                 return lvar::Network{network._leaders.size()};
             }
+
             State operator()(const lvar::Levels& levels) const {
                 return lvar::Levels{levels._max};
             }
@@ -727,37 +737,44 @@ class Engine {
         case Modification::Kind::Include:
             if (auto* set = std::get_if<lvar::FiniteSet>(&state); set && m.value < set->_member_count)
                 return set->include(static_cast<std::size_t>(m.value));
+
             break;
 
         case Modification::Kind::Raise:
             if (auto* flag = std::get_if<lvar::Flag>(&state); flag && m.value == 1)
                 return flag->raise();
+
             break;
 
         case Modification::Kind::Advance:
             if (auto* maximum = std::get_if<lvar::Maximum>(&state))
                 return maximum->advance_to(std::bit_cast<std::int64_t>(m.value));
+
             break;
 
         case Modification::Kind::Counter:
             if (auto* counter = std::get_if<lvar::GCounter>(&state))
-                return counter->apply({m.writer, m.value});
+                return counter->apply({.writer = m.writer, .total = m.value});
+
             break;
 
         case Modification::Kind::Add:
             if (auto* counter = std::get_if<lvar::GCounter>(&state))
-                return counter->add({m.writer, m.value});
+                return counter->add({.writer = m.writer, .total = m.value});
+
             break;
 
         case Modification::Kind::Connect:
             if (auto* network = std::get_if<lvar::Network>(&state); network && is_canonical_pair(m.value))
                 return network->connect(static_cast<std::size_t>(m.value >> 16),
                                         static_cast<std::size_t>(m.value & 0xFFFF));
+
             break;
 
         case Modification::Kind::Reach:
             if (auto* levels = std::get_if<lvar::Levels>(&state))
-                return levels->reach({m.writer, m.value});
+                return levels->reach({.writer = m.writer, .level = m.value});
+
             break;
         }
 
@@ -770,7 +787,8 @@ class Engine {
         const auto& field = staged[index];
         const auto kind = op.get<std::string>("kind");
 
-        Modification m{static_cast<std::uint16_t>(index), Modification::Kind::Raise, 1, 0};
+        Modification m{
+            .field = static_cast<std::uint16_t>(index), .kind = Modification::Kind::Raise, .value = 1, .writer = 0};
 
         if (kind == "include") {
             m.kind = Modification::Kind::Include;
@@ -818,24 +836,32 @@ class Engine {
         if (const auto* set = std::get_if<lvar::FiniteSet>(&state)) {
             for (std::size_t member = 0; member < set->_member_count; ++member) {
                 if (set->contains(member))
-                    out.push_back({id, Modification::Kind::Include, member, 0});
+                    out.push_back({.field = id, .kind = Modification::Kind::Include, .value = member, .writer = 0});
             }
         } else if (const auto* flag = std::get_if<lvar::Flag>(&state)) {
             if (flag->raised() == lvar::Observation::Established)
-                out.push_back({id, Modification::Kind::Raise, 1, 0});
+                out.push_back({.field = id, .kind = Modification::Kind::Raise, .value = 1, .writer = 0});
         } else if (const auto* maximum = std::get_if<lvar::Maximum>(&state)) {
-            out.push_back({id, Modification::Kind::Advance, std::bit_cast<std::uint64_t>(maximum->_value), 0});
+            out.push_back({.field = id,
+                           .kind = Modification::Kind::Advance,
+                           .value = std::bit_cast<std::uint64_t>(maximum->_value),
+                           .writer = 0});
         } else if (const auto* counter = std::get_if<lvar::GCounter>(&state)) {
             for (const auto& entry : counter->_totals)
-                out.push_back({id, Modification::Kind::Counter, entry.total, entry.writer});
+                out.push_back(
+                    {.field = id, .kind = Modification::Kind::Counter, .value = entry.total, .writer = entry.writer});
         } else if (const auto* network = std::get_if<lvar::Network>(&state)) {
             for (std::size_t i = 0; i < network->_leaders.size(); ++i) {
                 if (network->_leaders[i] != i)
-                    out.push_back({id, Modification::Kind::Connect, pack_pair(network->_leaders[i], i), 0});
+                    out.push_back({.field = id,
+                                   .kind = Modification::Kind::Connect,
+                                   .value = pack_pair(network->_leaders[i], i),
+                                   .writer = 0});
             }
         } else if (const auto* levels = std::get_if<lvar::Levels>(&state)) {
             for (const auto& entry : levels->_entries)
-                out.push_back({id, Modification::Kind::Reach, entry.level, entry.writer});
+                out.push_back(
+                    {.field = id, .kind = Modification::Kind::Reach, .value = entry.level, .writer = entry.writer});
         }
     }
 };

@@ -51,8 +51,11 @@ std::optional<Device::Loadout> loadout(std::size_t index, Policy policy) {
         return std::nullopt;
 
     const auto& [class_name, hardware, choices] = parts[index];
-    return Device::Loadout{river_crossing_package::id, class_name, choices, package().bundle(class_name, hardware).code,
-                           policy};
+    return Device::Loadout{.definition = river_crossing_package::id,
+                           .class_name = class_name,
+                           .choices = choices,
+                           .code = package().bundle(class_name, hardware).code,
+                           .paused_events = policy};
 }
 
 struct Act {
@@ -72,7 +75,7 @@ struct Board {
     std::unique_ptr<Device> device;
 
     Board(std::size_t i, Policy p)
-        : index(i), policy(p), transport(SchwiAddress{static_cast<std::uint8_t>(i + 1)}), router(transport) {
+        : index(i), policy(p), transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}), router(transport) {
         boot();
         transport.register_callback([this](Packet packet) { router.handle_packet(packet); });
         router.register_callback([this](Packet packet) { device->receive(packet.payload, local()); });
@@ -114,7 +117,9 @@ struct Field {
 
     explicit Field(Policy policy) {
         const auto type = sim.add_device_class(
-            [policy, index = std::size_t{0}]() mutable { return Node{std::make_unique<Board>(index++, policy)}; },
+            [policy, index = std::size_t{0}]() mutable {
+                return Node{.board = std::make_unique<Board>(index++, policy)};
+            },
             schwi::on<Act>([](schwi::Context& ctx, Node& node, const Act& act) {
                 bind(ctx, *node.board);
                 act.run(node.board->local());
@@ -145,23 +150,24 @@ struct Field {
 
     /// Devices stand in a line, 3 apart with a range of 6, so one missing device does not split it.
     void connect(std::size_t i) {
-        sim.set_position(nodes[i], {3.0 * i, 0.0});
+        sim.set_position(nodes[i], {.x = 3.0 * i, .y = 0.0});
     }
 
     void isolate(std::size_t i) {
-        sim.set_position(nodes[i], {1000.0 * (i + 1), 0.0});
+        sim.set_position(nodes[i], {.x = 1000.0 * (i + 1), .y = 0.0});
     }
 
     void act(std::size_t i, std::function<void(Device&, std::uint64_t)> action) {
         now += 5ms;
-        sim.at(now, nodes[i], Act{[this, i, action](std::uint64_t local) { action(device(i), local); }});
+        sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(device(i), local); }});
         sim.run_until(schwi::Simulation::TimePoint{now});
     }
 
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
-                sim.at(now + 20ms, nodes[i], Act{[this, i](std::uint64_t local) { device(i).poll(local); }});
+                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { device(i).poll(local); }});
+
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
     }
@@ -349,25 +355,26 @@ void malformed_modifications_are_rejected(Policy policy) {
     };
 
     const Modification malformed[] = {
-        {paths, Kind::Connect, pair(1, 1), 0},                // A node with itself.
-        {paths, Kind::Connect, pair(3, 1), 0},                // Not the canonical order.
-        {paths, Kind::Connect, pair(0, 4), 0},                // No such node.
-        {paths, Kind::Connect, pair(0, 3) | (1ULL << 40), 0}, // Stray bits.
-        {paths, Kind::Connect, pair(0, 3), stranger},         // Links have no writer.
-        {patrols, Kind::Connect, pair(0, 3), 0},              // Wrong field.
-        {patrols, Kind::Reach, 0, stranger},                  // No level.
-        {patrols, Kind::Reach, 3, stranger},                  // Above the maximum.
-        {patrols, Kind::Reach, 2, NorthCamp + 1},             // Another device's level.
-        {patrols, Kind::Reach, 2, 0},                         // Nobody's level.
-        {paths, Kind::Reach, 1, stranger},                    // Wrong field.
-        {2, Kind::Reach, 1, stranger},                        // No such field.
-        {patrols, static_cast<Kind>(8), 1, 0},                // Unknown kind.
+        {.field = paths, .kind = Kind::Connect, .value = pair(1, 1), .writer = 0}, // A node with itself.
+        {.field = paths, .kind = Kind::Connect, .value = pair(3, 1), .writer = 0}, // Not the canonical order.
+        {.field = paths, .kind = Kind::Connect, .value = pair(0, 4), .writer = 0}, // No such node.
+        {.field = paths, .kind = Kind::Connect, .value = pair(0, 3) | (1ULL << 40), .writer = 0}, // Stray bits.
+        {.field = paths, .kind = Kind::Connect, .value = pair(0, 3), .writer = stranger}, // Links have no writer.
+        {.field = patrols, .kind = Kind::Connect, .value = pair(0, 3), .writer = 0},      // Wrong field.
+        {.field = patrols, .kind = Kind::Reach, .value = 0, .writer = stranger},          // No level.
+        {.field = patrols, .kind = Kind::Reach, .value = 3, .writer = stranger},          // Above the maximum.
+        {.field = patrols, .kind = Kind::Reach, .value = 2, .writer = NorthCamp + 1},     // Another device's level.
+        {.field = patrols, .kind = Kind::Reach, .value = 2, .writer = 0},                 // Nobody's level.
+        {.field = paths, .kind = Kind::Reach, .value = 1, .writer = stranger},            // Wrong field.
+        {.field = 2, .kind = Kind::Reach, .value = 1, .writer = stranger},                // No such field.
+        {.field = patrols, .kind = static_cast<Kind>(8), .value = 1, .writer = 0},        // Unknown kind.
     };
 
     for (const auto& modification : malformed) {
         require(deliver(1, {modification}) == Receive::Rejected, "a malformed modification is rejected");
         // A valid modification in the same batch must not be applied either.
-        require(deliver(1, {{paths, Kind::Connect, pair(1, 3), 0}, modification}) == Receive::Rejected,
+        require(deliver(1, {{.field = paths, .kind = Kind::Connect, .value = pair(1, 3), .writer = 0}, modification}) ==
+                    Receive::Rejected,
                 "a batch is applied as a whole or not at all");
     }
 
@@ -375,8 +382,8 @@ void malformed_modifications_are_rejected(Policy policy) {
     require(field.device(Gate).journal().size() == before, "rejected modifications must not be stored");
 
     // The same batch with well-formed modifications is accepted.
-    require(deliver(1, {{paths, Kind::Connect, pair(1, 3), 0}, {patrols, Kind::Reach, 2, stranger}}) ==
-                Receive::Accepted,
+    require(deliver(1, {{.field = paths, .kind = Kind::Connect, .value = pair(1, 3), .writer = 0},
+                        {.field = patrols, .kind = Kind::Reach, .value = 2, .writer = stranger}}) == Receive::Accepted,
             "the envelope itself must be acceptable");
     field.gate_shows(route_only, "and its modifications are applied");
 }

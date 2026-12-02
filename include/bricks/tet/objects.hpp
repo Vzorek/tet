@@ -149,7 +149,7 @@ inline std::vector<std::uint8_t> encode(const Session& session) {
  * @throws std::runtime_error If the bytes are malformed or a device is listed twice.
  */
 inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+    detail::Reader in{.bytes = bytes};
 
     if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Setup) || in.get(1) != detail::setup_version)
         throw std::runtime_error("unknown setup format");
@@ -162,7 +162,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     const auto entry_count = in.get(2);
 
     for (std::uint64_t i = 0; i < entry_count; ++i) {
-        Setup::Entry entry{in.get(8), in.get_string(2), {}};
+        Setup::Entry entry{.mac = in.get(8), .class_name = in.get_string(2), .choices = {}};
         const auto choice_count = in.get(2);
 
         for (std::uint64_t j = 0; j < choice_count; ++j) {
@@ -186,12 +186,12 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Session decode_session(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{bytes};
+    detail::Reader in{.bytes = bytes};
 
     if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Session) || in.get(1) != detail::session_version)
         throw std::runtime_error("unknown session format");
 
-    Session out{in.get(8), in.get(8), in.get(8), in.get(8)};
+    Session out{.nonce = in.get(8), .game = in.get(8), .setup = in.get(8), .root = in.get(8)};
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in a session");
