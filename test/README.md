@@ -49,6 +49,11 @@ file archive and serves old records after hot-cache eviction. The companion
 `bayou_root_archive_tests` check stable summaries, proof retention, power-cut
 recovery and exact historical lookup. See [history compaction](../design/history-compaction.md).
 
+`bayou_window_tests` fills the device session's operation window with worst-case
+records (every varint at five bytes) and checks that it compacts into one
+4,079-byte checkpoint while one operation more does not. It prints the host RAM
+of a device session. See [device limits](../docs/runtime.md#device-limits).
+
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss. It measures register packets per second in agreeing
 neighbourhoods and how long commands, rejoins, restarts and newcomers take, and
@@ -140,7 +145,26 @@ that execution path. `bayou_node_tests` replaces its Node entry-point coverage:
 cached JS, adapter input, partitions, convergence, compaction and restart. The
 remaining Schwi tests exercise native replication and reference games; they are
 not a claim of runtime-JS physical-board validation. `library_tests` retains cache
-recovery and object validation with envelope-only fixtures.
+recovery and object validation with envelope-only fixtures. `bayou_node_tests`
+also runs a laptop root that has no adapter for its hardware and replays the
+player's state exactly, and a scoped session whose random environment start value
+is the same for the root's own headless part, its resident replay and both players.
+
+Runtime tests read the v4 `package.bin` that CMake builds with the TypeScript CLI
+(`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
+are the build's stable hashes, `0xf568ac3c` (season) and `0xdd0e9ae0` (team), and
+its player has a `generic` adapter; `mini-counter` declares a minimal one, since a
+board needs an adapter entry for its hardware. `support/runtime_packages.hpp` also
+holds an independent v4 test encoder for variants (renamed, padded, extra
+adapters, another environment initializer) and a v3 encoder, used only to check
+that superseded packages are refused.
+
+`package_tests` needs no JS engine. It decodes the golden package shared with the
+TypeScript build (`fixtures/package-v4-golden.hex`) and a hand-assembled one,
+rejects truncated, trailing, unsorted, duplicate and out-of-range packages,
+counts the reads of decoding an index while skipping 50 KB of code, round-trips
+v3 setups and sessions and decodes a v2 setup, runs `validate_setup` over a table
+with every problem code, and checks the environment derivation's test vector.
 
 `node_clock_schwi_tests` ports the clock-recovery scenarios of the removed run-control
 suites to runtime `Node`. A full root with file archives and two players run the cached
@@ -157,14 +181,17 @@ proves that rendering in either phase cannot alter replay or admission.
 with the runtime `mini` and `combat` packages:
 
 - An unassigned board reports `unassigned` without the game and runs no JS, yet
-  still asks for the game. Unknown classes, missing adapters and legacy string
-  choices report their reason and are not evaluated again in the same run.
+  still asks for the game. Unknown classes, missing adapters, unused setup keys
+  and v2 setups report their reason and are not evaluated again in the same run.
+- A v3 package is refused with `rebuild this game` by a board and by the root.
+- Ranged loading: the heap peak while a board loads the mini package grows by
+  less than 2 KiB when the package gains a 40,000-byte adapter for other hardware.
 - Missing session, setup and game are awaited one by one, evaluated only when
   the library changes, and the part loads when the last one arrives.
 - A bundle that throws fails the load; unrelated library activity does not run it
   again, and a new run is evaluated afresh.
-- The root refuses unknown classes and legacy choices before touching run
-  control, also through `Device::load_session`; duplicate MACs are never stored.
+- The root refuses unknown classes and v2 setups, listing every problem, before
+  touching run control, also through `Device::load_session`; duplicate MACs are never stored.
 - Power cuts, simulated with read-only host flash, while storing a new register,
   erasing the journal, or storing the journal binding. Reloads keep the run, new
   sessions start paused, and a full-root player's sequence numbers continue across
@@ -174,7 +201,7 @@ with the runtime `mini` and `combat` packages:
 
 `node_loading_schwi_tests` runs a root, two players and an unassigned board in a
 Schwi line, where the far player reaches the root only through the unassigned
-board. Package variants of `mini` (other names, padded bundles) span many chunks.
+board. Package variants of `mini` (other names, padded logic) span many chunks.
 It covers blank boards fetching session, setup and game with and without 30%
 loss; neighbours serving an erased board without the root; restarts during a
 transfer; late assignment by a new setup revision; cache pressure on a small

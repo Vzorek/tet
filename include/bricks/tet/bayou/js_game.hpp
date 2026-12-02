@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/setup.hpp"
 #include "bricks/tet/package.hpp"
 
@@ -9,20 +10,26 @@
 
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace bricks::tet::bayou {
 
 /**
- * Runtime-loaded game logic. Template arguments are firmware capacity limits,
- * never game schemas. Only compiler-generated deterministic handlers may be
- * installed; this is not a verifier for arbitrary JavaScript callbacks.
+ * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
+ * are firmware capacity limits, never game schemas. Only compiler-generated
+ * deterministic handlers may be installed; this is not a verifier for arbitrary
+ * JavaScript callbacks. Logic and adapter register in two sealed phases; see
+ * tet/docs/bayou-runtime.md#native-execution-boundary.
  *
  * The instance must outlive its applications and is serialized with their
  * replicas. Exceptions abort the caller's staged replay before persistence.
  */
-template <std::size_t Fields = 16, std::size_t Words = 4, std::size_t Events = 16, std::size_t Targets = 4,
-          std::size_t Captures = 32>
+template <std::size_t Fields = device_limits::fields, std::size_t Words = device_limits::payload_words,
+          std::size_t Events = device_limits::events, std::size_t Targets = device_limits::targets,
+          std::size_t Captures = device_limits::captures>
 class JsGame {
   public:
     using State = std::array<std::uint32_t, Fields>;
@@ -87,31 +94,51 @@ class JsGame {
         bool owner_scoped = false;
     };
 
-    explicit JsGame(const std::string& code, std::size_t memory_limit = arena_bytes) {
+    /// Code of one registration phase, read only when that phase is evaluated; empty for none.
+    using CodeReader = std::function<std::string()>;
+
+    /**
+     * @param logic Generated game logic. It may register only logic: configure, field, target, event,
+     * captureDefinition and install. Registration of logic is sealed before the adapter runs.
+     * @param adapter Hardware adapter, if any. It may register only adapter and renderer.
+     * @throws std::runtime_error If either throws, calls the other phase's exports, or the logic is incomplete.
+     */
+    JsGame(const std::string& logic, const std::optional<std::string>& adapter, std::size_t memory_limit = arena_bytes)
+        : JsGame(CodeReader([&] { return logic; }), adapter ? CodeReader([&] { return *adapter; }) : CodeReader(),
+                 memory_limit) {}
+
+    /// Reads each phase's code just before evaluating it, so that only one is held in RAM at a time.
+    JsGame(const CodeReader& logic, const CodeReader& adapter, std::size_t memory_limit = arena_bytes) {
         m_machine.setMemoryLimit(memory_limit);
         m_machine.initialize();
         m_machine.setWatchdogTimeout(std::chrono::milliseconds(2000));
         m_machine.setWatchdogHandler([] { return true; });
         m_machine.newModule("tet-bayou", [&](jac::Module& module) { install(module); });
-        m_machine.eval(code, "game.js");
+        m_machine.eval(logic(), "logic.js");
+
         if (!m_configured || !m_handler)
-            throw std::runtime_error("incomplete Bayou game bundle");
+            throw std::runtime_error("incomplete Bayou game logic");
 
-        m_sealed = true;
+        m_phase = Phase::Adapter;
+
+        if (adapter)
+            m_machine.eval(adapter(), "adapter.js");
+
+        m_phase = Phase::Sealed;
         m_machine.setWatchdogTimeout(std::chrono::milliseconds(100));
-    }
-
-    JsGame(const Package& package, std::string_view device_class, std::string_view hardware,
-           std::size_t memory_limit = arena_bytes)
-        : JsGame(bundle_code(package, device_class, hardware), memory_limit) {
-        const auto selected = std::find_if(package.classes.begin(), package.classes.end(),
-                                           [&](const auto& entry) { return entry.name == device_class; });
-        if (selected == package.classes.end() || m_class_id != std::distance(package.classes.begin(), selected) + 1)
-            throw std::runtime_error("bundle class code does not match package catalog");
     }
 
     JsGame(const JsGame&) = delete;
     JsGame& operator=(const JsGame&) = delete;
+
+    /// Class code the logic configured: its index in the package plus one.
+    std::uint32_t class_id() const {
+        return m_class_id;
+    }
+
+    bool owner_scoped() const {
+        return m_owner_scoped;
+    }
 
     App application() {
         return {.initial = {},
@@ -243,6 +270,9 @@ class JsGame {
     }
 
   private:
+    /// Logic registers first and is sealed before the adapter runs, so the adapter cannot add or replace logic.
+    enum class Phase { Logic, Adapter, Sealed };
+
     struct Definition {
         SetupField field{};
         bool external = false;
@@ -288,7 +318,7 @@ class JsGame {
     std::size_t m_event_count = 0;
     std::size_t m_capture_count = 0;
     bool m_configured = false;
-    bool m_sealed = false;
+    Phase m_phase = Phase::Logic;
     bool m_owner_scoped = false;
     std::uint32_t m_class_id = 0;
     State* m_state = nullptr;
@@ -297,14 +327,6 @@ class JsGame {
     bool m_mutable = false;
     bool m_valid = false;
 
-    static const std::string& bundle_code(const Package& package, std::string_view device_class,
-                                          std::string_view hardware) {
-        if (package.execution != Package::Execution::BayouJs)
-            throw std::runtime_error("package does not use Bayou JS");
-
-        return package.bundle(device_class, hardware).code;
-    }
-
     static std::uint32_t word(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0xffffffffu || std::floor(value) != value)
             throw std::runtime_error("expected u32");
@@ -312,9 +334,15 @@ class JsGame {
         return static_cast<std::uint32_t>(value);
     }
 
-    void registration() const {
-        if (m_sealed)
+    void registration(Phase phase) const {
+        if (m_phase == Phase::Sealed)
             throw std::runtime_error("game registration is sealed");
+
+        if (m_phase != phase && phase == Phase::Logic)
+            throw std::runtime_error("adapters may register only adapter and renderer");
+
+        if (m_phase != phase)
+            throw std::runtime_error("game logic cannot register an adapter or renderer");
     }
 
     static Definition read_definition(jac::Array data) {
@@ -332,26 +360,30 @@ class JsGame {
         return {.field = definition, .external = at(7) != 0, .readonly = at(8) != 0};
     }
 
+    /**
+     * External fields take their baseline from `external`. So does the singleton's own environment field when
+     * `external` has its code: the root resolved it once for the session, and every owner must start from it.
+     */
     static std::uint32_t setup_value(const Definition& entry, const SetupContext& setup,
                                      std::span<const SetupEntry> external) {
         const auto& definition = entry.field;
-        if (entry.external) {
-            std::optional<std::uint32_t> result;
-            for (const auto& baseline : external) {
-                if (baseline.key != definition.code)
-                    continue;
+        std::optional<std::uint32_t> baseline;
 
-                if (result || !detail::within_setup_bounds(baseline.value, definition.bounds))
-                    throw std::runtime_error("duplicate or invalid external setup baseline");
+        for (const auto& candidate : external) {
+            if (candidate.key != definition.code)
+                continue;
 
-                result = baseline.value;
-            }
+            if (baseline || !detail::within_setup_bounds(candidate.value, definition.bounds))
+                throw std::runtime_error("duplicate or invalid external setup baseline");
 
-            if (!result)
-                throw std::runtime_error("missing external setup baseline");
-
-            return *result;
+            baseline = candidate.value;
         }
+
+        if (entry.external && !baseline)
+            throw std::runtime_error("missing external setup baseline");
+
+        if (baseline)
+            return *baseline;
 
         std::uint32_t result;
         if (!resolve_setup(std::span(&definition, 1), setup, std::span(&result, 1)))
@@ -363,7 +395,7 @@ class JsGame {
     void install(jac::Module& module) {
         jac::FunctionFactory ff(m_machine.context());
         module.addExport("configure", ff.newFunction([this](bool owner, double code) {
-            registration();
+            registration(Phase::Logic);
             if (m_configured)
                 throw std::runtime_error("duplicate configuration");
 
@@ -375,7 +407,7 @@ class JsGame {
             m_owner_scoped = owner;
         }));
         module.addExport("field", ff.newFunction([this](jac::Array data) {
-            registration();
+            registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
             if (index != m_field_count || index >= Fields)
                 throw std::runtime_error("field capacity or ordering");
@@ -384,7 +416,7 @@ class JsGame {
             ++m_field_count;
         }));
         module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind) {
-            registration();
+            registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
             const auto kind = word(raw_kind);
             if (index != m_target_count || index >= Targets || (kind != 0 && kind != 2))
@@ -399,7 +431,7 @@ class JsGame {
         }));
         module.addExport("event", ff.newFunction([this](double code, bool reject, double auth, double target,
                                                         double value, double threshold, double minimum) {
-            registration();
+            registration(Phase::Logic);
             const auto authorization = word(auth);
             const auto destination = word(target);
             const auto dependency = word(threshold);
@@ -420,7 +452,7 @@ class JsGame {
         }));
         module.addExport("captureDefinition", ff.newFunction([this](double event, double code, double min, double max,
                                                                     double count, double offset) {
-            registration();
+            registration(Phase::Logic);
             if (word(event) != m_event_count || m_event_count == 0 || m_capture_count == Captures)
                 throw std::runtime_error("capture capacity or ordering");
 
@@ -447,21 +479,21 @@ class JsGame {
                 operation.input_words += capture.count;
         }));
         module.addExport("install", ff.newFunction([this](jac::Function handler) {
-            registration();
+            registration(Phase::Logic);
             if (m_handler)
                 throw std::runtime_error("duplicate game handler");
 
             m_handler = std::move(handler);
         }));
         module.addExport("adapter", ff.newFunction([this](jac::Function adapter) {
-            registration();
+            registration(Phase::Adapter);
             if (m_adapter)
                 throw std::runtime_error("duplicate hardware adapter");
 
             m_adapter = std::move(adapter);
         }));
         module.addExport("renderer", ff.newFunction([this](jac::Function renderer) {
-            registration();
+            registration(Phase::Adapter);
             if (m_renderer)
                 throw std::runtime_error("duplicate renderer");
 
@@ -598,5 +630,26 @@ class JsGame {
         return true;
     }
 };
+
+/**
+ * @brief Load one class of a package: its logic, and the adapter range when one is given.
+ *
+ * Each phase's code is read from storage just before it is evaluated, so only one is held at a time.
+ * @throws std::runtime_error If the code throws, or its class code or ownership disagrees with the index.
+ */
+template <class Game>
+std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
+                                 std::optional<PackageIndex::Range> adapter, std::size_t memory_limit) {
+    const auto logic = index.logic_range(class_index);
+    auto game = std::make_unique<Game>([&] { return code(logic); },
+                                       adapter ? typename Game::CodeReader([&] { return code(*adapter); })
+                                               : typename Game::CodeReader(),
+                                       memory_limit);
+
+    if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
+        throw std::runtime_error("class code does not match package catalog");
+
+    return game;
+}
 
 } // namespace bricks::tet::bayou

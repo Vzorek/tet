@@ -58,8 +58,8 @@ Setup lineup(std::uint32_t revision) {
     return {.name = "evening",
             .revision = revision,
             .game = "beacon",
-            .entries = {{.mac = 1, .class_name = "beacon", .choices = {}},
-                        {.mac = 2, .class_name = "beacon", .choices = {{"team", "red"}}}}};
+            .entries = {{.mac = 1, .class_name = "beacon"},
+                        {.mac = 2, .class_name = "beacon", .values = {{.key = 0x80000001u, .value = 1}}}}};
 }
 
 struct Flash {
@@ -91,8 +91,12 @@ void hashes() {
 void objects() {
     auto setup = lineup(3);
     setup.entries[0].values = {{.key = 7, .value = 42}};
-    setup.entries[0].environment = {{.key = 65537, .value = 100}};
-    const Session session{.nonce = 1, .game = 2, .setup = 3, .root = 4, .root_type = RootType::Full};
+    const Session session{.nonce = 1,
+                          .game = 2,
+                          .setup = 3,
+                          .root = 4,
+                          .root_type = RootType::Full,
+                          .environment = {{.code = 131074, .value = 9}}};
     require(decode_setup(encode(setup)) == setup && decode_session(encode(session)) == session, "round trip");
 
     for (const auto& bytes : {encode(setup), encode(session)}) {
@@ -104,12 +108,17 @@ void objects() {
         require(throws([&] { validate_object(longer); }), "trailing bytes are rejected");
     }
 
-    auto old_session = encode(session);
+    auto plain = session;
+    plain.environment.clear();
+    auto old_session = encode(plain);
+    old_session[1] = 2;
+    old_session.pop_back();
+    require(decode_session(old_session) == plain, "v2 sessions have no environment values");
     old_session[1] = 1;
     old_session.pop_back();
     require(decode_session(old_session).root_type == RootType::Mini, "v1 sessions are control-only");
-    auto invalid_session = encode(session);
-    invalid_session.back() = 2;
+    auto invalid_session = encode(plain);
+    invalid_session[invalid_session.size() - 2] = 2;
     require(throws([&] { decode_session(invalid_session); }), "invalid root role rejected");
 
     auto invalid_values = setup;
@@ -120,27 +129,9 @@ void objects() {
     twice.entries[1].mac = 1;
     require(throws([&] { decode_setup(encode(twice)); }), "a device has one entry");
 
-    require(choices_json({.mac = 1, .class_name = "c", .choices = {{"a", "x\"\\\n"}, {"b", "y"}}}) ==
-                R"({"a":"x\"\\\u000a","b":"y"})",
-            "escaping");
-
-    const auto game = decode_package(radio_line_package::package);
-    const Setup::Entry good{.mac = 1, .class_name = "mast", .choices = {{"site", "creek"}, {"team", "red"}}};
-    require(!entry_problem(game, good, "example-button"), "a valid entry");
-    require(entry_problem(game, good, "example-sign").has_value(), "no adapter");
-    require(entry_problem(game, {.mac = 1, .class_name = "tower", .choices = {}}, "example-button").has_value(),
-            "unknown class");
-    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"team", "red"}}}, "example-button")
-                .has_value(),
-            "missing choice");
-    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"site", "creek"}, {"team", "green"}}},
-                          "example-button")
-                .has_value(),
-            "invalid choice");
-    require(entry_problem(game, {.mac = 1, .class_name = "mast", .choices = {{"team", "red"}, {"team", "red"}}},
-                          "example-button")
-                .has_value(),
-            "repeated choice");
+    auto repeated = session;
+    repeated.environment.push_back({.code = 131074, .value = 1});
+    require(throws([&] { decode_session(encode(repeated)); }), "an environment code is resolved once");
 }
 
 void stores_and_reads() {

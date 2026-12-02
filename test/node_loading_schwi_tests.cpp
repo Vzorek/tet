@@ -205,7 +205,7 @@ struct Games {
 Setup lineup(const std::string& game, std::uint32_t revision, std::vector<std::size_t> players) {
     Setup out{.name = game + "-lineup", .revision = revision, .game = game, .entries = {}};
     for (const auto player : players)
-        out.entries.push_back({.mac = mac(player), .class_name = "player", .choices = {}});
+        out.entries.push_back({.mac = mac(player), .class_name = "player"});
 
     return out;
 }
@@ -298,8 +298,11 @@ void late_assignment(const Games& games) {
 void cache_pressure_drops_unused_games(const Games& games) {
     Field field(8);
     std::vector<std::uint64_t> ids, setups, sessions;
+    // About 6.7 KiB per game: Far's small library holds two of them, not three.
+    const auto padding = 6700 - games.mini.size();
+
     for (const auto* name : {"alpha", "beta", "gamma"}) {
-        ids.push_back(field.put(Root, games.named(name, 6000)));
+        ids.push_back(field.put(Root, games.named(name, padding)));
         setups.push_back(field.put(Root, tet::encode(lineup(name, 1, {Near, Far}))));
     }
 
@@ -359,7 +362,7 @@ void a_game_uploaded_during_play(const Games& games) {
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_loading_schwi_tests <bayou_js directory>");
     const auto mini = read_package(argv[1], "mini");
-    const Games games{.mini = mini, .name = tet::decode_package(mini).name};
+    const Games games{.mini = mini, .name = tet::decode_package_index(mini).name};
 
     blank_boards_fetch_everything(games, 0);
     blank_boards_fetch_everything(games, 0.3);

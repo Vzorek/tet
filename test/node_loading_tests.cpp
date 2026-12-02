@@ -3,13 +3,64 @@
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/runtime_packages.hpp"
 
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <source_location>
 #include <string>
 #include <unistd.h>
+
+// Heap accounting for the ranged-loading measurement: bytes held now, and the most held since the last reset.
+namespace heap {
+
+std::size_t held = 0;
+std::size_t peak = 0;
+
+void reset() {
+    peak = held;
+}
+
+} // namespace heap
+
+void* operator new(std::size_t size) {
+    auto* block = static_cast<std::size_t*>(std::malloc(size + sizeof(std::max_align_t)));
+
+    if (!block)
+        throw std::bad_alloc();
+
+    *block = size;
+    heap::held += size;
+    heap::peak = std::max(heap::peak, heap::held);
+    return reinterpret_cast<char*>(block) + sizeof(std::max_align_t);
+}
+
+void operator delete(void* pointer) noexcept {
+    if (!pointer)
+        return;
+
+    auto* block = reinterpret_cast<std::size_t*>(static_cast<char*>(pointer) - sizeof(std::max_align_t));
+    heap::held -= *block;
+    std::free(block);
+}
+
+void* operator new[](std::size_t size) {
+    return operator new(size);
+}
+
+void operator delete[](void* pointer) noexcept {
+    operator delete(pointer);
+}
+
+void operator delete(void* pointer, std::size_t) noexcept {
+    operator delete(pointer);
+}
+
+void operator delete[](void* pointer, std::size_t) noexcept {
+    operator delete(pointer);
+}
 
 namespace {
 
@@ -96,8 +147,8 @@ struct Board {
 void unassigned_boards_need_no_game(const Packages& packages) {
     Board spare(spare_mac);
     const auto game = tet::object_id(packages.mini);
-    const auto setup = spare.put(
-        tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player", .choices = {}}})));
+    const auto setup =
+        spare.put(tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player"}})));
     const auto session =
         spare.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
     spare.follow(1, session, 1);
@@ -118,15 +169,30 @@ void unassigned_boards_need_no_game(const Packages& packages) {
             "the arriving game changes nothing");
 }
 
+/// A version 2 setup, as saved before setup keys: one entry with a string choice.
+std::vector<std::uint8_t> legacy_setup(const std::string& game) {
+    std::vector<std::uint8_t> out{'S', 2};
+    tet::detail::put_string(out, "lineup", 2);
+    tet::detail::put(out, 1, 4);
+    tet::detail::put_string(out, game, 2);
+    tet::detail::put_count(out, 1);
+    tet::detail::put(out, player_mac, 8);
+    tet::detail::put_string(out, "player", 2);
+    tet::detail::put_count(out, 1);
+    tet::detail::put_string(out, "team", 2);
+    tet::detail::put_string(out, "red", 2);
+    tet::detail::put_count(out, 0);
+    tet::detail::put_count(out, 0);
+    return out;
+}
+
 void invalid_assignments_do_not_run(const Packages& packages) {
     const auto game = tet::object_id(packages.mini);
-    const auto check = [&](tet::Setup::Entry entry, const std::string& hardware, bool with_game,
+    const auto check = [&](const std::vector<std::uint8_t>& setup_bytes, const std::string& hardware,
                            const std::string& problem) {
         Board board(player_mac, hardware);
-        if (with_game)
-            board.put(packages.mini);
-
-        const auto setup = board.put(tet::encode(lineup(packages.mini_name, 1, {std::move(entry)})));
+        board.put(packages.mini);
+        const auto setup = board.put(setup_bytes);
         const auto session =
             board.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
         board.follow(1, session, 1);
@@ -140,19 +206,21 @@ void invalid_assignments_do_not_run(const Packages& packages) {
         board.node->poll(100);
         require(board.node->_load_attempts == attempts, "an invalid entry is not evaluated again in the same run");
     };
+    const auto entry = [&](const std::string& class_name, std::vector<tet::Setup::Value> values = {}) {
+        return tet::encode(
+            lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = class_name, .values = values}}));
+    };
 
-    check({.mac = player_mac, .class_name = "ghost", .choices = {}}, "generic", true, "unknown class ghost");
-    check({.mac = player_mac, .class_name = "player", .choices = {}}, "door", true,
-          "class player has no adapter for door");
-    check({.mac = player_mac, .class_name = "player", .choices = {{"team", "red"}}}, "generic", false,
-          "legacy string choices; runtime setups use numeric values");
+    check(entry("ghost"), "generic", "unknown class ghost");
+    check(entry("player"), "door", "class player has no adapter for door");
+    check(entry("player", {{.key = 9, .value = 1}}), "generic", "class player does not use setup key 9");
+    check(legacy_setup(packages.mini_name), "generic", "re-save setup: version 2 setups predate numeric setup keys");
 }
 
 void missing_objects_are_retried(const Packages& packages) {
     Board board(player_mac);
     const auto game = tet::object_id(packages.mini);
-    const auto setup_bytes =
-        tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player", .choices = {}}}));
+    const auto setup_bytes = tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player"}}));
     const auto session_bytes =
         tet::encode(tet::Session{.nonce = 1, .game = game, .setup = tet::object_id(setup_bytes), .root = root_mac});
     const auto session = tet::object_id(session_bytes);
@@ -186,8 +254,8 @@ void deterministic_failures_wait_for_another_run(const Packages& packages) {
     const auto broken = tet::test::package_variant(
         packages.mini, {.name = packages.mini_name, .revision = 2, .code = "throw new Error('broken bundle');"});
     const auto broken_id = board.put(broken);
-    const auto setup = board.put(
-        tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player", .choices = {}}})));
+    const auto setup =
+        board.put(tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player"}})));
     const auto bad =
         board.put(tet::encode(tet::Session{.nonce = 1, .game = broken_id, .setup = setup, .root = root_mac}));
     board.follow(1, bad, 1);
@@ -210,25 +278,81 @@ void deterministic_failures_wait_for_another_run(const Packages& packages) {
     require(board.node->status() == Status::Loaded && board.node->problem().empty(), "a new run is evaluated again");
 }
 
+/// A version 3 package still decodes from the cache, but no session plays it.
+void superseded_packages_must_be_rebuilt(const Packages& packages) {
+    const auto old = tet::test::encode_version3(tet::test::decode_spec(packages.mini));
+    const auto name = tet::decode_package(old).name;
+    const std::string rebuild = "rebuild this game: package version 3 is no longer playable";
+
+    Board board(player_mac);
+    const auto game = board.put(old);
+    const auto setup = board.put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
+    const auto session =
+        board.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
+    board.follow(1, session, 1);
+    require(board.node->status() == Status::Failed && board.node->problem() == rebuild, "a board refuses it");
+
+    Flash flash;
+    Node root(flash.storage(), root_mac, "generic", 184, true, [] { return 7; });
+    root.library().put(old);
+    const auto root_setup =
+        root.library().put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
+    require(!root.can_host(game), "the root does not offer it");
+    require(refusal([&] { root.create_session(root_setup, 0); }) == rebuild, "and creates no session of it");
+}
+
+/**
+ * A board reads the package index and then only its class's logic and adapter, never the whole package. A 40 KiB
+ * adapter for other hardware therefore costs it no RAM while loading.
+ */
+void loading_reads_only_the_needed_code(const Packages& packages) {
+    auto spec = tet::test::decode_spec(packages.mini);
+    const auto plain = tet::test::encode_package(spec);
+    spec.name += "-wide";
+    spec.adapters.push_back({.class_index = 0, .hardware = "door", .code = std::string(40'000, 'x')});
+    const auto wide = tet::test::encode_package(spec);
+
+    const auto peak = [&](const std::vector<std::uint8_t>& bytes, const std::string& name) {
+        Board board(player_mac);
+        const auto game = board.put(bytes);
+        const auto setup = board.put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
+        const auto session =
+            board.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
+        const auto before = heap::held;
+        heap::reset();
+        board.follow(1, session, 1);
+        require(board.node->status() == Status::Loaded, "the board loads its part");
+        return heap::peak - before;
+    };
+
+    const auto plain_peak = peak(plain, packages.mini_name);
+    const auto wide_peak = peak(wide, spec.name);
+    std::cout << "peak heap while loading: " << plain_peak << " bytes for a " << plain.size() << "-byte package, "
+              << wide_peak << " bytes for a " << wide.size() << "-byte package (host, " << sizeof(void*) * 8
+              << "-bit; includes the " << bayou::SessionGame::arena_bytes << "-byte JS arena)\n";
+    require(wide_peak < plain_peak + 2048, "code for other hardware is never read");
+    require(wide.size() > 40'000 && wide_peak < plain_peak + wide.size() / 4, "far less than the package");
+}
+
 void the_root_validates_setups(const Packages& packages) {
     Flash flash;
     Node root(flash.storage(), root_mac, "generic", 184, true, [] { return 7; });
     const auto game = root.library().put(packages.mini);
     const auto items = root.library().items().size();
-    const auto ghost = root.library().put(
-        tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "ghost", .choices = {}}})));
-    const auto legacy = root.library().put(tet::encode(
-        lineup(packages.mini_name, 2, {{.mac = player_mac, .class_name = "player", .choices = {{"team", "red"}}}})));
+    const auto ghost =
+        root.library().put(tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "ghost"}})));
+    const auto legacy = root.library().put(legacy_setup(packages.mini_name));
 
-    require(refusal([&] { root.create_session(ghost, 0); }) == "setup assigns unknown class ghost",
+    require(refusal([&] { root.create_session(ghost, 0); }) ==
+                "invalid setup: device 00000000002c: unknown class ghost",
             "an unknown class is refused");
     require(refusal([&] { root.create_session(legacy, 0); }) ==
-                "setup has legacy string choices; runtime setups use numeric values",
-            "legacy choices are refused");
+                "invalid setup: re-save setup: version 2 setups predate numeric setup keys",
+            "a setup saved before setup keys is refused");
     require(refusal([&] {
-                root.library().put(tet::encode(lineup(packages.mini_name, 3,
-                                                      {{.mac = player_mac, .class_name = "player", .choices = {}},
-                                                       {.mac = player_mac, .class_name = "player", .choices = {}}})));
+                root.library().put(tet::encode(lineup(
+                    packages.mini_name, 3,
+                    {{.mac = player_mac, .class_name = "player"}, {.mac = player_mac, .class_name = "player"}})));
             }) == "device listed twice in a setup",
             "a setup listing a device twice is never stored");
     require(root.library().items().size() == items + 2, "a refused setup creates no session");
@@ -310,7 +434,7 @@ struct Pair {
     /// A new setup revision and a session of it, created and loaded by the root.
     std::uint64_t create() {
         const auto setup = root->library().put(
-            tet::encode(lineup(game_name, ++revision, {{.mac = player_mac, .class_name = class_name, .choices = {}}})));
+            tet::encode(lineup(game_name, ++revision, {{.mac = player_mac, .class_name = class_name}})));
         return root->create_session(setup, now);
     }
 
@@ -468,14 +592,16 @@ int main(int argc, char** argv) {
     require(argc == 2, "usage: node_loading_tests <bayou_js directory>");
     const Packages packages{.mini = tet::test::read_package(argv[1], "mini"),
                             .combat = tet::test::read_package(argv[1], "combat"),
-                            .mini_name = tet::decode_package(tet::test::read_package(argv[1], "mini")).name,
-                            .combat_name = tet::decode_package(tet::test::read_package(argv[1], "combat")).name};
+                            .mini_name = tet::decode_package_index(tet::test::read_package(argv[1], "mini")).name,
+                            .combat_name = tet::decode_package_index(tet::test::read_package(argv[1], "combat")).name};
 
     unassigned_boards_need_no_game(packages);
     invalid_assignments_do_not_run(packages);
     missing_objects_are_retried(packages);
     deterministic_failures_wait_for_another_run(packages);
     the_root_validates_setups(packages);
+    superseded_packages_must_be_rebuilt(packages);
+    loading_reads_only_the_needed_code(packages);
     reloads_and_switches_keep_identities(packages);
     restarts_never_reuse_event_identities(packages);
     legacy_control_storage_is_cleared_explicitly(packages);

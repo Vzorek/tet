@@ -8,9 +8,9 @@ const root = new DeviceClass("root", {
   }),
 }, { singleton: true });
 
-const player = new DeviceClass("player", {
+export const player = new DeviceClass("player", {
   info: object({
-    team: neighborhood.number({ min: 0, max: 1 }, setup.fromBundle("team")),
+    team: neighborhood.number({ min: 0, max: 1 }, setup.fromBundle("team", { values: { red: 0, blue: 1 } })),
     strength: local.number({ min: 1, max: 10 }, setup.random.u32(1, 10)),
   }),
   state: object({
@@ -26,4 +26,9 @@ player.registerEvent("discover", root.state.discoveries.add(1));
 const storm = root.state.storm.set(100);
 root.registerEvent("storm", root.state.storm.atLeast(0), storm, storm);
 
-export default definePackage({ root: "full", classes: [root, player] });
+export default definePackage({
+  root: "full",
+  classes: [root, player],
+  // Generic host hardware; the adapter and its helper module bundle into one script.
+  adapters: { player: { generic: "./player-generic.ts" } },
+});

@@ -1,0 +1,30 @@
+#pragma once
+
+#include <cstddef>
+
+/**
+ * Per-game capacities of the device firmware. Games are cached and loaded at run time, so a game must fit the limits
+ * the firmware was built with. The TypeScript build refuses games that exceed them (`tet/ts/analysis/device-limits.ts`,
+ * compared with this file by `device-limits.test.ts`). Sizes and reasons: tet/docs/runtime.md#device-limits.
+ */
+namespace bricks::tet::bayou::device_limits {
+
+/// Scalar fields of one class, environment fields included.
+inline constexpr std::size_t fields = 64;
+/// Monotonic fields of one class, environment fields included.
+inline constexpr std::size_t targets = 8;
+/// Events of one class.
+inline constexpr std::size_t events = 64;
+/// Words of one event payload: the event code plus up to seven recorded input words. Every window slot stores this
+/// many words; variable-size storage would change only this constant and the window derived from it.
+inline constexpr std::size_t payload_words = 8;
+/// Capture definitions of one class over all its events.
+inline constexpr std::size_t captures = 64;
+/// Members of one owner history: the root and the owner.
+inline constexpr std::size_t members = 2;
+/// Seals one owner history retains between compactions.
+inline constexpr std::size_t seals = 8;
+/// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
+inline constexpr std::size_t checkpoint_bytes = 4079;
+
+} // namespace bricks::tet::bayou::device_limits

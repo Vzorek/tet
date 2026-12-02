@@ -2,6 +2,7 @@
 
 #include "bricks/tet/objects.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -11,53 +12,189 @@
 // Runtime packages built by the `bayou_js_packages` CMake target, and variants of them for loading tests.
 namespace bricks::tet::test {
 
-inline std::vector<std::uint8_t> read_package(const std::string& directory, const std::string& game) {
-    std::ifstream input(directory + "/" + game + "/package.bin", std::ios::binary);
-    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
-    if (bytes.empty())
-        throw std::runtime_error("missing runtime package " + game);
+/**
+ * @brief Contents of a version 4 package, for encoding test packages.
+ */
+struct PackageSpec {
+    struct Class {
+        std::string name;
+        bool singleton = false;
+        bool owner_scoped = false;
+        std::vector<std::uint16_t> required{};
+        std::string logic{};
+    };
 
-    return bytes;
-}
+    struct Adapter {
+        std::uint16_t class_index;
+        std::string hardware;
+        std::string code;
+    };
 
-/// Version 3 package bytes, as documented in package.hpp. Tests only: the TypeScript build emits real packages.
-inline std::vector<std::uint8_t> encode_package(const Package& package) {
-    std::vector<std::uint8_t> out{detail::package_magic, detail::runtime_package_version};
-    detail::put_string(out, package.name, 2);
-    detail::put(out, package.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(package.paused_events), 1);
-    detail::put(out, static_cast<std::uint8_t>(package.required_root), 1);
-    detail::put(out, static_cast<std::uint8_t>(package.execution), 1);
-    detail::put_string(out, package.schema, 4);
-    detail::put_count(out, package.classes.size());
+    std::string name;
+    std::uint32_t revision = 1;
+    Package::PausedEvents paused_events = Package::PausedEvents::Keep;
+    RootType required_root = RootType::Mini;
+    std::uint32_t setup_schema_hash = 0;
+    std::vector<PackageIndex::Key> keys{};
+    std::vector<PackageIndex::Environment> environment{};
+    std::vector<Class> classes{};
+    std::vector<Adapter> adapters{}; ///< Sorted when encoded.
+};
 
-    for (const auto& type : package.classes) {
-        detail::put_string(out, type.name, 2);
-        detail::put_count(out, type.choices.size());
+/// Version 4 bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
+inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
+    std::vector<std::uint8_t> out{detail::package_magic, detail::indexed_package_version};
+    detail::put_string(out, spec.name, 2);
+    detail::put(out, spec.revision, 4);
+    detail::put(out, static_cast<std::uint8_t>(spec.paused_events), 1);
+    detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
+    detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
+    detail::put(out, spec.setup_schema_hash, 4);
+    detail::put_count(out, spec.keys.size());
 
-        for (const auto& choice : type.choices) {
-            detail::put_string(out, choice.name, 2);
-            detail::put_count(out, choice.allowed.size());
+    for (const auto& key : spec.keys) {
+        detail::put(out, key.key, 4);
+        detail::put_string(out, key.name, 1);
+        detail::put(out, static_cast<std::uint8_t>(key.kind), 1);
+        detail::put(out, key.min, 4);
+        detail::put(out, key.max, 4);
+        detail::put(out, key.labels.size(), 1);
 
-            for (const auto& allowed : choice.allowed)
-                detail::put_string(out, allowed, 2);
+        for (const auto& label : key.labels) {
+            detail::put_string(out, label.name, 1);
+            detail::put(out, label.value, 4);
         }
     }
 
-    detail::put_count(out, package.bundles.size());
+    detail::put(out, spec.environment.size(), 1);
 
-    for (const auto& bundle : package.bundles) {
-        detail::put_string(out, bundle.class_name, 2);
-        detail::put_string(out, bundle.hardware, 2);
-        detail::put_string(out, bundle.code, 4);
+    for (const auto& initializer : spec.environment) {
+        detail::put(out, initializer.code, 4);
+        detail::put(out, static_cast<std::uint8_t>(initializer.kind), 1);
+        detail::put(out, initializer.a, 4);
+        detail::put(out, initializer.b, 4);
+    }
+
+    detail::put_count(out, spec.classes.size());
+
+    for (const auto& type : spec.classes) {
+        detail::put_string(out, type.name, 2);
+        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0), 1);
+        detail::put(out, type.required.size(), 1);
+
+        for (const auto index : type.required)
+            detail::put(out, index, 2);
+
+        detail::put_string(out, type.logic, 4);
+    }
+
+    auto adapters = spec.adapters;
+    std::sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+        return std::pair(a.class_index, a.hardware) < std::pair(b.class_index, b.hardware);
+    });
+    detail::put_count(out, adapters.size());
+
+    for (const auto& adapter : adapters) {
+        detail::put(out, adapter.class_index, 2);
+        detail::put_string(out, adapter.hardware, 1);
+        detail::put_string(out, adapter.code, 4);
     }
 
     return out;
 }
 
+/// The contents of version 4 bytes, code included.
+inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
+    const auto index = decode_package_index(bytes);
+    const auto text = [&](PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    PackageSpec out{.name = index.name,
+                    .revision = index.revision,
+                    .paused_events = index.paused_events,
+                    .required_root = index.required_root,
+                    .setup_schema_hash = index.setup_schema_hash,
+                    .keys = index.keys,
+                    .environment = index.environment};
+
+    for (const auto& type : index.classes)
+        out.classes.push_back({.name = type.name,
+                               .singleton = type.singleton,
+                               .owner_scoped = type.owner_scoped,
+                               .required = type.required,
+                               .logic = text(type.logic)});
+
+    for (const auto& adapter : index.adapters)
+        out.adapters.push_back(
+            {.class_index = adapter.class_index, .hardware = adapter.hardware, .code = text(adapter.code)});
+
+    return out;
+}
+
 /**
- * @brief Another game from the same code: a new name or revision, bundles padded to `padding` more bytes, or every
- * bundle replaced by `code`.
+ * @brief The same game as a superseded version 3 package: one bundle per adapter, its class's logic followed by the
+ * adapter, as the build used to emit them. Only for checking that such packages are refused.
+ */
+inline std::vector<std::uint8_t> encode_version3(const PackageSpec& spec) {
+    std::vector<std::uint8_t> out{detail::package_magic, detail::runtime_package_version};
+    detail::put_string(out, spec.name, 2);
+    detail::put(out, spec.revision, 4);
+    detail::put(out, static_cast<std::uint8_t>(spec.paused_events), 1);
+    detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
+    detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
+    detail::put_string(out, "", 4);
+    detail::put_count(out, spec.classes.size());
+
+    for (const auto& type : spec.classes) {
+        detail::put_string(out, type.name, 2);
+        detail::put_count(out, 0);
+    }
+
+    detail::put_count(out, spec.adapters.size());
+
+    for (const auto& adapter : spec.adapters) {
+        const auto& type = spec.classes.at(adapter.class_index);
+        detail::put_string(out, type.name, 2);
+        detail::put_string(out, adapter.hardware, 2);
+        detail::put_string(out, type.logic + adapter.code, 4);
+    }
+
+    return out;
+}
+
+inline std::vector<std::uint8_t> read_file(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
+
+    if (bytes.empty())
+        throw std::runtime_error("missing " + path);
+
+    return bytes;
+}
+
+/// A version 4 runtime package built by CMake from a TypeScript example game.
+inline std::vector<std::uint8_t> read_package(const std::string& directory, const std::string& game) {
+    return read_file(directory + "/" + game + "/package.bin");
+}
+
+/**
+ * @brief The scoped-setup example with another start for its environment field `discoveries` (code 131074, field 2
+ * of the singleton `root`, class code 2), which the build declares as the literal 0.
+ */
+inline std::vector<std::uint8_t> scoped_package(const std::string& directory,
+                                                PackageIndex::Environment discovery_start) {
+    auto spec = decode_spec(read_package(directory, "scoped"));
+
+    if (spec.environment.size() != 1 || spec.environment[0].code != discovery_start.code)
+        throw std::runtime_error("the scoped example's environment changed");
+
+    spec.environment = {discovery_start};
+    return encode_package(spec);
+}
+
+/**
+ * @brief Another game from the same code: a new name or revision, logic padded to `padding` more bytes, or every
+ * class's logic replaced by `code`.
  */
 struct PackageVariant {
     std::string name;
@@ -68,20 +205,21 @@ struct PackageVariant {
 
 inline std::vector<std::uint8_t> package_variant(std::span<const std::uint8_t> original,
                                                  const PackageVariant& variant) {
-    auto package = decode_package(original);
-    package.name = variant.name;
-    package.revision = variant.revision;
+    auto spec = decode_spec(original);
+    spec.name = variant.name;
+    spec.revision = variant.revision;
 
-    for (auto& bundle : package.bundles) {
+    for (auto& type : spec.classes) {
         if (!variant.code.empty())
-            bundle.code = variant.code;
+            type.logic = variant.code;
 
         if (variant.padding)
-            bundle.code += "\n//" + std::string(variant.padding, 'x') + "\n";
+            type.logic += "\n//" + std::string(variant.padding, 'x') + "\n";
     }
 
-    const auto out = encode_package(package);
-    if (decode_package(out).name != variant.name)
+    const auto out = encode_package(spec);
+
+    if (decode_package_index(out).name != variant.name)
         throw std::runtime_error("package variant does not round-trip");
 
     return out;

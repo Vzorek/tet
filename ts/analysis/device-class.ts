@@ -1,7 +1,11 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import ts from "typescript";
 import { expressions } from "./expressions.js";
-import { InvalidDefinition, type Action, type Capture, type FieldScope, type Initializer, type NativeGame } from "./native-model.js";
+import {
+  InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
+  type Initializer, type NativeGame, type PackageMetadata, type SetupKey,
+} from "./native-model.js";
+import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
 
 const maxEntries = 32;
 const maxElements = 64;
@@ -9,9 +13,17 @@ const maxElements = 64;
 // and 48 bytes of fixed worst-case codec overhead leave 25 u32 words, including the opcode.
 const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
+// Package v4 stores key names, labels and hardware identifiers as str8.
+const maxShortString = 255;
+
+export interface DeviceClassOptions {
+  /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
+  setupKeyHash?: SetupKeyHash;
+}
 
 export function readDeviceClasses(
   program: ts.Program, authoringFiles: readonly string[], diagnostics: ts.Diagnostic[],
+  readOptions: DeviceClassOptions = {},
 ): NativeGame[] | undefined {
   const checker = program.getTypeChecker();
   const sources = program.getSourceFiles().filter(source =>
@@ -108,13 +120,15 @@ export function readDeviceClasses(
   }
   const wrapper = packageCall(definitions[0]);
   let requiredRoot: "mini" | "full" = "mini";
+  let adaptersNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
-    const options = properties(wrapper.arguments[0], ["root", "classes"], "package");
+    const options = properties(wrapper.arguments[0], ["root", "classes", "adapters"], "package");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "mini";
     if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
     requiredRoot = value;
+    adaptersNode = options.get("adapters");
   }
   const declarations = exportedClasses(definitions[0]);
   if (!declarations.length) throw new InvalidDefinition(definitions[0], "A package requires at least one device class.");
@@ -153,7 +167,7 @@ export function readDeviceClasses(
   }
 
   const arities = new Map([
-    ["object", 1], ["definePackage", 1], ["setup.fromBundle", 1], ["setup.random.u32", 2],
+    ["object", 1], ["definePackage", 1], ["setup.random.u32", 2],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
@@ -276,7 +290,42 @@ export function readDeviceClasses(
     return entries;
   }
 
-  const bundle = new Map<string, Extract<Initializer, { kind: "bundle" }>>();
+  type BundleUse = {
+    node: ts.CallExpression; kind: SetupKey["kind"]; min: number; max: number; labels?: SetupKey["labels"];
+  };
+  const bundle = new Map<string, { descriptor: Extract<Initializer, { kind: "bundle" }>; uses: BundleUse[] }>();
+
+  function shortString(node: ts.Node | undefined, value: string, label: string): void {
+    if (value.length === 0 || Buffer.byteLength(value, "utf8") > maxShortString) {
+      fail(node, `The ${label} must be 1 through ${maxShortString} UTF-8 bytes.`);
+    }
+  }
+
+  // Optional `{ values: { label: value } }` names allowed values for setup tools.
+  function bundleLabels(
+    input: ts.Expression | undefined, kind: SetupKey["kind"], min: number, max: number,
+  ): SetupKey["labels"] | undefined {
+    if (!input) return;
+    const values = properties(input, ["values"], "setup bundle options").get("values");
+    const entries = values && expr.properties(values);
+    if (!entries || entries.size === 0 || entries.size > 255) {
+      fail(values ?? input, "Setup labels require a static object with 1 through 255 distinct names.");
+    }
+    const labels = [...entries].map(([label, node]) => {
+      shortString(node, label, "setup label");
+      const literal = expr.literal(node);
+      const value = kind === "flag" && typeof literal === "boolean" ? Number(literal) : literal;
+      if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        fail(node, `Setup label "${label}" must be a literal value from ${min} through ${max}.`);
+      }
+      return { label, value };
+    });
+    if (new Set(labels.map(item => item.value)).size !== labels.length) {
+      fail(values, "Setup labels must name distinct values.");
+    }
+    return labels.sort((a, b) => a.value - b.value || (a.label < b.label ? -1 : 1));
+  }
+
   function initializer(
     input: ts.Expression | undefined, kind: "number" | "flag" | "counter", min: number, max: number,
   ): Initializer {
@@ -284,12 +333,19 @@ export function readDeviceClasses(
     if (node && ts.isCallExpression(node)) {
       switch (callKind(node)) {
         case "setup.fromBundle": {
-          const key = expr.literal(node.arguments[0]);
-          if (typeof key !== "string" || key.length === 0) fail(node, "Use a nonempty literal setup bundle key.");
-          const existing = bundle.get(key);
-          if (existing) return existing;
-          const descriptor = { kind: "bundle" as const, key: 0 };
-          bundle.set(key, descriptor);
+          if (node.arguments.length < 1 || node.arguments.length > 2) fail(node, "setup.fromBundle requires a key and optional labels.");
+          const name = expr.literal(node.arguments[0]);
+          if (typeof name !== "string") fail(node, "Use a nonempty literal setup bundle key.");
+          shortString(node.arguments[0], name, "setup bundle key");
+          const keyKind = kind === "flag" ? "flag" : "number";
+          const use = { node, kind: keyKind, min, max, labels: bundleLabels(node.arguments[1], keyKind, min, max) } as const;
+          const existing = bundle.get(name);
+          if (existing) {
+            existing.uses.push(use);
+            return existing.descriptor;
+          }
+          const descriptor = { kind: "bundle" as const, key: 0, name, index: 0 };
+          bundle.set(name, { descriptor, uses: [use] });
           return descriptor;
         }
         case "setup.random.u32": {
@@ -388,7 +444,77 @@ export function readDeviceClasses(
   const root = games.find(({ definition }) => definition === singletonClass);
   const environmentTargets = root?.game.targets.filter(target => target.scope === "environment") ?? [];
   const bundleKeys = [...bundle.keys()].sort();
-  bundleKeys.forEach((key, index) => { bundle.get(key)!.key = index + 1; });
+  const keys = setupKeys(bundleKeys);
+  const environment = environmentInitializers();
+  const metadata: PackageMetadata = { keys, environment, adapters: adapterDeclarations() };
+
+  // A key's allowed values satisfy every field that reads it; values are never clamped.
+  function setupKeys(names: readonly string[]): SetupKey[] {
+    const owners = new Map<number, string>();
+    const result = names.map((name, index): SetupKey => {
+      const { descriptor, uses } = bundle.get(name)!;
+      const kind = uses[0].kind;
+      const conflict = uses.find(use => use.kind !== kind);
+      if (conflict) fail(conflict.node, `Setup key "${name}" is used as both a number and a flag.`);
+      const min = Math.max(...uses.map(use => use.min));
+      const max = Math.min(...uses.map(use => use.max));
+      if (min > max) {
+        fail(uses[uses.length - 1].node, `Setup key "${name}" has no value allowed by every field using it.`);
+      }
+      const labelled = uses.filter(use => use.labels);
+      const labels = labelled[0]?.labels ?? [];
+      const different = labelled.find(use => JSON.stringify(use.labels) !== JSON.stringify(labels));
+      if (different) fail(different.node, `Setup key "${name}" declares different labels in different fields.`);
+      const outside = labels.find(item => item.value < min || item.value > max);
+      if (outside) {
+        fail(labelled[0].node, `Setup label "${outside.label}" is outside ${min} through ${max}, the range every field using "${name}" allows.`);
+      }
+      const key = stableSetupKey(name, readOptions.setupKeyHash);
+      const previous = owners.get(key);
+      if (previous !== undefined) {
+        fail(uses[0].node, `Setup keys "${previous}" and "${name}" both hash to 0x${key.toString(16)}; rename one of them.`);
+      }
+      owners.set(key, name);
+      descriptor.key = key;
+      descriptor.index = index + 1;
+      return { key, name, kind, min, max, labels };
+    });
+    return result.sort((a, b) => a.key - b.key);
+  }
+
+  // The root resolves these once per session; every device then installs the same values.
+  function environmentInitializers(): EnvironmentInitializer[] {
+    return environmentTargets.map((target): EnvironmentInitializer => {
+      const code = target.ownerClass! * 0x1_0000 + target.fieldCode!;
+      const init: Initializer = target.initializer ?? { kind: "literal", value: 0 };
+      switch (init.kind) {
+        case "literal": return { code, kind: "literal", value: init.value };
+        case "random": return { code, kind: "random", min: init.min, max: init.max };
+        case "bundle": return { code, kind: "bundle", key: init.key };
+      }
+    }).sort((a, b) => a.code - b.code);
+  }
+
+  function adapterDeclarations(): AdapterDeclaration[] {
+    if (!adaptersNode) return [];
+    const byClass = expr.properties(adaptersNode);
+    if (!byClass) fail(adaptersNode, "Declare adapters as a static object of class names.");
+    const result: AdapterDeclaration[] = [];
+    for (const [className, input] of byClass) {
+      if (!names.has(className)) fail(input, `Adapters name unknown device class "${className}".`);
+      const byHardware = expr.properties(input);
+      if (!byHardware) fail(input, "Declare a class's adapters as a static object of hardware types.");
+      for (const [hardware, pathNode] of byHardware) {
+        shortString(pathNode, hardware, "hardware type");
+        const path = expr.literal(pathNode);
+        if (typeof path !== "string" || !path) fail(pathNode, "An adapter must be a literal relative path.");
+        // Paths are relative to the file that spells them, like an import.
+        const base = dirname(expr.resolve(pathNode).getSourceFile().fileName);
+        result.push({ className, hardware, path: resolve(base, path), node: pathNode });
+      }
+    }
+    return result;
+  }
 
   function lowerEvents(definition: ts.NewExpression, game: NativeGame): void {
     const events = eventsByClass.get(definition)!;
@@ -658,6 +784,12 @@ export function readDeviceClasses(
 
   return games.map(({ definition, game }) => {
     game.bundleKeys = bundleKeys;
+    game.package = metadata;
+    // Only the singleton's row supplies environment keys; other classes never see them.
+    const reads = [...game.fields, ...game.targets]
+      .filter(field => field.scope !== "environment" || game.classInfo!.singleton)
+      .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
+    game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
     game.targets = [...environmentTargets, ...game.targets.filter(target => target.scope !== "environment")];
     if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
     lowerEvents(definition, game);

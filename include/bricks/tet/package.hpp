@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -14,9 +16,9 @@
 namespace bricks::tet {
 
 /**
- * @brief One game version: device classes, their adapters and the shared state.
+ * @brief A game version in a superseded format, versions 1 to 3, as still found in caches.
  *
- * Names no devices; a setup assigns classes to devices. Produced by the runtime package builder.
+ * Node refuses these for sessions; runtime packages are version 4, read through `PackageIndex`.
  *
  * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 paused events,
  * u8 root requirement, str32 schema,
@@ -94,11 +96,12 @@ namespace detail {
 constexpr std::uint8_t package_magic = 'G';
 constexpr std::uint8_t package_version = 2;
 constexpr std::uint8_t runtime_package_version = 3;
+constexpr std::uint8_t indexed_package_version = 4;
 
 } // namespace detail
 
 /**
- * @brief Parse and validate a game package.
+ * @brief Parse and validate a game package of version 1 to 3.
  * @throws std::runtime_error If the bytes are malformed or inconsistent.
  */
 inline Package decode_package(std::span<const std::uint8_t> bytes) {
@@ -192,6 +195,478 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
         throw std::runtime_error("trailing bytes in Tet package");
 
     return out;
+}
+
+/**
+ * @brief Ranged access to one stored package, so that its code is never held whole.
+ *
+ * `read(offset, size)` returns exactly the requested bytes; callers never ask past `size`.
+ */
+struct PackageSource {
+    std::size_t size;
+    std::function<std::string(std::size_t offset, std::size_t size)> read;
+};
+
+/**
+ * @brief Everything in a version 4 package except its code, which stays in storage as ranges.
+ *
+ * Wire format, little endian; strN is a uN length followed by that many bytes:
+ * 'G', u8 4, str16 name, u32 revision, u8 paused events, u8 root requirement, u8 execution ABI (1),
+ * u32 setup schema hash,
+ * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
+ * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
+ * u16 classes x {str16 name, u8 flags, u8 required x u16 key index, str32 logic},
+ * u16 adapters x {u16 class index, str8 hardware, str32 code}.
+ * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
+ * ascending, adapters by class index then hardware bytes. The schema hash is FNV-1a 32 over the encoded key table,
+ * from its count to its last label byte; it is for diagnostics and not checked.
+ * See tet/docs/distribution.md#package-format.
+ */
+struct PackageIndex {
+    static constexpr std::size_t max_keys = 64;
+    static constexpr std::size_t max_labels = 128; ///< Across all keys.
+    static constexpr std::size_t max_environment = 64;
+    static constexpr std::size_t max_classes = 32;
+    static constexpr std::size_t max_adapters = 64;
+
+    /**
+     * @brief Where a piece of code lies in the package.
+     */
+    struct Range {
+        std::uint32_t offset;
+        std::uint32_t size;
+
+        bool operator==(const Range&) const = default;
+    };
+
+    enum class KeyKind : std::uint8_t { Number = 0, Flag = 1 };
+
+    struct Label {
+        std::string name;
+        std::uint32_t value;
+
+        bool operator==(const Label&) const = default;
+    };
+
+    /**
+     * @brief A setup key: a value that every device of the classes requiring it takes from its setup row.
+     *
+     * With labels, only their values are allowed; otherwise any value in `min..max`.
+     */
+    struct Key {
+        std::uint32_t key;
+        std::string name;
+        KeyKind kind;
+        std::uint32_t min;
+        std::uint32_t max;
+        std::vector<Label> labels;
+
+        bool operator==(const Key&) const = default;
+    };
+
+    enum class InitKind : std::uint8_t { Literal = 0, Random = 1, RootRow = 2 };
+
+    /**
+     * @brief How the root computes one environment start value when it creates a session.
+     *
+     * Literal: `a`. Random: in `a..b`, from the session nonce and `code`. RootRow: the root's setup value of key `a`.
+     */
+    struct Environment {
+        std::uint32_t code;
+        InitKind kind;
+        std::uint32_t a;
+        std::uint32_t b;
+
+        bool operator==(const Environment&) const = default;
+    };
+
+    struct Class {
+        std::string name;
+        bool singleton;
+        bool owner_scoped;
+        std::vector<std::uint16_t> required; ///< Indexes into `keys`.
+        Range logic;
+
+        bool operator==(const Class&) const = default;
+    };
+
+    struct Adapter {
+        std::uint16_t class_index;
+        std::string hardware;
+        Range code;
+
+        bool operator==(const Adapter&) const = default;
+    };
+
+    std::string name;
+    std::uint32_t revision = 0;
+    Package::PausedEvents paused_events = Package::PausedEvents::Keep;
+    RootType required_root = RootType::Mini;
+    std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
+    std::vector<Key> keys;
+    std::vector<Environment> environment;
+    std::vector<Class> classes; ///< A class's code is its index plus one.
+    std::vector<Adapter> adapters;
+
+    std::optional<std::size_t> find_class(std::string_view class_name) const {
+        for (std::size_t i = 0; i < classes.size(); ++i) {
+            if (classes[i].name == class_name)
+                return i;
+        }
+
+        return std::nullopt;
+    }
+
+    const Key* find_key(std::uint32_t key) const {
+        const auto it = std::find_if(keys.begin(), keys.end(), [&](const Key& k) { return k.key == key; });
+        return it == keys.end() ? nullptr : &*it;
+    }
+
+    /**
+     * @throws std::runtime_error If there is no such class.
+     */
+    Range logic_range(std::size_t class_index) const {
+        if (class_index >= classes.size())
+            throw std::runtime_error("unknown package class");
+
+        return classes[class_index].logic;
+    }
+
+    /**
+     * @brief The adapter running a class on a hardware type, or nothing if the class has none for it.
+     */
+    std::optional<Range> adapter_range(std::size_t class_index, std::string_view hardware) const {
+        for (const auto& adapter : adapters) {
+            if (adapter.class_index == class_index && adapter.hardware == hardware)
+                return adapter.code;
+        }
+
+        return std::nullopt;
+    }
+
+    bool operator==(const PackageIndex&) const = default;
+};
+
+/// Reads one range of package code, such as a class's logic or one adapter.
+using PackageCode = std::function<std::string(PackageIndex::Range)>;
+
+namespace detail {
+
+/**
+ * @brief Sequential reader over a package source that fetches a small window at a time and skips code.
+ */
+class RangedReader {
+  public:
+    static constexpr std::size_t window_bytes = 64;
+
+    std::size_t _reads = 0; ///< Source reads so far: the cost of decoding an index.
+
+    explicit RangedReader(const PackageSource& source) : m_source(source) {}
+
+    std::size_t remaining() const {
+        return m_source.size - m_offset;
+    }
+
+    /**
+     * @throws std::runtime_error On truncated input.
+     */
+    std::uint64_t get(unsigned width) {
+        fetch(width);
+        std::uint64_t value = 0;
+
+        for (unsigned i = 0; i < width; ++i) {
+            const auto byte = static_cast<std::uint8_t>(m_window[m_offset - m_window_offset + i]);
+            value |= static_cast<std::uint64_t>(byte) << (8 * i);
+        }
+
+        m_offset += width;
+        return value;
+    }
+
+    std::string get_string(unsigned width) {
+        const auto size = static_cast<std::size_t>(get(width));
+        fetch(size);
+        auto out = m_window.substr(m_offset - m_window_offset, size);
+        m_offset += size;
+        return out;
+    }
+
+    /**
+     * @brief Pass over a length-prefixed blob without reading it.
+     * @return Where it lies.
+     */
+    PackageIndex::Range skip_string(unsigned width) {
+        const auto size = static_cast<std::size_t>(get(width));
+
+        if (remaining() < size)
+            throw std::runtime_error("truncated Tet data");
+
+        const PackageIndex::Range range{.offset = static_cast<std::uint32_t>(m_offset),
+                                        .size = static_cast<std::uint32_t>(size)};
+        m_offset += size;
+        return range;
+    }
+
+  private:
+    const PackageSource& m_source;
+    std::size_t m_offset = 0;
+    std::string m_window;
+    std::size_t m_window_offset = 0;
+
+    void fetch(std::size_t count) {
+        if (remaining() < count)
+            throw std::runtime_error("truncated Tet data");
+
+        if (m_offset >= m_window_offset && m_offset + count <= m_window_offset + m_window.size())
+            return;
+
+        const auto size = std::min(std::max(count, window_bytes), remaining());
+        m_window = m_source.read(m_offset, size);
+        m_window_offset = m_offset;
+        ++_reads;
+
+        if (m_window.size() != size)
+            throw std::runtime_error("package source returned a short read");
+    }
+};
+
+inline PackageSource span_source(std::span<const std::uint8_t> bytes) {
+    return {.size = bytes.size(), .read = [bytes](std::size_t offset, std::size_t size) {
+                const auto part = bytes.subspan(offset, size);
+                return std::string(reinterpret_cast<const char*>(part.data()), part.size());
+            }};
+}
+
+inline void read_keys(RangedReader& in, PackageIndex& out) {
+    const auto count = in.get(2);
+
+    if (count > PackageIndex::max_keys)
+        throw std::runtime_error("package setup key capacity exceeded");
+
+    std::size_t labels = 0;
+
+    for (std::uint64_t i = 0; i < count; ++i) {
+        PackageIndex::Key key{.key = static_cast<std::uint32_t>(in.get(4)),
+                              .name = in.get_string(1),
+                              .kind = PackageIndex::KeyKind::Number,
+                              .min = 0,
+                              .max = 0,
+                              .labels = {}};
+        const auto kind = in.get(1);
+        key.min = static_cast<std::uint32_t>(in.get(4));
+        key.max = static_cast<std::uint32_t>(in.get(4));
+        const auto flag = kind == static_cast<std::uint8_t>(PackageIndex::KeyKind::Flag);
+
+        if (kind > static_cast<std::uint8_t>(PackageIndex::KeyKind::Flag) || key.min > key.max || (flag && key.max > 1))
+            throw std::runtime_error("invalid package setup key");
+
+        key.kind = static_cast<PackageIndex::KeyKind>(kind);
+
+        const auto label_count = in.get(1);
+        labels += label_count;
+
+        if (labels > PackageIndex::max_labels)
+            throw std::runtime_error("package setup label capacity exceeded");
+
+        for (std::uint64_t j = 0; j < label_count; ++j) {
+            PackageIndex::Label label{.name = in.get_string(1), .value = static_cast<std::uint32_t>(in.get(4))};
+            // Sorted by value, so values are distinct.
+            const auto unordered = !key.labels.empty() && key.labels.back().value >= label.value;
+            const auto duplicate = std::any_of(key.labels.begin(), key.labels.end(),
+                                               [&](const auto& other) { return other.name == label.name; });
+
+            if (unordered || duplicate || label.value < key.min || label.value > key.max)
+                throw std::runtime_error("invalid package setup label");
+
+            key.labels.push_back(std::move(label));
+        }
+
+        // Sorted by key, so keys are distinct; class key indexes refer to this order.
+        const auto unordered = !out.keys.empty() && out.keys.back().key >= key.key;
+        const auto duplicate =
+            std::any_of(out.keys.begin(), out.keys.end(), [&](const auto& other) { return other.name == key.name; });
+
+        if (unordered || duplicate)
+            throw std::runtime_error("package setup keys are duplicate or unsorted");
+
+        out.keys.push_back(std::move(key));
+    }
+}
+
+inline void read_environment(RangedReader& in, PackageIndex& out) {
+    const auto count = in.get(1);
+
+    if (count > PackageIndex::max_environment)
+        throw std::runtime_error("package environment capacity exceeded");
+
+    for (std::uint64_t i = 0; i < count; ++i) {
+        const auto code = static_cast<std::uint32_t>(in.get(4));
+        const auto kind = in.get(1);
+        const PackageIndex::Environment initializer{.code = code,
+                                                    .kind = static_cast<PackageIndex::InitKind>(kind),
+                                                    .a = static_cast<std::uint32_t>(in.get(4)),
+                                                    .b = static_cast<std::uint32_t>(in.get(4))};
+        const auto random = initializer.kind == PackageIndex::InitKind::Random;
+        const auto root_row = initializer.kind == PackageIndex::InitKind::RootRow;
+
+        if (kind > static_cast<std::uint8_t>(PackageIndex::InitKind::RootRow) ||
+            (random && initializer.a > initializer.b) || (root_row && !out.find_key(initializer.a)))
+            throw std::runtime_error("invalid package environment initializer");
+
+        if (!out.environment.empty() && out.environment.back().code >= code)
+            throw std::runtime_error("package environment codes are duplicate or unsorted");
+
+        out.environment.push_back(initializer);
+    }
+}
+
+inline void read_classes(RangedReader& in, PackageIndex& out) {
+    const auto count = in.get(2);
+
+    if (count == 0 || count > PackageIndex::max_classes)
+        throw std::runtime_error("package class count out of range");
+
+    for (std::uint64_t i = 0; i < count; ++i) {
+        PackageIndex::Class type{
+            .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
+        const auto flags = in.get(1);
+
+        if (flags > 3)
+            throw std::runtime_error("invalid package class flags");
+
+        type.singleton = (flags & 1) != 0;
+        type.owner_scoped = (flags & 2) != 0;
+
+        const auto required = in.get(1);
+
+        for (std::uint64_t j = 0; j < required; ++j) {
+            const auto index = static_cast<std::uint16_t>(in.get(2));
+            // Ascending, so each key is required once.
+            const auto unordered = !type.required.empty() && type.required.back() >= index;
+
+            if (index >= out.keys.size() || unordered)
+                throw std::runtime_error("invalid package class key index");
+
+            type.required.push_back(index);
+        }
+
+        type.logic = in.skip_string(4);
+
+        if (out.find_class(type.name))
+            throw std::runtime_error("duplicate package class");
+
+        const auto second_singleton = type.singleton && std::any_of(out.classes.begin(), out.classes.end(),
+                                                                    [](const auto& c) { return c.singleton; });
+
+        if (second_singleton)
+            throw std::runtime_error("package has more than one singleton class");
+
+        out.classes.push_back(std::move(type));
+    }
+}
+
+inline void read_adapters(RangedReader& in, PackageIndex& out) {
+    const auto count = in.get(2);
+
+    if (count > PackageIndex::max_adapters)
+        throw std::runtime_error("package adapter capacity exceeded");
+
+    for (std::uint64_t i = 0; i < count; ++i) {
+        PackageIndex::Adapter adapter{
+            .class_index = static_cast<std::uint16_t>(in.get(2)), .hardware = in.get_string(1), .code = {}};
+        adapter.code = in.skip_string(4);
+
+        if (adapter.class_index >= out.classes.size())
+            throw std::runtime_error("package adapter for unknown class");
+
+        if (adapter.hardware.empty())
+            throw std::runtime_error("package adapter without hardware");
+
+        // Unique and in order, so that a hardware type has at most one adapter per class.
+        if (!out.adapters.empty()) {
+            const auto& previous = out.adapters.back();
+            const auto ordered = std::pair(previous.class_index, std::string_view(previous.hardware)) <
+                                 std::pair(adapter.class_index, std::string_view(adapter.hardware));
+
+            if (!ordered)
+                throw std::runtime_error("package adapters are duplicate or unsorted");
+        }
+
+        out.adapters.push_back(std::move(adapter));
+    }
+}
+
+} // namespace detail
+
+/**
+ * @brief Decode a version 4 package's index, passing over its code.
+ * @param reads If given, receives the number of source reads: the cost of decoding the index.
+ * @throws std::runtime_error If the bytes are malformed, or "rebuild this game" for versions 1 to 3.
+ */
+inline PackageIndex decode_package_index(const PackageSource& source, std::size_t* reads = nullptr) {
+    detail::RangedReader in(source);
+
+    if (in.get(1) != detail::package_magic)
+        throw std::runtime_error("unsupported Tet package");
+
+    const auto version = in.get(1);
+
+    if (version >= 1 && version < detail::indexed_package_version)
+        throw std::runtime_error("rebuild this game: package version " + std::to_string(version) +
+                                 " is no longer playable");
+
+    if (version != detail::indexed_package_version)
+        throw std::runtime_error("unsupported Tet package");
+
+    PackageIndex out;
+    out.name = in.get_string(2);
+    out.revision = static_cast<std::uint32_t>(in.get(4));
+
+    const auto paused_events = in.get(1);
+
+    if (paused_events > static_cast<std::uint8_t>(Package::PausedEvents::Discard))
+        throw std::runtime_error("invalid package paused events");
+
+    out.paused_events = static_cast<Package::PausedEvents>(paused_events);
+
+    const auto root = in.get(1);
+
+    if (root > static_cast<std::uint8_t>(RootType::Full))
+        throw std::runtime_error("invalid package root requirement");
+
+    out.required_root = static_cast<RootType>(root);
+
+    if (in.get(1) != static_cast<std::uint8_t>(Package::Execution::BayouJs))
+        throw std::runtime_error("unsupported package execution ABI");
+
+    out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
+    detail::read_keys(in, out);
+    detail::read_environment(in, out);
+    detail::read_classes(in, out);
+    detail::read_adapters(in, out);
+
+    if (in.remaining() != 0)
+        throw std::runtime_error("trailing bytes in Tet package");
+
+    if (reads)
+        *reads = in._reads;
+
+    return out;
+}
+
+inline PackageIndex decode_package_index(std::span<const std::uint8_t> bytes) {
+    return decode_package_index(detail::span_source(bytes));
+}
+
+/**
+ * @brief Check a package of any version before storing it: caches keep superseded versions.
+ * @throws std::runtime_error If it is malformed.
+ */
+inline void validate_package(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() >= 2 && bytes[1] >= detail::indexed_package_version)
+        decode_package_index(bytes);
+    else
+        decode_package(bytes);
 }
 
 } // namespace bricks::tet

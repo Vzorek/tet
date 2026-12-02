@@ -1,5 +1,6 @@
 // Run control and the game clock through the runtime Node entry point, over Schwi radio.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -67,8 +68,9 @@ struct Board {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
         tet::Node::RootServices services;
         if (index == Root)
+            // The root replays the class for the players and also plays it itself: two engines.
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                           .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
         node = std::make_unique<tet::Node>(
             tet::Node::Storage{
@@ -136,10 +138,10 @@ class Field {
 
         const tet::Setup setup{.name = "clock",
                                .revision = 1,
-                               .game = tet::decode_package(package_bytes).name,
-                               .entries = {{.mac = mac(Root), .class_name = "game", .choices = {}},
-                                           {.mac = mac(North), .class_name = "game", .choices = {}},
-                                           {.mac = mac(South), .class_name = "game", .choices = {}}}};
+                               .game = tet::decode_package_index(package_bytes).name,
+                               .entries = {{.mac = mac(Root), .class_name = "game"},
+                                           {.mac = mac(North), .class_name = "game"},
+                                           {.mac = mac(South), .class_name = "game"}}};
         for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package_bytes);
             m_setup = node(i).library().put(tet::encode(setup));
@@ -471,8 +473,7 @@ void session_clock_exhaustion() {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_clock_schwi_tests <runtime package directory>");
-    std::ifstream input(std::string(argv[1]) + "/combat/package.bin", std::ios::binary);
-    package_bytes.assign(std::istreambuf_iterator<char>(input), {});
+    package_bytes = tet::test::read_package(argv[1], "combat");
     require(!package_bytes.empty(), "the combat package is built");
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-clock-" + std::to_string(::getpid()));
 

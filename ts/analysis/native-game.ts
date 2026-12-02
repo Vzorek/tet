@@ -6,9 +6,12 @@ import type { Expr, VerificationQuery, VerificationResult } from "../verificatio
 import { verify } from "../verification/verifier.js";
 import { expressions, type Literal } from "./expressions.js";
 import { loadProject } from "./project.js";
-import { encodeRuntimePackage } from "./runtime-package.js";
+import { capacityProblems, encodeRuntimePackage, type RuntimePackage } from "./runtime-package.js";
+import { adapterTables, bundleAdapters, type AdapterEntry } from "./adapter-bundle.js";
+import type { SetupKeyHash } from "./setup-keys.js";
 import { runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
+import { deviceLimitProblems } from "./device-limits.js";
 import { verifyScopedGame, applyScopedVerification, type ScopedOperationVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
 
@@ -25,7 +28,15 @@ export interface NativeBuildOptions {
   authoringFileName?: string;
   /** Runtime JS is executable; native tables remain a reference-test backend. */
   backend?: "native" | "runtime";
-  runtimePackage?: { name: string; revision: number; hardware: string; pausedEvents?: "keep" | "discard"; adapterSource?: string };
+  runtimePackage?: {
+    name: string;
+    revision: number;
+    pausedEvents?: "keep" | "discard";
+    /** Adapters in addition to those declared in definePackage (the CLI's --adapter). */
+    adapters?: readonly AdapterEntry[];
+  };
+  /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
+  setupKeyHash?: SetupKeyHash;
 }
 
 export interface NativeBuildResult {
@@ -41,6 +52,13 @@ function diagnostic(node: ts.Node, code: number, messageText: string, required =
   };
 }
 
+function packageDiagnostic(messageText: string): ts.Diagnostic {
+  return {
+    file: undefined, start: undefined, length: undefined,
+    code: 1005, source: "GAME", category: ts.DiagnosticCategory.Error, messageText,
+  };
+}
+
 function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
 
 export async function buildNativeGame(project: string, outDir: string, options: NativeBuildOptions = {}): Promise<NativeBuildResult> {
@@ -50,7 +68,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   let game: Game | undefined;
   let classes: Game[] | undefined;
   try {
-    classes = readDeviceClasses(program, options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles, diagnostics);
+    classes = readDeviceClasses(program, options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles, diagnostics,
+      { setupKeyHash: options.setupKeyHash });
     if (!classes) game = await readGame(program, options, diagnostics);
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
@@ -69,15 +88,53 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   const output = resolve(outDir);
   if (options.backend === "runtime") {
     const games = classes ?? [game!];
+    // Capacity errors share GAME1005 with the package index limits.
+    const limits = games.flatMap(deviceLimitProblems);
+    if (limits.length) {
+      diagnostics.push(...limits.map(problem =>
+        problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
+      return { diagnostics, files: [], verification };
+    }
     const files = games.map(g => resolve(output, g.classInfo ? `class-${g.classInfo.code}.js` : "game.js"));
-    const metadata = options.runtimePackage ?? { name: basename(dirname(resolve(project))), revision: 1, hardware: "generic" };
-    const sources = games.map(g => runtimeGameSource(g) + (metadata.adapterSource ?? ""));
-    const bytes = encodeRuntimePackage({ ...metadata,
-      requiredRoot: games.some(g => g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini",
-      classes: games.map((g, i) => ({ name: g.classInfo?.name ?? "game", code: sources[i] })),
+    const metadata = options.runtimePackage ?? { name: basename(dirname(resolve(project))), revision: 1 };
+    const shared = games[0].package;
+    const logicFiles = program.getSourceFiles()
+      .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
+      .map(source => source.fileName);
+    const bundled = await bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map(adapterTables), {
+      compilerOptions: program.getCompilerOptions(), logicFiles,
+      authoringFiles: options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles,
     });
+    diagnostics.push(...bundled.diagnostics);
+    if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
+    const sources = games.map(runtimeGameSource);
+    const runtimePackage: RuntimePackage = { ...metadata,
+      requiredRoot: games.some(g => g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini",
+      keys: shared?.keys ?? [], environment: shared?.environment ?? [],
+      classes: games.map((g, i) => ({
+        name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
+        requiredKeys: g.requiredKeys ?? [], logic: sources[i],
+      })),
+      adapters: bundled.adapters,
+    };
+    const capacity = capacityProblems(runtimePackage);
+    if (capacity.length) {
+      diagnostics.push(...capacity.map(packageDiagnostic));
+      return { diagnostics, files: [], verification };
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = encodeRuntimePackage(runtimePackage);
+    } catch (error) {
+      diagnostics.push(packageDiagnostic(error instanceof Error ? error.message : String(error)));
+      return { diagnostics, files: [], verification };
+    }
+    const adapterFiles = bundled.adapters.map(adapter => resolve(output,
+      `adapter-${encodeURIComponent(adapter.className)}-${encodeURIComponent(adapter.hardware)}.js`));
     await mkdir(output, { recursive: true });
     await Promise.all(games.map((g, index) => writeFile(files[index], sources[index], "utf8")));
+    await Promise.all(bundled.adapters.map((adapter, index) => writeFile(adapterFiles[index], adapter.code, "utf8")));
+    files.push(...adapterFiles);
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
     return { diagnostics, files, verification };
@@ -465,7 +522,7 @@ function initializerParts(init: Initializer): [number, number, number] {
   switch (init.kind) {
     case "literal": return [1, init.value, 0];
     case "random": return [2, init.min, init.max];
-    case "bundle": return [3, init.key, 0];
+    case "bundle": return [3, init.index, 0]; // The reference backend keeps sorted positions.
   }
 }
 

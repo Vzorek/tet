@@ -51,6 +51,8 @@ function statement(action: Action): string {
 }
 
 // Metadata describes storage/setup only. There are deliberately no action opcodes.
+// Bundle initializers carry the stable setup key. Environment fields are external
+// in every class, the singleton included: the root resolves them once per session.
 function definition(game: NativeGame, field: Field | Target, index: number): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
   const min = "kind" in field ? 0 : field.min ?? 0;
@@ -59,6 +61,6 @@ function definition(game: NativeGame, field: Field | Target, index: number): num
     init.kind === "literal" ? init.value : init.kind === "random" ? init.min : init.key,
     init.kind === "random" ? init.max : 0,
     (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1),
-    Number(!!game.classInfo && field.ownerClass !== game.classInfo.code),
+    Number(field.scope === "environment" || (!!game.classInfo && field.ownerClass !== game.classInfo.code)),
     Number(field.section === "info")];
 }

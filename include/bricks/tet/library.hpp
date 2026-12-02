@@ -94,25 +94,36 @@ class Library {
      * @throws std::runtime_error If it is not stored.
      */
     std::vector<std::uint8_t> read(std::uint64_t id, std::size_t offset, std::size_t size) const {
+        return read_as<std::vector<std::uint8_t>>(id, offset, size);
+    }
+
+    /**
+     * @brief Read part of an object as text, such as package code. Shorter at its end.
+     * @throws std::runtime_error If it is not stored.
+     */
+    std::string read_text(std::uint64_t id, std::size_t offset, std::size_t size) const {
+        return read_as<std::string>(id, offset, size);
+    }
+
+    /**
+     * @brief Ranged access to a stored package, for decoding its index without reading its code.
+     * @throws std::runtime_error If it is not stored. The source must not outlive the library.
+     */
+    PackageSource package_source(std::uint64_t id) const {
         const auto* item = find(id);
 
         if (!item)
             throw std::runtime_error("object is not in the library");
 
-        std::vector<std::uint8_t> out;
-        const auto end = std::min(item->size, offset + size);
+        return {.size = item->size,
+                .read = [this, id](std::size_t offset, std::size_t size) { return read_text(id, offset, size); }};
+    }
 
-        for (std::size_t part = offset / s_part_size; offset < end; ++part) {
-            const auto record = m_journal->at(item->records[part]);
-            const auto begin = offset - part * s_part_size;
-            const auto count = std::min(end - offset, s_part_size - begin);
-
-            out.insert(out.end(), record.begin() + s_part_header + begin,
-                       record.begin() + s_part_header + begin + count);
-            offset += count;
-        }
-
-        return out;
+    /**
+     * @brief Reads code ranges of a stored package, one at a time.
+     */
+    PackageCode package_code(std::uint64_t id) const {
+        return [this, id](PackageIndex::Range range) { return read_text(id, range.offset, range.size); };
     }
 
     /**
@@ -174,14 +185,14 @@ class Library {
      * @brief Id of the newest version of a game.
      */
     std::optional<std::uint64_t> newest_game(const std::string& name) const {
-        return newest<Package>(ObjectKind::Game, name, decode_package);
+        return newest(ObjectKind::Game, name);
     }
 
     /**
      * @brief Id of the current revision of a setup.
      */
     std::optional<std::uint64_t> newest_setup(const std::string& name) const {
-        return newest<Setup>(ObjectKind::Setup, name, decode_setup);
+        return newest(ObjectKind::Setup, name);
     }
 
   private:
@@ -430,18 +441,47 @@ class Library {
         ++_version;
     }
 
-    template <typename Object, typename Decode>
-    std::optional<std::uint64_t> newest(ObjectKind kind, const std::string& name, Decode decode) const {
+    template <typename Container> Container read_as(std::uint64_t id, std::size_t offset, std::size_t size) const {
+        const auto* item = find(id);
+
+        if (!item)
+            throw std::runtime_error("object is not in the library");
+
+        Container out;
+        const auto end = std::min(item->size, offset + size);
+
+        if (end > offset)
+            out.reserve(end - offset);
+
+        for (std::size_t part = offset / s_part_size; offset < end; ++part) {
+            const auto record = m_journal->at(item->records[part]);
+            const auto begin = offset - part * s_part_size;
+            const auto count = std::min(end - offset, s_part_size - begin);
+
+            out.insert(out.end(), record.begin() + s_part_header + begin,
+                       record.begin() + s_part_header + begin + count);
+            offset += count;
+        }
+
+        return out;
+    }
+
+    /// Games and setups both begin with kind, version, str16 name and u32 revision; only that prefix is read.
+    std::optional<std::uint64_t> newest(ObjectKind kind, const std::string& name) const {
         std::optional<std::pair<std::uint32_t, std::uint64_t>> best;
 
         for (const auto& item : m_items) {
             if (item.kind != kind)
                 continue;
 
-            const Object object = decode(read(item.id));
-            const std::pair candidate{object.revision, item.id};
+            const auto head = read(item.id, 0, 4);
+            const auto length = detail::Reader{.bytes = head, .offset = 2}.get(2);
+            const auto rest = read(item.id, 4, length + 4);
+            detail::Reader in{.bytes = rest, .offset = length};
+            const std::pair candidate{static_cast<std::uint32_t>(in.get(4)), item.id};
+            const auto same = name.size() == length && std::equal(name.begin(), name.end(), rest.begin());
 
-            if (object.name == name && (!best || candidate > *best))
+            if (same && (!best || candidate > *best))
                 best = candidate;
         }
 

@@ -10,7 +10,20 @@
 namespace bricks::tet::bayou {
 
 using SessionGame = JsGame<>;
-using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, 2, 8, 4, 8, SessionGame::App>;
+using DeviceJournal = NativeJournal<device_limits::members, device_limits::payload_words,
+                                    device_limits::checkpoint_bytes, SessionGame::setup_words>;
+using SessionLink = OwnerLink<device_limits::payload_words>;
+
+/**
+ * Operation window of an owner history: as many operations as one worst-case compact checkpoint holds, so the window,
+ * never the checkpoint, is what fills first. See tet/docs/runtime.md#device-limits.
+ */
+inline constexpr std::size_t session_window =
+    DeviceJournal::max_window(device_limits::fields, device_limits::targets, device_limits::seals);
+static_assert(session_window >= 16, "device limits leave too small an operation window");
+
+using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, device_limits::members, session_window,
+                               device_limits::targets, device_limits::seals, SessionGame::App>;
 
 /** Root default: commit once complete watermarks prove the prefix, otherwise after 30 s. */
 inline constexpr CommitPolicy default_commitment{.select = CommitPolicy::watermark_then_timeout, .timeout = 30'000};
@@ -108,7 +121,7 @@ template <class Journal> class JournalSession : public OwnerSession {
     SessionGame& m_game;
     Journal m_journal;
     SessionReplica m_replica;
-    OwnerLink<4> m_link;
+    SessionLink m_link;
     TimePoint m_now = 0;
     SessionReplica::CanForget m_can_forget;
     void* m_eviction_context;
@@ -154,7 +167,6 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 };
 
-using DeviceJournal = NativeJournal<2, 4, 2048, SessionGame::setup_words>;
 using DeviceSession = JournalSession<DeviceJournal>;
 
 } // namespace bricks::tet::bayou

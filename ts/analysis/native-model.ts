@@ -3,7 +3,8 @@ import ts from "typescript";
 export type FieldScope = "local" | "neighborhood" | "global" | "environment";
 export type Initializer =
   | { kind: "literal"; value: number }
-  | { kind: "bundle"; key: number }
+  /** `key` is the stable setup key; `index` is the reference backend's sorted position. */
+  | { kind: "bundle"; key: number; name: string; index: number }
   | { kind: "random"; min: number; max: number };
 export type FieldMetadata = {
   scope?: FieldScope;
@@ -50,11 +51,37 @@ export type Operation = {
   captures?: Capture[];
   rejectOnSubmit?: boolean;
 };
+/** A setup row key, shared by every field initialized from it. */
+export type SetupKey = {
+  key: number;
+  name: string;
+  kind: "number" | "flag";
+  min: number;
+  max: number;
+  labels: { label: string; value: number }[];
+};
+/** Environment start value, resolved once by the root when it creates a session. */
+export type EnvironmentInitializer =
+  | { code: number; kind: "literal"; value: number }
+  | { code: number; kind: "random"; min: number; max: number }
+  | { code: number; kind: "bundle"; key: number };
+/** One adapter entry file for a (class, hardware) pair. */
+export type AdapterDeclaration = { className: string; hardware: string; path: string; node?: ts.Node };
+/** Package-wide metadata, shared by every class of one build. */
+export interface PackageMetadata {
+  keys: SetupKey[];
+  environment: EnvironmentInitializer[];
+  adapters: AdapterDeclaration[];
+}
 export interface NativeGame {
   requiredRoot?: "mini" | "full";
   classInfo?: { name: string; code: number; singleton: boolean };
   legacyObject?: true;
+  /** Sorted setup key names; positions are the native reference backend's keys. */
   bundleKeys?: string[];
+  /** Stable setup keys this class's setup row must contain, ascending. */
+  requiredKeys?: number[];
+  package?: PackageMetadata;
   fields: Field[];
   targets: Target[];
   predicates: Predicate[];

@@ -57,11 +57,11 @@ test("class lowering keeps setup codes, info slots and environment contributions
   assert.deepEqual(player.fields.map(f => [f.section, f.name, f.fieldCode, f.scope, f.initializer]), [
     ["info", "health", 1, "neighborhood", { kind: "random", min: 1, max: 10 }],
     ["info", "ready", 2, "global", { kind: "literal", value: 1 }],
-    ["state", "health", 4, "local", { kind: "bundle", key: 1 }],
+    ["state", "health", 4, "local", { kind: "bundle", key: 0xd380a4b3, name: "health", index: 1 }],
   ]);
   assert.deepEqual(player.targets[0], root.targets[0]);
   assert.deepEqual([player.targets[0].ownerClass, player.targets[0].fieldCode, player.targets[0].initializer],
-    [2, 1, { kind: "bundle", key: 2 }]);
+    [2, 1, { kind: "bundle", key: 0xeaaae056, name: "initialCount", index: 2 }]);
   assert.deepEqual([player.targets[1].ownerClass, player.targets[1].fieldCode], [1, 3]);
   assert.deepEqual(player.operations.slice(1).map(op => op.contribution), [{ code: 2, value: 1 }, { code: 1, value: 2 }]);
   assert.deepEqual(player.predicates.map(p => [p.code, p.valueField]), [[3, 1]]);

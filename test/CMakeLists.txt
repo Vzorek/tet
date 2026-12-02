@@ -18,6 +18,14 @@ foreach(storage_test chronicler_preserving_tests bayou_journal_tests bayou_nativ
     add_test(NAME ${storage_test} COMMAND ${storage_test})
 endforeach()
 
+# Packages, setups and sessions; the golden package is shared with the TypeScript build.
+add_executable(package_tests package_tests.cpp)
+target_link_libraries(package_tests PRIVATE tet_chronicler_host)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(package_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex)
+
 foreach(native_test bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
     target_include_directories(${native_test} PRIVATE ../include)
@@ -247,7 +255,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
             ${BAYOU_JS_DIR}/combat/package.bin ${BAYOU_JS_DIR}/economy/package.bin ${BAYOU_JS_DIR}/scoped/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --adapter ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bayou-render.js
+            --backend runtime --adapter game:generic=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bayou-render.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/partitioned-combat/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/combat
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -269,6 +277,10 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
     add_test(NAME bayou_js_tests COMMAND bayou_js_tests ${BAYOU_JS_DIR})
+
+    add_executable(bayou_window_tests bayou_window_tests.cpp)
+    target_link_libraries(bayou_window_tests PRIVATE tet_runtime)
+    add_test(NAME bayou_window_tests COMMAND bayou_window_tests)
 
     add_executable(bayou_node_tests bayou_node_tests.cpp)
     add_dependencies(bayou_node_tests bayou_js_packages)

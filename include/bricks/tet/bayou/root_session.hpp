@@ -5,7 +5,10 @@
 
 namespace bricks::tet::bayou {
 
-using RootJournal = NativeJournal<2, 4, 2048, SessionGame::setup_words, RootArchive>;
+using RootJournal = NativeJournal<device_limits::members, device_limits::payload_words, device_limits::checkpoint_bytes,
+                                  SessionGame::setup_words, RootArchive>;
+static_assert(RootJournal::max_window(device_limits::fields, device_limits::targets, device_limits::seals) ==
+              session_window);
 
 namespace detail {
 class SessionArchive {

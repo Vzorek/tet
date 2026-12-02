@@ -2,6 +2,7 @@
 
 #include "bricks/tet/bayou/js_game.hpp"
 
+#include <bitset>
 #include <memory>
 
 namespace bricks::tet::bayou {
@@ -17,19 +18,39 @@ struct ResidentGameLimits {
  * of that class. No per-player JS engine or class eviction. The full root chooses
  * platform limits explicitly; gameplay devices can use JsGame directly.
  *
+ * Resident runtimes load class logic only, never an adapter: the root replays
+ * other owners' recorded events and runs only generated code. A root that plays
+ * a part itself loads that class again with its adapter (see tet/docs/runtime.md).
+ *
  * Class callbacks are serialized. This catalog must outlive all its replicas.
  * It owns code only, never per-owner setup, histories, or archive storage.
  */
 template <class Game = JsGame<>, std::size_t Classes = 32> class ResidentGames {
   public:
-    ResidentGames(const Package& package, std::string_view hardware, ResidentGameLimits limits) {
-        if (package.execution != Package::Execution::BayouJs || package.classes.empty() ||
-            package.classes.size() > Classes || limits.class_arena_bytes == 0 ||
-            package.classes.size() > limits.total_arena_bytes / limits.class_arena_bytes)
-            throw std::runtime_error("resident class package exceeds root memory profile or uses an unsupported ABI");
+    using Selection = std::bitset<Classes>;
 
-        for (const auto& device_class : package.classes) {
-            m_classes[m_size] = std::make_unique<Game>(package, device_class.name, hardware, limits.class_arena_bytes);
+    /**
+     * @param selected Classes to load, by index; all of them by default. Others are not resident.
+     * @throws std::runtime_error If the selected classes exceed the limits, or their logic fails to load.
+     */
+    ResidentGames(const PackageIndex& package, const PackageCode& code, ResidentGameLimits limits,
+                  Selection selected = Selection().set()) {
+        if (package.classes.empty() || package.classes.size() > Classes || limits.class_arena_bytes == 0)
+            throw std::runtime_error("resident class package exceeds root memory profile");
+
+        std::size_t count = 0;
+
+        for (std::size_t i = 0; i < package.classes.size(); ++i)
+            count += selected[i];
+
+        if (count > limits.total_arena_bytes / limits.class_arena_bytes)
+            throw std::runtime_error("resident class package exceeds root memory profile");
+
+        for (std::size_t i = 0; i < package.classes.size(); ++i) {
+            if (!selected[i])
+                continue;
+
+            m_classes[i] = load_class<Game>(package, code, i, std::nullopt, limits.class_arena_bytes);
             ++m_size;
         }
 
@@ -37,12 +58,13 @@ template <class Game = JsGame<>, std::size_t Classes = 32> class ResidentGames {
     }
 
     Game& at(std::uint32_t class_id) const {
-        if (class_id == 0 || class_id > m_size)
+        if (class_id == 0 || class_id > Classes || !m_classes[class_id - 1])
             throw std::runtime_error("unknown resident class code");
 
         return *m_classes[class_id - 1];
     }
 
+    /// Resident classes.
     std::size_t size() const {
         return m_size;
     }

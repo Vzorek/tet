@@ -104,6 +104,8 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
     // authorization, the sparse dependencies' mask and the epoch header.
     static constexpr std::size_t max_operation_bytes =
         6 + 6 + 5 + 1 + 5 * Members + 5 * Words + 1 + 1 + 1 + 5 + 1 + 5 + 5 + 1;
+    static constexpr std::size_t max_watermark_bytes = 1 + 5 + 1 + 5 + 5;
+    static constexpr std::size_t max_commit_bytes = 1 + 5 + 5 + 1 + 5;
     static constexpr std::size_t max_progress_bytes = 6 + 5 + 10 * Members;
     static constexpr std::size_t max_packet_bytes = std::max(max_operation_bytes, max_progress_bytes);
     static_assert(max_packet_bytes <= max_datagram_bytes, "Bayou record exceeds one radio datagram");

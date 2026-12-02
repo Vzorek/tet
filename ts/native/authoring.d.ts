@@ -89,8 +89,16 @@ export declare namespace event {
 
 export interface SetupValue<T> { readonly [setupValueBrand]: T }
 export declare namespace setup {
-  /** Read an initializer from the device's setup bundle. */
-  function fromBundle<T extends number | boolean = never>(name: string): SetupValue<T>;
+  /**
+   * Read an initializer from the device's setup row. The row key is
+   * `fnv1a32("tet.setup:" + name) | 0x80000000`, so it survives reordering and
+   * adding declarations; renaming makes the key "missing" in old setups.
+   * Optional labels name allowed values for setup tools, e.g.
+   * `setup.fromBundle("team", { values: { red: 0, blue: 1 } })`.
+   */
+  function fromBundle<T extends number | boolean = never>(
+    name: string, options?: { readonly values: Readonly<Record<string, T>> },
+  ): SetupValue<T>;
   namespace random {
     /** Draw a u32 at setup time with inclusive bounds. */
     function u32(min: number, max: number): SetupValue<number>;
@@ -185,10 +193,52 @@ export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap> {
 }
 export type RootRequirement = "mini" | "full";
 /** Game-wide package policy. A singleton class is independent of root hardware. */
+/**
+ * Adapter entry files by class name, then hardware type, relative to this file:
+ * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
+ */
+export type AdapterPaths = Readonly<Record<string, Readonly<Record<string, string>>>>;
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
   readonly classes: C;
-}): { readonly root?: RootRequirement; readonly classes: C };
+  readonly adapters?: AdapterPaths;
+}): { readonly root?: RootRequirement; readonly classes: C; readonly adapters?: AdapterPaths };
+
+// Adapter authoring. Adapters run on the device, outside replay: they turn
+// hardware events into event payloads and render the class's own fields.
+/** Event payload words: the event code followed by its recorded inputs. */
+export type AdapterInput = readonly number[];
+/** This class's events by name; arguments are recorded inputs in capture-name order. */
+export interface AdapterEvents {
+  readonly [event: string]: (...inputs: number[]) => AdapterInput;
+}
+export interface AdapterValue<T> {
+  get(): T;
+}
+export type AdapterInfo<C> = C extends { readonly info: infer H } ? {
+  readonly [K in keyof H]: AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
+} : never;
+/** Numeric state only: monotonic Flags and GCounters live in the replica's ledger. */
+export type AdapterState<C> = C extends { readonly state: infer H } ? {
+  readonly [K in keyof H as H[K] extends U32Field ? K : never]: AdapterValue<number>;
+} : never;
+export interface AdapterGame<C> {
+  readonly events: AdapterEvents;
+  readonly info: AdapterInfo<C>;
+  readonly state: AdapterState<C>;
+}
+export interface Adapter {
+  /** Return an event payload, or undefined to ignore the hardware event. */
+  input(event: string): AdapterInput | undefined;
+  /** Presentation only; `paused` is the run's pause status. */
+  render(paused: boolean): string;
+}
+/**
+ * Register this class's adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
+ * Import the class with `import type`; adapters cannot run game declarations.
+ * Adapters are synchronous: async functions, generators, Promise and import() are rejected.
+ */
+export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
 export interface DeviceClassOptions {
   readonly singleton?: boolean;
 }

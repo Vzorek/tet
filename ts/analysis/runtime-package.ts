@@ -1,39 +1,167 @@
-/** Existing TET package envelope, v3: execution kind follows root requirement. */
+import type { EnvironmentInitializer, SetupKey } from "./native-model.js";
+import { fnv1a32 } from "./setup-keys.js";
+
+/** The cache's largest object (`Library::max_object_size`). */
+export const maxPackageSize = 64 * 1024;
+
+/**
+ * Index capacities of package v4, as C++ `PackageIndex` and `Setup::max_values` decode them: a device reserves room
+ * for the whole index, so the build refuses a package that a board would reject.
+ */
+export const packageLimits = {
+  keys: 64,
+  labels: 128, // Across all keys.
+  environment: 64,
+  classes: 32,
+  adapters: 64,
+  valuesPerSetupEntry: 64, // A class's required keys become one setup entry's values.
+} as const;
+
+/** Every capacity a package exceeds, as build messages. */
+export function capacityProblems(game: RuntimePackage): string[] {
+  const problems: string[] = [];
+  const over = (count: number, limit: number, what: string) => {
+    if (count > limit) problems.push(`Package has ${count} ${what}; a board accepts at most ${limit}`);
+  };
+  over(game.keys.length, packageLimits.keys, "setup keys");
+  over(game.keys.reduce((sum, key) => sum + key.labels.length, 0), packageLimits.labels, "setup labels in all");
+  over(game.environment.length, packageLimits.environment, "environment fields");
+  over(game.classes.length, packageLimits.classes, "device classes");
+  over(game.adapters.length, packageLimits.adapters, "adapters");
+  for (const device of game.classes) {
+    over(device.requiredKeys.length, packageLimits.valuesPerSetupEntry, `setup keys required by class ${device.name}`);
+  }
+  return problems;
+}
+
+/**
+ * TET package v4. Logic is stored once per class; adapters once per
+ * (class, hardware). Setup metadata lets a root validate rows without running JS.
+ */
 export interface RuntimePackage {
   name: string;
   revision: number;
-  hardware: string;
   pausedEvents?: "keep" | "discard";
   requiredRoot: "mini" | "full";
-  classes: readonly { name: string; code: string }[];
+  keys: readonly SetupKey[];
+  environment: readonly EnvironmentInitializer[];
+  classes: readonly {
+    name: string;
+    singleton: boolean;
+    ownerScoped: boolean;
+    /** Stable keys, each present in `keys`. */
+    requiredKeys: readonly number[];
+    logic: string;
+  }[];
+  adapters: readonly { className: string; hardware: string; code: string }[];
+}
+
+class Writer {
+  readonly chunks: Buffer[] = [];
+
+  integer(value: number, bytes: 1 | 2 | 4, label: string): void {
+    if (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * bytes)) {
+      throw Error(`Package ${label} ${value} does not fit in ${bytes * 8} bits`);
+    }
+    const buffer = Buffer.alloc(bytes);
+    buffer.writeUIntLE(value, 0, bytes);
+    this.chunks.push(buffer);
+  }
+
+  string(value: string, width: 1 | 2 | 4, label: string): void {
+    const bytes = Buffer.from(value, "utf8");
+    this.integer(bytes.length, width, `${label} length`);
+    this.chunks.push(bytes);
+  }
+
+  bytes(): Buffer {
+    return Buffer.concat(this.chunks);
+  }
+}
+
+const initKinds = { literal: 0, random: 1, bundle: 2 } as const;
+
+function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+}
+
+/** Key table bytes, from u16 K through the last label; also the schema hash input. */
+function keyTable(keys: readonly SetupKey[]): Buffer {
+  const out = new Writer();
+  out.integer(keys.length, 2, "key count");
+  for (const key of keys) {
+    out.integer(key.key, 4, "setup key");
+    out.string(key.name, 1, "setup key name");
+    out.integer(key.kind === "flag" ? 1 : 0, 1, "setup key kind");
+    out.integer(key.min, 4, "setup key minimum");
+    out.integer(key.max, 4, "setup key maximum");
+    out.integer(key.labels.length, 1, "label count");
+    for (const label of key.labels) {
+      out.string(label.label, 1, "setup label");
+      out.integer(label.value, 4, "setup label value");
+    }
+  }
+  return out.bytes();
 }
 
 export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
-  const chunks: Buffer[] = [];
-  function integer(value: number, bytes: 1 | 2 | 4): void {
-    if (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * bytes)) throw Error("Package integer overflow");
-    const buffer = Buffer.alloc(bytes);
-    buffer.writeUIntLE(value, 0, bytes);
-    chunks.push(buffer);
+  const problems = capacityProblems(game);
+  if (problems.length) throw Error(problems.join("; "));
+  const out = new Writer();
+  out.integer(71, 1, "magic"); out.integer(4, 1, "version");
+  out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
+  out.integer(game.pausedEvents === "discard" ? 1 : 0, 1, "pause policy"); // Pause gates local input; partitioned events remain valid.
+  out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
+  out.integer(1, 1, "abi"); // Runtime Bayou JS, never the legacy monotonic modification protocol.
+
+  const keys = [...game.keys].sort((a, b) => a.key - b.key);
+  const table = keyTable(keys);
+  out.integer(fnv1a32(table), 4, "schema hash");
+  out.chunks.push(table);
+
+  out.integer(game.environment.length, 1, "environment count");
+  for (const init of game.environment) {
+    out.integer(init.code, 4, "environment code");
+    out.integer(initKinds[init.kind], 1, "environment initializer");
+    out.integer(init.kind === "literal" ? init.value : init.kind === "random" ? init.min : init.key, 4, "environment value");
+    out.integer(init.kind === "random" ? init.max : 0, 4, "environment maximum");
   }
-  function string(value: string, width: 2 | 4): void {
-    const bytes = Buffer.from(value, "utf8");
-    integer(bytes.length, width);
-    chunks.push(bytes);
-  }
-  integer(71, 1); integer(3, 1);
-  string(game.name, 2); integer(game.revision, 4);
-  integer(game.pausedEvents === "discard" ? 1 : 0, 1); // Pause gates local input; partitioned events remain valid.
-  integer(game.requiredRoot === "full" ? 1 : 0, 1);
-  integer(1, 1); // Runtime Bayou JS, never the legacy monotonic modification protocol.
-  string("", 4); // Native schema registration lives in executable JS.
-  integer(game.classes.length, 2);
-  for (const device of game.classes) { string(device.name, 2); integer(0, 2); }
-  integer(game.classes.length, 2);
+
+  const index = new Map(keys.map((key, position) => [key.key, position]));
+  out.integer(game.classes.length, 2, "class count");
   for (const device of game.classes) {
-    string(device.name, 2); string(game.hardware, 2); string(device.code, 4);
+    out.string(device.name, 2, "class name");
+    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1, 1, "class flags");
+    out.integer(device.requiredKeys.length, 1, "required key count");
+    for (const key of device.requiredKeys) {
+      const position = index.get(key);
+      if (position === undefined) throw Error(`Class ${device.name} requires undeclared setup key ${key}`);
+      out.integer(position, 2, "required key index");
+    }
+    out.string(device.logic, 4, "class logic");
   }
-  const result = Buffer.concat(chunks);
-  if (result.length > 65536) throw Error("Game exceeds the existing 64 KiB cache object limit");
+
+  const classIndex = new Map(game.classes.map((device, position) => [device.name, position]));
+  const adapters = game.adapters.map(adapter => {
+    const position = classIndex.get(adapter.className);
+    if (position === undefined) throw Error(`Adapter names unknown class ${adapter.className}`);
+    if (!adapter.hardware) throw Error(`Adapter for class ${adapter.className} has an empty hardware type`);
+    return { ...adapter, position };
+  }).sort((a, b) => a.position - b.position || compareBytes(a.hardware, b.hardware));
+  out.integer(adapters.length, 2, "adapter count");
+  for (const [i, adapter] of adapters.entries()) {
+    const previous = adapters[i - 1];
+    if (previous && previous.position === adapter.position && previous.hardware === adapter.hardware) {
+      throw Error(`Duplicate adapter for class ${adapter.className} on hardware ${adapter.hardware}`);
+    }
+    out.integer(adapter.position, 2, "adapter class");
+    out.string(adapter.hardware, 1, "hardware");
+    out.string(adapter.code, 4, "adapter code");
+  }
+
+  const result = out.bytes();
+  if (result.length > maxPackageSize) {
+    throw Error(`Package is ${result.length} bytes; the cache limit is ${maxPackageSize} bytes (64 KiB)`);
+  }
   return result;
 }

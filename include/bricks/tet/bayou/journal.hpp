@@ -52,12 +52,34 @@ class NativeJournal {
     static constexpr std::size_t record_bytes =
         std::min(CheckpointBytes, Codec::max_packet_bytes + header_bytes + context_bytes);
     // Packet tag and origin are bytes. Epoch, position and sequence are varints.
-    static constexpr std::size_t commit_bytes = header_bytes + 2 + 3 * 5;
+    static constexpr std::size_t commit_bytes = header_bytes + Codec::max_commit_bytes;
     static_assert(SetupWords <= 4079 / 4);
     static_assert(CheckpointBytes > prefix_bytes + header_bytes && CheckpointBytes <= 4079);
 
   public:
     using RecordType = Record<WordPayload<Words>, Members>;
+
+    /// Worst-case image bytes of one retained operation, one retained seal, and the reserve for one pending commit.
+    static constexpr std::size_t max_operation_record_bytes = header_bytes + Codec::max_operation_bytes;
+    static constexpr std::size_t max_seal_record_bytes = header_bytes + Codec::max_watermark_bytes;
+    static constexpr std::size_t commit_reserve_bytes = commit_bytes;
+
+    /// Bytes of the compact-checkpoint fields for a word-array state, as `compaction_fields` writes them.
+    static constexpr std::size_t compaction_bytes(std::size_t state_words, std::size_t targets) {
+        return 4 * state_words + 4 * 6 + 4 * 5 * Members + targets * (8 + 4 * Members);
+    }
+
+    /**
+     * Largest operation window whose worst-case compact checkpoint fits one record: the prefix, the compaction
+     * fields, `seals` retained seals, and per operation its record plus the reserve for its future commit.
+     */
+    static constexpr std::size_t max_window(std::size_t state_words, std::size_t targets, std::size_t seals) {
+        const auto fixed = prefix_bytes + compaction_bytes(state_words, targets) + seals * max_seal_record_bytes;
+        if (fixed >= CheckpointBytes)
+            return 0;
+
+        return (CheckpointBytes - fixed) / (max_operation_record_bytes + commit_reserve_bytes);
+    }
 
     template <class Source>
     NativeJournal(Source& log, std::uint32_t epoch)

@@ -6,6 +6,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/replicator.hpp"
+#include "bricks/tet/setup_validation.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -81,7 +82,7 @@ class Node {
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
           m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
                    [this](std::uint64_t session) { authorize_root_session(session); }) {
-        if (limit < bayou::OwnerLink<4>::max_packet_bytes)
+        if (limit < bayou::SessionLink::max_packet_bytes)
             throw std::runtime_error("transport cannot fit one Bayou record");
 
         if (!m_services.commitment.select)
@@ -133,15 +134,37 @@ class Node {
         if (!game)
             throw std::runtime_error("game " + setup.game + " is not in the library");
 
-        if (!can_host(*game))
+        const auto index = decode_package_index(m_library.package_source(*game));
+
+        if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        validate(decode_package(m_library.read(*game)), setup);
+        validate(index, setup, seen_hardware());
 
-        const auto id = m_library.put(encode(Session{
-            .nonce = m_random(), .game = *game, .setup = setup_id, .root = m_mac, .root_type = m_root_capability}));
+        // Environment start values are resolved once, here, so that every device starts from the same ones.
+        const auto nonce = m_random();
+        const auto id = m_library.put(encode(Session{.nonce = nonce,
+                                                     .game = *game,
+                                                     .setup = setup_id,
+                                                     .root = m_mac,
+                                                     .root_type = m_root_capability,
+                                                     .environment = resolve_environment(index, setup, m_mac, nonce)}));
         load_session(id, local_ms);
         return id;
+    }
+
+    /**
+     * @brief Root: every problem and warning of a setup with the newest version of its game, for offering setups.
+     * @throws std::runtime_error If the setup or its game is not stored, or the game must be rebuilt.
+     */
+    std::vector<SetupProblem> check_setup(std::uint64_t setup_id) const {
+        const auto setup = decode_setup(m_library.read(setup_id));
+        const auto game = m_library.newest_game(setup.game);
+
+        if (!game)
+            throw std::runtime_error("game " + setup.game + " is not in the library");
+
+        return validate_setup(decode_package_index(m_library.package_source(*game)), setup, m_mac, seen_hardware());
     }
 
     /**
@@ -286,9 +309,15 @@ class Node {
         return m_problem.empty() ? m_device._error : m_problem;
     }
 
-    /// Use when offering games on this root. Peers may still cache and play full games.
+    /// Use when offering games on this root. Peers may still cache and play full games. Superseded package
+    /// versions cannot be hosted: they must be rebuilt.
     bool can_host(std::uint64_t game_id) const {
-        return m_is_root && supports_root(m_root_capability, decode_package(m_library.read(game_id)).required_root);
+        const auto head = m_library.read(game_id, 0, 2);
+
+        if (head.size() < 2 || head[1] < detail::indexed_package_version)
+            return false;
+
+        return can_host(decode_package_index(m_library.package_source(game_id)));
     }
 
     Library& library() {
@@ -304,8 +333,6 @@ class Node {
     }
 
   private:
-    static constexpr const char* legacy_choices = "legacy string choices; runtime setups use numeric values";
-
     std::uint64_t m_mac;
     bool m_is_root;
     RootType m_root_capability;
@@ -336,8 +363,15 @@ class Node {
     Replicator m_replicator;
     Device m_device;
 
+    /// Before every command naming a session; checks adapters against every hardware type heard so far.
     void authorize_root_session(std::uint64_t session_id) const {
         const auto session = decode_session(m_library.read(session_id));
+        const auto index = decode_package_index(m_library.package_source(session.game));
+        check_root_session(session, index, decode_setup(m_library.read(session.setup)), seen_hardware());
+    }
+
+    void check_root_session(const Session& session, const PackageIndex& index, const Setup& setup,
+                            const SeenHardware& seen) const {
         if (!m_is_root)
             throw std::runtime_error("only the root issues commands");
 
@@ -347,40 +381,65 @@ class Node {
         if (!supports_root(m_root_capability, session.root_type))
             throw std::runtime_error("session requires a full root");
 
-        if (!can_host(session.game))
+        if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        validate(decode_package(m_library.read(session.game)), decode_setup(m_library.read(session.setup)));
+        validate(index, setup, seen);
+        check_environment(index, session);
+    }
+
+    bool can_host(const PackageIndex& index) const {
+        return m_is_root && supports_root(m_root_capability, index.required_root);
+    }
+
+    /// Hardware types heard in advertisements, and this board's own.
+    SeenHardware seen_hardware() const {
+        SeenHardware out{{m_mac, m_hardware}};
+
+        for (const auto& [mac, peer] : m_replicator._peers)
+            out.emplace(mac, peer.hardware);
+
+        return out;
     }
 
     /// Why a package cannot run in a runtime session at all, or nothing.
-    static std::optional<std::string> package_problem(const Package& package) {
-        if (package.execution != Package::Execution::BayouJs)
-            return "rebuild this game as a runtime Bayou package";
-
-        if (package.paused_events == Package::PausedEvents::Discard)
+    static std::optional<std::string> package_problem(const PackageIndex& index) {
+        if (index.paused_events == Package::PausedEvents::Discard)
             return "retroactive pause discard is not supported by runtime sessions";
 
         return std::nullopt;
     }
 
     /**
-     * Whole-setup checks that need no device's hardware type. Duplicate MACs never get this far: decoding a setup
-     * rejects them. Row keys, value ranges and adapters per hardware type wait for package metadata.
+     * @throws std::runtime_error Listing every problem of the setup, if any is not a warning.
      */
-    static void validate(const Package& package, const Setup& setup) {
-        if (const auto problem = package_problem(package))
+    void validate(const PackageIndex& index, const Setup& setup, const SeenHardware& seen) const {
+        if (const auto problem = package_problem(index))
             throw std::runtime_error(*problem);
 
-        for (const auto& entry : setup.entries) {
-            const auto known = std::any_of(package.classes.begin(), package.classes.end(),
-                                           [&](const auto& type) { return type.name == entry.class_name; });
-            if (!known)
-                throw std::runtime_error("setup assigns unknown class " + entry.class_name);
+        std::string errors;
 
-            if (!entry.choices.empty())
-                throw std::runtime_error(std::string("setup has ") + legacy_choices);
+        for (const auto& problem : validate_setup(index, setup, m_mac, seen)) {
+            if (problem.warning())
+                continue;
+
+            errors += errors.empty() ? "invalid setup: " : "; ";
+            errors += problem.describe();
         }
+
+        if (!errors.empty())
+            throw std::runtime_error(errors);
+    }
+
+    /// The session must carry exactly the environment values the game declares.
+    static void check_environment(const PackageIndex& index, const Session& session) {
+        const auto matches = std::all_of(index.environment.begin(), index.environment.end(), [&](const auto& init) {
+            return std::any_of(session.environment.begin(), session.environment.end(),
+                               [&](const auto& value) { return value.code == init.code; });
+        });
+
+        if (!matches || session.environment.size() != index.environment.size())
+            throw std::runtime_error("session environment does not match the game");
     }
 
     /// Fetch and keep everything reachable from the register.
@@ -451,115 +510,169 @@ class Node {
         m_problem = std::move(problem);
     }
 
-    /// An object needed now, or nothing while it is not stored yet.
-    std::optional<std::vector<std::uint8_t>> stored(std::uint64_t id, const char* kind) {
+    /// Whether an object needed now is stored; otherwise records what is awaited.
+    bool available(std::uint64_t id, const char* kind) {
         if (m_library.contains(id))
-            return m_library.read(id);
+            return true;
 
         char text[17];
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
         m_problem = std::string("waiting for ") + kind + " " + text;
-        return std::nullopt;
+        return false;
+    }
+
+    /// Why this board's own entry cannot run here, or empty. Whole-setup problems are the root's to report.
+    std::string own_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root) const {
+        std::string out;
+
+        for (const auto& problem : validate_setup(index, setup, root, {{m_mac, m_hardware}})) {
+            const auto own = problem.mac == m_mac || problem.code == SetupProblem::Code::LegacySetup;
+
+            if (problem.warning() || !own)
+                continue;
+
+            out += out.empty() ? "" : "; ";
+            out += problem.text;
+        }
+
+        return out;
     }
 
     /// Session, then setup, then game: an unassigned board stops before it needs the game.
     void attempt(const Register& control) {
-        const auto session_bytes = stored(control.session, "session");
-        if (!session_bytes)
+        if (!available(control.session, "session"))
             return;
 
-        const auto session = decode_session(*session_bytes);
+        const auto session = decode_session(m_library.read(control.session));
+
         if (session.root != control.root)
             throw std::runtime_error("session root does not match run control");
 
-        const auto setup_bytes = stored(session.setup, "setup");
-        if (!setup_bytes)
+        if (!available(session.setup, "setup"))
             return;
 
-        const auto setup = decode_setup(*setup_bytes);
+        const auto setup = decode_setup(m_library.read(session.setup));
         const auto* entry = setup.find(m_mac);
+
         if (!m_is_root && !entry) {
             settle(Status::Unassigned, "unassigned");
             return;
         }
 
-        if (!m_is_root && !entry->choices.empty()) {
-            settle(Status::Invalid, legacy_choices);
-            return;
-        }
-
-        const auto game_bytes = stored(session.game, "game");
-        if (!game_bytes)
+        if (!available(session.game, "game"))
             return;
 
-        const auto package = decode_package(*game_bytes);
-        if (const auto problem = package_problem(package))
+        // Only the index is read here; class code is read range by range as it is loaded.
+        const auto index = decode_package_index(m_library.package_source(session.game));
+
+        if (const auto problem = package_problem(index))
             throw std::runtime_error(*problem);
 
         // Mini-root distributes packages and run control, without replay or archival.
-        if (!supports_root(session.root_type, package.required_root))
+        if (!supports_root(session.root_type, index.required_root))
             throw std::runtime_error("session root does not support this game");
 
+        // Loading never depends on what the root has heard; commands check adapters against that.
         if (m_is_root)
-            authorize_root_session(control.session);
+            check_root_session(session, index, setup, {{m_mac, m_hardware}});
 
         if (!m_is_root) {
-            if (const auto problem = entry_problem(package, *entry, m_hardware)) {
-                settle(Status::Invalid, *problem);
+            if (const auto problem = own_problems(index, setup, session.root); !problem.empty()) {
+                settle(Status::Invalid, problem);
                 return;
             }
+
+            check_environment(index, session);
         }
 
         m_replicate_histories = session.root_type == RootType::Full;
+
         if (!m_is_root || m_replicate_histories)
-            open_histories(control, session, setup, package);
+            open_histories(control, session, setup, index);
 
         m_library.touch(session.game);
         settle(Status::Loaded, "");
     }
 
-    void open_histories(const Register& control, const Session& session, const Setup& setup, const Package& package) {
+    /**
+     * Class code for this run. A board loads its class's logic and its adapter. The root loads logic only for the
+     * classes other devices play, and loads its own class again with its adapter, if it has one, for its own part.
+     */
+    void load_games(const Session& session, const Setup& setup, const PackageIndex& index) {
+        const auto code = m_library.package_code(session.game);
+        const auto* own = setup.find(m_mac);
+        const auto own_class = own ? index.find_class(own->class_name) : std::nullopt;
+
+        if (own && !own_class)
+            throw std::runtime_error("unknown assigned class");
+
+        if (m_is_root) {
+            bayou::ResidentGames<>::Selection replayed;
+
+            for (const auto& entry : setup.entries) {
+                const auto selected = index.find_class(entry.class_name);
+
+                if (!selected)
+                    throw std::runtime_error("unknown assigned class");
+
+                if (entry.mac != m_mac)
+                    replayed.set(*selected);
+            }
+
+            const auto& limits = m_services.memory;
+            const auto engines = replayed.count() + (own ? 1 : 0);
+
+            if (!limits.class_arena_bytes || engines > limits.total_arena_bytes / limits.class_arena_bytes)
+                throw std::runtime_error("session exceeds the root's JS arena budget");
+
+            if (replayed.any())
+                m_classes = std::make_unique<bayou::ResidentGames<>>(index, code, limits, replayed);
+        }
+
+        if (!own)
+            return;
+
+        const auto arena = m_is_root ? m_services.memory.class_arena_bytes : bayou::SessionGame::arena_bytes;
+        m_game = bayou::load_class<bayou::SessionGame>(index, code, *own_class,
+                                                       index.adapter_range(*own_class, m_hardware), arena);
+    }
+
+    void open_histories(const Register& control, const Session& session, const Setup& setup,
+                        const PackageIndex& index) {
+        if (m_is_root && !m_services.open_history)
+            throw std::runtime_error("root requires a durable owner-history provider");
+
+        load_games(session, setup, index);
+
         std::vector<const Setup::Entry*> entries;
+
         for (const auto& entry : setup.entries)
             entries.push_back(&entry);
 
         std::sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->mac < b->mac; });
 
-        if (m_is_root) {
-            if (!m_services.open_history)
-                throw std::runtime_error("root requires a durable owner-history provider");
+        // Every owner starts from the environment values the root resolved for this session.
+        std::vector<bayou::SetupEntry> external;
 
-            m_classes = std::make_unique<bayou::ResidentGames<>>(package, m_hardware, m_services.memory);
-        }
+        for (const auto& value : session.environment)
+            external.push_back({.key = value.code, .value = value.value});
 
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];
+
             if (!m_is_root && entry.mac != m_mac)
                 continue;
 
-            const auto selected = std::find_if(package.classes.begin(), package.classes.end(),
-                                               [&](const auto& cls) { return cls.name == entry.class_name; });
-            if (selected == package.classes.end())
-                throw std::runtime_error("unknown assigned class");
-
-            if (!entry.choices.empty())
-                throw std::runtime_error(legacy_choices);
-
-            const auto class_id = static_cast<std::uint32_t>(selected - package.classes.begin() + 1);
+            const auto class_id = static_cast<std::uint32_t>(*index.find_class(entry.class_name) + 1);
             const auto owner_id = static_cast<std::uint32_t>(i + 2);
-            if (!m_is_root)
-                m_game = std::make_unique<bayou::SessionGame>(package, entry.class_name, m_hardware);
-
-            auto& game = m_is_root ? m_classes->at(class_id) : *m_game;
+            auto& game = entry.mac == m_mac ? *m_game : m_classes->at(class_id);
             std::vector<bayou::SetupEntry> row;
+
             for (const auto& value : entry.values)
                 row.push_back({.key = value.key, .value = value.value});
 
-            std::vector<bayou::SetupEntry> external;
-            for (const auto& value : entry.environment)
-                external.push_back({.key = value.key, .value = value.value});
-
             std::array<std::uint8_t, 6> mac{};
+
             for (unsigned byte = 0; byte < 6; ++byte)
                 mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
 
@@ -576,10 +689,12 @@ class Node {
                 .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; }};
             auto history = m_is_root ? m_services.open_history(game, config)
                                      : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
+
             if (!history)
                 throw std::runtime_error("owner-history provider returned no history");
 
             m_device.recovered_time(history->recovered_time());
+
             if (entry.mac == m_mac)
                 m_local = history.get();
 
