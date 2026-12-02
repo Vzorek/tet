@@ -292,11 +292,11 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
         if (peer.progress.committed >= local.committed)
             return std::nullopt;
 
-        const auto id = store.committed_id(peer.progress.committed);
-        if (!id || id->origin >= Members || id->sequence > peer.progress.received[id->origin])
+        const auto commit = store.committed(peer.progress.committed);
+        if (!commit || commit->id.origin >= Members || commit->id.sequence > peer.progress.received[commit->id.origin])
             return std::nullopt;
 
-        return m_codec.encode(Commit{peer.progress.committed, *id}, output);
+        return m_codec.encode(*commit, output);
     }
 };
 

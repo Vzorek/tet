@@ -4,11 +4,14 @@
 #include <cstdlib>
 #include <iostream>
 #include <source_location>
+#include <vector>
 
 /*
- * The operation window is derived from the largest compact checkpoint. This test builds the worst case for real:
- * every varint at its five-byte maximum, every optional field present, all seals retained. A window of operations
- * compacts into one record; one operation more does not. It also prints the host RAM of one device session.
+ * An owner history has `session_window` RAM slots, and its journal admits an operation only while the compact
+ * checkpoint that would replace the image still fits one 4,079-byte record with it, counting real record sizes and
+ * the real commit each pending operation will need. These tests fill histories with small, worst-case and mixed
+ * operations and check the exact counts, compaction, recovery and peer backpressure. They also print the host RAM
+ * of one device session.
  */
 namespace {
 
@@ -21,20 +24,30 @@ using bricks::chronicler::Chronicler;
 using State = std::array<std::uint32_t, limits::fields>;
 using Payload = bayou::WordPayload<limits::payload_words>;
 using Journal = bayou::DeviceJournal;
+using Codec = bayou::PacketCodec<limits::members, limits::payload_words>;
+using Replica = bayou::Replica<State, Payload, limits::members, bayou::session_window, limits::targets, limits::seals>;
 // One more seal than the device keeps: the extra one is retired by the compaction under test.
-template <std::size_t Window>
-using FillReplica = bayou::Replica<State, Payload, limits::members, Window, limits::targets, limits::seals + 1>;
+using SealReplica =
+    bayou::Replica<State, Payload, limits::members, bayou::session_window, limits::targets, limits::seals + 1>;
+using SetupWords = std::span<std::uint32_t, bayou::SessionGame::setup_words>;
+using SetupValues = std::span<const std::uint32_t, bayou::SessionGame::setup_words>;
 
 constexpr std::uint32_t max_word = 0xffff'ffff;
 // Smallest value whose varint takes five bytes.
 constexpr std::uint32_t base = 1u << 28;
-constexpr bayou::Epoch<2> epoch{.epoch = max_word, .members = {11, 22}, .authority = 0};
+constexpr std::size_t record_header_bytes = 6;
+constexpr std::size_t prefix_bytes = 8 + 4 * limits::members + 2 + 4 * bayou::SessionGame::setup_words;
+constexpr std::size_t fields_bytes = Journal::compaction_bytes(limits::fields, limits::targets);
+constexpr bayou::Epoch<2> worst_epoch{.epoch = max_word, .members = {11, 22}, .authority = 0};
+constexpr bayou::Epoch<2> epoch{.epoch = 7, .members = {11, 22}, .authority = 0};
 constexpr bayou::Application<State, Payload> application{
     .initial = {},
     .apply = [](State&, const Payload&, const bayou::ExecutionContext&) {},
     .requires_initialization = true,
 };
 constexpr bayou::CommitPolicy never{.select = bayou::CommitPolicy::watermark};
+constexpr bayou::CommitPolicy immediate{.select = bayou::CommitPolicy::immediate};
+constexpr std::size_t flash_bytes = 8 * 4096;
 
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
     if (!condition) {
@@ -47,17 +60,232 @@ bool forget(void*, const auto&) {
     return true;
 }
 
-constexpr std::size_t worst_image(std::size_t operations) {
-    constexpr auto setup_bytes = 2 + 4 * bayou::SessionGame::setup_words;
-    constexpr auto context_bytes = 8 + 4 * limits::members;
-    return context_bytes + setup_bytes + Journal::compaction_bytes(limits::fields, limits::targets) +
-           limits::seals * Journal::max_seal_record_bytes + operations * Journal::max_operation_record_bytes;
+template <class Target> bool recover(Journal& journal, Target& replica) {
+    return journal.recover(
+        replica,
+        [](SetupWords words) {
+            std::ranges::fill(words, max_word);
+            return true;
+        },
+        [](Target& target, SetupValues) {
+            const std::array<std::uint32_t, limits::targets> stable{};
+            return target.initialize(State{}, stable);
+        });
 }
 
-struct Filled {
-    WriteResult compaction;
-    std::size_t image_bytes;
+std::array<bayou::Lattice, limits::targets> maxima() {
+    std::array<bayou::Lattice, limits::targets> targets{};
+    targets.fill(bayou::Lattice::Maximum);
+    return targets;
+}
+
+/** One board's flash, journal and replica; `restart` rebuilds the last two from flash as a power cycle does. */
+class Board {
+  public:
+    Board(bayou::Origin local, bayou::CommitPolicy policy) : m_local(local), m_policy(policy) {
+        m_log.emplace(Chronicler::create(&m_flash, 1, false));
+        start();
+    }
+
+    void restart() {
+        m_replica.reset();
+        m_journal.reset();
+        m_log.reset();
+        auto log = Chronicler::load(&m_flash, 1, false);
+        require(log.has_value(), "reload the board's log");
+        m_log.emplace(std::move(*log));
+        start();
+    }
+
+    Journal& journal() {
+        return *m_journal;
+    }
+
+    Replica& replica() {
+        return *m_replica;
+    }
+
+    const Replica& replica() const {
+        return *m_replica;
+    }
+
+    /// The board's next receipt time.
+    bayou::TimePoint tick() {
+        return ++m_now;
+    }
+
+    /// Bytes the admission check adds up: the compact image plus the reserve for owed commits.
+    std::size_t charged() const {
+        return m_journal->compact_image_bytes() + m_journal->reserved_bytes();
+    }
+
+  private:
+    esp_partition_t m_flash{flash_bytes};
+    std::optional<Chronicler> m_log;
+    std::optional<Journal> m_journal;
+    std::optional<Replica> m_replica;
+    bayou::Origin m_local;
+    bayou::CommitPolicy m_policy;
+    bayou::TimePoint m_now = 0;
+
+    void start() {
+        m_journal.emplace(*m_log, epoch.epoch);
+        m_replica.emplace(epoch, m_local, application, maxima(), m_policy, Journal::persist, &*m_journal);
+        require(recover(*m_journal, *m_replica), "recover the board's journal");
+    }
 };
+
+Payload small_payload() {
+    Payload payload{};
+    payload[0] = 1;
+    payload[1] = 2;
+    return payload;
+}
+
+Payload large_payload() {
+    Payload payload{};
+    payload.fill(max_word);
+    return payload;
+}
+
+/** Image bytes of a retained operation and of the commit reserved for it, encoded independently of the journal. */
+struct Cost {
+    std::size_t record;
+    std::size_t reserve;
+};
+
+Cost cost_of(const Replica::OperationType& operation) {
+    const Codec codec(epoch.epoch);
+    std::array<std::uint8_t, Codec::max_packet_bytes> packet{};
+    const auto record = codec.encode(operation, packet);
+    const bayou::Commit commit{.position = max_word - 1, .id = operation.id};
+    const auto reserve = codec.encode(commit, packet);
+    require(record && reserve, "encode the operation and its commit");
+    return {.record = record_header_bytes + *record, .reserve = record_header_bytes + *reserve};
+}
+
+/** Submit `payloads` in turn until the journal refuses one; returns how many were admitted. */
+std::size_t fill(Board& board, auto&& payload_for) {
+    std::size_t admitted = 0;
+    while (true) {
+        const auto result = board.replica().submit(payload_for(admitted), board.tick());
+        if (result == Result::Full)
+            return admitted;
+
+        require(result == Result::Applied, "admit an operation until the checkpoint is full");
+        ++admitted;
+    }
+}
+
+/**
+ * How many of the board's operations fit the checkpoint, from the empty compact image the journal starts with, each
+ * at the cost the codec gives it. The refused operation, never stored, costs what the admitted one `period` before it
+ * did: the payloads repeat with that period and no varint grows meanwhile.
+ */
+std::size_t predicted(const Board& board, std::size_t admitted, std::size_t period) {
+    std::vector<Cost> costs;
+    for (std::uint32_t k = 1; k <= admitted; ++k)
+        costs.push_back(cost_of(*board.replica().operation({.origin = 1, .sequence = k})));
+
+    costs.push_back(costs[costs.size() - period]);
+
+    std::size_t used = prefix_bytes + fields_bytes;
+    std::size_t count = 0;
+    for (const auto cost : costs) {
+        if (used + cost.record + cost.reserve > limits::checkpoint_bytes)
+            break;
+
+        used += cost.record + cost.reserve;
+        ++count;
+    }
+
+    return count;
+}
+
+/** Deliver the root's commits for the device's first `count` operations. */
+void commit_from_root(Board& device, std::uint32_t count) {
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const bayou::Commit commit{.position = k, .id = {.origin = 1, .sequence = k + 1}};
+        require(device.replica().receive(commit, device.tick()) == Result::Applied, "a pending commit always fits");
+    }
+}
+
+void small_events_fill_the_checkpoint() {
+    Board device(1, never);
+    const auto admitted = fill(device, [](std::size_t) { return small_payload(); });
+    const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
+    require(admitted == predicted(device, admitted, 1), "admit exactly what the checkpoint holds");
+    require(admitted == 89, "small events: 89 operations");
+    require(small.record == 22 && small.reserve == 15, "a small event costs its 22-byte record and 15-byte commit");
+    require(device.replica().retained_operations() == admitted, "every admitted operation is retained");
+    require(device.charged() <= limits::checkpoint_bytes &&
+                device.charged() + small.record + small.reserve > limits::checkpoint_bytes,
+            "the refused operation is the first that does not fit");
+
+    commit_from_root(device, static_cast<std::uint32_t>(admitted));
+    require(device.journal().compact(device.replica(), device.replica().progress().committed,
+                                     forget<Replica::OperationType>) == WriteResult::Accepted,
+            "the full window compacts");
+    require(device.replica().retained_operations() == 0 && device.journal().reserved_bytes() == 0 &&
+                device.journal().image_bytes() == prefix_bytes + fields_bytes,
+            "compaction leaves only the prefix and the compaction fields");
+    require(device.replica().submit(small_payload(), device.tick()) == Result::Applied, "compaction frees the window");
+
+    const auto charged = device.charged();
+    device.restart();
+    require(device.charged() == charged && device.journal().compact_image_bytes() == device.journal().image_bytes(),
+            "recovery of a compact checkpoint knows it already carries the compaction fields");
+    std::cout << "small events (" << small.record << " B record + " << small.reserve
+              << " B commit reserve): " << admitted << " retained, " << device.journal().image_bytes()
+              << " B after compaction\n";
+}
+
+void mixed_events_are_counted_at_their_size() {
+    Board device(1, never);
+    const auto payload_for = [](std::size_t k) { return k % 3 == 2 ? large_payload() : small_payload(); };
+    const auto admitted = fill(device, payload_for);
+    const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
+    const auto large = cost_of(*device.replica().operation({.origin = 1, .sequence = 3}));
+    require(large.record > small.record + 30, "large events are larger");
+    require(admitted == predicted(device, admitted, 3), "admit exactly what the checkpoint holds of mixed sizes");
+    require(admitted == 69, "mixed events: 69 operations");
+
+    commit_from_root(device, static_cast<std::uint32_t>(admitted));
+    require(device.journal().compact(device.replica(), device.replica().progress().committed,
+                                     forget<Replica::OperationType>) == WriteResult::Accepted,
+            "the mixed window compacts");
+    std::cout << "mixed events (two of " << small.record << " B, one of " << large.record << " B): " << admitted
+              << " retained\n";
+}
+
+/** Fill, commit part, optionally restart, then fill again: returns the total admitted. */
+std::size_t refill(bool restart) {
+    Board device(1, never);
+    const auto first = fill(device, [](std::size_t) { return small_payload(); });
+    commit_from_root(device, static_cast<std::uint32_t>(first / 2));
+    const auto image = device.journal().image_bytes();
+    const auto compact = device.journal().compact_image_bytes();
+    const auto reserved = device.journal().reserved_bytes();
+
+    if (restart) {
+        device.restart();
+        require(device.journal().image_bytes() == image && device.journal().compact_image_bytes() == compact &&
+                    device.journal().reserved_bytes() == reserved,
+                "recovery restores the image, compact image and commit reserve byte for byte");
+        require(device.replica().retained_operations() == first, "recovery restores every retained operation");
+    }
+
+    // Each commit frees its reserve less the commit record, so a few more operations fit.
+    const auto second = fill(device, [](std::size_t) { return small_payload(); });
+    require(second > 0, "commits free part of their reserve");
+    return first + second;
+}
+
+void recovery_preserves_the_accounting() {
+    const auto uninterrupted = refill(false);
+    require(refill(true) == uninterrupted, "a restart admits exactly what an uninterrupted board admits");
+    std::cout << "half committed, with and without a restart: " << uninterrupted << " admitted\n";
+}
 
 /** Archive lookup for the compacted prefix: every retired operation was a settled stable contribution. */
 bool archived(void*, bayou::OperationId id, bayou::Operation<Payload, limits::members>& operation) {
@@ -68,28 +296,40 @@ bool archived(void*, bayou::OperationId id, bayou::Operation<Payload, limits::me
     return true;
 }
 
-template <std::size_t Window> Filled fill() {
-    using Replica = FillReplica<Window>;
-    esp_partition_t flash(8 * 4096);
+SealReplica::OperationType worst_operation(std::uint32_t k) {
+    SealReplica::OperationType operation{};
+    operation.id = {.origin = 1, .sequence = base + k};
+    operation.timestamp = base + 1000 + 10 * k;
+    operation.dependencies = {base, base + k - 1};
+    operation.payload.fill(max_word);
+    operation.stable = {.authorization = bayou::Authorization::Stable,
+                        .target = 0,
+                        .value = max_word,
+                        .threshold = 1,
+                        .threshold_value = max_word,
+                        .requires_id = {.origin = 1, .sequence = base + k - 1}};
+    return operation;
+}
+
+constexpr std::size_t worst_image(std::size_t operations) {
+    return prefix_bytes + fields_bytes + limits::seals * Journal::max_seal_record_bytes +
+           operations * Journal::max_operation_record_bytes;
+}
+
+/*
+ * The worst case built for real: every varint at its five-byte maximum, every optional field present, all seals
+ * retained. Admission stops at `worst_case_operations`, that window compacts into exactly the predicted image, and
+ * the next operation is still refused.
+ */
+void worst_case_events_compact() {
+    esp_partition_t flash(flash_bytes);
     auto log = Chronicler::create(&flash, 1, false);
-    Journal journal(log, epoch.epoch);
-    std::array<bayou::Lattice, limits::targets> targets{};
-    targets.fill(bayou::Lattice::Maximum);
-    Replica replica(epoch, 0, application, targets, never, Journal::persist, &journal);
-    require(journal.recover(
-                replica,
-                [](std::span<std::uint32_t, bayou::SessionGame::setup_words> words) {
-                    std::ranges::fill(words, max_word);
-                    return true;
-                },
-                [](Replica& target, std::span<const std::uint32_t, bayou::SessionGame::setup_words>) {
-                    const std::array<std::uint32_t, limits::targets> stable{};
-                    return target.initialize(State{}, stable);
-                }),
-            "recover an empty journal");
+    Journal journal(log, worst_epoch.epoch);
+    SealReplica replica(worst_epoch, 0, application, maxima(), never, Journal::persist, &journal);
+    require(recover(journal, replica), "recover an empty journal");
 
     // A compacted prefix of 2^28 operations from each member puts sequences and timestamps at five bytes.
-    typename Replica::Compaction plan{};
+    SealReplica::Compaction plan{};
     plan.committed_state.fill(max_word);
     plan.committed_count = 2 * base;
     plan.publication_revision = 1 + 2 * plan.committed_count;
@@ -103,22 +343,7 @@ template <std::size_t Window> Filled fill() {
     replica.finish_compaction_restore();
     replica.bind_archive_lookup(archived, nullptr);
 
-    for (std::uint32_t k = 1; k <= Window; ++k) {
-        typename Replica::OperationType operation{};
-        operation.id = {.origin = 1, .sequence = base + k};
-        operation.timestamp = base + 1000 + 10 * k;
-        operation.dependencies = {base, base + k - 1};
-        operation.payload.fill(max_word);
-        operation.stable = {.authorization = bayou::Authorization::Stable,
-                            .target = 0,
-                            .value = max_word,
-                            .threshold = 1,
-                            .threshold_value = max_word,
-                            .requires_id = {.origin = 1, .sequence = base + k - 1}};
-        require(replica.receive(operation, operation.timestamp) == Result::Applied, "admit a worst-case operation");
-    }
-
-    const auto now = base + 1000 + 10 * Window + 1;
+    const auto now = base + 2000;
     for (std::uint32_t k = 1; k <= limits::seals; ++k) {
         const bayou::Watermark seal{.origin = 1, .sequence = base + k, .timestamp = base + 1000 + 10 * k + 1};
         require(replica.receive(seal, now) == Result::Applied, "admit a worst-case seal");
@@ -127,40 +352,98 @@ template <std::size_t Window> Filled fill() {
     // The covered seal is what the compaction retires; it leaves the image.
     const bayou::Watermark covered{.origin = 1, .sequence = base, .timestamp = base + 100};
     require(replica.receive(covered, now) == Result::Applied, "admit a seal covered by the prefix");
-    const auto result = journal.compact(replica, replica.progress().committed, forget<typename Replica::OperationType>);
-    return {.compaction = result, .image_bytes = journal.image_bytes()};
+
+    std::uint32_t admitted = 0;
+    while (replica.receive(worst_operation(admitted + 1), now) == Result::Applied)
+        ++admitted;
+
+    constexpr auto expected = bayou::session_worst_case_operations;
+    require(admitted == expected, "admit exactly the worst-case operations");
+    require(replica.receive(worst_operation(admitted + 1), now) == Result::Full, "the next one is refused as Full");
+    require(journal.reserved_bytes() == expected * Journal::max_commit_reserve_bytes,
+            "every worst-case commit reserve takes 23 bytes");
+
+    const auto result = journal.compact(replica, replica.progress().committed, forget<SealReplica::OperationType>);
+    require(result == WriteResult::Accepted, "a full window of worst-case records compacts");
+    require(journal.image_bytes() == worst_image(expected), "every record and field takes its worst-case size");
+    require(replica.receive(worst_operation(admitted + 1), now) == Result::Full,
+            "after compaction the next worst-case operation still does not fit");
+
+    std::cout << "worst-case events: " << admitted << " retained; compact image " << journal.image_bytes() << " B + "
+              << journal.reserved_bytes() << " B commit reserve of " << limits::checkpoint_bytes
+              << " B; one more needs " << worst_image(expected + 1) + (expected + 1) * Journal::max_commit_reserve_bytes
+              << " B\n";
 }
 
-void window_is_the_largest_that_fits() {
-    constexpr auto window = bayou::session_window;
-    static_assert(worst_image(window) + window * Journal::commit_reserve_bytes <= limits::checkpoint_bytes);
-    static_assert(worst_image(window + 1) + (window + 1) * Journal::commit_reserve_bytes > limits::checkpoint_bytes);
+/*
+ * A peer's operation that does not fit is refused, not dropped: the receiver neither stores nor acknowledges it, so
+ * the sender keeps it and sends it again, and it is admitted once a compaction frees space.
+ */
+void remote_operations_wait_for_space() {
+    Board root(0, immediate);
+    Board device(1, never);
+    const auto root_admitted = fill(root, [](std::size_t) { return small_payload(); });
+    const auto full_image = root.journal().image_bytes();
+    require(device.replica().submit(small_payload(), device.tick()) == Result::Applied,
+            "the device admits its own operation");
 
-    const auto fits = fill<window>();
-    require(fits.compaction == WriteResult::Accepted, "a full window of worst-case records compacts");
-    require(fits.image_bytes == worst_image(window), "every record and field takes its worst-case size");
+    constexpr bayou::DeltaTiming timing{.minimum_ms = 100, .heartbeat_ms = 1000, .jitter_ms = 0};
+    bayou::SessionLink root_link(epoch, 0, 1, timing);
+    bayou::SessionLink device_link(epoch, 1, 1, timing);
+    require(root_link.observe(root_link.peer()) && device_link.observe(device_link.peer()),
+            "the peers know each other");
 
-    const auto over = fill<window + 1>();
-    require(over.compaction == WriteResult::Full, "one more worst-case operation does not fit");
-    std::cout << "window " << window << ": worst compact image " << fits.image_bytes << " B + "
-              << window * Journal::commit_reserve_bytes << " B commit reserve of " << limits::checkpoint_bytes << " B; "
-              << window + 1 << " operations need "
-              << worst_image(window + 1) + (window + 1) * Journal::commit_reserve_bytes << " B\n";
+    std::uint32_t now = 10'000;
+    std::size_t refused = 0;
+    const auto exchange = [&](std::uint32_t until) {
+        std::array<std::uint8_t, bayou::link_datagram_bytes> buffer{};
+        for (; now < until; now += 50) {
+            if (const auto sent = device_link.poll(device.replica(), now, buffer)) {
+                if (!root_link.receive(root.replica(), epoch.members[1], now, std::span(buffer).first(sent->bytes)))
+                    ++refused;
+            }
+
+            if (const auto sent = root_link.poll(root.replica(), now, buffer))
+                device_link.receive(device.replica(), epoch.members[0], now, std::span(buffer).first(sent->bytes));
+        }
+    };
+
+    exchange(20'000);
+    require(root.replica().progress().received[1] == 0, "the full root does not admit the device's operation");
+    require(root.journal().image_bytes() == full_image, "nothing was written for it");
+    require(refused >= 2, "the device sends it again while the root refuses it");
+    require(device.replica().operation({.origin = 1, .sequence = 1}), "the device keeps its operation");
+
+    while (root.replica().commit(now) == Result::Applied) {
+    }
+
+    require(root.journal().compact(root.replica(), root.replica().progress().committed,
+                                   forget<Replica::OperationType>) == WriteResult::Accepted,
+            "the root compacts its committed prefix");
+    exchange(30'000);
+    require(root.replica().progress().received[1] == 1, "the retransmitted operation is admitted after compaction");
+    std::cout << "a full root (" << root_admitted << " operations) refused the device's operation " << refused
+              << " times and admitted it after compaction\n";
 }
 
 void print_session_ram() {
     using Wider = bayou::Replica<bayou::SessionGame::State, bayou::SessionGame::Payload, limits::members,
                                  bayou::session_window + 1, limits::targets, limits::seals, bayou::SessionGame::App>;
     std::cout << "host per-slot replica bytes " << sizeof(Wider) - sizeof(bayou::SessionReplica) << '\n'
-              << "host SessionReplica " << sizeof(bayou::SessionReplica) << ", DeviceJournal " << sizeof(Journal)
-              << ", SessionLink " << sizeof(bayou::SessionLink) << ", DeviceSession " << sizeof(bayou::DeviceSession)
-              << ", SessionGame without its JS arena " << sizeof(bayou::SessionGame) << '\n';
+              << "host SessionReplica (" << bayou::session_window << " slots) " << sizeof(bayou::SessionReplica)
+              << ", DeviceJournal " << sizeof(Journal) << ", SessionLink " << sizeof(bayou::SessionLink)
+              << ", DeviceSession " << sizeof(bayou::DeviceSession) << ", SessionGame without its JS arena "
+              << sizeof(bayou::SessionGame) << '\n';
 }
 
 } // namespace
 
 int main() {
-    window_is_the_largest_that_fits();
+    small_events_fill_the_checkpoint();
+    mixed_events_are_counted_at_their_size();
+    recovery_preserves_the_accounting();
+    worst_case_events_compact();
+    remote_operations_wait_for_space();
     print_session_ram();
     std::cout << "bayou window tests passed\n";
 }

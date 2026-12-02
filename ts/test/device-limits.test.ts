@@ -58,6 +58,19 @@ test("a class at every device limit fits, one more of each is refused", () => {
   ]);
 });
 
+test("a timed event leaves one payload word for its recorded game time", () => {
+  const timed = (words: number) => {
+    const built = game({ words });
+    built.operations[0].timed = true;
+    return deviceLimitProblems(built).map(p => p.message);
+  };
+  assert.deepEqual(timed(deviceLimits.payloadWords - 2), []);
+  assert.deepEqual(timed(deviceLimits.payloadWords - 1), [
+    "Event player.e0 records 7 input words; a board accepts at most 6 " +
+      "(8 payload words, one of them the event code, one its recorded game time)",
+  ]);
+});
+
 test("the runtime build reports an event that records too many input words at the event", async () => {
   const temp = await mkdtemp(join(tmpdir(), "tet-device-limits-"));
   try {

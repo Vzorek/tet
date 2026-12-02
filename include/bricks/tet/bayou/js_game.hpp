@@ -8,6 +8,7 @@
 #include <jac/machine/functionFactory.h>
 #include <jac/machine/machine.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -16,6 +17,16 @@
 #include <string>
 
 namespace bricks::tet::bayou {
+
+/**
+ * @brief Time as one board sees it while it handles hardware input or renders. Never replicated.
+ *
+ * Rules never read it: a timed event records the game time once, and replay reads that record.
+ */
+struct BoardTime {
+    std::uint64_t now = 0;  ///< The board's local clock in ms, a hardware value.
+    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this board's timeline.
+};
 
 /**
  * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
@@ -223,8 +234,11 @@ class JsGame {
             });
     }
 
-    /** Hardware adapters record input words once; replay never invokes them. */
-    std::optional<Payload> input(const std::string& event, const State& state) {
+    /**
+     * Hardware adapters record input words once; replay never invokes them. The adapter is called as
+     * `adapter(event, now)` and can read the board's game time; a timed event records that game time.
+     */
+    std::optional<Payload> input(const std::string& event, const State& state, BoardTime time) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -232,9 +246,9 @@ class JsGame {
             throw std::runtime_error("recursive game invocation");
 
         auto snapshot = state;
-        Invocation active(*this, snapshot);
+        Invocation active(*this, snapshot, time.game);
         m_machine.resetWatchdog();
-        const auto values = m_adapter->template call<jac::Array>(event);
+        const auto values = m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
         if (values.length() == 0)
             return std::nullopt;
 
@@ -245,10 +259,93 @@ class JsGame {
         for (std::uint32_t i = 0; i < values.length(); ++i)
             payload[i] = word(values.template get<double>(i));
 
-        if (!valid_payload(payload))
+        // Recorded times follow the inputs; an adapter cannot supply them.
+        if (!valid_payload(payload) || (reserved_words(payload) && values.length() > input_end(payload)))
             throw std::runtime_error("invalid adapter event payload");
 
+        return record_time(payload, time.game);
+    }
+
+    /**
+     * Write the game time into a timed event's time word; any other payload is returned unchanged.
+     * Every local submission passes through `record`, so the recorded time is always the creating board's.
+     */
+    Payload record_time(Payload payload, std::uint32_t game_time) const {
+        if (const auto index = recorded_time_word(payload); index < Words)
+            payload[index] = game_time;
+
         return payload;
+    }
+
+    /**
+     * Write what the creating board records: its game time into a timed event, and, in a game that discards events
+     * made while paused, the session clock into every event. See tet/docs/runtime.md#paused-events.
+     */
+    Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
+        payload = record_time(payload, game_time);
+
+        if (const auto index = creation_word(payload); index < Words)
+            payload[index] = session_time;
+
+        return payload;
+    }
+
+    /**
+     * Every event records the session clock at its creation, in the word after its inputs and its game time, so an
+     * authority can tell whether the run was paused then. Called once after loading, for discard games.
+     * @throws std::runtime_error If an event leaves no word for it.
+     */
+    void record_creation() {
+        for (std::size_t i = 0; i < m_event_count; ++i) {
+            const auto& event = m_events[i];
+            if (event.input_words + 2u + event.timed > Words)
+                throw std::runtime_error("an event leaves no payload word for its creation time");
+        }
+
+        m_creation = true;
+    }
+
+    bool records_creation() const {
+        return m_creation;
+    }
+
+    /// Session clock at which a valid event was created, in a game that records it.
+    std::optional<TimePoint> created(const Payload& payload) const {
+        const auto index = creation_word(payload);
+        if (index == Words)
+            return std::nullopt;
+
+        return payload[index];
+    }
+
+    /// Whether any event makes a stable (irreversible) contribution.
+    bool has_stable_events() const {
+        return std::any_of(m_events.begin(), m_events.begin() + m_event_count,
+                           [](const Event& event) { return event.stable.authorization != Authorization::None; });
+    }
+
+    /**
+     * The scheduled event that is due at this game time, as its board submits it: the one whose due-time field holds
+     * the earliest nonzero time not after `game_time`. Its guard and recorded time are checked like any event's.
+     */
+    std::optional<Payload> due(const State& state, std::uint32_t game_time) const {
+        std::optional<Payload> out;
+        std::uint32_t earliest = 0;
+
+        for (std::size_t i = 0; i < m_event_count; ++i) {
+            const auto field = m_events[i].due_field;
+            if (field == no_due_field)
+                continue;
+
+            const auto at = state[field];
+            if (at == 0 || at > game_time || (out && at >= earliest))
+                continue;
+
+            out = Payload{static_cast<std::uint32_t>(i + 1)};
+            earliest = at;
+        }
+
+        return out;
     }
 
     bool has_renderer() const {
@@ -256,17 +353,18 @@ class JsGame {
     }
 
     /**
-     * Renderer sees a read-only snapshot and cannot emit replicated mutations.
-     * `paused` is presentation context only; actions and replay never receive it.
+     * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
+     * `renderer(paused, now)`. The pause, `now` and the game time are presentation context only;
+     * actions and replay never receive them.
      */
-    std::string render(const State& state, bool paused) {
+    std::string render(const State& state, bool paused, BoardTime time) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
-        Invocation active(*this, snapshot);
+        Invocation active(*this, snapshot, time.game);
         m_machine.resetWatchdog();
-        return m_renderer->template call<std::string>(paused);
+        return m_renderer->template call<std::string>(paused, static_cast<double>(time.now));
     }
 
   private:
@@ -279,25 +377,32 @@ class JsGame {
         bool readonly = false;
     };
 
+    static constexpr std::uint16_t no_due_field = 0xffff;
+
     struct Event {
         StableContribution stable{};
         std::uint16_t capture_begin = 0;
         std::uint16_t capture_count = 0;
         std::uint16_t input_words = 0;
+        std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
         bool reject_on_submit = false;
+        bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
     };
 
     // Clears borrowed transaction pointers even when JS throws or times out.
     class Invocation {
       public:
-        Invocation(JsGame& game, State& state) : m_game(game) {
+        /// @param game_time The board's game time, given only to adapters and renderers.
+        Invocation(JsGame& game, State& state, std::optional<std::uint32_t> game_time = std::nullopt) : m_game(game) {
             game.m_state = &state;
+            game.m_game_time = game_time;
         }
 
         ~Invocation() {
             m_game.m_state = nullptr;
             m_game.m_payload = nullptr;
             m_game.m_mutable = false;
+            m_game.m_game_time.reset();
         }
 
       private:
@@ -324,8 +429,10 @@ class JsGame {
     State* m_state = nullptr;
     const Payload* m_payload = nullptr;
     ExecutionContext m_context{};
+    std::optional<std::uint32_t> m_game_time; ///< Set only while an adapter or renderer runs.
     bool m_mutable = false;
     bool m_valid = false;
+    bool m_creation = false; ///< Every event records its session clock creation time (discard games).
 
     static std::uint32_t word(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0xffffffffu || std::floor(value) != value)
@@ -457,6 +564,9 @@ class JsGame {
                 throw std::runtime_error("capture capacity or ordering");
 
             auto& operation = m_events[m_event_count - 1];
+            if (operation.timed)
+                throw std::runtime_error("captures must be defined before the recorded time");
+
             const RandomCapture capture{.code = word(code),
                                         .min = word(min),
                                         .max = word(max),
@@ -477,6 +587,34 @@ class JsGame {
             ++operation.capture_count;
             if (capture.payload_word)
                 operation.input_words += capture.count;
+        }));
+        // The time word follows the recorded inputs, so an event defines it after its captures.
+        module.addExport("recordTime", ff.newFunction([this](double event) {
+            registration(Phase::Logic);
+            if (word(event) != m_event_count || m_event_count == 0)
+                throw std::runtime_error("recorded time ordering");
+
+            auto& operation = m_events[m_event_count - 1];
+            if (operation.timed || operation.stable.authorization != Authorization::None ||
+                operation.input_words + 2u > Words)
+                throw std::runtime_error("invalid recorded time descriptor");
+
+            operation.timed = true;
+        }));
+        // A scheduled event's board submits it once the game time reaches the time in its due field.
+        module.addExport("schedule", ff.newFunction([this](double event, double code) {
+            registration(Phase::Logic);
+            if (word(event) != m_event_count || m_event_count == 0)
+                throw std::runtime_error("schedule ordering");
+
+            auto& operation = m_events[m_event_count - 1];
+            const auto field = word(code);
+            if (!operation.timed || operation.input_words != 0 || operation.due_field != no_due_field ||
+                field >= m_field_count || m_fields[field].readonly || m_fields[field].field.bounds.min != 0 ||
+                m_fields[field].field.bounds.max != 0xffffffffu)
+                throw std::runtime_error("invalid schedule descriptor");
+
+            operation.due_field = static_cast<std::uint16_t>(field);
         }));
         module.addExport("install", ff.newFunction([this](jac::Function handler) {
             registration(Phase::Logic);
@@ -502,6 +640,15 @@ class JsGame {
         module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(read(word(code))); }));
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
+        }));
+        // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
+        module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
+        // Adapters and renderers read the board's game time, as part of their read-only snapshot.
+        module.addExport("gameTime", ff.newFunction([this] {
+            if (!m_game_time)
+                throw std::runtime_error("game time outside an adapter or renderer");
+
+            return static_cast<double>(*m_game_time);
         }));
         module.addExport("set", ff.newFunction([this](double code, double value) { set(word(code), word(value)); }));
         module.addExport("add", ff.newFunction([this](double code, double value) {
@@ -554,12 +701,49 @@ class JsGame {
             }
         }
 
-        for (std::size_t i = event.input_words + 1; i < Words; ++i) {
+        for (std::size_t i = event.input_words + 1u + event.timed + m_creation; i < Words; ++i) {
             if (payload[i] != 0)
                 return false;
         }
 
         return true;
+    }
+
+    /// Index of the first word after a valid event's recorded inputs.
+    std::size_t input_end(const Payload& payload) const {
+        return m_events[payload[0] - 1].input_words + 1u;
+    }
+
+    /// Words a valid event's creating board records after its inputs.
+    std::size_t reserved_words(const Payload& payload) const {
+        return m_events[payload[0] - 1].timed + m_creation;
+    }
+
+    /// Index of a valid event's creation time word, in a game that records it; `Words` otherwise.
+    std::size_t creation_word(const Payload& payload) const {
+        if (!m_creation || !valid_payload(payload))
+            return Words;
+
+        return input_end(payload) + m_events[payload[0] - 1].timed;
+    }
+
+    /// Index of a valid timed event's time word; `Words` for any other payload.
+    std::size_t recorded_time_word(const Payload& payload) const {
+        if (!valid_payload(payload) || !m_events[payload[0] - 1].timed)
+            return Words;
+
+        return m_events[payload[0] - 1].input_words + 1u;
+    }
+
+    std::uint32_t event_time() const {
+        if (!m_payload)
+            throw std::runtime_error("event time outside event");
+
+        const auto index = recorded_time_word(*m_payload);
+        if (index == Words)
+            throw std::runtime_error("event does not record its time");
+
+        return (*m_payload)[index];
     }
 
     std::uint32_t read(std::uint32_t index) const {
@@ -635,7 +819,8 @@ class JsGame {
  * @brief Load one class of a package: its logic, and the adapter range when one is given.
  *
  * Each phase's code is read from storage just before it is evaluated, so only one is held at a time.
- * @throws std::runtime_error If the code throws, or its class code or ownership disagrees with the index.
+ * @throws std::runtime_error If the code throws, its class code or ownership disagrees with the index, or a discard
+ * game has stable events or an event without a word for its creation time.
  */
 template <class Game>
 std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
@@ -648,6 +833,14 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
 
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
+
+    // A discard game's events record when they were made, so an authority can skip those made while paused.
+    if (index.paused_events == Package::PausedEvents::Discard) {
+        if (game->has_stable_events())
+            throw std::runtime_error("a discard game cannot have stable events: their effect cannot be taken back");
+
+        game->record_creation();
+    }
 
     return game;
 }

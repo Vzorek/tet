@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -34,7 +35,8 @@ concept CompactReplica = requires(typename Replica::Compaction compaction) {
 /**
  * Persist native records and receipt clocks through a journal backend.
  * Each checkpoint contains a complete bounded replica image in one record.
- * Admission accounts for the complete image before acknowledging any record.
+ * Admission accounts for the complete image before acknowledging any record: both the current image and the compact
+ * checkpoint that would replace it, each with the commits still owed to its operations, must fit one record.
  *
  * A failed recovery may have staged a prefix in the caller's fresh replica.
  * Discard that replica; expose it to live callers only after successful recovery.
@@ -62,7 +64,7 @@ class NativeJournal {
     /// Worst-case image bytes of one retained operation, one retained seal, and the reserve for one pending commit.
     static constexpr std::size_t max_operation_record_bytes = header_bytes + Codec::max_operation_bytes;
     static constexpr std::size_t max_seal_record_bytes = header_bytes + Codec::max_watermark_bytes;
-    static constexpr std::size_t commit_reserve_bytes = commit_bytes;
+    static constexpr std::size_t max_commit_reserve_bytes = commit_bytes;
 
     /// Bytes of the compact-checkpoint fields for a word-array state, as `compaction_fields` writes them.
     static constexpr std::size_t compaction_bytes(std::size_t state_words, std::size_t targets) {
@@ -70,15 +72,17 @@ class NativeJournal {
     }
 
     /**
-     * Largest operation window whose worst-case compact checkpoint fits one record: the prefix, the compaction
-     * fields, `seals` retained seals, and per operation its record plus the reserve for its future commit.
+     * Operations admission accepts however large they are: how many worst-case operations one compact checkpoint
+     * holds with the prefix, the compaction fields, `seals` retained seals, and per operation its record plus the
+     * reserve for its future commit. Admission counts real sizes, so smaller operations fit in greater number.
      */
-    static constexpr std::size_t max_window(std::size_t state_words, std::size_t targets, std::size_t seals) {
+    static constexpr std::size_t worst_case_operations(std::size_t state_words, std::size_t targets,
+                                                       std::size_t seals) {
         const auto fixed = prefix_bytes + compaction_bytes(state_words, targets) + seals * max_seal_record_bytes;
         if (fixed >= CheckpointBytes)
             return 0;
 
-        return (CheckpointBytes - fixed) / (max_operation_record_bytes + commit_reserve_bytes);
+        return (CheckpointBytes - fixed) / (max_operation_record_bytes + max_commit_reserve_bytes);
     }
 
     template <class Source>
@@ -120,6 +124,9 @@ class NativeJournal {
             return false;
 
         m_context = context_for(replica.epoch(), replica.local_origin());
+        if constexpr (journal_detail::CompactReplica<ReplicaType>)
+            m_compaction_bytes = encoded_compaction_bytes<typename ReplicaType::Compaction>();
+
         m_fault = true;
         try {
             m_journal.recover([&](bool checkpoint, std::span<const std::uint8_t> bytes) {
@@ -149,6 +156,9 @@ class NativeJournal {
                     m_archive_identity_ready = true;
                 }
 
+                if (checkpoint)
+                    m_compact_image = compact;
+
                 if (compact) {
                     if constexpr (journal_detail::CompactReplica<ReplicaType>) {
                         typename ReplicaType::Compaction snapshot;
@@ -162,6 +172,7 @@ class NativeJournal {
                 if (remaining.empty() && !compact && (SetupWords == 0 || !checkpoint))
                     throw std::runtime_error("Missing Bayou native record");
                 while (!remaining.empty()) {
+                    const auto unread = remaining.size();
                     const auto [packet, now] = decode_record(remaining);
                     if (!checkpoint && !remaining.empty())
                         throw std::runtime_error("Multiple records in a Bayou native journal frame");
@@ -180,13 +191,17 @@ class NativeJournal {
                         throw std::runtime_error("Bayou native replay rejected a committed record");
 
                     m_last_record_time = now;
-                    if (std::holds_alternative<typename Codec::Record>(packet))
+                    if (const auto* operation = std::get_if<typename Codec::Record>(&packet)) {
                         ++m_pending_commits;
-                    else if (std::holds_alternative<Commit>(packet)) {
-                        if (m_pending_commits == 0)
+                        m_reserve_bytes += commit_reserve(operation->id);
+                    } else if (const auto* commit = std::get_if<Commit>(&packet)) {
+                        const auto owed = commit_reserve(commit->id);
+                        if (m_pending_commits == 0 || m_reserve_bytes < owed)
                             throw std::runtime_error("Bayou native commit lacks a pending operation");
 
                         --m_pending_commits;
+                        m_reserve_bytes -= owed;
+                        m_commit_bytes += unread - remaining.size();
                     }
                 }
 
@@ -198,7 +213,7 @@ class NativeJournal {
                 }
 
                 m_image_bytes += bytes.size();
-                if (!fits_image(m_image_bytes, m_pending_commits))
+                if (!fits_image(m_image_bytes, m_reserve_bytes))
                     throw std::runtime_error("Bayou native image lacks pending commit reserve");
             });
             if constexpr (SetupWords > 0) {
@@ -272,6 +287,25 @@ class NativeJournal {
         }
     }
 
+    /**
+     * @brief Selects compaction without an archive: the retired records are then kept nowhere.
+     *
+     * Only the commitment authority of a history may forget its own committed prefix this way; a device in a full-root
+     * session compacts against the archive-backed frontier it received instead.
+     */
+    struct Unarchived {};
+    static constexpr Unarchived unarchived{};
+
+    /** Retire the authority's own committed prefix for good; nothing implies a durable copy elsewhere. */
+    template <journal_detail::CompactReplica ReplicaType>
+    WriteResult compact(ReplicaType& replica, Unarchived, typename ReplicaType::CanForget can_forget,
+                        void* context = nullptr) noexcept {
+        if (replica.local_origin() != replica.epoch().authority)
+            return WriteResult::Fault;
+
+        return compact(replica, replica.progress().committed, can_forget, context);
+    }
+
     /** Persist the compact image before retiring any live records. */
     template <journal_detail::CompactReplica ReplicaType>
     WriteResult compact(ReplicaType& replica, std::uint32_t archive_frontier,
@@ -319,7 +353,7 @@ class NativeJournal {
             }
 
             const auto used = buffer.size() - remaining.size();
-            if (!fits_image(used, m_pending_commits))
+            if (!fits_image(used, m_reserve_bytes))
                 return WriteResult::Full;
 
             m_journal.checkpoint(buffer.first(used));
@@ -329,6 +363,8 @@ class NativeJournal {
             }
 
             m_image_bytes = used;
+            m_commit_bytes = 0;
+            m_compact_image = true;
             m_last_record_time = std::max(m_last_record_time, snapshot.now);
             return WriteResult::Accepted;
         } catch (const BayouJournal::CapacityError&) {
@@ -381,8 +417,20 @@ class NativeJournal {
         });
     }
 
+    /// Bytes of the current image, the one `checkpoint` rewrites.
     std::size_t image_bytes() const {
         return m_image_bytes;
+    }
+
+    /// Bytes of the compact checkpoint that would replace the image if compaction retired nothing: the image without
+    /// its commit records, with the compaction fields. A compaction that retires records writes fewer.
+    std::size_t compact_image_bytes() const {
+        return compact_image_bytes(m_image_bytes == 0 ? prefix_bytes : m_image_bytes, m_commit_bytes);
+    }
+
+    /// Bytes held back for the commits still owed to admitted operations, each at its own encoded size.
+    std::size_t reserved_bytes() const {
+        return m_reserve_bytes;
     }
 
     /** Receipt-clock lower bound for the caller's first live tick after recovery. */
@@ -400,6 +448,14 @@ class NativeJournal {
     const void* m_owner = nullptr;
     std::size_t m_image_bytes = 0;
     std::size_t m_pending_commits = 0;
+    /// `commit_reserve` summed over the pending operations.
+    std::size_t m_reserve_bytes = 0;
+    /// Commit records in the image; a compact checkpoint drops them.
+    std::size_t m_commit_bytes = 0;
+    /// Compaction fields of the replica type; zero for a replica that never compacts.
+    std::size_t m_compaction_bytes = 0;
+    /// Whether the image already carries the compaction fields.
+    bool m_compact_image = false;
     std::uint32_t m_last_record_time = 0;
     bool m_fault = false;
     bool m_archive_identity_ready = false;
@@ -602,8 +658,30 @@ class NativeJournal {
         return true;
     }
 
-    static bool fits_image(std::size_t used, std::size_t pending_commits) {
-        return used <= CheckpointBytes && pending_commits <= (CheckpointBytes - used) / commit_bytes;
+    static bool fits_image(std::size_t used, std::size_t reserve) {
+        return used <= CheckpointBytes && reserve <= CheckpointBytes - used;
+    }
+
+    /// Image bytes of the commit an operation will receive. Its position is not known yet, so it counts five bytes.
+    std::size_t commit_reserve(OperationId id) const {
+        std::array<std::uint8_t, Codec::max_commit_bytes> packet{};
+        const Commit commit{.position = std::numeric_limits<std::uint32_t>::max() - 1, .id = id};
+        return header_bytes + m_codec.encode(commit, packet).value_or(Codec::max_commit_bytes);
+    }
+
+    std::size_t compact_image_bytes(std::size_t image, std::size_t commits) const {
+        return image - commits + (m_compact_image ? 0 : m_compaction_bytes);
+    }
+
+    template <class Snapshot> static std::size_t encoded_compaction_bytes() {
+        const Snapshot snapshot{};
+        std::size_t bytes = 0;
+        compaction_fields(snapshot, [&](const auto& field) {
+            bytes += std::is_same_v<std::decay_t<decltype(field)>, std::optional<std::uint32_t>> ? 8 : 4;
+            return true;
+        });
+
+        return bytes;
     }
 
     std::optional<std::size_t> encode(const RecordType& record, std::uint32_t now,
@@ -649,23 +727,36 @@ class NativeJournal {
             std::copy(m_context.begin(), m_context.end(), scratch.begin());
 
         const auto size = encode(record, now, scratch.subspan(prefix));
+        if (!size)
+            return WriteResult::Full;
+
         auto pending = m_pending_commits;
-        if (std::holds_alternative<typename Codec::Record>(record)) {
+        auto reserve = m_reserve_bytes;
+        auto commits = m_commit_bytes;
+        if (const auto* operation = std::get_if<typename Codec::Record>(&record)) {
             ++pending;
-        } else if (std::holds_alternative<Commit>(record)) {
-            if (pending == 0)
+            reserve += commit_reserve(operation->id);
+        } else if (const auto* commit = std::get_if<Commit>(&record)) {
+            const auto owed = commit_reserve(commit->id);
+            if (pending == 0 || reserve < owed)
                 return WriteResult::Fault;
 
             --pending;
+            reserve -= owed;
+            commits += *size;
         }
 
-        if (!size || !fits_image(m_image_bytes + prefix + *size, pending))
+        // The compact checkpoint must fit with this record too, or no later compaction could free the window.
+        const auto image = m_image_bytes + prefix + *size;
+        if (!fits_image(image, reserve) || !fits_image(compact_image_bytes(image, commits), reserve))
             return WriteResult::Full;
 
         try {
             m_journal.append(scratch.first(prefix + *size));
-            m_image_bytes += prefix + *size;
+            m_image_bytes = image;
             m_pending_commits = pending;
+            m_reserve_bytes = reserve;
+            m_commit_bytes = commits;
             m_last_record_time = now;
             return WriteResult::Accepted;
         } catch (const BayouJournal::CapacityError&) {

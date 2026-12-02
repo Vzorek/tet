@@ -74,7 +74,8 @@ void restore_checkpoint_and_suffix() {
 }
 
 void image_limit_reserves_pending_commit() {
-    using Journal = bayou::NativeJournal<1, 1, 56>;
+    // 56 bytes of records and reserve, plus the compaction fields the compact checkpoint would add.
+    using Journal = bayou::NativeJournal<1, 1, 56 + bayou::NativeJournal<1, 1>::compaction_bytes(1, 1)>;
     esp_partition_t flash(4 * 4096);
     auto log = Chronicler::create(&flash, 1, false);
     Journal journal(log, epoch.epoch);

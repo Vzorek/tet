@@ -88,8 +88,24 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   const output = resolve(outDir);
   if (options.backend === "runtime") {
     const games = classes ?? [game!];
+    const declared = games[0].package?.pausedEvents;
+    const requested = options.runtimePackage?.pausedEvents;
+    if (declared && requested && declared !== requested) {
+      diagnostics.push(packageDiagnostic(`definePackage declares pausedEvents "${declared}" but the build asks for "${requested}"`));
+      return { diagnostics, files: [], verification };
+    }
+    const pausedEvents = declared ?? requested ?? "keep";
+    // A stable contribution is irreversible once made, so a discard game could not take one back.
+    const stable = pausedEvents === "discard" ? games.flatMap(g => g.operations.filter(op => op.contribution)) : [];
+    if (stable.length) {
+      diagnostics.push(...stable.map(operation => {
+        const message = `${operation.name}: a discard game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
+        return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
+      }));
+      return { diagnostics, files: [], verification };
+    }
     // Capacity errors share GAME1005 with the package index limits.
-    const limits = games.flatMap(deviceLimitProblems);
+    const limits = games.flatMap(g => deviceLimitProblems(g, pausedEvents));
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
         problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
@@ -108,8 +124,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
     const sources = games.map(runtimeGameSource);
-    const runtimePackage: RuntimePackage = { ...metadata,
-      requiredRoot: games.some(g => g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini",
+    const runtimePackage: RuntimePackage = { ...metadata, pausedEvents,
+      requiredRoot: requiredRoot(games),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
@@ -139,12 +155,33 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     await writeFile(files[files.length - 1], bytes);
     return { diagnostics, files, verification };
   }
+  // The reference backend has no recorded game time; omitting a timer guard would change the game.
+  const timers = (classes ?? []).flatMap(g => g.operations.filter(operation => operation.timed));
+  if (timers.length) {
+    diagnostics.push(...timers.map(operation => {
+      const message = `${operation.name}: timers require the runtime backend; the native reference backend records no game time.`;
+      return operation.sourceNode ? diagnostic(operation.sourceNode, 1003, message) : packageDiagnostic(message);
+    }));
+    return { diagnostics, files: [], verification };
+  }
   const files = [resolve(output, "game.hpp"), resolve(output, "game.js")];
   const header = classes ? cppClasses(classes) : cppGame(game!);
   const javascript = jsGame(classes ? numericClasses(classes) : numericGame(game!));
   await mkdir(output, { recursive: true });
   await Promise.all([writeFile(files[0], header, "utf8"), writeFile(files[1], javascript, "utf8")]);
   return { diagnostics, files, ...(classes ? { verification } : {}) };
+}
+
+/**
+ * The root a runtime package needs. Device-class packages need a full root only when they declare it: in a mini-root
+ * session every owner history has one writer, which commits its own events in the order it admitted them, so guards
+ * and merges never need root reconciliation. Whether the root writes into owners' histories, archives events for
+ * review or checks interaction receipts is the author's intent, declared with `definePackage({ root: "full" })`.
+ * Legacy single-object games have no owner histories: any scalar action keeps them on a full root.
+ */
+export function requiredRoot(games: readonly Game[]): "mini" | "full" {
+  return games.some(g => g.classInfo ? g.requiredRoot === "full"
+    : g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini";
 }
 
 async function readGame(program: ts.Program, options: NativeBuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
@@ -416,6 +453,8 @@ function cppTables(game: Game): string[] {
     for (const key of ["apply", "reconcile"] as const) {
       lines.push(`inline constexpr std::array<Action, ${operation[key].length}> ${key}_${number}{{`);
       for (const action of operation[key]) {
+        // Schedules read recorded game time, which this backend lacks; the build refuses timed events before here.
+        if (action.kind === "schedule") throw Error("schedules require the runtime backend");
         const update = { add: "Add", subtract: "Subtract", subtractClamped: "SubtractClamped", set: "Set" }[action.kind];
         const capture = action.capture
           ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
@@ -494,6 +533,7 @@ function jsGame(instructions: object): string {
 }
 
 function numericAction(action: Action): number[] {
+  if (action.kind === "schedule") throw Error("schedules require the runtime backend");
   const update = { add: 1, subtract: 2, subtractClamped: 3, set: 4 }[action.kind];
   return [
     action.code, update, action.value,

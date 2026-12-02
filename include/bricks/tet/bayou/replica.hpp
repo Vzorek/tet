@@ -50,6 +50,11 @@ struct CommitPolicy {
                                        std::uint32_t timeout) {
         return watermark(operation, context, timeout) || timeout_only(operation, context, timeout);
     }
+
+    /// Commits every ready operation at once; for a history with a single writer, whose admission order is final.
+    static bool immediate(const CommitCandidate&, const CommitContext&, std::uint32_t) {
+        return true;
+    }
 };
 
 template <class Payload, std::size_t Members>
@@ -92,11 +97,22 @@ class Replica {
     };
     using CanForget = bool (*)(void*, const OperationType&);
     using ArchiveLookup = bool (*)(void*, OperationId, OperationType&);
+    /// Authority: whether to skip an operation in the committed history; empty while it cannot decide yet.
+    using Discard = std::optional<bool> (*)(void*, const OperationType&, TimePoint now);
 
     /** Bind exact historical lookup from the trusted full archive, when available. */
     void bind_archive_lookup(ArchiveLookup lookup, void* context) {
         m_archive_lookup = lookup;
         m_archive_context = context;
+    }
+
+    /**
+     * Authority: decide for each operation it commits whether the committed history skips it. An undecided
+     * operation waits, and so does everything ordered after it. Operations with a stable effect are never skipped.
+     */
+    void bind_discard(Discard discard, void* context) {
+        m_discard = discard;
+        m_discard_context = context;
     }
 
     Replica(Epoch<Members> epoch, Origin local, App app, std::array<Lattice, Targets> targets = {},
@@ -105,7 +121,8 @@ class Replica {
           m_journal(journal), m_committed_state(app.initial), m_view(app.initial) {
         m_base.committed_state = app.initial;
         m_valid = local < Members && epoch.authority < Members && app.apply && policy.select;
-        if (app.owner_scoped && (Members > 2 || epoch.authority != 0))
+        // The owner identity is the last member; either member of a root/owner roster may be the authority.
+        if (app.owner_scoped && Members > 2)
             m_valid = false;
 
         for (std::size_t i = 0; i < Members; ++i)
@@ -219,6 +236,20 @@ class Replica {
             return std::nullopt;
 
         return m_records[m_commits[position - compacted_count()]].operation.id;
+    }
+
+    std::optional<Commit> committed(std::uint32_t position) const {
+        if (position < compacted_count() || position >= committed_count())
+            return std::nullopt;
+
+        const auto& entry = m_records[m_commits[position - compacted_count()]];
+        return Commit{.position = position, .id = entry.operation.id, .discarded = entry.discarded};
+    }
+
+    /// Whether a retained operation was committed as skipped.
+    bool discarded(OperationId id) const {
+        const auto index = find(id, m_size);
+        return index && m_records[*index].discarded;
     }
 
     std::optional<Watermark> latest_seal(Origin origin) const {
@@ -451,7 +482,15 @@ class Replica {
                                  context, m_policy.timeout))
                 continue;
 
-            const Commit next{.position = committed_count(), .id = operation.id};
+            Commit next{.position = committed_count(), .id = operation.id};
+            if (m_discard) {
+                const auto skip = m_discard(m_discard_context, operation, now);
+                if (!skip)
+                    return Result::Waiting;
+
+                next.discarded = *skip && operation.stable.authorization == Authorization::None;
+            }
+
             const auto result = accept_commit(next, now, false);
             if (result == Result::Applied && accepted)
                 *accepted = next;
@@ -481,8 +520,10 @@ class Replica {
 
                 break;
             case Kind::Commit: {
+                const auto& entry = m_records[m_commits[admitted.index]];
                 const Commit commit{.position = compacted_count() + admitted.index,
-                                    .id = m_records[m_commits[admitted.index]].operation.id};
+                                    .id = entry.operation.id,
+                                    .discarded = entry.discarded};
                 if (!visit(RecordType{commit}, admitted.now))
                     return false;
 
@@ -694,11 +735,13 @@ class Replica {
     struct Entry {
         OperationType operation{};
         TimePoint first_received = 0;
-        bool ready = false;
-        bool committed = false;
-        bool stable = false;
+        // Bit fields keep a window slot at its former size; there are 128 of them.
+        bool ready : 1 = false;
+        bool committed : 1 = false;
+        bool discarded : 1 = false; ///< Committed as skipped: never executed in the committed history.
+        bool stable : 1 = false;
         // Resolve immutable archive evidence before persistence so ledger growth uses RAM only.
-        bool archived_stable_proof = false;
+        bool archived_stable_proof : 1 = false;
     };
     struct Ledger {
         lvar::Flag flag{};
@@ -717,6 +760,8 @@ class Replica {
     void* m_journal;
     ArchiveLookup m_archive_lookup = nullptr;
     void* m_archive_context = nullptr;
+    Discard m_discard = nullptr;
+    void* m_discard_context = nullptr;
     std::array<Entry, Capacity> m_records{};
     std::array<Index, Capacity> m_commits{};
     std::array<Watermark, SealCapacity> m_seals{};
@@ -1364,9 +1409,8 @@ class Replica {
         if (commit.position < compacted_count())
             return Result::Obsolete;
 
-        if (commit.position < committed_count()) {
-            return committed_id(commit.position) == commit.id ? Result::Duplicate : Result::Invalid;
-        }
+        if (commit.position < committed_count())
+            return committed(commit.position) == commit ? Result::Duplicate : Result::Invalid;
 
         if (retired(commit.id))
             return Result::Invalid;
@@ -1385,15 +1429,23 @@ class Replica {
         if (entry.committed || !dependencies_committed(entry.operation))
             return Result::Invalid;
 
-        auto committed = execute(m_committed_state, entry.operation, m_greatest_commit);
-        auto greatest = m_greatest_commit;
-        greatest = std::max(greatest, order_key(entry.operation));
+        // A stable effect is irreversible once made, so an operation that carries one is never skipped.
+        if (commit.discarded && entry.operation.stable.authorization != Authorization::None)
+            return Result::Invalid;
+
+        // A skipped operation leaves the committed state as it was. It still takes its place in the committed order,
+        // so the late-ordering frontier is that of every committed operation, as compaction records it.
+        auto state = m_committed_state;
+        const auto greatest = std::max(m_greatest_commit, order_key(entry.operation));
+
+        if (!commit.discarded)
+            state = execute(m_committed_state, entry.operation, m_greatest_commit);
 
         std::array<bool, Capacity> ready{};
         for (std::size_t i = 0; i < m_size; ++i)
             ready[i] = m_records[i].ready;
 
-        auto view = replay(committed, greatest, m_size, ready, index);
+        auto view = replay(state, greatest, m_size, ready, index);
 
         const auto outcome = persist(commit, now, recovering);
         if (outcome != Result::Applied)
@@ -1402,9 +1454,10 @@ class Replica {
         m_admission[m_admission_size++] = {
             .now = now, .index = static_cast<Index>(m_commit_size), .kind = Kind::Commit};
         m_records[*index].committed = true;
+        m_records[*index].discarded = commit.discarded;
         m_commits[m_commit_size++] = *index;
         m_greatest_commit = greatest;
-        m_committed_state = committed;
+        m_committed_state = state;
         m_view = view;
         m_now = now;
         return Result::Applied;

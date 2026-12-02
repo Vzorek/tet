@@ -90,6 +90,13 @@ export function scopedModel(game: NativeGame, operation: Operation) {
         limits.push(bounded(value, descriptor.min, descriptor.max));
       }
     }
+    // The recorded game time is fixed per event like a recorded input: replay never reads a live clock.
+    if (op.timed) {
+      const name = `${prefix}${index++}`;
+      fields[name] = "int";
+      map.set("time", field(name));
+      limits.push(bounded(field(name), 0, wordMax));
+    }
     if (exactDomain) domain.push(...limits);
     return { map, limits: and(...limits) };
   };
@@ -123,6 +130,14 @@ export function scopedModel(game: NativeGame, operation: Operation) {
       const before = state[index];
       switch (item.kind) {
         case "set": state[index] = value; break;
+        case "schedule": {
+          // The due time is the event's recorded game time plus the delay; past u32 the action fails.
+          const time = values.get("time");
+          if (!time) throw new Unsupported("A schedule on an event that records no game time");
+          state[index] = bin("add", time, value);
+          valid.push(bin("le", state[index], int(wordMax)));
+          break;
+        }
         case "add":
           state[index] = bin("add", before, value);
           valid.push(bin("le", state[index], int(wordMax)));
@@ -149,6 +164,18 @@ export function scopedModel(game: NativeGame, operation: Operation) {
   function semantics(op: Operation, values: Map<string, Expr>) {
     // The optional list extends the legacy single-index form without changing its meaning.
     const guard = and(...operationPredicates(game, op).map(predicate => {
+      if (predicate?.source === "time") {
+        const time = values.get("time");
+        if (!time) throw new Unsupported("A timer on an event that records no game time");
+        return bin("ge", time, int(predicate.value));
+      }
+      if (predicate?.source === "due") {
+        // A pending due time lives in a mutable scalar field, so this guard is as stable as that field.
+        const time = values.get("time");
+        const pending = initial[predicate.code - 1];
+        if (!time || !pending) throw new Unsupported("A due guard without a recorded game time or due field");
+        return and(bin("ge", pending, int(1)), bin("ge", time, pending));
+      }
       if (!predicate || predicate.source !== "field" || !initial[predicate.code - 1]) throw new Unsupported("Ledger authorization is not scalar state");
       return bin("ge", initial[predicate.code - 1], operand(predicate, initial, values));
     }));

@@ -96,18 +96,43 @@ class Device {
         set_running(false, now);
     }
 
-    Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now) {
+    /**
+     * @param sender Original transport sender, if known. A register the root itself sent with its clock tells
+     * this device the root's timeline up to that time; see `covered`.
+     */
+    Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now,
+                    std::optional<std::uint64_t> sender = std::nullopt) {
         if (bytes.size() > m_limit || bytes.empty() || bytes[0] != detail::register_magic)
             return Receive::Rejected;
 
-        return receive_register(bytes, now);
+        return receive_register(bytes, now, sender);
     }
 
     void poll(std::uint64_t now) {
         poll_clock(now);
 
-        if (m_register.seq != 0 && m_trickle.due(now) && send_nearby)
+        if (m_register.seq != 0 && m_trickle.due(now, m_announce && commands_session()) && send_nearby)
             send_nearby(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(now)}));
+    }
+
+    /**
+     * @brief Root: send the register with the clock in every Trickle interval, even when neighbours already agree.
+     *
+     * Boards in a mini-root session of a discard game commit an event only once they heard from the root itself
+     * that it was not paused then; this keeps that news coming every 2 s to boards in the root's range.
+     */
+    void announce_clock(bool announce) {
+        m_announce = announce;
+    }
+
+    /**
+     * @brief Session clock up to which this device knows the root's timeline: the latest clock the root sent with
+     * the current register. 0 when not heard since boot or since this run began.
+     *
+     * Registers passed on by neighbours carry the neighbour's clock and may be stale, so they do not count.
+     */
+    std::uint64_t covered() const {
+        return m_covered;
     }
 
     const Register& state() const {
@@ -128,6 +153,17 @@ class Device {
             throw std::runtime_error("session clock exhausted u32");
 
         return static_cast<std::uint32_t>(m_event_floor);
+    }
+
+    /**
+     * @brief Game time now: how long the run has been running, by the timeline this board knows.
+     *
+     * Measured at the time `time` would stamp, without advancing it. A pause this board has not heard of
+     * is not subtracted; events record this value, so time it counted keeps counting for them.
+     */
+    std::uint32_t game_time(std::uint64_t local_ms) const {
+        const auto time = std::max(m_event_floor, m_clock.now(local_ms));
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(m_register.timeline.elapsed(time), UINT32_MAX));
     }
 
     /**
@@ -204,8 +240,8 @@ class Device {
             m_heard_ms = now;
         }
 
-        /// Whether to send now. Advances the intervals.
-        bool due(std::uint64_t now) {
+        /// Whether to send now. Advances the intervals. `always` sends in every interval, agreeing or not.
+        bool due(std::uint64_t now, bool always = false) {
             if (!m_end_ms)
                 restart(now, min_interval_ms);
 
@@ -213,7 +249,7 @@ class Device {
 
             if (m_send_ms && now >= *m_send_ms) {
                 m_send_ms.reset();
-                out = m_consistent < redundancy;
+                out = always || m_consistent < redundancy;
             }
 
             if (now >= *m_end_ms)
@@ -263,6 +299,8 @@ class Device {
     std::uint64_t m_saved_time = 0;
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
+    std::uint64_t m_covered = 0;
+    bool m_announce = false;
     Trickle m_trickle;
 
     static std::vector<std::uint8_t> last_record(const chronicler::Chronicler& log) {
@@ -399,7 +437,8 @@ class Device {
             send(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}));
     }
 
-    Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+    Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                             std::optional<std::uint64_t> sender) {
         RegisterPacket packet;
 
         try {
@@ -430,6 +469,9 @@ class Device {
         // A new command brings the time along; otherwise a clock is only replaced if there is none.
         if (is_new || !m_clock._synchronized)
             m_clock.set(packet.time, local_ms);
+
+        if (sender == m_register.root && received == m_register)
+            m_covered = std::max(m_covered, packet.time);
 
         judge(packet, local_ms);
         return is_new ? Receive::Accepted : Receive::Duplicate;
@@ -498,6 +540,7 @@ class Device {
         if (switched) {
             _error.clear();
             m_event_floor = 0;
+            m_covered = 0;
         }
     }
 };

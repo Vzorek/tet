@@ -156,7 +156,7 @@ void unassigned_boards_need_no_game(const Packages& packages) {
     require(spare.node->status() == Status::Unassigned && spare.node->problem() == "unassigned",
             "a board without an entry is unassigned as soon as it has the session and the setup");
     require(!spare.node->library().contains(game), "it does not wait for the game");
-    require(!spare.node->render() && !spare.node->input("kill", 1) && spare.node->owner(2) == nullptr,
+    require(!spare.node->render(0) && !spare.node->input("kill", 1) && spare.node->owner(2) == nullptr,
             "and runs no game code");
 
     spare.node->poll(400);
@@ -199,7 +199,7 @@ void invalid_assignments_do_not_run(const Packages& packages) {
 
         require(board.node->status() == Status::Invalid, "an unusable entry is invalid");
         require(board.node->problem() == problem, "with the reason");
-        require(board.node->owner(2) == nullptr && !board.node->render(), "and instantiates no game");
+        require(board.node->owner(2) == nullptr && !board.node->render(0), "and instantiates no game");
 
         const auto attempts = board.node->_load_attempts;
         board.put(tet::encode(lineup(packages.mini_name, 2, {})));

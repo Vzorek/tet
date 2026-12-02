@@ -5,7 +5,9 @@ export function runtimeGameSource(game: NativeGame): string {
   const lines = [
     '// Generated executable Bayou game. State and transaction validation remain native.',
     '(function(api) {',
-    '  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped };',
+    // Untimed games keep their former bytes; only timers need the recorded game time.
+    `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
+      game.operations.some(operation => operation.timed) ? ", eventTime: api.eventTime" : ""} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
   ];
   for (const [index, field] of game.fields.entries()) {
@@ -23,13 +25,15 @@ export function runtimeGameSource(game: NativeGame): string {
     for (const capture of operation.captures ?? []) {
       lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
     }
+    if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
+    if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
   }
   lines.push('  api.install(function(event, phase) {', '    switch (event) {');
   for (const [index, operation] of game.operations.entries()) {
     lines.push(`    case ${index + 1}:`);
-    const guards = operationPredicates(game, operation).filter(p => p.source === "field");
+    const guards = operationPredicates(game, operation).filter(p => p.source !== "target");
     lines.push('      if (phase === 0) {');
-    lines.push(`        return ${guards.map(p => `n.read(${p.code - 1}) >= ${operand(p)}`).join(' && ') || 'true'};`, '      }');
+    lines.push(`        return ${guards.map(guard).join(' && ') || 'true'};`, '      }');
     lines.push('      if (phase === 1) {');
     for (const action of operation.apply) lines.push(`        ${statement(action)}`);
     lines.push('      } else {');
@@ -40,6 +44,13 @@ export function runtimeGameSource(game: NativeGame): string {
   return lines.join('\n');
 }
 
+function guard(predicate: Predicate): string {
+  if (predicate.source === "time") return `n.eventTime() >= ${operand(predicate)}`;
+  // Due: a time is pending and the event's recorded game time has reached it.
+  if (predicate.source === "due") return `n.read(${predicate.code - 1}) >= 1 && n.eventTime() >= n.read(${predicate.code - 1})`;
+  return `n.read(${predicate.code - 1}) >= ${operand(predicate)}`;
+}
+
 function operand(item: Action | Predicate): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
@@ -47,6 +58,8 @@ function operand(item: Action | Predicate): string {
 }
 
 function statement(action: Action): string {
+  // The native add fails the action past u32, so a schedule beyond the clock never takes effect.
+  if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${action.value});`;
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 

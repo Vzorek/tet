@@ -287,7 +287,7 @@ void restarted_root_resumes_its_clock() {
     field.act(Root, [](tet::Node& n, std::uint64_t local) {
         require(n.submit(owner(Root), {1}, local) == bayou::Result::Waiting, "nor a root submission");
     });
-    require(field.node(Root).render()->starts_with("paused "), "the adapter shows the root as paused");
+    require(field.node(Root).render(0)->starts_with("paused "), "the adapter shows the root as paused");
 
     field.pass(2500ms);
     require(field.synchronized(Root) && field.distance(Root, North) <= 250, "the root resumes the clock it defined");
@@ -297,7 +297,7 @@ void restarted_root_resumes_its_clock() {
     require(timeline._boundaries.back() + 250 >= before && timeline._boundaries.back() <= before + 250,
             "the pause is dated to the root's boot");
     require(!field.input(North) && !field.input(Root), "the pause gates local input");
-    require(field.node(North).render()->starts_with("paused "), "the adapter shows the pause");
+    require(field.node(North).render(0)->starts_with("paused "), "the adapter shows the pause");
 
     field.start();
     require(field.input(North) && field.input(Root), "play goes on after an explicit start");
@@ -354,7 +354,7 @@ void disconnected_device_rejoins() {
     require(field.input(South), "an isolated device plays");
     field.pause();
     require(field.input(South), "a device that has not heard of the pause plays on");
-    require(field.node(South).render()->find("paused") == std::string::npos, "and does not show a pause");
+    require(field.node(South).render(0)->find("paused") == std::string::npos, "and does not show a pause");
 
     const auto missed = field.state(South);
     const auto root_clock = field.clock(Root);
@@ -369,7 +369,7 @@ void disconnected_device_rejoins() {
     field.pass(3000ms);
     require(field.state(South) == field.state(Root), "it learns the pause from its neighbours");
     require(field.synchronized(South) && field.distance(South, Root) <= 250, "and the time");
-    require(!field.input(South) && field.node(South).render()->starts_with("paused "), "the pause now applies");
+    require(!field.input(South) && field.node(South).render(0)->starts_with("paused "), "the pause now applies");
     field.converge(South, 3);
     field.healthy();
 }

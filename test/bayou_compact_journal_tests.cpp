@@ -137,23 +137,63 @@ void compact_preserves_setup_clocks_and_append_suffix() {
             "checkpoint tail keeps its original receipt timestamp");
 }
 
-void pending_commit_reserve_blocks_oversized_snapshot() {
-    using Journal = bayou::NativeJournal<1, 1, 100>;
+/// Admission keeps room for the compact checkpoint and its pending commit reserve, so compaction never runs out.
+void admission_keeps_room_for_the_compact_image() {
+    {
+        using Journal = bayou::NativeJournal<1, 1, 100>;
+        esp_partition_t flash(4 * 4096);
+        auto log = Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        Replica replica(epoch, 0, application, targets, immediate, Journal::persist, &journal);
+        require(journal.recover(replica), "recover an empty journal");
+        const auto original = flash.bytes;
+        require(replica.submit({1}, 1, increment) == Result::Full && flash.bytes == original &&
+                    replica.retained_operations() == 0,
+                "an operation whose compact checkpoint would not fit is refused, though the plain image would");
+    }
+
+    using Journal = bayou::NativeJournal<1, 1, 160>;
     esp_partition_t flash(4 * 4096);
     auto log = Chronicler::create(&flash, 1, false);
     Journal journal(log, epoch.epoch);
     Replica replica(epoch, 0, application, targets, immediate, Journal::persist, &journal);
     require(journal.recover(replica) && replica.submit({1}, 1, increment) == Result::Applied &&
                 replica.submit({2}, 2, increment) == Result::Applied && replica.commit(2) == Result::Applied,
-            "the original image accommodates one pending commit");
-    const auto original = flash.bytes;
-    const auto bytes = journal.image_bytes();
-    require(journal.compact(replica, 1, forget<Replica::OperationType>) == WriteResult::Full &&
-                flash.bytes == original && journal.image_bytes() == bytes && replica.retained_operations() == 2,
-            "the compact image must retain its pending commit reserve");
+            "the compact image accommodates one pending commit");
+    require(journal.compact_image_bytes() + journal.reserved_bytes() <= 160, "admission counted the compact image");
+    require(journal.compact(replica, 1, forget<Replica::OperationType>) == WriteResult::Accepted &&
+                replica.retained_operations() == 1 && journal.reserved_bytes() > 0,
+            "the compact image keeps its pending commit reserve");
     require(replica.commit(2) == Result::Applied &&
-                journal.compact(replica, 2, forget<Replica::OperationType>) == WriteResult::Accepted,
-            "the same checkpoint fits after the pending commit");
+                journal.compact(replica, 2, forget<Replica::OperationType>) == WriteResult::Accepted &&
+                journal.reserved_bytes() == 0,
+            "the pending commit spends its reserve");
+}
+
+/// Unarchived compaction retires the authority's own committed prefix; a follower's frontier always means an archive.
+void unarchived_compaction_is_only_for_the_authority() {
+    using Journal = bayou::NativeJournal<2, 1, 160>;
+    using Pair = bayou::Replica<std::uint32_t, Payload, 2, 2, 1>;
+    constexpr bayou::Epoch<2> solo{.epoch = 42, .members = {1, 7}, .authority = 1};
+    esp_partition_t flash(4 * 4096);
+    auto log = Chronicler::create(&flash, 1, false);
+    Journal journal(log, solo.epoch);
+    Pair owner(solo, 1, application, targets, {.select = bayou::CommitPolicy::immediate}, Journal::persist, &journal);
+    require(journal.recover(owner) && owner.submit({3}, 1, increment) == Result::Applied &&
+                owner.commit(1) == Result::Applied,
+            "the solo owner commits its own operation at once");
+    require(journal.compact(owner, Journal::unarchived, forget<Pair::OperationType>) == WriteResult::Accepted &&
+                owner.retained_operations() == 0 && owner.compacted_count() == 1 && owner.view() == 3,
+            "the committed prefix is retired with no archive frontier");
+
+    esp_partition_t follower_flash(4 * 4096);
+    auto follower_log = Chronicler::create(&follower_flash, 1, false);
+    Journal follower_journal(follower_log, solo.epoch);
+    Pair follower(solo, 0, application, targets, {}, Journal::persist, &follower_journal);
+    require(follower_journal.recover(follower) &&
+                follower_journal.compact(follower, Journal::unarchived, forget<Pair::OperationType>) ==
+                    WriteResult::Fault,
+            "only the commitment authority may forget without an archive");
 }
 
 void power_cut_keeps_old_or_new_complete_image() {
@@ -313,7 +353,8 @@ void malformed_compact_images_fail_recovery() {
 int main() {
     compact_repeatedly_across_reboots();
     compact_preserves_setup_clocks_and_append_suffix();
-    pending_commit_reserve_blocks_oversized_snapshot();
+    admission_keeps_room_for_the_compact_image();
+    unarchived_compaction_is_only_for_the_authority();
     power_cut_keeps_old_or_new_complete_image();
     malformed_compact_images_fail_recovery();
     seal_only_checkpoint();

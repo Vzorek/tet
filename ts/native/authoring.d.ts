@@ -108,6 +108,25 @@ export declare namespace setup {
 export interface Predicate { readonly [conditionBrand]: true }
 /** Conjunction of one or more declarative predicates. All must hold. */
 export declare function all(...dependencies: readonly Predicate[]): Predicate;
+/**
+ * Holds when the run had been running at least `ms` of game time when the event was created.
+ * The event records its board's game time once (one payload word, after its recorded inputs);
+ * replay and reconciliation read that record, never a live clock, so the result never changes.
+ * A pause the creating board had not heard of still counts. `ms` is a build-time constant;
+ * `seconds(n)` and `minutes(n)` spell it in larger units.
+ */
+export declare function elapsed(ms: number): Predicate;
+/**
+ * Holds when this event's scheduled game time has come: an earlier event of the same owner scheduled it with
+ * `schedule(event, delay)`, and this event's recorded game time is at or after the time it was scheduled for.
+ * The owner's board submits the event itself once its game time gets there; no adapter is involved, so a
+ * scheduled event records no inputs. Its action first consumes the pending time, then runs.
+ */
+export declare function due(): Predicate;
+/** `n` seconds in milliseconds, for timer arguments. `n` must be a literal. */
+export declare function seconds(n: number): number;
+/** `n` minutes in milliseconds, for timer arguments. `n` must be a literal. */
+export declare function minutes(n: number): number;
 export interface ReadableField<T> { readonly [fieldBrand]: T }
 export type U32PredicateOperand = number | ReadableU32Field | Captured<number>;
 export type U32Operand = U32PredicateOperand;
@@ -192,6 +211,11 @@ export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap> {
   readonly state: ObjectCodec<S>;
 }
 export type RootRequirement = "mini" | "full";
+/**
+ * What becomes of events a board created while the run was paused, before it heard of the pause.
+ * `keep` (default): they count. `discard`: the commitment authority skips them, judged by the root's timeline.
+ */
+export type PausedEvents = "keep" | "discard";
 /** Game-wide package policy. A singleton class is independent of root hardware. */
 /**
  * Adapter entry files by class name, then hardware type, relative to this file:
@@ -200,9 +224,13 @@ export type RootRequirement = "mini" | "full";
 export type AdapterPaths = Readonly<Record<string, Readonly<Record<string, string>>>>;
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
+  readonly pausedEvents?: PausedEvents;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
-}): { readonly root?: RootRequirement; readonly classes: C; readonly adapters?: AdapterPaths };
+}): {
+  readonly root?: RootRequirement; readonly pausedEvents?: PausedEvents; readonly classes: C;
+  readonly adapters?: AdapterPaths;
+};
 
 // Adapter authoring. Adapters run on the device, outside replay: they turn
 // hardware events into event payloads and render the class's own fields.
@@ -226,12 +254,25 @@ export interface AdapterGame<C> {
   readonly events: AdapterEvents;
   readonly info: AdapterInfo<C>;
   readonly state: AdapterState<C>;
+  /**
+   * Game time in ms: how long the run has been running, by the timeline this board knows.
+   * Read-only and not replicated; rules see only the game time their event recorded.
+   */
+  readonly time: AdapterValue<number>;
 }
+/**
+ * UI state that is not part of the game (cursors, menus, animation phases) belongs in
+ * ordinary variables of the adapter module: they persist for the session on this board
+ * and are never replicated or replayed.
+ */
 export interface Adapter {
-  /** Return an event payload, or undefined to ignore the hardware event. */
-  input(event: string): AdapterInput | undefined;
-  /** Presentation only; `paused` is the run's pause status. */
-  render(paused: boolean): string;
+  /**
+   * Return an event payload, or undefined to ignore the hardware event. `now` is the
+   * board's local clock in ms, a hardware value that differs between boards.
+   */
+  input(event: string, now: number): AdapterInput | undefined;
+  /** Presentation only; `paused` is the run's pause status and `now` the board's local clock in ms. */
+  render(paused: boolean, now: number): string;
 }
 /**
  * Register this class's adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
@@ -251,4 +292,12 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   registerEvent(event: string, action: StableAction): void;
   registerEvent(event: string, dependency: Predicate, action: Action, merge: Action): void;
   registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: Action, merge: Action): void;
+  /**
+   * Schedule this class's event `event` (whose guard uses `due()`) at this event's recorded game time plus
+   * `delay` ms. One time is pending per scheduled event: scheduling again replaces it. An event may schedule
+   * itself, which makes a periodic flow. `delay` is a build-time constant of at least one second.
+   */
+  schedule(event: string, delay: number): Action;
+  /** Drop the pending time of a scheduled event, if any. */
+  cancel(event: string): Action;
 }

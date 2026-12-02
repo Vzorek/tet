@@ -420,15 +420,20 @@ template <class Replica, class Journal> class ArchivedStore {
     }
 
     std::optional<OperationId> committed_id(std::uint32_t position) const {
+        const auto commit = committed(position);
+        return commit ? std::optional(commit->id) : std::nullopt;
+    }
+
+    std::optional<Commit> committed(std::uint32_t position) const {
         require_archive();
         if (position >= m_replica.compacted_count())
-            return m_replica.committed_id(position);
+            return m_replica.committed(position);
 
         const auto commit = find<Commit>([&](const auto& event) { return event.position == position; });
         if (!commit)
             missing_history();
 
-        return commit->id;
+        return commit;
     }
 
     Result receive(const OperationType& event, std::uint32_t now) {
@@ -454,8 +459,7 @@ template <class Replica, class Journal> class ArchivedStore {
             return m_replica.receive(event, now);
 
         try {
-            return committed_id(event.position) == event.id ? m_replica.accept_archived_duplicate(now)
-                                                            : Result::Invalid;
+            return committed(event.position) == event ? m_replica.accept_archived_duplicate(now) : Result::Invalid;
         } catch (...) {
             return Result::JournalFault;
         }

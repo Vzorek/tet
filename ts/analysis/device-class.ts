@@ -13,6 +13,8 @@ const maxElements = 64;
 // and 48 bytes of fixed worst-case codec overhead leave 25 u32 words, including the opcode.
 const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
+/** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
+export const minScheduleDelay = 1000;
 // Package v4 stores key names, labels and hardware identifiers as str8.
 const maxShortString = 255;
 
@@ -20,6 +22,9 @@ export interface DeviceClassOptions {
   /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
   setupKeyHash?: SetupKeyHash;
 }
+
+/** Warning: a mini package declares a merge action that differs from its event action and so never runs. */
+export const mergeNeverRunsCode = 1006;
 
 export function readDeviceClasses(
   program: ts.Program, authoringFiles: readonly string[], diagnostics: ts.Diagnostic[],
@@ -42,7 +47,7 @@ export function readDeviceClasses(
     const module = file && checker.getSymbolAtLocation(file);
     if (!module) continue;
     for (const symbol of checker.getExportsOfModule(module)) {
-      if (["DeviceClass", "sequence", "object", "all", "definePackage"].includes(symbol.name)) {
+      if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
       if (["event", "random", "setup", "local", "neighborhood", "global", "environment"].includes(symbol.name)) namespaces.set(unalias(symbol), symbol.name);
@@ -120,14 +125,21 @@ export function readDeviceClasses(
   }
   const wrapper = packageCall(definitions[0]);
   let requiredRoot: "mini" | "full" = "mini";
+  let pausedEvents: "keep" | "discard" | undefined;
   let adaptersNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
-    const options = properties(wrapper.arguments[0], ["root", "classes", "adapters"], "package");
+    const options = properties(wrapper.arguments[0], ["root", "pausedEvents", "classes", "adapters"], "package");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "mini";
     if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
     requiredRoot = value;
+    const paused = options.get("pausedEvents");
+    const policy = paused && expr.literal(paused);
+    if (paused && policy !== "keep" && policy !== "discard") {
+      throw new InvalidDefinition(paused, "Package pausedEvents must be keep or discard.");
+    }
+    pausedEvents = policy as "keep" | "discard" | undefined;
     adaptersNode = options.get("adapters");
   }
   const declarations = exportedClasses(definitions[0]);
@@ -160,6 +172,17 @@ export function readDeviceClasses(
     return value;
   }
 
+  // A timer duration: a literal number of ms, or seconds(n) or minutes(n) of a literal.
+  function milliseconds(input: ts.Expression | undefined): number {
+    const node = input && expr.resolve(input);
+    const kind = node && ts.isCallExpression(node) ? callKind(node) : undefined;
+    if (!node || !ts.isCallExpression(node) || (kind !== "seconds" && kind !== "minutes")) {
+      return u32(input, "timer duration in milliseconds");
+    }
+    const unit = kind === "seconds" ? 1000 : 60_000;
+    return unit * u32(node.arguments[0], `timer duration in ${kind}`, 0, Math.floor(maxU32 / unit));
+  }
+
   function memberOwner(call: ts.CallExpression): ts.Expression {
     const callee = expr.unwrap(call.expression);
     if (!ts.isPropertyAccessExpression(callee)) fail(call, "Expected a direct framework method call.");
@@ -167,7 +190,8 @@ export function readDeviceClasses(
   }
 
   const arities = new Map([
-    ["object", 1], ["definePackage", 1], ["setup.random.u32", 2],
+    ["object", 1], ["definePackage", 1], ["setup.random.u32", 2], ["elapsed", 1], ["due", 0], ["seconds", 1], ["minutes", 1],
+    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
@@ -446,7 +470,9 @@ export function readDeviceClasses(
   const bundleKeys = [...bundle.keys()].sort();
   const keys = setupKeys(bundleKeys);
   const environment = environmentInitializers();
-  const metadata: PackageMetadata = { keys, environment, adapters: adapterDeclarations() };
+  const metadata: PackageMetadata = {
+    keys, environment, adapters: adapterDeclarations(), ...(pausedEvents ? { pausedEvents } : {}),
+  };
 
   // A key's allowed values satisfy every field that reads it; values are never clamped.
   function setupKeys(names: readonly string[]): SetupKey[] {
@@ -693,7 +719,67 @@ export function readDeviceClasses(
       return visit(input);
     }
 
-    for (const name of [...events.keys()].sort()) {
+    function readGuards(dependency: ts.Expression): ts.CallExpression[] {
+      const guards: ts.CallExpression[] = [];
+      const activeGuards = new Set<ts.Expression>();
+      const visit = (expression: ts.Expression): void => {
+        const node = expr.resolve(expression);
+        if (activeGuards.has(node)) fail(expression, "A predicate conjunction cannot contain itself.");
+        activeGuards.add(node);
+        if (ts.isCallExpression(node) && callKind(node) === "all") {
+          if (!node.arguments.length) fail(node, "A predicate conjunction requires at least one dependency.");
+          for (const child of node.arguments) {
+            if (ts.isSpreadElement(child)) {
+              const values = expr.resolve(child.expression);
+              if (!ts.isArrayLiteralExpression(values) || !values.elements.length)
+                fail(child, "Predicate spreads require a nonempty static array.");
+              for (const value of values.elements) {
+                if (ts.isSpreadElement(value)) fail(value, "Nested predicate spreads are unsupported.");
+                visit(value);
+              }
+            } else visit(child);
+          }
+        } else {
+          const kind = ts.isCallExpression(node) ? callKind(node) : undefined;
+          guards.push(frameworkCall(node, kind === "elapsed" || kind === "due" ? kind : "ReadableU32Field.atLeast",
+            "An event dependency must be a field atLeast predicate, elapsed, due, or all conjunction."));
+          if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
+        }
+        activeGuards.delete(node);
+      };
+      visit(dependency);
+      return guards;
+    }
+
+    const names = [...events.keys()].sort();
+    const dependencies = new Map(names.flatMap(name => {
+      const event = events.get(name)!;
+      if (event.arguments.length !== 4 && event.arguments.length !== 5) return [];
+      const dependency = event.arguments[event.arguments.length === 5 ? 2 : 1];
+      return [[name, { dependency, guards: readGuards(dependency) }] as const];
+    }));
+
+    // A scheduled event keeps its pending due game time in a scalar state field of its own, after the declared
+    // fields, so replay, checkpoints and recovery carry it like any state. 0 means nothing is pending.
+    const dueFields = new Map<string, number>();
+    let nextFieldCode = Math.max(0, ...[...game.fields, ...game.targets].map(item => item.fieldCode ?? 0));
+    for (const name of names) {
+      const uses = dependencies.get(name)?.guards.filter(guard => callKind(guard) === "due") ?? [];
+      if (uses.length > 1) fail(uses[1], "An event uses due() at most once.");
+      if (!uses.length) continue;
+      // User field names cannot contain "__", so this name never collides with a declared one.
+      game.fields.push({
+        name: `${name}__due`, scope: "local", section: "state", initializer: { kind: "literal", value: 0 },
+        ownerClass: game.classInfo!.code, fieldCode: ++nextFieldCode, codecKind: "number", min: 0, max: maxU32, value: 0,
+      });
+      if (game.fields.length > maxEntries) {
+        fail(uses[0], `At most ${maxEntries} scalar fields are supported per class, due times of scheduled events included.`);
+      }
+      dueFields.set(name, game.fields.length);
+    }
+    const scheduled = new Set<string>();
+
+    for (const name of names) {
       const event = events.get(name)!;
       const [, first, second, third, fourth] = event.arguments;
       if (event.arguments.length === 2) {
@@ -713,34 +799,23 @@ export function readDeviceClasses(
       }
       if (event.arguments.length !== 4 && event.arguments.length !== 5) fail(event, "Unsupported event registration.");
       const captures = fourth && binding(first);
-      const dependency = fourth ? second : first;
-      const guards: ts.CallExpression[] = [];
-      const activeGuards = new Set<ts.Expression>();
-      const readGuards = (expression: ts.Expression): void => {
-        const node = expr.resolve(expression);
-        if (activeGuards.has(node)) fail(expression, "A predicate conjunction cannot contain itself.");
-        activeGuards.add(node);
-        if (ts.isCallExpression(node) && callKind(node) === "all") {
-          if (!node.arguments.length) fail(node, "A predicate conjunction requires at least one dependency.");
-          for (const child of node.arguments) {
-            if (ts.isSpreadElement(child)) {
-              const values = expr.resolve(child.expression);
-              if (!ts.isArrayLiteralExpression(values) || !values.elements.length)
-                fail(child, "Predicate spreads require a nonempty static array.");
-              for (const value of values.elements) {
-                if (ts.isSpreadElement(value)) fail(value, "Nested predicate spreads are unsupported.");
-                readGuards(value);
-              }
-            } else readGuards(child);
-          }
-        } else {
-          guards.push(frameworkCall(node, "ReadableU32Field.atLeast", "An event dependency must be a field atLeast predicate or all conjunction."));
-          if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
-        }
-        activeGuards.delete(node);
-      };
-      readGuards(dependency);
+      const { dependency, guards } = dependencies.get(name)!;
+      const due = dueFields.get(name);
+      const inputWords = [...captures?.slots.values() ?? []]
+        .reduce((words, slot) => words + (slot.descriptor.payloadWord ? slot.descriptor.count : 0), 0);
+      if (due !== undefined && inputWords) {
+        fail(dependency, `Scheduled event "${name}" cannot record inputs: its board submits it without an adapter.`);
+      }
       const predicates = guards.map((guard, index) => {
+        const predicateName = `${name}Dependency${guards.length > 1 ? index + 1 : ""}`;
+        if (callKind(guard) === "elapsed") {
+          game.predicates.push({ name: predicateName, source: "time", code: 0, value: milliseconds(guard.arguments[0]) });
+          return game.predicates.length;
+        }
+        if (callKind(guard) === "due") {
+          game.predicates.push({ name: predicateName, source: "due", code: due!, value: 0 });
+          return game.predicates.length;
+        }
         const guardOwner = memberOwner(guard);
         const guardField = scalarCode(guardOwner);
         if (guardField === undefined) {
@@ -749,14 +824,28 @@ export function readDeviceClasses(
           fail(guard, "Test a numeric scalar field on this device class.");
         }
         const threshold = operand(guard.arguments[0], captures);
-        game.predicates.push({
-          name: `${name}Dependency${guards.length > 1 ? index + 1 : ""}`,
-          source: "field", code: guardField, ...threshold,
-        });
+        game.predicates.push({ name: predicateName, source: "field", code: guardField, ...threshold });
         return game.predicates.length;
       });
+      // schedule(event, delay) and cancel(event) write the named event's due-time field.
+      const dueCode = (call: ts.CallExpression): number => {
+        if (memberOwner(call) !== definition) fail(call, "Schedule events of this device class.");
+        const target = nameOf(call.arguments[0], "scheduled event name");
+        const code = dueFields.get(target);
+        if (code === undefined) {
+          fail(call.arguments[0], `Event "${target}" is not a scheduled event of this class; guard it with due().`);
+        }
+        scheduled.add(target);
+        return code;
+      };
       const readAction = (call: ts.CallExpression): Action => {
         const kind = callKind(call);
+        if (kind === "DeviceClass.schedule") {
+          const delay = milliseconds(call.arguments[1]);
+          if (delay < minScheduleDelay) fail(call.arguments[1], `A schedule delay must be at least ${minScheduleDelay} ms.`);
+          return { code: dueCode(call), kind: "schedule", value: delay };
+        }
+        if (kind === "DeviceClass.cancel") return { code: dueCode(call), kind: "set", value: 0 };
         const code = updateCode(call);
         const value = call.arguments[0];
         if (!value) fail(call, "A field update requires an operand.");
@@ -765,19 +854,38 @@ export function readDeviceClasses(
           case "U32Field.add": return { code, kind: "add", ...operand(value, captures) };
           case "U32Field.subtract": return { code, kind: "subtract", ...operand(value, captures) };
           case "U32Field.subtractClamped": return { code, kind: "subtractClamped", ...operand(value, captures) };
-          default: fail(call, "Use a u32 field set, add, subtract, or subtractClamped action.");
+          default: fail(call, "Use a u32 field set, add, subtract, or subtractClamped action, schedule, or cancel.");
         }
       };
+      // A scheduled event consumes its pending time before its own actions, which may schedule it again.
+      // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
+      const apply: Action[] = [
+        ...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [],
+        ...flatten(fourth ? third : second, readAction, maxElements),
+      ];
+      const reconcile = flatten(fourth ?? third, readAction, maxElements);
+      // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs.
+      const timed = guards.some(guard => callKind(guard) === "elapsed" || callKind(guard) === "due") ||
+        [...apply, ...reconcile].some(action => action.kind === "schedule");
+      if (timed && inputWords + 1 > maxInputWords) {
+        fail(dependency, `A timed event records its game time in one payload word; at most ${maxInputWords - 1} recorded input words remain.`);
+      }
       game.operations.push({
         name, predicate: predicates[0],
         ...(predicates.length > 1 ? { predicates } : {}),
         sourceNode: dependency,
-        apply: flatten(fourth ? third : second, readAction, maxElements),
-        reconcile: flatten(fourth ?? third, readAction, maxElements),
+        apply,
+        reconcile,
         captures: captures && [...captures.slots.values()].map(slot => slot.descriptor),
         rejectOnSubmit: true,
+        ...(timed ? { timed } : {}),
+        ...(due !== undefined ? { due } : {}),
       });
 
+    }
+
+    for (const name of dueFields.keys()) {
+      if (!scheduled.has(name)) fail(dependencies.get(name)!.dependency, `Event "${name}" uses due() but no event schedules it.`);
     }
 
   }
@@ -794,10 +902,22 @@ export function readDeviceClasses(
     if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
     lowerEvents(definition, game);
     game.requiredRoot = requiredRoot;
-    if (requiredRoot === "mini") {
-      const reconciled = game.operations.find(operation => operation.predicate !== 0 || operation.reconcile.length !== 0);
-      if (reconciled) fail(reconciled.sourceNode ?? definition,
-        'Reconciliation requires a full root. Export definePackage({ root: "full", classes: [...] }).');
+    // Under a mini root each device commits its own events in admission order, so a merge never runs there.
+    // In a discard game a skipped event can fail later guards at commitment, so merges do run there.
+    if (requiredRoot === "mini" && pausedEvents !== "discard") {
+      for (const operation of game.operations) {
+        // A scheduled event's injected consumption of its due time is not part of the author's action.
+        const authored = operation.due !== undefined ? operation.apply.slice(1) : operation.apply;
+        if (JSON.stringify(operation.reconcile) === JSON.stringify(authored)) continue;
+        const node = operation.sourceNode ?? definition;
+        diagnostics.push({
+          file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(),
+          code: mergeNeverRunsCode, source: "GAME", category: ts.DiagnosticCategory.Warning,
+          messageText: `The merge action of "${operation.name}" runs only under a full root: in a mini package each ` +
+            'device commits its own events in the order it admitted them. Export ' +
+            'definePackage({ root: "full", classes: [...] }) for root reconciliation.',
+        });
+      }
     }
     return game;
   });

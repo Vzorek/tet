@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/device.hpp"
+#include "bricks/tet/bayou/history_router.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/bayou/resident_games.hpp"
 #include "bricks/tet/library.hpp"
@@ -78,7 +79,7 @@ class Node {
          std::function<std::uint64_t()> random, RootType root_capability = RootType::Mini, RootServices services = {})
         : m_mac(mac), m_is_root(is_root), m_root_capability(root_capability), m_hardware(std::move(hardware)),
           m_random(std::move(random)), m_services(std::move(services)),
-          m_library(storage.first_library, storage.second_library),
+          m_library(storage.first_library, storage.second_library), m_histories(mac, is_root),
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
           m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
                    [this](std::uint64_t session) { authorize_root_session(session); }) {
@@ -92,6 +93,10 @@ class Node {
             if (send)
                 send(bytes);
         };
+        m_histories.send = [this](const std::vector<std::uint8_t>& bytes) {
+            if (send)
+                send(bytes);
+        };
         m_device.send_nearby = m_replicator.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             if (send_nearby)
                 send_nearby(bytes);
@@ -99,7 +104,7 @@ class Node {
     }
 
     ~Node() {
-        m_owners.clear();
+        m_histories.clear();
     }
 
     Node(const Node&) = delete;
@@ -197,7 +202,8 @@ class Node {
         if (!m_device.active() || !m_local)
             return false;
 
-        return m_local->input(hardware_event, m_device.time(local_ms));
+        const auto time = m_device.time(local_ms);
+        return m_local->input(hardware_event, time, board_time(local_ms));
     }
 
     /** Sender is the original transport sender, not the last relay hop. */
@@ -208,29 +214,12 @@ class Node {
         }
 
         if (!bytes.empty() && bytes[0] == detail::register_magic) {
-            m_device.receive(bytes, local_ms);
+            m_device.receive(bytes, local_ms, sender);
             return;
         }
 
         load();
-        if (!m_replicate_histories)
-            return;
-
-        const auto frame = bayou::LinkEnvelope<>::decode(bytes);
-        if (!frame)
-            return;
-
-        for (auto& owner : m_owners) {
-            if (owner.id != frame->address.owner || owner.class_id != frame->address.class_id)
-                continue;
-
-            const auto expected = m_is_root ? owner.mac : m_device.state().root;
-            if (sender != expected)
-                return;
-
-            owner.history->receive(m_is_root ? owner.id : 1, m_device.time(local_ms), bytes);
-            return;
-        }
+        m_histories.receive(sender, bytes, [&] { return m_device.time(local_ms); });
     }
 
     void poll(std::uint64_t local_ms) {
@@ -238,21 +227,18 @@ class Node {
         m_replicator.poll(local_ms);
         m_device.poll(local_ms);
         load();
-        if (!m_replicate_histories || m_owners.empty() || local_ms < m_next_send)
+        m_histories.poll(local_ms, [&] { return m_device.time(local_ms); });
+
+        if (!m_local)
             return;
 
-        const auto now = m_device.time(local_ms);
-        for (std::size_t offset = 0; offset < m_owners.size(); ++offset) {
-            const auto index = (m_next_owner + offset) % m_owners.size();
-            if (const auto packet = m_owners[index].history->poll(now, m_packet)) {
-                m_next_owner = (index + 1) % m_owners.size();
-                m_next_send = local_ms + 1000;
-                if (send)
-                    send(std::vector<std::uint8_t>(m_packet.begin(), m_packet.begin() + packet->bytes));
+        // A board in a mini-root session commits its own history; a discard game's events become decidable as the
+        // root's clock arrives, also while paused. The router polls only linked histories.
+        m_local->maintain(m_device.time(local_ms));
 
-                break;
-            }
-        }
+        // Only the owner's board submits its scheduled events, and only while the run is running here.
+        if (m_device.active())
+            m_local->fire(m_device.time(local_ms), m_device.game_time(local_ms));
     }
 
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
@@ -260,38 +246,28 @@ class Node {
         if (!m_device.active())
             return bayou::Result::Waiting;
 
-        for (auto& entry : m_owners) {
-            if (entry.id == owner && (m_is_root || entry.mac == m_mac))
-                return entry.history->submit(payload, m_device.time(local_ms));
-        }
-
-        return bayou::Result::Invalid;
+        auto* history = m_histories.writable(owner);
+        return history ? history->submit(payload, m_device.time(local_ms), m_device.game_time(local_ms))
+                       : bayou::Result::Invalid;
     }
 
     const bayou::SessionReplica* owner(std::uint32_t id) const {
-        for (const auto& entry : m_owners) {
-            if (entry.id == id)
-                return &entry.history->replica();
-        }
-
-        return nullptr;
+        const auto* history = m_histories.find(id);
+        return history ? &history->replica() : nullptr;
     }
 
     bool checkpoint() {
-        bool accepted = true;
-        for (auto& entry : m_owners)
-            accepted = entry.history->checkpoint() == bayou::WriteResult::Accepted && accepted;
-
-        return accepted;
+        return m_histories.checkpoint();
     }
 
     /**
      * @brief Current hardware output, or nothing if no session runs here.
      *
-     * The renderer learns whether local input is gated, so the adapter decides how a paused game looks.
+     * The renderer learns whether local input is gated, so the adapter decides how a paused game looks, and
+     * the board's time and game time, so it can show clocks and animations.
      */
-    std::optional<std::string> render() {
-        return m_local ? m_local->render(!m_device.active()) : std::nullopt;
+    std::optional<std::string> render(std::uint64_t local_ms) {
+        return m_local ? m_local->render(!m_device.active(), board_time(local_ms)) : std::nullopt;
     }
 
     Status status() const {
@@ -339,29 +315,44 @@ class Node {
     std::string m_hardware;
     std::function<std::uint64_t()> m_random;
     RootServices m_services;
-    struct Owner {
-        std::uint64_t mac;
-        std::uint32_t id;
-        std::uint32_t class_id;
-        std::unique_ptr<bayou::OwnerSession> history;
-    };
     // Histories are explicitly destroyed before their shared class code.
     std::unique_ptr<bayou::ResidentGames<>> m_classes;
     std::unique_ptr<bayou::SessionGame> m_game;
-    std::vector<Owner> m_owners;
     bayou::OwnerSession* m_local = nullptr;
     std::uint64_t m_run = 0; ///< Run that m_status describes.
     Status m_status = Status::Idle;
     std::optional<std::uint64_t> m_attempted; ///< Library version of the last attempt that waited.
-    bool m_replicate_histories = false;
-    std::uint64_t m_next_send = 0;
-    std::size_t m_next_owner = 0;
-    std::array<std::uint8_t, bayou::link_datagram_bytes> m_packet{};
     std::string m_problem;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
+    bayou::HistoryRouter m_histories;
     Replicator m_replicator;
     Device m_device;
+
+    /**
+     * How the commitment authority of a discard game judges an event created at session time `created`: skipped if
+     * the root's timeline says the run was paused then. The full root knows its timeline up to its own clock. A board
+     * in a mini-root session knows it up to the latest clock the root itself sent; until then the event stays
+     * tentative. Empty for keep games and for boards that follow a full root's commits.
+     */
+    std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> discard_paused(const PackageIndex& index,
+                                                                                          bool linked) const {
+        if (index.paused_events != Package::PausedEvents::Discard || (linked && !m_is_root))
+            return {};
+
+        return [this, linked](bayou::TimePoint created, bayou::TimePoint now) -> std::optional<bool> {
+            const auto covered = linked ? std::uint64_t{now} : m_device.covered();
+            if (created > covered)
+                return std::nullopt;
+
+            return !m_device.state().timeline.running_at(created);
+        };
+    }
+
+    /// What adapters and renderers learn of time; rules see only the game time their event recorded.
+    bayou::BoardTime board_time(std::uint64_t local_ms) const {
+        return {.now = local_ms, .game = m_device.game_time(local_ms)};
+    }
 
     /// Before every command naming a session; checks adapters against every hardware type heard so far.
     void authorize_root_session(std::uint64_t session_id) const {
@@ -402,21 +393,10 @@ class Node {
         return out;
     }
 
-    /// Why a package cannot run in a runtime session at all, or nothing.
-    static std::optional<std::string> package_problem(const PackageIndex& index) {
-        if (index.paused_events == Package::PausedEvents::Discard)
-            return "retroactive pause discard is not supported by runtime sessions";
-
-        return std::nullopt;
-    }
-
     /**
      * @throws std::runtime_error Listing every problem of the setup, if any is not a warning.
      */
     void validate(const PackageIndex& index, const Setup& setup, const SeenHardware& seen) const {
-        if (const auto problem = package_problem(index))
-            throw std::runtime_error(*problem);
-
         std::string errors;
 
         for (const auto& problem : validate_setup(index, setup, m_mac, seen)) {
@@ -498,11 +478,11 @@ class Node {
     }
 
     void unload() {
+        m_device.announce_clock(false);
         m_local = nullptr;
-        m_owners.clear();
+        m_histories.clear();
         m_classes.reset();
         m_game.reset();
-        m_replicate_histories = false;
     }
 
     void settle(Status status, std::string problem) {
@@ -565,9 +545,6 @@ class Node {
         // Only the index is read here; class code is read range by range as it is loaded.
         const auto index = decode_package_index(m_library.package_source(session.game));
 
-        if (const auto problem = package_problem(index))
-            throw std::runtime_error(*problem);
-
         // Mini-root distributes packages and run control, without replay or archival.
         if (!supports_root(session.root_type, index.required_root))
             throw std::runtime_error("session root does not support this game");
@@ -585,10 +562,14 @@ class Node {
             check_environment(index, session);
         }
 
-        m_replicate_histories = session.root_type == RootType::Full;
+        const auto linked = session.root_type == RootType::Full;
+        m_histories.open(control.root, linked);
 
-        if (!m_is_root || m_replicate_histories)
-            open_histories(control, session, setup, index);
+        // Boards of a mini-root discard game commit only what the root itself told them was not paused.
+        m_device.announce_clock(m_is_root && !linked && index.paused_events == Package::PausedEvents::Discard);
+
+        if (!m_is_root || linked)
+            open_histories(control, session, setup, index, linked);
 
         m_library.touch(session.game);
         settle(Status::Loaded, "");
@@ -637,8 +618,12 @@ class Node {
                                                        index.adapter_range(*own_class, m_hardware), arena);
     }
 
-    void open_histories(const Register& control, const Session& session, const Setup& setup,
-                        const PackageIndex& index) {
+    /**
+     * In a full-root session the root commits and archives every history, and each board links its own to the root. In
+     * a mini-root session the root opens none: each board is the only writer of its history and commits it itself.
+     */
+    void open_histories(const Register& control, const Session& session, const Setup& setup, const PackageIndex& index,
+                        bool linked) {
         if (m_is_root && !m_services.open_history)
             throw std::runtime_error("root requires a durable owner-history provider");
 
@@ -676,17 +661,22 @@ class Node {
             for (unsigned byte = 0; byte < 6; ++byte)
                 mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
 
+            using Mode = bayou::OwnerSessionConfig::Mode;
             const bayou::OwnerSessionConfig config{
-                .epoch = {.epoch = static_cast<std::uint32_t>(control.run), .members = {1, owner_id}, .authority = 0},
+                .epoch = {.epoch = static_cast<std::uint32_t>(control.run),
+                          .members = {1, owner_id},
+                          .authority = static_cast<bayou::Origin>(linked ? 0 : 1)},
                 .local = static_cast<bayou::Origin>(m_is_root ? 0 : 1),
                 .class_id = class_id,
                 .package_id = session.game,
                 .setup = {.mac = mac, .run_seed = static_cast<std::uint32_t>(control.run), .row = row},
                 .external = external,
-                .commitment = m_services.commitment,
+                .commitment = linked ? m_services.commitment : bayou::solo_commitment,
                 // Node exposes owner-local submissions, with no pending cross-owner outbox.
                 // Replica still pins stable prerequisites independently of this policy.
-                .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; }};
+                .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
+                .mode = linked ? Mode::Linked : Mode::Solo,
+                .discard_paused = discard_paused(index, linked)};
             auto history = m_is_root ? m_services.open_history(game, config)
                                      : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
 
@@ -694,11 +684,11 @@ class Node {
                 throw std::runtime_error("owner-history provider returned no history");
 
             m_device.recovered_time(history->recovered_time());
+            auto& added = m_histories.add(
+                {.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
 
             if (entry.mac == m_mac)
-                m_local = history.get();
-
-            m_owners.push_back({.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
+                m_local = &added;
         }
     }
 };

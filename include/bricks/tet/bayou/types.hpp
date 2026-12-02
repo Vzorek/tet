@@ -87,6 +87,8 @@ template <std::size_t Members> struct Progress {
 struct Commit {
     std::uint32_t position = 0; // zero-based
     OperationId id{};
+    /// The authority skipped the operation: it keeps its position and identity but never executes.
+    bool discarded = false;
     bool operator==(const Commit&) const = default;
 };
 

@@ -6,6 +6,7 @@
 #include "support/runtime_packages.hpp"
 
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <source_location>
 
@@ -56,8 +57,8 @@ void combat(const Stored& package) {
         require(player_game.recover(journal, player, package_id, 1));
         const auto environment = submit(root, 1, 1);
         submit(player, 3, 2);
-        require(player_game.render(player.view(), false) == "100:0:0");
-        require(player_game.render(player.view(), true) == "paused 100:0:0");
+        require(player_game.render(player.view(), false, {}) == "100:0:0");
+        require(player_game.render(player.view(), true, {}) == "paused 100:0:0");
         bayou::SessionLink root_link(epoch, 0, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
         bayou::SessionLink player_link(epoch, 1, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
         require(root_link.observe(22) && player_link.observe(11));
@@ -79,7 +80,7 @@ void combat(const Stored& package) {
             exchange(now);
 
         require(player.view() == root.view());
-        require(root_game.render(root.view(), false) == "0:0:1");
+        require(root_game.render(root.view(), false, {}) == "0:0:1");
         require(player.receive(environment, 100) == bayou::Result::Duplicate);
         require(root.seal(101, 101) == bayou::Result::Applied);
         require(player.seal(101, 101) == bayou::Result::Applied);
@@ -103,7 +104,7 @@ void combat(const Stored& package) {
     Journal journal(*log, epoch.epoch);
     Replica restored(epoch, 1, restored_game.application(), restored_game.targets(), {}, Journal::persist, &journal);
     require(restored_game.recover(journal, restored, package_id, 1));
-    require(restored_game.render(restored.view(), true) == "paused 0:0:1");
+    require(restored_game.render(restored.view(), true, {}) == "paused 0:0:1");
     require(restored.progress().committed == 2);
     // The same roster/epoch must not replay history with a different game bundle.
     const auto wrong_owned = package.load("game");
@@ -153,8 +154,8 @@ void scoped_setup(const Stored& package) {
         require(original[0] >= 1 && original[0] <= 10 && original[1] == 1 && original[2] == 100);
         require(game.initial_targets(setup, external)[0] == 3);
         // The example's generic adapter, bundled from TypeScript with its helper module.
-        require(game.render(original, false) == "blue [##########] 0" &&
-                game.render(original, true) == "paused blue [##########] 0");
+        require(game.render(original, false, {}) == "blue [##########] 0" &&
+                game.render(original, true, {}) == "paused blue [##########] 0");
         auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
         Journal journal(log, epoch.epoch);
         Replica replica(epoch, 1, game.application(), game.targets(), {}, Journal::persist, &journal);
@@ -197,7 +198,7 @@ void resident_root(const Stored& package) {
         // Resident runtimes run logic only: the root never runs an adapter while replaying, though the package has
         // one for the player on generic hardware.
         require(package.index.adapter_range(*package.index.find_class("player"), "generic").has_value());
-        require(!player.has_renderer() && !player.input("award", player.initial(first_setup, external)));
+        require(!player.has_renderer() && !player.input("award", player.initial(first_setup, external), {}));
         const auto first_initial = player.initial(first_setup, external);
         const auto second_initial = player.initial(second_setup, external);
         require(first_initial[1] == 0 && second_initial[1] == 1);
@@ -363,7 +364,7 @@ void failures_and_captures() {
     require(replay == captured); // Switching owners must not retain payload or random context.
     bool failed = false;
     try {
-        game.render(state, false);
+        game.render(state, false, {});
     } catch (const std::exception&) {
         failed = true;
     }
@@ -416,12 +417,12 @@ void paused_rendering() {
     Replica quiet(epoch, 1, quiet_game.application(), quiet_game.targets());
     require(rendered.initialize(rendered_game.initial(), rendered_game.initial_targets()));
     require(quiet.initialize(quiet_game.initial(), quiet_game.initial_targets()));
-    require(rendered_game.render(rendered.view(), true) == "boolean paused 30 blocked");
-    require(rendered_game.render(rendered.view(), false) == "boolean running 30 blocked");
+    require(rendered_game.render(rendered.view(), true, {}) == "boolean paused 30 blocked");
+    require(rendered_game.render(rendered.view(), false, {}) == "boolean running 30 blocked");
     for (unsigned time = 1; time <= 6; ++time) {
         const bool paused = time % 2 == 0;
         const auto before = rendered.view();
-        const auto shown = rendered_game.render(before, paused);
+        const auto shown = rendered_game.render(before, paused, {});
         require(rendered.view() == before);
         require(shown ==
                 std::string("boolean ") + (paused ? "paused " : "running ") + std::to_string(before[0]) + " blocked");
@@ -477,7 +478,7 @@ void registration_phases() {
 
     for (const auto* call :
          {"n.configure(false, 2);", "n.field([1, 0, 1, 0, 0, 0, 2, 0, 0]);", "n.event(2, false, 0, 255, 0, 255, 0);",
-          "n.captureDefinition(1, 1, 0, 1, 1, 0);", "n.target([0, 0, 1, 0, 0, 0, 3, 0, 0], 0);",
+          "n.captureDefinition(1, 1, 0, 1, 1, 0);", "n.target([0, 0, 1, 0, 0, 0, 3, 0, 0], 0);", "n.recordTime(1);",
           "n.install(function() { n.set(0, 99); return true; });"})
         require(load_fails(logic, adapter(call), "adapters may register only adapter and renderer"));
 
@@ -488,7 +489,7 @@ void registration_phases() {
     bool sealed = false;
 
     try {
-        late.render(late.initial(), false);
+        late.render(late.initial(), false, {});
     } catch (const std::exception& error) {
         sealed = std::string(error.what()).find("game registration is sealed") != std::string::npos;
     }
@@ -503,11 +504,369 @@ void registration_phases() {
     Replica plain_replica(epoch, 1, plain.application(), plain.targets());
     require(tampered_replica.initialize(tampered.initial(), tampered.initial_targets()));
     require(plain_replica.initialize(plain.initial(), plain.initial_targets()));
-    const auto payload = tampered.input("go", tampered_replica.view());
-    require(payload && (*payload)[0] == 1 && !plain.input("go", plain_replica.view()));
+    const auto payload = tampered.input("go", tampered_replica.view(), {});
+    require(payload && (*payload)[0] == 1 && !plain.input("go", plain_replica.view(), {}));
     require(tampered_replica.submit(*payload, 1) == bayou::Result::Applied);
     require(plain_replica.submit(*payload, 1) == bayou::Result::Applied);
     require(tampered_replica.view() == plain_replica.view() && tampered_replica.view()[0] == 6);
+}
+
+bool throws(const std::function<void()>& call, const std::string& expected) {
+    try {
+        call();
+    } catch (const std::exception& error) {
+        return std::string(error.what()).find(expected) != std::string::npos;
+    }
+
+    return false;
+}
+
+// A timed event's time word follows its recorded inputs and is written natively, never by the adapter. Rules read
+// only that recorded time; the board's game time exists only for adapters and renderers.
+void recorded_time_boundaries() {
+    const std::string module = "})(__mjaculusModules[\"tet-bayou\"]);";
+    const std::string header = R"(
+        (function(n) {
+            n.configure(false, 1);
+            n.field([0, 0, 4294967295, 0, 0, 0, 1, 0, 0]);
+    )";
+    const auto logic = header + R"(
+            n.event(1, true, 0, 255, 0, 255, 0);
+            n.captureDefinition(1, 1, 0, 9, 1, 1);
+            n.recordTime(1);
+            n.event(2, false, 0, 255, 0, 255, 0);
+            n.event(3, false, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (event === 1 && phase !== 0) n.set(0, n.eventTime() + n.capture(1, 0));
+                if (event === 2) n.set(0, n.gameTime());
+                if (event === 3) n.set(0, n.eventTime());
+                return true;
+            });
+    )" + module;
+    const std::string adapter = R"(
+        (function(n) {
+            n.adapter(function(event, now) {
+                if (event === "forge") return [1, 2, 77];
+                if (event === "peek") return [1, n.eventTime()];
+                return [1, now];
+            });
+            n.renderer(function(paused, now) { return n.gameTime() + "/" + now; });
+    )" + module;
+    Game game(logic, adapter);
+    const auto state = game.initial();
+    require(game.input("go", state, {.now = 4, .game = 500}) == Game::Payload{1, 4, 500, 0});
+    require(game.render(state, false, {.now = 3, .game = 600}) == "600/3");
+    require(throws([&] { game.input("forge", state, {.now = 4, .game = 500}); }, "invalid adapter event payload"));
+    require(throws([&] { game.input("peek", state, {}); }, "event time outside event"));
+
+    // Every local submission is stamped with this board's game time; other payloads are left alone.
+    require(game.record_time({1, 4, 77, 0}, 9) == Game::Payload{1, 4, 9, 0});
+    require(game.record_time({2}, 9) == Game::Payload{2} &&
+            game.record_time({1, 4, 0, 1}, 9) == Game::Payload{1, 4, 0, 1});
+
+    auto app = game.application();
+    const bayou::ExecutionContext context{.id = {.origin = 1, .sequence = 1}, .epoch = 42};
+    auto applied = state;
+    app.apply(applied, {1, 4, 500, 0}, context);
+    require(applied[0] == 504);
+    require(!app.check(state, {1, 4, 500, 1}, context) && !app.resolve_stable({1, 4, 500, 1}));
+    require(throws([&] { app.check(state, {2}, context); }, "game time outside an adapter or renderer"));
+    require(throws([&] { app.check(state, {3}, context); }, "event does not record its time"));
+
+    const auto registration = [&](const std::string& body) { return header + body + module; };
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1);"
+                                    "n.captureDefinition(1, 1, 0, 9, 1, 1);"),
+                       std::nullopt, "captures must be defined before the recorded time"));
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 7, 1);"
+                                    "n.recordTime(1);"),
+                       std::nullopt, "invalid recorded time descriptor"));
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1); n.recordTime(1);"),
+                       std::nullopt, "invalid recorded time descriptor"));
+    require(load_fails(registration("n.target([0, 0, 1, 0, 0, 0, 2, 0, 0], 0);"
+                                    "n.event(1, false, 1, 0, 1, 255, 0); n.recordTime(1);"),
+                       std::nullopt, "invalid recorded time descriptor"));
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(2);"), std::nullopt,
+                       "recorded time ordering"));
+}
+
+/**
+ * The timers example: guards compare the game time each event recorded. Replay, reordering behind a concurrent event
+ * and journal recovery all reproduce the recorded word, so the results stay.
+ */
+void timers(const Stored& package) {
+    constexpr std::uint32_t open = 1, score = 2;
+    const auto player_owned = package.load("player");
+    const auto root_owned = package.load("player", nullptr);
+    auto &player_game = *player_owned, &root_game = *root_owned;
+
+    // The adapter receives the board's clock and reads its game time; its own variables last between calls.
+    const auto state = player_game.initial();
+    require(player_game.render(state, false, {.now = 5, .game = 0}) == "t=0 now=5 presses=0 since=5 opened=0 score=0");
+    const auto early = player_game.input("open", state, {.now = 1000, .game = 9999});
+    const auto scored = player_game.input("score", state, {.now = 1500, .game = 60000});
+    require(early == Game::Payload{open, 9999, 0, 0} && scored == Game::Payload{score, 3, 60000, 0});
+    require(player_game.render(state, true, {.now = 1600, .game = 61000}) ==
+            "paused t=61000 now=1600 presses=2 since=100 opened=0 score=0");
+
+    esp_partition_t flash(8 * 4096);
+    std::array<Replica::OperationType, 3> recorded{};
+    Game::State final{};
+
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        Replica player(epoch, 1, player_game.application(), player_game.targets(), {}, Journal::persist, &journal);
+        Replica root(epoch, 0, root_game.application(), root_game.targets());
+        require(player_game.recover(journal, player, package.id, 1));
+        require(root.initialize(root_game.initial(), root_game.initial_targets()));
+
+        // Each timer holds from its recorded game time on, and not a millisecond earlier.
+        bayou::OperationId id;
+        require(player.submit(*early, 10) == bayou::Result::Invalid);
+        require(player.submit(player_game.record_time({open}, 10000), 11, {}, &id) == bayou::Result::Applied);
+        recorded[0] = *player.operation(id);
+        require(player.submit(player_game.record_time({score, 3}, 59999), 12) == bayou::Result::Invalid);
+        require(player.submit(*scored, 13, {}, &id) == bayou::Result::Applied);
+        recorded[1] = *player.operation(id);
+        require(player.view()[0] == 1 && player.view()[1] == 3);
+
+        // A concurrent root event sorts before both; replaying behind it reads the same recorded times.
+        require(root.submit(root_game.record_time({open}, 20000), 5, {}, &id) == bayou::Result::Applied);
+        recorded[2] = *root.operation(id);
+        require(root.receive(recorded[0], 20) == bayou::Result::Applied);
+        require(root.receive(recorded[1], 20) == bayou::Result::Applied);
+        require(player.receive(recorded[2], 20) == bayou::Result::Applied);
+        require(root.view() == player.view() && player.view()[1] == 3);
+        require(player.operation(recorded[1].id)->payload == recorded[1].payload && recorded[1].payload[2] == 60000);
+        final = player.view();
+    }
+
+    // Recovery replays the journal with the recorded times, so the same timers fire.
+    const auto restored_owned = package.load("player");
+    auto& restored_game = *restored_owned;
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    Replica restored(epoch, 1, restored_game.application(), restored_game.targets(), {}, Journal::persist, &journal);
+    require(restored_game.recover(journal, restored, package.id, 1));
+    require(restored.view() == final);
+
+    for (const auto& operation : recorded)
+        require(restored.operation(operation.id)->payload == operation.payload);
+}
+
+/**
+ * A scheduled event's due time lives in a scalar field: the board finds what is due from its view and the game time,
+ * the event records a normal game time, and the guard checks it like any. Registration refuses descriptors that the
+ * runtime could not submit: an untimed event, recorded inputs, or a field that is not a full-range state word.
+ */
+void schedule_boundaries() {
+    const std::string module = "})(__mjaculusModules[\"tet-bayou\"]);";
+    const std::string header = R"(
+        (function(n) {
+            n.configure(false, 1);
+            n.field([0, 0, 4294967295, 0, 0, 0, 1, 0, 0]);
+            n.field([1, 0, 4294967295, 0, 0, 0, 2, 0, 0]);
+            n.field([2, 0, 9, 0, 0, 0, 3, 0, 0]);
+    )";
+    const auto registration = [&](const std::string& body) {
+        return header + body + "n.install(function() { return true; });" + module;
+    };
+    Game game(registration("n.event(1, true, 0, 255, 0, 255, 0); n.recordTime(1); n.schedule(1, 0);"
+                           "n.event(2, true, 0, 255, 0, 255, 0); n.recordTime(2); n.schedule(2, 1);"),
+              std::nullopt);
+    Game::State state{};
+    require(!game.due(state, UINT32_MAX));
+
+    // The earliest pending time not after the game time is due; 0 means nothing is pending.
+    state[0] = 5000;
+    state[1] = 4000;
+    require(!game.due(state, 3999));
+    require(game.due(state, 4000) == Game::Payload{2} && game.due(state, 9000) == Game::Payload{2});
+    state[1] = 0;
+    require(!game.due(state, 4999) && game.due(state, 5000) == Game::Payload{1});
+
+    require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.schedule(1, 0);"), std::nullopt,
+                       "invalid schedule descriptor"));
+    require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 1, 1);"
+                                    "n.recordTime(1); n.schedule(1, 0);"),
+                       std::nullopt, "invalid schedule descriptor"));
+    require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.recordTime(1); n.schedule(1, 2);"),
+                       std::nullopt, "invalid schedule descriptor"));
+    require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.recordTime(1); n.schedule(1, 3);"),
+                       std::nullopt, "invalid schedule descriptor"));
+    require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.recordTime(1); n.schedule(2, 0);"),
+                       std::nullopt, "schedule ordering"));
+}
+
+/**
+ * The schedule example on replicas. A press schedules the ring 30 s of game time after the press's recorded time; it
+ * is due then and not a millisecond earlier, consumes its due time, and a later press moves it. A started tick
+ * schedules itself three times, then its guard fails and nothing more is admitted. Another replica and journal
+ * recovery reproduce the same state, due times included.
+ */
+void scheduling(const Stored& package) {
+    constexpr std::uint32_t press = 1, ring = 2, start = 3, tick = 5;
+    constexpr std::size_t presses = 1, rings = 2, ticks = 3, ring_due = 4, tick_due = 5;
+    const auto owned = package.load("player");
+    const auto root_owned = package.load("player", nullptr);
+    auto &game = *owned, &root_game = *root_owned;
+    require(!game.records_creation());
+
+    esp_partition_t flash(8 * 4096);
+    std::vector<Replica::OperationType> made;
+    Game::State final{};
+
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        Replica player(epoch, 1, game.application(), game.targets(), {}, Journal::persist, &journal);
+        require(game.recover(journal, player, package.id, 1));
+        bayou::TimePoint now = 0;
+        const auto submit = [&](std::uint32_t code, std::uint32_t game_time) {
+            bayou::OperationId id;
+            ++now;
+            const auto result = player.submit(game.record({code}, game_time, now), now, {}, &id);
+            if (result == bayou::Result::Applied)
+                made.push_back(*player.operation(id));
+
+            return result;
+        };
+
+        require(submit(press, 1000) == bayou::Result::Applied && player.view()[ring_due] == 31'000);
+        require(!game.due(player.view(), 30'999) && game.due(player.view(), 31'000) == Game::Payload{ring});
+
+        // Submitted early, the scheduled event fails its own guard.
+        require(submit(ring, 30'999) == bayou::Result::Invalid);
+        require(submit(ring, 31'000) == bayou::Result::Applied);
+        require(player.view()[rings] == 1 && player.view()[ring_due] == 0 && !game.due(player.view(), UINT32_MAX));
+        require(made.back().payload == Game::Payload{ring, 31'000});
+
+        // Pressing again before the ring moves it.
+        require(submit(press, 40'000) == bayou::Result::Applied && submit(press, 50'000) == bayou::Result::Applied);
+        require(player.view()[ring_due] == 80'000 && player.view()[presses] == 3);
+        require(game.due(player.view(), 80'000) == Game::Payload{ring} &&
+                submit(ring, 80'000) == bayou::Result::Applied);
+
+        // A periodic flow, bounded by its own guard.
+        require(submit(start, 100'000) == bayou::Result::Applied && player.view()[tick_due] == 110'000);
+        for (const std::uint32_t at : {110'000u, 120'000u, 130'000u}) {
+            require(game.due(player.view(), at) == Game::Payload{tick} && !game.due(player.view(), at - 1));
+            require(submit(tick, at) == bayou::Result::Applied);
+        }
+
+        require(player.view()[ticks] == 3 && player.view()[tick_due] == 140'000);
+        require(game.due(player.view(), 140'000) == Game::Payload{tick});
+        require(submit(tick, 140'000) == bayou::Result::Invalid && player.view()[ticks] == 3);
+
+        // Another replica replays the same recorded words into the same state.
+        Replica root(epoch, 0, root_game.application(), root_game.targets());
+        require(root.initialize(root_game.initial(), root_game.initial_targets()));
+        for (const auto& operation : made)
+            require(root.receive(operation, 200) == bayou::Result::Applied);
+
+        require(root.view() == player.view());
+        final = player.view();
+    }
+
+    const auto restored_owned = package.load("player");
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    Replica restored(epoch, 1, restored_owned->application(), restored_owned->targets(), {}, Journal::persist,
+                     &journal);
+    require(restored_owned->recover(journal, restored, package.id, 1));
+    require(restored.view() == final && restored_owned->due(restored.view(), 140'000) == Game::Payload{tick});
+
+    for (const auto& operation : made)
+        require(restored.operation(operation.id)->payload == operation.payload);
+}
+
+/**
+ * The discard build of the same game: every event also records its creation time on the session clock, after the
+ * game time; the adapter supplies neither. The authority asks for a decision per operation; a skipped one keeps its
+ * position and identity, leaves the committed state untouched, travels as a commit flag of no extra size, and
+ * survives journal recovery. An undecided operation waits, and so does everything after it.
+ */
+void discarding(const Stored& package) {
+    constexpr std::uint32_t press = 1;
+    constexpr std::size_t presses = 1;
+    const auto owned = package.load("player");
+    const auto root_owned = package.load("player", nullptr);
+    auto &game = *owned, &root_game = *root_owned;
+    require(game.records_creation() && root_game.records_creation());
+    require(game.input("press", game.initial(), {.now = 1, .game = 2}) == Game::Payload{press, 2});
+    require(game.record({press}, 700, 9000) == Game::Payload{press, 700, 9000});
+    require(game.created(Game::Payload{press, 700, 9000}) == 9000u);
+
+    // The run was paused from 1000 to 1999 of the session clock; nothing is known from 3000 on.
+    struct Decision {
+        static std::optional<bool> paused(void*, const Replica::OperationType& operation, bayou::TimePoint) {
+            const auto created = operation.payload[2];
+            if (created >= 3000)
+                return std::nullopt;
+
+            return created >= 1000 && created < 2000;
+        }
+    };
+
+    esp_partition_t flash(8 * 4096);
+    std::vector<bayou::Commit> commits;
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        Replica player(epoch, 1, game.application(), game.targets(), {}, Journal::persist, &journal);
+        require(game.recover(journal, player, package.id, 1));
+        Replica root(epoch, 0, root_game.application(), root_game.targets(),
+                     {.select = bayou::CommitPolicy::immediate});
+        require(root.initialize(root_game.initial(), root_game.initial_targets()));
+        root.bind_discard(Decision::paused, nullptr);
+
+        for (const bayou::TimePoint created : {500u, 1500u, 2500u, 3500u}) {
+            bayou::OperationId id;
+            require(player.submit(game.record({press}, created, created), created, {}, &id) == bayou::Result::Applied);
+            require(root.receive(*player.operation(id), created) == bayou::Result::Applied);
+        }
+
+        require(player.view()[presses] == 4 && root.view()[presses] == 4);
+
+        for (bayou::Commit commit; root.commit(4000, &commit) == bayou::Result::Applied;)
+            commits.push_back(commit);
+
+        require(commits.size() == 3 && !commits[0].discarded && commits[1].discarded && !commits[2].discarded);
+        require(root.committed_view()[presses] == 2 && root.view()[presses] == 3);
+        require(root.commit(4000) == bayou::Result::Waiting);
+
+        // The flag costs no byte and survives the wire.
+        bayou::PacketCodec<2, bayou::device_limits::payload_words> codec(epoch.epoch);
+        std::array<std::uint8_t, 64> kept{}, skipped{};
+        const auto kept_bytes = codec.encode(commits[0], kept);
+        const auto skipped_bytes = codec.encode(commits[1], skipped);
+        require(kept_bytes && skipped_bytes && *kept_bytes == *skipped_bytes);
+        const auto decoded = codec.decode(std::span(skipped).first(*skipped_bytes));
+        require(decoded && std::get<bayou::Commit>(*decoded) == commits[1]);
+
+        for (const auto& commit : commits)
+            require(player.receive(commit, 4000) == bayou::Result::Applied);
+
+        require(player.committed_view() == root.committed_view() && player.view() == root.view());
+        require(player.discarded(commits[1].id) && !player.discarded(commits[0].id));
+
+        // A commit whose flag disagrees with the history is a conflict.
+        auto flipped = commits[0];
+        flipped.discarded = true;
+        require(player.receive(flipped, 4000) == bayou::Result::Invalid);
+    }
+
+    const auto restored_owned = package.load("player");
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    Replica restored(epoch, 1, restored_owned->application(), restored_owned->targets(), {}, Journal::persist,
+                     &journal);
+    require(restored_owned->recover(journal, restored, package.id, 1));
+    require(restored.committed_view()[presses] == 2 && restored.view()[presses] == 3);
+    require(restored.discarded(commits[1].id) && restored.committed(1) == commits[1]);
 }
 
 int main(int argc, char** argv) {
@@ -515,14 +874,19 @@ int main(int argc, char** argv) {
     failures_and_captures();
     paused_rendering();
     registration_phases();
+    recorded_time_boundaries();
+    schedule_boundaries();
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
-    std::array<std::uint64_t, 3> ids{};
+    std::array<std::uint64_t, 6> ids{};
     {
         bricks::tet::Library cache(&cache_a, &cache_b);
         ids = {cache.put(bricks::tet::test::read_package(argv[1], "combat")),
                cache.put(bricks::tet::test::read_package(argv[1], "economy")),
-               cache.put(bricks::tet::test::read_package(argv[1], "scoped"))};
-        cache.pin({ids[0], ids[1], ids[2]});
+               cache.put(bricks::tet::test::read_package(argv[1], "scoped")),
+               cache.put(bricks::tet::test::read_package(argv[1], "timers")),
+               cache.put(bricks::tet::test::read_package(argv[1], "schedule")),
+               cache.put(bricks::tet::test::read_package(argv[1], "schedule-discard"))};
+        cache.pin({ids.begin(), ids.end()});
     }
 
     bricks::tet::Library cache(&cache_a, &cache_b);
@@ -533,6 +897,9 @@ int main(int argc, char** argv) {
     economy(stored(ids[1]));
     scoped_setup(stored(ids[2]));
     resident_root(stored(ids[2]));
+    timers(stored(ids[3]));
+    scheduling(stored(ids[4]));
+    discarding(stored(ids[5]));
     std::cout << "runtime JS combat/recovery and economy/stable ledger passed; arena=" << Game::arena_bytes
               << " native_game=" << sizeof(Game) << " replica=" << sizeof(Replica) << '\n';
 }

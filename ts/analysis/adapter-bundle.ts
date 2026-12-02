@@ -60,6 +60,7 @@ export function adapterTables(game: NativeGame): AdapterTables {
 const shim = `
 var api = __mjaculusModules["tet-bayou"];
 var read = api.read;
+var gameTime = api.gameTime;
 function event(name, entry) {
   return function () {
     if (arguments.length !== entry[1]) throw new Error("Event " + name + " takes " + entry[1] + " inputs");
@@ -80,13 +81,14 @@ export function defineAdapter(factory) {
   var game = {
     events: table(__tetClass.events, event),
     info: table(__tetClass.info, function (name, entry) { return value(entry); }),
-    state: table(__tetClass.state, function (name, entry) { return value(entry); })
+    state: table(__tetClass.state, function (name, entry) { return value(entry); }),
+    time: { get: function () { return gameTime(); } }
   };
   var adapter = factory(game);
   if (!adapter || typeof adapter.input !== "function" || typeof adapter.render !== "function")
     throw new Error("defineAdapter must return input and render functions");
-  api.adapter(function (name) { var words = adapter.input(name); return words === undefined ? [] : words; });
-  api.renderer(function (paused) { return String(adapter.render(paused)); });
+  api.adapter(function (name, now) { var words = adapter.input(name, now); return words === undefined ? [] : words; });
+  api.renderer(function (paused, now) { return String(adapter.render(paused, now)); });
 }
 `;
 

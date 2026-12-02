@@ -345,14 +345,26 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
         return stable && *stable == value.stable;
     }
 
+    /// A discarded commit sets the origin byte's top bit, so it costs no byte more than a kept one.
+    static constexpr std::uint8_t discarded_bit = 0x80;
+    static_assert(Members < discarded_bit);
+
     static bool write(detail::PacketWriter& writer, const Commit& value) {
+        const auto origin = static_cast<std::uint8_t>(value.id.origin | (value.discarded ? discarded_bit : 0));
         return value.position < std::numeric_limits<std::uint32_t>::max() && writer.number(value.position) &&
-               write_id(writer, value.id);
+               value.id.origin < Members && value.id.sequence != 0 && writer.byte(origin) &&
+               writer.number(value.id.sequence);
     }
 
     static bool read(detail::PacketReader& reader, Commit& value) {
-        return reader.number(value.position) && value.position < std::numeric_limits<std::uint32_t>::max() &&
-               read_id(reader, value.id);
+        std::uint8_t origin = 0;
+        if (!reader.number(value.position) || value.position == std::numeric_limits<std::uint32_t>::max() ||
+            !reader.byte(origin))
+            return false;
+
+        value.discarded = (origin & discarded_bit) != 0;
+        value.id.origin = static_cast<Origin>(origin & ~discarded_bit);
+        return value.id.origin < Members && reader.number(value.id.sequence) && value.id.sequence != 0;
     }
 
     static bool write(detail::PacketWriter& writer, const Watermark& value) {

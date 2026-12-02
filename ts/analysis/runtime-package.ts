@@ -110,7 +110,8 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const out = new Writer();
   out.integer(71, 1, "magic"); out.integer(4, 1, "version");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
-  out.integer(game.pausedEvents === "discard" ? 1 : 0, 1, "pause policy"); // Pause gates local input; partitioned events remain valid.
+  // Keep: events made during a pause a board had not heard of count. Discard: the commitment authority skips them.
+  out.integer(game.pausedEvents === "discard" ? 1 : 0, 1, "pause policy");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   out.integer(1, 1, "abi"); // Runtime Bayou JS, never the legacy monotonic modification protocol.
 

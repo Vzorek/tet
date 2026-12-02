@@ -21,8 +21,13 @@ export type Field = FieldMetadata & {
   codecKind?: "number" | "flag" | "counter";
 };
 export type Target = FieldMetadata & { name: string; kind: "flag" | "counter" };
+/**
+ * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
+ * `time`: the event's recorded game time is at least `value` ms; `code` is 0.
+ * `due`: scalar field `code` holds a pending due time (nonzero) and the recorded game time is at least it.
+ */
 export type Predicate = {
-  name: string; source: "field" | "target"; code: number; value: number; valueField?: number;
+  name: string; source: "field" | "target" | "time" | "due"; code: number; value: number; valueField?: number;
   capture?: number;
   element?: number;
 };
@@ -30,9 +35,10 @@ export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
 };
+/** `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32. */
 export type Action = {
   code: number;
-  kind: "add" | "subtract" | "subtractClamped" | "set";
+  kind: "add" | "subtract" | "subtractClamped" | "set" | "schedule";
   value: number;
   capture?: number;
   element?: number;
@@ -50,6 +56,10 @@ export type Operation = {
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
+  /** The event records its board's game time in the payload word after its recorded inputs. */
+  timed?: boolean;
+  /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
+  due?: number;
 };
 /** A setup row key, shared by every field initialized from it. */
 export type SetupKey = {
@@ -72,6 +82,8 @@ export interface PackageMetadata {
   keys: SetupKey[];
   environment: EnvironmentInitializer[];
   adapters: AdapterDeclaration[];
+  /** Declared with definePackage; the build option may also set it. */
+  pausedEvents?: "keep" | "discard";
 }
 export interface NativeGame {
   requiredRoot?: "mini" | "full";

@@ -220,7 +220,8 @@ void print_status(Node& node, bool is_root) {
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
-           static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.render().value_or("null").c_str());
+           static_cast<int>(esp_reset_reason()), node.problem().c_str(),
+           node.render(now_ms()).value_or("null").c_str());
     fflush(stdout);
     stats.longest_loop_us = 0;
 }
@@ -408,7 +409,7 @@ class Console {
             node.poll(now_ms());
             console.poll();
 
-            const auto output = node.render().value_or("null");
+            const auto output = node.render(now_ms()).value_or("null");
 
             if (output != shown) {
                 shown = output;

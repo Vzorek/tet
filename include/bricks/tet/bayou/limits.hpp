@@ -16,12 +16,14 @@ inline constexpr std::size_t targets = 8;
 /// Events of one class.
 inline constexpr std::size_t events = 64;
 /// Words of one event payload: the event code plus up to seven recorded input words. Every window slot stores this
-/// many words; variable-size storage would change only this constant and the window derived from it.
+/// many words; variable-size storage would change only this constant and the RAM of a window slot.
 inline constexpr std::size_t payload_words = 8;
 /// Capture definitions of one class over all its events.
 inline constexpr std::size_t captures = 64;
 /// Members of one owner history: the root and the owner.
 inline constexpr std::size_t members = 2;
+/// Operation slots of one owner history (RAM). Checkpoint bytes, not slots, decide how many are admitted.
+inline constexpr std::size_t window = 128;
 /// Seals one owner history retains between compactions.
 inline constexpr std::size_t seals = 8;
 /// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
