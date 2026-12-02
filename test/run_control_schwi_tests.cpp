@@ -430,9 +430,9 @@ Latency newcomer_latency(double loss) {
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
 int main() {
-    // The Trickle state is a few fixed fields; nothing grows with neighbours or time.
+    // The Trickle state and clock forwarding are a few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    require(sizeof(Device) <= 1192 + 128, "run control state stays fixed (1192 bytes before Trickle)");
+    require(sizeof(Device) <= 1192 + 128 + 128, "run control state stays fixed (1192 bytes before Trickle)");
 
     require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing boards are quieter than 2 packets/s");
     require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing boards are quieter than 10 packets/s");

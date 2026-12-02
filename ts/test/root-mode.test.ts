@@ -67,7 +67,7 @@ test("a mini package keeps guarded events; a merge that differs from its action 
   assert.doesNotMatch(declared.diagnostics, /GAME1006/);
 });
 
-/** The root byte of a v4 runtime package: magic, version, name (u16 length), revision (u32), pause policy, root. */
+/** The root byte of a v4 runtime package: magic, version, name (u16 length), revision (u32), pause, root. */
 async function packageRoot(project: string): Promise<"mini" | "full"> {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-class-"));
   try {

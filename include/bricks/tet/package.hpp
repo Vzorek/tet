@@ -21,7 +21,7 @@ namespace bricks::tet {
  *
  * Node refuses these for sessions; runtime packages are version 4, read through `PackageIndex`.
  *
- * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 paused events,
+ * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 pause (0 or 1),
  * u8 root requirement, str32 schema,
  * u16 classes x {str16 name, u16 choices x {str16 name, u16 allowed x str16}},
  * u16 bundles x {str16 class, str16 hardware, str32 code}. strN is a uN length
@@ -30,14 +30,6 @@ namespace bricks::tet {
  */
 struct Package {
     enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1 };
-
-    /**
-     * @brief What happens to events made during a pause by a device that had not heard of it.
-     */
-    enum class PausedEvents : std::uint8_t {
-        Keep = 0,
-        Discard = 1,
-    };
 
     /**
      * @brief Per-device value a class declares with `configuredChoice`.
@@ -66,9 +58,9 @@ struct Package {
         std::string code; ///< ES module importing `tet`, the firmware runtime.
     };
 
-    std::string name;           ///< Stable across versions.
-    std::uint32_t revision = 0; ///< Increases per version of the same name.
-    PausedEvents paused_events = PausedEvents::Discard;
+    std::string name;                        ///< Stable across versions.
+    std::uint32_t revision = 0;              ///< Increases per version of the same name.
+    bool allow_pause = false;                ///< Not read by any runtime; versions 1 to 3 cannot be played.
     RootType required_root = RootType::Mini; ///< Version 1 packages default to mini.
     Execution execution = Execution::Legacy; ///< Version 3: select the native runtime binding ABI.
     std::string schema;                      ///< State definition, as passed to `defineState`.
@@ -119,12 +111,12 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
     out.name = in.get_string(2);
     out.revision = static_cast<std::uint32_t>(in.get(4));
 
-    const auto paused_events = in.get(1);
+    const auto pause = in.get(1);
 
-    if (paused_events > static_cast<std::uint8_t>(Package::PausedEvents::Discard))
-        throw std::runtime_error("invalid package paused events");
+    if (pause > 1)
+        throw std::runtime_error("invalid package pause flag");
 
-    out.paused_events = static_cast<Package::PausedEvents>(paused_events);
+    out.allow_pause = pause == 1;
     if (version >= 2) {
         const auto root = in.get(1);
         if (root > static_cast<std::uint8_t>(RootType::Full))
@@ -212,7 +204,7 @@ struct PackageSource {
  * @brief Everything in a version 4 package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', u8 4, str16 name, u32 revision, u8 paused events, u8 root requirement, u8 execution ABI (1),
+ * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1),
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
@@ -341,7 +333,8 @@ struct PackageIndex {
 
     std::string name;
     std::uint32_t revision = 0;
-    Package::PausedEvents paused_events = Package::PausedEvents::Keep;
+    /// Whether the root may pause a run. A pausable game discards events made during a pause; see runtime.md.
+    bool allow_pause = false;
     RootType required_root = RootType::Mini;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
@@ -704,12 +697,12 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     out.name = in.get_string(2);
     out.revision = static_cast<std::uint32_t>(in.get(4));
 
-    const auto paused_events = in.get(1);
+    const auto pause = in.get(1);
 
-    if (paused_events > static_cast<std::uint8_t>(Package::PausedEvents::Discard))
-        throw std::runtime_error("invalid package paused events");
+    if (pause > 1)
+        throw std::runtime_error("invalid package pause flag");
 
-    out.paused_events = static_cast<Package::PausedEvents>(paused_events);
+    out.allow_pause = pause == 1;
 
     const auto root = in.get(1);
 

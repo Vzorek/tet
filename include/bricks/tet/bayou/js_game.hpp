@@ -306,8 +306,8 @@ class JsGame {
     }
 
     /**
-     * Write what the creating board records: its game time into a timed event, and, in a game that discards events
-     * made while paused, the session clock into every event. See tet/docs/runtime.md#paused-events.
+     * Write what the creating board records: its game time into a timed event, and, in a pausable game, which
+     * discards events made while paused, the session clock into every event. See tet/docs/runtime.md#paused-events.
      */
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
         payload = record_time(payload, game_time);
@@ -320,7 +320,7 @@ class JsGame {
 
     /**
      * Every event records the session clock at its creation, in the word after its inputs and its game time, so an
-     * authority can tell whether the run was paused then. Called once after loading, for discard games.
+     * authority can tell whether the run was paused then. Called once after loading, for pausable games.
      * @throws std::runtime_error If an event leaves no word for it.
      */
     void record_creation() {
@@ -460,7 +460,7 @@ class JsGame {
     std::optional<std::uint32_t> m_game_time; ///< Set only while an adapter or renderer runs.
     bool m_mutable = false;
     bool m_valid = false;
-    bool m_creation = false; ///< Every event records its session clock creation time (discard games).
+    bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
 
     static std::uint32_t word(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0xffffffffu || std::floor(value) != value)
@@ -862,10 +862,10 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    // A discard game's events record when they were made, so an authority can skip those made while paused.
-    if (index.paused_events == Package::PausedEvents::Discard) {
+    // A pausable game's events record when they were made, so an authority can skip those made while paused.
+    if (index.allow_pause) {
         if (game->has_stable_events())
-            throw std::runtime_error("a discard game cannot have stable events: their effect cannot be taken back");
+            throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 
         game->record_creation();
     }

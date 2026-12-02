@@ -165,8 +165,11 @@ const produce = sequence(
 );
 r.registerEvent("finish", r.state.busy.atLeast(1), produce, sequence());
 
+// The round ends when the root pauses the run; a visit a board made after that, unaware, does not count.
 export default definePackage({
   root: "full",
+  allowPause: true,
+  pausedEvents: "discard",
   classes: [router],
   adapters: { router: { generic: "./router-generic.ts" } },
 });

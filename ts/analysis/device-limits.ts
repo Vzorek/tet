@@ -24,10 +24,10 @@ export interface DeviceLimitProblem {
 }
 
 /**
- * Every device capacity one runtime class exceeds, as build messages. In a `discard` package every event also
+ * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
  * records its creation time on the session clock, one more payload word.
  */
-export function deviceLimitProblems(game: NativeGame, pausedEvents: "keep" | "discard" = "keep"): DeviceLimitProblem[] {
+export function deviceLimitProblems(game: NativeGame, pausable = false): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {
@@ -43,15 +43,14 @@ export function deviceLimitProblems(game: NativeGame, pausedEvents: "keep" | "di
   for (const operation of game.operations) {
     const words = (operation.captures ?? [])
       .reduce((sum, capture) => sum + (capture.payloadWord ? capture.count : 0), 0);
-    // A timed event also records its game time in the word after its inputs, and a discard game its creation time.
-    const discard = pausedEvents === "discard";
-    const limit = maxInputWords - (operation.timed ? 1 : 0) - (discard ? 1 : 0);
+    // A timed event also records its game time in the word after its inputs, and a pausable game its creation time.
+    const limit = maxInputWords - (operation.timed ? 1 : 0) - (pausable ? 1 : 0);
     if (words > limit) {
       problems.push({
         node: operation.sourceNode,
         message: `Event ${name}.${operation.name} records ${words} input words; a board accepts at most ` +
           `${limit} (${deviceLimits.payloadWords} payload words, one of them the event code` +
-          `${operation.timed ? ", one its recorded game time" : ""}${discard ? ", one its creation time" : ""})`,
+          `${operation.timed ? ", one its recorded game time" : ""}${pausable ? ", one its creation time" : ""})`,
       });
     }
   }

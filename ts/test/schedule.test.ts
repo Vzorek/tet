@@ -160,37 +160,79 @@ ${footer}`, async (project, dir) => {
   });
 });
 
-test("a discard package records each event's creation time, refuses stable events and says so in its package byte", async () => {
+test("a pausable package records each event's creation time, refuses stable events and says so in its package byte", async () => {
   const game = scheduled([], [{ name: "full", predicate: 0, timed: true, apply: [], reconcile: [],
     captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 6, payloadWord: 1 }] }]);
-  assert.deepEqual(deviceLimitProblems(game, "keep"), []);
-  assert.match(deviceLimitProblems(game, "discard")[0].message,
+  assert.deepEqual(deviceLimitProblems(game), []);
+  assert.match(deviceLimitProblems(game, true)[0].message,
     /records 6 input words; a board accepts at most 5 \(8 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
 
-  const discard = `import { DeviceClass, object, local, definePackage } from AUTHORING;
+  const counted = `import { DeviceClass, object, local, definePackage } from AUTHORING;
 const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
 const add = player.state.n.add(1);
 player.registerEvent("add", player.state.n.atLeast(0), add, add);
 `;
-  await scratch(`${discard}export default definePackage({ pausedEvents: "discard", classes: [player] });\n`, async (project, dir) => {
+  const stable = `${counted}player.registerEvent("see", player.state.seen.add(1));
+`;
+  // magic, version, u16 name length, name, u32 revision, then the pause byte.
+  const pauseByte = (bytes: Buffer) => bytes[2 + 2 + bytes.readUInt16LE(2) + 4];
+
+  // Not pausable by default: no pause byte, and stable events are allowed.
+  await scratch(`${stable}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
     assert.deepEqual(errors(result.diagnostics), []);
-    const bytes = await readFile(join(dir, "out", "package.bin"));
-    // magic, version, u16 name length, name, u32 revision, then the pause policy byte.
-    assert.equal(bytes[2 + 2 + bytes.readUInt16LE(2) + 4], 1);
-    // A discard game may run merges under a mini root, so the merge-never-runs warning does not apply.
-    assert.equal(result.diagnostics.some(d => d.code === 1006), false);
-    const conflict = await buildNativeGame(project, join(dir, "conflict"), { backend: "runtime",
-      runtimePackage: { name: "x", revision: 1, pausedEvents: "keep" } });
-    assert.match(errors(conflict.diagnostics).join("\n"), /declares pausedEvents "discard" but the build asks for "keep"/);
+    assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 0);
   });
-  await scratch(`${discard}player.registerEvent("see", player.state.seen.add(1));
-export default definePackage({ pausedEvents: "discard", classes: [player] });\n`, async (project, dir) => {
+  await scratch(`${stable}export default definePackage({ allowPause: false, classes: [player] });\n`, async (project, dir) => {
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
-    assert.match(errors(result.diagnostics).join("\n"), /see: a discard game cannot have stable events/);
+    assert.deepEqual(errors(result.diagnostics), []);
   });
-  await scratch(`${discard}export default definePackage({ pausedEvents: "sometimes", classes: [player] });\n`, async (project, dir) => {
+
+  await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
+    async (project, dir) => {
+      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      assert.deepEqual(errors(result.diagnostics), []);
+      assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
+      // A pausable game may run merges under a mini root, so the merge-never-runs warning does not apply.
+      assert.equal(result.diagnostics.some(d => d.code === 1006), false);
+      const conflict = await buildNativeGame(project, join(dir, "conflict"), { backend: "runtime",
+        runtimePackage: { name: "x", revision: 1, allowPause: false } });
+      assert.match(errors(conflict.diagnostics).join("\n"), /declares allowPause true but the build asks for false/);
+    });
+
+  // Pausable through the build options, as the CLI's --allow-pause --paused-events discard.
+  await scratch(`${counted}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
+    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime",
+      runtimePackage: { name: "x", revision: 1, allowPause: true, pausedEvents: "discard" } });
+    assert.deepEqual(errors(result.diagnostics), []);
+    assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
+    const missing = await buildNativeGame(project, join(dir, "missing"), { backend: "runtime",
+      runtimePackage: { name: "x", revision: 1, allowPause: true } });
+    assert.match(errors(missing.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
+  });
+
+  // allowPause without the discard policy, and a policy without allowPause, are build errors.
+  await scratch(`${counted}export default definePackage({ allowPause: true, classes: [player] });\n`, async (project, dir) => {
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
-    assert.match([...errors(result.diagnostics)].join("\n"), /pausedEvents must be keep or discard|not assignable/);
+    assert.match(errors(result.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
+    assert.deepEqual(result.files, []);
   });
+  await scratch(`${counted}export default definePackage({ pausedEvents: "discard", classes: [player] });\n`, async (project, dir) => {
+    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    assert.match(errors(result.diagnostics).join("\n"), /pausedEvents applies only to a pausable game/);
+  });
+
+  // Stable events are refused only when the game is pausable.
+  await scratch(`${stable}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
+    async (project, dir) => {
+      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      assert.match(errors(result.diagnostics).join("\n"), /see: a pausable game cannot have stable events/);
+    });
+
+  // The keep policy is gone.
+  await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "keep", classes: [player] });\n`,
+    async (project, dir) => {
+      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      assert.match([...errors(result.diagnostics)].join("\n"), /pausedEvents must be discard|not assignable/);
+    });
 });

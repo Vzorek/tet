@@ -298,7 +298,7 @@ test("the probe accepts exactly one adapter and one renderer", () => {
 const goldenPackage: RuntimePackage = {
   name: "golden",
   revision: 7,
-  pausedEvents: "discard",
+  allowPause: true,
   requiredRoot: "full",
   keys: [
     { key: stableSetupKey("team"), name: "team", kind: "number", min: 0, max: 3,

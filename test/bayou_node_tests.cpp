@@ -3,6 +3,7 @@
 #include "support/runtime_packages.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <source_location>
@@ -309,9 +310,10 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         // The door's timer holds from ten seconds of game time on.
         require(!player.input("open", 10'999) && player.owner(2)->view()[0] == 0);
 
-        // Cut off, the player has not heard of the root's pause and keeps counting.
+        // Cut off, the player has not heard of the root's pause and keeps counting. The timers game does not allow
+        // pausing; Device::pause stands in for the pause a root restart makes, which every game has.
         partition = true;
-        root.pause(6000);
+        root.device().pause(6000);
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
         require(player.input("open", 12'000) && player.owner(2)->view()[0] == 1);
         recorded_open = player.owner(2)->operation(opened)->payload;
@@ -470,19 +472,53 @@ void schedule_through_node(const std::string& packages) {
     require(field.history().progress().committed == made);
 }
 
+/// The error an action throws, or empty.
+std::string refusal(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const std::runtime_error& error) {
+        return error.what();
+    }
+
+    return {};
+}
+
 /**
- * Events a partitioned board made while the root had paused the run, under a full root. Keep: they count. Discard:
- * the root commits them as skipped, and the board's history agrees. Either way the board's game time goes back when it
- * hears of the pause, and a later event records the lower time. An event the root submits into the board's history
- * records the root's game time.
+ * A game that does not allow pausing: the root refuses to pause its run, and to reload it while it runs, and run
+ * control stays running. Its events record no creation time.
  */
-void paused_events_under_full_root(const std::string& packages, const std::filesystem::path& directory, bool discard) {
-    const auto bytes = tet::test::read_package(packages, discard ? "schedule-discard" : "schedule");
+void unpausable_session_refuses_pause(const std::string& packages) {
+    const auto bytes = tet::test::read_package(packages, "schedule");
     const auto name = tet::decode_package_index(bytes).name;
-    require(tet::decode_package_index(bytes).paused_events ==
-            (discard ? tet::Package::PausedEvents::Discard : tet::Package::PausedEvents::Keep));
+    require(!tet::decode_package_index(bytes).allow_pause);
+    MiniField field(bytes);
+    field.run(1000);
+    require(refusal([&] { field.mini.pause(field.now); }) == "game " + name + " does not allow pausing");
+    field.mini.start(field.now);
+    field.run(3000);
+    require(field.player->input("press", field.now));
+    require(field.history().operation({.origin = 1, .sequence = 1})->payload[2] == 0);
+
+    const auto session = field.mini.device().state().session;
+    require(refusal([&] { field.mini.pause(field.now); }) == "game " + name + " does not allow pausing");
+    require(refusal([&] { field.mini.load_session(session, field.now); }) ==
+            "game " + name + " does not allow pausing");
+    field.run(5000);
+    require(field.mini.device().state().timeline.running() && field.player->device().active());
+}
+
+/**
+ * Events a partitioned board made while the root had paused the run of a pausable game, under a full root: the root
+ * commits them as skipped, and the board's history agrees. The board's game time goes back when it hears of the
+ * pause, and a later event records the lower time. An event the root submits into the board's history records the
+ * root's game time.
+ */
+void paused_events_under_full_root(const std::string& packages, const std::filesystem::path& directory) {
+    const auto bytes = tet::test::read_package(packages, "schedule-pausable");
+    const auto name = tet::decode_package_index(bytes).name;
+    require(tet::decode_package_index(bytes).allow_pause);
     const auto services = [&] {
-        return bayou::file_root_services(directory / (discard ? "discard" : "keep"),
+        return bayou::file_root_services(directory / "pausable",
                                          {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
     };
@@ -531,20 +567,19 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(player.render(8000) == "t=7000 presses=1 rings=0 ticks=0 left=0");
         require(player.input("press", 8000) && player.owner(2)->view()[presses] == 2);
         const auto unheard = player.owner(2)->operation(during_pause)->payload;
-        require(unheard[1] == 7000 && (!discard || unheard[2] == 8001));
+        require(unheard[1] == 7000 && unheard[2] == 8001);
 
         partition = false;
         now = 8000;
         run(50'000);
         const auto& history = *root.owner(2);
         require(history.progress().committed == 2 && player.owner(2)->progress().committed == 2);
-        require(history.discarded(during_pause) == discard && !history.discarded(before_pause));
-        require(player.owner(2)->discarded(during_pause) == discard);
-        require(history.view()[presses] == (discard ? 1u : 2u) && player.owner(2)->view() == history.view());
+        require(history.discarded(during_pause) && !history.discarded(before_pause));
+        require(player.owner(2)->discarded(during_pause));
+        require(history.view()[presses] == 1 && player.owner(2)->view() == history.view());
 
         // Having heard of the pause, the player's game time went back from 7000 to 4000, and stays there.
-        require(player.render(now) == (discard ? "paused t=4000 presses=1 rings=0 ticks=0 left=0"
-                                               : "paused t=4000 presses=2 rings=0 ticks=0 left=0"));
+        require(player.render(now) == "paused t=4000 presses=1 rings=0 ticks=0 left=0");
         root.start(now);
         run(now + 2000);
         require(player.input("press", now));
@@ -555,7 +590,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(root.owner(2)->operation(by_root)->payload[1] == root.device().game_time(now));
         run(now + 20'000);
         require(root.owner(2)->progress().committed == 4 && player.owner(2)->view() == root.owner(2)->view());
-        require(root.owner(2)->view()[presses] == (discard ? 3u : 4u));
+        require(root.owner(2)->view()[presses] == 3);
         final = root.owner(2)->view();
     }
 
@@ -569,18 +604,18 @@ void paused_events_under_full_root(const std::string& packages, const std::files
 }
 
 /**
- * Discard under a mini root: the board commits its own history, but an event only once the root itself has told it
- * the timeline up to the event's time; until then the event stays tentative. A board cut off from the root therefore
- * fills its window and gets Full (owner-accepted), and once it hears the root again it commits what was made while
- * the run was running and skips what was made during the pause it had not heard of.
+ * A pausable game under a mini root: the board commits its own history, but an event only once a clock announcement
+ * of the root has told it the timeline up to the event's time; until then the event stays tentative. A board cut off
+ * from the root therefore fills its window and gets Full (owner-accepted), and once it hears the root again it commits
+ * what was made while the run was running and skips what was made during the pause it had not heard of.
  */
 void paused_events_under_mini_root(const std::string& packages) {
-    MiniField field(tet::test::read_package(packages, "schedule-discard"));
+    MiniField field(tet::test::read_package(packages, "schedule-pausable"));
     field.run(1000);
     field.mini.start(field.now);
     field.run(3000);
 
-    // The press waits for the root's next register with its clock, at most an interval of 2 s away.
+    // The press waits for the root's next clock announcement, at most an interval of 2 s away.
     require(field.player->input("press", field.now));
     require(field.history().progress().committed == 0 && field.history().view()[presses] == 1);
     field.run(6000);
@@ -618,15 +653,15 @@ void paused_events_under_mini_root(const std::string& packages) {
     require(field.history().committed_view()[presses] == 2);
 }
 
-/// A stable contribution cannot be taken back, so a discard game with stable events does not load.
-void discard_refuses_stable_events(const std::string& packages) {
+/// A stable contribution cannot be taken back, so a pausable game with stable events does not load.
+void pausable_refuses_stable_events(const std::string& packages) {
     auto bytes = tet::test::read_package(packages, "mini");
     const auto name = tet::decode_package_index(bytes).name;
-    bytes[8 + name.size()] = static_cast<std::uint8_t>(tet::Package::PausedEvents::Discard);
+    bytes[8 + name.size()] = 1;
     MiniField field(bytes);
     field.run(1000);
     require(field.player->status() == tet::Node::Status::Failed);
-    require(field.player->problem() == "a discard game cannot have stable events: their effect cannot be taken back");
+    require(field.player->problem() == "a pausable game cannot have stable events: their effect cannot be taken back");
 }
 
 int main(int argc, char** argv) {
@@ -635,14 +670,14 @@ int main(int argc, char** argv) {
     mini_root_board_commits_its_own_history(argv[1]);
     const auto bytes = tet::test::read_package(argv[1], "combat");
     const auto package = tet::decode_package_index(bytes);
-    require(package.paused_events == tet::Package::PausedEvents::Keep);
+    require(!package.allow_pause);
     const auto directory = std::filesystem::temp_directory_path() / ("tet-node-" + std::to_string(::getpid()));
     std::filesystem::create_directories(directory);
     schedule_through_node(argv[1]);
-    paused_events_under_full_root(argv[1], directory, false);
-    paused_events_under_full_root(argv[1], directory, true);
+    unpausable_session_refuses_pause(argv[1]);
+    paused_events_under_full_root(argv[1], directory);
     paused_events_under_mini_root(argv[1]);
-    discard_refuses_stable_events(argv[1]);
+    pausable_refuses_stable_events(argv[1]);
 
     {
         Flash flash;
@@ -685,7 +720,7 @@ int main(int argc, char** argv) {
         require(history_packets == 0);
         require(player.owner(2)->progress().committed == 150);
         require(player.owner(2)->stable_value(0) == 150u);
-        mini.pause(40001);
+        require(refusal([&] { mini.pause(40001); }) == "game " + mini_package.name + " does not allow pausing");
     }
 
     // Root commitment policy is platform configuration. The owner stays partitioned throughout,
@@ -801,9 +836,11 @@ int main(int argc, char** argv) {
         require(root.owner(2)->progress().committed == 22);
         require(player.owner(2)->progress().committed == 22);
         require(root.owner(2)->view() == player.owner(2)->view());
+        // Combat does not allow pausing; Device::pause stands in for the pause a root restart makes.
         partition = true;
-        root.pause(now);
-        // The disconnected player has not learned about the pause yet.
+        root.device().pause(now);
+        // The disconnected player has not learned about the pause yet: in a game that cannot be paused, its event
+        // counts.
         require(player.input("environment", now + 1));
         partition = false;
         const auto pause_deadline = now + 40000;

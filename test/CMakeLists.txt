@@ -286,15 +286,16 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/timers
         DEPENDS bayou_game_package ${bayou_build_sources}
         VERBATIM)
-    # The same scheduling game twice: keeping and discarding events made during an unheard pause.
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-discard/package.bin
+    # The same scheduling game twice: not pausable, as its source declares, and pausable, discarding events made
+    # during an unheard pause.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/schedule/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/schedule
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --paused-events discard
+            --backend runtime --allow-pause --paused-events discard
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/schedule/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/schedule-discard
+            --out-dir ${BAYOU_JS_DIR}/schedule-pausable
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/schedule/game.ts ../ts/native/schedule/player-generic.ts
         VERBATIM)
@@ -314,7 +315,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/solo/package.bin ${BAYOU_JS_DIR}/timers/package.bin
-        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-discard/package.bin
+        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)

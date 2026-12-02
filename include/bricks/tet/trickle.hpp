@@ -56,14 +56,21 @@ class Trickle {
 
     /// Whether to send now. Advances the intervals. `always` sends in every interval, agreeing or not.
     bool due(std::uint64_t now, bool always = false) {
+        const auto out = turn(now);
+        return out && (always || *out);
+    }
+
+    /// Empty unless this interval's turn to send is now; then whether fewer than `redundancy` neighbours said the same.
+    /// Advances the intervals.
+    std::optional<bool> turn(std::uint64_t now) {
         if (!m_end_ms)
             restart(now, m_config.min_interval_ms);
 
-        bool out = false;
+        std::optional<bool> out;
 
         if (m_send_ms && now >= *m_send_ms) {
             m_send_ms.reset();
-            out = always || m_consistent < m_config.redundancy;
+            out = m_consistent < m_config.redundancy;
         }
 
         if (now >= *m_end_ms) {

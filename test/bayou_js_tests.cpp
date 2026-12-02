@@ -783,7 +783,7 @@ void scheduling(const Stored& package) {
 }
 
 /**
- * The discard build of the same game: every event also records its creation time on the session clock, after the
+ * The pausable build of the same game: every event also records its creation time on the session clock, after the
  * game time; the adapter supplies neither. The authority asks for a decision per operation; a skipped one keeps its
  * position and identity, leaves the committed state untouched, travels as a commit flag of no extra size, and
  * survives journal recovery. An undecided operation waits, and so does everything after it.
@@ -885,7 +885,7 @@ int main(int argc, char** argv) {
                cache.put(bricks::tet::test::read_package(argv[1], "scoped")),
                cache.put(bricks::tet::test::read_package(argv[1], "timers")),
                cache.put(bricks::tet::test::read_package(argv[1], "schedule")),
-               cache.put(bricks::tet::test::read_package(argv[1], "schedule-discard"))};
+               cache.put(bricks::tet::test::read_package(argv[1], "schedule-pausable"))};
         cache.pin({ids.begin(), ids.end()});
     }
 

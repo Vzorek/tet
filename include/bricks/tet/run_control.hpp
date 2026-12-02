@@ -102,12 +102,56 @@ struct RegisterPacket {
     std::uint64_t time = 0;
 };
 
+/**
+ * @brief The root's clock and the register it held then: sent by the root, passed on unchanged by other boards.
+ *
+ * It tells a board with the same register the root's timeline up to `time`; see tet/docs/runtime.md#paused-events.
+ * Wire format, little endian: 'T', u8 version, u64 root, u64 run, u64 seq, u64 time; 34 bytes.
+ */
+struct ClockAnnouncement {
+    std::uint64_t root = 0;
+    std::uint64_t run = 0;
+    std::uint64_t seq = 0;
+    std::uint64_t time = 0; ///< The root's session clock, never 0.
+
+    bool operator==(const ClockAnnouncement&) const = default;
+};
+
 namespace detail {
 
 constexpr std::uint8_t register_magic = 'R';
 constexpr std::uint8_t register_version = 2;
+constexpr std::uint8_t clock_magic = 'T';
+constexpr std::uint8_t clock_version = 1;
 
 } // namespace detail
+
+inline std::vector<std::uint8_t> encode(const ClockAnnouncement& announcement) {
+    std::vector<std::uint8_t> out{detail::clock_magic, detail::clock_version};
+    detail::put(out, announcement.root, 8);
+    detail::put(out, announcement.run, 8);
+    detail::put(out, announcement.seq, 8);
+    detail::put(out, announcement.time, 8);
+    return out;
+}
+
+/**
+ * @throws std::runtime_error If the bytes are malformed.
+ */
+inline ClockAnnouncement decode_clock_announcement(std::span<const std::uint8_t> bytes) {
+    detail::Reader in{.bytes = bytes};
+
+    if (in.get(1) != detail::clock_magic || in.get(1) != detail::clock_version)
+        throw std::runtime_error("unknown clock announcement format");
+
+    ClockAnnouncement out{.root = in.get(8), .run = in.get(8), .seq = in.get(8), .time = in.get(8)};
+
+    if (in.remaining() != 0 || out.root == 0 || out.run == 0 || out.run > UINT32_MAX || out.seq == 0 || out.time == 0 ||
+        out.time > std::uint64_t{1} << 60)
+        throw std::runtime_error("invalid clock announcement");
+
+    return out;
+}
 
 inline std::vector<std::uint8_t> encode(const Register& state) {
     std::vector<std::uint8_t> out{detail::register_magic, detail::register_version};

@@ -170,7 +170,8 @@ that superseded packages are refused.
 
 `package_tests` needs no JS engine. It decodes the golden package shared with the
 TypeScript build (`fixtures/package-v4-golden.hex`) and a hand-assembled one,
-rejects truncated, trailing, unsorted, duplicate and out-of-range packages,
+rejects truncated, trailing, unsorted, duplicate and out-of-range packages and
+pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
 v3 setups and sessions and decodes a v2 setup, runs `validate_setup` over a table
 with every problem code, and checks the environment derivation's test vector.
@@ -190,7 +191,9 @@ proves that rendering in either phase cannot alter replay or admission.
 the relay ring's byte capacity, eviction order and dedupe, carried routing and the
 turns between histories and traffic classes; then, through `Node` over Schwi, an owner
 committing through a walking relay, a relay that keeps its own history's share,
-three relays under 20 % loss, and mini-root gossip reaching a board two hops away.
+three relays under 20 % loss, mini-root gossip reaching a board two hops away, and the
+root's clock announcements of a pausable mini-root game passed on along a line, with
+their frames counted ([paused events](../docs/runtime.md#paused-events)).
 
 `node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
 with the runtime `mini` and `combat` packages:

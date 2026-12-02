@@ -211,8 +211,9 @@ class Field {
         pass(600ms);
     }
 
+    /// The combat game does not allow pausing; Device::pause stands in for the pause a root restart makes.
     void pause() {
-        act(Root, [](tet::Node& n, std::uint64_t local) { n.pause(local); });
+        act(Root, [](tet::Node& n, std::uint64_t local) { n.device().pause(local); });
         pass(600ms);
     }
 

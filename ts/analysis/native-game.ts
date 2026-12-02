@@ -32,7 +32,10 @@ export interface NativeBuildOptions {
   runtimePackage?: {
     name: string;
     revision: number;
-    pausedEvents?: "keep" | "discard";
+    /** Whether the root may pause a run; also definePackage's `allowPause`. */
+    allowPause?: boolean;
+    /** What becomes of events made during a pause; required with `allowPause`. */
+    pausedEvents?: "discard";
     /** Adapters in addition to those declared in definePackage (the CLI's --adapter). */
     adapters?: readonly AdapterEntry[];
   };
@@ -62,6 +65,26 @@ function packageDiagnostic(messageText: string): ts.Diagnostic {
 
 function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
 
+/**
+ * Whether the game is pausable, from definePackage and the build options, or why the two are invalid. Pausing is a
+ * feature a game asks for; a pausable game must declare what becomes of events made during a pause, and the only
+ * policy is to discard them.
+ */
+function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" } | undefined,
+  requested: { allowPause?: boolean; pausedEvents?: "discard" } | undefined): { allowPause: boolean } | string {
+  if (declared?.allowPause !== undefined && requested?.allowPause !== undefined && declared.allowPause !== requested.allowPause) {
+    return `definePackage declares allowPause ${declared.allowPause} but the build asks for ${requested.allowPause}`;
+  }
+  const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
+  const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
+  if (allowPause && pausedEvents !== "discard") {
+    return 'A pausable game must declare pausedEvents: "discard": events a board made during a pause it had not heard of ' +
+      "are then skipped at commitment.";
+  }
+  if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
+  return { allowPause };
+}
+
 export async function buildNativeGame(project: string, outDir: string, options: NativeBuildOptions = {}): Promise<NativeBuildResult> {
   const { program, diagnostics: compilerDiagnostics } = loadProject(project);
   if (!program || compilerDiagnostics.some(isError)) return { diagnostics: compilerDiagnostics, files: [] };
@@ -89,25 +112,24 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   const output = resolve(outDir);
   if (options.backend === "runtime") {
     const games = classes ?? [game!];
-    const declared = games[0].package?.pausedEvents;
-    const requested = options.runtimePackage?.pausedEvents;
-    if (declared && requested && declared !== requested) {
-      diagnostics.push(packageDiagnostic(`definePackage declares pausedEvents "${declared}" but the build asks for "${requested}"`));
+    const pause = pausePolicy(games[0].package, options.runtimePackage);
+    if (typeof pause === "string") {
+      diagnostics.push(packageDiagnostic(pause));
       return { diagnostics, files: [], verification };
     }
-    const pausedEvents = declared ?? requested ?? "keep";
-    // A stable contribution is irreversible once made, so a discard game could not take one back.
-    const stable = pausedEvents === "discard" ? games.flatMap(g => g.operations.filter(op => op.contribution)) : [];
+    const allowPause = pause.allowPause;
+    // A stable contribution is irreversible once made, so a pausable game, which discards, could not take one back.
+    const stable = allowPause ? games.flatMap(g => g.operations.filter(op => op.contribution)) : [];
     if (stable.length) {
       diagnostics.push(...stable.map(operation => {
-        const message = `${operation.name}: a discard game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
+        const message = `${operation.name}: a pausable game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
         return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
       }));
       return { diagnostics, files: [], verification };
     }
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
-    const limits = [...games.flatMap(g => deviceLimitProblems(g, pausedEvents)), ...layouts.flatMap(layout => layout.problems)];
+    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause)), ...layouts.flatMap(layout => layout.problems)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
         problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
@@ -126,7 +148,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
     const sources = games.map(runtimeGameSource);
-    const runtimePackage: RuntimePackage = { ...metadata, pausedEvents,
+    const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
       requiredRoot: requiredRoot(games),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({

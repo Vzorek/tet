@@ -82,8 +82,9 @@ export interface PackageMetadata {
   keys: SetupKey[];
   environment: EnvironmentInitializer[];
   adapters: AdapterDeclaration[];
-  /** Declared with definePackage; the build option may also set it. */
-  pausedEvents?: "keep" | "discard";
+  /** Declared with definePackage; the build options may also set them. */
+  allowPause?: boolean;
+  pausedEvents?: "discard";
 }
 /** A class that cards carry, run by readers of its host classes during a tap. */
 export interface ProxiedClass {

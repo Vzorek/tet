@@ -33,7 +33,7 @@ class Device {
            std::function<void(std::uint64_t)> authorize)
         : m_authorize_root_session(std::move(authorize)),
           m_control(chronicler::Chronicler::load_or_create(control, 1, false)), m_journal_flash(journal),
-          m_writer(writer), m_limit(limit), m_is_root(is_root), m_trickle(std::move(random)) {
+          m_writer(writer), m_limit(limit), m_is_root(is_root), m_random(random), m_trickle(std::move(random)) {
         if (m_control.size()) {
             if (stored_format(m_control) != control_format)
                 throw std::runtime_error("unsupported run-control journal; clear legacy storage explicitly");
@@ -98,12 +98,19 @@ class Device {
     }
 
     /**
+     * @brief A register packet or a clock announcement.
      * @param sender Original transport sender, if known. A register the root itself sent with its clock tells
      * this device the root's timeline up to that time; see `covered`.
      */
     Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now,
                     std::optional<std::uint64_t> sender = std::nullopt) {
-        if (bytes.size() > m_limit || bytes.empty() || bytes[0] != detail::register_magic)
+        if (bytes.size() > m_limit || bytes.empty())
+            return Receive::Rejected;
+
+        if (bytes[0] == detail::clock_magic)
+            return receive_clock(bytes, now);
+
+        if (bytes[0] != detail::register_magic)
             return Receive::Rejected;
 
         return receive_register(bytes, now, sender);
@@ -112,15 +119,31 @@ class Device {
     void poll(std::uint64_t now) {
         poll_clock(now);
 
-        if (m_register.seq != 0 && m_trickle.due(now, m_announce && commands_session()) && send_nearby)
-            send_nearby(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(now)}));
+        if (m_register.seq == 0)
+            return;
+
+        const auto turn = m_trickle.turn(now);
+        const auto time = m_clock.stamp(now);
+
+        if (!send_nearby)
+            return;
+
+        if (turn && *turn)
+            send_nearby(encode(RegisterPacket{.state = m_register, .time = time}));
+
+        if (turn && m_announce && commands_session() && time != 0)
+            send_nearby(encode(
+                ClockAnnouncement{.root = m_writer, .run = m_register.run, .seq = m_register.seq, .time = time}));
+
+        forward_clock(now);
     }
 
     /**
-     * @brief Root: send the register with the clock in every Trickle interval, even when neighbours already agree.
+     * @brief Root: send a clock announcement in every Trickle interval, even when neighbours already agree.
      *
-     * Boards in a mini-root session of a discard game commit an event only once they heard from the root itself
-     * that it was not paused then; this keeps that news coming every 2 s to boards in the root's range.
+     * Boards in a mini-root session of a pausable game commit an event only once they know the root's timeline up
+     * to its time; this keeps that news coming every 2 s. Every board passes each announcement on once, unchanged,
+     * unless `forward_redundancy` boards around it already did, so it also reaches boards out of the root's range.
      */
     void announce_clock(bool announce) {
         m_announce = announce;
@@ -128,12 +151,18 @@ class Device {
 
     /**
      * @brief Session clock up to which this device knows the root's timeline: the latest clock the root sent with
-     * the current register. 0 when not heard since boot or since this run began.
+     * the current register, directly or in a clock announcement passed on by others. 0 when not heard since boot or
+     * since this run began.
      *
      * Registers passed on by neighbours carry the neighbour's clock and may be stale, so they do not count.
      */
     std::uint64_t covered() const {
         return m_covered;
+    }
+
+    /// Clock announcements this device passed on since boot, for diagnostics and tests.
+    std::size_t forwarded() const {
+        return m_forwarded;
     }
 
     const Register& state() const {
@@ -199,6 +228,11 @@ class Device {
         m_log.reset();
     }
 
+    /// A board passes a clock announcement on only if it heard fewer copies than this by its turn.
+    static constexpr unsigned forward_redundancy = TrickleConfig{}.redundancy;
+    /// A board passes a clock announcement on at a random time this long after it first heard it.
+    static constexpr std::uint64_t forward_window_ms = 500;
+
   private:
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
@@ -223,7 +257,12 @@ class Device {
     std::uint64_t m_event_floor = 0;
     std::uint64_t m_covered = 0;
     bool m_announce = false;
+    std::function<std::uint64_t()> m_random;
     Trickle m_trickle;
+    ClockAnnouncement m_heard_clock;           ///< Latest clock announcement of this run, time 0 if none.
+    unsigned m_clock_copies = 0;               ///< Copies of it heard, the first included.
+    std::optional<std::uint64_t> m_forward_ms; ///< When to pass it on, unless enough copies were heard by then.
+    std::size_t m_forwarded = 0;
 
     static std::vector<std::uint8_t> last_record(const chronicler::Chronicler& log) {
         std::vector<std::uint8_t> bytes(log.entry_size(log.size() - 1));
@@ -399,6 +438,62 @@ class Device {
         return is_new ? Receive::Accepted : Receive::Duplicate;
     }
 
+    /**
+     * A clock announcement of the bound root for this run, directly from the root or passed on by others: the root's
+     * timeline up to its time, if this device holds the same register. A newer one is passed on once (see `poll`);
+     * copies of the one heard last count against passing it on. Trusted like every frame; see
+     * tet/docs/runtime.md#paused-events.
+     */
+    Receive receive_clock(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        ClockAnnouncement announcement;
+
+        try {
+            announcement = decode_clock_announcement(bytes);
+        } catch (const std::exception&) {
+            return Receive::Rejected;
+        }
+
+        if (m_register.seq == 0 || announcement.root != m_register.root || announcement.run != m_register.run)
+            return Receive::Rejected;
+
+        if (commands_session())
+            return Receive::Duplicate;
+
+        if (announcement.seq == m_register.seq)
+            m_covered = std::max(m_covered, announcement.time);
+
+        // The root has commanded since: neighbours that know it answer this device's older register at once.
+        if (announcement.seq > m_register.seq)
+            m_trickle.inconsistent(local_ms);
+
+        if (announcement.time < m_heard_clock.time)
+            return Receive::Duplicate;
+
+        if (announcement.time == m_heard_clock.time) {
+            ++m_clock_copies;
+            return Receive::Duplicate;
+        }
+
+        m_heard_clock = announcement;
+        m_clock_copies = 1;
+        m_forward_ms = local_ms + m_random() % forward_window_ms;
+        return Receive::Accepted;
+    }
+
+    /// Pass the latest clock announcement on, unchanged, at its turn, unless enough boards around already did.
+    void forward_clock(std::uint64_t local_ms) {
+        if (!m_forward_ms || local_ms < *m_forward_ms)
+            return;
+
+        m_forward_ms.reset();
+
+        if (m_clock_copies >= forward_redundancy)
+            return;
+
+        send_nearby(encode(m_heard_clock));
+        ++m_forwarded;
+    }
+
     /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
     /// neighbour with an older register or without a clock is answered at once. A newer one is adopted first.
     void judge(const RegisterPacket& packet, std::uint64_t local_ms) {
@@ -463,6 +558,9 @@ class Device {
             _error.clear();
             m_event_floor = 0;
             m_covered = 0;
+            m_heard_clock = {};
+            m_clock_copies = 0;
+            m_forward_ms.reset();
         }
     }
 };

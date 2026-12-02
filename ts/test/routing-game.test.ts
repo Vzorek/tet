@@ -20,7 +20,7 @@ test("the routing game builds for a full root and the analyzer reports its unsta
     assert.deepEqual(result.files.map(file => basename(file)).sort(),
       ["adapter-router-generic.js", "class-1.js", "package.bin"]);
 
-    // Package v4 header: 'G' 4, str16 name, u32 revision, u8 paused, u8 root, u8 abi, u32 hash, u16 key count.
+    // Package v4 header: 'G' 4, str16 name, u32 revision, u8 pause, u8 root, u8 abi, u32 hash, u16 key count.
     const bytes = Buffer.from(await readFile(join(out, "package.bin")));
     const name = bytes.readUInt16LE(2);
     assert.equal(bytes[2 + 2 + name + 4 + 1], 1, "needs a full root");

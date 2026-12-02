@@ -188,8 +188,11 @@ int main(int argc, char** argv) {
     require(c->input("card 7 blue 2 A", now) && card_written(c->render(now)) == "card 7 blue 0 C");
     require(c->input("card 8 green 2 B", now));
     require(c->owner(owner(2))->view()[blue] == 1 && c->owner(owner(2))->view()[green] == 1);
-    require(c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload ==
-            bayou::SessionGame::Payload{12, 1, 7, 0, 0, 0, 0, 0});
+    // The game is pausable, so the word after the inputs is the event's creation time on the session clock.
+    auto unloaded = c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload;
+    require(unloaded[4] > 0);
+    unloaded[4] = 0;
+    require(unloaded == bayou::SessionGame::Payload{12, 1, 7, 0, 0, 0, 0, 0});
 
     // Factory C turns blue + green into two purple.
     require(c->input("tick", now) && c->owner(owner(2))->view()[blue] == 0);

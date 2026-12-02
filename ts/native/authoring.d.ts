@@ -212,24 +212,29 @@ export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap> {
 }
 export type RootRequirement = "mini" | "full";
 /**
- * What becomes of events a board created while the run was paused, before it heard of the pause.
- * `keep` (default): they count. `discard`: the commitment authority skips them, judged by the root's timeline.
+ * What becomes of events a board created while the run was paused, before it heard of the pause. Only for a pausable
+ * game, which must say so: `discard`, the commitment authority skips them, judged by the root's timeline.
  */
-export type PausedEvents = "keep" | "discard";
+export type PausedEvents = "discard";
 /** Game-wide package policy. A singleton class is independent of root hardware. */
 /**
  * Adapter entry files by class name, then hardware type, relative to this file:
  * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
  */
 export type AdapterPaths = Readonly<Record<string, Readonly<Record<string, string>>>>;
+/**
+ * `allowPause` (default false): whether the root may pause a run of this game. A pausable game must also declare
+ * `pausedEvents: "discard"` and cannot have stable (Flag, GCounter) events.
+ */
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
+  readonly allowPause?: boolean;
   readonly pausedEvents?: PausedEvents;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
 }): {
-  readonly root?: RootRequirement; readonly pausedEvents?: PausedEvents; readonly classes: C;
-  readonly adapters?: AdapterPaths;
+  readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
+  readonly classes: C; readonly adapters?: AdapterPaths;
 };
 
 // Adapter authoring. Adapters run on the device, outside replay: they turn

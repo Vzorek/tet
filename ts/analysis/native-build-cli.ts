@@ -5,7 +5,7 @@ import { buildNativeGame } from "./native-game.js";
 import { formatDiagnostic } from "./project.js";
 
 const usage = "Usage: node native-build-cli.js --project <tsconfig.json> --out-dir <directory> [--backend native|runtime] " +
-  "[--paused-events keep|discard] [--timeout-ms <ms>] [--name <name>] [--revision <u32>] [--adapter <class>:<hardware>=<path>]...";
+  "[--allow-pause --paused-events discard] [--timeout-ms <ms>] [--name <name>] [--revision <u32>] [--adapter <class>:<hardware>=<path>]...";
 
 /** `class:hardware=path`; adapters normally come from definePackage, this flag serves tests. */
 function adapterFlag(value: string): { className: string; hardware: string; path: string } {
@@ -19,7 +19,7 @@ async function main(): Promise<void> {
     options: {
       project: { type: "string", short: "p" }, "out-dir": { type: "string" }, "timeout-ms": { type: "string" },
       backend: { type: "string" }, name: { type: "string" }, revision: { type: "string" },
-      adapter: { type: "string", multiple: true }, "paused-events": { type: "string" },
+      adapter: { type: "string", multiple: true }, "allow-pause": { type: "boolean" }, "paused-events": { type: "string" },
     },
   });
   if (!values.project || !values["out-dir"]) throw new Error(usage);
@@ -31,8 +31,8 @@ async function main(): Promise<void> {
   if (values.backend !== undefined && values.backend !== "native" && values.backend !== "runtime") {
     throw new Error("--backend must be native or runtime");
   }
-  if (values["paused-events"] !== undefined && values["paused-events"] !== "keep" && values["paused-events"] !== "discard") {
-    throw new Error("--paused-events must be keep or discard");
+  if (values["paused-events"] !== undefined && values["paused-events"] !== "discard") {
+    throw new Error("--paused-events must be discard");
   }
   const revision = values.revision === undefined ? 1 : Number(values.revision);
   if (!Number.isInteger(revision) || revision < 0 || revision > 0xffff_ffff) throw Error("--revision requires a u32");
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
     timeoutMs, backend: values.backend as "native" | "runtime" | undefined,
     runtimePackage: {
       name: values.name ?? basename(dirname(resolve(values.project))), revision,
-      pausedEvents: values["paused-events"] as "keep" | "discard" | undefined,
+      allowPause: values["allow-pause"], pausedEvents: values["paused-events"] as "discard" | undefined,
       adapters: (values.adapter ?? []).map(adapterFlag),
     },
   });

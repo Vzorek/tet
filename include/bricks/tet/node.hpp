@@ -184,12 +184,18 @@ class Node {
 
     /**
      * @brief Root: load a session, paused. Reloading the loaded session keeps its run.
-     * @throws std::runtime_error If it, its setup or its game is not stored, it is bound to another root, or
-     * the setup is invalid for the game. Run control is unchanged then.
+     * @throws std::runtime_error If it, its setup or its game is not stored, it is bound to another root, the
+     * setup is invalid for the game, or reloading would pause a running game that does not allow pausing. Run
+     * control is unchanged then.
      */
     void load_session(std::uint64_t id, std::uint64_t local_ms) {
         if (decode_session(m_library.read(id)).root != m_mac)
             throw std::runtime_error("the session is bound to another root");
+
+        const auto& control = m_device.state();
+
+        if (control.seq != 0 && control.session == id && control.timeline.running())
+            require_pausable(id);
 
         const auto run = m_device.state().seq + 1;
         if (!run || run > UINT32_MAX)
@@ -203,7 +209,17 @@ class Node {
         m_device.start(local_ms);
     }
 
+    /**
+     * @brief Root: pause the run.
+     * @throws std::runtime_error If no session is loaded, this board does not command it, or its game does not allow
+     * pausing (`allowPause`, see tet/docs/runtime.md#paused-events).
+     */
     void pause(std::uint64_t local_ms) {
+        const auto& control = m_device.state();
+
+        if (m_is_root && control.seq != 0 && control.root == m_mac)
+            require_pausable(control.session);
+
         m_device.pause(local_ms);
     }
 
@@ -224,7 +240,7 @@ class Node {
             return;
         }
 
-        if (!bytes.empty() && bytes[0] == detail::register_magic) {
+        if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == detail::clock_magic)) {
             m_device.receive(bytes, local_ms, sender);
             m_histories.heard(sender, local_ms);
             return;
@@ -246,7 +262,7 @@ class Node {
         if (!m_local)
             return;
 
-        // A board in a mini-root session commits its own history; a discard game's events become decidable as the
+        // A board in a mini-root session commits its own history; a pausable game's events become decidable as the
         // root's clock arrives, also while paused. The router polls only linked histories.
         m_local->maintain(m_device.time(local_ms));
 
@@ -404,14 +420,15 @@ class Node {
     Device m_device;
 
     /**
-     * How the commitment authority of a discard game judges an event created at session time `created`: skipped if
+     * How the commitment authority of a pausable game judges an event created at session time `created`: skipped if
      * the root's timeline says the run was paused then. The full root knows its timeline up to its own clock. A board
-     * in a mini-root session knows it up to the latest clock the root itself sent; until then the event stays
-     * tentative. Empty for keep games and for boards that follow a full root's commits.
+     * in a mini-root session knows it up to the latest clock the root announced, heard directly or passed on; until
+     * then the event stays tentative. Empty for games that cannot be paused and for boards that follow a full root's
+     * commits.
      */
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> discard_paused(const PackageIndex& index,
                                                                                           bool linked) const {
-        if (index.paused_events != Package::PausedEvents::Discard || (linked && !m_is_root))
+        if (!index.allow_pause || (linked && !m_is_root))
             return {};
 
         return [this, linked](bayou::TimePoint created, bayou::TimePoint now) -> std::optional<bool> {
@@ -421,6 +438,15 @@ class Node {
 
             return !m_device.state().timeline.running_at(created);
         };
+    }
+
+    /// Root: refuse a command that would pause a run of a game that does not allow pausing.
+    void require_pausable(std::uint64_t session_id) const {
+        const auto session = decode_session(m_library.read(session_id));
+        const auto index = decode_package_index(m_library.package_source(session.game));
+
+        if (!index.allow_pause)
+            throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
     /// What adapters and renderers learn of time; rules see only the game time their event recorded.
@@ -647,8 +673,8 @@ class Node {
         const auto linked = session.root_type == RootType::Full;
         open_routing(control, session);
 
-        // Boards of a mini-root discard game commit only what the root itself told them was not paused.
-        m_device.announce_clock(m_is_root && !linked && index.paused_events == Package::PausedEvents::Discard);
+        // Boards of a pausable mini-root game commit only what the root's clock announcements say was not paused.
+        m_device.announce_clock(m_is_root && !linked && index.allow_pause);
 
         if (!m_is_root || linked)
             open_histories(control, session, setup, index, linked);

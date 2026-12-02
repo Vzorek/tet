@@ -563,7 +563,8 @@ void refusals(Field& field) {
     const auto tap = field.tap(field.a(), blank, "load");
     require(tap.outcome == Outcome::Rejected && tap.card == Status::Blank);
 
-    field.root().pause(field._now);
+    // The card game does not allow pausing; Device::pause stands in for the pause a root restart makes.
+    field.root().device().pause(field._now);
     field.run(field._now + 2000);
     require(field.tap(field.a(), card, "load").outcome == Outcome::NoEvent);
     field.root().start(field._now);

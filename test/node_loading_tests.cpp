@@ -462,7 +462,15 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
         require(pair.player->submit(2, {1}, pair.now + i) == bayou::Result::Applied, "the player plays");
 
     pair.run(1000);
-    pair.root->load_session(pair.root->device().state().session, pair.now);
+    const auto session = pair.root->device().state().session;
+    require(refusal([&] { pair.root->load_session(session, pair.now); }) ==
+                "game " + pair.game_name + " does not allow pausing",
+            "reloading would pause a running game that cannot be paused");
+    require(pair.root->device().state().timeline.running(), "the run goes on");
+
+    // Device::pause stands in for the pause a root restart makes, which every game has.
+    pair.root->device().pause(pair.now);
+    pair.root->load_session(session, pair.now);
     pair.run(1000);
     require(pair.player->device().state().run == run && !pair.player->device().active(),
             "reloading the loaded session keeps its run, paused");

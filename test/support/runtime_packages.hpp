@@ -33,7 +33,7 @@ struct PackageSpec {
 
     std::string name;
     std::uint32_t revision = 1;
-    Package::PausedEvents paused_events = Package::PausedEvents::Keep;
+    bool allow_pause = false;
     RootType required_root = RootType::Mini;
     std::uint32_t setup_schema_hash = 0;
     std::vector<PackageIndex::Key> keys{};
@@ -47,7 +47,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     std::vector<std::uint8_t> out{detail::package_magic, detail::indexed_package_version};
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(spec.paused_events), 1);
+    detail::put(out, static_cast<std::uint8_t>(spec.allow_pause), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
     detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
     detail::put(out, spec.setup_schema_hash, 4);
@@ -123,7 +123,7 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
     };
     PackageSpec out{.name = index.name,
                     .revision = index.revision,
-                    .paused_events = index.paused_events,
+                    .allow_pause = index.allow_pause,
                     .required_root = index.required_root,
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
@@ -152,7 +152,7 @@ inline std::vector<std::uint8_t> encode_version3(const PackageSpec& spec) {
     std::vector<std::uint8_t> out{detail::package_magic, detail::runtime_package_version};
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(spec.paused_events), 1);
+    detail::put(out, static_cast<std::uint8_t>(spec.allow_pause), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
     detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
     detail::put_string(out, "", 4);

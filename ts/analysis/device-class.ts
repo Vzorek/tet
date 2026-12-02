@@ -125,21 +125,24 @@ export function readDeviceClasses(
   }
   const wrapper = packageCall(definitions[0]);
   let requiredRoot: "mini" | "full" = "mini";
-  let pausedEvents: "keep" | "discard" | undefined;
+  let allowPause: boolean | undefined;
+  let pausedEvents: "discard" | undefined;
   let adaptersNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
-    const options = properties(wrapper.arguments[0], ["root", "pausedEvents", "classes", "adapters"], "package");
+    const options = properties(wrapper.arguments[0], ["root", "allowPause", "pausedEvents", "classes", "adapters"], "package");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "mini";
     if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
     requiredRoot = value;
+    const pausable = options.get("allowPause");
+    const allowed = pausable && expr.literal(pausable);
+    if (pausable && typeof allowed !== "boolean") throw new InvalidDefinition(pausable, "Package allowPause must be true or false.");
+    allowPause = allowed as boolean | undefined;
     const paused = options.get("pausedEvents");
     const policy = paused && expr.literal(paused);
-    if (paused && policy !== "keep" && policy !== "discard") {
-      throw new InvalidDefinition(paused, "Package pausedEvents must be keep or discard.");
-    }
-    pausedEvents = policy as "keep" | "discard" | undefined;
+    if (paused && policy !== "discard") throw new InvalidDefinition(paused, "Package pausedEvents must be discard.");
+    pausedEvents = policy as "discard" | undefined;
     adaptersNode = options.get("adapters");
   }
   const declarations = exportedClasses(definitions[0]);
@@ -508,7 +511,8 @@ export function readDeviceClasses(
   const keys = setupKeys(bundleKeys);
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, adapters: adapterDeclarations(), ...(pausedEvents ? { pausedEvents } : {}),
+    keys, environment, adapters: adapterDeclarations(),
+    ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
   };
 
   // A key's allowed values satisfy every field that reads it; values are never clamped.
@@ -942,8 +946,8 @@ export function readDeviceClasses(
     lowerEvents(definition, game);
     game.requiredRoot = requiredRoot;
     // Under a mini root each device commits its own events in admission order, so a merge never runs there.
-    // In a discard game a skipped event can fail later guards at commitment, so merges do run there.
-    if (requiredRoot === "mini" && pausedEvents !== "discard") {
+    // In a pausable (discard) game a skipped event can fail later guards at commitment, so merges do run there.
+    if (requiredRoot === "mini" && !allowPause) {
       for (const operation of game.operations) {
         // A scheduled event's injected consumption of its due time is not part of the author's action.
         const authored = operation.due !== undefined ? operation.apply.slice(1) : operation.apply;
