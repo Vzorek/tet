@@ -122,81 +122,16 @@ Disnet Flood through Disnet's existing Schwi transport adapter. It does not run
 the JavaScript engine, a production Tet executor, Chronicler, checkpoints, or
 hardware drivers. Consequently these are simulator end-to-end scenarios for
 the implemented C++ LVar/network path, not full deployed-game tests. Gossip
-uses snapshots in the fixture; the full runtime tests below cover production
-modification-log replication.
+uses snapshots in the fixture; Bayou session tests cover production history replication.
 The expedition fixture gossips cumulative contributions rather than raw adds;
 its event dispatch and packet encoding are also test-only.
 
 ## Full runtime end-to-end coverage
 
-`runtime_schwi_tests` loads bundles from the game packages built from the actual
-beacon, button-door, expedition and radio-line TypeScript manifests, with each device's class and
-choices assigned in the test. Each device runs its own Jaculus machine and production
-Engine/Runner. Actual Chronicler code runs over simulated NOR flash; actual Disnet
-Flood runs over Schwi radio. The earlier fixture tests remain lower-level coverage.
 
-The full tests cover button orders, intermediate outputs, partitions, log gossip,
-deduplication, checkpoint plus suffix replay, application restart, and torn CRC
-commits that must not be published. Wrong run/definition/schema IDs, conflicting
-identities, remote checkpoint packets, malformed packets, and invalid operations
-are rejected. A full journal must fail without overwriting history.
-
-The expedition scenario executes the actual alarm, checkpoint, collector, and
-board classes and adapters. Five deposits stay below threshold despite retries;
-the sixth enables extraction when checkpoint progress is known. A collector
-continues its cumulative total after checkpoint/restart without replaying add.
-
-`run_control_schwi_tests` runs `Device` with a root and three devices in a line, each
-with a skewed local clock: load paused, start, pause, both `pausedEvents` policies,
-missed pause windows, restarts, checkpoints, switching and interrupted switches, and
-the game clock including root restarts.
-
-`river_crossing_schwi_tests` plays a game using both, under both `pausedEvents`
-policies: any route and different patrols, a partition with an unheard pause, restarts,
-checkpoint recovery, all 120 delivery orders of five events with duplicates, and
-malformed modifications rejected as whole batches.
-
-`library_tests` covers hashing, setups and sessions, the game cache, and a power cut at
-every flash write of a compaction. `node_schwi_tests` runs six blank boards in a line that
-fetch a game from the root, with lost and damaged packets, restarts, invalid parts and new
-revisions.
-
-`gossip_schwi_tests` covers the exchange between neighbours, its traffic, circular buffers,
-and a walking transceiver that links two stations.
-
-`time_schwi_tests` covers thresholds over game time with `pump-house`: exact moments, the
-same result for every order of arrival with restarts and checkpoints, that nothing is taken
-back, and boards that catch up after being out of reach or off.
-
-`field_schwi_tests` plays whole games of `flood-watch`: 18 stations at ten places that
-cannot hear each other, and eight walking players whose badges are the only link. Players
-choose where to go by what their badge shows. It covers distribution, play to the end with
-pauses, restarts, packet loss and drifting clocks under both `pausedEvents` policies, a root
-restart and a change of session. An independent model computes from the events what every
-board must show and hold. Run it with a number to play that many seeds.
-
-The commands above now build the full tests by default and require the Node and
-Jaculus dependencies described in `tet/README.md`.
-
-## Deterministic capture regressions
-
-`bayou_random_tests` and `bayou_capture_game_tests` exercise the
-[scavenger device class](../ts/native/scavenger/README.md), built from the public
-codec/action API. They check deterministic scalar and full-list capture reads,
-action operands, local admission, late and failed-precondition reconciliation,
-duplicate/reordered delivery, binary packet size and journal recovery. Both run
-in the normal CTest suite, including with `TET_BUILD_RUNTIME_TESTS=OFF`.
-
-## Large review and benchmark workloads
-
-The [2026-12-02 review](reports/large-review-2026-12-02/README.md) records the
-correctness findings, open authoring gaps, resource limits and reproduction
-commands. It includes three [larger TS games](../ts/native/stress-games/README.md).
-`bayou_large_review_tests`, `bayou_large_storage_tests`, benchmark smoke profiles
-and the four-node `bayou_stress_schwi_tests` run in normal CTest.
-
-For extended runs, invoke `bayou_stress_schwi_tests --large`,
-`python3 tet/test/run_large_benchmark.py` from the repository root, and the
-[storage fault matrix](storage_faults/README.md). Host object sizes exclude
-platform costs; concurrent root memory and sequential owner sweeps are different
-measurements. Hardware reproduction requires a Benchd claim.
+The former Runner/gossip execution suites and physical fixture were removed with
+that execution path. `bayou_node_tests` replaces its Node entry-point coverage:
+cached JS, adapter input, partitions, convergence, compaction and restart. The
+remaining Schwi tests exercise native replication and reference games; they are
+not a claim of runtime-JS physical-board validation. `library_tests` retains cache
+recovery and object validation with envelope-only fixtures.

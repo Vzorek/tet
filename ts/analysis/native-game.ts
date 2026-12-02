@@ -1,11 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import type { Expr, VerificationQuery, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
 import { expressions, type Literal } from "./expressions.js";
 import { loadProject } from "./project.js";
+import { encodeRuntimePackage } from "./runtime-package.js";
+import { runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { verifyScopedGame, applyScopedVerification, type ScopedOperationVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
@@ -21,6 +23,9 @@ const authoringFiles = [
 export interface NativeBuildOptions {
   timeoutMs?: number;
   authoringFileName?: string;
+  /** Runtime JS is executable; native tables remain a reference-test backend. */
+  backend?: "native" | "runtime";
+  runtimePackage?: { name: string; revision: number; hardware: string; pausedEvents?: "keep" | "discard"; adapterSource?: string };
 }
 
 export interface NativeBuildResult {
@@ -60,7 +65,23 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     verification.push(...results);
   }
 
+  if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
   const output = resolve(outDir);
+  if (options.backend === "runtime") {
+    const games = classes ?? [game!];
+    const files = games.map(g => resolve(output, g.classInfo ? `class-${g.classInfo.code}.js` : "game.js"));
+    const metadata = options.runtimePackage ?? { name: basename(dirname(resolve(project))), revision: 1, hardware: "generic" };
+    const sources = games.map(g => runtimeGameSource(g) + (metadata.adapterSource ?? ""));
+    const bytes = encodeRuntimePackage({ ...metadata,
+      requiredRoot: games.some(g => g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini",
+      classes: games.map((g, i) => ({ name: g.classInfo?.name ?? "game", code: sources[i] })),
+    });
+    await mkdir(output, { recursive: true });
+    await Promise.all(games.map((g, index) => writeFile(files[index], sources[index], "utf8")));
+    files.push(resolve(output, "package.bin"));
+    await writeFile(files[files.length - 1], bytes);
+    return { diagnostics, files, verification };
+  }
   const files = [resolve(output, "game.hpp"), resolve(output, "game.js")];
   const header = classes ? cppClasses(classes) : cppGame(game!);
   const javascript = jsGame(classes ? numericClasses(classes) : numericGame(game!));

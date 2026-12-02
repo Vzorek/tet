@@ -99,7 +99,7 @@ inline Digest sha256(std::span<const std::uint8_t> bytes) {
 }
 
 /**
- * @brief Id of an object: the first 64 bits of its SHA-256, as computed by `ts/build.mjs`.
+ * @brief Id of an object: the first 64 bits of its SHA-256, as computed by the runtime package builder.
  */
 inline std::uint64_t object_id(std::span<const std::uint8_t> bytes) {
     const auto digest = sha256(bytes);

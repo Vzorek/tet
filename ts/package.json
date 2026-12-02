@@ -12,20 +12,20 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
-    "check:legacy": "tsc -p ../design/lvars/tsconfig.json",
     "check:semantics": "node dist/analysis/cli.js --project ../design/lvars/tsconfig.json",
     "check:examples": "node dist/analysis/cli.js --project examples/tsconfig.json",
-    "build": "npm run compile && npm run check:legacy && npm run check:semantics && npm run build:game",
+    "build": "npm run compile && npm run check:examples && npm run build:game",
     "test": "npm run compile && node --test --test-isolation=none dist/test/*.test.js",
     "example": "npm run compile && npm run build:game",
     "example:reference": "npm run compile && npm run build:reference && node generated/reference/examples/partitioned-game.js",
     "build:reference": "node dist/analysis/build-cli.js --project examples/tsconfig.json --out-dir generated/reference",
-    "build:game": "node dist/analysis/native-build-cli.js --project native/tsconfig.json --out-dir generated/native && npm run build:combat && npm run build:scavenger && npm run build:scoped-setup && npm run build:owner-combat",
-    "build:combat": "node dist/analysis/native-build-cli.js --project native/partitioned-combat/tsconfig.json --out-dir generated/native-combat",
-    "build:scavenger": "node dist/analysis/native-build-cli.js --project native/scavenger/tsconfig.json --out-dir generated/native-scavenger",
-    "build:scoped-setup": "node dist/analysis/native-build-cli.js --project native/scoped-setup/tsconfig.json --out-dir generated/native-scoped-setup",
-    "build:owner-combat": "node dist/analysis/native-build-cli.js --project native/owner-combat/tsconfig.json --out-dir generated/native-owner-combat",
-    "build:stress-games": "node dist/analysis/native-build-cli.js --project native/stress-games/survival/tsconfig.json --out-dir generated/native-stress-survival && node dist/analysis/native-build-cli.js --project native/stress-games/territory/tsconfig.json --out-dir generated/native-stress-territory && node dist/analysis/native-build-cli.js --project native/stress-games/quest/tsconfig.json --out-dir generated/native-stress-quest"
+    "build:game": "node dist/analysis/native-build-cli.js --backend runtime --project native/tsconfig.json --out-dir generated/runtime && npm run build:combat && npm run build:scavenger && npm run build:scoped-setup && npm run build:owner-combat",
+    "build:combat": "node dist/analysis/native-build-cli.js --backend runtime --project native/partitioned-combat/tsconfig.json --out-dir generated/runtime-combat",
+    "build:scavenger": "node dist/analysis/native-build-cli.js --backend runtime --project native/scavenger/tsconfig.json --out-dir generated/runtime-scavenger",
+    "build:scoped-setup": "node dist/analysis/native-build-cli.js --backend runtime --project native/scoped-setup/tsconfig.json --out-dir generated/runtime-scoped-setup",
+    "build:owner-combat": "node dist/analysis/native-build-cli.js --backend runtime --project native/owner-combat/tsconfig.json --out-dir generated/runtime-owner-combat",
+    "build:stress-games": "node dist/analysis/native-build-cli.js --project native/stress-games/survival/tsconfig.json --out-dir generated/native-stress-survival && node dist/analysis/native-build-cli.js --project native/stress-games/territory/tsconfig.json --out-dir generated/native-stress-territory && node dist/analysis/native-build-cli.js --project native/stress-games/quest/tsconfig.json --out-dir generated/native-stress-quest",
+    "build:native-reference": "node dist/analysis/native-build-cli.js --project native/tsconfig.json --out-dir generated/native"
   },
   "engines": {
     "node": ">=24"

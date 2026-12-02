@@ -16,15 +16,18 @@ namespace bricks::tet {
 /**
  * @brief One game version: device classes, their adapters and the shared state.
  *
- * Names no devices; a setup assigns classes to devices. Produced by `ts/build.mjs`.
+ * Names no devices; a setup assigns classes to devices. Produced by the runtime package builder.
  *
  * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 paused events,
  * u8 root requirement, str32 schema,
  * u16 classes x {str16 name, u16 choices x {str16 name, u16 allowed x str16}},
  * u16 bundles x {str16 class, str16 hardware, str32 code}. strN is a uN length
- * followed by that many bytes.
+ * followed by that many bytes. Version 3 inserts a u8 execution ABI after the
+ * root requirement (0 = legacy, 1 = runtime Bayou JS). Versions 1 and 2 remain supported.
  */
 struct Package {
+    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1 };
+
     /**
      * @brief What happens to events made during a pause by a device that had not heard of it.
      */
@@ -64,6 +67,7 @@ struct Package {
     std::uint32_t revision = 0; ///< Increases per version of the same name.
     PausedEvents paused_events = PausedEvents::Discard;
     RootType required_root = RootType::Mini; ///< Version 1 packages default to mini.
+    Execution execution = Execution::Legacy; ///< Version 3: select the native runtime binding ABI.
     std::string schema;                      ///< State definition, as passed to `defineState`.
     std::vector<Class> classes;
     std::vector<Bundle> bundles;
@@ -89,6 +93,7 @@ namespace detail {
 
 constexpr std::uint8_t package_magic = 'G';
 constexpr std::uint8_t package_version = 2;
+constexpr std::uint8_t runtime_package_version = 3;
 
 } // namespace detail
 
@@ -103,7 +108,7 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
         throw std::runtime_error("unsupported Tet package");
 
     const auto version = in.get(1);
-    if (version != 1 && version != detail::package_version)
+    if (version < 1 || version > detail::runtime_package_version)
         throw std::runtime_error("unsupported Tet package");
 
     Package out;
@@ -122,6 +127,14 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
             throw std::runtime_error("invalid package root requirement");
 
         out.required_root = static_cast<RootType>(root);
+    }
+
+    if (version >= 3) {
+        const auto execution = in.get(1);
+        if (execution > static_cast<std::uint8_t>(Package::Execution::BayouJs))
+            throw std::runtime_error("unsupported package execution ABI");
+
+        out.execution = static_cast<Package::Execution>(execution);
     }
 
     out.schema = in.get_string(4);

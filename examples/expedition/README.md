@@ -47,10 +47,10 @@ production Tet runtime.
 Authoring sketches live in `tet/design/lvars/expedition`: shared state plus
 separate class entry points for the alarm station, checkpoint station, collectors,
 and output board. They are bundled with the example adapters and executed in
-Jaculus by `runtime_schwi_tests`. Physical drivers remain deployment-specific.
+native reference tests. The old Jaculus execution fixture has been removed.
 
 Run `mechanics_schwi_tests` through the host CMake project in `tet/test` to exercise
 the C++ mechanics through real Disnet Flood routing and simulated radio.
 
-Run `runtime_schwi_tests` for the complete TypeScript, Jaculus, Chronicler and
+The removed `runtime_schwi_tests` formerly covered TypeScript, Jaculus, Chronicler and
 replication path. See `tet/README.md`.

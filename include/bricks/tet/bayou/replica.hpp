@@ -63,7 +63,7 @@ using Record = std::variant<Operation<Payload, Members>, Watermark, Commit>;
  * and total for every state and admitted payload produced during replay.
  */
 template <class State, class Payload, std::size_t Members, std::size_t Capacity = 32, std::size_t Targets = 0,
-          std::size_t SealCapacity = Capacity>
+          std::size_t SealCapacity = Capacity, class App = Application<State, Payload>>
 class Replica {
     static_assert(std::is_trivially_copyable_v<State> && std::is_trivially_copyable_v<Payload>);
     static_assert(Members > 0 && Members <= 32);
@@ -99,9 +99,8 @@ class Replica {
         m_archive_context = context;
     }
 
-    Replica(Epoch<Members> epoch, Origin local, Application<State, Payload> app,
-            std::array<Lattice, Targets> targets = {}, CommitPolicy policy = {}, Persist persist = nullptr,
-            void* journal = nullptr)
+    Replica(Epoch<Members> epoch, Origin local, App app, std::array<Lattice, Targets> targets = {},
+            CommitPolicy policy = {}, Persist persist = nullptr, void* journal = nullptr)
         : m_epoch(epoch), m_local(local), m_app(app), m_targets(targets), m_policy(policy), m_persist(persist),
           m_journal(journal), m_committed_state(app.initial), m_view(app.initial) {
         m_base.committed_state = app.initial;
@@ -711,7 +710,7 @@ class Replica {
 
     Epoch<Members> m_epoch;
     Origin m_local;
-    Application<State, Payload> m_app;
+    App m_app;
     std::array<Lattice, Targets> m_targets;
     CommitPolicy m_policy;
     Persist m_persist;

@@ -190,19 +190,13 @@ void restart() {
 void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
-    const auto* runner = device.runner();
-    const auto* relay = device.relay();
 
     printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx boundaries=%u running=%d "
-           "clock=%d time=%llu items=%u records=%u seen=%u relay=%d received=%u overflowed=%u sent=",
+           "clock=%d time=%llu items=%u received=%u overflowed=%u sent=",
            device_mac(), is_root, state.seq, state.session, state.run,
            static_cast<unsigned>(state.timeline._boundaries.size()), state.timeline.running(),
            device.clock()._synchronized, device.clock().now(now_ms()),
-           static_cast<unsigned>(node.library().items().size()), static_cast<unsigned>(device.journal().size()),
-           static_cast<unsigned>(runner  ? runner->_seen.size()
-                                 : relay ? relay->_seen.size()
-                                         : 0),
-           relay != nullptr, stats.received, stats.overflowed);
+           static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed);
 
     for (const auto& [kind, count] : stats.sent)
         printf("%c:%u,", kind, count);
@@ -302,7 +296,7 @@ class Console {
             in >> event;
             result = m_node.input(event, now_ms());
         } else if (name == "checkpoint") {
-            m_node.device().runner()->checkpoint();
+            result = m_node.checkpoint();
         } else if (name == "root") {
             store_is_root(read_hex(in) != 0);
         } else if (name == "isolate") {
@@ -384,7 +378,7 @@ class Console {
     node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, 0); };
     router.register_callback([&](Packet packet) {
         ++stats.received;
-        node.receive(packet.payload, now_ms());
+        node.receive(to_u64(packet.source.data()), packet.payload, now_ms());
     });
 
     Console console(node, is_root);

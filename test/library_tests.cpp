@@ -1,9 +1,5 @@
 #include "bricks/tet/library.hpp"
-#include "beacon/package.hpp"
-#include "button-door/package.hpp"
-#include "expedition/package.hpp"
-#include "radio-line/package.hpp"
-#include "river-crossing/package.hpp"
+#include "support/cache_packages.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -90,15 +86,13 @@ void hashes() {
     require(hex(std::string(55, 'a')) == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318", "55");
     require(hex(std::string(56, 'a')) == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a", "56");
     require(hex(std::string(64, 'a')) == "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb", "64");
-
-    require(object_id(beacon_package::package) == beacon_package::id &&
-                object_id(radio_line_package::package) == radio_line_package::id,
-            "devices compute the id that the build computed");
 }
 
 void objects() {
-    const auto setup = lineup(3);
-    const Session session{.nonce = 1, .game = 2, .setup = 3, .root = 4};
+    auto setup = lineup(3);
+    setup.entries[0].values = {{.key = 7, .value = 42}};
+    setup.entries[0].environment = {{.key = 65537, .value = 100}};
+    const Session session{.nonce = 1, .game = 2, .setup = 3, .root = 4, .root_type = RootType::Full};
     require(decode_setup(encode(setup)) == setup && decode_session(encode(session)) == session, "round trip");
 
     for (const auto& bytes : {encode(setup), encode(session)}) {
@@ -109,6 +103,18 @@ void objects() {
         longer.push_back(0);
         require(throws([&] { validate_object(longer); }), "trailing bytes are rejected");
     }
+
+    auto old_session = encode(session);
+    old_session[1] = 1;
+    old_session.pop_back();
+    require(decode_session(old_session).root_type == RootType::Mini, "v1 sessions are control-only");
+    auto invalid_session = encode(session);
+    invalid_session.back() = 2;
+    require(throws([&] { decode_session(invalid_session); }), "invalid root role rejected");
+
+    auto invalid_values = setup;
+    invalid_values.entries[0].values.push_back({.key = 7, .value = 9});
+    require(throws([&] { decode_setup(encode(invalid_values)); }), "duplicate setup key rejected");
 
     auto twice = setup;
     twice.entries[1].mac = 1;
