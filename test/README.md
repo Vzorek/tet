@@ -49,6 +49,12 @@ file archive and serves old records after hot-cache eviction. The companion
 `bayou_root_archive_tests` check stable summaries, proof retention, power-cut
 recovery and exact historical lookup. See [history compaction](../design/history-compaction.md).
 
+`run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
+receiver-side loss. It measures register packets per second in agreeing
+neighbourhoods and how long commands, rejoins, restarts and newcomers take, and
+bounds them against the previous fixed 2 s broadcast. See
+[register dissemination](../docs/distribution.md#register-dissemination).
+
 For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
 the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
 scenario includes full-capacity admission, actual ESP-NOW duplicate delivery,
@@ -135,3 +141,42 @@ cached JS, adapter input, partitions, convergence, compaction and restart. The
 remaining Schwi tests exercise native replication and reference games; they are
 not a claim of runtime-JS physical-board validation. `library_tests` retains cache
 recovery and object validation with envelope-only fixtures.
+
+`node_clock_schwi_tests` ports the clock-recovery scenarios of the removed run-control
+suites to runtime `Node`. A full root with file archives and two players run the cached
+combat package over Schwi radio and Disnet Flood. It checks that a restarted root
+resumes its clock from neighbours and pauses at its boot, refusing local input until
+then; that a lonely root skips 7 days and dates the pause 10 s after its last save;
+that a disconnected, restarted player keeps its run and phase and is never ahead;
+repeated player, root and whole-field restarts without losing committed events; and
+that u32 session-clock exhaustion fails explicitly without admitting an event. The
+renderer's pause argument is checked along the way. `bayou_js_tests` additionally
+proves that rendering in either phase cannot alter replay or admission.
+
+`node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
+with the runtime `mini` and `combat` packages:
+
+- An unassigned board reports `unassigned` without the game and runs no JS, yet
+  still asks for the game. Unknown classes, missing adapters and legacy string
+  choices report their reason and are not evaluated again in the same run.
+- Missing session, setup and game are awaited one by one, evaluated only when
+  the library changes, and the part loads when the last one arrives.
+- A bundle that throws fails the load; unrelated library activity does not run it
+  again, and a new run is evaluated afresh.
+- The root refuses unknown classes and legacy choices before touching run
+  control, also through `Device::load_session`; duplicate MACs are never stored.
+- Power cuts, simulated with read-only host flash, while storing a new register,
+  erasing the journal, or storing the journal binding. Reloads keep the run, new
+  sessions start paused, and a full-root player's sequence numbers continue across
+  compaction and restarts and are all committed.
+- Legacy control storage is refused at boot and cleared only by
+  `Node::clear_legacy_run_control`, which keeps the library and refuses current storage.
+
+`node_loading_schwi_tests` runs a root, two players and an unassigned board in a
+Schwi line, where the far player reaches the root only through the unassigned
+board. Package variants of `mini` (other names, padded bundles) span many chunks.
+It covers blank boards fetching session, setup and game with and without 30%
+loss; neighbours serving an erased board without the root; restarts during a
+transfer; late assignment by a new setup revision; cache pressure on a small
+library, where only the least recently used game is dropped and setups and
+sessions stay; and a game uploaded to the root while another session is played.

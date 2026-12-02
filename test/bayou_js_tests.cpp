@@ -45,7 +45,8 @@ void combat(const bricks::tet::Package& package, std::uint64_t package_id) {
         require(player_game.recover(journal, player, package_id, 1));
         const auto environment = submit(root, 1, 1);
         submit(player, 3, 2);
-        require(player_game.render(player.view()) == "100:0:0");
+        require(player_game.render(player.view(), false) == "100:0:0");
+        require(player_game.render(player.view(), true) == "paused 100:0:0");
         bayou::OwnerLink<4> root_link(epoch, 0, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
         bayou::OwnerLink<4> player_link(epoch, 1, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
         require(root_link.observe(22) && player_link.observe(11));
@@ -67,7 +68,7 @@ void combat(const bricks::tet::Package& package, std::uint64_t package_id) {
             exchange(now);
 
         require(player.view() == root.view());
-        require(root_game.render(root.view()) == "0:0:1");
+        require(root_game.render(root.view(), false) == "0:0:1");
         require(player.receive(environment, 100) == bayou::Result::Duplicate);
         require(root.seal(101, 101) == bayou::Result::Applied);
         require(player.seal(101, 101) == bayou::Result::Applied);
@@ -90,7 +91,7 @@ void combat(const bricks::tet::Package& package, std::uint64_t package_id) {
     Journal journal(*log, epoch.epoch);
     Replica restored(epoch, 1, restored_game.application(), restored_game.targets(), {}, Journal::persist, &journal);
     require(restored_game.recover(journal, restored, package_id, 1));
-    require(restored_game.render(restored.view()) == "0:0:1");
+    require(restored_game.render(restored.view(), true) == "paused 0:0:1");
     require(restored.progress().committed == 2);
     // The same roster/epoch must not replay history with a different game bundle.
     Game wrong_game(package, "game", "generic");
@@ -332,7 +333,7 @@ void failures_and_captures() {
     require(replay == captured); // Switching owners must not retain payload or random context.
     bool failed = false;
     try {
-        game.render(state);
+        game.render(state, false);
     } catch (const std::exception&) {
         failed = true;
     }
@@ -355,9 +356,61 @@ void failures_and_captures() {
     require(replica.view()[0] == 100 && replica.view()[1] == 1);
 }
 
+// Pause status is presentation context: the renderer sees it, but neither it nor
+// the attempted mutation can reach native state, replay or admission.
+void paused_rendering() {
+    const std::string source = R"(
+        (function(n) {
+            n.configure(false, 1);
+            n.field([0, 0, 100, 0, 30, 0, 1, 0, 0]);
+            n.event(1, true, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return n.read(0) >= 10;
+                n.subtract(0, 10);
+                return true;
+            });
+            n.renderer(function(paused) {
+                var blocked = false;
+                try { n.set(0, 99); } catch (e) { blocked = true; }
+                return (typeof paused) + " " + (paused ? "paused " : "running ") + n.read(0) +
+                       (blocked ? " blocked" : "");
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game rendered_game(source), quiet_game(source);
+    Replica rendered(epoch, 0, rendered_game.application(), rendered_game.targets());
+    Replica quiet(epoch, 1, quiet_game.application(), quiet_game.targets());
+    require(rendered.initialize(rendered_game.initial(), rendered_game.initial_targets()));
+    require(quiet.initialize(quiet_game.initial(), quiet_game.initial_targets()));
+    require(rendered_game.render(rendered.view(), true) == "boolean paused 30 blocked");
+    require(rendered_game.render(rendered.view(), false) == "boolean running 30 blocked");
+    for (unsigned time = 1; time <= 6; ++time) {
+        const bool paused = time % 2 == 0;
+        const auto before = rendered.view();
+        const auto shown = rendered_game.render(before, paused);
+        require(rendered.view() == before);
+        require(shown ==
+                std::string("boolean ") + (paused ? "paused " : "running ") + std::to_string(before[0]) + " blocked");
+        const auto admitted = rendered.submit({1}, time);
+        require(admitted == quiet.submit({1}, time));
+        require(rendered.view() == quiet.view());
+    }
+
+    // Three subtractions apply; later guards reject the same way with or without rendering.
+    require(rendered.view()[0] == 0 && rendered.retained_operations() == 3 && quiet.retained_operations() == 3);
+    Replica replayed(epoch, 1, quiet_game.application(), quiet_game.targets());
+    require(replayed.initialize(quiet_game.initial(), quiet_game.initial_targets()));
+    for (std::uint32_t sequence = 1; sequence <= 3; ++sequence)
+        require(replayed.receive(*rendered.operation({.origin = 0, .sequence = sequence}), 20) ==
+                bayou::Result::Applied);
+
+    require(replayed.view() == rendered.view());
+}
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
+    paused_rendering();
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::array<std::uint64_t, 3> ids{};
     {

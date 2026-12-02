@@ -38,9 +38,15 @@ int main(int argc, char** argv) {
         unsupported[8 + package.name.size()] = static_cast<std::uint8_t>(tet::Package::PausedEvents::Discard);
         root.library().put(unsupported);
         const tet::Setup setup{.name = "unsupported", .revision = 1, .game = package.name, .entries = {}};
-        root.create_session(root.library().put(tet::encode(setup)), 0);
-        root.poll(0);
-        require(root.problem() == "retroactive pause discard is not supported by runtime sessions");
+        std::string refused;
+        try {
+            root.create_session(root.library().put(tet::encode(setup)), 0);
+        } catch (const std::runtime_error& error) {
+            refused = error.what();
+        }
+
+        require(refused == "retroactive pause discard is not supported by runtime sessions");
+        require(root.device().state().seq == 0);
     }
 
     {
@@ -146,8 +152,6 @@ int main(int argc, char** argv) {
                                .entries = {{.mac = 22, .class_name = "game", .choices = {}}}};
         const auto setup_id = root.library().put(tet::encode(setup));
         player.library().put(tet::encode(setup));
-        session_id = root.create_session(setup_id, 0);
-        player.library().put(root.library().read(session_id));
         std::uint64_t now = 0;
         bool partition = false;
         root.send = root.send_nearby = [&](const auto& packet) {
@@ -164,9 +168,13 @@ int main(int argc, char** argv) {
                 root.receive(22, packet, now);
             }
         };
+        // Run-control dissemination is Trickle-timed; the root's own command push delivers the register.
+        session_id = root.create_session(setup_id, 0);
+        player.library().put(root.library().read(session_id));
         root.poll(0);
         player.poll(0);
         require(root.problem().empty() && player.problem().empty());
+        require(player.render()->starts_with("paused "));
         root.start(1);
         require(!player.input("unmapped", 1));
         partition = true;
@@ -212,6 +220,7 @@ int main(int argc, char** argv) {
         require(root.owner(2)->progress().committed == 23);
         require(player.owner(2)->progress().committed == 23);
         require(player.submit(2, {3}, now) == bayou::Result::Waiting);
+        require(player.render()->starts_with("paused "));
         require(root.checkpoint() && player.checkpoint());
     }
 
@@ -224,7 +233,7 @@ int main(int argc, char** argv) {
         player.poll(0);
         require(root.problem().empty() && player.problem().empty());
         require(root.device().state().session == session_id);
-        require(player.render() == "0:0:1");
+        require(player.render() == "paused 0:0:1");
         require(root.owner(2)->view() == player.owner(2)->view());
         require(root.owner(2)->progress().committed == 23);
     }

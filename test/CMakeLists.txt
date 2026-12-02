@@ -188,6 +188,15 @@ target_include_directories(bayou_journal_schwi_tests PRIVATE
 target_link_libraries(bayou_journal_schwi_tests PRIVATE tet_chronicler_host schwi)
 add_test(NAME bayou_journal_schwi_tests COMMAND bayou_journal_schwi_tests)
 set_tests_properties(bayou_journal_schwi_tests PROPERTIES TIMEOUT 60)
+add_executable(run_control_schwi_tests run_control_schwi_tests.cpp)
+target_include_directories(run_control_schwi_tests PRIVATE
+    ../../disnet/include ../../disnet/test ../../utility/include)
+target_link_libraries(run_control_schwi_tests PRIVATE tet_chronicler_host schwi)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(run_control_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME run_control_schwi_tests COMMAND run_control_schwi_tests)
+set_tests_properties(run_control_schwi_tests PROPERTIES TIMEOUT 120)
 add_executable(bayou_native_schwi_tests bayou_native_schwi_tests.cpp)
 add_dependencies(bayou_native_schwi_tests bayou_game_package)
 target_include_directories(bayou_native_schwi_tests PRIVATE ${BAYOU_GENERATED_DIR}
@@ -265,6 +274,27 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_dependencies(bayou_node_tests bayou_js_packages)
     target_link_libraries(bayou_node_tests PRIVATE tet_runtime)
     add_test(NAME bayou_node_tests COMMAND bayou_node_tests ${BAYOU_JS_DIR})
+
+    add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
+    add_dependencies(node_clock_schwi_tests bayou_js_packages)
+    target_include_directories(node_clock_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(node_clock_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME node_clock_schwi_tests COMMAND node_clock_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(node_clock_schwi_tests PROPERTIES TIMEOUT 300)
+
+    add_executable(node_loading_tests node_loading_tests.cpp)
+    add_dependencies(node_loading_tests bayou_js_packages)
+    target_link_libraries(node_loading_tests PRIVATE tet_runtime)
+    add_test(NAME node_loading_tests COMMAND node_loading_tests ${BAYOU_JS_DIR})
+
+    add_executable(node_loading_schwi_tests node_loading_schwi_tests.cpp)
+    add_dependencies(node_loading_schwi_tests bayou_js_packages)
+    target_include_directories(node_loading_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(node_loading_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
 
     add_executable(library_tests library_tests.cpp)
     target_link_libraries(library_tests PRIVATE tet_runtime)

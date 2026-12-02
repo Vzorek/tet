@@ -36,7 +36,7 @@ class OwnerSession {
     virtual bool input(const std::string&, TimePoint) = 0;
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
-    virtual std::optional<std::string> render() = 0;
+    virtual std::optional<std::string> render(bool paused) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
     virtual TimePoint recovered_time() const = 0;
@@ -85,11 +85,11 @@ template <class Journal> class JournalSession : public OwnerSession {
         return m_link.poll(m_replica, m_now, output);
     }
 
-    std::optional<std::string> render() override {
+    std::optional<std::string> render(bool paused) override {
         if (!m_game.has_renderer())
             return std::nullopt;
 
-        return m_game.render(m_replica.view());
+        return m_game.render(m_replica.view(), paused);
     }
 
     WriteResult checkpoint() override {

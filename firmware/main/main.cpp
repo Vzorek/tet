@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <set>
@@ -125,6 +126,20 @@ const esp_partition_t* find_partition(const char* label) {
         throw std::runtime_error(std::string("missing partition ") + label);
 
     return partition;
+}
+
+Node::Storage storage() {
+    return {.control = find_partition("tet_control"),
+            .journal = find_partition("tet_log"),
+            .first_library = find_partition("tet_lib_a"),
+            .second_library = find_partition("tet_lib_b")};
+}
+
+void erase_partitions(std::initializer_list<const char*> labels) {
+    for (const auto* label : labels) {
+        const auto* partition = find_partition(label);
+        ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
+    }
 }
 
 bool load_is_root() {
@@ -314,18 +329,10 @@ class Console {
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
-            for (const auto* label : {"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"}) {
-                const auto* partition = find_partition(label);
-                ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
-            }
-
+            erase_partitions({"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "wipelib") {
-            for (const auto* label : {"tet_lib_a", "tet_lib_b"}) {
-                const auto* partition = find_partition(label);
-                ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
-            }
-
+            erase_partitions({"tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "peers") {
             for (const auto& [mac, peer] : m_node.replicator()._peers)
@@ -363,9 +370,7 @@ class Console {
     });
 
     const bool is_root = load_is_root();
-    Node node({find_partition("tet_control"), find_partition("tet_log"), find_partition("tet_lib_a"),
-               find_partition("tet_lib_b")},
-              device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
+    Node node(storage(), device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
         if (reach.isolated)
@@ -421,6 +426,53 @@ class Console {
     }
 }
 
+void recovery_command(const std::string& name) {
+    try {
+        if (name == "clearlegacy") {
+            Node::clear_legacy_run_control(storage(), load_is_root());
+            restart();
+        } else if (name == "wipe") {
+            erase_partitions({"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"});
+            restart();
+        } else if (name == "restart") {
+            restart();
+        } else if (!name.empty()) {
+            throw std::runtime_error("unknown command; boot failed, so only clearlegacy, wipe and restart work");
+        }
+    } catch (const std::exception& error) {
+        printf("TET ERROR %s: %s\n", name.c_str(), error.what());
+        fflush(stdout);
+    }
+}
+
+/// Boot failed, for example on run-control storage of older firmware. Storage is never cleared on its own:
+/// `clearlegacy` clears legacy run control and the journal and keeps the library, `wipe` erases everything.
+[[noreturn]] void recover_boot(const std::string& reason) {
+    std::string line;
+    std::uint64_t next_report = 0;
+
+    while (true) {
+        if (now_ms() >= next_report) {
+            printf("TET FAIL boot: %s\n", reason.c_str());
+            fflush(stdout);
+            next_report = now_ms() + 1000;
+        }
+
+        char buffer[64];
+        const int count = usb_serial_jtag_read_bytes(buffer, sizeof(buffer), pdMS_TO_TICKS(100));
+
+        for (int i = 0; i < count; ++i) {
+            if (buffer[i] != '\n') {
+                line += buffer[i];
+                continue;
+            }
+
+            recovery_command(line);
+            line.clear();
+        }
+    }
+}
+
 } // namespace
 
 extern "C" void app_main() {
@@ -432,10 +484,6 @@ extern "C" void app_main() {
     try {
         run();
     } catch (const std::exception& error) {
-        while (true) {
-            printf("TET FAIL boot: %s\n", error.what());
-            fflush(stdout);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-        }
+        recover_boot(error.what());
     }
 }

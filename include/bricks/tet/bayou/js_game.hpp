@@ -228,15 +228,18 @@ class JsGame {
         return m_renderer.has_value();
     }
 
-    /** Renderer sees a read-only snapshot and cannot emit replicated mutations. */
-    std::string render(const State& state) {
+    /**
+     * Renderer sees a read-only snapshot and cannot emit replicated mutations.
+     * `paused` is presentation context only; actions and replay never receive it.
+     */
+    std::string render(const State& state, bool paused) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
         Invocation active(*this, snapshot);
         m_machine.resetWatchdog();
-        return m_renderer->template call<std::string>();
+        return m_renderer->template call<std::string>(paused);
     }
 
   private:

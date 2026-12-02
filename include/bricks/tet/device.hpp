@@ -10,7 +10,12 @@
 
 namespace bricks::tet {
 
-/** Durable run control and clock. Gameplay and owner histories are owned by Node. */
+/**
+ * Durable run control and clock. Gameplay and owner histories are owned by Node.
+ *
+ * A command is pushed once over the network; neighbours then pass the register on under a Trickle
+ * timer (RFC 6206), which goes quiet while they agree. See distribution.md, run control.
+ */
 class Device {
   public:
     enum class Receive { Accepted, Duplicate, Rejected };
@@ -19,18 +24,21 @@ class Device {
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
     std::string _error;
 
+    /**
+     * @param random Source of random numbers, for the timing of neighbour broadcasts.
+     */
     Device(chronicler::PartitionHandle control, chronicler::PartitionHandle journal, std::uint64_t writer,
-           std::size_t limit, bool is_root, std::function<void(std::uint64_t)> authorize)
+           std::size_t limit, bool is_root, std::function<std::uint64_t()> random,
+           std::function<void(std::uint64_t)> authorize)
         : m_authorize_root_session(std::move(authorize)),
           m_control(chronicler::Chronicler::load_or_create(control, 1, false)), m_journal_flash(journal),
-          m_writer(writer), m_limit(limit), m_is_root(is_root) {
+          m_writer(writer), m_limit(limit), m_is_root(is_root), m_trickle(std::move(random)) {
         if (m_control.size()) {
-            std::vector<std::uint8_t> bytes(m_control.entry_size(m_control.size() - 1));
-            m_control.read(m_control.size() - 1, bytes);
-            detail::Reader in{.bytes = bytes};
-            if (in.get(4) != control_format)
+            if (stored_format(m_control) != control_format)
                 throw std::runtime_error("unsupported run-control journal; clear legacy storage explicitly");
 
+            const auto bytes = last_record(m_control);
+            detail::Reader in{.bytes = bytes, .offset = 4};
             m_saved_time = in.get(8);
             m_journal_run = in.get(8);
             m_register = decode_register(std::span(bytes).subspan(in.offset));
@@ -38,6 +46,24 @@ class Device {
 
         m_restarted = commands_session();
         m_clock.passed(earliest_time(), 0);
+    }
+
+    /**
+     * @brief Erase the journal, then run control, written in a format this firmware refuses.
+     *
+     * Only on an explicit operator request. The journal goes first, so an interrupted clear still refuses to boot.
+     * @throws std::runtime_error If run control is in the current format, whose run binding protects event
+     * identities.
+     */
+    static void clear_legacy_storage(chronicler::PartitionHandle control, chronicler::PartitionHandle journal) {
+        {
+            const auto log = chronicler::Chronicler::load_or_create(control, 1, false);
+            if (log.size() && stored_format(log) == control_format)
+                throw std::runtime_error("run-control storage is current; refusing to clear it");
+        }
+
+        chronicler::Chronicler::create(journal, 1, false);
+        chronicler::Chronicler::create(control, 1, false);
     }
 
     void load_session(std::uint64_t session, std::uint64_t run, std::uint64_t local_ms) {
@@ -79,10 +105,9 @@ class Device {
 
     void poll(std::uint64_t now) {
         poll_clock(now);
-        if (m_register.seq && now >= m_next_broadcast && send_nearby) {
+
+        if (m_register.seq != 0 && m_trickle.due(now) && send_nearby)
             send_nearby(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(now)}));
-            m_next_broadcast = now + 2000;
-        }
     }
 
     const Register& state() const {
@@ -105,6 +130,12 @@ class Device {
         return static_cast<std::uint32_t>(m_event_floor);
     }
 
+    /**
+     * @brief Note the latest time in a recovered history.
+     *
+     * Recovered records were written before this boot: a new run starts with an empty journal, and a run is
+     * never loaded twice in one boot. So the time had passed at local time 0.
+     */
     void recovered_time(std::uint32_t time) {
         m_event_floor = std::max(m_event_floor, std::uint64_t{time});
         m_clock.passed(m_event_floor, 0);
@@ -132,6 +163,85 @@ class Device {
     }
 
   private:
+    /**
+     * Trickle timer (RFC 6206) for passing the register on to neighbours.
+     *
+     * Each interval sends once at a random time in its second half, unless `redundancy` neighbours already
+     * said the same. Intervals double while neighbours agree; a difference starts over at the shortest.
+     * A device that has heard nobody for a while says hello often, so whoever comes by is noticed at once.
+     */
+    class Trickle {
+      public:
+        static constexpr std::uint64_t min_interval_ms = 100;
+        static constexpr std::uint64_t max_interval_ms = 2000;
+        static constexpr std::uint64_t lonely_interval_ms = 250;
+        static constexpr std::uint64_t lonely_after_ms = 5000; ///< Longer than agreeing neighbours are silent.
+        static constexpr unsigned redundancy = 2;
+
+        explicit Trickle(std::function<std::uint64_t()> random) : m_random(std::move(random)) {}
+
+        /// Something new to tell: the next interval is the shortest, and it is sent in it.
+        void reset(std::uint64_t now) {
+            if (m_interval_ms > min_interval_ms || !m_send_ms)
+                restart(now, min_interval_ms);
+        }
+
+        /// A neighbour said the same.
+        void consistent(std::uint64_t now) {
+            heard(now);
+            ++m_consistent;
+        }
+
+        /// A neighbour lacks what this device has.
+        void inconsistent(std::uint64_t now) {
+            heard(now);
+
+            if (m_interval_ms > min_interval_ms)
+                restart(now, min_interval_ms);
+        }
+
+        void heard(std::uint64_t now) {
+            m_heard_ms = now;
+        }
+
+        /// Whether to send now. Advances the intervals.
+        bool due(std::uint64_t now) {
+            if (!m_end_ms)
+                restart(now, min_interval_ms);
+
+            bool out = false;
+
+            if (m_send_ms && now >= *m_send_ms) {
+                m_send_ms.reset();
+                out = m_consistent < redundancy;
+            }
+
+            if (now >= *m_end_ms)
+                restart(now, std::min(2 * m_interval_ms, lonely(now) ? lonely_interval_ms : max_interval_ms));
+
+            return out;
+        }
+
+      private:
+        std::function<std::uint64_t()> m_random;
+        std::uint64_t m_interval_ms = min_interval_ms;
+        std::optional<std::uint64_t> m_end_ms;  ///< Empty until the first poll.
+        std::optional<std::uint64_t> m_send_ms; ///< Empty once this interval's turn has passed.
+        unsigned m_consistent = 0;
+        std::optional<std::uint64_t> m_heard_ms;
+
+        bool lonely(std::uint64_t now) const {
+            return !m_heard_ms || now > *m_heard_ms + lonely_after_ms;
+        }
+
+        void restart(std::uint64_t now, std::uint64_t interval_ms) {
+            m_interval_ms = interval_ms;
+            m_end_ms = now + interval_ms;
+            m_send_ms = now + interval_ms / 2 + m_random() % (interval_ms / 2);
+            m_consistent = 0;
+        }
+    };
+
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
@@ -152,8 +262,23 @@ class Device {
     std::uint64_t m_now = 0;
     std::uint64_t m_saved_time = 0;
     std::uint64_t m_next_save_ms = 0;
-    std::uint64_t m_next_broadcast = 0;
     std::uint64_t m_event_floor = 0;
+    Trickle m_trickle;
+
+    static std::vector<std::uint8_t> last_record(const chronicler::Chronicler& log) {
+        std::vector<std::uint8_t> bytes(log.entry_size(log.size() - 1));
+        log.read(log.size() - 1, bytes);
+        return bytes;
+    }
+
+    /// The format marker of the latest control record, or 0 if it is too short to hold one.
+    static std::uint64_t stored_format(const chronicler::Chronicler& log) {
+        const auto bytes = last_record(log);
+        if (bytes.size() < 4)
+            return 0;
+
+        return detail::Reader{.bytes = bytes}.get(4);
+    }
 
     /// Whether this device is the root that the loaded session is bound to.
     bool commands_session() const {
@@ -268,6 +393,7 @@ class Device {
     void command(Register next, std::uint64_t local_ms) {
         ++next.seq;
         adopt(std::move(next));
+        m_trickle.reset(local_ms);
 
         if (send)
             send(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}));
@@ -294,7 +420,8 @@ class Device {
         const bool is_new = received.seq > m_register.seq;
 
         if (is_new) {
-            adopt(std::move(received));
+            adopt(received);
+            m_trickle.reset(local_ms);
 
             if (!m_register.timeline._boundaries.empty())
                 m_clock.passed(m_register.timeline._boundaries.back(), local_ms);
@@ -304,7 +431,30 @@ class Device {
         if (is_new || !m_clock._synchronized)
             m_clock.set(packet.time, local_ms);
 
+        judge(packet, local_ms);
         return is_new ? Receive::Accepted : Receive::Duplicate;
+    }
+
+    /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
+    /// neighbour with an older register or without a clock is answered at once. A newer one is adopted first.
+    void judge(const RegisterPacket& packet, std::uint64_t local_ms) {
+        const auto& received = packet.state;
+
+        if (received.seq < m_register.seq) {
+            m_trickle.inconsistent(local_ms);
+            return;
+        }
+
+        // Equal counters of different sessions are two roots' commands; neither wins, so neither repeats.
+        if (received.session != m_register.session || received.run != m_register.run) {
+            m_trickle.heard(local_ms);
+            return;
+        }
+
+        if (packet.time == 0 && m_clock._synchronized)
+            m_trickle.inconsistent(local_ms);
+        else
+            m_trickle.consistent(local_ms);
     }
 
     /// The clock is stored with the register, so that neither can push the other out of the log.
