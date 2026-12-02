@@ -1,0 +1,398 @@
+#pragma once
+
+#include "bricks/tet/bayou/history_router.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <utility>
+
+namespace bricks::tet::bayou {
+
+/**
+ * @brief Fixed RAM ring of history datagrams a relay carries, oldest first.
+ *
+ * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops the oldest until it
+ * fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
+ * tet/docs/relays.md for the size.
+ */
+template <std::size_t Bytes> class RelayRing {
+  public:
+    using Carried = HistoryRouter::Carried;
+
+    /// What is known of one stored datagram.
+    struct Entry {
+        Carried direction;
+        std::uint32_t owner;  ///< Owner id from the datagram's address.
+        std::uint32_t hash;   ///< FNV-1a of the datagram, for deduplication.
+        std::uint32_t stored; ///< Local time it was stored, modulo 2^32.
+        std::uint8_t sends;   ///< How often it was sent on.
+        std::uint8_t bytes;   ///< Datagram size.
+        std::size_t position; ///< Offset of its header in the ring, valid until the next change.
+    };
+
+    enum class Push : std::uint8_t { Stored, Duplicate, TooLarge };
+
+    static constexpr std::size_t header_bytes = 16;
+    static constexpr std::size_t max_datagram_bytes = 255;
+
+    static std::uint32_t hash(std::span<const std::uint8_t> bytes) {
+        std::uint32_t value = 0x811c9dc5u;
+
+        for (const auto byte : bytes)
+            value = (value ^ byte) * 0x01000193u;
+
+        return value;
+    }
+
+    /// Stores a datagram as the newest entry, dropping the oldest ones while it does not fit.
+    Push push(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> datagram, std::uint64_t local_ms) {
+        if (datagram.empty() || datagram.size() > max_datagram_bytes || header_bytes + datagram.size() > Bytes)
+            return Push::TooLarge;
+
+        const auto digest = hash(datagram);
+        bool duplicate = false;
+
+        each([&](const Entry& entry) {
+            duplicate = duplicate || (entry.direction == direction && entry.hash == digest &&
+                                      entry.bytes == datagram.size() && entry.owner == owner);
+        });
+
+        if (duplicate)
+            return Push::Duplicate;
+
+        while (m_used + header_bytes + datagram.size() > Bytes) {
+            erase(0);
+            ++_evicted;
+        }
+
+        write_header({.direction = direction,
+                      .owner = owner,
+                      .hash = digest,
+                      .stored = static_cast<std::uint32_t>(local_ms),
+                      .sends = 0,
+                      .bytes = static_cast<std::uint8_t>(datagram.size()),
+                      .position = m_used});
+        std::memcpy(m_bytes.data() + m_used + header_bytes, datagram.data(), datagram.size());
+        m_used += header_bytes + datagram.size();
+        ++m_count;
+        return Push::Stored;
+    }
+
+    /// Calls `visit(const Entry&)` for every entry, oldest first.
+    template <class Visit> void each(Visit&& visit) const {
+        for (std::size_t position = 0; position < m_used;) {
+            const auto entry = read_header(position);
+            visit(entry);
+            position += header_bytes + entry.bytes;
+        }
+    }
+
+    /// Removes every entry for which `drop(const Entry&)` holds, keeping the order of the rest.
+    template <class Drop> std::size_t erase_if(Drop&& drop) {
+        std::size_t removed = 0;
+
+        for (std::size_t position = 0; position < m_used;) {
+            const auto entry = read_header(position);
+
+            if (!drop(entry)) {
+                position += header_bytes + entry.bytes;
+                continue;
+            }
+
+            erase(position);
+            ++removed;
+        }
+
+        return removed;
+    }
+
+    std::span<const std::uint8_t> datagram(const Entry& entry) const {
+        return {m_bytes.data() + entry.position + header_bytes, entry.bytes};
+    }
+
+    /// Counts one more send of the entry, and removes it once it has been sent `limit` times.
+    void sent(const Entry& entry, std::uint8_t limit) {
+        if (entry.sends + 1 >= limit) {
+            erase(entry.position);
+            return;
+        }
+
+        m_bytes[entry.position + 2] = static_cast<std::uint8_t>(entry.sends + 1);
+    }
+
+    void clear() {
+        m_used = 0;
+        m_count = 0;
+    }
+
+    std::size_t size() const {
+        return m_count;
+    }
+
+    std::size_t used_bytes() const {
+        return m_used;
+    }
+
+    std::size_t _evicted = 0; ///< Entries dropped for room, for diagnostics and tests.
+
+  private:
+    std::array<std::uint8_t, Bytes> m_bytes{};
+    std::size_t m_used = 0;
+    std::size_t m_count = 0;
+
+    // Header: direction, datagram size, sends, padding, owner, hash, stored (little-endian u32 each).
+    void write_header(const Entry& entry) {
+        auto* out = m_bytes.data() + entry.position;
+        out[0] = static_cast<std::uint8_t>(entry.direction);
+        out[1] = entry.bytes;
+        out[2] = entry.sends;
+        out[3] = 0;
+        write_u32(out + 4, entry.owner);
+        write_u32(out + 8, entry.hash);
+        write_u32(out + 12, entry.stored);
+    }
+
+    Entry read_header(std::size_t position) const {
+        const auto* in = m_bytes.data() + position;
+        return {.direction = static_cast<Carried>(in[0]),
+                .owner = read_u32(in + 4),
+                .hash = read_u32(in + 8),
+                .stored = read_u32(in + 12),
+                .sends = in[2],
+                .bytes = in[1],
+                .position = position};
+    }
+
+    void erase(std::size_t position) {
+        const auto size = header_bytes + m_bytes[position + 1];
+        std::memmove(m_bytes.data() + position, m_bytes.data() + position + size, m_used - position - size);
+        m_used -= size;
+        --m_count;
+    }
+
+    static void write_u32(std::uint8_t* out, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i)
+            out[i] = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+
+    static std::uint32_t read_u32(const std::uint8_t* in) {
+        std::uint32_t value = 0;
+
+        for (unsigned i = 0; i < 4; ++i)
+            value |= std::uint32_t{in[i]} << (8 * i);
+
+        return value;
+    }
+};
+
+/**
+ * @brief Carries other owners' history datagrams between boards that do not hear each other at the same time.
+ *
+ * A traffic class of `HistoryRouter`, open on every board of a full-root session except the root. It stores an
+ * owner's datagram it overhears while the root is out of its reach, and the root's datagram to an owner it carried for
+ * while that owner is out of reach, in a `RelayRing`; it sends each on, wrapped as a carried frame, when the
+ * destination is in reach again. See tet/docs/relays.md.
+ */
+class Relay final : public HistoryRouter::Traffic {
+  public:
+    using Carried = HistoryRouter::Carried;
+
+    static constexpr std::size_t ring_bytes = 4096;
+    static constexpr std::size_t max_clients = 16;
+
+    struct Config {
+        std::uint64_t reach_ms = 5000;      ///< A board heard this recently is in reach.
+        std::uint64_t max_age_ms = 600'000; ///< A stored datagram older than this is dropped.
+        std::uint64_t client_ms = 600'000;  ///< Root datagrams are kept for an owner carried for this recently.
+        std::uint8_t sends = 2;             ///< Times each stored datagram is sent on before it is dropped.
+    };
+
+    Relay() {}
+    explicit Relay(Config config) : m_config(config) {}
+
+    /// Starts relaying for a run whose root is `root`.
+    void open(std::uint64_t root) {
+        close();
+        m_root = root;
+        m_open = true;
+    }
+
+    void close() {
+        m_open = false;
+        m_root_heard.reset();
+        m_clients = {};
+        m_ring.clear();
+    }
+
+    /// Stores an overheard history datagram of another board while its destination is out of reach.
+    bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) override {
+        const auto frame = LinkEnvelope<>::decode(bytes);
+
+        if (!m_open || !frame || bytes.size() + HistoryRouter::carried_header_bytes > link_datagram_bytes)
+            return false;
+
+        if (sender == m_root) {
+            auto* client = find(frame->address.owner);
+
+            if (!client || !client->carried || now - *client->carried > m_config.client_ms ||
+                in_reach(client->heard, now))
+                return false;
+
+            store(Carried::Down, frame->address.owner, bytes, now);
+            return false;
+        }
+
+        auto& client = remember(frame->address.owner, sender, now);
+
+        if (in_reach(m_root_heard, now))
+            return false;
+
+        client.carried = now;
+        store(Carried::Up, frame->address.owner, bytes, now);
+        return false;
+    }
+
+    void heard(std::uint64_t sender, std::uint64_t now) override {
+        if (!m_open)
+            return;
+
+        if (sender == m_root) {
+            m_root_heard = now;
+            return;
+        }
+
+        for (auto& client : m_clients) {
+            if (client.owner && client.mac == sender)
+                client.heard = now;
+        }
+    }
+
+    /// Sends on the oldest stored datagram whose destination is in reach, preferring those sent least often.
+    std::optional<std::size_t> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
+        if (!m_open)
+            return std::nullopt;
+
+        _expired += m_ring.erase_if([&](const auto& entry) { return age(entry, now) > m_config.max_age_ms; });
+
+        std::optional<Ring::Entry> chosen;
+
+        m_ring.each([&](const Ring::Entry& entry) {
+            if ((!chosen || entry.sends < chosen->sends) && reachable(entry, now))
+                chosen = entry;
+        });
+
+        const auto size = chosen ? HistoryRouter::carried_header_bytes + chosen->bytes : 0;
+
+        if (!chosen || output.size() < size)
+            return std::nullopt;
+
+        output[0] = static_cast<std::uint8_t>(chosen->direction);
+        const auto datagram = m_ring.datagram(*chosen);
+        std::copy(datagram.begin(), datagram.end(), output.begin() + HistoryRouter::carried_header_bytes);
+        m_ring.sent(*chosen, m_config.sends);
+        ++(chosen->direction == Carried::Up ? _sent_up : _sent_down);
+        return size;
+    }
+
+    std::size_t stored() const {
+        return m_ring.size();
+    }
+
+    std::size_t used_bytes() const {
+        return m_ring.used_bytes();
+    }
+
+    std::size_t evicted() const {
+        return m_ring._evicted;
+    }
+
+    /// Counters for diagnostics and tests.
+    std::size_t _stored_up = 0, _stored_down = 0, _sent_up = 0, _sent_down = 0, _expired = 0;
+
+  private:
+    using Ring = RelayRing<ring_bytes>;
+
+    /// An owner whose board this relay has heard.
+    struct Client {
+        std::uint32_t owner = 0; ///< Zero for a free slot.
+        std::uint64_t mac = 0;
+        std::optional<std::uint64_t> heard;
+        std::optional<std::uint64_t> carried; ///< When this relay last stored a datagram of it.
+    };
+
+    Config m_config;
+    std::uint64_t m_root = 0;
+    bool m_open = false;
+    std::optional<std::uint64_t> m_root_heard;
+    std::array<Client, max_clients> m_clients{};
+    Ring m_ring;
+
+    bool in_reach(std::optional<std::uint64_t> heard, std::uint64_t now) const {
+        return heard && now - *heard <= m_config.reach_ms;
+    }
+
+    /// Stored times are kept modulo 2^32 ms (49 days), far longer than an entry lives.
+    static std::uint64_t age(const Ring::Entry& entry, std::uint64_t now) {
+        return static_cast<std::uint32_t>(static_cast<std::uint32_t>(now) - entry.stored);
+    }
+
+    bool reachable(const Ring::Entry& entry, std::uint64_t now) const {
+        if (entry.direction == Carried::Up)
+            return in_reach(m_root_heard, now);
+
+        const auto* client = find(entry.owner);
+        return client && in_reach(client->heard, now);
+    }
+
+    /// A newer acknowledgment from the same board supersedes an older one; anything else is kept.
+    void store(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
+        if (is_progress(bytes)) {
+            m_ring.erase_if([&](const Ring::Entry& entry) {
+                return entry.direction == direction && entry.owner == owner && is_progress(m_ring.datagram(entry));
+            });
+        }
+
+        if (m_ring.push(direction, owner, bytes, now) == Ring::Push::Stored)
+            ++(direction == Carried::Up ? _stored_up : _stored_down);
+    }
+
+    /// The inner Bayou record of a history datagram is an acknowledgment (`Progress`, tag 0xb0).
+    static bool is_progress(std::span<const std::uint8_t> datagram) {
+        return datagram.size() > LinkEnvelope<>::header_bytes && datagram[LinkEnvelope<>::header_bytes] == 0xb0;
+    }
+
+    const Client* find(std::uint32_t owner) const {
+        for (const auto& client : m_clients) {
+            if (client.owner && client.owner == owner)
+                return &client;
+        }
+
+        return nullptr;
+    }
+
+    Client* find(std::uint32_t owner) {
+        return const_cast<Client*>(std::as_const(*this).find(owner));
+    }
+
+    /// The owner's slot, taking a free one or the one heard longest ago.
+    Client& remember(std::uint32_t owner, std::uint64_t mac, std::uint64_t now) {
+        auto* slot = find(owner);
+
+        if (!slot) {
+            slot = &*std::min_element(m_clients.begin(), m_clients.end(), [](const Client& a, const Client& b) {
+                if (!a.owner || !b.owner)
+                    return !a.owner && b.owner;
+
+                return a.heard.value_or(0) < b.heard.value_or(0);
+            });
+            *slot = Client{.owner = owner, .mac = mac};
+        }
+
+        slot->mac = mac;
+        slot->heard = now;
+        return *slot;
+    }
+};
+
+} // namespace bricks::tet::bayou

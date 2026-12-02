@@ -85,8 +85,15 @@ struct Board {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
             router->send(packet(bytes), 0);
         };
-        router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1), received.payload, local()); });
+        // Receiving a history datagram reads session time, so it fails like a poll once the clock is exhausted (relays
+        // still carry datagrams then).
+        router->register_callback([this](Packet received) {
+            try {
+                node->receive(mac(received.source.value - 1), received.payload, local());
+            } catch (const std::exception& error) {
+                failure = error.what();
+            }
+        });
     }
 
     /// A restart loses the local clock and everything not in flash.

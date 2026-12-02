@@ -27,6 +27,8 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
         Origin origin = no_peer;
         std::uint8_t age = 0;
         Progress<Members> progress{};
+        std::array<std::uint32_t, Members> streamed{}; ///< Last operation sent ahead of `progress`, per origin.
+        std::uint32_t streamed_commit = 0;             ///< Next commit position to send ahead of `progress`.
         std::size_t next_operation = 0;
         std::size_t next_seal = 0;
         std::size_t next_kind = 0;
@@ -51,6 +53,18 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
     bool valid() const {
         return m_local < Members && m_timing.minimum_ms != 0 && m_timing.heartbeat_ms >= m_timing.minimum_ms &&
                m_timing.jitter_ms <= std::numeric_limits<std::uint32_t>::max() - m_timing.minimum_ms;
+    }
+
+    /**
+     * @brief Sends operations ahead of the peer's acknowledgments while on.
+     *
+     * Off, the next operation or commit offered is always the first one the peer has not acknowledged, so an
+     * unanswered peer hears the same record again (stop and wait). On, each send moves an optimistic cursor to the
+     * next record, and it goes back to the first unacknowledged one after the last (go back N). Used while the peer
+     * is out of reach and a relay may carry the stream: see tet/docs/relays.md.
+     */
+    void optimistic(bool on) {
+        m_optimistic = on;
     }
 
     /** Feed existing link discovery into the bounded peer table. */
@@ -150,6 +164,7 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
     std::uint32_t m_send_interval = 0;
     std::size_t m_next_peer = 0;
     std::array<Peer, PeerSlots> m_peers{};
+    bool m_optimistic = false;
 
     bool known(Origin peer) const {
         return valid() && peer < Members && peer != m_local;
@@ -248,13 +263,23 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
             if (peer.progress.received[origin] >= local.received[origin])
                 continue;
 
-            const auto* record = store.operation({static_cast<Origin>(origin), peer.progress.received[origin] + 1});
+            const auto acknowledged = peer.progress.received[origin];
+            auto& streamed = peer.streamed[origin];
+
+            if (streamed < acknowledged || streamed >= local.received[origin])
+                streamed = acknowledged;
+
+            const auto sequence = (m_optimistic ? streamed : acknowledged) + 1;
+            const auto* record = store.operation({static_cast<Origin>(origin), sequence});
             if (!record)
                 continue;
 
             const auto sent = m_codec.encode(*record, output);
             if (!sent)
                 continue;
+
+            if (m_optimistic)
+                streamed = sequence;
 
             peer.next_operation = (origin + 1) % Members;
             return sent;
@@ -287,16 +312,27 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
     }
 
     template <class Store>
-    std::optional<std::size_t> send_commit(const Store& store, const Peer& peer, const Progress<Members>& local,
+    std::optional<std::size_t> send_commit(const Store& store, Peer& peer, const Progress<Members>& local,
                                            std::span<std::uint8_t> output) const {
         if (peer.progress.committed >= local.committed)
             return std::nullopt;
 
-        const auto commit = store.committed(peer.progress.committed);
+        auto& streamed = peer.streamed_commit;
+
+        if (streamed < peer.progress.committed || streamed >= local.committed)
+            streamed = peer.progress.committed;
+
+        const auto position = m_optimistic ? streamed : peer.progress.committed;
+        const auto commit = store.committed(position);
         if (!commit || commit->id.origin >= Members || commit->id.sequence > peer.progress.received[commit->id.origin])
             return std::nullopt;
 
-        return m_codec.encode(*commit, output);
+        const auto sent = m_codec.encode(*commit, output);
+
+        if (sent && m_optimistic)
+            streamed = position + 1;
+
+        return sent;
     }
 };
 

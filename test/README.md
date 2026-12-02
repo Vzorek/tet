@@ -149,6 +149,9 @@ recovery and object validation with envelope-only fixtures. `bayou_node_tests`
 also runs a laptop root that has no adapter for its hardware and replays the
 player's state exactly, and a scoped session whose random environment start value
 is the same for the root's own headless part, its resident replay and both players.
+`routing_game_tests` plays a short round of the [routing game example](../docs/routing-game.md)
+through `Node`: four routers, trucks as adapter card text, a crash and a win,
+with the root's replay of every router equal to the router's own state.
 
 Runtime tests read the v4 `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
@@ -176,6 +179,12 @@ repeated player, root and whole-field restarts without losing committed events; 
 that u32 session-clock exhaustion fails explicitly without admitting an event. The
 renderer's pause argument is checked along the way. `bayou_js_tests` additionally
 proves that rendering in either phase cannot alter replay or admission.
+
+`bayou_relay_tests` and `node_relay_schwi_tests` cover [relays and device gossip](../docs/relays.md):
+the relay ring's byte capacity, eviction order and dedupe, carried routing and the
+turns between histories and traffic classes; then, through `Node` over Schwi, an owner
+committing through a walking relay, a relay that keeps its own history's share,
+three relays under 20 % loss, and mini-root gossip reaching a board two hops away.
 
 `node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
 with the runtime `mini` and `combat` packages:

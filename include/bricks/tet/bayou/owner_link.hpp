@@ -109,6 +109,11 @@ template <std::size_t Words, std::size_t DatagramBytes = link_datagram_bytes> cl
         return m_peer;
     }
 
+    /// Streams operations and commits ahead of the peer's acknowledgments; see `DeltaScheduler::optimistic`.
+    void optimistic(bool on) {
+        m_scheduler.optimistic(on);
+    }
+
     bool observe(std::uint32_t sender) {
         if (!valid() || sender != m_peer || !m_scheduler.observe(m_peer_origin))
             return false;

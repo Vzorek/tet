@@ -72,6 +72,8 @@ class OwnerSession {
     virtual void maintain(TimePoint) = 0;
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
+    /// Whether to stream operations ahead of the peer's acknowledgments, for relays to carry; see tet/docs/relays.md.
+    virtual void stream(bool) {}
     virtual std::optional<std::string> render(bool paused, BoardTime) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
@@ -162,6 +164,10 @@ template <class Journal> class JournalSession : public OwnerSession {
 
         advance(now);
         settle();
+    }
+
+    void stream(bool on) override {
+        m_link.optimistic(on);
     }
 
     std::optional<std::string> render(bool paused, BoardTime time) override {

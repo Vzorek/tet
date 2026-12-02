@@ -34,7 +34,7 @@ class TaggedTraffic final : public bayou::HistoryRouter::Traffic {
 
     unsigned _received = 0;
 
-    bool receive(std::uint64_t, std::span<const std::uint8_t> bytes, bayou::TimePoint) override {
+    bool receive(std::uint64_t, std::span<const std::uint8_t> bytes, std::uint64_t) override {
         if (bytes.empty() || bytes[0] != m_tag)
             return false;
 
@@ -42,7 +42,7 @@ class TaggedTraffic final : public bayou::HistoryRouter::Traffic {
         return true;
     }
 
-    std::optional<std::size_t> poll(bayou::TimePoint, std::span<std::uint8_t> output) override {
+    std::optional<std::size_t> poll(std::uint64_t, std::span<std::uint8_t> output) override {
         output[0] = m_tag;
         return 1;
     }
@@ -80,9 +80,9 @@ void router_shares_budget_with_traffic() {
     const std::array<std::uint8_t, 2> carried{0xa2, 0}, unknown{0x33, 0};
     std::array<std::uint8_t, 12> history{};
     history[0] = 0xb4;
-    require(router.receive(9, carried, now) && second._received == 1);
-    require(!router.receive(9, unknown, now));
-    require(!router.receive(9, history, now) && first._received == 0 && second._received == 1);
+    require(router.receive(9, carried, 0, now) && second._received == 1);
+    require(!router.receive(9, unknown, 0, now));
+    require(!router.receive(9, history, 0, now) && first._received == 0 && second._received == 1);
 }
 
 /**

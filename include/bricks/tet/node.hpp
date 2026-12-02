@@ -1,7 +1,9 @@
 #pragma once
 
 #include "bricks/tet/device.hpp"
+#include "bricks/tet/bayou/gossip.hpp"
 #include "bricks/tet/bayou/history_router.hpp"
+#include "bricks/tet/bayou/relay.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/bayou/resident_games.hpp"
 #include "bricks/tet/library.hpp"
@@ -79,7 +81,7 @@ class Node {
          std::function<std::uint64_t()> random, RootType root_capability = RootType::Mini, RootServices services = {})
         : m_mac(mac), m_is_root(is_root), m_root_capability(root_capability), m_hardware(std::move(hardware)),
           m_random(std::move(random)), m_services(std::move(services)),
-          m_library(storage.first_library, storage.second_library), m_histories(mac, is_root),
+          m_library(storage.first_library, storage.second_library), m_gossip(m_random), m_histories(mac, is_root),
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
           m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
                    [this](std::uint64_t session) { authorize_root_session(session); }) {
@@ -97,6 +99,12 @@ class Node {
             if (send)
                 send(bytes);
         };
+        m_histories.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            if (send_nearby)
+                send_nearby(bytes);
+        };
+        m_histories.attach(m_relay);
+        m_histories.attach(m_gossip);
         m_device.send_nearby = m_replicator.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             if (send_nearby)
                 send_nearby(bytes);
@@ -104,7 +112,7 @@ class Node {
     }
 
     ~Node() {
-        m_histories.clear();
+        unload();
     }
 
     Node(const Node&) = delete;
@@ -210,16 +218,18 @@ class Node {
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
         if (!bytes.empty() && Replicator::handles(bytes[0])) {
             m_replicator.receive(bytes, local_ms);
+            m_histories.heard(sender, local_ms);
             return;
         }
 
         if (!bytes.empty() && bytes[0] == detail::register_magic) {
             m_device.receive(bytes, local_ms, sender);
+            m_histories.heard(sender, local_ms);
             return;
         }
 
         load();
-        m_histories.receive(sender, bytes, [&] { return m_device.time(local_ms); });
+        m_histories.receive(sender, bytes, local_ms, [&] { return m_device.time(local_ms); });
     }
 
     void poll(std::uint64_t local_ms) {
@@ -258,6 +268,16 @@ class Node {
 
     bool checkpoint() {
         return m_histories.checkpoint();
+    }
+
+    /// What device gossip has told this board of an owner's history in a mini-root session; see relays.md.
+    std::optional<bayou::Gossip::Frontier> frontier(std::uint32_t owner) const {
+        return m_gossip.frontier(owner);
+    }
+
+    /// Other owners' history datagrams this board carries in a full-root session; see relays.md.
+    const bayou::Relay& relay() const {
+        return m_relay;
     }
 
     /**
@@ -325,6 +345,8 @@ class Node {
     std::string m_problem;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
+    bayou::Relay m_relay;
+    bayou::Gossip m_gossip;
     bayou::HistoryRouter m_histories;
     Replicator m_replicator;
     Device m_device;
@@ -480,6 +502,8 @@ class Node {
     void unload() {
         m_device.announce_clock(false);
         m_local = nullptr;
+        m_gossip.close();
+        m_relay.close();
         m_histories.clear();
         m_classes.reset();
         m_game.reset();
@@ -534,7 +558,9 @@ class Node {
         const auto setup = decode_setup(m_library.read(session.setup));
         const auto* entry = setup.find(m_mac);
 
+        // A board without a part still relays or gossips for the others.
         if (!m_is_root && !entry) {
+            open_routing(control, session);
             settle(Status::Unassigned, "unassigned");
             return;
         }
@@ -563,7 +589,7 @@ class Node {
         }
 
         const auto linked = session.root_type == RootType::Full;
-        m_histories.open(control.root, linked);
+        open_routing(control, session);
 
         // Boards of a mini-root discard game commit only what the root itself told them was not paused.
         m_device.announce_clock(m_is_root && !linked && index.paused_events == Package::PausedEvents::Discard);
@@ -573,6 +599,21 @@ class Node {
 
         m_library.touch(session.game);
         settle(Status::Loaded, "");
+    }
+
+    /**
+     * Routing for a run, with its traffic classes: every board but the root relays other owners' histories in a
+     * full-root session, and every board gossips committed frontiers in a mini-root session (see relays.md).
+     */
+    void open_routing(const Register& control, const Session& session) {
+        const auto linked = session.root_type == RootType::Full;
+        m_histories.open(control.root, linked);
+
+        if (linked && !m_is_root)
+            m_relay.open(control.root);
+
+        if (!linked)
+            m_gossip.open({.epoch = static_cast<std::uint32_t>(control.run)});
     }
 
     /**
@@ -687,8 +728,14 @@ class Node {
             auto& added = m_histories.add(
                 {.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
 
-            if (entry.mac == m_mac)
-                m_local = &added;
+            if (entry.mac != m_mac)
+                continue;
+
+            m_local = &added;
+
+            if (!linked)
+                m_gossip.open(
+                    {.epoch = static_cast<std::uint32_t>(control.run), .owner = owner_id, .history = m_local});
         }
     }
 };

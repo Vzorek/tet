@@ -297,9 +297,17 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/schedule/game.ts ../ts/native/schedule/player-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/routing/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/routing-game/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/routing
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/routing-game/game.ts ../ts/native/routing-game/router-generic.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/solo/package.bin ${BAYOU_JS_DIR}/timers/package.bin
-        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-discard/package.bin)
+        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-discard/package.bin
+        ${BAYOU_JS_DIR}/routing/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
@@ -313,6 +321,18 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_dependencies(bayou_node_tests bayou_js_packages)
     target_link_libraries(bayou_node_tests PRIVATE tet_runtime)
     add_test(NAME bayou_node_tests COMMAND bayou_node_tests ${BAYOU_JS_DIR})
+
+    add_executable(bayou_relay_tests bayou_relay_tests.cpp)
+    target_link_libraries(bayou_relay_tests PRIVATE tet_runtime)
+    add_test(NAME bayou_relay_tests COMMAND bayou_relay_tests)
+
+    add_executable(node_relay_schwi_tests node_relay_schwi_tests.cpp)
+    add_dependencies(node_relay_schwi_tests bayou_js_packages)
+    target_include_directories(node_relay_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(node_relay_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME node_relay_schwi_tests COMMAND node_relay_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(node_relay_schwi_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)
@@ -334,6 +354,11 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(node_loading_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
+
+    add_executable(routing_game_tests routing_game_tests.cpp)
+    add_dependencies(routing_game_tests bayou_js_packages)
+    target_link_libraries(routing_game_tests PRIVATE tet_runtime)
+    add_test(NAME routing_game_tests COMMAND routing_game_tests ${BAYOU_JS_DIR})
 
     add_executable(library_tests library_tests.cpp)
     target_link_libraries(library_tests PRIVATE tet_runtime)

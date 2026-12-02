@@ -17,9 +17,10 @@ namespace bricks::tet::bayou {
  * @brief Routes a board's radio traffic for its owner histories and shares one send budget between them.
  *
  * Holds the owner histories of the loaded run, checks the addressing and physical sender of history datagrams, and
- * sends at most one packet per interval, taking traffic sources in round-robin order. Owner histories are the first
- * sources; further traffic classes (carried relay frames, publications, interactions) attach as `Traffic` and share
- * the same budget and packet buffer. See tet/docs/owner-replication.md.
+ * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
+ * device gossip, later publications and interactions) attach as `Traffic` and share the same budget and packet
+ * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
+ * than every other packet from this board's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
  */
 class HistoryRouter {
   public:
@@ -31,21 +32,50 @@ class HistoryRouter {
         std::unique_ptr<OwnerSession> history;
     };
 
-    /// A traffic class that shares the send budget with owner histories.
+    /**
+     * @brief A traffic class that shares the send budget with owner histories.
+     *
+     * Traffic classes keep time on the board's local clock, never session time: reading session time can throw, and
+     * it raises the floor that the next event is stamped at.
+     */
     class Traffic {
       public:
         virtual ~Traffic() = default;
 
         /// Offered every frame that is not a routed history datagram. Returns whether it was consumed.
-        virtual bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, TimePoint now) = 0;
+        virtual bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) = 0;
 
         /// Writes at most one frame into `output` and returns its size, or nothing to give up the turn.
-        virtual std::optional<std::size_t> poll(TimePoint now, std::span<std::uint8_t> output) = 0;
+        virtual std::optional<std::size_t> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
+
+        /// Told the original sender of every frame received while a run is open, also of frames a history took.
+        virtual void heard(std::uint64_t, std::uint64_t) {}
+
+        /// Whether its frames go to neighbours only (`send_nearby`) instead of over the network (`send`).
+        virtual bool nearby() const {
+            return false;
+        }
     };
+
+    /**
+     * @brief A history datagram a relay carries for another board: one tag byte, then the original datagram.
+     *
+     * `Up` goes from an owner toward the root, `Down` from the root toward an owner. The inner datagram keeps its
+     * owner/class address; the original sender is implied by the direction. See tet/docs/relays.md.
+     */
+    enum class Carried : std::uint8_t { Up = 0xb9, Down = 0xba };
+    static constexpr std::size_t carried_header_bytes = 1;
+    static_assert(SessionLink::max_packet_bytes + carried_header_bytes <= link_datagram_bytes,
+                  "a carried history datagram must fit one datagram");
 
     static constexpr std::size_t max_traffic = 4;
 
+    /// A history streams ahead of acknowledgments once its peer's board (the root, or on the root the owner's board)
+    /// has not been heard for this long.
+    static constexpr std::uint64_t peer_silence_ms = 5000;
+
     std::function<void(const std::vector<std::uint8_t>&)> send;
+    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
     /**
      * @param mac This board.
@@ -63,12 +93,16 @@ class HistoryRouter {
         clear();
         m_root = root;
         m_linked = linked;
+        m_open = true;
     }
 
     /// Destroys every history; call before the class code they borrow is released.
     void clear() {
         m_owners.clear();
+        m_peer_heard.clear();
         m_linked = false;
+        m_open = false;
+        m_root_heard.reset();
     }
 
     OwnerSession& add(Owner owner) {
@@ -76,6 +110,7 @@ class HistoryRouter {
             throw std::runtime_error("owner-history provider returned no history");
 
         m_owners.push_back(std::move(owner));
+        m_peer_heard.emplace_back();
         return *m_owners.back().history;
     }
 
@@ -88,50 +123,74 @@ class HistoryRouter {
     }
 
     /**
-     * @brief Delivers a frame from its original sender. `now` is called only when a history or traffic class takes
-     * the frame, as reading session time can throw.
+     * @brief Delivers a frame from its original sender. `now` is session time, called only when a history takes the
+     * frame, as reading it can throw.
      *
      * A history datagram addressed to one of this board's linked histories is consumed, and dropped unless it comes
-     * from the expected sender. Every other frame is offered to the traffic classes, in order.
+     * from the expected sender; a carried datagram for one of them is consumed as if it came from that sender. Every
+     * other frame is offered to the traffic classes, in order.
      * @return Whether the frame was consumed.
      */
-    template <class Now> bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, Now&& now) {
+    template <class Now>
+    bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms, Now&& now) {
+        heard(sender, local_ms);
+
         if (const auto frame = LinkEnvelope<>::decode(bytes);
             frame && m_linked && route(sender, frame->address, bytes, now))
             return true;
 
+        if (m_linked && route_carried(bytes, now))
+            return true;
+
         for (std::size_t i = 0; i < m_traffic_count; ++i) {
-            if (m_traffic[i]->receive(sender, bytes, now()))
+            if (m_traffic[i]->receive(sender, bytes, local_ms))
                 return true;
         }
 
         return false;
     }
 
-    /**
-     * @brief Sends the next packet any source has, if the budget allows. `now` is session time, read only when a
-     * source is polled.
-     */
-    template <class Now> void poll(std::uint64_t local_ms, Now&& now) {
-        const auto sources = (m_linked ? m_owners.size() : 0) + m_traffic_count;
-
-        if (!sources || local_ms < m_next_send)
+    /// Notes the sender of a frame, also of one that went elsewhere (run control, cache), so this board and its
+    /// traffic classes learn who is in reach.
+    void heard(std::uint64_t sender, std::uint64_t local_ms) {
+        if (!m_open)
             return;
 
-        const auto time = now();
+        if (!m_is_root && sender == m_root)
+            m_root_heard = local_ms;
 
-        for (std::size_t offset = 0; offset < sources; ++offset) {
-            const auto index = (m_next + offset) % sources;
-            const auto bytes = poll_source(index, time);
+        for (std::size_t i = 0; i < m_owners.size() && m_is_root; ++i) {
+            if (m_owners[i].mac == sender)
+                m_peer_heard[i] = local_ms;
+        }
 
-            if (!bytes)
+        for (std::size_t i = 0; i < m_traffic_count; ++i)
+            m_traffic[i]->heard(sender, local_ms);
+    }
+
+    /**
+     * @brief Sends the next packet any source has, if the budget allows. `now` is session time, read only when a
+     * history is polled.
+     */
+    template <class Now> void poll(std::uint64_t local_ms, Now&& now) {
+        const auto histories = m_linked ? m_owners.size() : 0;
+
+        if (!(histories + m_traffic_count) || local_ms < m_next_send)
+            return;
+
+        // Histories and traffic classes alternate; each group keeps its own round-robin order.
+        for (const bool history_turn : {m_history_turn, !m_history_turn}) {
+            const auto sent = history_turn ? poll_histories(histories, local_ms, now) : poll_traffic(local_ms);
+
+            if (!sent)
                 continue;
 
-            m_next = (index + 1) % sources;
+            m_history_turn = !history_turn;
             m_next_send = local_ms + m_interval_ms;
+            const auto& out = sent->nearby ? send_nearby : send;
 
-            if (send)
-                send(std::vector<std::uint8_t>(m_packet.begin(), m_packet.begin() + *bytes));
+            if (out)
+                out(std::vector<std::uint8_t>(m_packet.begin(), m_packet.begin() + sent->bytes));
 
             return;
         }
@@ -167,27 +226,39 @@ class HistoryRouter {
     }
 
   private:
+    struct Sent {
+        std::size_t bytes;
+        bool nearby;
+    };
+
     std::uint64_t m_mac;
     bool m_is_root;
     std::uint32_t m_interval_ms;
     std::uint64_t m_root = 0;
     bool m_linked = false;
+    bool m_open = false;
+    std::optional<std::uint64_t> m_root_heard; ///< Local time a frame the root sent itself last arrived.
     std::vector<Owner> m_owners;
+    std::vector<std::optional<std::uint64_t>> m_peer_heard; ///< On the root: local time each owner's board was heard.
     std::array<Traffic*, max_traffic> m_traffic{};
     std::size_t m_traffic_count = 0;
-    std::size_t m_next = 0; ///< Source polled first at the next send.
+    std::size_t m_next_history = 0; ///< History asked first at its group's next turn.
+    std::size_t m_next_traffic = 0; ///< Traffic class asked first at its group's next turn.
+    bool m_history_turn = true;     ///< Whether the histories are asked first at the next send.
     std::uint64_t m_next_send = 0;
     std::array<std::uint8_t, link_datagram_bytes> m_packet{};
 
-    /// The root hears each owner from the owner's board; a board hears its history only from the bound root. Returns
-    /// whether the address is one of this board's histories.
+    /// The root hears each owner from the owner's board; a board hears its history only from the bound root. A
+    /// carried datagram comes from a relay and is taken as from the expected sender (see tet/docs/relays.md).
+    /// Returns whether the address is one of this board's histories.
     template <class Now>
-    bool route(std::uint64_t sender, LinkAddress address, std::span<const std::uint8_t> bytes, Now&& now) {
+    bool route(std::uint64_t sender, LinkAddress address, std::span<const std::uint8_t> bytes, Now&& now,
+               bool carried = false) {
         for (auto& owner : m_owners) {
             if (owner.id != address.owner || owner.class_id != address.class_id)
                 continue;
 
-            if (sender != (m_is_root ? owner.mac : m_root))
+            if (!carried && sender != (m_is_root ? owner.mac : m_root))
                 return true;
 
             owner.history->receive(m_is_root ? owner.id : 1, now(), bytes);
@@ -197,15 +268,49 @@ class HistoryRouter {
         return false;
     }
 
-    /// Histories come first, then traffic classes.
-    std::optional<std::size_t> poll_source(std::size_t index, TimePoint now) {
-        const auto histories = m_linked ? m_owners.size() : 0;
+    /// The root takes datagrams carried up, a board those carried down, when addressed to one of its histories.
+    template <class Now> bool route_carried(std::span<const std::uint8_t> bytes, Now&& now) {
+        const auto expected = static_cast<std::uint8_t>(m_is_root ? Carried::Up : Carried::Down);
 
-        if (index >= histories)
-            return m_traffic[index - histories]->poll(now, m_packet);
+        if (bytes.empty() || bytes[0] != expected)
+            return false;
 
-        if (const auto packet = m_owners[index].history->poll(now, m_packet))
-            return packet->bytes;
+        const auto inner = bytes.subspan(carried_header_bytes);
+        const auto frame = LinkEnvelope<>::decode(inner);
+        return frame && route(0, frame->address, inner, now, true);
+    }
+
+    /// A history whose peer is out of reach streams ahead of acknowledgments, for relays to carry.
+    template <class Now> std::optional<Sent> poll_histories(std::size_t histories, std::uint64_t local_ms, Now&& now) {
+        if (!histories)
+            return std::nullopt;
+
+        const auto time = now();
+
+        for (std::size_t offset = 0; offset < histories; ++offset) {
+            const auto index = (m_next_history + offset) % histories;
+            const auto& heard = m_is_root ? m_peer_heard[index] : m_root_heard;
+            auto& history = *m_owners[index].history;
+            history.stream(!heard || local_ms - *heard > peer_silence_ms);
+
+            if (const auto packet = history.poll(time, m_packet)) {
+                m_next_history = (index + 1) % histories;
+                return Sent{.bytes = packet->bytes, .nearby = false};
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    std::optional<Sent> poll_traffic(std::uint64_t local_ms) {
+        for (std::size_t offset = 0; offset < m_traffic_count; ++offset) {
+            const auto index = (m_next_traffic + offset) % m_traffic_count;
+
+            if (const auto bytes = m_traffic[index]->poll(local_ms, m_packet)) {
+                m_next_traffic = (index + 1) % m_traffic_count;
+                return Sent{.bytes = *bytes, .nearby = m_traffic[index]->nearby()};
+            }
+        }
 
         return std::nullopt;
     }
