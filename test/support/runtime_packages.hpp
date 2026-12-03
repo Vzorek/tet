@@ -35,6 +35,7 @@ struct PackageSpec {
     std::uint32_t revision = 1;
     bool allow_pause = false;
     RootType required_root = RootType::Mini;
+    Package::Execution execution = Package::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0;
     std::vector<PackageIndex::Key> keys{};
     std::vector<PackageIndex::Environment> environment{};
@@ -49,7 +50,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     detail::put(out, spec.revision, 4);
     detail::put(out, static_cast<std::uint8_t>(spec.allow_pause), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
-    detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
+    detail::put(out, static_cast<std::uint8_t>(spec.execution), 1);
     detail::put(out, spec.setup_schema_hash, 4);
     detail::put_count(out, spec.keys.size());
 
@@ -125,6 +126,7 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .revision = index.revision,
                     .allow_pause = index.allow_pause,
                     .required_root = index.required_root,
+                    .execution = index.execution,
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
                     .environment = index.environment};

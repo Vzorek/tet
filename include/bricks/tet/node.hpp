@@ -139,6 +139,7 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
+        require_runtime(index);
         validate(index, setup, seen_hardware());
 
         // Environment start values are resolved once, here, so that every device starts from the same ones.
@@ -463,6 +464,12 @@ class Node {
         return m_is_root && supports_root(m_root_capability, index.required_root);
     }
 
+    /// Mini-runtime packages (ABI 2) play once the mini runtime runs sessions (tet/docs/mini-root-games.md, step 7).
+    static void require_runtime(const PackageIndex& index) {
+        if (index.execution != Package::Execution::BayouJs)
+            throw std::runtime_error("game needs the mini runtime, which this firmware does not run yet");
+    }
+
     /// Hardware types heard in advertisements, and this board's own.
     SeenHardware seen_hardware() const {
         SeenHardware out{{m_mac, m_hardware}};
@@ -639,6 +646,8 @@ class Node {
         // Mini-root distributes packages and run control, without replay or archival.
         if (!supports_root(session.root_type, index.required_root))
             throw std::runtime_error("session root does not support this game");
+
+        require_runtime(index);
 
         // Loading never depends on what the root has heard; commands check adapters against that.
         if (m_is_root)

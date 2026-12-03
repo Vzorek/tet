@@ -45,6 +45,8 @@ export interface RuntimePackage {
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
   requiredRoot: "mini" | "full";
+  /** The execution ABI: 1 (default) Bayou replicas, 2 the mini runtime. */
+  abi?: 1 | 2;
   keys: readonly SetupKey[];
   environment: readonly EnvironmentInitializer[];
   classes: readonly {
@@ -124,7 +126,9 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   // 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
   out.integer(game.allowPause ? 1 : 0, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
-  out.integer(1, 1, "abi"); // Runtime Bayou JS, never the legacy monotonic modification protocol.
+  // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the mini runtime's exports, which
+  // firmware before them refuses instead of misrunning (tet/docs/mini-root-games.md#6-deletions).
+  out.integer(game.abi ?? 1, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
   const table = keyTable(keys);

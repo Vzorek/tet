@@ -1,4 +1,4 @@
-import { operationPredicates, type NativeGame, type Action, type Predicate, type Field, type Target } from "./native-model.js";
+import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
 
 /** Executable game code, not an action table. Numeric IDs match the wire ABI. */
 export function runtimeGameSource(game: NativeGame): string {
@@ -44,6 +44,148 @@ export function runtimeGameSource(game: NativeGame): string {
   return lines.join('\n');
 }
 
+/** The C++ `LvarKind` codes of `api.target` in ABI 2. */
+const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
+
+/**
+ * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
+ * and its local Flag and GCounter fields, which have one writer and are their own only component. Each takes one
+ * state word after the scalar fields, a KeyedCounter one per slot (tet/docs/mini-root-games.md#the-state-carrier).
+ */
+export function ownComponents(game: NativeGame): number[] {
+  const actions = [...game.operations.flatMap(operation => operation.apply), ...(game.requests ?? []).flatMap(rule => rule.apply),
+    ...(game.reactions ?? []).flatMap(reaction => reaction.apply)];
+  const contributed = new Set([...actions.filter(item => item.kind === "contribute").map(item => item.code),
+    ...game.operations.flatMap(operation => operation.contribution ? [operation.contribution.code] : [])]);
+  return game.targets.flatMap((target, index) =>
+    contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
+}
+
+/** Slots of a target: a KeyedCounter's key values, else one. */
+export function targetSlots(target: Target): number {
+  return target.kind === "keyed" ? target.max! - target.min! + 1 : 1;
+}
+
+/**
+ * Executable logic of a mini-runtime class (package ABI 2): its events, and as further handler entries the root
+ * class's request rules or a board class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
+ * `request` and `notify` from rules, and registers `rule`, `on`, `observe` and `message`; see
+ * tet/docs/bayou-runtime.md#mini-runtime-exports. `requests` are the package's request types, which the root class
+ * declares and any class may send.
+ */
+export function miniGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
+  const notifications = game.package?.notifications ?? [];
+  const rules = game.requests ?? [];
+  const reactions = game.reactions ?? [];
+  const timed = game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed);
+  const lines = [
+    '// Generated executable mini-runtime game (ABI 2). State, LVar components and validation remain native.',
+    '(function(api) {',
+    `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
+      timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, notify: api.notify };`,
+    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
+  ];
+  for (const [index, field] of game.fields.entries()) lines.push(`  api.field(${JSON.stringify(definition(game, field, index))});`);
+  const own = new Set(ownComponents(game));
+  for (const [index, target] of game.targets.entries()) {
+    lines.push(`  api.target(${JSON.stringify(definition(game, target, index))}, ${lvarKinds[target.kind]}, ${
+      target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
+  }
+
+  // Captures in word order: the adapter's (and random draws) by name, then the board's reads; then the time word.
+  const define = (entry: number, captures: readonly Capture[], timedEntry: boolean) => {
+    for (const capture of captures.filter(item => !item.observe)) {
+      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
+    }
+    const reads = captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!);
+    for (const capture of reads) {
+      const { kind, code, slot } = capture.observe!;
+      lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, ${
+        slot?.valueField ?? 0}, ${slot && !slot.valueField ? slot.value : 0});`);
+    }
+    if (timedEntry) lines.push(`  api.recordTime(${entry});`);
+  };
+  const entries: { guards: Predicate[]; apply: Action[] }[] = [];
+  for (const operation of game.operations) {
+    const entry = entries.length + 1;
+    lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
+    define(entry, operation.captures ?? [], !!operation.timed);
+    if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
+    // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
+    const contribution: Action[] = operation.contribution
+      ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
+    entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply] });
+  }
+  for (const rule of rules) {
+    const entry = entries.length + 1;
+    lines.push(`  api.rule(${entry}, ${rule.code});`);
+    define(entry, rule.captures, false);
+    entries.push({ guards: rule.predicates.map(index => game.predicates[index - 1]), apply: rule.apply });
+  }
+  for (const reaction of reactions) {
+    const entry = entries.length + 1;
+    lines.push(`  api.on(${entry}, ${reaction.notification});`);
+    define(entry, notifications.find(item => item.code === reaction.notification)!.data, !!reaction.timed);
+    entries.push({ guards: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply });
+  }
+
+  for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
+    lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
+  }
+
+  lines.push('  api.install(function(event, phase) {', '    switch (event) {');
+  for (const [index, entry] of entries.entries()) {
+    lines.push(`    case ${index + 1}:`);
+    lines.push(`      if (phase === 0) return ${entry.guards.map(miniGuard).join(' && ') || 'true'};`);
+    for (const action of entry.apply) lines.push(`      ${miniStatement(action)}`);
+    lines.push('      return true;');
+  }
+  lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
+  return lines.join('\n');
+}
+
+/**
+ * The data layouts of the requests a class sends (kind 0) and the notifications it emits (kind 1), by type, each
+ * request or notification's data captures in capture-name order: what `api.message` registers.
+ */
+export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
+  { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
+  const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
+  const declared = [requests.map(item => ({ code: item.code, data: item.captures })), game.package?.notifications ?? []];
+  return (["send", "notify"] as const).flatMap((emitted, kind) => {
+    const types = [...new Set(actions.filter(item => item.kind === emitted).map(item => item.code))].sort((a, b) => a - b);
+    return types.flatMap(type => declared[kind].find(item => item.code === type)!.data
+      .map(({ min, max, count }) => ({ kind: kind as 0 | 1, type, min, max, count })));
+  });
+}
+
+const observations = { environment: 1, neighborhoodMax: 2, neighborhoodSum: 3 } as const;
+
+function slotOperand(slot: Operand | undefined): string {
+  return slot ? operand(slot) : "0";
+}
+
+function miniGuard(predicate: Predicate): string {
+  switch (predicate.source) {
+    case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
+    case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
+    // A threshold on a growing value stays true; a replaying board answers it with the largest value.
+    case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
+    case "target": throw Error("a ledger threshold has no mini-runtime form");
+    default: return guard(predicate);
+  }
+}
+
+function miniStatement(action: Action): string {
+  const data = () => `[${(action.args ?? []).map(operand).join(", ")}]`;
+  switch (action.kind) {
+    case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
+    case "send": return `n.request(${action.code}, ${data()});`;
+    case "notify": return `n.notify(${action.code}, ${data()});`;
+    default: return statement(action);
+  }
+}
+
 function guard(predicate: Predicate): string {
   if (predicate.source === "time") return `n.eventTime() >= ${operand(predicate)}`;
   // Due: a time is pending and the event's recorded game time has reached it.
@@ -51,7 +193,7 @@ function guard(predicate: Predicate): string {
   return `n.read(${predicate.code - 1}) >= ${operand(predicate)}`;
 }
 
-function operand(item: Action | Predicate): string {
+function operand(item: Operand): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
   return String(item.value);
@@ -73,8 +215,10 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // (tet/docs/publications.md); a field without one is local.
 function definition(game: NativeGame, field: Field | Target, index: number): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
-  const min = "kind" in field ? 0 : field.min ?? 0;
-  const max = "kind" in field ? field.kind === "flag" ? 1 : 0xffff_ffff : field.max ?? 0xffff_ffff;
+  // A Max LVar has a declared range; a KeyedCounter's min and max are its key's, its slots, not its values.
+  const ranged = !("kind" in field) || field.kind === "max";
+  const min = ranged ? field.min ?? 0 : 0;
+  const max = ranged ? field.max ?? 0xffff_ffff : field.kind === "flag" ? 1 : 0xffff_ffff;
   return [index, min, max, init.kind === "literal" ? 0 : init.kind === "random" ? 1 : 2,
     init.kind === "literal" ? init.value : init.kind === "random" ? init.min : init.key,
     init.kind === "random" ? init.max : 0,

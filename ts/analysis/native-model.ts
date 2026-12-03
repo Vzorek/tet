@@ -20,29 +20,57 @@ export type Field = FieldMetadata & {
   max?: number;
   codecKind?: "number" | "flag" | "counter";
 };
-export type Target = FieldMetadata & { name: string; kind: "flag" | "counter" };
+/**
+ * A monotonic field. `max` (an LVar joined by maximum) has a range; `keyed` (a counter per value of setup key `key`)
+ * has slots for the key's values `min` through `max`. Both exist only in mini games.
+ */
+export type Target = FieldMetadata & {
+  name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
+};
+/** A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field. */
+export type Operand = { value: number; capture?: number; element?: number; valueField?: number };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
  * `time`: the event's recorded game time is at least `value` ms; `code` is 0.
  * `due`: scalar field `code` holds a pending due time (nonzero) and the recorded game time is at least it.
+ * `atMost`: scalar field `code` is at most the operand (single-writer fields only).
+ * `capture`: the recorded read with capture code `code` is at least the operand.
+ * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; no payload word.
  */
 export type Predicate = {
-  name: string; source: "field" | "target" | "time" | "due"; code: number; value: number; valueField?: number;
+  name: string; source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "lvar"; code: number; value: number;
+  valueField?: number;
   capture?: number;
   element?: number;
+  slot?: Operand;
 };
+/** What a recorded read takes: an LVar's exact value, or the max or sum over neighbours in reach. */
+export type ObservationKind = "environment" | "neighborhoodMax" | "neighborhoodSum";
+/**
+ * `payloadWord`: a recorded word. With `observe`, the creating board writes it with the value it reads of field
+ * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the adapter's.
+ */
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
+  /** Declared with `event.list` (request and notification data, whose arguments are then arrays). */
+  list?: boolean;
+  observe?: { kind: ObservationKind; code: number; slot?: Operand };
 };
-/** `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32. */
+/**
+ * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
+ * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
+ * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `notify`: emit notification `code`.
+ */
 export type Action = {
   code: number;
-  kind: "add" | "subtract" | "subtractClamped" | "set" | "schedule";
+  kind: "add" | "subtract" | "subtractClamped" | "set" | "schedule" | "contribute" | "send" | "notify";
   value: number;
   capture?: number;
   element?: number;
   valueField?: number;
+  slot?: Operand;
+  args?: Operand[];
 };
 export type Contribution = { code: number; value: number };
 export type Operation = {
@@ -61,6 +89,15 @@ export type Operation = {
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
   due?: number;
 };
+/** A notification type of the root class. Codes are package-wide, by name. */
+export type RootNotification = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
+/** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
+export type RootRequest = {
+  name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; sourceNode?: ts.Node;
+};
+/** A board class's reaction to notification `notification` (its code); `captures` are the notification's data. */
+/** `timed`: the action schedules an event, from the game time the board recorded when it applied the notice. */
+export type Reaction = { notification: number; predicates: number[]; apply: Action[]; timed?: boolean; sourceNode?: ts.Node };
 /** A setup row key, shared by every field initialized from it. */
 export type SetupKey = {
   key: number;
@@ -85,6 +122,14 @@ export interface PackageMetadata {
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";
+  /**
+   * Mini or full, derived from the constructs the package uses unless definePackage declares `root`
+   * (tet/docs/mini-root-games.md#1-authoring-api). Until the mini runtime replaces solo mode, the package's root byte
+   * still follows `NativeGame.requiredRoot`.
+   */
+  kind?: "mini" | "full";
+  /** Notification types of the root class, by code. */
+  notifications?: RootNotification[];
 }
 /** A class that cards carry, run by readers of its host classes during a tap. */
 export interface ProxiedClass {
@@ -108,9 +153,14 @@ export interface NativeGame {
   targets: Target[];
   predicates: Predicate[];
   operations: Operation[];
+  /** The root class's request types, by code (only on the root class). */
+  requests?: RootRequest[];
+  /** This board class's reactions to notifications. */
+  reactions?: Reaction[];
 }
+/** `code` is the GAME diagnostic number; 1003 (unsupported) unless the failure has its own. */
 export class InvalidDefinition extends Error {
-  constructor(readonly node: ts.Node, message: string) { super(message); }
+  constructor(readonly node: ts.Node, message: string, readonly code = 1003) { super(message); }
 }
 
 /** Normalize legacy single guards and scoped conjunctions. Indices are one-based. */

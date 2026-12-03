@@ -1,13 +1,28 @@
 import ts from "typescript";
-import type { Expr, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
+import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
-import { operationPredicates, type Action, type NativeGame, type Operation } from "./native-model.js";
+import {
+  operationPredicates, type Action, type Capture, type NativeGame, type Operand, type Operation, type Predicate,
+  type RootNotification, type RootRequest, type Target,
+} from "./native-model.js";
+
+/**
+ * What runs an operation: a board event, the root class's own event (an operator input), a root request rule, or a
+ * board class's reaction to a notification (tet/docs/mini-root-games.md#what-the-verifier-proves).
+ */
+export type ScopedRole = "event" | "root-event" | "request" | "reaction";
 
 /** These results describe the bounded native IR, not arbitrary TypeScript or reachable game states. */
 export interface ScopedOperationVerification {
   readonly scope: "bounded-native-scalar-state";
   deviceClass: string;
   operation: string;
+  role: ScopedRole;
+  /**
+   * Whether a concurrent replay exists: board events of a full game. Mini games and the root class's single-writer
+   * inputs have none, so their stability and commutativity are skipped (unknown, with the reason).
+   */
+  replayed: boolean;
   predicateMonotonicity: VerificationResult;
   invariantPreservation: VerificationResult;
   preconditionStability: VerificationResult;
@@ -17,22 +32,69 @@ export interface ScopedOperationVerification {
   predicateAlwaysTrue: VerificationResult;
   /** Broader domain needed by direct Game APIs, whose input state may violate declared bounds. */
   predicateTrueForAllU32Inputs: VerificationResult;
+  /**
+   * Whether what the operation sends stays in its declared ranges: `Max.max(v)` within the Max's range, request and
+   * notification data within their declared inputs. Where this is not proven for every sender, readers of that value
+   * (recorded reads and root reads of the Max, the request rule, the reactions) take it over the whole u32 range.
+   */
+  outputBounds: VerificationResult;
   predicateElided: boolean;
 }
 
+/** A `once` notification: the root emits it at most once in a run. */
+export interface ScopedNotificationVerification {
+  notification: string;
+  /** The root events and request rules that emit it. */
+  emitters: string[];
+  once: VerificationResult;
+}
+
+/** A root field's properties over every root input, for the author's information. */
+export interface ScopedRootFieldReport {
+  field: string;
+  /** No root event or request rule lowers it. */
+  neverDecreases: VerificationResult;
+  /** Its value changes at most once in a run. */
+  writtenOnce: VerificationResult;
+}
+
+export interface ScopedRootVerification {
+  deviceClass: string;
+  notifications: ScopedNotificationVerification[];
+  fields: ScopedRootFieldReport[];
+}
+
+export interface ScopedPackageVerification {
+  /** Per class, in the order given: its operations first (matching `game.operations`), then request rules, then reactions. */
+  classes: ScopedOperationVerification[][];
+  root?: ScopedRootVerification;
+}
+
+/** A `once` notification the verifier did not prove. */
+export const onceCode = 1012;
+
 const wordMax = 0xffff_ffff;
 const yes: Expr = { kind: "bool", value: true };
+const no: Expr = { kind: "bool", value: false };
 const int = (value: number): Expr => ({ kind: "int", value });
 const field = (name: string): Expr => ({ kind: "field", name });
 const bin = (kind: "add" | "sub" | "eq" | "lt" | "le" | "gt" | "ge", left: Expr, right: Expr): Expr => ({ kind, left, right });
 const and = (...items: Expr[]): Expr => {
   const operands = items.filter(item => item !== yes);
-  return operands.length === 0 ? yes : operands.length === 1 ? operands[0] : { kind: "and", operands };
+  return operands.some(item => item === no) ? no
+    : operands.length === 0 ? yes : operands.length === 1 ? operands[0] : { kind: "and", operands };
 };
+const or = (...items: Expr[]): Expr => {
+  const operands = items.filter(item => item !== no);
+  return operands.some(item => item === yes) ? yes
+    : operands.length === 0 ? no : operands.length === 1 ? operands[0] : { kind: "or", operands };
+};
+const not = (operand: Expr): Expr => operand === yes ? no : operand === no ? yes : { kind: "not", operand };
 const choose = (condition: Expr, then: Expr, otherwise: Expr): Expr =>
   then === otherwise ? then : condition === yes ? then : ({ kind: "ite", condition, then, else: otherwise });
 const bounded = (value: Expr, min: number, max: number): Expr => and(bin("ge", value, int(min)), bin("le", value, int(max)));
 const unknown = (reason: string): VerificationResult => ({ status: "unknown", reason });
+const proven: VerificationResult = { status: "proven" };
 
 class Unsupported extends Error {}
 
@@ -68,7 +130,338 @@ function boundedExpression(expression: Expr, memo = new Map<Expr, number>()): nu
   return count;
 }
 
-export function scopedModel(game: NativeGame, operation: Operation) {
+function withinBudget(expressions: readonly Expr[]): void {
+  let complexity = 0;
+  const memo = new Map<Expr, number>();
+  for (const expression of expressions) {
+    complexity += boundedExpression(expression, memo);
+    if (complexity > 20_000) throw new Unsupported("Native semantic model exceeds the analysis complexity budget");
+  }
+}
+
+/**
+ * What a package declares across its classes, and which senders' outputs are not proven within their declared ranges.
+ * `widened` keys: `max:<id>` for a Max LVar, `request:<code>`, `notify:<code>`; "all" before those proofs exist.
+ */
+interface Catalog {
+  requests: Map<number, RootRequest>;
+  notifications: Map<number, RootNotification>;
+  widened: Set<string> | "all";
+}
+const isWidened = (catalog: Catalog, key: string) => catalog.widened === "all" || catalog.widened.has(key);
+const targetId = (target: Target) => (target.ownerClass ?? 0) * 0x1_0000 + (target.fieldCode ?? 0);
+const maxKey = (target: Target) => `max:${targetId(target)}`;
+
+/** One input of a class: an operation, a request rule or a reaction, with the data it reads. */
+interface Input {
+  role: ScopedRole;
+  name: string;
+  predicates: (Predicate | undefined)[];
+  apply: readonly Action[];
+  /** A full game's merge, which its replay may run instead. */
+  reconcile?: readonly Action[];
+  captures: readonly Capture[];
+  timed: boolean;
+  /** The sender key whose proof bounds these captures: request data or notification data. */
+  consumes?: string;
+  operation?: Operation;
+}
+
+function isRootClass(game: NativeGame): boolean {
+  return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.notifications?.length);
+}
+
+function inputsOf(game: NativeGame, catalog: Catalog): Input[] {
+  const root = isRootClass(game);
+  return [
+    ...game.operations.map((operation): Input => ({
+      role: root ? "root-event" : "event", name: operation.name, predicates: operationPredicates(game, operation),
+      apply: operation.apply, reconcile: operation.reconcile, captures: operation.captures ?? [], timed: !!operation.timed, operation,
+    })),
+    ...(game.requests ?? []).map((request): Input => ({
+      role: "request", name: request.name, predicates: request.predicates.map(index => game.predicates[index - 1]),
+      apply: request.apply, captures: request.captures, timed: false, consumes: `request:${request.code}`,
+    })),
+    ...(game.reactions ?? []).map((reaction): Input => {
+      const note = catalog.notifications.get(reaction.notification);
+      return {
+        role: "reaction", name: `on ${note?.name ?? reaction.notification}`,
+        predicates: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply,
+        captures: note?.data ?? [], timed: !!reaction.timed, consumes: `notify:${reaction.notification}`,
+      };
+    }),
+  ];
+}
+
+/** The variables of one query: their sorts, declared domain, the wider domain guard elision needs, and growth. */
+class Space {
+  readonly fields: Record<string, FieldSort> = {};
+  readonly domain: Expr[] = [];
+  readonly elision: Expr[] = [];
+  /** Variables that grow in the monotonicity order; every other one is held fixed. */
+  readonly growing = new Set<string>();
+
+  int(name: string, min: number, max: number, elision: readonly [number, number], growing = false): Expr {
+    if (this.fields[name]) throw new Unsupported(`Duplicate model variable ${name}`);
+    this.fields[name] = "int";
+    const value = field(name);
+    this.domain.push(bounded(value, min, max));
+    this.elision.push(bounded(value, elision[0], elision[1]));
+    if (growing) this.growing.add(name);
+    return value;
+  }
+}
+
+/** The class's scalar state; info fields are immutable, so they never grow. */
+function stateVars(game: NativeGame, space: Space, prefix = "s"): Expr[] {
+  return game.fields.map((item, index) =>
+    space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], item.section !== "info"));
+}
+
+/**
+ * One input's recorded values: inputs over their declared ranges, recorded reads over the read field's declared range
+ * (never a value assumed from the field itself), and the recorded game time over u32. All are fixed for the input.
+ */
+function captureVars(game: NativeGame, input: Input, space: Space, prefix: string, catalog: Catalog): Map<string, Expr> {
+  const values = new Map<string, Expr>();
+  const widened = input.consumes !== undefined && isWidened(catalog, input.consumes);
+  let index = 0;
+  for (const descriptor of input.captures) {
+    let min = descriptor.min;
+    let max = descriptor.max;
+    let elision: [number, number] = [min, max];
+    if (descriptor.observe) {
+      // A recorded read is whatever the board heard; only the declared range bounds it, and never for elision.
+      elision = [0, wordMax];
+      if (descriptor.observe.kind === "environment") {
+        const target = game.targets.find(item => targetId(item) === descriptor.observe!.code);
+        if (!target) throw new Unsupported("A recorded read of an unknown LVar");
+        if (target.kind === "max" && isWidened(catalog, maxKey(target))) max = wordMax;
+      }
+    } else if (widened) {
+      min = 0;
+      max = wordMax;
+      elision = [0, wordMax];
+    }
+    for (let element = 0; element < descriptor.count; ++element) {
+      values.set(`${descriptor.code}:${element}`, space.int(`${prefix}${index++}`, min, max, elision));
+    }
+  }
+  if (input.timed) values.set("time", space.int(`${prefix}${index}`, 0, wordMax, [0, wordMax]));
+  return values;
+}
+
+/**
+ * The LVar values one input reads: a variable per LVar (per slot for a KeyedCounter) over its range, growing in the
+ * monotonicity order. A Max reads within its range only once every `.max(v)` is proven within it.
+ */
+class Lvars {
+  private readonly vars = new Map<string, { value: Expr; low: number; high: number }>();
+  constructor(private readonly space: Space, private readonly prefix: string, private readonly game: NativeGame,
+    private readonly catalog: Catalog) {}
+
+  private variable(key: string, low: number, high: number): Expr {
+    let entry = this.vars.get(key);
+    if (!entry) {
+      entry = { value: this.space.int(`${this.prefix}${key}`, low, high, [0, wordMax], true), low, high };
+      this.vars.set(key, entry);
+    }
+    return entry.value;
+  }
+
+  read(code: number, slot: Expr | undefined): Expr {
+    const target = this.game.targets[code - 1];
+    if (!target || target.scope !== "environment") throw new Unsupported("An LVar read of a field that is not an environment field");
+    const id = targetId(target);
+    const low = target.kind === "max" ? target.min ?? 0 : 0;
+    const high = target.kind === "flag" ? 1
+      : target.kind === "max" && !isWidened(this.catalog, maxKey(target)) ? target.max ?? wordMax : wordMax;
+    if (target.kind !== "keyed") return this.variable(`${id}`, low, high);
+    if (!slot || target.min === undefined || target.max === undefined) throw new Unsupported("A KeyedCounter read without a slot");
+    // Out of the key's range (which the build refuses) the read is some value of its own.
+    let value = this.variable(`${id}_x`, low, high);
+    for (let item = target.max; item >= target.min; --item) {
+      value = choose(bin("eq", slot, int(item)), this.variable(`${id}_${item}`, low, high), value);
+    }
+    return value;
+  }
+
+  /** This set holds later values of `earlier`'s LVars: each is at least the earlier one. */
+  grows(earlier: Lvars): Expr {
+    return and(...[...this.vars].map(([key, entry]) => bin("ge", entry.value, earlier.variable(key, entry.low, entry.high))));
+  }
+}
+
+function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
+  if (item.capture) {
+    const value = values.get(`${item.capture}:${item.element ?? 0}`);
+    if (!value) throw new Unsupported("Unknown native capture operand");
+    return value;
+  }
+  if (item.valueField) {
+    const value = state[item.valueField - 1];
+    if (!value) throw new Unsupported("Unknown native field operand");
+    return value;
+  }
+  return int(item.value);
+}
+
+/**
+ * An input's guard over `state`. A recorded read compares its fixed value; an LVar threshold reads the LVar's
+ * variable with `atLeast` only, since only a lower bound on a growing value stays true. Without `lvars` (a full
+ * game's replayed board event) an LVar threshold is unsupported.
+ */
+function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[], values: Map<string, Expr>,
+  state: readonly Expr[], lvars?: Lvars): Expr {
+  return and(...predicates.map(predicate => {
+    if (predicate?.source === "time") {
+      const time = values.get("time");
+      if (!time) throw new Unsupported("A timer on an event that records no game time");
+      return bin("ge", time, int(predicate.value));
+    }
+    if (predicate?.source === "due") {
+      // A pending due time lives in a mutable scalar field, so this guard is as stable as that field.
+      const time = values.get("time");
+      const pending = state[predicate.code - 1];
+      if (!time || !pending) throw new Unsupported("A due guard without a recorded game time or due field");
+      return and(bin("ge", pending, int(1)), bin("ge", time, pending));
+    }
+    if (predicate?.source === "capture") {
+      const read = values.get(`${predicate.code}:0`);
+      if (!read) throw new Unsupported("A recorded-read guard on an unknown capture");
+      return bin("ge", read, operand(predicate, state, values));
+    }
+    if (predicate?.source === "lvar") {
+      if (!lvars) throw new Unsupported("An LVar threshold in a reaction or a replayed full-game event");
+      const slot = predicate.slot && operand(predicate.slot, state, values);
+      return bin("ge", lvars.read(predicate.code, slot), operand(predicate, state, values));
+    }
+    if (predicate?.source === "atMost") {
+      const value = state[predicate.code - 1];
+      if (!value) throw new Unsupported("An atMost guard on an unknown field");
+      return bin("le", value, operand(predicate, state, values));
+    }
+    if (!predicate || predicate.source !== "field" || !state[predicate.code - 1]) throw new Unsupported("Ledger authorization is not scalar state");
+    return bin("ge", state[predicate.code - 1], operand(predicate, state, values));
+  }));
+}
+
+type Output = { key: string; holds: Expr };
+
+/**
+ * Sequential actions over `initial`: per-step overflow and final declared bounds make `valid` (all or nothing).
+ * Contributions, requests and notifications change no modeled field; what they send is collected in `outputs`.
+ */
+function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog) {
+  const state = [...initial];
+  const valid: Expr[] = [];
+  const outputs: Output[] = [];
+  const data = (key: string, captures: readonly Capture[], args: readonly Operand[] | undefined) => {
+    const ranges = captures.flatMap(item => Array.from({ length: item.count }, () => [item.min, item.max] as const));
+    if (!args || args.length !== ranges.length) throw new Unsupported("Request or notification arguments do not match its data");
+    outputs.push({ key, holds: and(...args.map((arg, index) => bounded(operand(arg, state, values), ...ranges[index]))) });
+  };
+  for (const item of items) {
+    if (item.kind === "contribute") {
+      const target = game.targets[item.code - 1];
+      if (!target) throw new Unsupported("Unknown native contribution target");
+      const value = operand(item, state, values);
+      if (item.slot) operand(item.slot, state, values);
+      // LVar components and local monotonic words are not modeled fields; a Max's reads rely on its range.
+      if (target.scope === "environment" && target.kind === "max") {
+        outputs.push({ key: maxKey(target), holds: bin("le", value, int(target.max ?? wordMax)) });
+      }
+      continue;
+    }
+    if (item.kind === "send") {
+      const request = catalog.requests.get(item.code);
+      if (!request) throw new Unsupported("A request this package does not declare");
+      data(`request:${item.code}`, request.captures, item.args);
+      continue;
+    }
+    if (item.kind === "notify") {
+      const note = catalog.notifications.get(item.code);
+      if (!note) throw new Unsupported("A notification this package does not declare");
+      data(`notify:${item.code}`, note.data, item.args);
+      continue;
+    }
+    const index = item.code - 1;
+    if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable native action target");
+    const value = operand(item, state, values);
+    const before = state[index];
+    switch (item.kind) {
+      case "set": state[index] = value; break;
+      case "schedule": {
+        // The due time is the event's recorded game time plus the delay; past u32 the action fails.
+        const time = values.get("time");
+        if (!time) throw new Unsupported("A schedule on an event that records no game time");
+        state[index] = bin("add", time, value);
+        valid.push(bin("le", state[index], int(wordMax)));
+        break;
+      }
+      case "add":
+        state[index] = bin("add", before, value);
+        valid.push(bin("le", state[index], int(wordMax)));
+        break;
+      case "subtract":
+        valid.push(bin("ge", before, value));
+        state[index] = bin("sub", before, value);
+        break;
+      case "subtractClamped": {
+        const min = int(game.fields[index].min ?? 0);
+        const subtracted = bin("sub", before, value);
+        state[index] = choose(bin("le", subtracted, min), min, subtracted);
+        break;
+      }
+      default: throw new Unsupported("Unsupported native action kind");
+    }
+    boundedExpression(state[index]);
+  }
+  for (const [index, item] of game.fields.entries()) {
+    if (state[index] !== initial[index]) valid.push(bounded(state[index], item.min ?? 0, item.max ?? wordMax));
+  }
+  return { state, valid: and(...valid), outputs };
+}
+
+/** The keys an action list sends to, read without modeling it. */
+function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
+  return [...new Set(items.flatMap(item => {
+    if (item.kind === "send") return [`request:${item.code}`];
+    if (item.kind === "notify") return [`notify:${item.code}`];
+    const target = item.kind === "contribute" ? game.targets[item.code - 1] : undefined;
+    return target?.scope === "environment" && target.kind === "max" ? [maxKey(target)] : [];
+  }))];
+}
+
+/** Prove `premise ⇒ conclusion` over every value of `space`'s variables (a fresh marker carries the conclusion). */
+async function implies(space: Space, premise: Expr, conclusion: Expr, options: VerificationOptions): Promise<VerificationResult> {
+  withinBudget([premise, conclusion]);
+  const marker = "holds";
+  const model: SemanticModel = {
+    fields: { ...space.fields, [marker]: "bool" }, invariant: field(marker),
+    transitions: { test: { precondition: premise, assignments: { [marker]: conclusion } } },
+  };
+  return verify({ model, property: "invariant-preservation", operation: "test" }, options);
+}
+
+const label = (result: VerificationResult, check: string): VerificationResult =>
+  result.status === "disproven" ? { status: "disproven", counterexample: { ...result.counterexample, check } } : result;
+
+/** All proven is proven; else the first disproof, else the first unknown. */
+function combine(results: readonly VerificationResult[]): VerificationResult {
+  return results.find(item => item.status === "disproven") ?? results.find(item => item.status === "unknown") ?? proven;
+}
+
+/** Seeded random draws are overapproximated independently; a counterexample may not be seed-reachable. */
+function seedSafe(result: VerificationResult, random: boolean): VerificationResult {
+  return random && result.status === "disproven" ? {
+    status: "unknown", reason: "Counterexample uses an overapproximation of seeded random draws; seed reachability is unverified",
+    candidateCounterexample: result.counterexample,
+  } : result;
+}
+const usesRandom = (inputs: readonly Input[]) => inputs.some(input => input.captures.some(capture => !capture.payloadWord));
+
+export function scopedModel(game: NativeGame, operation: Operation, catalog: Catalog = catalogOf([game])) {
   const fields: Record<string, "int" | "bool"> = {};
   const domain: Expr[] = [];
   const initial = game.fields.map((item, index) => {
@@ -100,95 +493,40 @@ export function scopedModel(game: NativeGame, operation: Operation) {
     if (exactDomain) domain.push(...limits);
     return { map, limits: and(...limits) };
   };
+  // A full game's reactions are operations of the same histories, so the concurrent choice includes them; their
+  // commit-time path is not built yet (step 8), so each may apply its action or not, whatever its guard.
+  const reactions = (game.reactions ?? []).map((reaction): Operation => ({
+    name: `on ${reaction.notification}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
+    captures: catalog.notifications.get(reaction.notification)?.data ?? [], timed: !!reaction.timed,
+  }));
+  const concurrentOperations = [...game.operations, ...reactions];
   const ownCaptures = captures(operation, "a", true);
   // One independent event's capture vector suffices for the nondeterministic concurrent choice.
-  const concurrentCaptures = game.operations.map(op => captures(op, "b", false));
+  const concurrentCaptures = concurrentOperations.map(op => captures(op, "b", false));
   for (const name of Object.keys(fields)) if (name.startsWith("b")) domain.push(bounded(field(name), 0, wordMax));
   fields.choice = "int";
-  domain.push(bounded(field("choice"), 0, Math.max(0, game.operations.length - 1)));
+  domain.push(bounded(field("choice"), 0, Math.max(0, concurrentOperations.length - 1)));
 
-  function operand(item: Pick<Action, "value" | "valueField" | "capture" | "element">, state: Expr[], values: Map<string, Expr>): Expr {
-    if (item.capture) {
-      const value = values.get(`${item.capture}:${item.element ?? 0}`);
-      if (!value) throw new Unsupported("Unknown native capture operand");
-      return value;
-    }
-    if (item.valueField) {
-      const value = state[item.valueField - 1];
-      if (!value) throw new Unsupported("Unknown native field operand");
-      return value;
-    }
-    return int(item.value);
-  }
-  function actions(items: readonly Action[], values: Map<string, Expr>) {
-    const state = [...initial];
-    const valid: Expr[] = [];
-    for (const item of items) {
-      const index = item.code - 1;
-      if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable native action target");
-      const value = operand(item, state, values);
-      const before = state[index];
-      switch (item.kind) {
-        case "set": state[index] = value; break;
-        case "schedule": {
-          // The due time is the event's recorded game time plus the delay; past u32 the action fails.
-          const time = values.get("time");
-          if (!time) throw new Unsupported("A schedule on an event that records no game time");
-          state[index] = bin("add", time, value);
-          valid.push(bin("le", state[index], int(wordMax)));
-          break;
-        }
-        case "add":
-          state[index] = bin("add", before, value);
-          valid.push(bin("le", state[index], int(wordMax)));
-          break;
-        case "subtract":
-          valid.push(bin("ge", before, value));
-          state[index] = bin("sub", before, value);
-          break;
-        case "subtractClamped": {
-          const min = int(game.fields[index].min ?? 0);
-          const subtracted = bin("sub", before, value);
-          state[index] = choose(bin("le", subtracted, min), min, subtracted);
-          break;
-        }
-        default: throw new Unsupported("Unsupported native action kind");
-      }
-      boundedExpression(state[index]);
-    }
-    for (const [index, item] of game.fields.entries()) {
-      if (state[index] !== initial[index]) valid.push(bounded(state[index], item.min ?? 0, item.max ?? wordMax));
-    }
-    return { state, valid: and(...valid) };
-  }
   function semantics(op: Operation, values: Map<string, Expr>) {
+    const reaction = reactions.indexOf(op);
     // The optional list extends the legacy single-index form without changing its meaning.
-    const guard = and(...operationPredicates(game, op).map(predicate => {
-      if (predicate?.source === "time") {
-        const time = values.get("time");
-        if (!time) throw new Unsupported("A timer on an event that records no game time");
-        return bin("ge", time, int(predicate.value));
-      }
-      if (predicate?.source === "due") {
-        // A pending due time lives in a mutable scalar field, so this guard is as stable as that field.
-        const time = values.get("time");
-        const pending = initial[predicate.code - 1];
-        if (!time || !pending) throw new Unsupported("A due guard without a recorded game time or due field");
-        return and(bin("ge", pending, int(1)), bin("ge", time, pending));
-      }
-      if (!predicate || predicate.source !== "field" || !initial[predicate.code - 1]) throw new Unsupported("Ledger authorization is not scalar state");
-      return bin("ge", initial[predicate.code - 1], operand(predicate, initial, values));
-    }));
-    const apply = actions(op.apply, values);
-    const reconcile = actions(op.reconcile, values);
+    const guard = reaction >= 0 ? yes : guardOf(game, operationPredicates(game, op), values, initial);
+    const apply = actionsOf(game, op.apply, values, initial, catalog);
+    if (reaction >= 0) {
+      const pick = `p${reaction}`;
+      fields[pick] = "bool";
+      const replay = initial.map((original, index) => choose(and(field(pick), apply.valid), apply.state[index], original));
+      return { guard, enabled: apply.valid, replay, apply: apply.state };
+    }
+    const reconcile = actionsOf(game, op.reconcile, values, initial, catalog);
     const enabled = and(guard, apply.valid);
     const replay = initial.map((original, index) => choose(enabled, apply.state[index], choose(reconcile.valid, reconcile.state[index], original)));
     return { guard, enabled, replay, apply: apply.state };
   }
   const own = semantics(operation, ownCaptures.map);
   let concurrent = [...initial];
-  for (let index = game.operations.length - 1; index >= 0; --index) {
-    const other = semantics(game.operations[index], concurrentCaptures[index].map);
+  for (let index = concurrentOperations.length - 1; index >= 0; --index) {
+    const other = semantics(concurrentOperations[index], concurrentCaptures[index].map);
     const selected = and(bin("eq", field("choice"), int(index)), concurrentCaptures[index].limits);
     concurrent = concurrent.map((otherwise, item) => choose(selected, other.replay[item], otherwise));
   }
@@ -205,12 +543,7 @@ export function scopedModel(game: NativeGame, operation: Operation) {
     return bin(immutable ? "eq" : "le", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" });
   }));
   const model: SemanticModel = { fields, invariant, order, transitions };
-  let complexity = 0;
-  const memo = new Map<Expr, number>();
-  for (const expression of [invariant, order, own.guard, ...Object.values(transitions).flatMap(t => [t.precondition ?? yes, ...Object.values(t.assignments)])]) {
-    complexity += boundedExpression(expression, memo);
-    if (complexity > 20_000) throw new Unsupported("Native semantic model exceeds the analysis complexity budget");
-  }
+  withinBudget([invariant, order, own.guard, ...Object.values(transitions).flatMap(t => [t.precondition ?? yes, ...Object.values(t.assignments)])]);
   const elisionInvariant = and(
     ...initial.map(value => bounded(value, 0, wordMax)),
     ...domain.slice(game.fields.length),
@@ -218,62 +551,286 @@ export function scopedModel(game: NativeGame, operation: Operation) {
   return { model, guard: own.guard, elisionInvariant };
 }
 
-export async function verifyScopedGame(game: NativeGame, options: VerificationOptions = {}): Promise<ScopedOperationVerification[]> {
-  const results: ScopedOperationVerification[] = [];
-  options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
-  for (const operation of game.operations) {
-    const unavailable = unknown("The native model does not establish this property");
-    const result: ScopedOperationVerification = {
-      scope: "bounded-native-scalar-state",
-      deviceClass: game.classInfo?.name ?? "game", operation: operation.name,
-      predicateMonotonicity: unavailable, invariantPreservation: unavailable,
-      preconditionStability: unavailable, commutativity: unavailable,
-      invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
-      guaranteedEffectPreservation: unknown("Scalar state has no declared irreversible effect; authorization is a separate property"),
-      predicateAlwaysTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, predicateElided: false,
-    };
-    try {
-      if (operation.contribution) {
-        result.guaranteedEffectPreservation = unknown("Stable ledger retention is enforced by construction, outside the scalar SMT model");
+function catalogOf(classes: readonly NativeGame[], widened: Catalog["widened"] = "all"): Catalog {
+  const requests = new Map(classes.flatMap(game => game.requests ?? []).map(request => [request.code, request]));
+  const notifications = new Map((classes.find(game => game.package?.notifications)?.package?.notifications ?? [])
+    .map(note => [note.code, note]));
+  return { requests, notifications, widened };
+}
+
+function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedOperationVerification {
+  const unavailable = unknown("The native model does not establish this property");
+  return {
+    scope: "bounded-native-scalar-state",
+    deviceClass: game.classInfo?.name ?? "game", operation: input.name, role: input.role, replayed,
+    predicateMonotonicity: unavailable, invariantPreservation: unavailable,
+    preconditionStability: unavailable, commutativity: unavailable,
+    invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
+    guaranteedEffectPreservation: unknown("Scalar state has no declared irreversible effect; authorization is a separate property"),
+    predicateAlwaysTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, outputBounds: proven, predicateElided: false,
+  };
+}
+
+/** A full game's board event: replayed against concurrent operations, as before mini games. */
+async function verifyReplayed(game: NativeGame, operation: Operation, result: ScopedOperationVerification,
+  catalog: Catalog, options: VerificationOptions): Promise<void> {
+  const { model, guard, elisionInvariant } = scopedModel(game, operation, catalog);
+  result.predicateMonotonicity = await verify({ model, property: "predicate-monotonicity", predicate: guard }, options);
+  result.invariantPreservation = await verify({ model, property: "invariant-preservation", operation: "replay" }, options);
+  result.preconditionStability = await verify({ model, property: "precondition-stability", operation: "operation", concurrentOperation: "concurrent" }, options);
+  result.commutativity = await verify({ model, property: "commutativity", operation: "replay", concurrentOperation: "concurrent" }, options);
+  // Prove a guard tautology using a fresh marker, not a stability implication (which can be vacuous).
+  const marker = "guardHolds";
+  const tautology: SemanticModel = {
+    ...model, fields: { ...model.fields, [marker]: "bool" },
+    invariant: and(model.invariant!, field(marker)),
+    transitions: { test: { assignments: { [marker]: guard } } },
+  };
+  result.predicateAlwaysTrue = await verify({ model: tautology, property: "invariant-preservation", operation: "test" }, options);
+  // Direct Game::check/admit callers may provide a state outside declared
+  // bounds. An action can repair that state before the final bounds check,
+  // so bounds-specific truth alone cannot justify deleting its guard.
+  result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
+    ? await verify({ model: { ...tautology, invariant: and(elisionInvariant, field(marker)) },
+      property: "invariant-preservation", operation: "test" }, options)
+    : result.predicateAlwaysTrue;
+}
+
+/**
+ * An input with one writer and no concurrent replay: a mini game's board event or reaction, or the root class's
+ * event or request rule. Bounds, overflow and all-or-nothing execution as for replayed events; LVar reads are
+ * variables over their ranges; recorded reads are fixed inputs over the read field's range.
+ */
+async function verifySingleWriter(game: NativeGame, input: Input, result: ScopedOperationVerification,
+  catalog: Catalog, options: VerificationOptions): Promise<void> {
+  const space = new Space();
+  const state = stateVars(game, space);
+  // A reaction's guard reads no LVar: a notice's replay records no read, so one is unsupported.
+  const lvars = input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
+  const values = captureVars(game, input, space, "a", catalog);
+  const guard = guardOf(game, input.predicates, values, state, lvars);
+  const apply = actionsOf(game, input.apply, values, state, catalog);
+  const domain = and(...space.domain);
+  const after = and(...game.fields.map((item, index) => bounded(apply.state[index], item.min ?? 0, item.max ?? wordMax)));
+  withinBudget([domain, guard, apply.valid, after]);
+  const order = and(scope(domain, "left"), scope(domain, "right"), ...Object.keys(space.fields).map(name =>
+    bin(space.growing.has(name) ? "le" : "eq", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" })));
+  result.predicateMonotonicity = await verify({ model: { fields: space.fields, invariant: domain, order, transitions: {} },
+    property: "predicate-monotonicity", predicate: guard }, options);
+  result.invariantPreservation = await implies(space, and(domain, guard, apply.valid), after, options);
+  result.predicateAlwaysTrue = await implies(space, domain, guard, options);
+  result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
+    ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
+}
+
+/**
+ * Whether each input's outputs stay in their declared ranges, reading the catalog's widened keys over u32. A full
+ * game's event may also send from its merge, which runs when its guard fails.
+ */
+async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, catalog: Catalog,
+  options: VerificationOptions): Promise<Map<string, VerificationResult>> {
+  const paths = [input.apply, ...replayed && input.reconcile ? [input.reconcile] : []];
+  const keys = [...new Set(paths.flatMap(items => outputKeys(game, items)))];
+  const results = new Map<string, VerificationResult>();
+  if (!keys.length) return results;
+  try {
+    for (const [index, items] of paths.entries()) {
+      const space = new Space();
+      const state = stateVars(game, space);
+      const values = captureVars(game, input, space, "a", catalog);
+      const lvars = replayed || input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
+      // A merge runs without the guard; dropping the guard there only widens the premise.
+      const guard = index === 0 ? guardOf(game, input.predicates, values, state, lvars) : yes;
+      const actions = actionsOf(game, items, values, state, catalog);
+      for (const key of keys) {
+        const holds = actions.outputs.filter(item => item.key === key).map(item => item.holds);
+        if (!holds.length) continue;
+        const result = label(await implies(space, and(...space.domain, guard, actions.valid), and(...holds), options),
+          `${input.name} sends ${key} outside its declared range`);
+        if (results.get(key)?.status !== "disproven") results.set(key, combine([results.get(key) ?? proven, result]));
       }
-      const { model, guard, elisionInvariant } = scopedModel(game, operation);
-      result.predicateMonotonicity = await verify({ model, property: "predicate-monotonicity", predicate: guard }, options);
-      result.invariantPreservation = await verify({ model, property: "invariant-preservation", operation: "replay" }, options);
-      result.preconditionStability = await verify({ model, property: "precondition-stability", operation: "operation", concurrentOperation: "concurrent" }, options);
-      result.commutativity = await verify({ model, property: "commutativity", operation: "replay", concurrentOperation: "concurrent" }, options);
-      // Prove a guard tautology using a fresh marker, not a stability implication (which can be vacuous).
-      const marker = "guardHolds";
-      const tautology: SemanticModel = {
-        ...model, fields: { ...model.fields, [marker]: "bool" },
-        invariant: and(model.invariant!, field(marker)),
-        transitions: { test: { assignments: { [marker]: guard } } },
-      };
-      result.predicateAlwaysTrue = await verify({ model: tautology, property: "invariant-preservation", operation: "test" }, options);
-      // Direct Game::check/admit callers may provide a state outside declared
-      // bounds. An action can repair that state before the final bounds check,
-      // so bounds-specific truth alone cannot justify deleting its guard.
-      result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
-        ? await verify({ model: { ...tautology, invariant: and(elisionInvariant, field(marker)) },
-          property: "invariant-preservation", operation: "test" }, options)
-        : result.predicateAlwaysTrue;
-    } catch (error) {
-      const failed = unknown(error instanceof Error ? error.message : String(error));
-      result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
     }
-    // Random capture values are overapproximated independently; not every solver valuation need be seed-reachable.
-    const random = game.operations.some(op => op.captures?.some(c => !c.payloadWord));
-    if (random) {
-      for (const key of ["predicateMonotonicity", "invariantPreservation", "preconditionStability", "commutativity", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
-        const proof = result[key];
-        if (proof.status === "disproven") result[key] = {
-          status: "unknown", reason: "Counterexample uses an overapproximation of seeded random draws; seed reachability is unverified",
-          candidateCounterexample: proof.counterexample,
-        };
-      }
-    }
-    results.push(result);
+  } catch (error) {
+    const failed = unknown(error instanceof Error ? error.message : String(error));
+    for (const key of keys) results.set(key, failed);
   }
   return results;
+}
+
+/**
+ * Verify every class of one package. First, in rounds, what each input sends is proven within its declared ranges
+ * (reading every value whose senders are not yet proven over u32); then each input is verified with the proven
+ * values narrowed to their ranges. Then the root class's `once` notifications and field reports.
+ */
+export async function verifyScopedPackage(classes: readonly NativeGame[], options: VerificationOptions = {}): Promise<ScopedPackageVerification> {
+  options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
+  const open = catalogOf(classes);
+  const plans = classes.map(game => {
+    const mini = game.package?.kind === "mini";
+    const root = isRootClass(game);
+    return { game, inputs: inputsOf(game, open).map(input => ({ input,
+      replayed: !mini && !root && input.role !== "root-event" && input.role !== "request" })) };
+  });
+  // Rounds: a key is narrowed once every sender is proven to keep it in range, reading only keys narrowed in earlier
+  // rounds, so no proof relies on itself. Keys never proven stay widened.
+  const senders = plans.flatMap(({ game, inputs }) => inputs.map(({ input, replayed }) =>
+    ({ game, input, merge: replayed && input.role === "event", results: new Map<string, VerificationResult>() })));
+  const produced = new Set(senders.flatMap(({ game, input, merge }) =>
+    [input.apply, ...merge && input.reconcile ? [input.reconcile] : []].flatMap(items => outputKeys(game, items))));
+  const narrowed = new Set<string>();
+  const unproven = () => new Set([...produced].filter(key => !narrowed.has(key)));
+  for (;;) {
+    const round = catalogOf(classes, unproven());
+    for (const sender of senders) {
+      if ([...sender.results.values()].every(item => item.status === "proven") && sender.results.size) continue;
+      sender.results = await verifyOutputs(sender.game, sender.input, sender.merge, round, options);
+    }
+    const proved = [...unproven()].filter(key => senders.every(sender =>
+      sender.results.get(key)?.status !== "disproven" && sender.results.get(key)?.status !== "unknown"));
+    if (!proved.length) break;
+    for (const key of proved) narrowed.add(key);
+  }
+  const widened = unproven();
+  const outputs = new Map(senders.map(({ input, results }) =>
+    [input, seedSafe(combine([...results.values()]), usesRandom([input]))]));
+  const catalog = catalogOf(classes, widened);
+
+  const verified: ScopedOperationVerification[][] = [];
+  for (const { game, inputs } of plans) {
+    const random = usesRandom(inputs.flatMap(item => item.input.operation ? [item.input] : []));
+    const results: ScopedOperationVerification[] = [];
+    for (const { input, replayed } of inputs) {
+      const result = emptyResult(game, input, replayed);
+      result.outputBounds = outputs.get(input)!;
+      try {
+        if (input.operation?.contribution) {
+          result.guaranteedEffectPreservation = unknown("Stable ledger retention is enforced by construction, outside the scalar SMT model");
+        }
+        if (replayed && input.role === "event") {
+          await verifyReplayed(game, input.operation!, result, catalog, options);
+        } else {
+          await verifySingleWriter(game, input, result, catalog, options);
+          result.preconditionStability = result.commutativity = replayed
+            ? unknown("A full game's reaction is a history operation whose commit path is not built yet (tet/docs/mini-root-games.md, step 8)")
+            : unknown(input.role === "root-event" || input.role === "request"
+              ? "Skipped: the root class's state has one writer, the root, in arrival order; nothing replays concurrently"
+              : "Skipped: a mini game has no concurrent replay; each board applies its own inputs in order");
+        }
+      } catch (error) {
+        const failed = unknown(error instanceof Error ? error.message : String(error));
+        result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
+      }
+      // Random capture values are overapproximated independently; not every solver valuation need be seed-reachable.
+      for (const key of ["predicateMonotonicity", "invariantPreservation", "preconditionStability", "commutativity", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
+        result[key] = seedSafe(result[key], random || usesRandom([input]));
+      }
+      results.push(result);
+    }
+    verified.push(results);
+  }
+  const rootPlan = plans.find(plan => isRootClass(plan.game));
+  const root = rootPlan && await verifyRoot(rootPlan.game, rootPlan.inputs.map(item => item.input), catalog, options);
+  return { classes: verified, ...(root ? { root } : {}) };
+}
+
+export async function verifyScopedGame(game: NativeGame, options: VerificationOptions = {}): Promise<ScopedOperationVerification[]> {
+  return (await verifyScopedPackage([game], options)).classes[0];
+}
+
+/** Whether input `index` fires a property's event (emits a notification, changes a field) given its lowering. */
+type Fires = (index: number, lowered: { guard: Expr; valid: Expr; state: readonly Expr[] }, before: readonly Expr[]) => Expr;
+
+/**
+ * That `fires` holds at most once in a run, over the root's inputs in arrival order. C(s): no candidate fires for
+ * any data and any later LVar values. (1) After a candidate fires, C holds: with fresh data and grown LVars no
+ * candidate fires on its result. (2) Every root input keeps C: from a state where candidate j does not fire for some
+ * data and LVars, no input that leaves its own event unfired makes j fire for the same data and LVars. The universal
+ * C is instantiated at the conclusion's data, which only weakens the premise.
+ */
+async function atMostOnce(game: NativeGame, inputs: readonly Input[], candidates: readonly number[], fires: Fires,
+  catalog: Catalog, options: VerificationOptions, what: string): Promise<VerificationResult> {
+  const results: VerificationResult[] = [];
+  const lower = (index: number, values: Map<string, Expr>, state: readonly Expr[], lvars: Lvars) => {
+    const guard = guardOf(game, inputs[index].predicates, values, state, lvars);
+    const actions = actionsOf(game, inputs[index].apply, values, state, catalog);
+    return { guard, valid: actions.valid, state: actions.state };
+  };
+  try {
+    for (const first of candidates) {
+      const space = new Space();
+      const state = stateVars(game, space);
+      const now = new Lvars(space, "l", game, catalog);
+      const fired = lower(first, captureVars(game, inputs[first], space, "a", catalog), state, now);
+      const later = new Lvars(space, "m", game, catalog);
+      const again = candidates.map(next =>
+        fires(next, lower(next, captureVars(game, inputs[next], space, `b${next}_`, catalog), fired.state, later), fired.state));
+      const premise = and(fires(first, fired, state), later.grows(now));
+      const result = await implies(space, and(...space.domain, premise), not(or(...again)), options);
+      results.push(label(result, `after ${inputs[first].name} ${what}, a later root input can ${what} again`));
+      if (result.status !== "proven") return combine(results);
+    }
+    for (const [index, input] of inputs.entries()) {
+      const space = new Space();
+      const state = stateVars(game, space);
+      const now = new Lvars(space, "l", game, catalog);
+      const step = lower(index, captureVars(game, input, space, "a", catalog), state, now);
+      const later = new Lvars(space, "m", game, catalog);
+      const reopened = candidates.map(next => {
+        const values = captureVars(game, inputs[next], space, `b${next}_`, catalog);
+        return and(not(fires(next, lower(next, values, state, later), state)),
+          fires(next, lower(next, values, step.state, later), step.state));
+      });
+      const quiet = candidates.includes(index) ? not(fires(index, step, state)) : yes;
+      const premise = and(step.guard, step.valid, quiet, later.grows(now));
+      const result = await implies(space, and(...space.domain, premise), not(or(...reopened)), options);
+      results.push(label(result, `${input.name} can make a root input ${what} again after it no longer could`));
+      if (result.status !== "proven") return combine(results);
+    }
+  } catch (error) {
+    return unknown(error instanceof Error ? error.message : String(error));
+  }
+  return combine(results);
+}
+
+/** The root class's `once` notifications and per-field reports, over its events and request rules. */
+async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Catalog, options: VerificationOptions): Promise<ScopedRootVerification> {
+  const inputs = all.filter(input => input.role === "root-event" || input.role === "request");
+  const random = usesRandom(inputs);
+  const notifications: ScopedNotificationVerification[] = [];
+  for (const note of [...catalog.notifications.values()].filter(item => item.once)) {
+    const emitters = inputs.flatMap((input, index) =>
+      input.apply.some(item => item.kind === "notify" && item.code === note.code) ? [index] : []);
+    const once = emitters.length === 0 ? proven : await atMostOnce(game, inputs, emitters,
+      (_, lowered) => and(lowered.guard, lowered.valid), catalog, options, `emit "${note.name}"`);
+    notifications.push({ notification: note.name, emitters: emitters.map(index => inputs[index].name), once: seedSafe(once, random) });
+  }
+  const fields: ScopedRootFieldReport[] = [];
+  for (const [code, item] of game.fields.entries()) {
+    // Info is immutable; a scheduled event's hidden due time is the build's, not the author's.
+    if (item.section !== "state" || item.name.includes("__")) continue;
+    const writers = inputs.flatMap((input, index) => input.apply.some(action => action.code === code + 1 &&
+      ["set", "add", "subtract", "subtractClamped", "schedule"].includes(action.kind)) ? [index] : []);
+    let neverDecreases: VerificationResult = proven;
+    try {
+      for (const index of writers) {
+        const space = new Space();
+        const state = stateVars(game, space);
+        const values = captureVars(game, inputs[index], space, "a", catalog);
+        const guard = guardOf(game, inputs[index].predicates, values, state, new Lvars(space, "l", game, catalog));
+        const actions = actionsOf(game, inputs[index].apply, values, state, catalog);
+        const result = await implies(space, and(...space.domain, guard, actions.valid), bin("ge", actions.state[code], state[code]), options);
+        neverDecreases = label(result, `${inputs[index].name} lowers ${item.name}`);
+        if (result.status !== "proven") break;
+      }
+    } catch (error) {
+      neverDecreases = unknown(error instanceof Error ? error.message : String(error));
+    }
+    const writtenOnce = writers.length === 0 ? proven : await atMostOnce(game, inputs, writers,
+      (_, lowered, before) => and(lowered.guard, lowered.valid, not(bin("eq", lowered.state[code], before[code]))),
+      catalog, options, `change ${item.name}`);
+    fields.push({ field: item.name, neverDecreases: seedSafe(neverDecreases, random), writtenOnce: seedSafe(writtenOnce, random) });
+  }
+  return { deviceClass: game.classInfo?.name ?? "game", notifications, fields };
 }
 
 /** Only eliminate a universally true predicate. Never promote authorization or scalar effects to a ledger contribution. */
@@ -292,7 +849,8 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
       operation.predicates = [];
       result.predicateElided = true;
     }
-    if (!node || operation.contribution || result.preconditionStability.status === "proven") continue;
+    // Stability matters only where a concurrent replay exists.
+    if (!node || operation.contribution || !result.replayed || result.preconditionStability.status === "proven") continue;
     const proof = result.preconditionStability;
     diagnostics.push({
       file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME",
@@ -300,6 +858,22 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
       messageText: `${operation.name} -> ${operation.name}Dependency: ${proof.status === "disproven"
         ? `A concurrent operation can invalidate the effective precondition in the bounded native model. Counterexample: ${JSON.stringify(proof.counterexample)}`
         : `Precondition stability is unverified. ${proof.reason}`}`,
+    });
+  }
+}
+
+/** A `once` notification the verifier did not prove is an error at its declaration (GAME1012). */
+export function applyRootVerification(game: NativeGame, root: ScopedRootVerification | undefined, diagnostics: ts.Diagnostic[]): void {
+  for (const result of root?.notifications ?? []) {
+    if (result.once.status === "proven") continue;
+    const node = game.package?.notifications?.find(item => item.name === result.notification)?.sourceNode;
+    const detail = result.once.status === "disproven"
+      ? `it is disproven: ${result.once.counterexample.check}. Counterexample: ${JSON.stringify(result.once.counterexample.states)}`
+      : `it is unverified: ${result.once.reason}`;
+    diagnostics.push({
+      file: node?.getSourceFile(), start: node?.getStart(), length: node?.getWidth(), source: "GAME",
+      category: ts.DiagnosticCategory.Error, code: onceCode,
+      messageText: `Notification "${result.notification}" is declared once, but ${detail}`,
     });
   }
 }

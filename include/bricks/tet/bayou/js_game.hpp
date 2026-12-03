@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace bricks::tet::bayou {
@@ -38,6 +39,59 @@ struct FieldDescription {
     FieldScope scope = FieldScope::Local;
 };
 
+/// How a monotonic field of a mini-runtime class joins; the first three are `Lattice`'s codes.
+enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
+
+/// What a recorded read takes (`observe`): an LVar's value, or the max or sum over the neighbours in reach.
+enum class Observation : std::uint8_t { Environment = 1, NeighborhoodMax = 2, NeighborhoodSum = 3 };
+
+/// One word of a class's own LVar component: its target's field code and kind, and the slot (a key value, else 0).
+struct ComponentDescription {
+    std::uint32_t code = 0;
+    LvarKind kind = LvarKind::Counter;
+    std::uint32_t slot = 0;
+};
+
+/**
+ * @brief Values a mini-runtime rule reads from outside its class's state.
+ *
+ * Codes are field codes (owner class × 65536 + field code); `slot` is a KeyedCounter's key value, else 0. What to
+ * answer is the caller's: a board creating an event answers from what it has heard; one replaying a journaled event
+ * answers LVar thresholds with the largest value, since a threshold that held stays true; a root replays the values
+ * its record holds. See tet/docs/mini-root-games.md.
+ */
+class Reads {
+  public:
+    virtual ~Reads() = default;
+
+    /// The joined value of LVar `code` at `slot`.
+    virtual std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const = 0;
+
+    /// The max or sum of neighborhood field `code` over the owners in reach, other than this board.
+    virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const = 0;
+};
+
+/**
+ * @brief Receives what a mini-runtime rule emits while it runs.
+ *
+ * Calls arrive during `JsGame::execute`. Unless that returns `Applied`, the receiver drops the requests and
+ * notifications it got from that call. LVar reads are reported whatever the outcome, since a root records them with
+ * every request it consumes, a false guard included.
+ */
+class Effects {
+  public:
+    virtual ~Effects() = default;
+
+    /// A board's request of `type` to the root, its data in capture-name order.
+    virtual void request(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
+
+    /// The root's notification of `type`, its data in capture-name order.
+    virtual void notify(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
+
+    /// A read of LVar `code` at `slot` that the rule made through `Reads`.
+    virtual void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) = 0;
+};
+
 /**
  * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
  * are firmware capacity limits, never game schemas. Only compiler-generated
@@ -59,6 +113,27 @@ class JsGame {
     // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
     // not a claim about whole-device RAM (bindings and replicas add overhead).
     static constexpr std::size_t arena_bytes = 6144 * sizeof(JSWord);
+    /// Words of a mini-runtime record after its code; see `device_limits::record_words`.
+    static constexpr std::size_t record_words = device_limits::record_words;
+    using RecordWords = std::span<std::uint32_t, record_words>;
+
+    /// What a mini-runtime record runs: a class event, the root's rule for a request, or a reaction to a notification.
+    enum class Entry : std::uint8_t { Event, Request, Reaction };
+
+    /**
+     * @brief One mini-runtime input: an event code, a request type or a notification type, and the record's words.
+     *
+     * `words` are what follows the code in the record: recorded inputs, recorded reads and, for a timed entry, the
+     * game time; exactly as many as the entry declares.
+     */
+    struct Call {
+        Entry entry = Entry::Event;
+        std::uint32_t code = 0;
+        std::span<const std::uint32_t> words{};
+    };
+
+    /// Applied: `state` changed. Refused: an invalid call or a false guard. Failed: the action broke a bound.
+    enum class Outcome : std::uint8_t { Applied, Refused, Failed };
 
     struct Check {
         JsGame* game;
@@ -184,6 +259,42 @@ class JsGame {
         return m_event_count;
     }
 
+    /// The execution ABI the logic declared: 1 runs on Bayou replicas, 2 in the mini runtime.
+    std::uint32_t abi() const {
+        return m_abi;
+    }
+
+    /// Words of this class's own LVar components, kept in the state right after its scalar fields (mini runtime).
+    std::size_t component_count() const {
+        return m_component_count;
+    }
+
+    /// Component word `index`, which is state word `field_count() + index`.
+    ComponentDescription component(std::size_t index) const {
+        for (std::size_t i = 0; i < m_target_count; ++i) {
+            const auto& lvar = m_lvars[i];
+            if (lvar.component == no_component || index < lvar.component - m_field_count ||
+                index >= lvar.component - m_field_count + lvar.slots)
+                continue;
+
+            return {.code = m_target_definitions[i].field.code,
+                    .kind = lvar.kind,
+                    .slot = lvar.first + static_cast<std::uint32_t>(index - (lvar.component - m_field_count))};
+        }
+
+        throw std::out_of_range("no such LVar component");
+    }
+
+    /// Whether this class has a reaction to notification `type` (mini runtime).
+    bool reacts(std::uint32_t type) const {
+        return find(Entry::Reaction, type).has_value();
+    }
+
+    /// Whether this class is the root class with a rule for request `type` (mini runtime).
+    bool rules(std::uint32_t type) const {
+        return find(Entry::Request, type).has_value();
+    }
+
     /// Scalar field `index` (a state index): its code and scope.
     FieldDescription field(std::size_t index) const {
         return describe(m_fields.at(index));
@@ -210,6 +321,14 @@ class JsGame {
         State result{};
         for (std::size_t i = 0; i < m_field_count; ++i)
             result[i] = setup_value(m_fields[i], setup, external);
+
+        // A class's own LVar components follow (mini runtime). A local monotonic field is its own only component and
+        // starts from its setup; a component of an environment field starts at 0, the root's start value being apart.
+        for (std::size_t i = 0; i < m_target_count; ++i) {
+            const auto& lvar = m_lvars[i];
+            if (lvar.component != no_component && !m_target_definitions[i].external)
+                result[lvar.component] = setup_value(m_target_definitions[i], setup, external);
+        }
 
         return result;
     }
@@ -420,6 +539,125 @@ class JsGame {
         return m_renderer->template call<std::string>(paused, static_cast<double>(time.now));
     }
 
+    /**
+     * Mini runtime: hardware input as a complete event record in `out`, or nothing if the adapter ignores it. The
+     * adapter returns the event code and its inputs as for `input`; the board then records its reads and, for a timed
+     * event, its game time. Replay never calls the adapter.
+     * @throws std::runtime_error If the adapter returns an invalid event or supplies words that the board records.
+     */
+    std::optional<Call> input(const std::string& event, const State& state, BoardTime time, const Reads& reads,
+                              RecordWords out) {
+        if (!m_adapter)
+            return std::nullopt;
+
+        if (m_state)
+            throw std::runtime_error("recursive game invocation");
+
+        std::optional<Call> call;
+        {
+            auto snapshot = state;
+            Invocation active(*this, snapshot, time.game);
+            m_machine.resetWatchdog();
+            const auto values = m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
+            if (values.length() == 0)
+                return std::nullopt;
+
+            const auto code = word(values.template get<double>(0u));
+            if (code == 0 || code > m_event_count || values.length() - 1 > adapter_words(m_events[code - 1]))
+                throw std::runtime_error("invalid adapter event payload");
+
+            for (std::uint32_t i = 1; i < values.length(); ++i)
+                out[i - 1] = word(values.template get<double>(i));
+
+            std::fill(out.begin() + (values.length() - 1), out.begin() + adapter_words(m_events[code - 1]), 0u);
+            call = complete(code, state, time.game, reads, out);
+        }
+
+        if (!call)
+            throw std::runtime_error("invalid adapter event payload");
+
+        return call;
+    }
+
+    /**
+     * Mini runtime: the scheduled event due at this game time as a complete record in `out`, as `due` finds it.
+     * A due event records no adapter inputs, only its reads and its game time.
+     */
+    std::optional<Call> due(const State& state, std::uint32_t game_time, const Reads& reads, RecordWords out) const {
+        const auto payload = due(state, game_time);
+        if (!payload)
+            return std::nullopt;
+
+        return complete((*payload)[0], state, game_time, reads, out);
+    }
+
+    /**
+     * Mini runtime: the reaction to notice `type` with `data`, as the record its board replays, or nothing if this
+     * class does not react to it. A reaction that schedules records the board's game time when it applied the notice.
+     */
+    std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> data, std::uint32_t game_time,
+                                 RecordWords out) const {
+        const auto index = find(Entry::Reaction, type);
+        if (!index || data.size() != m_events[*index].input_words)
+            return std::nullopt;
+
+        std::copy(data.begin(), data.end(), out.begin());
+        const auto timed = m_events[*index].timed;
+        if (timed)
+            out[data.size()] = game_time;
+
+        return Call{.entry = Entry::Reaction, .code = type, .words = out.first(data.size() + timed)};
+    }
+
+    /**
+     * Mini runtime: run one record on `state`, its guard and then its action, as the board or root that owns the state.
+     *
+     * Random captures draw from `context` as in Bayou (owner identity and local sequence). LVar thresholds read
+     * `reads`; requests, notifications and LVar reads go to `effects` while the call runs (see `Effects`). A
+     * contribution changes the class's own component words in `state`, so it is journaled with the record.
+     * @throws std::runtime_error If this is not a mini-runtime class, or the logic throws or times out; `state` is
+     * then unchanged.
+     */
+    Outcome execute(State& state, const Call& call, const ExecutionContext& context, const Reads& reads,
+                    Effects& effects) {
+        if (m_abi != mini_abi)
+            throw std::runtime_error("not a mini-runtime class");
+
+        const auto index = find(call.entry, call.code);
+        if (!index || !valid_words(m_events[*index], call.words))
+            return Outcome::Refused;
+
+        if (m_state)
+            throw std::runtime_error("recursive game invocation");
+
+        auto candidate = state;
+        Invocation active(*this, candidate);
+        m_entry = *index;
+        m_words = call.words;
+        m_context = context;
+        m_reads = &reads;
+        m_effects = &effects;
+        m_valid = true;
+        m_machine.resetWatchdog();
+        ++m_logic_calls;
+        const auto code = static_cast<std::uint32_t>(*index + 1);
+        if (!m_handler->template call<bool>(code, 0))
+            return Outcome::Refused;
+
+        m_mutable = true;
+        ++m_logic_calls;
+        if (!m_handler->template call<bool>(code, 1) || !m_valid)
+            return Outcome::Failed;
+
+        for (std::size_t i = 0; i < m_field_count; ++i) {
+            if (!detail::within_setup_bounds(candidate[i], m_fields[i].field.bounds))
+                return Outcome::Failed;
+        }
+
+        state = candidate;
+        return Outcome::Applied;
+    }
+
   private:
     /// Logic registers first and is sealed before the adapter runs, so the adapter cannot add or replace logic.
     enum class Phase { Logic, Adapter, Sealed };
@@ -432,15 +670,49 @@ class JsGame {
     };
 
     static constexpr std::uint16_t no_due_field = 0xffff;
+    static constexpr std::uint16_t no_component = 0xffff;
+    static constexpr std::size_t no_entry = static_cast<std::size_t>(-1);
+    static constexpr std::uint32_t bayou_abi = 1;
+    static constexpr std::uint32_t mini_abi = 2;
 
+    /// An entry of the handler: a class event, or (mini runtime) a request rule or a reaction, after the events.
     struct Event {
         StableContribution stable{};
         std::uint16_t capture_begin = 0;
         std::uint16_t capture_count = 0;
         std::uint16_t input_words = 0;
+        std::uint16_t observed = 0;             ///< Recorded reads among the input words, after the adapter's.
         std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
         bool reject_on_submit = false;
         bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
+        Entry entry = Entry::Event;
+        std::uint8_t type = 0; ///< The request or notification type of a rule or reaction.
+    };
+
+    /// A monotonic field in the mini runtime: how it joins, its slots and where this class keeps its own component.
+    struct Lvar {
+        LvarKind kind = LvarKind::Counter;
+        std::uint32_t first = 0;                ///< A KeyedCounter's first slot (key value); 0 otherwise.
+        std::uint16_t slots = 1;                ///< A KeyedCounter's slots; 1 otherwise.
+        std::uint16_t component = no_component; ///< State index of this class's component at slot `first`.
+    };
+
+    /// A recorded read: the board writes the word of capture `capture` when it creates the event.
+    struct Read {
+        std::uint16_t capture = 0; ///< Index into the class's capture definitions.
+        Observation kind = Observation::Environment;
+        std::uint8_t slot_field = 0; ///< One plus the scalar field holding the slot; 0 for the literal `slot`.
+        std::uint32_t code = 0;      ///< Field code read.
+        std::uint32_t slot = 0;
+    };
+
+    /// One data element group of a request this class sends or a notification it emits, in capture-name order.
+    struct Layout {
+        Entry entry = Entry::Request; ///< Request, or Reaction for a notification.
+        std::uint8_t type = 0;
+        std::uint16_t count = 0;
+        std::uint32_t min = 0;
+        std::uint32_t max = 0;
     };
 
     // Clears borrowed transaction pointers even when JS throws or times out.
@@ -454,7 +726,10 @@ class JsGame {
 
         ~Invocation() {
             m_game.m_state = nullptr;
-            m_game.m_payload = nullptr;
+            m_game.m_entry = no_entry;
+            m_game.m_words = {};
+            m_game.m_reads = nullptr;
+            m_game.m_effects = nullptr;
             m_game.m_mutable = false;
             m_game.m_game_time.reset();
         }
@@ -470,18 +745,29 @@ class JsGame {
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
     std::array<Lattice, Targets> m_targets{};
+    std::array<Lvar, Targets> m_lvars{};
     std::array<Event, Events> m_events{};
     std::array<RandomCapture, Captures> m_captures{};
+    std::array<Read, Captures> m_observations{};
+    std::array<Layout, Captures> m_layouts{};
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
-    std::size_t m_event_count = 0;
+    std::size_t m_component_count = 0;
+    std::size_t m_event_count = 0; ///< Class events, the first entries.
+    std::size_t m_entry_count = 0; ///< Events, then request rules and reactions.
     std::size_t m_capture_count = 0;
+    std::size_t m_observation_count = 0;
+    std::size_t m_layout_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;
     bool m_owner_scoped = false;
     std::uint32_t m_class_id = 0;
+    std::uint32_t m_abi = bayou_abi;
     State* m_state = nullptr;
-    const Payload* m_payload = nullptr;
+    std::size_t m_entry = no_entry;           ///< The entry running, while one runs.
+    std::span<const std::uint32_t> m_words{}; ///< Its recorded words, after its code.
+    const Reads* m_reads = nullptr;           ///< Set only while a mini-runtime record runs.
+    Effects* m_effects = nullptr;
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while an adapter or renderer runs.
     bool m_mutable = false;
@@ -569,7 +855,8 @@ class JsGame {
 
     void install(jac::Module& module) {
         jac::FunctionFactory ff(m_machine.context());
-        module.addExport("configure", ff.newFunction([this](bool owner, double code) {
+        // Logic for the mini runtime passes ABI 2 third; Bayou logic passes nothing, which reads as ABI 1.
+        module.addExport("configure", ff.newFunction([this](bool owner, double code, jac::Value abi) {
             registration(Phase::Logic);
             if (m_configured)
                 throw std::runtime_error("duplicate configuration");
@@ -578,30 +865,45 @@ class JsGame {
             if (m_class_id == 0)
                 throw std::runtime_error("invalid class code");
 
+            m_abi = abi.isUndefined() ? bayou_abi : word(abi.to<double>());
+            if (m_abi != bayou_abi && m_abi != mini_abi)
+                throw std::runtime_error("unsupported logic ABI");
+
             m_configured = true;
             m_owner_scoped = owner;
         }));
         module.addExport("field", ff.newFunction([this](jac::Array data) {
             registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
-            if (index != m_field_count || index >= Fields)
+            if (index != m_field_count || index >= Fields || m_component_count)
                 throw std::runtime_error("field capacity or ordering");
 
             m_fields[index] = read_definition(data);
             ++m_field_count;
         }));
-        module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind) {
+        // Bayou: target(definition, kind), a flag (0) or counter (2) in the stable ledger. Mini runtime:
+        // target(definition, kind, first, slots, own) with the LvarKind codes; a KeyedCounter has `slots` slots from
+        // key value `first`, and `own` gives this class component words in its state, after the scalar fields.
+        module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind, jac::Value first,
+                                                         jac::Value slots, jac::Value own) {
             registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
             const auto kind = word(raw_kind);
-            if (index != m_target_count || index >= Targets || (kind != 0 && kind != 2))
+            const auto mini = m_abi == mini_abi;
+            if (index != m_target_count || index >= Targets || (!mini && kind != 0 && kind != 2) ||
+                kind > static_cast<std::uint32_t>(LvarKind::Keyed) || mini == first.isUndefined())
                 throw std::runtime_error("target capacity or kind");
 
             m_target_definitions[index] = read_definition(data);
             if (kind == 0 && m_target_definitions[index].field.bounds.max > 1)
                 throw std::runtime_error("invalid flag baseline");
 
-            m_targets[index] = static_cast<Lattice>(kind);
+            if (mini)
+                m_lvars[index] = lvar(static_cast<LvarKind>(kind), word(first.to<double>()), word(slots.to<double>()),
+                                      own.to<bool>(), m_target_definitions[index]);
+            else
+                m_targets[index] = static_cast<Lattice>(kind);
+
             ++m_target_count;
         }));
         module.addExport("event", ff.newFunction([this](double code, bool reject, double auth, double target,
@@ -610,61 +912,111 @@ class JsGame {
             const auto authorization = word(auth);
             const auto destination = word(target);
             const auto dependency = word(threshold);
-            if (word(code) != m_event_count + 1 || m_event_count == Events || authorization > 2 ||
+            // Events come first; a mini-runtime class's rules and reactions follow them.
+            if (word(code) != m_entry_count + 1 || m_entry_count != m_event_count || m_entry_count == Events ||
+                authorization > 2 ||
                 (authorization == 0 && (destination != no_target || word(value) != 0 || dependency != no_target)) ||
-                (authorization != 0 && destination >= m_target_count) ||
+                (authorization != 0 && (destination >= m_target_count || m_abi == mini_abi)) ||
                 (dependency != no_target && dependency >= m_target_count) ||
                 (authorization == 1 && dependency != no_target) || (authorization == 2 && dependency == no_target))
                 throw std::runtime_error("invalid event descriptor");
 
-            m_events[m_event_count++] = {.stable = {.authorization = static_cast<Authorization>(authorization),
+            m_events[m_entry_count++] = {.stable = {.authorization = static_cast<Authorization>(authorization),
                                                     .target = static_cast<Target>(destination),
                                                     .value = word(value),
                                                     .threshold = static_cast<Target>(dependency),
                                                     .threshold_value = word(minimum)},
                                          .capture_begin = static_cast<std::uint16_t>(m_capture_count),
                                          .reject_on_submit = reject};
+            ++m_event_count;
+        }));
+        // Mini runtime: the next entry is the root class's rule for request `type`; captures are its data.
+        module.addExport("rule", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            add_entry(word(code), Entry::Request, word(type));
+        }));
+        // Mini runtime: the next entry is this class's reaction to notification `type`; captures are its data.
+        module.addExport("on", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            add_entry(word(code), Entry::Reaction, word(type));
         }));
         module.addExport("captureDefinition", ff.newFunction([this](double event, double code, double min, double max,
                                                                     double count, double offset) {
             registration(Phase::Logic);
-            if (word(event) != m_event_count || m_event_count == 0 || m_capture_count == Captures)
+            if (word(event) != m_entry_count || m_entry_count == 0 || m_capture_count == Captures)
                 throw std::runtime_error("capture capacity or ordering");
 
-            auto& operation = m_events[m_event_count - 1];
+            auto& operation = m_events[m_entry_count - 1];
             if (operation.timed)
                 throw std::runtime_error("captures must be defined before the recorded time");
+
+            if (operation.observed)
+                throw std::runtime_error("captures must be defined before the recorded reads");
 
             const RandomCapture capture{.code = word(code),
                                         .min = word(min),
                                         .max = word(max),
                                         .count = word(count),
                                         .payload_word = word(offset)};
-            if (capture.code == 0 || capture.count == 0 || capture.count > 64 || capture.min > capture.max ||
-                (capture.payload_word && (capture.payload_word != operation.input_words + 1u ||
-                                          capture.count >= Words || capture.payload_word > Words - capture.count ||
-                                          operation.stable.authorization != Authorization::None)))
-                throw std::runtime_error("invalid capture descriptor");
+            define_capture(capture);
+        }));
+        // Mini runtime: a one-word capture of the last event that its board records after the adapter's inputs, in
+        // word order: observe(event, code, min, max, kind, field code, slot field + 1 or 0, literal slot).
+        module.addExport("observe", ff.newFunction([this](double event, double code, double min, double max,
+                                                          double kind, double field, double slot_field, double slot) {
+            registration(Phase::Logic);
+            if (m_abi != mini_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+                m_entry_count == 0 || m_observation_count == Captures || m_events[m_entry_count - 1].timed)
+                throw std::runtime_error("recorded read ordering");
 
-            for (const auto& previous : captures(operation)) {
-                if (previous.code == capture.code)
-                    throw std::runtime_error("duplicate capture code");
-            }
+            const auto observation = word(kind);
+            const auto index = word(slot_field);
+            if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
+                observation > static_cast<std::uint32_t>(Observation::NeighborhoodSum) || index > m_field_count)
+                throw std::runtime_error("invalid recorded read descriptor");
 
-            m_captures[m_capture_count++] = capture;
-            ++operation.capture_count;
-            if (capture.payload_word)
-                operation.input_words += capture.count;
+            auto& operation = m_events[m_entry_count - 1];
+            define_capture({.code = word(code),
+                            .min = word(min),
+                            .max = word(max),
+                            .count = 1,
+                            .payload_word = static_cast<std::uint32_t>(operation.input_words + 1u)});
+            m_observations[m_observation_count++] = {.capture = static_cast<std::uint16_t>(m_capture_count - 1),
+                                                     .kind = static_cast<Observation>(observation),
+                                                     .code = word(field),
+                                                     .slot_field = static_cast<std::uint8_t>(index),
+                                                     .slot = word(slot)};
+            ++operation.observed;
+        }));
+        // Mini runtime: one data element group of a request this class sends (kind 0) or a notification it emits
+        // (kind 1), in capture-name order: message(kind, type, min, max, count).
+        module.addExport("message", ff.newFunction([this](double kind, double type, double min, double max,
+                                                          double count) {
+            registration(Phase::Logic);
+            const auto entry = word(kind) == 0 ? Entry::Request : Entry::Reaction;
+            const auto code = word(type);
+            const auto words = word(count);
+            if (m_abi != mini_abi || word(kind) > 1 || m_layout_count == Captures || code == 0 || code > 0xff ||
+                word(min) > word(max) || words == 0 || words > record_words ||
+                message_words(entry, code) + words > record_words)
+                throw std::runtime_error("invalid message layout");
+
+            m_layouts[m_layout_count++] = {.entry = entry,
+                                           .type = static_cast<std::uint8_t>(code),
+                                           .count = static_cast<std::uint16_t>(words),
+                                           .min = word(min),
+                                           .max = word(max)};
         }));
         // The time word follows the recorded inputs, so an event defines it after its captures.
         module.addExport("recordTime", ff.newFunction([this](double event) {
             registration(Phase::Logic);
-            if (word(event) != m_event_count || m_event_count == 0)
+            if (word(event) != m_entry_count || m_entry_count == 0)
                 throw std::runtime_error("recorded time ordering");
 
-            auto& operation = m_events[m_event_count - 1];
+            auto& operation = m_events[m_entry_count - 1];
+            const auto capacity = m_abi == mini_abi ? record_words + 1 : Words;
             if (operation.timed || operation.stable.authorization != Authorization::None ||
-                operation.input_words + 2u > Words)
+                operation.input_words + 2u > capacity || operation.entry == Entry::Request)
                 throw std::runtime_error("invalid recorded time descriptor");
 
             operation.timed = true;
@@ -672,13 +1024,14 @@ class JsGame {
         // A scheduled event's board submits it once the game time reaches the time in its due field.
         module.addExport("schedule", ff.newFunction([this](double event, double code) {
             registration(Phase::Logic);
-            if (word(event) != m_event_count || m_event_count == 0)
+            if (word(event) != m_entry_count || m_entry_count == 0)
                 throw std::runtime_error("schedule ordering");
 
-            auto& operation = m_events[m_event_count - 1];
+            auto& operation = m_events[m_entry_count - 1];
             const auto field = word(code);
-            if (!operation.timed || operation.input_words != 0 || operation.due_field != no_due_field ||
-                field >= m_field_count || m_fields[field].readonly || m_fields[field].field.bounds.min != 0 ||
+            if (!operation.timed || operation.input_words != operation.observed ||
+                operation.due_field != no_due_field || operation.entry != Entry::Event || field >= m_field_count ||
+                m_fields[field].readonly || m_fields[field].field.bounds.min != 0 ||
                 m_fields[field].field.bounds.max != 0xffffffffu)
                 throw std::runtime_error("invalid schedule descriptor");
 
@@ -748,26 +1101,178 @@ class JsGame {
             const auto min = m_fields[index].field.bounds.min;
             set(index, old <= min || amount >= old - min ? min : old - amount);
         }));
+        // Mini runtime: add to this class's own component of LVar `target` at `slot` (raise a flag, join a max).
+        module.addExport("contribute", ff.newFunction([this](double target, double slot, double value) {
+            contribute(word(target), word(slot), word(value));
+        }));
+        // Mini runtime: the value of LVar `target` at `slot`, for a threshold guard or a root rule's read.
+        module.addExport("lvar", ff.newFunction([this](double target, double slot) {
+            return static_cast<double>(lvar_value(word(target), word(slot)));
+        }));
+        // Mini runtime: a board's action sends request `type`; the root's emits notification `type`.
+        module.addExport("request", ff.newFunction([this](double type, jac::Array data) {
+            emit(Entry::Request, word(type), data);
+        }));
+        module.addExport("notify", ff.newFunction([this](double type, jac::Array data) {
+            emit(Entry::Reaction, word(type), data);
+        }));
+    }
+
+    /// A mini-runtime LVar descriptor; `own` allocates this class's component words after its scalar fields.
+    Lvar lvar(LvarKind kind, std::uint32_t first, std::uint32_t slots, bool own, const Definition& definition) {
+        const auto keyed = kind == LvarKind::Keyed;
+
+        // A local monotonic field has one writer, this class, so it is its own only component.
+        if (slots == 0 || slots > (keyed ? device_limits::keyed_slots : 1u) || (!keyed && first != 0) ||
+            first > 0xffffffffu - (slots - 1) || (!definition.external && (keyed || !own)))
+            throw std::runtime_error("invalid LVar descriptor");
+
+        Lvar out{.kind = kind, .first = first, .slots = static_cast<std::uint16_t>(slots)};
+
+        if (own) {
+            if (m_field_count + m_component_count + slots > Fields)
+                throw std::runtime_error("class state capacity exceeded by LVar components");
+
+            out.component = static_cast<std::uint16_t>(m_field_count + m_component_count);
+            m_component_count += slots;
+        }
+
+        return out;
+    }
+
+    /// The next entry after the events: a request rule or a reaction, one per type.
+    void add_entry(std::uint32_t code, Entry entry, std::uint32_t type) {
+        if (m_abi != mini_abi || code != m_entry_count + 1 || m_entry_count == Events || type == 0 || type > 0xff ||
+            find(entry, type))
+            throw std::runtime_error("invalid rule or reaction descriptor");
+
+        m_events[m_entry_count++] = {.capture_begin = static_cast<std::uint16_t>(m_capture_count),
+                                     .reject_on_submit = true,
+                                     .entry = entry,
+                                     .type = static_cast<std::uint8_t>(type)};
+    }
+
+    /// Add a capture to the last entry; a recorded one takes the words right after the entry's previous ones.
+    void define_capture(const RandomCapture& capture) {
+        auto& operation = m_events[m_entry_count - 1];
+        // Bayou payloads hold the code and its inputs in `Words`; a mini-runtime record holds `record_words` after it.
+        const auto mini = m_abi == mini_abi;
+        const std::size_t capacity = mini ? record_words + 1 : Words;
+        const std::size_t elements = mini && capture.payload_word ? record_words : 64;
+        const auto random = capture.payload_word == 0;
+
+        if (m_capture_count == Captures || capture.code == 0 || capture.count == 0 || capture.count > elements ||
+            capture.min > capture.max || (random && operation.entry != Entry::Event) ||
+            (!random && (capture.payload_word != operation.input_words + 1u || capture.count >= capacity ||
+                         capture.payload_word > capacity - capture.count ||
+                         operation.stable.authorization != Authorization::None)))
+            throw std::runtime_error("invalid capture descriptor");
+
+        for (const auto& previous : captures(operation)) {
+            if (previous.code == capture.code)
+                throw std::runtime_error("duplicate capture code");
+        }
+
+        m_captures[m_capture_count++] = capture;
+        ++operation.capture_count;
+
+        if (!random)
+            operation.input_words += capture.count;
+    }
+
+    /// Data words of request (`Entry::Request`) or notification (`Entry::Reaction`) `type` as this class declared it.
+    std::size_t message_words(Entry entry, std::uint32_t type) const {
+        std::size_t words = 0;
+        for (std::size_t i = 0; i < m_layout_count; ++i) {
+            if (m_layouts[i].entry == entry && m_layouts[i].type == type)
+                words += m_layouts[i].count;
+        }
+
+        return words;
+    }
+
+    /// The entry index a mini-runtime call runs.
+    std::optional<std::size_t> find(Entry entry, std::uint32_t code) const {
+        if (entry == Entry::Event)
+            return code == 0 || code > m_event_count ? std::nullopt : std::optional<std::size_t>(code - 1);
+
+        for (std::size_t i = m_event_count; i < m_entry_count; ++i) {
+            if (m_events[i].entry == entry && m_events[i].type == code)
+                return i;
+        }
+
+        return std::nullopt;
     }
 
     std::span<const RandomCapture> captures(const Event& event) const {
         return std::span(m_captures).subspan(event.capture_begin, event.capture_count);
     }
 
+    /// Words the adapter supplies for an event: its recorded inputs other than the board's reads.
+    static std::size_t adapter_words(const Event& event) {
+        return event.input_words - event.observed;
+    }
+
+    /// Whether `words` are an entry's recorded words: its inputs in their ranges, then the time word if timed.
+    bool valid_words(const Event& event, std::span<const std::uint32_t> words) const {
+        if (words.size() != event.input_words + std::size_t{event.timed})
+            return false;
+
+        return valid_inputs(event, words);
+    }
+
+    /// Whether the recorded inputs at the front of `words` are in their declared ranges.
+    bool valid_inputs(const Event& event, std::span<const std::uint32_t> words) const {
+        for (const auto& descriptor : captures(event)) {
+            for (std::size_t i = 0; descriptor.payload_word && i < descriptor.count; ++i) {
+                const auto value = words[descriptor.payload_word - 1 + i];
+                if (value < descriptor.min || value > descriptor.max)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Complete event `code`'s record in `out`, whose front holds the adapter's words: the board's reads after them,
+     * then its game time if timed. Nothing if a word is out of its range.
+     */
+    std::optional<Call> complete(std::uint32_t code, const State& state, std::uint32_t game_time, const Reads& reads,
+                                 RecordWords out) const {
+        const auto& event = m_events[code - 1];
+
+        for (std::size_t i = 0; i < m_observation_count; ++i) {
+            const auto& observation = m_observations[i];
+            const auto& descriptor = m_captures[observation.capture];
+            if (observation.capture < event.capture_begin ||
+                observation.capture >= event.capture_begin + event.capture_count)
+                continue;
+
+            const auto slot = observation.slot_field ? state[observation.slot_field - 1u] : observation.slot;
+            out[descriptor.payload_word - 1] = observation.kind == Observation::Environment
+                                                   ? reads.lvar(observation.code, slot)
+                                                   : reads.neighborhood(observation.kind, observation.code);
+        }
+
+        if (event.timed)
+            out[event.input_words] = game_time;
+
+        const auto words = out.first(event.input_words + std::size_t{event.timed});
+        if (!valid_inputs(event, words))
+            return std::nullopt;
+
+        return Call{.entry = Entry::Event, .code = code, .words = words};
+    }
+
+    /// Whether a Bayou payload is a valid event; a mini-runtime class has none, its records being larger.
     bool valid_payload(const Payload& payload) const {
-        if (payload[0] == 0 || payload[0] > m_event_count)
+        if (m_abi != bayou_abi || payload[0] == 0 || payload[0] > m_event_count)
             return false;
 
         const auto& event = m_events[payload[0] - 1];
-        for (const auto& descriptor : captures(event)) {
-            if (descriptor.payload_word) {
-                for (std::size_t i = 0; i < descriptor.count; ++i) {
-                    const auto value = payload[descriptor.payload_word + i];
-                    if (value < descriptor.min || value > descriptor.max)
-                        return false;
-                }
-            }
-        }
+        if (!valid_inputs(event, std::span(payload).subspan(1)))
+            return false;
 
         for (std::size_t i = event.input_words + 1u + event.timed + m_creation; i < Words; ++i) {
             if (payload[i] != 0)
@@ -804,14 +1309,14 @@ class JsGame {
     }
 
     std::uint32_t event_time() const {
-        if (!m_payload)
+        if (m_entry == no_entry)
             throw std::runtime_error("event time outside event");
 
-        const auto index = recorded_time_word(*m_payload);
-        if (index == Words)
+        const auto& event = m_events[m_entry];
+        if (!event.timed)
             throw std::runtime_error("event does not record its time");
 
-        return (*m_payload)[index];
+        return m_words[event.input_words];
     }
 
     std::uint32_t read(std::uint32_t index) const {
@@ -830,10 +1335,10 @@ class JsGame {
     }
 
     std::uint32_t capture(std::uint32_t code, std::uint32_t element) const {
-        if (!m_payload)
+        if (m_entry == no_entry)
             throw std::runtime_error("capture outside event");
 
-        for (const auto& descriptor : captures(m_events[(*m_payload)[0] - 1])) {
+        for (const auto& descriptor : captures(m_events[m_entry])) {
             if (descriptor.code != code)
                 continue;
 
@@ -841,16 +1346,102 @@ class JsGame {
                 break;
 
             if (descriptor.payload_word)
-                return (*m_payload)[descriptor.payload_word + element];
+                return m_words[descriptor.payload_word - 1 + element];
 
             if (m_context.id.sequence == 0)
                 break;
 
-            return detail::bounded_capture(detail::capture_word(m_context, (*m_payload)[0], code, element),
-                                           descriptor.min, descriptor.max);
+            return detail::bounded_capture(
+                detail::capture_word(m_context, static_cast<std::uint32_t>(m_entry + 1), code, element),
+                descriptor.min, descriptor.max);
         }
 
         throw std::runtime_error("invalid event capture");
+    }
+
+    /// The running mini-runtime LVar `target`, and its slot index; outside one, or for a bad slot, it throws.
+    std::pair<const Lvar&, std::uint32_t> lvar_slot(std::uint32_t target, std::uint32_t slot) const {
+        if (!m_reads || target >= m_target_count)
+            throw std::runtime_error("LVar access outside a mini-runtime rule");
+
+        const auto& lvar = m_lvars[target];
+        if (slot < lvar.first || slot - lvar.first >= lvar.slots)
+            throw std::runtime_error("LVar slot out of range");
+
+        return {lvar, slot - lvar.first};
+    }
+
+    /// An environment LVar's joined value from `Reads`, reported to `Effects`; a local one is this class's own word.
+    std::uint32_t lvar_value(std::uint32_t target, std::uint32_t slot) const {
+        const auto [lvar, index] = lvar_slot(target, slot);
+        const auto& definition = m_target_definitions[target];
+        if (!definition.external)
+            return (*m_state)[lvar.component + index];
+
+        const auto value = m_reads->lvar(definition.field.code, slot);
+        m_effects->read(definition.field.code, slot, value);
+        return value;
+    }
+
+    void contribute(std::uint32_t target, std::uint32_t slot, std::uint32_t value) {
+        const auto [lvar, index] = lvar_slot(target, slot);
+        if (!m_mutable || lvar.component == no_component)
+            throw std::runtime_error("LVar contribution outside action or without a component");
+
+        auto& component = (*m_state)[lvar.component + index];
+        const auto& bounds = m_target_definitions[target].field.bounds;
+
+        switch (lvar.kind) {
+        case LvarKind::Flag:
+            m_valid = m_valid && value == 1;
+            break;
+        case LvarKind::Max:
+            m_valid = m_valid && value >= bounds.min && value <= bounds.max;
+            break;
+        case LvarKind::Counter:
+        case LvarKind::Keyed:
+            m_valid = m_valid && value <= 0xffffffffu - component;
+            break;
+        }
+
+        if (!m_valid)
+            return;
+
+        component = lvar.kind == LvarKind::Max ? std::max(component, value)
+                    : lvar.kind == LvarKind::Flag ? 1u
+                                                  : component + value;
+    }
+
+    /// A request (`Entry::Request`) or notification (`Entry::Reaction`) from a mini-runtime action, in its layout.
+    void emit(Entry entry, std::uint32_t type, jac::Array data) {
+        if (!m_mutable || !m_effects)
+            throw std::runtime_error("message outside a mini-runtime action");
+
+        const auto words = message_words(entry, type);
+        if (words == 0 || data.length() != words)
+            throw std::runtime_error("undeclared message or wrong data length");
+
+        std::array<std::uint32_t, record_words> buffer{};
+        std::size_t at = 0;
+
+        for (std::size_t i = 0; i < m_layout_count; ++i) {
+            const auto& layout = m_layouts[i];
+            if (layout.entry != entry || layout.type != type)
+                continue;
+
+            for (std::uint32_t j = 0; j < layout.count; ++j, ++at) {
+                buffer[at] = word(data.get<double>(static_cast<std::uint32_t>(at)));
+                m_valid = m_valid && buffer[at] >= layout.min && buffer[at] <= layout.max;
+            }
+        }
+
+        if (!m_valid)
+            return;
+
+        if (entry == Entry::Request)
+            m_effects->request(type, std::span(buffer).first(words));
+        else
+            m_effects->notify(type, std::span(buffer).first(words));
     }
 
     bool run(State& state, const Payload& payload, const ExecutionContext& context, unsigned phase) {
@@ -862,7 +1453,8 @@ class JsGame {
 
         auto candidate = state;
         Invocation active(*this, candidate);
-        m_payload = &payload;
+        m_entry = payload[0] - 1u;
+        m_words = std::span(payload).subspan(1);
         m_context = context;
         m_valid = true;
         m_machine.resetWatchdog();
@@ -905,6 +1497,9 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
 
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
+
+    if (game->abi() != static_cast<std::uint32_t>(index.execution))
+        throw std::runtime_error("class logic does not match the package's execution ABI");
 
     // A pausable game's events record when they were made, so an authority can skip those made while paused.
     if (index.allow_pause) {

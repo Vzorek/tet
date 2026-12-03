@@ -195,7 +195,7 @@ const errors = [
       owner.registerEvent("spend", root.state.storm.atLeast(5), action, action);
       export default definePackage({ root: "full", classes: [root, owner] });
     `,
-    expected: /Test a numeric scalar field on this device class/,
+    expected: /error GAME1011: A class reads another class.s fields only through observe or an LVar threshold/,
   },
   {
     title: "a conjunction of two stock predicates",
@@ -219,7 +219,7 @@ const errors = [
       owner.registerEvent("deliver", sequence(root.state.shipments.add(1), root.state.railOpen.raise()));
       export default definePackage({ root: "full", classes: [root, owner] });
     `,
-    expected: /supports at most 1 updates/,
+    expected: /without a merge action needs a mini game; this package declares root: "full"/,
   },
 ];
 
@@ -227,7 +227,7 @@ for (const { title, source, expected } of errors) {
   test(`rejects ${title} before emitting a workload`, async () => {
     await buildScenario(source, result => {
       assert.equal(result.files.length, 0, reports(result));
-      assert.match(reports(result), /error GAME1003/);
+      assert.match(reports(result), /error GAME10(03|11)/);
       assert.match(reports(result), expected);
     });
   });

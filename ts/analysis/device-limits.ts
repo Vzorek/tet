@@ -1,5 +1,6 @@
 import type ts from "typescript";
-import type { NativeGame } from "./native-model.js";
+import type { NativeGame, RootRequest } from "./native-model.js";
+import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
@@ -15,6 +16,10 @@ export const deviceLimits = {
   payloadWords: 8,
   /** Capture definitions over all events of one class. */
   captures: 64,
+  /** Mini runtime: words of one record after its code (inputs, reads, game time); the frame check keeps within it. */
+  recordWords: 182,
+  /** Mini runtime: slots of one KeyedCounter. */
+  keyedSlots: 16,
 } as const;
 
 export interface DeviceLimitProblem {
@@ -25,9 +30,12 @@ export interface DeviceLimitProblem {
 
 /**
  * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
- * records its creation time on the session clock, one more payload word.
+ * records its creation time on the session clock, one more payload word. A mini-runtime class (package ABI 2) has
+ * the limits of `miniLimitProblems` instead of the 8-word payload.
  */
-export function deviceLimitProblems(game: NativeGame, pausable = false): DeviceLimitProblem[] {
+export function deviceLimitProblems(
+  game: NativeGame, pausable = false, mini?: { requests: readonly RootRequest[] },
+): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {
@@ -35,6 +43,8 @@ export function deviceLimitProblems(game: NativeGame, pausable = false): DeviceL
   };
   over(game.fields.length, deviceLimits.fields, "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
+  if (mini) return [...problems, ...miniLimitProblems(game, mini.requests)];
+
   over(game.operations.length, deviceLimits.events, "events");
   over(game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0), deviceLimits.captures,
     "captures in all events");
@@ -54,5 +64,31 @@ export function deviceLimitProblems(game: NativeGame, pausable = false): DeviceL
       });
     }
   }
+  return problems;
+}
+
+/**
+ * The mini runtime's per-class limits. A record's size is the one-frame check's (GAME1013), which also keeps it
+ * within `recordWords`; instead the class's own LVar component words share the state with its scalar fields, and
+ * request rules and reactions are handler entries with captures, like events.
+ */
+function miniLimitProblems(game: NativeGame, requests: readonly RootRequest[]): DeviceLimitProblem[] {
+  const problems: DeviceLimitProblem[] = [];
+  const name = game.classInfo?.name ?? "game";
+  const over = (count: number, limit: number, what: string) => {
+    if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a board accepts at most ${limit}` });
+  };
+  const components = ownComponents(game).reduce((sum, index) => sum + targetSlots(game.targets[index]), 0);
+  over(game.fields.length + components, deviceLimits.fields, "state words (scalar fields and its own LVar components)");
+  for (const target of game.targets) over(targetSlots(target), deviceLimits.keyedSlots, `slots in KeyedCounter ${target.name}`);
+  const rules = game.requests ?? [];
+  const reactions = game.reactions ?? [];
+  over(game.operations.length + rules.length + reactions.length, deviceLimits.events, "events, request rules and reactions");
+  const notifications = game.package?.notifications ?? [];
+  const captures = game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
+    rules.reduce((sum, rule) => sum + rule.captures.length, 0) +
+    reactions.reduce((sum, reaction) => sum + notifications.find(item => item.code === reaction.notification)!.data.length, 0);
+  over(captures, deviceLimits.captures, "captures in all events, request rules and reactions");
+  over(messageLayouts(game, requests).length, deviceLimits.captures, "data groups in the requests it sends and notifications it emits");
   return problems;
 }

@@ -43,7 +43,12 @@ class Device {
             detail::Reader in{.bytes = bytes, .offset = 4};
             m_saved_time = in.get(8);
             m_journal_run = in.get(8);
-            m_register = decode_register(std::span(bytes).subspan(in.offset));
+            m_register = decode_register(in);
+            // Absent in records written before the flag existed.
+            m_restart_paused = in.remaining() != 0 && in.get(1) != 0;
+
+            if (in.remaining() != 0)
+                throw std::runtime_error("trailing bytes in run control");
         }
 
         m_restarted = commands_session();
@@ -293,9 +298,10 @@ class Device {
     unsigned m_clock_copies = 0;               ///< Copies of it heard, the first included.
     std::optional<std::uint64_t> m_forward_ms; ///< When to pass it on, unless enough copies were heard by then.
     std::size_t m_forwarded = 0;
-    bool m_push_due = false;     ///< A command not pushed yet.
-    bool m_register_due = false; ///< The Trickle timer's turn came and found too few agreeing neighbours.
-    bool m_announce_due = false; ///< The root's clock announcement for this Trickle interval.
+    bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
+    bool m_push_due = false;       ///< A command not pushed yet.
+    bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
+    bool m_announce_due = false;   ///< The root's clock announcement for this Trickle interval.
     Sender<true> m_commands;
     Sender<false> m_neighbours;
 
@@ -346,9 +352,11 @@ class Device {
     }
 
     /// An operator's start or pause. The last two boundaries are kept for a root restart's pause and the start
-    /// after it; see tet/docs/runtime.md#paused-events.
+    /// after it, so a start right after a restart pause may use them; see tet/docs/runtime.md#paused-events.
     void operator_toggle(Timeline& timeline, std::uint64_t local_ms) {
-        if (timeline._boundaries.size() >= Timeline::operator_boundaries)
+        const bool after_restart = m_restart_paused && !timeline.running();
+
+        if (timeline._boundaries.size() >= Timeline::operator_boundaries && !after_restart)
             throw std::runtime_error("too many pauses in one run");
 
         timeline.toggle(m_clock.now(local_ms));
@@ -402,7 +410,7 @@ class Device {
 
         auto next = m_register;
         next.timeline.toggle(m_last_alive.value_or(m_clock.now(*m_boot_ms)));
-        command(std::move(next), local_ms);
+        command(std::move(next), local_ms, true);
     }
 
     void begin_command(std::uint64_t local_ms) {
@@ -433,9 +441,10 @@ class Device {
         return std::max(time, m_register.timeline._boundaries.back());
     }
 
-    void command(Register next, std::uint64_t local_ms) {
+    /// @param restart_pause Whether this is a root restart's pause, which lets the operator's next start through.
+    void command(Register next, std::uint64_t local_ms, bool restart_pause = false) {
         ++next.seq;
-        adopt(std::move(next));
+        adopt(std::move(next), restart_pause);
         m_trickle.reset(local_ms);
         m_push_due = true;
     }
@@ -600,7 +609,8 @@ class Device {
     }
 
     /// The clock is stored with the register, so that neither can push the other out of the log.
-    void store(const Register& state, std::uint64_t time) {
+    /// The record ends with one byte: whether the register's last pause was a root restart's.
+    void store(const Register& state, std::uint64_t time, std::optional<bool> restart_paused = std::nullopt) {
         std::vector<std::uint8_t> bytes;
         detail::put(bytes, control_format, 4);
         detail::put(bytes, time, 8);
@@ -608,6 +618,7 @@ class Device {
 
         const auto encoded = encode(state);
         bytes.insert(bytes.end(), encoded.begin(), encoded.end());
+        detail::put(bytes, restart_paused.value_or(m_restart_paused), 1);
         m_control.push(bytes, true);
     }
 
@@ -623,12 +634,13 @@ class Device {
     }
 
     /// Stored before it takes effect, so a restart never falls back to the previous command.
-    void adopt(Register next) {
+    void adopt(Register next, bool restart_pause = false) {
         if (next.run == 0 || next.run > UINT32_MAX ||
             encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
             throw std::runtime_error("run register exceeds packet or identity limit");
 
-        store(next, m_saved_time);
+        store(next, m_saved_time, restart_pause);
+        m_restart_paused = restart_pause;
 
         const bool switched = next.run != m_register.run;
         m_register = std::move(next);

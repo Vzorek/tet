@@ -9,11 +9,11 @@ import { loadProject } from "./project.js";
 import { capacityProblems, encodeRuntimePackage, type RuntimePackage } from "./runtime-package.js";
 import { adapterTables, bundleAdapters, type AdapterEntry } from "./adapter-bundle.js";
 import type { SetupKeyHash } from "./setup-keys.js";
-import { runtimeGameSource } from "./runtime-game.js";
+import { miniGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
-import { verifyScopedGame, applyScopedVerification, type ScopedOperationVerification } from "./scoped-verification.js";
+import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
 
 const maxU32 = 0xffff_ffff;
@@ -47,6 +47,8 @@ export interface NativeBuildResult {
   diagnostics: readonly ts.Diagnostic[];
   files: readonly string[];
   verification?: readonly ScopedOperationVerification[];
+  /** The root class's `once` notifications and field reports, when the package has a root class. */
+  rootVerification?: ScopedRootVerification;
 }
 
 function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
@@ -93,29 +95,41 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   let classes: Game[] | undefined;
   try {
     classes = readDeviceClasses(program, options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles, diagnostics,
-      { setupKeyHash: options.setupKeyHash });
+      { setupKeyHash: options.setupKeyHash, allowPause: options.runtimePackage?.allowPause });
     if (!classes) game = await readGame(program, options, diagnostics);
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
-    diagnostics.push(diagnostic(error.node, 1003, error.message));
+    diagnostics.push(diagnostic(error.node, error.code, error.message));
     return { diagnostics, files: [] };
   }
   if (diagnostics.some(isError)) return { diagnostics, files: [] };
-  const verification: ScopedOperationVerification[] = [];
-  for (const scoped of classes ?? []) {
-    const results = await verifyScopedGame(scoped, { timeoutMs: options.timeoutMs });
-    applyScopedVerification(scoped, results, diagnostics);
-    verification.push(...results);
+  // The whole package at once: what one class sends bounds what another reads (scoped-verification.md).
+  const scopedPackage = await verifyScopedPackage(classes ?? [], { timeoutMs: options.timeoutMs });
+  const verification = scopedPackage.classes.flat();
+  for (const [index, scoped] of (classes ?? []).entries()) applyScopedVerification(scoped, scopedPackage.classes[index], diagnostics);
+  const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
+  if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
+  const rootVerification = scopedPackage.root;
+  // A mini package that uses the mini runtime's constructs is emitted for it, as ABI 2. A full package cannot use
+  // them until the root class runs in full games (step 8), nor can the native reference backend.
+  const unbuilt = (classes ?? []).map(miniRuntimeConstruct).find(item => item);
+  const mini = !!unbuilt && classes?.[0]?.package?.kind === "mini";
+  if (unbuilt && (!mini || options.backend !== "runtime")) {
+    const message = `${unbuilt.message} ${mini
+      ? "The native reference backend cannot emit it; build with the runtime backend."
+      : "A full-root game cannot have it until the root class runs in full games (tet/docs/mini-root-games.md, step 8)."}`;
+    diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
+    return { diagnostics, files: [], verification, rootVerification };
   }
 
-  if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
+  if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
   const output = resolve(outDir);
   if (options.backend === "runtime") {
     const games = classes ?? [game!];
     const pause = pausePolicy(games[0].package, options.runtimePackage);
     if (typeof pause === "string") {
       diagnostics.push(packageDiagnostic(pause));
-      return { diagnostics, files: [], verification };
+      return { diagnostics, files: [], verification, rootVerification };
     }
     const allowPause = pause.allowPause;
     // A stable contribution is irreversible once made, so a pausable game, which discards, could not take one back.
@@ -125,15 +139,17 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         const message = `${operation.name}: a pausable game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
         return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
       }));
-      return { diagnostics, files: [], verification };
+      return { diagnostics, files: [], verification, rootVerification };
     }
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
-    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause)), ...layouts.flatMap(layout => layout.problems)];
+    const requests = games.flatMap(g => g.requests ?? []);
+    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, mini ? { requests } : undefined)),
+      ...layouts.flatMap(layout => layout.problems)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
         problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
-      return { diagnostics, files: [], verification };
+      return { diagnostics, files: [], verification, rootVerification };
     }
     const files = games.map(g => resolve(output, g.classInfo ? `class-${g.classInfo.code}.js` : "game.js"));
     const metadata = options.runtimePackage ?? { name: basename(dirname(resolve(project))), revision: 1 };
@@ -146,10 +162,10 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       authoringFiles: options.authoringFileName ? [resolve(options.authoringFileName)] : authoringFiles,
     });
     diagnostics.push(...bundled.diagnostics);
-    if (diagnostics.some(isError)) return { diagnostics, files: [], verification };
-    const sources = games.map(runtimeGameSource);
+    if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
+    const sources = games.map(g => mini ? miniGameSource(g, requests) : runtimeGameSource(g));
     const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
-      requiredRoot: requiredRoot(games),
+      requiredRoot: requiredRoot(games), ...(mini ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
@@ -161,14 +177,14 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     const capacity = capacityProblems(runtimePackage);
     if (capacity.length) {
       diagnostics.push(...capacity.map(packageDiagnostic));
-      return { diagnostics, files: [], verification };
+      return { diagnostics, files: [], verification, rootVerification };
     }
     let bytes: Uint8Array;
     try {
       bytes = encodeRuntimePackage(runtimePackage);
     } catch (error) {
       diagnostics.push(packageDiagnostic(error instanceof Error ? error.message : String(error)));
-      return { diagnostics, files: [], verification };
+      return { diagnostics, files: [], verification, rootVerification };
     }
     const adapterFiles = bundled.adapters.map(adapter => resolve(output,
       `adapter-${encodeURIComponent(adapter.className)}-${encodeURIComponent(adapter.hardware)}.js`));
@@ -178,7 +194,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     files.push(...adapterFiles);
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
-    return { diagnostics, files, verification };
+    return { diagnostics, files, verification, rootVerification };
   }
   // The reference backend has no recorded game time; omitting a timer guard would change the game.
   const timers = (classes ?? []).flatMap(g => g.operations.filter(operation => operation.timed));
@@ -187,7 +203,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       const message = `${operation.name}: timers require the runtime backend; the native reference backend records no game time.`;
       return operation.sourceNode ? diagnostic(operation.sourceNode, 1003, message) : packageDiagnostic(message);
     }));
-    return { diagnostics, files: [], verification };
+    return { diagnostics, files: [], verification, rootVerification };
   }
   const files = [resolve(output, "game.hpp"), resolve(output, "game.js")];
   const header = classes ? cppClasses(classes) : cppGame(game!);
@@ -195,6 +211,32 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   await mkdir(output, { recursive: true });
   await Promise.all([writeFile(files[0], header, "utf8"), writeFile(files[1], javascript, "utf8")]);
   return { diagnostics, files, ...(classes ? { verification } : {}) };
+}
+
+/**
+ * The first construct of a class that only the mini runtime can run, if any. A mini package that has one is emitted
+ * for the mini runtime (package ABI 2, tet/docs/mini-root-games.md step 4); a full package cannot have one until the
+ * root class runs in full games (step 8), and the native reference backend never emits them.
+ */
+function miniRuntimeConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
+  const name = game.classInfo?.name ?? "game";
+  const later = "the mini runtime";
+  const note = game.package?.notifications?.[0];
+  if (note) return { node: note.sourceNode, message: `Notification "${note.name}" needs ${later}.` };
+  const request = game.requests?.[0];
+  if (request) return { node: request.sourceNode, message: `Request "${request.name}" needs ${later}.` };
+  const reaction = game.reactions?.[0];
+  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} needs ${later}.` };
+  const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
+  if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs ${later}.` };
+  for (const operation of game.operations) {
+    const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
+      : operationPredicates(game, operation).some(item => item.source === "atMost") ? "an atMost guard"
+      : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
+      : operation.apply.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "notify")
+        ? "a contribution or request inside its action" : undefined;
+    if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs ${later}.` };
+  }
 }
 
 /**
@@ -479,7 +521,7 @@ function cppTables(game: Game): string[] {
       lines.push(`inline constexpr std::array<Action, ${operation[key].length}> ${key}_${number}{{`);
       for (const action of operation[key]) {
         // Schedules read recorded game time, which this backend lacks; the build refuses timed events before here.
-        if (action.kind === "schedule") throw Error("schedules require the runtime backend");
+        if (!isUpdate(action)) throw Error(`${action.kind} requires the runtime backend`);
         const update = { add: "Add", subtract: "Subtract", subtractClamped: "SubtractClamped", set: "Set" }[action.kind];
         const capture = action.capture
           ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
@@ -558,7 +600,7 @@ function jsGame(instructions: object): string {
 }
 
 function numericAction(action: Action): number[] {
-  if (action.kind === "schedule") throw Error("schedules require the runtime backend");
+  if (!isUpdate(action)) throw Error(`${action.kind} requires the runtime backend`);
   const update = { add: 1, subtract: 2, subtractClamped: 3, set: 4 }[action.kind];
   return [
     action.code, update, action.value,
@@ -598,7 +640,7 @@ function numericSetup(field: ScopedField): number[] {
 function numericBinding(field: ScopedField): number[] {
   return [
     field.ownerClass!, field.fieldCode!,
-    scopes[field.scope!], sections[field.section!], codecs["kind" in field ? field.kind : field.codecKind!],
+    scopes[field.scope!], sections[field.section!], codecs["kind" in field ? field.kind as "flag" | "counter" : field.codecKind!],
     ...fieldBounds(field),
   ];
 }
@@ -852,4 +894,9 @@ function cppClasses(games: Game[]): string {
     "}",
     "",
   ].join("\n");
+}
+
+/** A scalar field update, the only actions the native reference backend has; the build refuses the others first. */
+function isUpdate(action: Action): action is Action & { kind: "add" | "subtract" | "subtractClamped" | "set" } {
+  return action.kind === "add" || action.kind === "subtract" || action.kind === "subtractClamped" || action.kind === "set";
 }

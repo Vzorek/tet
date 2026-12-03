@@ -29,7 +29,8 @@ namespace bricks::tet {
  * root requirement (0 = legacy, 1 = runtime Bayou JS). Versions 1 and 2 remain supported.
  */
 struct Package {
-    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1 };
+    /// Legacy and BayouJs in versions 3 and 4; Mini (the mini runtime's generated exports) only in version 4.
+    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1, Mini = 2 };
 
     /**
      * @brief Per-device value a class declares with `configuredChoice`.
@@ -204,7 +205,7 @@ struct PackageSource {
  * @brief Everything in a version 4 package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1),
+ * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 mini),
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
@@ -336,6 +337,9 @@ struct PackageIndex {
     /// Whether the root may pause a run. A pausable game discards events made during a pause; see runtime.md.
     bool allow_pause = false;
     RootType required_root = RootType::Mini;
+    /// BayouJs: classes run on Bayou replicas. Mini: they use the mini runtime's exports (requests, notifications,
+    /// reactions, LVars), which firmware before ABI 2 does not have. See tet/docs/game-build.md#mini-or-full.
+    Package::Execution execution = Package::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
     std::vector<Environment> environment;
@@ -711,8 +715,13 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     out.required_root = static_cast<RootType>(root);
 
-    if (in.get(1) != static_cast<std::uint8_t>(Package::Execution::BayouJs))
+    const auto execution = in.get(1);
+
+    if (execution != static_cast<std::uint8_t>(Package::Execution::BayouJs) &&
+        execution != static_cast<std::uint8_t>(Package::Execution::Mini))
         throw std::runtime_error("unsupported package execution ABI");
+
+    out.execution = static_cast<Package::Execution>(execution);
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
     detail::read_keys(in, out);

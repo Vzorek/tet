@@ -133,7 +133,7 @@ test("schedule and due are checked at build time", async () => {
 player.registerEvent("ring", all(due(), player.state.rings.atLeast(0)), ring, ring);
 `), "");
   assert.match(await buildErrors(`player.registerEvent("ring", due(), ring, ring);\n`),
-    /Event "ring" uses due\(\) but no event schedules it/);
+    /Event "ring" uses due\(\) but no event or reaction schedules it/);
   assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
 player.registerEvent("ring", player.state.rings.atLeast(0), ring, ring);
 `), /Event "ring" is not a scheduled event of this class; guard it with due\(\)/);

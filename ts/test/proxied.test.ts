@@ -116,7 +116,7 @@ truck.registerEvent("wide", wide, truck.state.cargo.atLeast(0), truck.state.carg
   await refused(truck(cargo, loadEvent, `{ hosts: ["ghost"] }`), /host "ghost" is not a device class/);
   await refused(truck(cargo, loadEvent, `{ hosts: ["truck"] }`), /host "truck" is itself proxied/);
   await refused(truck(cargo, loadEvent, `{ hosts: [] }`), /at least one host class/);
-  await refused(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"mini"`), /reports through the full root/);
+  await refused(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"mini"`), /error GAME1011: A mini game cannot have proxied class "truck": cards report through a full root/);
   await refused(truck(`team: local.number({ min: 0, max: 3 }, setup.fromBundle("team"))`, ""), /reads a setup row; a card has none/);
   await refused(truck(`score: global.number(0)`, ""), /is global; a card has no radio/);
 });

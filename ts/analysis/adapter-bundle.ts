@@ -46,7 +46,9 @@ export interface BundledAdapter {
 export function adapterTables(game: NativeGame): AdapterTables {
   const tables: AdapterTables = { className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {} };
   for (const [index, operation] of game.operations.entries()) {
-    const inputs = (operation.captures ?? []).reduce((words, capture) => words + (capture.payloadWord ? capture.count : 0), 0);
+    // The board records reads (observe) itself, after the inputs the adapter supplies.
+    const inputs = (operation.captures ?? []).reduce((words, capture) =>
+      words + (capture.payloadWord && !capture.observe ? capture.count : 0), 0);
     tables.events[operation.name] = [index + 1, inputs];
   }
   for (const [index, field] of game.fields.entries()) {

@@ -445,46 +445,89 @@ void timeline_cap() {
     using bricks::tet::RegisterPacket;
     using bricks::tet::Timeline;
 
-    esp_partition_t control{4 * 4096};
-    esp_partition_t journal{4 * 4096};
-    std::mt19937_64 random(7);
-    const auto boot = [&] {
-        return std::make_unique<Device>(
-            &control, &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](std::uint64_t) {});
+    struct Root {
+        esp_partition_t control{4 * 4096};
+        esp_partition_t journal{4 * 4096};
+        std::mt19937_64 random{7};
+        std::unique_ptr<Device> device;
+        std::uint64_t now = 0;
+
+        /// Boots and polls until the clock is defined again, which is when a restart pauses a running run.
+        void boot() {
+            device.reset();
+            device = std::make_unique<Device>(
+                &control, &journal, 0x100, Router::max_payload_size, true, [this] { return random(); },
+                [](std::uint64_t) {});
+            now = 0;
+            device->poll(now);
+            now = 2'500;
+            device->poll(now);
+        }
+
+        /// Operator starts and pauses until the timeline has `count` boundaries.
+        void operate(std::size_t count) {
+            while (boundaries() < count)
+                toggle();
+        }
+
+        void toggle() {
+            now += 100;
+
+            if (device->active())
+                device->pause(now);
+            else
+                device->start(now);
+        }
+
+        /// Why the operator's next start or pause is refused, or empty if it was made.
+        std::string refusal() {
+            const auto before = device->state();
+
+            try {
+                toggle();
+            } catch (const std::exception& error) {
+                require(device->state() == before, "a refused command changes nothing");
+                return error.what();
+            }
+
+            return {};
+        }
+
+        std::size_t boundaries() const {
+            return device->state().timeline._boundaries.size();
+        }
     };
 
-    auto device = boot();
-    std::uint64_t now = 0;
-    device->load_session(session, 1, now);
+    Root ordinary;
+    ordinary.boot();
+    ordinary.device->load_session(session, 1, ordinary.now);
+    ordinary.operate(Timeline::operator_boundaries);
+    require(!ordinary.device->active(), "the operator's pause on the 30th boundary is allowed");
+    require(ordinary.refusal() == "too many pauses in one run", "an ordinary start from 30 is refused");
 
-    while (device->state().timeline._boundaries.size() < Timeline::operator_boundaries - 1) {
-        now += 100;
+    Root restarted;
+    restarted.boot();
+    restarted.device->load_session(session, 1, restarted.now);
+    restarted.operate(Timeline::operator_boundaries - 1);
+    require(restarted.device->active(), "the operator's start on the 29th boundary is allowed");
 
-        if (device->active())
-            device->pause(now);
-        else
-            device->start(now);
-    }
-
-    require(device->active(), "the operator's last start is allowed");
-
-    device = boot();
-    device->poll(0);
-    device->poll(2'500);
-    const auto restarted = device->state();
-    require(restarted.timeline._boundaries.size() == Timeline::operator_boundaries && !device->active(),
+    restarted.boot();
+    require(restarted.boundaries() == Timeline::operator_boundaries && !restarted.device->active(),
             "a root restart pauses the run on a kept boundary");
 
+    // The flag is stored with the register, so another restart while paused keeps it.
+    restarted.boot();
+    require(restarted.refusal().empty() && restarted.device->active() &&
+                restarted.boundaries() == Timeline::operator_boundaries + 1,
+            "the operator's start after a restart pause takes the second kept boundary");
+    require(restarted.refusal() == "too many pauses in one run", "an ordinary pause from 30 is refused");
+
+    restarted.boot();
+    require(restarted.boundaries() == Timeline::max_boundaries && !restarted.device->active(),
+            "another restart pauses on the last boundary");
+    require(restarted.refusal() == "too many pauses in one run", "after which the run needs a new run");
+
     std::string refusal;
-
-    try {
-        device->start(3'000);
-    } catch (const std::exception& error) {
-        refusal = error.what();
-    }
-
-    require(refusal == "too many pauses in one run" && device->state() == restarted,
-            "the operator's start after it is refused; the run needs a new run");
 
     bricks::tet::Register full{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
 

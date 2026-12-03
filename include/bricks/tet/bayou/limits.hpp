@@ -20,6 +20,11 @@ inline constexpr std::size_t events = 64;
 inline constexpr std::size_t payload_words = 8;
 /// Capture definitions of one class over all its events.
 inline constexpr std::size_t captures = 64;
+/// Words of one mini-runtime record after its code: recorded inputs, reads and game time. A record's varint words take
+/// at most 182 bytes of a 184-byte datagram, so it never decodes to more. See tet/docs/mini-root-games.md.
+inline constexpr std::size_t record_words = 182;
+/// Slots of one KeyedCounter LVar: the values of its setup key.
+inline constexpr std::size_t keyed_slots = 16;
 /// Members of one owner history: the root and the owner.
 inline constexpr std::size_t members = 2;
 /// Operation slots of one owner history (RAM). Checkpoint bytes, not slots, decide how many are admitted.
