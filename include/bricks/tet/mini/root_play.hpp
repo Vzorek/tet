@@ -1,10 +1,12 @@
 #pragma once
 
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/mini/ack_batch.hpp"
 #include "bricks/tet/mini/frames.hpp"
 #include "bricks/tet/mini/notice_feed.hpp"
-#include "bricks/tet/mini/root_log.hpp"
+#include "bricks/tet/mini/per_owner.hpp"
+#include "bricks/tet/mini/root_records.hpp"
 #include "bricks/tet/mini/state_carrier.hpp"
 
 #include <algorithm>
@@ -25,14 +27,21 @@ namespace bricks::tet::mini {
  * Per owner it keeps the last request sequence applied: one at or below it is a duplicate (acknowledged again), the
  * next is applied, a gap drops the rest of the frame. Applying runs the class's rule over root state, the request's
  * data and the LVar values, which are the joined table floored by the largest value any journaled record read, so reads
- * never decrease across a restart. The record is journaled, a false guard included, before the state changes, the
- * notification goes out or the ack is batched; the owner's sequence or the root event count is committed with the
- * state, so a checkpoint right after holds it. Replay commits the same way but hands out no notification. When the
- * journal is full, or a record or checkpoint exceeds its bound, the root stops acknowledging. See
+ * never decrease across a restart. The `Q` or `E` record is journaled in the device journal, a false guard included,
+ * before the state changes, the notification goes out or the ack is batched; the owner's sequence or the root event
+ * count is committed with the state, so a `P` snapshot right after holds it. Boot reads newest first to the newest
+ * snapshot and replays forward from it; replay commits the same way but hands out no notification. When the journal
+ * refuses a record, or a record exceeds its bound, the root stops acknowledging. Its per-owner state grows in blocks as
+ * owners first send (`PerOwner`), with no board limit; once a snapshot outgrows one journal record the root stops with
+ * `Error::StorageFull` (`oversized`).
+ * A request reuses one record and one buffer, so applying it allocates nothing unless it notifies. See
  * tet/docs/mini-root-games.md#4-root-runtime.
  */
-class RootPlay final : public NoticeFeed::Store {
+template <chronicler::Journal Log>
+class BasicRootPlay final : public NoticeFeed::Store {
   public:
+    using DeviceJournal = BasicDeviceJournal<Log>;
+
     using Game = bayou::SessionGame;
     using State = Game::State;
 
@@ -41,12 +50,17 @@ class RootPlay final : public NoticeFeed::Store {
     /// to do.
     enum class Result : std::uint8_t { Applied, Duplicate, Gap, Full, Refused, Ignored };
 
-    /// Each notification once it is durable, for the notice feed and the register's head; never for one replayed.
-    std::function<void(const RootLog::Notice&)> on_notice;
+    /// A `P` snapshot follows this many `Q` and `E` records.
+    static constexpr std::size_t snapshot_records = 256;
+    /// The notice index keeps the record of every 16th notification.
+    static constexpr std::size_t notice_stride = 16;
 
-    RootPlay(Game& game, chronicler::Chronicler& log, chronicler::PartitionHandle flash, StateCarrier& carrier,
-             AckBatch& acks)
-        : m_game(game), m_log(log, flash), m_carrier(carrier), m_acks(acks) {
+    /// Each notification once it is durable, for the notice feed and the register's head; never for one replayed.
+    std::function<void(const Notice&)> on_notice;
+
+    /// @throws std::invalid_argument If the class is not a mini-runtime class.
+    BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
+        : m_game(game), m_journal(journal), m_carrier(carrier), m_acks(acks) {
         if (game.abi() != 2)
             throw std::invalid_argument("not a mini-runtime class");
 
@@ -58,7 +72,10 @@ class RootPlay final : public NoticeFeed::Store {
         }
     }
 
-    /// Starts the root's play in `run` as `owner`: recovers the journal, or starts from the class's initial state.
+    /**
+     * Starts the root's play in `run` as `owner`, from the journal's current run (whose `S` is durable): replays its
+     * records, or starts from the class's initial state.
+     */
     void open(std::uint32_t run, std::uint32_t owner, const bayou::SetupContext& setup = {},
               std::span<const bayou::SetupEntry> external = {}) {
         m_run = run;
@@ -67,14 +84,19 @@ class RootPlay final : public NoticeFeed::Store {
         m_acks.open(run);
         m_state = m_game.initial(setup, external);
         m_last.clear();
+        m_buffer.resize(m_journal.max_record_size() + 1);
+        m_record.words.reserve(Game::record_words);
+        m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
         m_notices = 0;
         m_events = 0;
         m_full = false;
-
-        m_log.recover([&](const RootLog::Checkpoint& checkpoint) { restore(checkpoint); },
-                      [&](const RootLog::Record& record) { replay(record); });
-
+        m_oversized = false;
+        m_since = 0;
+        m_replayed = 0;
+        m_index.clear();
+        m_unindexed.reset();
+        recover();
         publish();
     }
 
@@ -127,8 +149,11 @@ class RootPlay final : public NoticeFeed::Store {
             return Result::Full;
 
         const Game::Call call{.entry = Game::Entry::Request, .code = type, .words = data};
-        RootLog::Record record{.kind = RootLog::request_kind, .owner = owner, .sequence = sequence, .code = type};
-        const auto result = apply(call, record, context(owner, sequence));
+        m_record.kind = RootRecord::request_kind;
+        m_record.owner = owner;
+        m_record.sequence = sequence;
+        m_record.code = type;
+        const auto result = apply(call, context(owner, sequence));
 
         if (result == Result::Applied)
             m_acks.add(owner, sequence);
@@ -168,8 +193,7 @@ class RootPlay final : public NoticeFeed::Store {
 
     /// The last request sequence applied for `owner`.
     std::uint32_t applied(std::uint32_t owner) const {
-        const auto found = m_last.find(owner);
-        return found == m_last.end() ? 0 : found->second;
+        return m_last.get(owner);
     }
 
     const State& state() const {
@@ -184,8 +208,39 @@ class RootPlay final : public NoticeFeed::Store {
         return m_notices;
     }
 
-    std::optional<RootLog::Notice> notice(std::uint32_t number) const override {
-        return number == 0 || number > m_notices ? std::nullopt : m_log.notice(number);
+    /// Notification `number`, read back from the record that emitted it.
+    std::optional<Notice> notice(std::uint32_t number) const override {
+        if (number == 0 || number > m_notices)
+            return std::nullopt;
+
+        const auto slot = (number - 1) / notice_stride;
+
+        if (!m_index.contains(slot))
+            scan();
+
+        const auto found = m_index.find(slot);
+
+        if (found == m_index.end())
+            return std::nullopt;
+
+        auto& log = m_journal.log();
+
+        for (auto i = position(found->second); i < log.size(); ++i) {
+            const auto bytes = std::span<const std::uint8_t>(m_buffer).first(log.read(i, m_buffer));
+
+            if (!RootRecord::is(bytes))
+                continue;
+
+            const auto record = RootRecord::decode(bytes);
+
+            if (record.emitted && record.notices == number)
+                return record.emitted;
+
+            if (record.notices > number)
+                break;
+        }
+
+        return std::nullopt;
     }
 
     /// LVar slot `slot` as the root's rules read it: the joined table, floored by what journaled records read.
@@ -193,26 +248,38 @@ class RootPlay final : public NoticeFeed::Store {
         return std::max(m_carrier.lvars().value(slot), m_floors[slot]);
     }
 
-    /// Whether the journal is full, so the root acknowledges nothing more; for `Node::problem()`.
+    /// Whether the journal is full, so the root acknowledges nothing more until a new run; for `Node::problem()`.
     bool full() const {
         return m_full;
     }
 
+    /// Whether the root's snapshot outgrew one journal record, which also stops it (`full`).
+    bool oversized() const {
+        return m_oversized;
+    }
+
+    /// `Q` and `E` records the last `open` replayed through the class.
+    std::size_t replayed() const {
+        return m_replayed;
+    }
+
   private:
-    /// The values a rule reads, and the notification it emits.
+    /// The values a rule reads, into a reused list, and the notification it emits.
     struct Recorder final : bayou::Effects {
         const StateCarrier& carrier;
-        std::vector<RootLog::Read> reads;
-        std::optional<RootLog::Notice> emitted;
+        std::vector<LvarRead>& reads;
+        std::optional<Notice> emitted;
         bool twice = false;
 
-        explicit Recorder(const StateCarrier& source) : carrier(source) {}
+        Recorder(const StateCarrier& source, std::vector<LvarRead>& out) : carrier(source), reads(out) {
+            reads.clear();
+        }
 
         void request(std::uint32_t, std::span<const std::uint32_t>) override {}
 
         void notify(std::uint32_t type, std::span<const std::uint32_t> data) override {
             twice = twice || emitted.has_value();
-            emitted = RootLog::Notice{.type = static_cast<std::uint8_t>(type), .data = {data.begin(), data.end()}};
+            emitted = Notice{.type = static_cast<std::uint8_t>(type), .data = {data.begin(), data.end()}};
         }
 
         /// Each slot once: a rule reads the same value every time, and a record holds at most 255 reads.
@@ -222,16 +289,16 @@ class RootPlay final : public NoticeFeed::Store {
             if (!index)
                 return;
 
-            if (std::ranges::none_of(reads, [&](const RootLog::Read& read) { return read.slot == *index; }))
+            if (std::ranges::none_of(reads, [&](const LvarRead& read) { return read.slot == *index; }))
                 reads.push_back({.slot = *index, .value = value});
         }
     };
 
     /// LVar values as the root reads them live: the joined table, floored by what journaled records read.
     struct Live final : bayou::Reads {
-        const RootPlay& play;
+        const BasicRootPlay& play;
 
-        explicit Live(const RootPlay& owner) : play(owner) {}
+        explicit Live(const BasicRootPlay& owner) : play(owner) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             const auto index = play.m_carrier.lvars().slot_of(code, slot);
@@ -246,9 +313,9 @@ class RootPlay final : public NoticeFeed::Store {
     /// LVar values as a journaled record holds them.
     struct Recorded final : bayou::Reads {
         const StateCarrier& carrier;
-        const std::vector<RootLog::Read>& reads;
+        const std::vector<LvarRead>& reads;
 
-        Recorded(const StateCarrier& source, const std::vector<RootLog::Read>& recorded)
+        Recorded(const StateCarrier& source, const std::vector<LvarRead>& recorded)
             : carrier(source), reads(recorded) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
@@ -268,19 +335,32 @@ class RootPlay final : public NoticeFeed::Store {
     };
 
     Game& m_game;
-    RootLog m_log;
+    DeviceJournal& m_journal;
     StateCarrier& m_carrier;
     AckBatch& m_acks;
     DataWords m_requests{};
     std::uint32_t m_run = 0;
     std::uint32_t m_owner = 0;
     State m_state{};
-    std::map<std::uint32_t, std::uint32_t> m_last;
+    /// Per owner, the last request sequence applied (0: none yet).
+    PerOwner<std::uint32_t> m_last;
     std::array<std::uint32_t, LvarTable::max_slots> m_floors{};
     std::uint32_t m_notices = 0;
     std::uint32_t m_events = 0;
     bool m_full = false;
+    bool m_oversized = false;
+    std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.
+    std::size_t m_replayed = 0; ///< Records the last open replayed.
+    /// Entry id of the record of notification 1, 17, 33, …, by (number − 1) / 16. Ids, not indices: an index shifts
+    /// if a sector of the run holding only superseded control records is reused.
+    mutable std::map<std::uint32_t, std::uint32_t> m_index;
+    /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
+    mutable std::optional<std::uint32_t> m_unindexed;
     std::array<std::uint32_t, Game::record_words> m_words{};
+    RootRecord m_record{}; ///< The record being applied; its lists keep their capacity between requests.
+    std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
+    /// One journal record: what is appended, and what a notice lookup reads back.
+    mutable std::vector<std::uint8_t> m_buffer;
 
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
     bayou::ExecutionContext context(std::uint32_t owner, std::uint32_t sequence) const {
@@ -291,19 +371,23 @@ class RootPlay final : public NoticeFeed::Store {
     }
 
     Result event_record(const Game::Call& call) {
-        RootLog::Record record{.kind = RootLog::event_kind, .code = static_cast<std::uint8_t>(call.code)};
-        return apply(call, record, context(m_owner, m_events + 1));
+        m_record.kind = RootRecord::event_kind;
+        m_record.owner = 0;
+        m_record.sequence = 0;
+        m_record.code = static_cast<std::uint8_t>(call.code);
+        return apply(call, context(m_owner, m_events + 1));
     }
 
     /**
-     * Runs a request rule or root event, journals it, commits, checkpoints, then hands out its notification. A root
+     * Runs a request rule or root event, journals it, commits, snapshots, then hands out its notification. A root
      * event that does not apply is not journaled: unlike a request, it has no sequence to account for. A request is
      * journaled whatever its outcome (a false guard, or data out of range): it consumed the sequence, and the board's
      * outbox moves on once it is acknowledged.
      */
-    Result apply(const Game::Call& call, RootLog::Record& record, const bayou::ExecutionContext& context) {
+    Result apply(const Game::Call& call, const bayou::ExecutionContext& context) {
+        auto& record = m_record;
         Live reads(*this);
-        Recorder recorder(m_carrier);
+        Recorder recorder(m_carrier, record.reads);
         auto candidate = m_state;
         auto outcome = m_game.execute(candidate, call, context, reads, recorder);
 
@@ -312,28 +396,33 @@ class RootPlay final : public NoticeFeed::Store {
 
         const auto applied = outcome == Game::Outcome::Applied;
 
-        if (record.kind == RootLog::event_kind && !applied)
+        if (record.kind == RootRecord::event_kind && !applied)
             return Result::Refused;
 
         record.words.assign(call.words.begin(), call.words.end());
-        record.reads = recorder.reads;
         record.applied = applied;
         record.notices = m_notices + (applied && recorder.emitted ? 1 : 0);
+        record.emitted.reset();
 
         if (applied && recorder.emitted) {
-            record.emitted = recorder.emitted;
+            record.emitted = std::move(recorder.emitted);
             record.emitted->number = record.notices;
         }
 
-        if (!m_log.append(record)) {
+        const auto bytes = record.encode(std::span(m_buffer).first(m_journal.max_record_size()));
+        const auto handle = bytes ? m_journal.append(*bytes) : std::nullopt;
+
+        if (!handle) {
             m_full = true;
             return Result::Full;
         }
 
-        // Everything a checkpoint holds is committed before it, this record included; the notification goes out last,
+        // Everything a snapshot holds is committed before it, this record included; the notification goes out last,
         // so a throwing `on_notice` leaves the root consistent.
         commit(record, applied ? &candidate : nullptr);
-        checkpoint();
+        index_notice(record, handle->entry_id);
+        ++m_since;
+        snapshot();
 
         if (record.emitted && on_notice)
             on_notice(*record.emitted);
@@ -343,12 +432,12 @@ class RootPlay final : public NoticeFeed::Store {
 
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
     /// event count, root state and the notification count.
-    void commit(const RootLog::Record& record, const State* candidate) {
+    void commit(const RootRecord& record, const State* candidate) {
         for (const auto& read : record.reads)
             m_floors[read.slot] = std::max(m_floors[read.slot], read.value);
 
-        if (record.kind == RootLog::request_kind)
-            m_last[record.owner] = record.sequence;
+        if (record.kind == RootRecord::request_kind)
+            m_last.at(record.owner) = record.sequence;
         else
             ++m_events;
 
@@ -361,47 +450,141 @@ class RootPlay final : public NoticeFeed::Store {
             m_notices = record.notices;
     }
 
-    void checkpoint() {
-        if (m_log.since() < RootLog::checkpoint_every)
+    /**
+     * Writes a `P` record of the root's own play after every 256 records. Only a boot shortcut: one that finds no room is
+     * skipped, and boot replays further back. One that outgrew a journal record stops the root (`oversized`, then
+     * `Error::StorageFull`): a snapshot split across records is an open question
+     * (tet/docs/mini-root-games.md#open-questions).
+     */
+    void snapshot() {
+        if (m_since < snapshot_records)
             return;
 
-        RootLog::Checkpoint checkpoint{.notices = m_notices, .events = m_events};
+        RootSnapshot snapshot{.notices = m_notices, .events = m_events};
         const auto words = m_game.field_count() + m_game.component_count();
-        checkpoint.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(words));
-        checkpoint.owners.assign(m_last.begin(), m_last.end());
+        snapshot.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(words));
+        m_last.each([&](std::uint32_t owner, std::uint32_t sequence) { snapshot.owners.emplace_back(owner, sequence); });
 
         for (std::size_t slot = 0; slot < m_floors.size(); ++slot) {
             if (m_floors[slot])
-                checkpoint.floors.push_back({static_cast<std::uint8_t>(slot), m_floors[slot]});
+                snapshot.floors.push_back({static_cast<std::uint8_t>(slot), m_floors[slot]});
         }
 
-        if (!m_log.checkpoint(checkpoint))
-            m_full = true;
+        const auto bytes = snapshot.encode(std::span(m_buffer).first(m_journal.max_record_size()));
+
+        if (bytes)
+            m_journal.append(*bytes);
+        else
+            m_full = m_oversized = true;
+
+        m_since = 0;
     }
 
-    void restore(const RootLog::Checkpoint& checkpoint) {
-        if (checkpoint.state.size() != m_game.field_count() + m_game.component_count())
-            throw std::runtime_error("root checkpoint does not match the class");
+    /// Rebuilds the root from its run: newest first to the newest `P`, then forward from it through the class.
+    void recover() {
+        std::optional<std::size_t> from;
+
+        m_journal.records(
+            [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (bytes[0] != RootSnapshot::kind) {
+                    ++m_since;
+                    return true;
+                }
+
+                restore(RootSnapshot::decode(bytes));
+                from = index;
+                m_unindexed = entry.handle.entry_id;
+                return false;
+            },
+            DeviceJournal::Order::NewestFirst);
+
+        m_journal.records([&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes,
+                              std::size_t index) {
+            if (from && index <= *from)
+                return true;
+
+            if (!RootRecord::is(bytes))
+                throw std::runtime_error("an unknown record in a root's journal");
+
+            const auto record = RootRecord::decode(bytes);
+            replay(record);
+            index_notice(record, entry.handle.entry_id);
+            ++m_replayed;
+            return true;
+        });
+    }
+
+    void restore(const RootSnapshot& snapshot) {
+        if (snapshot.state.size() != m_game.field_count() + m_game.component_count())
+            throw std::runtime_error("root snapshot does not match the class");
 
         m_state = {};
-        std::copy(checkpoint.state.begin(), checkpoint.state.end(), m_state.begin());
-        m_last = {checkpoint.owners.begin(), checkpoint.owners.end()};
+        std::copy(snapshot.state.begin(), snapshot.state.end(), m_state.begin());
+        m_last.clear();
+
+        for (const auto& [owner, sequence] : snapshot.owners) {
+            if (owner == 0 || owner > max_owner)
+                throw std::runtime_error("root snapshot holds an owner no frame can carry");
+
+            m_last.at(owner) = sequence;
+        }
         m_floors.fill(0);
 
-        for (const auto& floor : checkpoint.floors)
+        for (const auto& floor : snapshot.floors)
             m_floors[floor.slot] = floor.value;
 
-        m_notices = checkpoint.notices;
-        m_events = checkpoint.events;
+        m_notices = snapshot.notices;
+        m_events = snapshot.events;
     }
 
-    void replay(const RootLog::Record& record) {
-        const auto request = record.kind == RootLog::request_kind;
+    /// Keeps the entry id of a record that emitted notification 1, 17, 33, …
+    void index_notice(const RootRecord& record, std::uint32_t entry_id) const {
+        if (record.emitted && (record.notices - 1) % notice_stride == 0)
+            m_index.emplace((record.notices - 1) / notice_stride, entry_id);
+    }
+
+    /// Indexes the records before the snapshot boot started from, once, on the first fetch that needs them.
+    void scan() const {
+        if (!m_unindexed)
+            return;
+
+        m_journal.records([&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (entry.handle.entry_id == *m_unindexed)
+                return false;
+
+            if (RootRecord::is(bytes))
+                index_notice(RootRecord::decode(bytes), entry.handle.entry_id);
+
+            return true;
+        });
+
+        m_unindexed.reset();
+    }
+
+    /// The run's index of the record with `entry_id`: entry ids grow with the index.
+    std::size_t position(std::uint32_t entry_id) const {
+        auto& log = m_journal.log();
+        std::size_t low = 0, high = log.size();
+
+        while (low < high) {
+            const auto middle = low + (high - low) / 2;
+
+            if (log.entry_id(middle) < entry_id)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return low;
+    }
+
+    void replay(const RootRecord& record) {
+        const auto request = record.kind == RootRecord::request_kind;
         const Game::Call call{.entry = request ? Game::Entry::Request : Game::Entry::Event,
                               .code = record.code,
                               .words = record.words};
         Recorded reads(m_carrier, record.reads);
-        Recorder recorder(m_carrier);
+        Recorder recorder(m_carrier, m_replay_reads);
         auto candidate = m_state;
         const auto outcome = m_game.execute(
             candidate, call, request ? context(record.owner, record.sequence) : context(m_owner, m_events + 1), reads,
@@ -443,5 +626,7 @@ class RootPlay final : public NoticeFeed::Store {
         m_carrier.beacon(m_events, {});
     }
 };
+
+using RootPlay = BasicRootPlay<chronicler::Chronicler>;
 
 } // namespace bricks::tet::mini

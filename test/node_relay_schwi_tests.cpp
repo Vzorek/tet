@@ -1,7 +1,7 @@
-// Relays and device gossip through Node over the Schwi radio: an owner out of the root's reach commits through a
-// walking relay, a relay keeps its own history's share of the budget, several relays under loss, and mini-root
-// gossip reaching a board two hops away, and the root's clock announcements passed on to it.
+// Relays through Node over the Schwi radio: an owner out of the root's reach commits through a walking relay, a relay
+// keeps its own history's share of the budget, and several relays work under loss.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -21,7 +21,7 @@ namespace bayou = tet::bayou;
 using namespace tet::test;
 using Carried = bayou::HistoryRouter::Carried;
 
-std::vector<std::uint8_t> full_package, mini_package, pausable_package;
+std::vector<std::uint8_t> full_package;
 std::filesystem::path archive_root;
 
 constexpr std::uint64_t mac(std::size_t index) {
@@ -38,11 +38,11 @@ struct Board {
     bool full;
     std::filesystem::path archive;
     std::chrono::milliseconds now{0};
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
     std::unique_ptr<Router> router;
-    std::unique_ptr<tet::Node> node;
+    std::unique_ptr<tet::test::Node> node;
     double loss = 0;
     std::vector<std::uint8_t> sent; ///< First byte of every frame sent, in order.
 
@@ -50,16 +50,15 @@ struct Board {
         : index(i), full(full_root), archive(std::move(directory)), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
-        tet::Node::RootServices services;
+        tet::test::Node::RootServices services;
 
         if (index == 0 && full)
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
-        node = std::make_unique<tet::Node>(
-            tet::Node::Storage{
-                .control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == 0, [this] { return random(); },
+        node = std::make_unique<tet::test::Node>(
+            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", Router::max_payload_size, index == 0, [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, tet::Device::push_ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
@@ -119,7 +118,7 @@ class Field {
             place(i, 0.5 * static_cast<double>(i));
         }
 
-        const auto& package = game ? *game : full ? full_package : mini_package;
+        const auto& package = game ? *game : full_package;
         tet::Setup setup{
             .name = "relay", .revision = 1, .game = tet::decode_package_index(package).name, .entries = {}};
 
@@ -148,7 +147,7 @@ class Field {
         return *m_sim.state(m_nodes[i]).board;
     }
 
-    tet::Node& node(std::size_t i) {
+    tet::test::Node& node(std::size_t i) {
         return *board(i).node;
     }
 
@@ -166,7 +165,7 @@ class Field {
         m_sim.set_position(m_nodes[i], {.x = x, .y = 0.0});
     }
 
-    void act(std::size_t i, std::function<void(tet::Node&, std::uint64_t)> action) {
+    void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
         now += 5ms;
         m_sim.at(now, m_nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
         m_sim.run_until(schwi::Simulation::TimePoint{now});
@@ -183,20 +182,20 @@ class Field {
 
     /// The root creates and starts the session while every board stands close.
     void load() {
-        act(0, [this](tet::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
+        act(0, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(8000ms);
 
         for (std::size_t i = 0; i < m_nodes.size(); ++i)
-            require(node(i).status() == tet::Node::Status::Loaded || node(i).status() == tet::Node::Status::Unassigned,
+            require(node(i).status() == tet::test::Node::Status::Loaded || node(i).status() == tet::test::Node::Status::Unassigned,
                     "every board loads the session");
 
-        act(0, [](tet::Node& n, std::uint64_t local) { n.start(local); });
+        act(0, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         pass(1000ms);
     }
 
     void play(std::size_t i, unsigned events) {
         for (unsigned e = 0; e < events; ++e) {
-            act(i, [&](tet::Node& n, std::uint64_t local) {
+            act(i, [&](tet::test::Node& n, std::uint64_t local) {
                 require(n.submit(owner(i), {1}, local) == bayou::Result::Applied, "an event is accepted");
             });
             pass(300ms);
@@ -375,125 +374,17 @@ void several_relays_under_loss() {
     std::cout << "three relays, 20 % loss: " << trips << " trips, " << carried << " carried frames\n";
 }
 
-/**
- * Mini-root session along a line where each board hears only its neighbours: what the first player commits reaches
- * the player two hops away through the middle one's gossip.
- */
-void gossip_reaches_two_hops() {
-    enum : std::size_t { Root, A, B, C, Count };
-    Field field(Count, false, {A, B, C});
-
-    // Close together to load, then a line 5 m apart.
-    field.load();
-
-    for (std::size_t i = 0; i < Count; ++i)
-        field.place(i, 5.0 * static_cast<double>(i));
-
-    field.play(A, 5);
-    const auto revision = field.node(A).owner(field.owner(A))->publication_revision();
-    field.pass(30'000ms);
-
-    const auto at_c = field.node(C).frontier(field.owner(A));
-    require(at_c && at_c->committed == 5 && at_c->revision == revision, "C learns A's frontier through B");
-    require(field.node(Root).frontier(field.owner(C)) && field.node(A).frontier(field.owner(C)),
-            "and the frontiers spread both ways");
-    require(field.board(C).count(bayou::Gossip::tag) > 0 && field.board(A).count(0xb4) == 0,
-            "boards gossip and send no history datagrams");
-
-    std::size_t frames = 0;
-
-    for (std::size_t i = 0; i < Count; ++i)
-        frames += field.board(i).count(bayou::Gossip::tag);
-
-    std::cout << "mini-root gossip: " << frames << " gossip frames from 4 boards in about 40 s\n";
-}
-
-/// Clock announcements every board sent: the root's own and those passed on.
-std::size_t announcements(Field& field, std::size_t count) {
-    std::size_t out = 0;
-
-    for (std::size_t i = 0; i < count; ++i)
-        out += field.board(i).count('T');
-
-    return out;
-}
-
-/**
- * A pausable game under a mini root, along a line where each board hears only its neighbours: B, two hops from the
- * root, commits its events through the root's clock announcements that A passes on, and skips what it made during a
- * pause it had not heard of. Every board passes an announcement on at most once, and boards that all hear the root
- * pass on few of them.
- */
-void clock_announcements_reach_two_hops() {
-    enum : std::size_t { Root, A, B, C, D, Count };
-    Field field(Count, false, {A, B, C, D}, &pausable_package);
-
-    // Close together, everyone hears the root: one board passing an announcement on silences the others.
-    field.load();
-    const auto before = announcements(field, Count);
-    const auto root_before = field.board(Root).count('T');
-    field.pass(20'000ms);
-    const auto root_sent = field.board(Root).count('T') - root_before;
-    const auto passed_on = announcements(field, Count) - before - root_sent;
-    std::cout << "clock announcements, five boards in range: the root sent " << root_sent << " in 20 s, the others "
-              << "passed on " << passed_on << '\n';
-    require(root_sent >= 9 && root_sent <= 21, "the root announces its clock in every Trickle interval");
-    require(passed_on <= root_sent + root_sent / 2, "boards that hear the root pass few announcements on");
-
-    // A line 5 m apart: B hears only A and C, never the root.
-    for (std::size_t i = 0; i < Count; ++i)
-        field.place(i, 5.0 * static_cast<double>(i));
-
-    field.pass(3000ms);
-    const auto owner = field.owner(B);
-    const auto history = [&]() -> const bayou::SessionReplica& { return *field.node(B).owner(owner); };
-    field.act(B, [](tet::Node& n, std::uint64_t local) { require(n.input("press", local), "B presses"); });
-    require(history().progress().committed == 0, "the press waits for the root's clock");
-
-    const auto line_before = announcements(field, Count);
-    const auto line_root_before = field.board(Root).count('T');
-    field.pass(6000ms);
-    require(history().progress().committed == 1 && !history().discarded({.origin = 1, .sequence = 1}),
-            "B commits through announcements A passed on");
-    require(field.node(A).device().forwarded() > 0 && field.node(B).device().covered() > 0,
-            "A passes the root's clock on, and B takes it");
-
-    // Out of reach, B does not hear the root pause and presses. Back in the line, it learns of the pause from A and
-    // skips the press once the root's clock, passed on, covers it.
-    field.place(B, far);
-    field.pass(1000ms);
-    field.act(Root, [](tet::Node& n, std::uint64_t local) { n.pause(local); });
-    field.pass(1000ms);
-    field.act(B, [](tet::Node& n, std::uint64_t local) { require(n.input("press", local), "B plays on, unaware"); });
-    field.place(B, 10.0);
-    field.pass(8000ms);
-    require(history().progress().committed == 2 && history().discarded({.origin = 1, .sequence = 2}),
-            "the press during the pause is skipped");
-
-    // At most one copy per board per root announcement.
-    const auto root_line = field.board(Root).count('T') - line_root_before;
-    const auto line_total = announcements(field, Count) - line_before;
-    std::cout << "clock announcements, five boards in a line: the root sent " << root_line << " in 16 s, the others "
-              << "passed on " << line_total - root_line << '\n';
-    require(line_total - root_line <= (Count - 1) * root_line, "every board passes an announcement on at most once");
-    require(field.node(D).device().covered() > 0, "they reach the end of the line");
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_relay_schwi_tests <runtime package directory>");
     full_package = tet::test::read_package(argv[1], "combat");
-    mini_package = tet::test::read_package(argv[1], "mini");
-    pausable_package = tet::test::read_package(argv[1], "schedule-pausable");
-    require(!full_package.empty() && !mini_package.empty() && !pausable_package.empty(), "the packages are built");
+    require(!full_package.empty(), "the package is built");
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-relay-" + std::to_string(::getpid()));
 
     owner_commits_through_a_walking_relay();
     relay_keeps_its_own_history_first();
     several_relays_under_loss();
-    gossip_reaches_two_hops();
-    clock_announcements_reach_two_hops();
     std::filesystem::remove_all(archive_root);
-    std::cout << "Node relay and gossip tests passed\n";
+    std::cout << "Node relay tests passed\n";
 }

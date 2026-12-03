@@ -1,12 +1,12 @@
 #pragma once
 
-#include "bricks/tet/node.hpp"
+#include "bricks/tet/full_run.hpp"
 #include "bricks/tet/bayou/root_session.hpp"
 
 namespace bricks::tet::bayou {
 
 /** Full-root POSIX storage integration. Keep archive directories across process restarts. */
-inline Node::RootServices file_root_services(std::filesystem::path directory, ResidentGameLimits memory) {
+inline RootSessionServices file_root_services(std::filesystem::path directory, ResidentGameLimits memory) {
     std::filesystem::create_directories(directory);
     return {.memory = memory,
             .open_history = [directory = std::move(directory)](SessionGame& game, const OwnerSessionConfig& config) {

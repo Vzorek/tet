@@ -25,7 +25,7 @@ class RootSession final : private detail::SessionArchive, public JournalSession<
   public:
     RootSession(SessionGame& game, const std::filesystem::path& path, const OwnerSessionConfig& config)
         : SessionArchive(path), JournalSession(game, m_file, config, false), m_store(m_replica, m_journal) {
-        if (config.local != config.epoch.authority || config.mode != OwnerSessionConfig::Mode::Linked)
+        if (config.local != config.epoch.authority)
             throw std::runtime_error("root session must be the authority");
 
         m_replica.bind_archive_lookup(Store::lookup, &m_store);

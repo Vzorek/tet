@@ -31,11 +31,15 @@ struct AirtimeConfig {
  */
 class Airtime {
   public:
-    /// Fixed priorities, highest first, as in tet/docs/mini-root-games.md#5-radio; gaps are kept for its later sources.
+    /// Fixed priorities, highest first, as in tet/docs/mini-root-games.md#5-radio.
     enum class Priority : std::uint8_t {
         Command = 1,  ///< The root's register push, by Flood.
+        Ack = 2,      ///< The root's acknowledgements of requests (mini games).
+        Notices = 3,  ///< Notifications pushed by the root and answers to fetches (mini games).
         Register = 4, ///< Run control passed on between neighbours.
-        Session = 6,  ///< The run's own traffic.
+        Requests = 5, ///< A board's requests to the root (mini games).
+        Session = 6,  ///< The run's own traffic: the state carrier, or a full game's router.
+        Fetch = 7,    ///< A board's fetches of notifications it missed (mini games).
         Transfer = 8, ///< Object adverts, wants and chunks; takes what the others leave.
     };
 

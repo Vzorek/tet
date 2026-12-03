@@ -1,4 +1,5 @@
 #include "bricks/tet/bayou/journal.hpp"
+#include "bricks/tet/device_journal.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -72,6 +73,51 @@ void compact_repeatedly_across_reboots() {
         require(replica.publication_revision() == before && replica.retained_operations() == 0 &&
                     replica.compacted_count() == round && replica.committed_view() == round,
                 "retirement preserves published state and drops live history");
+    }
+}
+
+/// As above, in a board's device journal: a clock save after every round and a control record every tenth sit between
+/// the frames; compaction still releases the frames it retires, so the ring wraps many times.
+void compact_in_the_device_journal() {
+    using Journal = bayou::NativeJournal<1, 1, 160>;
+    esp_partition_t flash(8 * 4096);
+    {
+        bricks::tet::DeviceJournal device(&flash);
+        require(device.start_run(std::vector<std::uint8_t>{0}), "the run starts");
+    }
+
+    for (std::uint32_t round = 1; round <= 2000; ++round) {
+        bricks::tet::DeviceJournal device(&flash);
+        Journal journal(device, epoch.epoch);
+        Replica replica(epoch, 0, application, targets, immediate, Journal::persist, &journal);
+        require(journal.recover(replica), "recover after checkpoint rotation");
+        require(replica.compacted_count() == round - 1 && replica.view() == round - 1,
+                "recover the compacted state and position");
+        require(*device.control() == std::vector<std::uint8_t>{static_cast<std::uint8_t>((round - 1) / 10)},
+                "and run control");
+
+        bayou::OperationId id;
+        auto submit = replica.submit({1}, round, increment, &id);
+        if (submit == Result::Full) {
+            require(journal.checkpoint(replica) == WriteResult::Accepted, "rotate into the reserved flash sector");
+            submit = replica.submit({1}, round, increment, &id);
+        }
+
+        require(submit == Result::Applied && id.sequence == round, "the next sequence");
+        auto commitment = replica.commit(round);
+        if (commitment == Result::Full) {
+            require(journal.checkpoint(replica) == WriteResult::Accepted, "rotate before writing the pending commit");
+            commitment = replica.commit(round);
+        }
+
+        require(commitment == Result::Applied, "commit in the absolute sequence");
+        require(journal.compact(replica, round, forget<Replica::OperationType>) == WriteResult::Accepted,
+                "persist and then retire the committed operation");
+        require(device.store_clock(round), "a clock save between frames");
+
+        if (round % 10 == 0)
+            require(device.store_control(std::vector<std::uint8_t>{static_cast<std::uint8_t>(round / 10)}),
+                    "a control record between frames");
     }
 }
 
@@ -168,32 +214,6 @@ void admission_keeps_room_for_the_compact_image() {
                 journal.compact(replica, 2, forget<Replica::OperationType>) == WriteResult::Accepted &&
                 journal.reserved_bytes() == 0,
             "the pending commit spends its reserve");
-}
-
-/// Unarchived compaction retires the authority's own committed prefix; a follower's frontier always means an archive.
-void unarchived_compaction_is_only_for_the_authority() {
-    using Journal = bayou::NativeJournal<2, 1, 160>;
-    using Pair = bayou::Replica<std::uint32_t, Payload, 2, 2, 1>;
-    constexpr bayou::Epoch<2> solo{.epoch = 42, .members = {1, 7}, .authority = 1};
-    esp_partition_t flash(4 * 4096);
-    auto log = Chronicler::create(&flash, 1, false);
-    Journal journal(log, solo.epoch);
-    Pair owner(solo, 1, application, targets, {.select = bayou::CommitPolicy::immediate}, Journal::persist, &journal);
-    require(journal.recover(owner) && owner.submit({3}, 1, increment) == Result::Applied &&
-                owner.commit(1) == Result::Applied,
-            "the solo owner commits its own operation at once");
-    require(journal.compact(owner, Journal::unarchived, forget<Pair::OperationType>) == WriteResult::Accepted &&
-                owner.retained_operations() == 0 && owner.compacted_count() == 1 && owner.view() == 3,
-            "the committed prefix is retired with no archive frontier");
-
-    esp_partition_t follower_flash(4 * 4096);
-    auto follower_log = Chronicler::create(&follower_flash, 1, false);
-    Journal follower_journal(follower_log, solo.epoch);
-    Pair follower(solo, 0, application, targets, {}, Journal::persist, &follower_journal);
-    require(follower_journal.recover(follower) &&
-                follower_journal.compact(follower, Journal::unarchived, forget<Pair::OperationType>) ==
-                    WriteResult::Fault,
-            "only the commitment authority may forget without an archive");
 }
 
 void power_cut_keeps_old_or_new_complete_image() {
@@ -352,9 +372,9 @@ void malformed_compact_images_fail_recovery() {
 
 int main() {
     compact_repeatedly_across_reboots();
+    compact_in_the_device_journal();
     compact_preserves_setup_clocks_and_append_suffix();
     admission_keeps_room_for_the_compact_image();
-    unarchived_compaction_is_only_for_the_authority();
     power_cut_keeps_old_or_new_complete_image();
     malformed_compact_images_fail_recovery();
     seal_only_checkpoint();

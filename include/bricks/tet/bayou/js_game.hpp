@@ -33,10 +33,21 @@ struct BoardTime {
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
 enum class FieldScope : std::uint8_t { Local = 1, Neighborhood = 2, Global = 3, Environment = 4 };
 
-/// A field's numeric code (owner class × 65536 + field code) and its declared scope.
+/// A field's numeric code (owner class × 65536 + field code), its declared scope and its declared minimum.
 struct FieldDescription {
     std::uint32_t code = 0;
     FieldScope scope = FieldScope::Local;
+    std::uint32_t min = 0;
+};
+
+/// A mini-runtime LVar: its field, how it joins, its slots (a KeyedCounter's key values from `first`) and a Max's
+/// declared maximum.
+struct LvarDescription {
+    FieldDescription field{};
+    LvarKind kind = LvarKind::Counter;
+    std::uint32_t first = 0;
+    std::uint32_t slots = 1;
+    std::uint32_t max = 0xffffffffu;
 };
 
 /// One word of a class's own LVar component: its target's field code and kind, and the slot (a key value, else 0).
@@ -311,6 +322,19 @@ class JsGame {
     /// Monotonic field `index` (a ledger target): its code and scope.
     FieldDescription target(std::size_t index) const {
         return describe(m_target_definitions.at(index));
+    }
+
+    /// Monotonic field `index` as a mini-runtime LVar.
+    LvarDescription lvar_description(std::size_t index) const {
+        if (m_abi != mini_abi || index >= m_target_count)
+            throw std::out_of_range("no such LVar");
+
+        const auto& lvar = m_lvars[index];
+        return {.field = target(index),
+                .kind = lvar.kind,
+                .first = lvar.first,
+                .slots = lvar.slots,
+                .max = m_target_definitions[index].field.bounds.max};
     }
 
     App application() {
@@ -826,7 +850,7 @@ class JsGame {
     }
 
     static FieldDescription describe(const Definition& definition) {
-        return {.code = definition.field.code, .scope = definition.scope};
+        return {.code = definition.field.code, .scope = definition.scope, .min = definition.field.bounds.min};
     }
 
     /**

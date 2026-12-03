@@ -8,8 +8,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Storage tests use real Chronicler and the host NOR shim, without a JS VM.
 add_library(tet_chronicler_host STATIC ../../chronicler/chronicler.cpp)
-target_include_directories(tet_chronicler_host PUBLIC ../include ../../chronicler/include host_flash)
-foreach(storage_test chronicler_preserving_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
+target_include_directories(tet_chronicler_host PUBLIC ../include ../../chronicler/include ../../events/include
+    ../../utility/include host_flash)
+foreach(storage_test chronicler_preserving_tests device_journal_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
     add_executable(${storage_test} ${storage_test}.cpp)
     target_link_libraries(${storage_test} PRIVATE tet_chronicler_host)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -29,7 +30,7 @@ add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fi
 
 foreach(native_test airtime_tests mini_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
-    target_include_directories(${native_test} PRIVATE ../include)
+    target_include_directories(${native_test} PRIVATE ../include ../../events/include ../../utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${native_test} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
@@ -250,7 +251,8 @@ if (TET_BUILD_RUNTIME_TESTS)
     find_program(NODE_EXECUTABLE node REQUIRED)
     # Tet itself is header-only; only Chronicler needs compiling for the host.
     add_library(tet_runtime STATIC ../../chronicler/chronicler.cpp)
-    target_include_directories(tet_runtime PUBLIC ../include ../../chronicler/include host_flash)
+    target_include_directories(tet_runtime PUBLIC ../include ../../chronicler/include ../../events/include
+        ../../utility/include host_flash)
     target_link_libraries(tet_runtime PUBLIC mjaculus::mjaculus)
     set(BAYOU_JS_DIR ${CMAKE_CURRENT_BINARY_DIR}/bayou_js)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
@@ -272,13 +274,6 @@ if (TET_BUILD_RUNTIME_TESTS)
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/mini-counter/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/mini
         DEPENDS bayou_game_package ${bayou_build_sources}
-        VERBATIM)
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/solo/package.bin
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/mini-solo/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/solo
-        DEPENDS bayou_game_package ${bayou_build_sources}
-            ../ts/native/mini-solo/game.ts ../ts/native/mini-solo/player-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/timers/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -321,7 +316,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/publications/game.ts ../ts/native/publications/player-generic.ts
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
-        ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/solo/package.bin ${BAYOU_JS_DIR}/timers/package.bin
+        ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin)
@@ -338,7 +333,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME mini_js_tests COMMAND mini_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
 
-    # A board's own play in mini games (Outbox, LocalLog, LocalPlay) on the same golden package.
+    # A board's own play in mini games (Outbox, its records, LocalPlay on the device journal) on the same golden package.
     add_executable(mini_local_tests mini_local_tests.cpp)
     target_link_libraries(mini_local_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -346,7 +341,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME mini_local_tests COMMAND mini_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
 
-    # The root's side of mini games (RootLog, RootPlay, AckBatch, NoticeFeed, register head) on the golden package.
+    # The root's side of mini games (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
     add_executable(mini_root_tests mini_root_tests.cpp)
     target_link_libraries(mini_root_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -409,6 +404,31 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME node_publication_schwi_tests COMMAND node_publication_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_publication_schwi_tests PROPERTIES TIMEOUT 300)
+
+    # Mini games through Node (MiniRun) on the golden package shared with the TypeScript build.
+    add_executable(mini_run_schwi_tests mini_run_schwi_tests.cpp)
+    target_include_directories(mini_run_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(mini_run_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mini_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mini_run_schwi_tests COMMAND mini_run_schwi_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+    set_tests_properties(mini_run_schwi_tests PROPERTIES TIMEOUT 300)
+
+    # The same, on a second chronicler::Journal: the device journal and the mini runtime need only the concept.
+    add_executable(mini_run_journal_tests mini_run_schwi_tests.cpp)
+    target_compile_definitions(mini_run_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
+    target_include_directories(mini_run_journal_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(mini_run_journal_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mini_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mini_run_journal_tests COMMAND mini_run_journal_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+    set_tests_properties(mini_run_journal_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)

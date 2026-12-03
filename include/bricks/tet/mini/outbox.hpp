@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
+#include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/mini/frames.hpp"
 
 #include <algorithm>
@@ -12,14 +13,17 @@
 namespace bricks::tet::mini {
 
 /**
- * @brief A board's requests to the root that are not acknowledged yet, at most 8.
+ * @brief A board's requests to the root that are not acknowledged yet, at most 8: the retry timer and the frames.
  *
  * Stop-and-wait: a frame holds the oldest unacknowledged request and as many following as fit, sent by Flood. It is
  * sent at once when there is something new, then again after 1 s, doubling to 8 s, until the root acknowledges or the
- * run changes; there is no giving up within a run. Acks are cumulative per owner. Sequences count from 1 per run. See
+ * run changes; there is no giving up within a run. Acks are cumulative per owner. Sequences count from 1 per run.
+ * The durable outbox is the device journal's unsynced `R` records: a request that carries its record's handle has it
+ * marked synced when acknowledged, and after a restart the outbox is given those records again. See
  * tet/docs/mini-root-games.md#requests.
  */
-class Outbox final : public Airtime::Source {
+template <chronicler::Journal Log>
+class BasicOutbox final : public Airtime::Source {
   public:
     static constexpr std::size_t capacity = 8;
     static constexpr std::uint64_t first_retry_ms = 1000;
@@ -34,6 +38,24 @@ class Outbox final : public Airtime::Source {
         std::uint8_t words = 0;
         std::uint8_t bytes = 0;
         std::array<std::uint8_t, max_data_bytes> data{};
+        std::optional<typename BasicDeviceJournal<Log>::Handle> handle{}; ///< Its `R` record, if journaled.
+
+        /// A request with `data`, not numbered yet; nothing if the data cannot fit one frame.
+        static std::optional<Request> make(std::uint8_t type, std::span<const std::uint32_t> data) {
+            if (data.size() > Messages::max_words)
+                return std::nullopt;
+
+            Request out{.type = type, .words = static_cast<std::uint8_t>(data.size())};
+            bayou::detail::PacketWriter writer(out.data);
+
+            for (const auto word : data) {
+                if (!writer.number(word))
+                    return std::nullopt;
+            }
+
+            out.bytes = static_cast<std::uint8_t>(writer.size());
+            return out;
+        }
 
         /// The data words, into `out`.
         std::span<const std::uint32_t> decode(std::span<std::uint32_t> out) const {
@@ -46,10 +68,15 @@ class Outbox final : public Airtime::Source {
         }
     };
 
-    /// Starts a run for `owner`; `made` and `acked` are the request sequences a checkpoint recorded.
-    void open(std::uint32_t run, std::uint32_t owner, std::uint32_t made = 0, std::uint32_t acked = 0) {
+    /**
+     * Starts a run for `owner`; `made` and `acked` are the request sequences the journal holds. Acknowledged requests
+     * that carry a handle are marked synced in `journal`.
+     */
+    void open(std::uint32_t run, std::uint32_t owner, std::uint32_t made = 0, std::uint32_t acked = 0,
+              BasicDeviceJournal<Log>* journal = nullptr) {
         m_run = run;
         m_owner = owner;
+        m_journal = journal;
         m_made = made;
         m_acked = acked;
         m_count = 0;
@@ -69,25 +96,27 @@ class Outbox final : public Airtime::Source {
 
     /// Adds the next request; its sequence, or nothing if the outbox is full or the data cannot fit a frame.
     std::optional<std::uint32_t> push(std::uint8_t type, std::span<const std::uint32_t> data) {
-        if (!m_open || full())
+        auto request = Request::make(type, data);
+
+        if (!request)
             return std::nullopt;
 
-        Request request{.sequence = m_made + 1, .type = type, .words = static_cast<std::uint8_t>(data.size())};
-        bayou::detail::PacketWriter writer(request.data);
+        request->sequence = m_made + 1;
+        return push(*request) ? std::optional(request->sequence) : std::nullopt;
+    }
 
-        for (const auto word : data) {
-            if (!writer.number(word))
-                return std::nullopt;
-        }
+    /// Adds the next request, numbered `made() + 1`; false if the outbox is full or it is numbered otherwise.
+    bool push(const Request& request) {
+        if (!m_open || full() || request.sequence != m_made + 1)
+            return false;
 
-        request.bytes = static_cast<std::uint8_t>(writer.size());
         m_requests[m_count++] = request;
         ++m_made;
         sooner();
-        return request.sequence;
+        return true;
     }
 
-    /// Restores a request a checkpoint held, in sequence order; false if it does not follow.
+    /// Restores a request the journal holds unacknowledged, in sequence order; false if it does not follow.
     bool restore(const Request& request) {
         if (!m_open || full() || request.sequence <= m_acked || (m_count && request.sequence != back().sequence + 1) ||
             request.sequence > m_made)
@@ -104,6 +133,13 @@ class Outbox final : public Airtime::Source {
             return;
 
         m_acked = sequence;
+
+        // In order, oldest first, so a power cut leaves the journal's synced requests a prefix.
+        for (std::size_t i = 0; m_journal && i < m_count && m_requests[i].sequence <= sequence; ++i) {
+            if (m_requests[i].handle)
+                m_journal->log().mark_synced(*m_requests[i].handle);
+        }
+
         const auto kept = std::remove_if(m_requests.begin(), m_requests.begin() + m_count,
                                          [&](const Request& request) { return request.sequence <= sequence; });
         m_count = static_cast<std::size_t>(kept - m_requests.begin());
@@ -178,6 +214,7 @@ class Outbox final : public Airtime::Source {
 
   private:
     bool m_open = false;
+    BasicDeviceJournal<Log>* m_journal = nullptr;
     std::uint32_t m_run = 0;
     std::uint32_t m_owner = 0;
     std::uint32_t m_made = 0;
@@ -197,5 +234,7 @@ class Outbox final : public Airtime::Source {
         m_retry_ms = first_retry_ms;
     }
 };
+
+using Outbox = BasicOutbox<chronicler::Chronicler>;
 
 } // namespace bricks::tet::mini

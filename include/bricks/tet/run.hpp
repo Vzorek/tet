@@ -1,23 +1,35 @@
 #pragma once
 
+#include "bricks/tet/hardware.hpp"
+
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
 
 namespace bricks::tet {
 
+/// The board a run is played on; it outlives the run.
+struct RunBoard {
+    std::uint64_t mac;
+    bool is_root;
+    std::string hardware; ///< Hardware type, which selects the adapter.
+    std::function<std::uint64_t()> random;
+};
+
 /**
  * @brief What a board does with one loaded run, behind `Node`'s loading, status and dispatch.
  *
- * `Node` creates one when a run's routing opens and destroys it when the run changes or fails to load. `Node` keeps
- * run control and the object cache, and passes a run every other frame. See tet/docs/runtime.md#class-split.
+ * `Node` creates one when a run's routing opens and destroys it when the run changes, fails to load or stops on a hard
+ * error. `Node` keeps run control and the object cache, and passes a run every other frame. See
+ * tet/docs/runtime.md#class-split.
  */
 class Run {
   public:
     virtual ~Run() = default;
 
-    /// A hardware input while the run is active here; whether it became an event.
+    /// A hardware input; whether it became an event. Whether input is taken while paused is the run's to decide.
     virtual bool input(const std::string& hardware_event, std::uint64_t local_ms) = 0;
 
     /// A frame that is neither run control nor cache traffic. Sender is the original transport sender.
@@ -30,6 +42,9 @@ class Run {
 
     /// Current hardware output, or nothing if this board plays no part.
     virtual std::optional<std::string> render(std::uint64_t local_ms) = 0;
+
+    /// The hard error that stops this run, if any; `problem` says why.
+    virtual std::optional<Error> error() const = 0;
 
     /// Why the run cannot proceed, or empty.
     virtual std::string problem() const = 0;

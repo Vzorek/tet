@@ -31,8 +31,7 @@ struct Toggle {};
 struct Board {
     std::uint8_t id;
     bool is_root;
-    esp_partition_t control{4 * 4096};
-    esp_partition_t journal{4 * 4096};
+    esp_partition_t journal{8 * 4096};
     SchwiTransport transport;
     Router router;
     std::mt19937_64 random;
@@ -74,8 +73,7 @@ struct Board {
     void boot() {
         airtime.reset();
         device = std::make_unique<Device>(
-            &control, &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); },
-            [](std::uint64_t) {});
+            &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); }, [](std::uint64_t) {});
         airtime = std::make_unique<Airtime>(Router::max_payload_size);
         airtime->attach(device->commands(), Airtime::Priority::Command);
         airtime->attach(device->neighbours(), Airtime::Priority::Register);
@@ -96,8 +94,7 @@ struct Board {
     void wipe() {
         airtime.reset();
         device.reset();
-        control = esp_partition_t{4 * 4096};
-        journal = esp_partition_t{4 * 4096};
+        journal = esp_partition_t{8 * 4096};
         reached.clear();
         boot();
     }
@@ -446,8 +443,7 @@ void timeline_cap() {
     using bricks::tet::Timeline;
 
     struct Root {
-        esp_partition_t control{4 * 4096};
-        esp_partition_t journal{4 * 4096};
+        esp_partition_t journal{8 * 4096};
         std::mt19937_64 random{7};
         std::unique_ptr<Device> device;
         std::uint64_t now = 0;
@@ -456,8 +452,7 @@ void timeline_cap() {
         void boot() {
             device.reset();
             device = std::make_unique<Device>(
-                &control, &journal, 0x100, Router::max_payload_size, true, [this] { return random(); },
-                [](std::uint64_t) {});
+                &journal, 0x100, Router::max_payload_size, true, [this] { return random(); }, [](std::uint64_t) {});
             now = 0;
             device->poll(now);
             now = 2'500;
@@ -556,6 +551,89 @@ void timeline_cap() {
               << " B at " << Timeline::max_boundaries << "\n";
 }
 
+/// Run control and the clock save share the device journal: a restarted root resumes its register and dates its
+/// restart pause from the last 10 s clock record, which is newer than the register's own record.
+void control_and_clock_survive_restart() {
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{3};
+    const auto boot = [&] {
+        auto device = std::make_unique<Device>(
+            &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](std::uint64_t) {});
+        device->poll(0);
+        device->poll(2'500);
+        return device;
+    };
+
+    auto device = boot();
+    device->load_session(session, 1, 2'500);
+    device->start(2'600);
+
+    for (std::uint64_t now = 2'600; now <= 25'000; now += poll_ms)
+        device->poll(now);
+
+    // Saved at 2.6 s, 12.6 s and 22.6 s of local time.
+    const auto saved = device->clock().now(22'600);
+    const auto before = device->state();
+    require(before.timeline.running() && saved > 20'000, "the run went on for 22 s");
+
+    device.reset();
+    device = boot();
+    const auto& after = device->state();
+    require(after.session == before.session && after.run == before.run && after.seq == before.seq + 1,
+            "the restarted root resumes its run and pauses it");
+    require(after.timeline._boundaries.back() == saved + 10'000,
+            "the pause is dated 10 s after the last clock save, not after the register's own record");
+
+    std::cout << "control and clock survive a restart: pause dated at " << after.timeline._boundaries.back() << "\n";
+}
+
+/// A journal that refuses run control or the clock save stops input and says so, without throwing; the next run
+/// starts on it again.
+void full_journal_stops_input() {
+    using bricks::tet::RegisterPacket;
+
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{4};
+    Device board(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
+    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    state.timeline.toggle(1'000);
+    require(board.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2'000}), 0, 0x100) ==
+                Device::Receive::Accepted,
+            "a running run");
+    require(board.active(), "takes input");
+
+    // Game records a mini game keeps for its run, until the ring has no room.
+    std::vector<std::uint8_t> record(200, 1);
+    record[0] = 'E';
+    std::size_t kept = 0;
+
+    while (board.journal().append(record))
+        ++kept;
+
+    // Then the head sector's last bytes, too few for a clock record.
+    for (const std::vector<std::uint8_t> small{'E', 0}; board.journal().append(small);)
+        ++kept;
+
+    board.poll(100);
+    require(board.full() && !board.active() && !board._error.empty(), "the refused clock save stops input");
+    std::cout << "full journal after " << kept << " records: " << board._error << "\n";
+
+    auto pause = state;
+    ++pause.seq;
+    pause.timeline.toggle(3'000);
+    require(board.receive(bricks::tet::encode(RegisterPacket{.state = pause, .time = 3'000}), 200, 0x100) ==
+                    Device::Receive::Rejected &&
+                board.state() == state,
+            "a register that cannot be stored does not take effect");
+
+    auto next = bricks::tet::Register{.seq = 3, .session = session + 1, .run = 3, .root = 0x100, .timeline = {}};
+    require(board.receive(bricks::tet::encode(RegisterPacket{.state = next, .time = 4'000}), 300, 0x100) ==
+                    Device::Receive::Accepted &&
+                board.state() == next,
+            "a new run starts on the full journal");
+    require(!board.full() && board._error.empty(), "and the journal is usable again");
+}
+
 } // namespace
 
 // Bounds are against the previous fixed broadcast every 2 s from every board, measured with this file:
@@ -563,10 +641,14 @@ void timeline_cap() {
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
 int main() {
     timeline_cap();
+    control_and_clock_survive_restart();
+    full_journal_stops_input();
 
-    // The Trickle state and clock forwarding are a few fixed fields; nothing grows with neighbours or time.
+    // The Trickle state, clock forwarding and the device journal's bookkeeping (its newest control and clock) are a
+    // few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    require(sizeof(Device) <= 1192 + 128 + 128, "run control state stays fixed (1192 bytes before Trickle)");
+    require(sizeof(Device) <= 1192 + 128 + 128 + 128,
+            "run control state stays fixed (1192 bytes before Trickle and the device journal)");
 
     require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing boards are quieter than 2 packets/s");
     require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing boards are quieter than 10 packets/s");

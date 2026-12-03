@@ -503,8 +503,33 @@ void shared_proxy_golden_package(const std::string& path) {
     require(refused, "a proxied singleton is refused");
 }
 
+/// An ABI 2 header is an ABI 1 header with another ABI byte: no board limit, so a setup may list any number of devices.
+void mini_header() {
+    auto spec = golden_spec();
+    spec.execution = Package::Execution::Mini;
+    const auto bytes = test::encode_package(spec);
+    const auto index = decode_package_index(bytes);
+    require(index.execution == Package::Execution::Mini && test::encode_package(test::decode_spec(bytes)) == bytes &&
+                bytes.size() == test::encode_package(golden_spec()).size(),
+            "an ABI 2 header round-trips, as long as ABI 1's");
+
+    constexpr std::uint64_t root = 0x10;
+    const auto team = Setup::Value{.key = 0x80000001, .value = 1};
+    const Setup::Entry root_entry{.mac = root, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}};
+    SeenHardware seen{{root, "laptop"}};
+    Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
+
+    for (std::uint64_t mac = 0x100; mac < 0x100 + 300; ++mac) {
+        seen.emplace(mac, "button");
+        setup.entries.push_back({.mac = mac, .class_name = "player", .values = {team}});
+    }
+
+    require(validate_setup(index, setup, root, seen).empty(), "301 devices are a valid setup");
+}
+
 int main(int argc, char** argv) {
     require(argc == 3, "usage: package_tests <package-v4-golden.hex> <package-v4-proxy-golden.hex>");
+    mini_header();
     shared_golden_package(argv[1]);
     shared_proxy_golden_package(argv[2]);
     golden_package();

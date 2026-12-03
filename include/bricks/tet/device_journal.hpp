@@ -1,0 +1,339 @@
+#pragma once
+
+#include "bricks/chronicler.hpp"
+#include "bricks/chronicler/journal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace bricks::tet {
+
+/**
+ * @brief A device's one journal: run control, the clock save and the game's records on one ring of a `Journal`
+ * (`chronicler::Chronicler` on flash; see tet/docs/runtime.md#journal).
+ *
+ * Each run is a Chronicler session. Control records follow "the newest wins": an `S` (run start) or `K` (control)
+ * supersedes every older `S` and `K`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
+ * control never fills the ring. Game records are any other kind byte; whether they may be overwritten is the game's
+ * `Records` policy (mini games: never within a run; full games: Bayou compaction). A record of an earlier run may
+ * always be overwritten once this run's `S` is durable. Every append is `push_preserving` with that one rule, so a
+ * full journal refuses the record and leaves flash unchanged. See tet/docs/mini-root-games.md#storage-one-journal-per-device.
+ */
+template <chronicler::Journal Log>
+class BasicDeviceJournal {
+  public:
+    static constexpr std::uint8_t start_kind = 'S';
+    static constexpr std::uint8_t control_kind = 'K';
+    static constexpr std::uint8_t clock_kind = 'T';
+
+    using Entry = typename Log::IterationEntry;
+    using Handle = typename Log::EntryHandle;
+    using Order = typename Log::IterationOrder;
+
+    /// Which of the game's records the ring may overwrite.
+    class Records {
+      public:
+        virtual ~Records() = default;
+        virtual bool discardable(const Entry& entry, std::span<const std::uint8_t> bytes) const = 0;
+    };
+
+    /// Opens the journal on `flash`, formatting it if it holds none, and finds the current run and its control.
+    explicit BasicDeviceJournal(typename Log::Partition flash)
+        : m_flash(flash), m_sectors(Log::data_sector_count(flash)) {
+        auto any = Log::load(flash, 0, false);
+
+        if (!any)
+            any.emplace(Log::create(flash, 0, false));
+
+        // The newest control record across all runs names the current run's session.
+        std::optional<std::uint8_t> session;
+        any->iterate(
+            [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
+                auto& found = *static_cast<std::optional<std::uint8_t>*>(raw);
+
+                if (!bytes.empty() && (bytes[0] == start_kind || bytes[0] == control_kind)) {
+                    found = entry.session_id;
+                    return false;
+                }
+
+                return true;
+            },
+            &session, Log::IterationScope::AllSessions, Order::NewestFirst);
+
+        m_session = session.value_or(0);
+        any.reset();
+        m_log.emplace(std::move(*Log::load(flash, m_session, session.has_value())));
+        scan();
+    }
+
+    BasicDeviceJournal(const BasicDeviceJournal&) = delete;
+    BasicDeviceJournal& operator=(const BasicDeviceJournal&) = delete;
+
+    /// The newest `S` or `K` payload (after its kind byte), if the journal has ever held control.
+    const std::optional<std::vector<std::uint8_t>>& control() const {
+        return m_control;
+    }
+
+    /// The newest clock save of this run.
+    std::optional<std::uint64_t> clock() const {
+        return m_clock;
+    }
+
+    /// Whether the current run's `S` is in this journal (false before the first run).
+    bool started() const {
+        return m_started;
+    }
+
+    /**
+     * Starts a new run: its `S` record with `control` is the first record of a new session; only once it is durable
+     * are the previous run's records released. False if the ring has no room for it: the previous run then stays
+     * open, its records, control and policy as they were.
+     */
+    bool start_run(std::span<const std::uint8_t> control) {
+        const auto previous = m_session;
+        const auto* records = m_records;
+        const auto next = static_cast<std::uint8_t>(m_session + 1);
+        m_previous = Kept{.session = m_session,
+                          .entry_id = m_newest_control ? std::optional(m_newest_control->entry_id) : std::nullopt};
+        m_log.reset();
+        m_log.emplace(std::move(*Log::load(m_flash, next, false)));
+        m_session = next;
+        m_records = nullptr;
+        m_started = false;
+        m_newest_control.reset();
+        m_newest_clock.reset();
+        m_clock.reset();
+
+        // A refusal left flash unchanged: reopen the previous run as the constructor found it.
+        if (!push_control(start_kind, control)) {
+            const bool had_control = m_control.has_value();
+            m_log.reset();
+            m_log.emplace(std::move(*Log::load(m_flash, previous, had_control)));
+            m_session = previous;
+            m_records = records;
+            m_control.reset();
+            scan();
+            return false;
+        }
+
+        m_started = true;
+        m_log.reset();
+        m_log.emplace(std::move(*Log::load(m_flash, m_session, true)));
+        return true;
+    }
+
+    /// Stores the whole control state; supersedes every older `S` and `K`. False if the ring has no room.
+    bool store_control(std::span<const std::uint8_t> control) {
+        return push_control(control_kind, control);
+    }
+
+    /// Stores the clock; supersedes every older `T`. False if the ring has no room.
+    bool store_clock(std::uint64_t time) {
+        std::array<std::uint8_t, 8> bytes{};
+
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<std::uint8_t>(time >> (8 * i));
+
+        const auto handle = push(clock_kind, bytes, false, 0);
+
+        if (!handle)
+            return false;
+
+        m_newest_clock = *handle;
+        m_clock = time;
+        refresh(*handle);
+        return true;
+    }
+
+    /// The game's overwrite policy for its records; without one, game records are never overwritten.
+    void use(const Records* records) {
+        m_records = records;
+    }
+
+    /**
+     * Appends a game record (its first byte is its kind, not a control kind). `reserve` keeps room for a record of
+     * that size in the sector after it. Nothing if the ring has no room: flash is unchanged.
+     */
+    std::optional<Handle> append(std::span<const std::uint8_t> bytes, bool should_sync = false,
+                                 std::size_t reserve = 0) {
+        if (bytes.empty() || control(bytes[0]))
+            throw std::invalid_argument("a game record needs a game kind");
+
+        const auto handle = m_log->push_preserving(bytes, should_sync, reserve, discard, this);
+
+        if (handle)
+            refresh(*handle);
+
+        return handle;
+    }
+
+    /**
+     * Calls `visit(entry, bytes, index)` for each game record of this run, in `order`, until it returns false.
+     * `index` is the record's position in the run, oldest first and control records included: the index Chronicler's
+     * `is_synced`, `mark_synced` and `get_unsynced` use.
+     */
+    template <class Visit> void records(Visit&& visit, Order order = Order::OldestFirst) const {
+        struct Context {
+            Visit* visit;
+            std::size_t next;
+            bool newest_first;
+        } context{&visit, order == Order::OldestFirst ? 0 : m_log->size() - 1, order == Order::NewestFirst};
+
+        m_log->iterate(
+            [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
+                auto& ctx = *static_cast<Context*>(raw);
+                const auto index = ctx.next;
+                ctx.next = ctx.newest_first ? ctx.next - 1 : ctx.next + 1;
+
+                if (bytes.empty() || control(bytes[0]))
+                    return true;
+
+                return (*ctx.visit)(entry, bytes, index);
+            },
+            &context, Log::IterationScope::CurrentSession, order);
+    }
+
+    /// The ring itself, for its sync flags (`mark_synced`, `get_unsynced`, the sync callback).
+    Log& log() {
+        return *m_log;
+    }
+
+    std::size_t max_record_size() const {
+        return m_log->max_record_size() - 1;
+    }
+
+  private:
+    typename Log::Partition m_flash;
+    std::optional<Log> m_log;
+    std::uint8_t m_session = 0;
+    const Records* m_records = nullptr;
+    bool m_started = false;
+    std::optional<std::vector<std::uint8_t>> m_control;
+    std::optional<std::uint64_t> m_clock;
+    std::size_t m_sectors;                       ///< Data sectors in the ring.
+    std::optional<Handle> m_newest_control;      ///< This run's newest `S` or `K`.
+    std::optional<Handle> m_newest_clock;        ///< This run's newest `T`.
+    bool m_refreshing = false;
+
+    /// The previous run's newest control record, kept until this run's `S` is durable.
+    struct Kept {
+        std::uint8_t session = 0;
+        std::optional<std::uint32_t> entry_id;
+    };
+
+    Kept m_previous{};
+
+    static bool control(std::uint8_t kind) {
+        return kind == start_kind || kind == control_kind || kind == clock_kind;
+    }
+
+    /// Finds this run's newest control and clock records, and the newest control of any run if this one has none.
+    void scan() {
+        m_log->iterate(
+            [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
+                auto& self = *static_cast<BasicDeviceJournal*>(raw);
+
+                if (bytes.empty())
+                    return true;
+
+                // A run's control records come after its `S`, which a newer one may have superseded.
+                if ((bytes[0] == start_kind || bytes[0] == control_kind) && !self.m_newest_control) {
+                    self.m_newest_control = entry.handle;
+                    self.m_control.emplace(bytes.begin() + 1, bytes.end());
+                    self.m_started = true;
+                }
+
+                if (bytes[0] == clock_kind && !self.m_newest_clock && bytes.size() == 9) {
+                    self.m_newest_clock = entry.handle;
+                    std::uint64_t time = 0;
+
+                    for (std::size_t i = 0; i < 8; ++i)
+                        time |= std::uint64_t{bytes[1 + i]} << (8 * i);
+
+                    self.m_clock = time;
+                }
+
+                return true;
+            },
+            this, Log::IterationScope::CurrentSession, Order::NewestFirst);
+    }
+
+    bool push_control(std::uint8_t kind, std::span<const std::uint8_t> control) {
+        const auto handle = push(kind, control, false, 0);
+
+        if (!handle)
+            return false;
+
+        m_newest_control = *handle;
+        m_control.emplace(control.begin(), control.end());
+        refresh(*handle);
+        return true;
+    }
+
+    /**
+     * Copy-forward: the ring reuses whole sectors in order, so a live control or clock record in one of the next two
+     * sectors to be reused would block it. It is written again at the head while there is room; the old one is then
+     * superseded. At most two small records, once per lap of the ring.
+     */
+    void refresh(const Handle& head) {
+        if (m_refreshing || m_sectors < 3)
+            return;
+
+        const auto soon = [&](const std::optional<Handle>& live) {
+            return live && (live->sector + m_sectors - head.sector - 1) % m_sectors < 2;
+        };
+
+        m_refreshing = true;
+
+        // A copy: push_control replaces m_control, which the span would still point into.
+        if (soon(m_newest_control) && m_control) {
+            const auto control = *m_control;
+            push_control(control_kind, control);
+        }
+
+        if (soon(m_newest_clock) && m_clock)
+            store_clock(*m_clock);
+
+        m_refreshing = false;
+    }
+
+    std::optional<Handle> push(std::uint8_t kind, std::span<const std::uint8_t> payload, bool should_sync,
+                               std::size_t reserve) {
+        std::vector<std::uint8_t> bytes(1 + payload.size());
+        bytes[0] = kind;
+        std::copy(payload.begin(), payload.end(), bytes.begin() + 1);
+        return m_log->push_preserving(bytes, should_sync, reserve, discard, this);
+    }
+
+    /// The one overwrite rule: an earlier run's record once this run started; a superseded control record; or what
+    /// the game's policy releases.
+    static bool discard(const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
+        const auto& self = *static_cast<const BasicDeviceJournal*>(raw);
+
+        // An earlier run's records go once this run started; until then all but its newest control record, so a
+        // full journal can still start a new run and a power cut before the new `S` keeps the old control state.
+        if (entry.session_id != self.m_session)
+            return self.m_started || entry.session_id != self.m_previous.session ||
+                   entry.handle.entry_id != self.m_previous.entry_id;
+
+        if (bytes.empty())
+            return false;
+
+        if (bytes[0] == start_kind || bytes[0] == control_kind)
+            return self.m_newest_control && entry.handle.entry_id < self.m_newest_control->entry_id;
+
+        if (bytes[0] == clock_kind)
+            return self.m_newest_clock && entry.handle.entry_id < self.m_newest_clock->entry_id;
+
+        return self.m_records && self.m_records->discardable(entry, bytes);
+    }
+};
+
+using DeviceJournal = BasicDeviceJournal<chronicler::Chronicler>;
+
+} // namespace bricks::tet

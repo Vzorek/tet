@@ -1,0 +1,106 @@
+#pragma once
+
+#include "bricks/tet/node.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// A `Hardware` for host tests and Schwi: it posts named events on request and records what each render tick handed
+// it. See tet/docs/runtime.md#hardware.
+namespace bricks::tet::test {
+
+/// Generic host hardware's buttons, by the names the test packages' `generic` adapters know.
+struct Discover {
+    static constexpr std::string_view name = "discover";
+};
+
+struct Pick {
+    static constexpr std::string_view name = "pick";
+};
+
+struct Score {
+    static constexpr std::string_view name = "score";
+};
+
+struct Claim {
+    static constexpr std::string_view name = "claim";
+};
+
+template <typename... Posted>
+class RecordingHardware {
+  public:
+    using Events = utility::type_list::type<Posted...>;
+    using State = std::optional<std::string>;
+
+    std::size_t _ticks = 0;            ///< Render ticks handed to this hardware.
+    State _shown;                      ///< The last state applied.
+    std::optional<Error> _error;       ///< The hard error of the last tick, if it was one.
+    std::vector<State> _states;        ///< Every state applied that differed from the one before.
+    std::vector<Error> _errors;        ///< Every hard error indicated that differed from the tick before.
+
+    template <typename Event>
+    void on(std::function<void(const Event&)> handler) {
+        std::get<std::function<void(const Event&)>>(m_handlers) = std::move(handler);
+    }
+
+    /// The hardware sees `Event` happen: its handler runs at once.
+    template <typename Event>
+    void post() {
+        if (const auto& handler = std::get<std::function<void(const Event&)>>(m_handlers))
+            handler(Event{});
+    }
+
+    void apply(const State& state) {
+        ++_ticks;
+
+        if (_error || _states.empty() || state != _shown)
+            _states.push_back(state);
+
+        _shown = state;
+        _error.reset();
+    }
+
+    void error(Error error) {
+        ++_ticks;
+
+        if (_error != error)
+            _errors.push_back(error);
+
+        _error = error;
+    }
+
+  private:
+    std::tuple<std::function<void(const Posted&)>...> m_handlers;
+};
+
+using GenericHardware = RecordingHardware<Discover, Pick, Score, Claim>;
+
+/// A node's own hardware, constructed before the node that borrows it.
+struct NodeHardware {
+    GenericHardware _hardware;
+};
+
+/**
+ * @brief A `tet::Node` on its own recording hardware: constructed with the arguments of `tet::Node` after the hardware.
+ */
+template <chronicler::Journal Log = chronicler::Chronicler>
+class BasicNode : private NodeHardware, public tet::Node<GenericHardware, Log> {
+  public:
+    template <typename... Arguments>
+    explicit BasicNode(Arguments&&... arguments)
+        : tet::Node<GenericHardware, Log>(_hardware, std::forward<Arguments>(arguments)...) {}
+
+    GenericHardware& hardware() {
+        return _hardware;
+    }
+};
+
+using Node = BasicNode<>;
+
+} // namespace bricks::tet::test

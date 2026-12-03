@@ -20,8 +20,7 @@ struct TrickleConfig {
  *
  * Each interval sends once at a random time in its second half, unless `redundancy` neighbours already said the
  * same. Intervals double while neighbours agree; a difference starts over at the shortest. A device that has heard
- * nobody for a while says hello often, so whoever comes by is noticed at once. Run control uses the defaults; device
- * gossip uses longer intervals (see tet/docs/relays.md).
+ * nobody for a while says hello often, so whoever comes by is noticed at once. Run control uses the defaults.
  */
 class Trickle {
   public:

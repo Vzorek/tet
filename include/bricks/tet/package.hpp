@@ -206,7 +206,7 @@ struct PackageSource {
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
  * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 mini),
- * u32 setup schema hash,
+ * [ABI 2: u16 max boards, at least 1], u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
  * u16 classes x {str16 name, u8 flags, [proxy], u8 required x u16 key index, str32 logic},

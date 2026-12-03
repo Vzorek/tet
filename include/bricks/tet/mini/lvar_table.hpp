@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace bricks::tet::mini {
 
@@ -19,13 +21,19 @@ namespace bricks::tet::mini {
  * A counter or KeyedCounter slot keeps one component per writing owner and reads as their sum; a Flag or Max slot
  * keeps only its joined value, under owner 0, as those joins are idempotent. Entries join by maximum, so frames may be
  * lost, repeated or reordered and every board ends with the same table. The digest is the XOR of a hash of every
- * non-zero entry. An entry that is new or larger is news, passed on once. See
+ * non-zero entry. An entry that is new or larger is news, passed on once.
+ *
+ * The table has no fixed capacity: it holds the entries actually heard, in a `std::deque`, whose
+ * fixed-size blocks never move, so a new entry never copies the others. A fixed array of hash buckets chains entries
+ * by (owner, slot), and each slot keeps its running sum, so neither a join nor a read scans the table. A failed
+ * allocation throws `std::bad_alloc`, which stops the run with `Error::Memory`. See
  * tet/docs/mini-root-games.md#the-state-carrier-neighborhood-and-lvars-on-one-frame.
  */
 class LvarTable {
   public:
-    static constexpr std::size_t capacity = 256;
+    /// A slot is one byte on the wire (`StateFrame::Component::slot`): the package's LVar slots, not the entries.
     static constexpr std::size_t max_slots = 256;
+    static constexpr std::size_t buckets = 128;
 
     /// One slot of the package's LVars: its field code, its key value (a KeyedCounter's, else 0) and its join.
     struct Slot {
@@ -37,8 +45,8 @@ class LvarTable {
 
     using Entry = StateFrame::Component;
 
-    /// Learned: new or larger, so news. Known: nothing new. Refused: the table is full. Invalid: not a slot's entry.
-    enum class Join : std::uint8_t { Learned, Known, Refused, Invalid };
+    /// Learned: new or larger, so news. Known: nothing new. Invalid: not a slot's entry.
+    enum class Join : std::uint8_t { Learned, Known, Invalid };
 
     /**
      * @param slots The package's LVar slots, in their wire order.
@@ -50,9 +58,11 @@ class LvarTable {
 
         std::copy(slots.begin(), slots.end(), m_slots.begin());
         m_slot_count = slots.size();
+        m_sums.assign(m_slot_count, 0);
+        m_heads.fill(0);
     }
 
-    /// Joins one entry by maximum.
+    /// Joins one entry by maximum. @throws std::bad_alloc If a new entry finds no memory; the table is unchanged.
     Join join(Entry entry) {
         if (!valid(entry))
             return Join::Invalid;
@@ -60,37 +70,32 @@ class LvarTable {
         if (entry.value == 0)
             return Join::Known;
 
-        if (auto* known = stored(entry.owner, entry.slot)) {
+        if (const auto at = find(entry.owner, entry.slot)) {
+            auto* known = &m_entries[*at];
+
             if (entry.value <= known->entry.value)
                 return Join::Known;
 
             m_digest ^= hash(known->entry);
+            m_sums[entry.slot] += entry.value - known->entry.value;
             known->entry.value = entry.value;
             m_digest ^= hash(known->entry);
-            mark(*known);
+            mark(*at);
             return Join::Learned;
         }
 
-        if (m_size == capacity) {
-            ++m_refused;
-            return Join::Refused;
-        }
-
-        m_entries[m_size] = {.entry = entry};
+        auto& head = m_heads[bucket(entry.owner, entry.slot)];
+        m_entries.push_back({.entry = entry, .next = head});
+        head = static_cast<std::uint32_t>(m_entries.size());
         m_digest ^= hash(entry);
-        mark(m_entries[m_size++]);
+        m_sums[entry.slot] += entry.value;
+        mark(m_entries.size() - 1);
         return Join::Learned;
     }
 
     /// The joined value of `slot`: the sum of its components (saturating) or its joined value.
     std::uint32_t value(std::uint8_t slot) const {
-        std::uint64_t sum = 0;
-
-        for (std::size_t i = 0; i < m_size; ++i) {
-            if (m_entries[i].entry.slot == slot)
-                sum += m_entries[i].entry.value;
-        }
-
+        const auto sum = slot < m_slot_count ? m_sums[slot] : 0;
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
     }
 
@@ -118,16 +123,11 @@ class LvarTable {
 
     /// Non-zero entries held.
     std::size_t size() const {
-        return m_size;
+        return m_entries.size();
     }
 
     Entry entry(std::size_t index) const {
         return m_entries.at(index).entry;
-    }
-
-    /// Entries refused because the table was full.
-    std::size_t refused() const {
-        return m_refused;
     }
 
     bool has_news() const {
@@ -136,9 +136,11 @@ class LvarTable {
 
     /// The oldest entry not yet passed on.
     std::optional<Entry> news() const {
-        for (std::size_t i = 0; i < m_size && m_news; ++i) {
-            if (m_entries[i].news)
+        for (auto i = m_first_news; i < m_entries.size() && m_news; ++i) {
+            if (m_entries[i].news) {
+                m_first_news = i;
                 return m_entries[i].entry;
+            }
         }
 
         return std::nullopt;
@@ -146,7 +148,8 @@ class LvarTable {
 
     /// `entry` went out in a frame: it is no longer news, unless it has grown since.
     void passed_on(const Entry& entry) {
-        auto* known = stored(entry.owner, entry.slot);
+        const auto at = find(entry.owner, entry.slot);
+        auto* known = at ? &m_entries[*at] : nullptr;
 
         if (!known || !known->news || known->entry.value != entry.value)
             return;
@@ -157,10 +160,12 @@ class LvarTable {
 
     /// Forgets every entry, for a new run.
     void clear() {
-        m_size = 0;
+        m_entries.clear();
+        m_heads.fill(0);
+        m_sums.assign(m_slot_count, 0);
         m_news = 0;
+        m_first_news = 0;
         m_digest = 0;
-        m_refused = 0;
     }
 
     /// The digest's hash of one entry: FNV-1a over owner, slot and value, little endian.
@@ -182,16 +187,18 @@ class LvarTable {
   private:
     struct Stored {
         Entry entry{};
+        std::uint32_t next = 0; ///< The next entry in its bucket, plus one; 0 ends the chain.
         bool news = false;
     };
 
     std::array<Slot, max_slots> m_slots{};
     std::size_t m_slot_count = 0;
-    std::array<Stored, capacity> m_entries{};
-    std::size_t m_size = 0;
+    std::deque<Stored> m_entries;
+    std::array<std::uint32_t, buckets> m_heads{}; ///< Each bucket's newest entry, plus one; 0 if empty.
+    std::vector<std::uint64_t> m_sums;            ///< Per slot, the sum of its entries.
     std::size_t m_news = 0;
+    mutable std::size_t m_first_news = 0; ///< No entry before it is news.
     std::uint32_t m_digest = 0;
-    std::size_t m_refused = 0;
 
     /// A counter's entry names its writer; a Flag's or Max's names none, and stays within its range.
     bool valid(const Entry& entry) const {
@@ -213,20 +220,30 @@ class LvarTable {
         return false;
     }
 
-    Stored* stored(std::uint32_t owner, std::uint8_t slot) {
-        for (std::size_t i = 0; i < m_size; ++i) {
-            if (m_entries[i].entry.owner == owner && m_entries[i].entry.slot == slot)
-                return &m_entries[i];
-        }
-
-        return nullptr;
+    static std::size_t bucket(std::uint32_t owner, std::uint8_t slot) {
+        return ((owner * 0x9e3779b1u) ^ (slot * 0x85ebca77u)) >> 25;
     }
 
-    void mark(Stored& stored) {
+    /// The index of the entry of `owner` in `slot`, through its bucket's chain.
+    std::optional<std::size_t> find(std::uint32_t owner, std::uint8_t slot) const {
+        for (auto at = m_heads[bucket(owner, slot)]; at; at = m_entries[at - 1].next) {
+            const auto& entry = m_entries[at - 1].entry;
+
+            if (entry.owner == owner && entry.slot == slot)
+                return at - 1;
+        }
+
+        return std::nullopt;
+    }
+
+    void mark(std::size_t index) {
+        auto& stored = m_entries[index];
+
         if (!stored.news)
             ++m_news;
 
         stored.news = true;
+        m_first_news = std::min(m_first_news, index);
     }
 };
 

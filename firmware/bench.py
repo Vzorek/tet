@@ -21,6 +21,7 @@ class Board:
         self.name, self.path, self.log = name, path, log
         self.port, self.buffer, self.lines = None, '', []
         self.output, self.mac, self.fails = None, None, []
+        self.error = None  # The hard error the board indicates (TET ERROR <Name>), until its next output.
 
     def flash(self, build, erase=False, reset='hard-reset', attempts=3):
         # A watchdog reset drops the board off USB, and not every host finds it again.
@@ -81,6 +82,10 @@ class Board:
                 line = line[line.index('TET '):]
             if line.startswith('TET OUTPUT '):
                 self.output = line.split(' ', 3)[3]
+                self.error = None
+            # A hard error has a CamelCase name and no colon; a refused command is `TET ERROR <command>: <why>`.
+            if line.startswith('TET ERROR ') and ':' not in line:
+                self.error = line.split()[2]
             if line.startswith('TET READY '):
                 self.mac = int(line.split()[2], 16)
             if 'TET FAIL' in line or 'Guru Meditation' in line or 'abort()' in line or 'assert failed' in line:

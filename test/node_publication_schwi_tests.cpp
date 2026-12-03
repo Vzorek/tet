@@ -3,6 +3,7 @@
 // reordering, environment values identical on every board in mini-root and full-root sessions, and publications
 // sharing the board's budget with its own history and the relay.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -47,11 +48,11 @@ struct Board {
     bool full;
     std::filesystem::path archive;
     std::chrono::milliseconds now{0};
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
     std::unique_ptr<Router> router;
-    std::unique_ptr<tet::Node> node;
+    std::unique_ptr<tet::test::Node> node;
     double loss = 0;
     bool reorder = false;
     std::vector<std::vector<std::byte>> held; ///< Radio frames held back to be delivered in shuffled order.
@@ -61,16 +62,15 @@ struct Board {
         : index(i), full(full_root), archive(std::move(directory)), random(i + 17),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
-        tet::Node::RootServices services;
+        tet::test::Node::RootServices services;
 
         if (index == 0 && full)
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
-        node = std::make_unique<tet::Node>(
-            tet::Node::Storage{
-                .control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == 0, [this] { return random(); },
+        node = std::make_unique<tet::test::Node>(
+            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", Router::max_payload_size, index == 0, [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, tet::Device::push_ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
@@ -167,7 +167,7 @@ class Field {
         return *m_sim.state(m_nodes[i]).board;
     }
 
-    tet::Node& node(std::size_t i) {
+    tet::test::Node& node(std::size_t i) {
         return *board(i).node;
     }
 
@@ -189,7 +189,7 @@ class Field {
         m_sim.set_position(m_nodes[i], {.x = x, .y = 0.0});
     }
 
-    void act(std::size_t i, std::function<void(tet::Node&, std::uint64_t)> action) {
+    void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
         now += 5ms;
         m_sim.at(now, m_nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
         m_sim.run_until(schwi::Simulation::TimePoint{now});
@@ -206,20 +206,20 @@ class Field {
 
     /// The root creates and starts the session while every board stands close.
     void load() {
-        act(0, [this](tet::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
+        act(0, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(8000ms);
 
         for (std::size_t i = 0; i < m_nodes.size(); ++i)
-            require(node(i).status() == tet::Node::Status::Loaded || node(i).status() == tet::Node::Status::Unassigned,
+            require(node(i).status() == tet::test::Node::Status::Loaded || node(i).status() == tet::test::Node::Status::Unassigned,
                     "every board loads the session");
 
-        act(0, [](tet::Node& n, std::uint64_t local) { n.start(local); });
+        act(0, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         pass(1000ms);
     }
 
     void play(std::size_t i, std::uint32_t event, unsigned times = 1) {
         for (unsigned e = 0; e < times; ++e) {
-            act(i, [&](tet::Node& n, std::uint64_t local) {
+            act(i, [&](tet::test::Node& n, std::uint64_t local) {
                 require(n.submit(owner(i), {event}, local) == bayou::Result::Applied, "an event is accepted");
             });
             pass(300ms);
@@ -275,12 +275,12 @@ std::uint32_t own_value(Field& field, std::size_t player, std::uint32_t code) {
 }
 
 /**
- * Mini-root session: A pings while B stands next to it and C two hops away. B reads A's beacon; C, out of A's reach,
+ * A pings while B stands next to it and C two hops away. B reads A's beacon; C, out of A's reach,
  * never does, as nobody passes a neighborhood on. Once B walks away, it forgets the beacon within the expiry.
  */
 void neighborhood_seen_in_reach_and_expiring() {
     enum : std::size_t { Root, A, B, C, Count };
-    Field field(Count, false, {A, B, C});
+    Field field(Count, true, {A, B, C});
     field.load();
     field.place(Root, 0);
     field.place(A, 20);
@@ -316,13 +316,12 @@ void neighborhood_seen_in_reach_and_expiring() {
 }
 
 /**
- * Mini-root line root–A–B–C, each hearing only its neighbours, every frame lost with 20 % probability and frames
- * delivered in shuffled order: A's global score and trophies reach C through B, end at A's own values, and C learns
- * from device gossip that it holds A's latest revision.
+ * Line root–A–B–C, each hearing only its neighbours, every frame lost with 20 % probability and frames delivered in
+ * shuffled order: A's global score and trophies reach C through B and end at A's own values.
  */
 void global_crosses_hops_under_loss_and_reordering() {
     enum : std::size_t { Root, A, B, C, Count };
-    Field field(Count, false, {A, B, C});
+    Field field(Count, true, {A, B, C});
     field.load();
 
     for (std::size_t i = 0; i < Count; ++i)
@@ -342,9 +341,7 @@ void global_crosses_hops_under_loss_and_reordering() {
     const auto trophies_at_c = field.node(C).global(field.owner(A), trophies);
     require(at_c && at_c->value == 8 && own_value(field, A, score) == 8, "C reads A's score through B");
     require(trophies_at_c && trophies_at_c->value == 4, "and A's trophies");
-    require(!at_c->behind && at_c->revision == field.node(A).owner(field.owner(A))->publication_revision(),
-            "C holds A's latest revision, as gossip confirms");
-    require(field.node(Root).global(field.owner(A), score)->value == 8, "the mini root passes values on too");
+    require(field.node(Root).global(field.owner(A), score)->value == 8, "the root reads them too");
 
     std::size_t frames = 0, forwarded = 0;
 
@@ -358,9 +355,9 @@ void global_crosses_hops_under_loss_and_reordering() {
 }
 
 /// Every board that runs a class reads the same environment values: the root's start value and all contributions.
-void environment_identical_on_every_board(bool full) {
+void environment_identical_on_every_board() {
     enum : std::size_t { Root, A, B, C, Count };
-    Field field(Count, full, {A, B, C});
+    Field field(Count, true, {A, B, C});
     field.load();
 
     for (std::size_t i = 0; i < Count; ++i)
@@ -384,13 +381,9 @@ void environment_identical_on_every_board(bool full) {
     // Each player's own ledger has the session's start value plus its own alarms; the others' come by publication.
     require(*expected == *start - 2 + 3, "the alarm count is the start value plus three alarms");
 
-    if (full)
-        require(field.node(Root).environment(alarms) == expected && field.node(Root).environment(siren) == 1u,
-                "the full root reads the same values");
-    else
-        require(!field.node(Root).environment(alarms), "the mini root runs no class, so it reads none");
-
-    std::cout << (full ? "full" : "mini") << "-root environment: " << *expected << " alarms on every board\n";
+    require(field.node(Root).environment(alarms) == expected && field.node(Root).environment(siren) == 1u,
+            "the root reads the same values");
+    std::cout << "environment: " << *expected << " alarms on every board\n";
 }
 
 /**
@@ -408,7 +401,6 @@ void full_root_sessions_publish() {
     require(field.node(B).global(field.owner(A), score)->value == 3, "B reads A's score");
     require(field.node(Root).global(field.owner(A), score)->value == 3, "the root reads it too");
     require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B))->value == 1, "B reads A's beacon");
-    require(!field.node(B).global(field.owner(A), score)->behind, "no gossip in a full-root session");
     std::cout << "full-root publications: " << field.board(A).count(bayou::PublicationFrame::tag)
               << " publication frames from A\n";
 }
@@ -442,7 +434,7 @@ void publications_share_the_budget() {
     for (std::size_t i = before; i < relay.sent.size(); ++i) {
         const auto [time, tag] = relay.sent[i];
         const bool routed = tag == 0xb4 || tag == static_cast<std::uint8_t>(Carried::Up) ||
-                            tag == bayou::PublicationFrame::tag || tag == bayou::Gossip::tag;
+                            tag == bayou::PublicationFrame::tag;
         own += tag == 0xb4;
         carried += tag == static_cast<std::uint8_t>(Carried::Up);
         published += tag == bayou::PublicationFrame::tag;
@@ -475,8 +467,7 @@ int main(int argc, char** argv) {
 
     neighborhood_seen_in_reach_and_expiring();
     global_crosses_hops_under_loss_and_reordering();
-    environment_identical_on_every_board(false);
-    environment_identical_on_every_board(true);
+    environment_identical_on_every_board();
     full_root_sessions_publish();
     publications_share_the_budget();
     std::filesystem::remove_all(archive_root);

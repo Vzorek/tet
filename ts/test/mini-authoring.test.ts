@@ -457,3 +457,11 @@ export default definePackage({ classes: [root, player] });
 `);
   assert.match(errors(out.found).map(item => item.text).join("\n"), /due\(\) guards only events, not reactions or request rules/);
 });
+
+test("a mini package has no board limit: memory follows the LVar entries heard", async () => {
+  const limited = await build(`${flagRace}export default definePackage({ maxBoards: 8, classes: [referee, player] });\n`);
+  assert.equal(limited.files.length, 0);
+  assert.match(limited.formatted, /maxBoards/);
+  const free = await build(`${flagRace}export default definePackage({ classes: [referee, player] });\n`);
+  assert.deepEqual(errors(free.found), [], free.formatted);
+});

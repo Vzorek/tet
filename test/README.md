@@ -10,7 +10,9 @@ ctest --test-dir /tmp/tet-lvar-build --output-on-failure
 
 `bayou_journal_tests` and `chronicler_preserving_tests` exercise the bounded
 Bayou storage path using the real Chronicler and simulated NOR flash, including
-checkpoint reserve, wraparound, recovery, write cuts and erase failures.
+checkpoint reserve, wraparound, recovery, write cuts and erase failures; also in the
+device journal, with control and clock records between the frames.
+`device_journal_tests` covers the device journal itself.
 `bayou_journal_schwi_tests` adds Schwi radio partitions/reconnection, out-of-order
 and duplicate retries, application restart, and refusal without an acknowledgment
 when storage fills. Its fixed contribution table is a small test model, not the
@@ -66,7 +68,9 @@ register packets per second in agreeing neighbourhoods and how long commands, re
 restarts and newcomers take, and bounds them against the previous fixed 2 s broadcast.
 See [register dissemination](../docs/distribution.md#register-dissemination). It also
 checks the 32-boundary timeline cap and the register's size at it
-([paused events](../docs/runtime.md#paused-events)).
+([paused events](../docs/runtime.md#paused-events)), that run control and the clock save
+survive a restart in the device journal, and that a full journal stops input without
+throwing ([restart and session switch](../docs/runtime.md#restart-and-session-switch)).
 
 `airtime_tests` checks the board's [airtime](../docs/runtime.md#airtime) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
@@ -176,25 +180,34 @@ that superseded packages are refused.
 
 `mini_carrier_tests` needs no JS engine: the mini frames (`0xc0`–`0xc4`) round-trip,
 refuse truncated, trailing and non-canonical bytes, and fit one datagram at their worst;
-`LvarTable` gives the same table and digest in every order and on repeats; `Neighborhood`
+`LvarTable` gives the same table and digest in every order and on repeats, and grows to
+2000 entries with no capacity, each found again and passed on once; `Neighborhood`
 orders beacons, expires and evicts; `StateCarrier` converges a 4-board line at 20 % loss.
 
-`mini_local_tests` covers a board's own play: `Outbox` backoff (1, 2, 4, 8, 8 s),
-cumulative acks and restart resend; `LocalLog`'s worst-case checkpoint, checkpoint plus
-suffix, and a record torn at every write position; `LocalPlay` on the golden package
-(recorded reads, LVar thresholds, requests, notices in order, a reaction's schedule,
-replay after a restart, and the 8-unacked bound across a restart).
+`mini_local_tests` covers a board's own play on a device journal (one partition, a
+`DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
+and restart resend; the `E`, `N`, `R` and `P` records round-trip at their worst and a
+record torn at every write position is dropped whole; `LocalPlay` on the golden package
+(recorded reads, LVar thresholds, requests, notices in order, a reaction's schedule),
+a restart that replays to the same state and resends exactly its unsynced requests, an
+ack that marks them synced so the next restart resends none, the 8-unacked bound across
+a restart, a snapshot that shortens replay to the same state, a power cut at every write
+of a claim (the request is journaled again at boot when the cut fell after its event),
+and a full journal that refuses input and notices and reports it, also after a restart.
 
-`mini_root_tests` covers the root's side on the golden package's referee: `RootLog`
-records, checkpoints and the notice index rebuilt on recovery; `RootPlay` applying
+`mini_root_tests` covers the root's side on the golden package's referee: `Q`, `E` and
+`P` records round-trip and a record over its bound does not encode; `RootPlay` applying
 requests in order (two claims, one win), duplicates acked again, gaps dropped, out-of-range
 data consumed, operator input through the referee's adapter, the same root after a restart
-and after a checkpoint, LVar reads floored by what records read, and a full journal that
-acks nothing; recovery when the 32nd record (a request or a root event) triggers the
-checkpoint, no notices pushed again on replay, a checkpoint over its bound marking the
-log full instead of throwing, and a record that replays with another outcome refused; `AckBatch`'s 25 owners per frame; `NoticeFeed`'s push, in-order apply, gap
-fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the register head's
-encoding, including a packet without it.
+without a snapshot and after one (event count, owners' sequences, LVar floors, duplicates
+from both sides of it, every notice fetchable by number, the index before the snapshot
+built on demand), and a full journal that acks nothing and reports it; recovery when the
+256th record (a request or a root event) triggers the snapshot, no notices pushed again on
+replay, 257 owners with the highest ids kept with no board limit and restored from the
+snapshot, a snapshot that outgrows one journal record (at 1,536 owners) stopping the root
+with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 25 owners per frame; `NoticeFeed`'s push,
+in-order apply, gap fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the
+register head's encoding, including a packet without it.
 
 `mini_js_tests` loads the golden mini-runtime package (`fixtures/package-v4-mini-golden.hex`,
 ABI 2, pinned by `ts/test/mini-package.test.ts`) and runs its classes through `JsGame`'s
@@ -202,13 +215,28 @@ mini entry points: recorded reads, LVar thresholds and contributions, requests, 
 root's rule and notifications, a reaction's schedule, refusals and failures; see
 [mini runtime exports](../docs/bayou-runtime.md#mini-runtime-exports).
 
+`mini_run_schwi_tests` plays the golden mini package through `Node` and `MiniRun` over
+Schwi: a referee root and three players on `RecordingHardware`. Neighborhood reads and
+LVars converge, a claim is acknowledged and notifies once, a second does not, paused boards
+refuse their buttons while the operator's still work; a board and the root restart from
+their journals; and a board filling an 8-sector journal stops with `Error::StorageFull`,
+indicated on every tick, until a new run clears it. Every host test runs `Node` as
+`tet::test::Node`, on the recording hardware of
+[`support/recording_hardware.hpp`](support/recording_hardware.hpp).
+`mini_run_journal_tests` is the same source built on
+[`ForwardingJournal`](support/forwarding_journal.hpp), a second `chronicler::Journal` that
+offers only the concept's API: the device journal and the mini runtime compile and play
+on it, so they reach for nothing past the concept.
+
 `package_tests` needs no JS engine. It decodes the golden package shared with the
 TypeScript build (`fixtures/package-v4-golden.hex`) and a hand-assembled one,
 rejects truncated, trailing, unsorted, duplicate and out-of-range packages and
 pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
 v3 setups and sessions and decodes a v2 setup, runs `validate_setup` over a table
-with every problem code, and checks the environment derivation's test vector.
+with every problem code, checks that an ABI 2 header is ABI 1's with another ABI byte and
+that a 301-device setup is valid (no board limit), and checks the environment derivation's
+test vector.
 
 `node_clock_schwi_tests` ports the clock-recovery scenarios of the removed run-control
 suites to runtime `Node`. A full root with file archives and two players run the cached
@@ -217,24 +245,25 @@ resumes its clock from neighbours and pauses at its boot, refusing local input u
 then; that a lonely root skips 7 days and dates the pause 10 s after its last save;
 that a disconnected, restarted player keeps its run and phase and is never ahead;
 repeated player, root and whole-field restarts without losing committed events; and
-that u32 session-clock exhaustion fails explicitly without admitting an event. The
+that u32 session-clock exhaustion stops the run with the hard error `Error::Clock`,
+indicated on the next render tick, without admitting an event. The
 renderer's pause argument is checked along the way. `bayou_js_tests` additionally
 proves that rendering in either phase cannot alter replay or admission.
 
-`bayou_relay_tests` and `node_relay_schwi_tests` cover [relays and device gossip](../docs/relays.md):
+`bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/relays.md):
 the relay ring's byte capacity, eviction order and dedupe, carried routing and the
 turns between histories and traffic classes; then, through `Node` over Schwi, an owner
-committing through a walking relay, a relay that keeps its own history's share,
-three relays under 20 % loss, mini-root gossip reaching a board two hops away, and the
-root's clock announcements of a pausable mini-root game passed on along a line, with
-their frames counted ([paused events](../docs/runtime.md#paused-events)).
+committing through a walking relay, a relay that keeps its own history's share, and
+three relays under 20 % loss. Their device-gossip and clock-announcement cases went
+with those mechanisms in step 7 of [mini-root games](../docs/mini-root-games.md#6-deletions).
 
 `bayou_publication_traffic_tests` and `node_publication_schwi_tests` cover
 [publications](../docs/publications.md): frames, tables and passing values on between
 boards; then, through `Node` over Schwi with the `publications` package, a neighborhood
 value in and out of reach, a global value crossing three hops under loss and
-reordering, identical environment values under mini and full roots, and publications
-sharing the budget with a board's history and its relay.
+reordering, identical environment values on every board and the root, and publications
+sharing the budget with a board's history and its relay, all under a full root since
+step 7 (mini games share state through the state carrier instead).
 
 `node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
 with the runtime `mini` and `combat` packages:
@@ -251,11 +280,13 @@ with the runtime `mini` and `combat` packages:
   again, and a new run is evaluated afresh.
 - The root refuses unknown classes and v2 setups, listing every problem, before
   touching run control, also through `Device::load_session`; duplicate MACs are never stored.
-- Power cuts, simulated with read-only host flash, while storing a new register,
-  erasing the journal, or storing the journal binding. Reloads keep the run, new
-  sessions start paused, and a full-root player's sequence numbers continue across
-  compaction and restarts and are all committed.
-- Legacy control storage is refused at boot and cleared only by
+- A crash storing a new run's register (read-only host flash), and power cut at
+  each write of a run switch: the previous run stays in force with its events, or
+  the new run starts empty. Reloads keep the run, new sessions start paused, and a
+  full-root player's sequence numbers continue across compaction and restarts and
+  are all committed.
+- Legacy control storage, including older firmware's `tet_control` journal at the
+  start of the merged `tet_journal` partition, is refused at boot and cleared only by
   `Node::clear_legacy_run_control`, which keeps the library and refuses current storage.
 
 `node_loading_schwi_tests` runs a root, two players and an unassigned board in a

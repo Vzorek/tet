@@ -1,9 +1,10 @@
-// A board's own play in mini games: Outbox, LocalLog and LocalPlay on the golden package
-// (tet/docs/mini-root-games.md, step 6).
+// A board's own play in mini games: Outbox, its journal records and LocalPlay on the device journal, on the golden
+// package (tet/docs/mini-root-games.md, steps 6 and 6b).
 
+#include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/mini/local_log.hpp"
 #include "bricks/tet/mini/local_play.hpp"
+#include "bricks/tet/mini/local_records.hpp"
 #include "bricks/tet/mini/neighborhood.hpp"
 #include "bricks/tet/mini/outbox.hpp"
 #include "bricks/tet/mini/state_carrier.hpp"
@@ -18,7 +19,7 @@
 
 namespace bayou = bricks::tet::bayou;
 namespace mini = bricks::tet::mini;
-using bricks::chronicler::Chronicler;
+using bricks::tet::DeviceJournal;
 using Bytes = std::vector<std::uint8_t>;
 using Play = mini::LocalPlay;
 
@@ -112,7 +113,7 @@ void outbox() {
 
     require(box.full() && !box.push(1, std::array{1u}), "a ninth is refused");
 
-    // A restart: the checkpoint's counters and requests, resent from the oldest.
+    // A restart: the journal's counters and unsynced requests, resent from the oldest.
     mini::Outbox restarted;
     restarted.open(3, 7, box.made(), 2);
 
@@ -123,55 +124,45 @@ void outbox() {
     require(sequences(*sent(restarted, 0)).front() == 3, "after a restart it sends again from the oldest");
 }
 
-void local_log() {
-    esp_partition_t flash(16 * 4096);
-    mini::LocalLog::Checkpoint image;
-    {
-        auto log = Chronicler::create(&flash, 1, false);
-        mini::LocalLog journal(log);
-        bool any = false;
-        journal.recover(image, [&] { any = true; }, [&](auto) { any = true; }, [&](auto) { any = true; });
-        require(!any, "a fresh log has nothing");
+/// A device: one partition and its journal, with a started run.
+DeviceJournal& started(std::optional<DeviceJournal>& journal, esp_partition_t& flash) {
+    journal.emplace(&flash);
+    require(journal->start_run(Bytes{1}), "a run starts");
+    return *journal;
+}
 
-        // The worst case: every count at its bound, every number at its widest.
-        mini::LocalLog::Checkpoint worst{.next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu,
-                                         .acked = 0xffffffffu};
-        worst.state_count = mini::LocalLog::state_words;
-        worst.state.fill(0xffffffffu);
-        worst.lvar_count = mini::LvarTable::capacity;
-        worst.lvars.fill({.owner = mini::max_owner, .slot = 255, .value = 0xffffffffu});
-        worst.outbox_count = mini::Outbox::capacity;
+void local_records() {
+    using Records = mini::LocalRecords;
+    Records::Bytes bytes;
+    std::array<std::uint32_t, Records::max_record_bytes> words{};
 
-        for (auto& request : worst.outbox) {
-            request = {.sequence = 0xffffffffu, .type = 255, .words = 33, .bytes = mini::Outbox::max_data_bytes};
-            request.data.fill(0x7f);
-        }
+    // Each record round-trips; words run to the record's end.
+    const std::array data{5u, 70'000u, 1u};
+    const auto event = Records::event(Records::encode(Records::Event{.code = 4, .words = data}, bytes), words);
+    require(event.code == 4 && std::ranges::equal(event.words, data), "an event");
+    const auto notice = Records::notice(
+        Records::encode(Records::Notice{.number = 3, .type = 2, .game_time = 9000, .data = data}, bytes), words);
+    require(notice.number == 3 && notice.type == 2 && notice.game_time == 9000 && std::ranges::equal(notice.data, data),
+            "a notice");
 
-        journal.checkpoint(worst);
-        const std::array words{5u, 70'000u, 1u};
-        journal.append(mini::LocalLog::Event{.code = 4, .words = words});
-        journal.append(mini::LocalLog::Notice{.number = 3, .type = 2, .game_time = 9000, .data = words});
-    }
+    auto request = *mini::Outbox::Request::make(1, data);
+    request.sequence = 0xffffffffu;
+    const auto back = Records::request(Records::encode(request, bytes));
+    require(back.sequence == request.sequence && back.type == 1 && back.words == 3 && back.bytes == request.bytes &&
+                back.data == request.data,
+            "a request");
 
-    auto reloaded = Chronicler::load(&flash, 1, false);
-    mini::LocalLog journal(*reloaded);
-    std::vector<std::string> seen;
-    journal.recover(
-        image, [&] { seen.push_back("checkpoint"); },
-        [&](const mini::LocalLog::Event& event) {
-            require(event.code == 4 && std::ranges::equal(event.words, std::array{5u, 70'000u, 1u}), "the event");
-            seen.push_back("event");
-        },
-        [&](const mini::LocalLog::Notice& notice) {
-            require(notice.number == 3 && notice.type == 2 && notice.game_time == 9000 && notice.data.size() == 3,
-                    "the notice");
-            seen.push_back("notice");
-        });
-
-    require(seen == std::vector<std::string>{"checkpoint", "event", "notice"}, "the checkpoint, then its suffix");
-    require(image.state_count == 64 && image.lvar_count == 256 && image.outbox_count == 8 &&
-                image.outbox[7].bytes == mini::Outbox::max_data_bytes && image.lvars[255].owner == mini::max_owner,
-            "the worst-case checkpoint round-trips");
+    // The worst cases: a request with the most data a frame carries, a snapshot of 64 words at their widest.
+    mini::Outbox::Request largest{.sequence = 0xffffffffu, .type = 255, .words = 33,
+                                  .bytes = mini::Outbox::max_data_bytes};
+    largest.data.fill(0x7f);
+    require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
+    Records::Snapshot worst{.next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu,
+                            .state_count = Records::state_words};
+    worst.state.fill(0xffffffffu);
+    const auto encoded = Records::encode(worst, bytes);
+    require(encoded.size() <= Records::max_snapshot_bytes && Records::snapshot(encoded).state == worst.state,
+            "the worst-case snapshot round-trips");
 
     // A record torn at any write is dropped whole; the records before it survive.
     std::size_t lost = 0, kept = 0;
@@ -179,25 +170,25 @@ void local_log() {
     for (int writes = 0; writes < 8; ++writes) {
         esp_partition_t torn(16 * 4096);
         {
-            auto log = Chronicler::create(&torn, 1, false);
-            mini::LocalLog journal(log);
-            journal.recover(image, [] {}, [](auto) {}, [](auto) {});
-            journal.checkpoint({});
-            journal.append(mini::LocalLog::Event{.code = 1, .words = std::array{1u}});
+            std::optional<DeviceJournal> journal;
+            started(journal, torn).append(Records::encode(Records::Event{.code = 1, .words = std::array{1u}}, bytes));
             torn.writes_until_failure = writes;
 
             try {
-                journal.append(mini::LocalLog::Event{.code = 2, .words = std::array{2u}});
+                journal->append(Records::encode(Records::Event{.code = 2, .words = std::array{2u}}, bytes));
             } catch (const std::exception&) {
             }
 
             torn.writes_until_failure = -1;
         }
 
-        auto log = Chronicler::load(&torn, 1, false);
-        mini::LocalLog recovered(*log);
+        DeviceJournal journal(&torn);
         std::vector<std::uint8_t> codes;
-        recovered.recover(image, [] {}, [&](const auto& event) { codes.push_back(event.code); }, [](auto) {});
+        journal.records([&](const auto&, std::span<const std::uint8_t> record, std::size_t) {
+            codes.push_back(Records::event(record, words).code);
+            return true;
+        });
+
         require(codes == std::vector<std::uint8_t>{1} || codes == std::vector<std::uint8_t>{1, 2},
                 "a torn record is dropped, never half read");
         lost += codes.size() == 1;
@@ -228,26 +219,27 @@ struct Setup final : mini::StateCarrier::Directory {
     }
 };
 
-/// One board: its class, carrier, outbox and play, over a flash that outlives restarts.
+/// One board: its class, carrier, outbox and play, over a device journal that outlives restarts.
 struct Board {
     std::unique_ptr<bayou::SessionGame> game;
     Setup setup;
-    std::optional<Chronicler> log;
+    std::optional<DeviceJournal> journal;
     std::unique_ptr<mini::StateCarrier> carrier;
     mini::Outbox outbox;
     std::unique_ptr<Play> play;
 
-    Board(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh,
-          std::uint64_t now = 0) {
+    Board(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh) {
         game = load();
+
         if (fresh)
-            log.emplace(Chronicler::create(&flash, 1, false));
+            started(journal, flash);
         else
-            log.emplace(std::move(*Chronicler::load(&flash, 1, false)));
+            journal.emplace(&flash);
+
         carrier = std::make_unique<mini::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots);
-        play = std::make_unique<Play>(*game, *log, *carrier, outbox);
+        play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
-        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row}, {}, now);
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row});
     }
 
     /// A frame from owner `from` (heard from its own board) with a carrying value and a points component.
@@ -304,16 +296,27 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
         before_restart = play.state();
     }
 
-    // After a restart the board replays its journal, not its adapter, and reaches the same state; acks were not
-    // journaled, so the claim is sent again.
+    // After a restart the board replays its journal, not its adapter, and reaches the same state; the claim's `R`
+    // record is not synced, so the claim is sent again.
     {
-        Board board(load, flash, false, 1000);
+        Board board(load, flash, false);
         require(board.play->state() == before_restart && board.play->sequence() == 5 && board.play->notices() == 2,
                 "the same state, sequence and notices after a restart");
         require(board.outbox.requests().size() == 1 && board.outbox.requests()[0].sequence == 1,
                 "the unacknowledged claim waits again");
         require(sequences(*sent(board.outbox, 1000)) == std::vector<std::uint32_t>{1}, "and is resent");
+
+        // The root's ack marks its record synced in place.
+        require(board.outbox.receive(ack(5, 2, 1)) && board.outbox.requests().empty(), "acked");
+        require(!board.journal->log().get_unsynced(), "no request waits in the journal");
     }
+
+    // A restart after the ack resends nothing; replay still counts the claim.
+    Board board(load, flash, false);
+    require(board.outbox.requests().empty() && board.outbox.made() == 1 && board.outbox.acked() == 1 &&
+                !sent(board.outbox, 0),
+            "an acked request is not resent");
+    require(board.play->state() == before_restart, "the same state again");
 }
 
 /// The board's next state frame, as a neighbour that hears it from the board's own MAC takes its beacon.
@@ -350,7 +353,7 @@ void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>&
     }
 
     // A restarted board beacons from where it was, within the neighbour's 20 s memory, and is heard.
-    Board board(load, flash, false, 12'000);
+    Board board(load, flash, false);
     require(beacon(board, neighbour, 12'000) == Heard::Same, "after a restart: the same beacon, not an older one");
     require(board.play->input("pick", {.now = 13'000, .game = 13'000}) == R::Applied, "pick");
     require(beacon(board, neighbour, 13'000) == Heard::Newer && neighbour.aggregate(bayou::Observation::NeighborhoodMax,
@@ -379,15 +382,161 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
         for (std::uint64_t i = 0; i < 8; ++i)
             require(board.play->input("claim", {.now = 20 + i, .game = 0}) == R::Applied, "8 more");
 
-        // 40 picks pass the 32-record checkpoint.
         for (std::uint64_t i = 0; i < 40; ++i)
             require(board.play->input("pick", {.now = 100 + i, .game = 0}) == R::Applied, "picks");
     }
 
     Board board(load, flash, false);
-    require(board.outbox.requests().size() == 8 && board.outbox.requests()[0].sequence == 9,
-            "after a restart: the 8 unacked claims, not 16");
+    require(board.outbox.requests().size() == 8 && board.outbox.requests()[0].sequence == 9 &&
+                board.outbox.made() == 16,
+            "after a restart: exactly the 8 unsynced claims, not 16");
     require(board.play->state()[Picks] == 40 && board.play->sequence() == 57, "every event replayed");
+    board.hear(3, 1, 10, 0);
+    require(board.play->input("claim", {.now = 200, .game = 0}) == R::Full, "and still no ninth");
+}
+
+/// Picks until `count` events are journaled.
+void picks(Board& board, std::uint32_t count) {
+    for (std::uint32_t i = 0; i < count; ++i)
+        require(board.play->input("pick", {.now = i, .game = 0}) == Play::Result::Applied, "a pick");
+}
+
+void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Without a snapshot a restart replays every record; with one, only those after it, to the same state.
+    esp_partition_t short_run(64 * 4096), long_run(64 * 4096);
+    Play::State before{};
+    {
+        Board board(load, short_run, true);
+        picks(board, 200);
+    }
+    {
+        Board board(load, long_run, true);
+        board.hear(3, 1, 10, 0);
+        require(board.play->input("claim", {.now = 0, .game = 0}) == Play::Result::Applied, "a claim before");
+        picks(board, 300);
+        before = board.play->state();
+    }
+
+    Board fresh(load, short_run, false);
+    require(fresh.play->replayed() == 200 && fresh.play->state()[Picks] == 200, "no snapshot: all 200 replayed");
+
+    // The claim's E and R records and 254 picks make 256 records; the snapshot follows them.
+    Board board(load, long_run, false);
+    require(board.play->state() == before && board.play->sequence() == 302, "the same state from the snapshot");
+    require(board.play->replayed() == 301 - (Play::snapshot_records - 1), "only the records after it replayed");
+    require(board.outbox.requests().size() == 1 && board.outbox.requests()[0].sequence == 1,
+            "the claim from before the snapshot still waits");
+}
+
+void power_cut_before_request(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Each write of a claim, power lost there: after a restart the claim either never happened or waits in the
+    // outbox with its `R` record, journaled again at boot when the cut fell between the event and its request.
+    std::size_t none = 0, waiting = 0, rejournaled = 0;
+
+    for (int cut = 0; cut < 12; ++cut) {
+        esp_partition_t flash(16 * 4096);
+        {
+            Board board(load, flash, true);
+            board.hear(3, 1, 10, 0);
+            flash.writes_until_failure = cut;
+
+            try {
+                board.play->input("claim", {.now = 0, .game = 0});
+            } catch (const std::exception&) {
+            }
+
+            flash.writes_until_failure = -1;
+        }
+
+        std::size_t events = 0, requests = 0;
+        DeviceJournal(&flash).records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            events += bytes[0] == mini::LocalRecords::event_kind;
+            requests += bytes[0] == mini::LocalRecords::request_kind;
+            return true;
+        });
+
+        rejournaled += events == 1 && requests == 0;
+        Board board(load, flash, false);
+
+        if (board.play->sequence() == 1) {
+            require(board.outbox.requests().empty() && board.outbox.made() == 0, "no claim, no request");
+            ++none;
+        } else {
+            require(board.play->sequence() == 2 && board.outbox.requests().size() == 1 &&
+                        board.outbox.requests()[0].handle.has_value(),
+                    "the claim and its journaled request");
+            ++waiting;
+        }
+
+        Board again(load, flash, false);
+        require(again.outbox.requests().size() == board.outbox.requests().size(), "journaled once, not twice");
+    }
+
+    require(none && waiting && rejournaled, "both outcomes occur, and a cut between event and request");
+}
+
+void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // A mini game keeps its records for the run, so the ring fills; then the board refuses input and says so.
+    esp_partition_t flash(4 * 4096);
+    std::uint32_t applied = 0;
+    Play::State state{};
+    {
+        Board board(load, flash, true);
+
+        while (board.play->input("pick", {.now = applied, .game = 0}) == Play::Result::Applied)
+            ++applied;
+
+        state = board.play->state();
+        require(applied > 100 && board.play->full(), "the journal fills and the board says so");
+        require(board.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full &&
+                    board.play->notice(1, 1, std::array{0u}, {.now = 0, .game = 0}) == Play::Result::Full &&
+                    board.play->state() == state,
+                "no more input or notices");
+    }
+
+    Board again(load, flash, false);
+    require(again.play->state() == state && again.play->state()[Picks] == applied, "every accepted pick survives");
+    require(again.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full && again.play->full(),
+            "still full after a restart, until a new run");
+}
+
+void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Opening again in the same run rebuilds the same play from the journal, as RootPlay and NoticeFeed do.
+    esp_partition_t flash(32 * 4096);
+    Board board(load, flash, true);
+    auto& play = *board.play;
+    const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
+    const bayou::SetupContext setup{.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row};
+    board.hear(3, 1, 10, 0);
+    require(play.input("pick", {.now = 1, .game = 1}) == Play::Result::Applied &&
+                play.input("claim", {.now = 2, .game = 2}) == Play::Result::Applied &&
+                play.notice(1, 1, std::array{0u}, {.now = 3, .game = 3}) == Play::Result::Applied,
+            "a pick, a claim and a notice");
+    const auto state = play.state();
+
+    play.open(5, 2, setup, row);
+    require(play.state() == state && play.sequence() == 3 && play.notices() == 1 && play.replayed() == 3,
+            "the same play after opening again");
+    std::size_t journaled = 0;
+    board.journal->records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+        journaled += bytes[0] == mini::LocalRecords::request_kind;
+        return true;
+    });
+    require(board.outbox.requests().size() == 1 && board.outbox.made() == 1 && journaled == 1,
+            "the unacknowledged claim, once, and journaled once");
+    require(play.input("pick", {.now = 4, .game = 4}) == Play::Result::Applied && play.sequence() == 4,
+            "and it plays on");
+
+    // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.
+    require(board.journal->start_run(Bytes{2}), "a new run starts");
+    play.open(6, 2, setup, row);
+    require(play.sequence() == 1 && play.notices() == 0 && play.replayed() == 0 && play.state()[Picks] == 0 &&
+                play.state()[Team] == 1,
+            "a fresh play in the new run");
+    require(board.outbox.requests().empty() && board.outbox.made() == 0 && !sent(board.outbox, 0),
+            "an empty outbox: the previous run's requests stay behind");
+    require(play.input("pick", {.now = 5, .game = 5}) == Play::Result::Applied && play.state()[Picks] == 1,
+            "it plays in the new run");
 }
 
 } // namespace
@@ -395,7 +544,7 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
 int main(int argc, char** argv) {
     require(argc == 2, "usage: mini_local_tests <package-v4-mini-golden.hex>");
     outbox();
-    local_log();
+    local_records();
 
     const auto bytes = read_hex(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
@@ -412,5 +561,9 @@ int main(int argc, char** argv) {
     local_play(load);
     beacon_sequence(load);
     outbox_bounds(load);
-    std::cout << "mini outbox, local log and local play passed\n";
+    snapshots(load);
+    power_cut_before_request(load);
+    full_journal(load);
+    reopen(load);
+    std::cout << "mini outbox, local records and local play passed\n";
 }

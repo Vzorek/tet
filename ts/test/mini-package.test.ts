@@ -110,7 +110,7 @@ test("a mini package with mini-runtime constructs builds with ABI 2 and matches 
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 
-  // Header: 'G', v4, name, revision, not pausable, mini root, ABI 2.
+  // Header: 'G', v4, name, revision, not pausable, mini root, ABI 2; no board limit follows.
   const name = "mini-golden";
   assert.deepEqual([...bytes.subarray(0, 2)], [0x47, 4]);
   const header = 2 + 2 + name.length + 4;

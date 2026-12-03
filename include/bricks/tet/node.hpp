@@ -3,7 +3,9 @@
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/full_run.hpp"
+#include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/mini/mini_run.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/replicator.hpp"
 #include "bricks/tet/run.hpp"
@@ -11,12 +13,15 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <concepts>
+#include <new>
 #include <cstdio>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,14 +31,35 @@ static_assert(RegisterPacket::max_bytes <= bayou::link_datagram_bytes,
               "the register with a full timeline must fit one datagram");
 
 /**
- * @brief Everything a board runs: run control, the object library and its replication, and the loaded run.
+ * @brief Partitions of a board: its one journal (run control, the clock save and the run's records) and the object
+ * library's two.
+ */
+template <chronicler::Journal Log> struct BasicNodeStorage {
+    typename Log::Partition journal;
+    chronicler::PartitionHandle first_library;
+    chronicler::PartitionHandle second_library;
+};
+
+using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
+
+/**
+ * @brief Everything a board runs: run control, the object library and its replication, and the loaded run, on one
+ * kind of `Hardware`.
  *
  * Fetches the session that run control names, with its game and setup, and plays the part that the
- * setup gives to this board's MAC through a `Run`. A board without a part reports itself unassigned without waiting
- * for the game. See tet/docs/runtime.md.
+ * setup gives to this board's MAC through a `Run`: a `mini::MiniRun` for a mini game (package ABI 2), a `FullRun`
+ * otherwise. A board without a part reports itself unassigned without waiting for the game. The hardware's events reach
+ * the run's adapter by name; each render tick (`tick`) hands the renderer's result to the hardware, or, while a hard
+ * error stops the game, the error. The device journal is a `Log` (`chronicler::Journal`); full games need
+ * `chronicler::Chronicler`, as their Bayou histories write to it directly. See tet/docs/runtime.md.
  */
+template <Hardware H, chronicler::Journal Log = chronicler::Chronicler>
+    requires std::constructible_from<typename H::State, std::optional<std::string>>
 class Node {
   public:
+    using Device = BasicDevice<Log>;
+    using MiniRun = mini::BasicMiniRun<Log>;
+
     /**
      * @brief What this board does with the current run.
      */
@@ -41,20 +67,12 @@ class Node {
         Idle,       ///< No session is loaded.
         Waiting,    ///< A needed object is not stored yet; retried whenever the library changes.
         Unassigned, ///< The setup has no entry for this MAC; the game is not needed.
-        Invalid,    ///< This board's entry cannot run here; kept until the run changes.
-        Failed,     ///< Stored objects failed to load deterministically; kept until the run changes.
+        Invalid,    ///< This board's entry cannot run here (`Error::Setup`); kept until the run changes.
+        Failed,     ///< A hard error stopped the run, loading included; kept until the run changes.
         Loaded,     ///< Playing this board's part, or controlling the session on the root.
     };
 
-    /**
-     * @brief Partitions of a board.
-     */
-    struct Storage {
-        chronicler::PartitionHandle control;
-        chronicler::PartitionHandle journal;
-        chronicler::PartitionHandle first_library;
-        chronicler::PartitionHandle second_library;
-    };
+    using Storage = BasicNodeStorage<Log>;
 
     using RootServices = RootSessionServices;
 
@@ -62,21 +80,24 @@ class Node {
     std::function<void(const std::vector<std::uint8_t>&)> send;
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
     std::size_t _load_attempts = 0; ///< Load evaluations since boot, for diagnostics and tests.
+    std::size_t _events = 0;        ///< Hardware inputs that became events since boot, for diagnostics.
 
     /**
+     * @param hardware The board's hardware: its events are bound here, and it is handed every render tick's result.
      * @param mac Identity of this board.
-     * @param hardware Hardware type, which selects the adapter.
+     * @param hardware_type Hardware type, which selects the adapter.
      * @param limit Largest packet the transport can carry; the same on all boards.
      * @param random Source of random numbers.
      * @param root_capability Local hardware capability; affects only root commands, never peer admission.
      */
-    Node(Storage storage, std::uint64_t mac, std::string hardware, std::size_t limit, bool is_root,
+    Node(H& hardware, Storage storage, std::uint64_t mac, std::string hardware_type, std::size_t limit, bool is_root,
          std::function<std::uint64_t()> random, RootType root_capability = RootType::Mini, RootServices services = {})
-        : m_mac(mac), m_is_root(is_root), m_root_capability(root_capability), m_hardware(std::move(hardware)),
+        : m_board_hardware(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
+          m_hardware(std::move(hardware_type)),
           m_random(std::move(random)), m_services(std::move(services)),
           m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
-          m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
+          m_device(storage.journal, mac, limit, is_root, m_random,
                    [this](std::uint64_t session) { authorize_root_session(session); }),
           m_airtime(limit) {
         if (limit < bayou::SessionLink::max_packet_bytes)
@@ -96,6 +117,7 @@ class Node {
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
+        bind(static_cast<const typename H::Events*>(nullptr));
     }
 
     ~Node() {
@@ -108,7 +130,7 @@ class Node {
     /**
      * @brief Operator recovery for run-control storage written by older firmware, which Node refuses to load.
      *
-     * Erases the session journal, then run control; the library is kept. Never called implicitly.
+     * Erases the device journal, which holds run control; the library is kept. Never called implicitly.
      * @throws std::runtime_error If run control is in the current format: erasing it could reuse event identities;
      *         or on a root: its command counter numbers runs, so clearing it could reuse run ids.
      */
@@ -116,7 +138,7 @@ class Node {
         if (is_root)
             throw std::runtime_error("a root's run control is never cleared: new runs could reuse its run ids");
 
-        Device::clear_legacy_storage(storage.control, storage.journal);
+        Device::clear_legacy_storage(storage.journal);
     }
 
     /**
@@ -139,7 +161,6 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        require_runtime(index);
         validate(index, setup, seen_hardware());
 
         // Environment start values are resolved once, here, so that every device starts from the same ones.
@@ -218,16 +239,29 @@ class Node {
         push(local_ms);
     }
 
+    /**
+     * @brief A hardware event, by the name the adapter knows it by; whether it became an event. The hardware's own
+     * events arrive here through the handlers bound at construction.
+     */
     bool input(const std::string& hardware_event, std::uint64_t local_ms) {
+        m_now = local_ms;
         load();
-        if (!m_device.active() || !m_run)
+
+        if (!m_run)
             return false;
 
-        return m_run->input(hardware_event, local_ms);
+        bool applied = false;
+        guard([&] { applied = m_run->input(hardware_event, local_ms); });
+
+        if (applied)
+            ++_events;
+
+        return applied;
     }
 
     /** Sender is the original transport sender, not the last relay hop. */
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        m_now = local_ms;
         m_device.heard(local_ms);
 
         if (!bytes.empty() && Replicator::handles(bytes[0])) {
@@ -236,7 +270,7 @@ class Node {
             return;
         }
 
-        if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == detail::clock_magic)) {
+        if (!bytes.empty() && bytes[0] == detail::register_magic) {
             m_device.receive(bytes, local_ms, sender);
             heard(sender, local_ms);
             return;
@@ -245,20 +279,37 @@ class Node {
         load();
 
         if (m_run)
-            m_run->receive(sender, bytes, local_ms);
+            guard([&] { m_run->receive(sender, bytes, local_ms); });
     }
 
     /// Does what is due, then sends what the airtime budget allows.
     void poll(std::uint64_t local_ms) {
+        m_now = local_ms;
         follow_register();
         m_replicator.update(local_ms);
         m_device.poll(local_ms);
         load();
 
+        if (m_device.full() && !m_error && m_run)
+            fail(Error::StorageFull, m_device._error);
+
         if (m_run)
-            m_run->poll(local_ms);
+            guard([&] { m_run->poll(local_ms); });
 
         m_airtime.poll(local_ms);
+    }
+
+    /**
+     * @brief One render tick: the renderer's result to the hardware, or, while a hard error stops the game, the
+     * error instead. The renderer does not run then: for several hard errors it cannot.
+     */
+    void tick(std::uint64_t local_ms) {
+        if (const auto failed = error()) {
+            m_board_hardware.error(*failed);
+            return;
+        }
+
+        m_board_hardware.apply(typename H::State(render(local_ms)));
     }
 
     /**
@@ -286,6 +337,11 @@ class Node {
         return m_full->provision_card(card, class_name, card_id, result);
     }
 
+    /// The loaded run of a mini game, or null: its plays, notices and carrier, for diagnostics and tests.
+    const MiniRun* mini() const {
+        return m_mini;
+    }
+
     /// Root: reports of card events collected from readers' histories, or nothing without proxied classes.
     const bayou::CardReports* card_reports() const {
         return m_full ? m_full->card_reports() : nullptr;
@@ -304,12 +360,8 @@ class Node {
     }
 
     bool checkpoint() {
+        load();
         return !m_full || m_full->checkpoint();
-    }
-
-    /// What device gossip has told this board of an owner's history in a mini-root session; see relays.md.
-    std::optional<bayou::Gossip::Frontier> frontier(std::uint32_t owner) const {
-        return m_full ? m_full->frontier(owner) : std::nullopt;
     }
 
     /// Other owners' history datagrams this board carries in a full-root session; see relays.md.
@@ -354,7 +406,13 @@ class Node {
      * the board's time and game time, so it can show clocks and animations.
      */
     std::optional<std::string> render(std::uint64_t local_ms) {
-        return m_run ? m_run->render(local_ms) : std::nullopt;
+        m_now = local_ms;
+        std::optional<std::string> out;
+
+        if (m_run)
+            guard([&] { out = m_run->render(local_ms); });
+
+        return m_run ? out : std::nullopt;
     }
 
     Status status() const {
@@ -366,16 +424,37 @@ class Node {
     }
 
     /**
-     * @brief Why no part is played here, or empty.
+     * Stops the loaded run with a hard error found outside it, e.g. a failed allocation on another task that the
+     * firmware's allocation-failure callback saw. Nothing if no run is loaded or one already stopped.
+     */
+    void stop(Error error, std::string problem) {
+        if (m_run && !m_error)
+            fail(error, std::move(problem));
+    }
+
+    /**
+     * @brief The hard error that stops the game on this device until a new run, if any; `problem` says why.
+     */
+    std::optional<Error> error() const {
+        if (m_device.full())
+            return Error::StorageFull;
+
+        return m_error;
+    }
+
+    /**
+     * @brief Why no part is played here, or empty: the text of a hard error, or a state that is none (waiting for
+     * an object, unassigned).
      */
     std::string problem() const {
+        // A full journal first: it stops input whatever else is wrong.
+        if (!m_device._error.empty())
+            return m_device._error;
+
         if (!m_problem.empty())
             return m_problem;
 
-        if (const auto run = m_run ? m_run->problem() : std::string{}; !run.empty())
-            return run;
-
-        return m_device._error;
+        return m_run ? m_run->problem() : std::string{};
     }
 
     /// Use when offering games on this root. Peers may still cache and play full games. Superseded package
@@ -407,6 +486,7 @@ class Node {
     }
 
   private:
+    H& m_board_hardware;
     std::uint64_t m_mac;
     bool m_is_root;
     RootType m_root_capability;
@@ -417,6 +497,8 @@ class Node {
     Status m_status = Status::Idle;
     std::optional<std::uint64_t> m_attempted; ///< Library version of the last attempt that waited.
     std::string m_problem;
+    std::optional<Error> m_error; ///< The hard error that stopped the run `m_run_id`.
+    std::uint64_t m_now = 0;      ///< The latest local time this node was given, for hardware events.
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
     Replicator m_replicator;
@@ -424,14 +506,16 @@ class Node {
     Airtime m_airtime;
     // Declared last so it is destroyed first: the run borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Run> m_run;
-    FullRun* m_full = nullptr; ///< m_run, for what only Bayou runs offer.
+    FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
+    MiniRun* m_mini = nullptr;       ///< m_run, for what only mini runs offer.
 
     /// Root: refuse a command that would pause a run of a game that does not allow pausing.
     void require_pausable(std::uint64_t session_id) const {
         const auto session = decode_session(m_library.read(session_id));
         const auto index = decode_package_index(m_library.package_source(session.game));
 
-        if (!index.allow_pause)
+        // Every mini game may be paused (tet/docs/mini-root-games.md#pause).
+        if (!index.allow_pause && index.execution != Package::Execution::Mini)
             throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
@@ -464,10 +548,52 @@ class Node {
         return m_is_root && supports_root(m_root_capability, index.required_root);
     }
 
-    /// Mini-runtime packages (ABI 2) play once the mini runtime runs sessions (tet/docs/mini-root-games.md, step 7).
-    static void require_runtime(const PackageIndex& index) {
-        if (index.execution != Package::Execution::BayouJs)
-            throw std::runtime_error("game needs the mini runtime, which this firmware does not run yet");
+    /// Binds each of the hardware's events, so that it reaches the adapter by its name.
+    template <typename... Events>
+    void bind(const utility::type_list::type<Events...>*) {
+        (bind_event<Events>(), ...);
+    }
+
+    template <typename Event>
+    void bind_event() {
+        auto handler = [this](const Event&) { input(std::string(events::event_name<Event>()), m_now); };
+
+        if constexpr (requires { m_board_hardware.template on<Event>(handler); })
+            m_board_hardware.template on<Event>(handler);
+        else
+            m_board_hardware.template registerHandler<Event>(handler);
+    }
+
+    /**
+     * Runs a step of the loaded run. Whatever it throws stops the run as a hard error: its own code if it knows one,
+     * `Error::Memory` for a failed allocation, else `Error::Internal`; so does a run that reports one.
+     */
+    template <typename Step>
+    void guard(Step&& step) {
+        try {
+            step();
+        } catch (const HardError& failure) {
+            fail(failure.code(), failure.what());
+            return;
+        } catch (const std::bad_alloc& failure) {
+            fail(Error::Memory, failure.what());
+            return;
+        } catch (const std::exception& failure) {
+            fail(Error::Internal, failure.what());
+            return;
+        }
+
+        if (m_run) {
+            if (const auto failed = m_run->error())
+                fail(*failed, m_run->problem());
+        }
+    }
+
+    /// Stops the game on this device until a new run: the run is unloaded, so nothing is input, sent or acknowledged.
+    void fail(Error error, std::string problem) {
+        m_error = error;
+        unload();
+        settle(error == Error::Setup ? Status::Invalid : Status::Failed, std::move(problem));
     }
 
     /// Hardware types heard in advertisements, and this board's own.
@@ -546,27 +672,31 @@ class Node {
         m_attempted = m_library._version;
         ++_load_attempts;
 
+        // A load that fails for no reason it names is the package's: it cannot be loaded here.
         try {
             attempt(control);
-        } catch (const std::exception& error) {
-            unload();
-            settle(Status::Failed, error.what());
+        } catch (const HardError& failure) {
+            fail(failure.code(), failure.what());
+        } catch (const std::bad_alloc& failure) {
+            fail(Error::Memory, failure.what());
+        } catch (const std::exception& failure) {
+            fail(Error::Package, failure.what());
         }
     }
 
-    /// Destroy old borrowers before releasing journal storage or class engines.
+    /// The old run's histories go first; they wrote to the journal's previous session, which a new run released.
     void switch_run(std::uint64_t run) {
         unload();
-        m_device.release_journal();
         m_run_id = run;
         m_attempted.reset();
         m_status = Status::Waiting;
         m_problem.clear();
+        m_error.reset();
     }
 
     void unload() {
-        m_device.announce_clock(false);
         m_full = nullptr;
+        m_mini = nullptr;
         m_run.reset();
     }
 
@@ -630,7 +760,7 @@ class Node {
         const auto setup = decode_setup(m_library.read(session.setup));
         const auto* entry = setup.find(m_mac);
 
-        // A board without a part still relays, gossips and passes publications on for the others.
+        // A board without a part still relays and passes publications on for the others in a full-root session.
         if (!m_is_root && !entry) {
             open_run(control, session, setup, nullptr);
             settle(Status::Unassigned, "unassigned");
@@ -647,7 +777,9 @@ class Node {
         if (!supports_root(session.root_type, index.required_root))
             throw std::runtime_error("session root does not support this game");
 
-        require_runtime(index);
+        // A mini game built before the mini runtime (ABI 1) asked boards to commit their own Bayou histories.
+        if (index.required_root == RootType::Mini && index.execution != Package::Execution::Mini)
+            throw HardError(Error::Package, "rebuild this game: mini games run on the mini runtime");
 
         // Loading never depends on what the root has heard; commands check adapters against that.
         if (m_is_root)
@@ -655,7 +787,7 @@ class Node {
 
         if (!m_is_root) {
             if (const auto problem = own_problems(index, setup, session.root); !problem.empty()) {
-                settle(Status::Invalid, problem);
+                fail(Error::Setup, problem);
                 return;
             }
 
@@ -664,21 +796,35 @@ class Node {
 
         open_run(control, session, setup, &index);
 
-        // Boards of a pausable mini-root game commit only what the root's clock announcements say was not paused.
-        // Only the root announces, and it opens no histories in a mini-root session, so this may follow them.
-        m_device.announce_clock(m_is_root && session.root_type != RootType::Full && index.allow_pause);
-
         m_library.touch(session.game);
         settle(Status::Loaded, "");
     }
 
-    /// The run's routing and, unless this board only routes for the others (`index` null), its histories.
+    /**
+     * A mini-root session or a mini game (package ABI 2) runs as a `MiniRun`, a full game as a `FullRun`: its routing
+     * and, unless this board only routes for the others (`index` null), its histories. An unassigned board does not
+     * know the game: in a full-root session it routes for the others, in a mini-root session it plays nothing.
+     */
     void open_run(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
-        FullRun::Board board{.mac = m_mac, .is_root = m_is_root, .hardware = m_hardware, .random = m_random};
-        auto run = std::make_unique<FullRun>(std::move(board), m_device, m_airtime, m_library, m_services, control,
-                                             session, setup, index);
-        m_full = run.get();
-        m_run = std::move(run);
+        RunBoard board{.mac = m_mac, .is_root = m_is_root, .hardware = m_hardware, .random = m_random};
+        const auto mini = index ? index->execution == Package::Execution::Mini : session.root_type == RootType::Mini;
+
+        if (mini) {
+            auto run = std::make_unique<MiniRun>(std::move(board), m_device, m_airtime, m_library, control, session,
+                                                 setup, index);
+            m_mini = run.get();
+            m_run = std::move(run);
+            return;
+        }
+
+        if constexpr (std::same_as<Log, chronicler::Chronicler>) {
+            auto run = std::make_unique<FullRun>(std::move(board), m_device, m_airtime, m_library, m_services, control,
+                                                 session, setup, index);
+            m_full = run.get();
+            m_run = std::move(run);
+        } else {
+            throw HardError(Error::Package, "full games need a Chronicler journal on this device");
+        }
     }
 };
 

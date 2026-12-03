@@ -33,7 +33,6 @@ export interface DeviceClassOptions {
 }
 
 /** Warning: a mini package declares a merge action that differs from its event action and so never runs. */
-export const mergeNeverRunsCode = 1006;
 /** Information: which kind (mini or full) the build derived for a package without `root`, and why. */
 export const derivedRootCode = 1010;
 /** Error: a construct that a mini game cannot have, or a read or write of another class's fields. */
@@ -154,7 +153,8 @@ export function readDeviceClasses(
   let adaptersNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
-    const options = properties(wrapper.arguments[0], ["root", "allowPause", "pausedEvents", "classes", "adapters"], "package");
+    const options = properties(wrapper.arguments[0], ["root", "allowPause", "pausedEvents", "classes", "adapters"],
+      "package");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "mini";
     if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
@@ -175,9 +175,6 @@ export function readDeviceClasses(
   if (readOptions.allowPause) {
     fullOnly.push({ node: definitions[0], what: "the build option --allow-pause", why: "every mini game may be paused" });
   }
-  // The package's root byte. Until the mini runtime replaces solo mode (tet/docs/mini-root-games.md step 7), a package
-  // without `root` keeps asking for a mini root, whatever its derived kind, so existing games run as before.
-  const requiredRoot: "mini" | "full" = declaredRoot ?? "mini";
   const declarations = exportedClasses(definitions[0]);
   if (!declarations.length) throw new InvalidDefinition(definitions[0], "A package requires at least one device class.");
   const constructors = declarations.filter(isDeviceConstructor);
@@ -1395,28 +1392,13 @@ export function readDeviceClasses(
       ...game.targets.filter(target => target.scope !== "environment")];
     if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
     lowerEvents(definition, game);
-    game.requiredRoot = requiredRoot;
-    // Under a mini root each device commits its own events in admission order, so a merge never runs there.
-    // In a pausable (discard) game a skipped event can fail later guards at commitment, so merges do run there.
-    if (requiredRoot === "mini" && !allowPause) {
-      for (const operation of game.operations) {
-        // A scheduled event's injected consumption of its due time is not part of the author's action.
-        const authored = operation.due !== undefined ? operation.apply.slice(1) : operation.apply;
-        if (JSON.stringify(operation.reconcile) === JSON.stringify(authored)) continue;
-        const node = operation.sourceNode ?? definition;
-        diagnostics.push({
-          file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(),
-          code: mergeNeverRunsCode, source: "GAME", category: ts.DiagnosticCategory.Warning,
-          messageText: `The merge action of "${operation.name}" runs only under a full root: in a mini package each ` +
-            'device commits its own events in the order it admitted them. Export ' +
-            'definePackage({ root: "full", classes: [...] }) for root reconciliation.',
-        });
-      }
-    }
     return game;
   });
 
+  // The package's root byte follows its kind: a mini game is built for the mini runtime (ABI 2) and a full game asks
+  // for a full root (tet/docs/mini-root-games.md step 7).
   metadata.kind = classify();
+  for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") {
     for (const { node, words, timed } of ownerLinkWords) {
       if (words > maxInputWords) fail(node, `At most ${maxInputWords} recorded input words fit in one owner-link operation.`);
@@ -1463,8 +1445,7 @@ export function readDeviceClasses(
       return "mini";
     }
     report(first.node, derivedRootCode, `This package is a full-root game: it has ${first.what}, which a mini game cannot ` +
-      `have (${first.why}). Until the mini runtime replaces solo mode its package still asks for a mini root; declare ` +
-      'root: "full" to ask for a full root.', ts.DiagnosticCategory.Message);
+      `have (${first.why}).`, ts.DiagnosticCategory.Message);
     for (const item of miniOnly) {
       report(item.node, 1003, `${capitalized(item.what)} needs a mini game, but ${first.what} makes this package full-root.`, error);
     }

@@ -1,72 +1,74 @@
 #pragma once
 
 #include "bricks/tet/bayou/session.hpp"
-#include "bricks/tet/mini/local_log.hpp"
+#include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/mini/local_records.hpp"
 #include "bricks/tet/mini/outbox.hpp"
 #include "bricks/tet/mini/state_carrier.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace bricks::tet::mini {
 
 /**
- * @brief A board's own play in a mini game: its class runs against a plain word state, journaled in a `LocalLog`.
+ * @brief A board's own play in a mini game: its class runs against a plain word state, journaled in the device journal.
  *
- * An input goes adapter → record → guard and action on a copy → `E` record (durable) → state, requests to the
- * `Outbox`, its own LVar components and beacon to the `StateCarrier`. A notice applied in order is an `N` record, then
- * the class's reaction, if any. After a restart the newest checkpoint and the records after it are replayed through the
- * same class, never the adapter; LVar thresholds then read as held, since a threshold that held stays true. The
- * beacon's sequence counts events and notices, so neighbours take a reaction's change as news. No `Replica`, window,
- * seals or commits. See tet/docs/mini-root-games.md#local-state-and-journal.
+ * An input goes adapter → record → guard and action on a copy → `E` record (durable) → state, each request as an `R`
+ * record pushed to be synced and then to the `Outbox`, its own LVar components and beacon to the `StateCarrier`. A
+ * notice applied in order is an `N` record, then the class's reaction, if any. A small `P` snapshot follows every 256
+ * records. After a restart the newest snapshot and the records after it are replayed through the same class, never the
+ * adapter; LVar thresholds then read as held, since a threshold that held stays true. The beacon's sequence counts
+ * events and notices, so neighbours take a reaction's change as news. No `Replica`, window, seals or commits. See
+ * tet/docs/mini-root-games.md#local-state-and-journal.
  */
-class LocalPlay {
+template <chronicler::Journal Log>
+class BasicLocalPlay {
   public:
+    using DeviceJournal = BasicDeviceJournal<Log>;
+    using Outbox = BasicOutbox<Log>;
+
     using Game = bayou::SessionGame;
     using State = Game::State;
 
-    /// Applied: journaled and applied. Refused: the guard or the record is invalid. Full: the journal or outbox is full,
-    /// try later. Ignored: a notice out of order, or no event due.
+    /// Applied: journaled and applied. Refused: the guard or the record is invalid. Full: the journal or outbox is full
+    /// (`full()` tells the journal), try later. Ignored: a notice out of order, or no event due.
     enum class Result : std::uint8_t { Applied, Refused, Full, Ignored };
 
-    static constexpr std::size_t checkpoint_records = 32;
-    static constexpr std::uint64_t lvar_checkpoint_ms = 10'000;
+    /// A `P` snapshot follows this many game records.
+    static constexpr std::size_t snapshot_records = 256;
 
-    LocalPlay(Game& game, chronicler::Chronicler& log, StateCarrier& carrier, Outbox& outbox)
-        : m_game(game), m_log(log), m_carrier(carrier), m_outbox(outbox) {
-        if (game.abi() != 2 || game.field_count() + game.component_count() > LocalLog::state_words)
+    BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
+        : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox) {
+        if (game.abi() != 2 || game.field_count() + game.component_count() > LocalRecords::state_words)
             throw std::invalid_argument("not a mini-runtime class");
     }
 
     /**
-     * Starts this board's play in `run` as `owner`: recovers the journal, or starts from the class's initial state.
-     * Opens the carrier and the outbox.
+     * Starts this board's play in `run` as `owner`, from the journal's current run (whose `S` is durable): replays its
+     * records, or starts from the class's initial state. Opens the carrier and the outbox, which then holds the run's
+     * unsynced requests. It may run again, as `RootPlay::open` and `NoticeFeed`'s do: everything is rebuilt from the
+     * journal's current run, the same run (the same play) or a new one after a session switch (a fresh play).
      */
     void open(std::uint32_t run, std::uint32_t owner, const bayou::SetupContext& setup = {},
-              std::span<const bayou::SetupEntry> external = {}, std::uint64_t now = 0) {
+              std::span<const bayou::SetupEntry> external = {}) {
         m_run = run;
         m_owner = owner;
         m_carrier.open(run, owner);
-        m_outbox.open(run, owner);
         m_state = m_game.initial(setup, external);
         m_sequence = 1;
         m_notices = 0;
-        bool recovered = false;
-
-        m_log.recover(
-            m_checkpoint, [&] { restore(); recovered = true; },
-            [&](const LocalLog::Event& event) { replay(event); },
-            [&](const LocalLog::Notice& notice) { replay(notice); });
-
-        m_checkpoint_digest = m_carrier.lvars().digest();
-        m_checkpoint_ms = now;
+        m_since = 0;
+        m_replayed = 0;
+        m_full = false;
+        recover();
         publish();
-
-        if (!recovered)
-            checkpoint();
     }
 
     /// Hardware input through the class's adapter.
@@ -103,28 +105,26 @@ class LocalPlay {
         if (number != m_notices + 1)
             return Result::Ignored;
 
+        if (m_full)
+            return Result::Full;
+
         auto candidate = m_state;
         Live reads(*this, time.now);
         react(candidate, type, data, time.game, reads);
 
         // A reaction whose requests find the outbox full waits with its notice, so replay meets the same outcome.
-        if (m_staged.count && !room(m_staged.count))
+        if (!room(m_staged.count))
             return Result::Full;
 
-        if (!journal(LocalLog::Notice{.number = number, .type = type, .game_time = time.game, .data = data}))
+        LocalRecords::Bytes bytes;
+        const LocalRecords::Notice record{.number = number, .type = type, .game_time = time.game, .data = data};
+
+        if (!journal(LocalRecords::encode(record, bytes)))
             return Result::Full;
 
         ++m_notices;
         commit(candidate);
         return Result::Applied;
-    }
-
-    /// Writes a checkpoint when the LVar table changed and 10 s passed since the last one.
-    void maintain(std::uint64_t now) {
-        if (m_carrier.lvars().digest() != m_checkpoint_digest && now >= m_checkpoint_ms + lvar_checkpoint_ms) {
-            checkpoint();
-            m_checkpoint_ms = now;
-        }
     }
 
     const State& state() const {
@@ -141,38 +141,21 @@ class LocalPlay {
         return m_notices;
     }
 
-    /// Writes a checkpoint of the board's whole play now.
-    void checkpoint() {
-        m_checkpoint.next_sequence = m_sequence;
-        m_checkpoint.notices = m_notices;
-        m_checkpoint.made = m_outbox.made();
-        m_checkpoint.acked = m_outbox.acked();
-        m_checkpoint.state_count = static_cast<std::uint8_t>(words());
-        std::copy(m_state.begin(), m_state.begin() + words(), m_checkpoint.state.begin());
-        m_checkpoint.lvar_count = static_cast<std::uint16_t>(m_carrier.lvars().size());
+    /// Whether the journal refused a record: the board takes no input until a new run; for `Node::problem()`.
+    bool full() const {
+        return m_full;
+    }
 
-        for (std::size_t i = 0; i < m_checkpoint.lvar_count; ++i)
-            m_checkpoint.lvars[i] = m_carrier.lvars().entry(i);
-
-        const auto requests = m_outbox.requests();
-        m_checkpoint.outbox_count = static_cast<std::uint8_t>(requests.size());
-        std::copy(requests.begin(), requests.end(), m_checkpoint.outbox.begin());
-        m_log.checkpoint(m_checkpoint);
-        m_checkpoint_acked = m_outbox.acked();
-        m_checkpoint_digest = m_carrier.lvars().digest();
+    /// Events and notices the last `open` replayed through the class.
+    std::size_t replayed() const {
+        return m_replayed;
     }
 
   private:
     /// What a rule emitted while it ran: a board's requests, kept until it is applied.
     struct Staged final : bayou::Effects {
-        struct Request {
-            std::uint8_t type = 0;
-            std::uint8_t words = 0;
-            std::array<std::uint32_t, Messages::max_words> data{};
-        };
-
         std::size_t count = 0;
-        std::array<Request, Outbox::capacity> requests{};
+        std::array<typename Outbox::Request, Outbox::capacity> requests{};
         bool overflow = false;
 
         void reset() {
@@ -181,15 +164,14 @@ class LocalPlay {
         }
 
         void request(std::uint32_t type, std::span<const std::uint32_t> data) override {
-            if (count == requests.size() || data.size() > Messages::max_words) {
+            const auto made = type < 256 ? Outbox::Request::make(static_cast<std::uint8_t>(type), data) : std::nullopt;
+
+            if (count == requests.size() || !made) {
                 overflow = true;
                 return;
             }
 
-            auto& out = requests[count++];
-            out.type = static_cast<std::uint8_t>(type);
-            out.words = static_cast<std::uint8_t>(data.size());
-            std::copy(data.begin(), data.end(), out.data.begin());
+            requests[count++] = *made;
         }
 
         void notify(std::uint32_t, std::span<const std::uint32_t>) override {}
@@ -199,10 +181,10 @@ class LocalPlay {
 
     /// What a board answers while it creates an event: what it has heard.
     struct Live final : bayou::Reads {
-        const LocalPlay& play;
+        const BasicLocalPlay& play;
         std::uint64_t now;
 
-        Live(const LocalPlay& owner, std::uint64_t local_ms) : play(owner), now(local_ms) {}
+        Live(const BasicLocalPlay& owner, std::uint64_t local_ms) : play(owner), now(local_ms) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             const auto& table = play.m_carrier.lvars();
@@ -226,8 +208,16 @@ class LocalPlay {
         }
     };
 
+    /// What boot learns besides the state: requests made, and the requests the outbox holds again.
+    struct Boot {
+        std::optional<std::size_t> first_unsynced; ///< Index of the run's oldest unacknowledged `R`.
+        std::uint32_t made = 0;                    ///< Requests made, as replay counts them.
+        std::vector<typename Outbox::Request> unsynced{};   ///< `R` records from `first_unsynced` on.
+        std::vector<typename Outbox::Request> pending{};    ///< Requests replay made whose `R` record is not seen yet.
+    };
+
     Game& m_game;
-    LocalLog m_log;
+    DeviceJournal& m_journal;
     StateCarrier& m_carrier;
     Outbox& m_outbox;
     std::uint32_t m_run = 0;
@@ -235,10 +225,9 @@ class LocalPlay {
     State m_state{};
     std::uint32_t m_sequence = 1;
     std::uint32_t m_notices = 0;
-    LocalLog::Checkpoint m_checkpoint{};
-    std::uint32_t m_checkpoint_acked = 0; ///< Requests acknowledged as of the last checkpoint.
-    std::uint32_t m_checkpoint_digest = 0;
-    std::uint64_t m_checkpoint_ms = 0;
+    std::size_t m_since = 0;    ///< Game records since the newest snapshot.
+    std::size_t m_replayed = 0; ///< Events and notices the last open replayed.
+    bool m_full = false;
     std::array<std::uint32_t, Game::record_words> m_words{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
 
@@ -253,18 +242,9 @@ class LocalPlay {
                 .owner_identity = m_owner};
     }
 
-    /**
-     * Whether one more request can be made. The outbox holds 8; and after a restart the journal knows only the acks
-     * of its last checkpoint, so a checkpoint is written first when the journal would know of more than 8 unacked.
-     */
-    bool room(std::size_t requests) {
-        if (m_outbox.requests().size() + requests > Outbox::capacity)
-            return false;
-
-        if (m_outbox.made() + requests - m_checkpoint_acked > Outbox::capacity)
-            checkpoint();
-
-        return true;
+    /// Whether `requests` more fit the outbox's 8 unacknowledged; after a restart the journal holds the same count.
+    bool room(std::size_t requests) const {
+        return m_outbox.requests().size() + requests <= Outbox::capacity;
     }
 
     /// Runs the class's reaction to a notice, if any, on `candidate`; what it sends is in `m_staged`.
@@ -284,16 +264,22 @@ class LocalPlay {
     }
 
     Result play(const Game::Call& call, Live& reads) {
+        if (m_full)
+            return Result::Full;
+
         auto candidate = m_state;
         m_staged.reset();
 
         if (m_game.execute(candidate, call, context(), reads, m_staged) != Game::Outcome::Applied || m_staged.overflow)
             return Result::Refused;
 
-        if (m_staged.count && !room(m_staged.count))
+        if (!room(m_staged.count))
             return Result::Full;
 
-        if (!journal(LocalLog::Event{.code = static_cast<std::uint8_t>(call.code), .words = call.words}))
+        LocalRecords::Bytes bytes;
+        const LocalRecords::Event record{.code = static_cast<std::uint8_t>(call.code), .words = call.words};
+
+        if (!journal(LocalRecords::encode(record, bytes)))
             return Result::Full;
 
         ++m_sequence;
@@ -301,31 +287,67 @@ class LocalPlay {
         return Result::Applied;
     }
 
-    /// Journals a record durably; when the log is full, checkpoints and tries once more.
-    template <class Record> bool journal(const Record& record) {
-        try {
-            m_log.append(record);
-            return true;
-        } catch (const BayouJournal::CapacityError&) {
-        }
+    /**
+     * Journals an `E` or `N` record durably, reserving room in the next sector for its requests' `R` records, so a
+     * record whose requests would not fit is refused whole. A refusal leaves flash unchanged and the board full.
+     */
+    bool journal(std::span<const std::uint8_t> bytes) {
+        std::size_t reserve = 0;
 
-        checkpoint();
+        for (std::size_t i = 0; i < m_staged.count; ++i)
+            reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].bytes + 3;
 
-        try {
-            m_log.append(record);
-            return true;
-        } catch (const BayouJournal::CapacityError&) {
+        if (!m_journal.append(bytes, false, std::min(reserve, m_journal.max_record_size()))) {
+            m_full = true;
             return false;
         }
+
+        ++m_since;
+        return true;
     }
 
     void commit(const State& candidate) {
         m_state = candidate;
-        push();
+        send();
         publish();
 
-        if (m_log.records() >= checkpoint_records)
-            checkpoint();
+        if (m_since >= snapshot_records)
+            snapshot();
+    }
+
+    /// Journals each staged request as an `R` record pushed to be synced, then hands it to the outbox.
+    void send() {
+        for (std::size_t i = 0; i < m_staged.count; ++i) {
+            auto request = m_staged.requests[i];
+            request.sequence = m_outbox.made() + 1;
+            LocalRecords::Bytes bytes;
+            request.handle = m_journal.append(LocalRecords::encode(request, bytes), true);
+
+            // Reserved with its record, so this holds; if not, the request still goes out from RAM, the board is full,
+            // and a restart journals it again from replay.
+            if (request.handle)
+                ++m_since;
+            else
+                m_full = true;
+
+            if (!m_outbox.push(request))
+                throw std::runtime_error("requests overflow the outbox");
+        }
+
+        m_staged.reset();
+    }
+
+    /// Writes a `P` record of the board's own play. Only a boot shortcut: one that finds no room is skipped.
+    void snapshot() {
+        LocalRecords::Snapshot snapshot{.next_sequence = m_sequence,
+                                        .notices = m_notices,
+                                        .made = m_outbox.made(),
+                                        .state_count = static_cast<std::uint8_t>(words())};
+        std::copy(m_state.begin(), m_state.begin() + words(), snapshot.state.begin());
+        LocalRecords::Bytes bytes;
+
+        if (m_journal.append(LocalRecords::encode(snapshot, bytes)))
+            m_since = 0;
     }
 
     /// Gives the carrier this board's own LVar components and its beacon.
@@ -345,7 +367,7 @@ class LocalPlay {
                                   .value = m_state[m_game.field_count() + i]});
         }
 
-        std::array<StateFrame::Value, LocalLog::state_words> beacon{};
+        std::array<StateFrame::Value, LocalRecords::state_words> beacon{};
         std::size_t count = 0;
 
         for (std::size_t i = 0; i < words(); ++i) {
@@ -379,28 +401,91 @@ class LocalPlay {
         return false;
     }
 
-    void restore() {
-        if (m_checkpoint.state_count != words())
-            throw std::runtime_error("mini checkpoint does not match the class");
+    /**
+     * Rebuilds the board from its run: newest first to the newest `P`, then forward from it, replaying events and
+     * notices through the class. The outbox gets the `R` records from the oldest unsynced one on (acks are cumulative
+     * and marked in order); a request replay makes whose `R` record is missing (power cut right after its event) is
+     * journaled again.
+     */
+    void recover() {
+        Boot boot{.first_unsynced = m_journal.log().get_unsynced()};
+        std::optional<std::size_t> from;
 
-        m_state = {};
-        std::copy(m_checkpoint.state.begin(), m_checkpoint.state.begin() + words(), m_state.begin());
-        m_sequence = m_checkpoint.next_sequence;
-        m_notices = m_checkpoint.notices;
-        m_carrier.open(m_run, m_owner);
+        m_journal.records(
+            [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (bytes[0] != LocalRecords::snapshot_kind) {
+                    ++m_since;
+                    return true;
+                }
 
-        for (std::size_t i = 0; i < m_checkpoint.lvar_count; ++i)
-            m_carrier.contribute(m_checkpoint.lvars[i]);
+                restore(LocalRecords::snapshot(bytes), boot);
+                from = index;
+                return false;
+            },
+            DeviceJournal::Order::NewestFirst);
 
-        m_outbox.open(m_run, m_owner, m_checkpoint.made, m_checkpoint.acked);
+        const auto after = from ? *from + 1 : 0;
+        const auto start = std::min(after, boot.first_unsynced.value_or(after));
+        std::array<std::uint32_t, LocalRecords::max_record_bytes> words{};
 
-        for (std::size_t i = 0; i < m_checkpoint.outbox_count; ++i)
-            m_outbox.restore(m_checkpoint.outbox[i]);
+        m_journal.records(
+            [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (index < start)
+                    return true;
 
-        m_checkpoint_acked = m_checkpoint.acked;
+                if (bytes[0] == LocalRecords::request_kind) {
+                    auto request = LocalRecords::request<typename Outbox::Request>(bytes);
+                    request.handle = entry.handle;
+                    std::erase_if(boot.pending, [&](const auto& made) { return made.sequence <= request.sequence; });
+
+                    if (boot.first_unsynced && index >= *boot.first_unsynced)
+                        boot.unsynced.push_back(request);
+
+                    return true;
+                }
+
+                if (index < after)
+                    return true;
+
+                if (bytes[0] == LocalRecords::event_kind)
+                    replay(LocalRecords::event(bytes, words), boot);
+                else if (bytes[0] == LocalRecords::notice_kind)
+                    replay(LocalRecords::notice(bytes, words), boot);
+                else
+                    throw std::runtime_error("an unknown record in a board's journal");
+
+                ++m_replayed;
+                return true;
+            });
+
+        for (auto& request : boot.pending) {
+            LocalRecords::Bytes bytes;
+            request.handle = m_journal.append(LocalRecords::encode(request, bytes), true);
+            m_full = m_full || !request.handle;
+            boot.unsynced.push_back(request);
+        }
+
+        const auto acked = boot.unsynced.empty() ? boot.made : boot.unsynced.front().sequence - 1;
+        m_outbox.open(m_run, m_owner, boot.made, acked, &m_journal);
+
+        for (const auto& request : boot.unsynced) {
+            if (!m_outbox.restore(request))
+                throw std::runtime_error("the journal's unacknowledged requests do not fit the outbox");
+        }
     }
 
-    void replay(const LocalLog::Event& event) {
+    void restore(const LocalRecords::Snapshot& snapshot, Boot& boot) {
+        if (snapshot.state_count != words())
+            throw std::runtime_error("mini snapshot does not match the class");
+
+        m_state = {};
+        std::copy(snapshot.state.begin(), snapshot.state.begin() + words(), m_state.begin());
+        m_sequence = snapshot.next_sequence;
+        m_notices = snapshot.notices;
+        boot.made = snapshot.made;
+    }
+
+    void replay(const LocalRecords::Event& event, Boot& boot) {
         Replayed reads;
         const Game::Call call{.entry = Game::Entry::Event, .code = event.code, .words = event.words};
         m_staged.reset();
@@ -409,10 +494,10 @@ class LocalPlay {
             throw std::runtime_error("a journaled event no longer applies");
 
         ++m_sequence;
-        push();
+        made(boot);
     }
 
-    void replay(const LocalLog::Notice& notice) {
+    void replay(const LocalRecords::Notice& notice, Boot& boot) {
         if (notice.number != m_notices + 1)
             throw std::runtime_error("a journaled notice is out of order");
 
@@ -421,20 +506,21 @@ class LocalPlay {
         react(candidate, notice.type, notice.data, notice.game_time, reads);
         m_state = candidate;
         m_notices = notice.number;
-        push();
+        made(boot);
     }
 
-    /// Hands the staged requests to the outbox; `room` made sure they fit.
-    void push() {
+    /// Replay sends no request again: it numbers each one and keeps it until its `R` record is seen.
+    void made(Boot& boot) {
         for (std::size_t i = 0; i < m_staged.count; ++i) {
-            const auto& request = m_staged.requests[i];
-
-            if (!m_outbox.push(request.type, std::span(request.data).first(request.words)))
-                throw std::runtime_error("requests overflow the outbox");
+            auto request = m_staged.requests[i];
+            request.sequence = ++boot.made;
+            boot.pending.push_back(request);
         }
 
         m_staged.reset();
     }
 };
+
+using LocalPlay = BasicLocalPlay<chronicler::Chronicler>;
 
 } // namespace bricks::tet::mini

@@ -1,6 +1,7 @@
 // Loading status, retry semantics, root setup validation, and restart or session switch power cuts through Node,
 // with runtime packages. Boards are wired directly; node_loading_schwi_tests covers the radio network.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <cstdlib>
@@ -66,8 +67,8 @@ namespace {
 
 namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
-using tet::Node;
-using Status = tet::Node::Status;
+using tet::test::Node;
+using Status = tet::test::Node::Status;
 
 void require(bool ok, const char* message, std::source_location where = std::source_location::current()) {
     if (!ok) {
@@ -88,10 +89,10 @@ std::string refusal(const std::function<void()>& action) {
 }
 
 struct Flash {
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
 
     Node::Storage storage() {
-        return {.control = &control, .journal = &journal, .first_library = &first, .second_library = &second};
+        return {.journal = &journal, .first_library = &first, .second_library = &second};
     }
 };
 
@@ -245,8 +246,28 @@ void missing_objects_are_retried(const Packages& packages) {
 
     board.put(packages.mini);
     board.node->poll(30);
-    require(board.node->status() == Status::Loaded && board.node->problem().empty() && board.node->owner(2),
+    require(board.node->status() == Status::Loaded && board.node->problem().empty() && board.node->mini() &&
+            board.node->mini()->local(),
             "the part is played once the last object arrives");
+}
+
+/// A mini game built before the mini runtime (execution ABI 1) does not play: it is the hard error `Package`.
+void legacy_mini_packages_are_refused(const Packages& packages) {
+    Board board(player_mac);
+    auto legacy = packages.mini;
+    const auto abi = 2 + 2 + packages.mini_name.size() + 4 + 2;
+    require(legacy[abi] == 2, "the mini package is built for the mini runtime");
+
+    legacy[abi] = 1;
+    require(tet::decode_package_index(legacy).execution != tet::Package::Execution::Mini, "an ABI 1 index");
+
+    const auto setup_bytes = tet::encode(lineup(packages.mini_name, 1, {{.mac = player_mac, .class_name = "player"}}));
+    const auto session_bytes = tet::encode(tet::Session{
+        .nonce = 1, .game = board.put(legacy), .setup = board.put(setup_bytes), .root = root_mac});
+    board.follow(1, board.put(session_bytes), 1);
+    require(board.node->status() == Status::Failed && board.node->error() == tet::Error::Package &&
+                board.node->problem() == "rebuild this game: mini games run on the mini runtime",
+            "an ABI 1 mini game is refused");
 }
 
 void deterministic_failures_wait_for_another_run(const Packages& packages) {
@@ -445,8 +466,14 @@ struct Pair {
         }
     }
 
+    /// Events the player played in its run: its owner history's in a full game, its local play's in a mini game.
     std::uint32_t sent() const {
-        return player->owner(2)->progress().received[1];
+        return full ? player->owner(2)->progress().received[1] : player->mini()->local()->sequence() - 1;
+    }
+
+    /// One event of the player's part: `discover` in the mini game, a submitted payload in the full one.
+    bool play(std::uint64_t at) {
+        return full ? player->submit(2, {1}, at) == bayou::Result::Applied : player->input("discover", at);
     }
 };
 
@@ -459,17 +486,11 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
     const auto run = pair.player->device().state().run;
     pair.root->start(pair.now);
     for (unsigned i = 0; i < 3; ++i)
-        require(pair.player->submit(2, {1}, pair.now + i) == bayou::Result::Applied, "the player plays");
+        require(pair.play(pair.now + i), "the player plays");
 
     pair.run(1000);
+    // Every mini game may be paused, so the root reloads its running session.
     const auto session = pair.root->device().state().session;
-    require(refusal([&] { pair.root->load_session(session, pair.now); }) ==
-                "game " + pair.game_name + " does not allow pausing",
-            "reloading would pause a running game that cannot be paused");
-    require(pair.root->device().state().timeline.running(), "the run goes on");
-
-    // Device::pause stands in for the pause a root restart makes, which every game has.
-    pair.root->device().pause(pair.now);
     pair.root->load_session(session, pair.now);
     pair.run(1000);
     require(pair.player->device().state().run == run && !pair.player->device().active(),
@@ -477,43 +498,66 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
     require(pair.sent() == 3, "and everything played in it");
 
     // A crash while storing the new register keeps the old run and its events.
-    pair.player_flash.control.readonly = true;
-    pair.create();
-    require(pair.player_crashed, "the player crashed storing the register");
-    pair.player_flash.control.readonly = false;
-    pair.boot_player();
-    pair.player->poll(pair.now);
-    require(pair.player->device().state().run == run && pair.sent() == 3, "nothing was erased before the register");
-
-    // A crash after the register was stored, while erasing the journal.
     pair.player_flash.journal.readonly = true;
     pair.create();
-    pair.run(3000);
-    const auto second = pair.root->device().state().run;
-    require(pair.player->device().state().run == second && pair.player->status() == Status::Failed,
-            "the journal could not be erased");
+    require(pair.player_crashed, "the player crashed storing the register");
     pair.player_flash.journal.readonly = false;
     pair.boot_player();
-    pair.run(1000);
-    require(pair.player->device().state().run == second && pair.player->status() == Status::Loaded,
-            "the restarted player finishes the switch");
-    require(!pair.player->device().active() && pair.sent() == 0, "the new session starts paused and empty");
+    pair.player->poll(pair.now);
+    require(pair.player->device().state().run == run && pair.sent() == 3, "nothing was released before the register");
 
-    // A crash after the journal was erased, while binding it to the new run.
-    pair.root->start(pair.now);
-    pair.run(200);
-    require(pair.player->submit(2, {1}, pair.now) == bayou::Result::Applied && pair.sent() == 1, "it plays");
+    pair.run(4000);
+    const auto second = pair.root->device().state().run;
+    require(pair.player->device().state().run == second && pair.player->status() == Status::Loaded,
+            "the restarted player hears the new register and switches");
+    require(!pair.player->device().active() && pair.sent() == 0, "the new session starts paused and empty");
+    require(second != run, "every load of another session is a new run");
+}
+
+/// Power lost at each write of a run switch: the board keeps the previous run with its events, or has the new one,
+/// empty; never a mix, and never the previous command.
+void power_cuts_during_a_run_switch(const Packages& packages) {
+    Pair pair(packages, false);
     pair.create();
-    pair.player_flash.control.readonly = true;
-    pair.run(3000);
-    const auto third = pair.root->device().state().run;
-    require(pair.player->status() == Status::Failed, "the binding could not be stored");
-    pair.player_flash.control.readonly = false;
-    pair.boot_player();
-    pair.run(1000);
-    require(pair.player->device().state().run == third && pair.player->status() == Status::Loaded && pair.sent() == 0,
-            "the restarted player erases again and binds the new run");
-    require(third != second && second != run, "every load of another session is a new run");
+    pair.run(15'000);
+    unsigned kept = 0, switched = 0;
+
+    for (int cut = 0; cut < 16; ++cut) {
+        pair.root->start(pair.now);
+        pair.run(500);
+        require(pair.player->status() == Status::Loaded && pair.player->device().active(), "the player plays");
+        require(pair.play(pair.now), "an event of the current run");
+        const auto before = pair.player->device().state();
+        const auto sent = pair.sent();
+
+        pair.player_flash.journal.writes_until_failure = cut;
+        pair.create();
+        pair.player_flash.journal.writes_until_failure = -1;
+
+        if (!pair.player_crashed) {
+            require(cut > 0 && pair.player->device().state() == pair.root->device().state(),
+                    "enough writes complete the switch");
+            ++switched;
+        } else {
+            pair.boot_player();
+            pair.player->poll(pair.now);
+            const auto& after = pair.player->device().state();
+
+            if (after.run == before.run) {
+                require(after == before && pair.sent() == sent, "the previous run in force, with its events");
+                ++kept;
+            } else {
+                require(after == pair.root->device().state() && pair.sent() == 0, "or the new run, empty");
+                ++switched;
+            }
+        }
+
+        pair.run(4000);
+        require(pair.player->device().state() == pair.root->device().state(), "then the player follows the root");
+    }
+
+    require(kept > 0 && switched > 0, "both outcomes occur across the cuts");
+    std::cout << "run switch cut at 16 write positions: previous run kept " << kept << ", new run " << switched << '\n';
 }
 
 void restarts_never_reuse_event_identities(const Packages& packages) {
@@ -526,7 +570,7 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     pair.run(200);
     for (unsigned round = 0; round < 3; ++round) {
         for (unsigned i = 0; i < 3; ++i)
-            require(pair.player->submit(2, {1}, pair.now) == bayou::Result::Applied, "the player plays");
+            require(pair.play(pair.now), "the player plays");
 
         pair.run(35'000);
     }
@@ -537,7 +581,7 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     pair.boot_player();
     pair.run(200);
     require(pair.sent() == sent, "the restarted player recovers its sequence past compaction");
-    require(pair.player->submit(2, {1}, pair.now) == bayou::Result::Applied && pair.sent() == sent + 1,
+    require(pair.play(pair.now) && pair.sent() == sent + 1,
             "its next event takes the next sequence number");
 
     pair.boot_root();
@@ -545,7 +589,7 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     pair.run(3000);
     pair.root->start(pair.now);
     pair.run(200);
-    require(pair.player->submit(2, {1}, pair.now) == bayou::Result::Applied && pair.sent() == sent + 2,
+    require(pair.play(pair.now) && pair.sent() == sent + 2,
             "also after everything restarted");
 
     pair.run(40'000);
@@ -556,9 +600,18 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
 void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     Flash flash;
     {
-        auto legacy = bricks::chronicler::Chronicler::create(&flash.control, 1, false);
-        const std::vector<std::uint8_t> record{'R', 1, 2, 3, 4, 5, 6, 7, 8};
+        // Older firmware's run-control partition, `tet_control`, at the start of what is now `tet_journal`.
+        esp_partition_t control{8 * 4096};
+        auto legacy = bricks::chronicler::Chronicler::create(&control, 1, false);
+        std::vector<std::uint8_t> record;
+        tet::detail::put(record, 0x32435942, 4);
+        tet::detail::put(record, 1000, 8);
+        tet::detail::put(record, 4, 8);
+        const auto encoded = tet::encode(tet::Register{.seq = 4, .session = 99, .run = 4, .root = root_mac});
+        record.insert(record.end(), encoded.begin(), encoded.end());
+        record.push_back(0);
         legacy.push(record, true);
+        std::copy(control.bytes.begin(), control.bytes.end(), flash.journal.bytes.begin());
     }
 
     const auto boot = [&] { Node(flash.storage(), player_mac, "generic", 184, false, [] { return 1; }); };
@@ -576,11 +629,11 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
                 "a root's run control is never cleared: new runs could reuse its run ids",
             "a root keeps its run counter");
 
-    flash.control.readonly = true;
+    flash.journal.readonly = true;
     require(!refusal([&] { Node::clear_legacy_run_control(flash.storage(), false); }).empty(), "a failed clear throws");
     require(!refusal(boot).empty(), "and an interrupted clear still refuses to boot");
 
-    flash.control.readonly = false;
+    flash.journal.readonly = false;
     Node::clear_legacy_run_control(flash.storage(), false);
     {
         Node node(flash.storage(), player_mac, "generic", 184, false, [] { return 1; });
@@ -606,11 +659,13 @@ int main(int argc, char** argv) {
     unassigned_boards_need_no_game(packages);
     invalid_assignments_do_not_run(packages);
     missing_objects_are_retried(packages);
+    legacy_mini_packages_are_refused(packages);
     deterministic_failures_wait_for_another_run(packages);
     the_root_validates_setups(packages);
     superseded_packages_must_be_rebuilt(packages);
     loading_reads_only_the_needed_code(packages);
     reloads_and_switches_keep_identities(packages);
+    power_cuts_during_a_run_switch(packages);
     restarts_never_reuse_event_identities(packages);
     legacy_control_storage_is_cleared_explicitly(packages);
     std::cout << "Node loading, retry, validation and restart tests passed\n";

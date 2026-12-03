@@ -110,12 +110,14 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
   if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
   const rootVerification = scopedPackage.root;
-  // A mini package that uses the mini runtime's constructs is emitted for it, as ABI 2. A full package cannot use
-  // them until the root class runs in full games (step 8), nor can the native reference backend.
+  // Every mini package is emitted for the mini runtime, as ABI 2 (tet/docs/mini-root-games.md step 7). A full package
+  // cannot use the mini runtime's constructs until the root class runs in full games (step 8), nor can the native
+  // reference backend.
   const unbuilt = (classes ?? []).map(miniRuntimeConstruct).find(item => item);
-  const mini = !!unbuilt && classes?.[0]?.package?.kind === "mini";
-  if (unbuilt && (!mini || options.backend !== "runtime")) {
-    const message = `${unbuilt.message} ${mini
+  const mini = classes?.[0]?.package?.kind === "mini" && options.backend === "runtime";
+  const miniKind = classes?.[0]?.package?.kind === "mini";
+  if (unbuilt && !mini) {
+    const message = `${unbuilt.message} ${miniKind
       ? "The native reference backend cannot emit it; build with the runtime backend."
       : "A full-root game cannot have it until the root class runs in full games (tet/docs/mini-root-games.md, step 8)."}`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
@@ -240,15 +242,12 @@ function miniRuntimeConstruct(game: Game): { node?: ts.Node; message: string } |
 }
 
 /**
- * The root a runtime package needs. Device-class packages need a full root only when they declare it: in a mini-root
- * session every owner history has one writer, which commits its own events in the order it admitted them, so guards
- * and merges never need root reconciliation. Whether the root writes into owners' histories, archives events for
- * review or checks interaction receipts is the author's intent, declared with `definePackage({ root: "full" })`.
- * Legacy single-object games have no owner histories: any scalar action keeps them on a full root.
+ * The root a runtime package needs: a device-class package's derived or declared kind, which also makes a mini package
+ * ABI 2 (tet/docs/game-build.md#mini-or-full). Legacy single-object games have no device classes and so no mini
+ * runtime: they always need a full root.
  */
 export function requiredRoot(games: readonly Game[]): "mini" | "full" {
-  return games.some(g => g.classInfo ? g.requiredRoot === "full"
-    : g.requiredRoot === "full" || g.operations.some(op => op.apply.length || op.reconcile.length)) ? "full" : "mini";
+  return games.every(g => g.classInfo && g.requiredRoot === "mini") ? "mini" : "full";
 }
 
 async function readGame(program: ts.Program, options: NativeBuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {

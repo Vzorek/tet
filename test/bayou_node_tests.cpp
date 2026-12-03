@@ -1,5 +1,6 @@
 #include "bricks/tet/bayou/history_router.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <filesystem>
@@ -22,9 +23,9 @@ void require(bool ok, std::source_location where = std::source_location::current
 constexpr std::uint32_t team_key = 0xdd0e9ae0, season_key = 0xf568ac3c;
 
 struct Flash {
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, a{32 * 4096}, b{32 * 4096};
-    tet::Node::Storage storage() {
-        return {&control, &journal, &a, &b};
+    esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
+    tet::test::Node::Storage storage() {
+        return {&journal, &a, &b};
     }
 };
 
@@ -86,82 +87,6 @@ void router_shares_budget_with_traffic() {
     require(!router.receive(9, history, 0, now) && first._received == 0 && second._received == 1);
 }
 
-/**
- * In a mini-root session a board is the only writer of its history: it commits each event itself and compacts without
- * an archive, so play goes on across restarts with no Full, no history traffic and the same state after recovery.
- */
-void mini_root_board_commits_its_own_history(const std::string& packages) {
-    const auto bytes = tet::test::read_package(packages, "solo");
-    require(tet::decode_package_index(bytes).required_root == tet::RootType::Mini);
-
-    Flash root_flash, player_flash;
-    tet::Node mini(root_flash.storage(), 33, "generic", 184, true, [] { return 12; });
-    const auto game = mini.library().put(bytes);
-    require(mini.can_host(game));
-
-    const auto setup_id = mini.library().put(tet::encode(tet::Setup{.name = "solo",
-                                                                    .revision = 1,
-                                                                    .game = tet::decode_package_index(bytes).name,
-                                                                    .entries = {{.mac = 44, .class_name = "player"}}}));
-    const auto session_id = mini.create_session(setup_id, 0);
-    require(mini.owner(2) == nullptr);
-
-    // Event codes follow the sorted event names: discover, earn, spend.
-    constexpr std::uint32_t discover = 1, earn = 2, spend = 3;
-    std::uint32_t coins = 0, discoveries = 0, events = 0;
-    std::uint64_t now = 1;
-    unsigned history_packets = 0;
-
-    for (unsigned boot = 0; boot < 6; ++boot) {
-        tet::Node player(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
-        player.send =
-            player.send_nearby = [&](const auto& packet) { history_packets += !packet.empty() && packet[0] == 0xb4; };
-
-        if (boot == 0) {
-            player.library().put(bytes);
-            player.library().put(mini.library().read(setup_id));
-            player.library().put(mini.library().read(session_id));
-            mini.send = mini.send_nearby = [&](const auto& packet) { player.receive(33, packet, now); };
-            mini.start(now);
-        }
-
-        player.poll(++now);
-        require(player.status() == tet::Node::Status::Loaded);
-        require(player.owner(2)->progress().committed == events);
-        require(player.owner(2)->view()[0] == coins && player.owner(2)->stable_value(0) == discoveries);
-        require(player.render(now) == std::to_string(coins));
-
-        // A spend without coins is refused at admission; it is never admitted to be merged later.
-        if (boot == 0)
-            require(player.submit(2, {spend}, ++now) == bayou::Result::Invalid && player.owner(2)->view()[0] == 0);
-
-        for (unsigned i = 0; i < 100; ++i) {
-            const std::uint32_t event = i % 4 == 3 ? discover : i % 4 == 2 ? spend : earn;
-            now += 10;
-            require(player.submit(2, {event}, now) == bayou::Result::Applied);
-
-            coins += event == earn ? 1 : event == spend ? -1 : 0;
-            discoveries += event == discover;
-            ++events;
-
-            if (i % 7 == 0)
-                player.poll(now);
-        }
-
-        // The working window holds eight operations; 100 events per boot fit only because committed ones retire.
-        require(player.owner(2)->retained_operations() < 8);
-        require(player.owner(2)->progress().committed == events);
-        require(player.owner(2)->view()[0] == coins && player.owner(2)->stable_value(0) == discoveries);
-    }
-
-    require(events == 600 && history_packets == 0);
-}
-
-/**
- * The root resolves the environment start values once, and every owner starts from them: both players and the root's
- * own singleton instance. The root plays its part with its own engine; it has no adapter for a laptop, so it runs
- * headless, while the player class is replayed by a logic-only resident engine.
- */
 void environment_is_shared(const std::string& packages, const std::filesystem::path& directory) {
     const auto bytes = tet::test::scoped_package(
         packages, {.code = 131074, .kind = tet::PackageIndex::InitKind::Random, .a = 1000, .b = 2000});
@@ -171,11 +96,11 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     auto services = bayou::file_root_services(directory / "environment",
                                               {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
-    tet::Node root(
+    tet::test::Node root(
         root_flash.storage(), 11, "laptop", 184, true, [] { return 0x0123456789abcdefull; }, tet::RootType::Full,
         services);
-    tet::Node red(red_flash.storage(), 22, "generic", 184, false, [] { return 9; });
-    tet::Node blue(blue_flash.storage(), 33, "generic", 184, false, [] { return 10; });
+    tet::test::Node red(red_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+    tet::test::Node blue(blue_flash.storage(), 33, "generic", 184, false, [] { return 10; });
     const tet::Setup setup{.name = "environment",
                            .revision = 1,
                            .game = name,
@@ -232,7 +157,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     }
 
     require(root.problem().empty() && red.problem().empty() && blue.problem().empty());
-    require(root.status() == tet::Node::Status::Loaded && red.status() == tet::Node::Status::Loaded);
+    require(root.status() == tet::test::Node::Status::Loaded && red.status() == tet::test::Node::Status::Loaded);
     require(root.owner(2)->stable_value(0) == start && root.owner(3)->stable_value(0) == start &&
             root.owner(4)->stable_value(0) == start);
     require(red.owner(3)->stable_value(0) == start && blue.owner(4)->stable_value(0) == start);
@@ -275,9 +200,9 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
     std::optional<bayou::SessionGame::Payload> recorded_open, recorded_score;
 
     {
-        tet::Node root(
+        tet::test::Node root(
             root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
-        tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+        tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
         const tet::Setup setup{
             .name = "timers", .revision = 1, .game = name, .entries = {{.mac = 22, .class_name = "player"}}};
         const auto setup_id = root.library().put(tet::encode(setup));
@@ -343,8 +268,8 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
     }
 
     // Restart: both recover the recorded times from storage, with the same results.
-    tet::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
-    tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+    tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
+    tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
     root.poll(0);
     player.poll(0);
     require(root.problem().empty() && player.problem().empty());
@@ -357,9 +282,14 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
 constexpr std::uint32_t press = 1, ring = 2, start = 3, tick = 5;
 constexpr std::size_t presses = 1, rings = 2, ticks = 3, ring_due = 4, tick_due = 5;
 
-/// A mini root (MAC 33) and one board (MAC 44) playing the player, wired both ways unless `partition` is set.
-struct MiniField {
-    explicit MiniField(const std::vector<std::uint8_t>& package) : bytes(package) {
+/// A full root (MAC 33) with file archives and one board (MAC 44) playing the player, wired both ways unless `partition`
+/// is set.
+struct RootField {
+    RootField(const std::vector<std::uint8_t>& package, const std::filesystem::path& archive)
+        : bytes(package),
+          mini(root_flash.storage(), 33, "generic", 184, true, [] { return 12; }, tet::RootType::Full,
+               bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
+                                                   .total_arena_bytes = bayou::SessionGame::arena_bytes})) {
         const auto setup_id =
             mini.library().put(tet::encode(tet::Setup{.name = "schedule",
                                                       .revision = 1,
@@ -384,7 +314,7 @@ struct MiniField {
     void boot(bool first = false) {
         booted = now;
         player.reset();
-        player = std::make_unique<tet::Node>(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
+        player = std::make_unique<tet::test::Node>(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
         player->send = player->send_nearby = [this](const auto& packet) {
             if (!partition)
                 mini.receive(44, packet, now);
@@ -420,8 +350,8 @@ struct MiniField {
 
     std::vector<std::uint8_t> bytes, session, setup;
     Flash root_flash, player_flash;
-    tet::Node mini{root_flash.storage(), 33, "generic", 184, true, [] { return 12; }};
-    std::unique_ptr<tet::Node> player;
+    tet::test::Node mini;
+    std::unique_ptr<tet::test::Node> player;
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
     bool partition = false;
@@ -429,17 +359,17 @@ struct MiniField {
 };
 
 /**
- * Scheduled events through Node, in a mini-root session where the board commits its own history. A press rings 30 s of
+ * Scheduled events through Node, in a full-root session. A press rings 30 s of
  * game time later, exactly then: the board submits the ring itself when its game time gets there. A started tick
  * repeats every 10 s, three times, and stops. The pending times are replicated state, so a board restarted between
  * ticks recovers them and fires on time, with the same state.
  */
-void schedule_through_node(const std::string& packages) {
-    MiniField field(tet::test::read_package(packages, "schedule"));
+void schedule_through_node(const std::string& packages, const std::filesystem::path& directory) {
+    RootField field(tet::test::read_package(packages, "schedule"), directory / "schedule");
     field.run(1000);
     field.mini.start(field.now);
     field.run(3000);
-    require(field.player->status() == tet::Node::Status::Loaded && field.player->problem().empty());
+    require(field.player->status() == tet::test::Node::Status::Loaded && field.player->problem().empty());
 
     // Game time on both boards is the local clock less 1000 ms; the press records 2000 and rings at 32,000.
     require(field.player->input("press", field.now));
@@ -451,7 +381,6 @@ void schedule_through_node(const std::string& packages) {
     require(field.history().view()[rings] == 1 && field.history().view()[ring_due] == 0);
     const auto* rang = field.history().operation({.origin = 1, .sequence = 2});
     require(rang && rang->payload == bayou::SessionGame::Payload{ring, 32'000});
-    require(field.history().progress().committed == 2);
 
     // A periodic flow: three ticks, 10 s apart, from game time 34,000.
     field.now = 33'000;
@@ -494,11 +423,11 @@ std::string refusal(const std::function<void()>& action) {
  * A game that does not allow pausing: the root refuses to pause its run, and to reload it while it runs, and run
  * control stays running. Its events record no creation time.
  */
-void unpausable_session_refuses_pause(const std::string& packages) {
+void unpausable_session_refuses_pause(const std::string& packages, const std::filesystem::path& directory) {
     const auto bytes = tet::test::read_package(packages, "schedule");
     const auto name = tet::decode_package_index(bytes).name;
     require(!tet::decode_package_index(bytes).allow_pause);
-    MiniField field(bytes);
+    RootField field(bytes, directory / "unpausable");
     field.run(1000);
     require(refusal([&] { field.mini.pause(field.now); }) == "game " + name + " does not allow pausing");
     field.mini.start(field.now);
@@ -535,9 +464,9 @@ void paused_events_under_full_root(const std::string& packages, const std::files
     bayou::SessionGame::State final{};
 
     {
-        tet::Node root(
+        tet::test::Node root(
             root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
-        tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+        tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
         const tet::Setup setup{
             .name = "paused", .revision = 1, .game = name, .entries = {{.mac = 22, .class_name = "player"}}};
         const auto setup_id = root.library().put(tet::encode(setup));
@@ -602,139 +531,32 @@ void paused_events_under_full_root(const std::string& packages, const std::files
     }
 
     // Both recover the same state from storage, skipped events still skipped.
-    tet::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
-    tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+    tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services());
+    tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
     root.poll(0);
     player.poll(0);
     require(root.problem().empty() && player.problem().empty());
     require(root.owner(2)->view() == final && player.owner(2)->view() == final);
 }
 
-/**
- * A pausable game under a mini root: the board commits its own history, but an event only once a clock announcement
- * of the root has told it the timeline up to the event's time; until then the event stays tentative. A board cut off
- * from the root therefore fills its window and gets Full (owner-accepted), and once it hears the root again it commits
- * what was made while the run was running and skips what was made during the pause it had not heard of.
- */
-void paused_events_under_mini_root(const std::string& packages) {
-    MiniField field(tet::test::read_package(packages, "schedule-pausable"));
-    field.run(1000);
-    field.mini.start(field.now);
-    field.run(3000);
-
-    // The press waits for the root's next clock announcement, at most an interval of 2 s away.
-    require(field.player->input("press", field.now));
-    require(field.history().progress().committed == 0 && field.history().view()[presses] == 1);
-    field.run(6000);
-    require(field.history().progress().committed == 1 && field.history().committed_view()[presses] == 1);
-
-    // Cut off: the root pauses at 7000; the board, unaware, presses at 9000 and keeps it tentative.
-    field.partition = true;
-    field.mini.pause(7000);
-    field.now = 9000;
-    require(field.player->input("press", field.now));
-    field.run(20'000);
-    require(field.history().progress().committed == 1 && field.history().view()[presses] == 2);
-
-    // Nothing is committed while cut off, so the window fills and inputs are refused.
-    // Each press executes once, not once per press already waiting.
-    unsigned admitted = 1;
-    for (auto executions = field.history().executions();
-         admitted < 400 && field.player->input("press", field.now += 10); executions = field.history().executions()) {
-        require(field.history().executions() - executions == 1);
-        ++admitted;
-    }
-
-    // 80 on the host: each tentative press holds its record and its commit reserve in the checkpoint budget.
-    require(admitted == 80);
-    require(!field.player->input("press", field.now += 10));
-
-    // Back in range: everything made after the pause is skipped, and the window empties.
-    // Skipping them executes nothing, and no poll executes more than its budget.
-    field.partition = false;
-    field.worst_poll = 0;
-    field.run(field.now + 30'000);
-    require(field.worst_poll <= bayou::execution_budget);
-    const auto progress = field.history().progress();
-    require(progress.committed == progress.received[1] && progress.committed == 1 + admitted);
-    require(field.history().view()[presses] == 1 && field.history().retained_operations() < 8);
-
-    // Running again, presses count once the root confirms them.
-    field.mini.start(field.now);
-    field.run(field.now + 1000);
-    require(field.player->input("press", field.now));
-    field.run(field.now + 5000);
-    require(field.history().committed_view()[presses] == 2);
-}
-
-/// A stable contribution cannot be taken back, so a pausable game with stable events does not load.
-void pausable_refuses_stable_events(const std::string& packages) {
-    auto bytes = tet::test::read_package(packages, "mini");
-    const auto name = tet::decode_package_index(bytes).name;
-    bytes[8 + name.size()] = 1;
-    MiniField field(bytes);
-    field.run(1000);
-    require(field.player->status() == tet::Node::Status::Failed);
-    require(field.player->problem() == "a pausable game cannot have stable events: their effect cannot be taken back");
-}
-
 int main(int argc, char** argv) {
     require(argc == 2);
     router_shares_budget_with_traffic();
-    mini_root_board_commits_its_own_history(argv[1]);
     const auto bytes = tet::test::read_package(argv[1], "combat");
     const auto package = tet::decode_package_index(bytes);
     require(!package.allow_pause);
     const auto directory = std::filesystem::temp_directory_path() / ("tet-node-" + std::to_string(::getpid()));
     std::filesystem::create_directories(directory);
-    schedule_through_node(argv[1]);
-    unpausable_session_refuses_pause(argv[1]);
+    schedule_through_node(argv[1], directory);
+    unpausable_session_refuses_pause(argv[1], directory);
     paused_events_under_full_root(argv[1], directory);
-    paused_events_under_mini_root(argv[1]);
-    pausable_refuses_stable_events(argv[1]);
 
     {
+        // A mini root hosts mini games only.
         Flash flash;
-        tet::Node mini(flash.storage(), 33, "generic", 184, true, [] { return 12; });
-        const auto full_id = mini.library().put(bytes);
-        require(!mini.can_host(full_id));
-        const auto mini_bytes = tet::test::read_package(argv[1], "mini");
-        const auto mini_package = tet::decode_package_index(mini_bytes);
-        const auto mini_id = mini.library().put(mini_bytes);
-        require(mini.can_host(mini_id));
-        const auto setup_id =
-            mini.library().put(tet::encode(tet::Setup{.name = "mini",
-                                                      .revision = 1,
-                                                      .game = mini_package.name,
-                                                      .entries = {{.mac = 44, .class_name = "player"}}}));
-        const auto session_id =
-            mini.library().put(tet::encode(tet::Session{.nonce = 12, .game = mini_id, .setup = setup_id, .root = 33}));
-        Flash player_flash;
-        tet::Node player(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
-        player.library().put(mini_bytes);
-        player.library().put(mini.library().read(setup_id));
-        player.library().put(mini.library().read(session_id));
-        mini.send = mini.send_nearby = [&](const auto& packet) { player.receive(33, packet, 0); };
-        mini.load_session(session_id, 0);
-        mini.poll(0);
-        require(mini.problem().empty());
-        require(mini.owner(2) == nullptr);
-        mini.start(1);
-        player.poll(1);
-        require(player.problem().empty());
-        unsigned history_packets = 0;
-        player.send = [&](const auto&) { ++history_packets; };
-        // Each board commits and compacts its own history under a mini-root, so play continues far past the window.
-        for (unsigned i = 0; i < 150; ++i) {
-            require(player.submit(2, {1}, 100 * i + 2) == bayou::Result::Applied);
-            player.poll(100 * i + 50);
-        }
-
-        player.poll(40000);
-        require(history_packets == 0);
-        require(player.owner(2)->progress().committed == 150);
-        require(player.owner(2)->stable_value(0) == 150u);
-        require(refusal([&] { mini.pause(40001); }) == "game " + mini_package.name + " does not allow pausing");
+        tet::test::Node mini(flash.storage(), 33, "generic", 184, true, [] { return 12; });
+        require(!mini.can_host(mini.library().put(bytes)));
+        require(mini.can_host(mini.library().put(tet::test::read_package(argv[1], "mini"))));
     }
 
     // Root commitment policy is platform configuration. The owner stays partitioned throughout,
@@ -748,7 +570,7 @@ int main(int argc, char** argv) {
         if (!timeout_fallback)
             services.commitment = {.select = bayou::CommitPolicy::watermark};
 
-        tet::Node root(flash.storage(), 11, "generic", 184, true, [] { return 7; }, tet::RootType::Full, services);
+        tet::test::Node root(flash.storage(), 11, "generic", 184, true, [] { return 7; }, tet::RootType::Full, services);
         root.library().put(bytes);
         const tet::Setup setup{
             .name = "policy", .revision = 1, .game = package.name, .entries = {{.mac = 22, .class_name = "game"}}};
@@ -773,7 +595,7 @@ int main(int argc, char** argv) {
         services.commitment.select = nullptr;
         bool rejected = false;
         try {
-            tet::Node root(flash.storage(), 11, "generic", 184, true, [] { return 7; }, tet::RootType::Full, services);
+            tet::test::Node root(flash.storage(), 11, "generic", 184, true, [] { return 7; }, tet::RootType::Full, services);
         } catch (const std::runtime_error&) {
             rejected = true;
         }
@@ -788,8 +610,8 @@ int main(int argc, char** argv) {
     {
         auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                               .total_arena_bytes = bayou::SessionGame::arena_bytes});
-        tet::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
-        tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+        tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
+        tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
         const auto game = root.library().put(bytes);
         require(player.library().put(bytes) == game);
         const tet::Setup setup{
@@ -873,8 +695,8 @@ int main(int argc, char** argv) {
     {
         auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                               .total_arena_bytes = bayou::SessionGame::arena_bytes});
-        tet::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
-        tet::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
+        tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
+        tet::test::Node player(player_flash.storage(), 22, "generic", 184, false, [] { return 9; });
         root.poll(0);
         player.poll(0);
         require(root.problem().empty() && player.problem().empty());

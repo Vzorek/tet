@@ -98,87 +98,18 @@ void linked_device(const bricks::tet::Library& library, std::uint64_t package) {
               << " per commit\n";
 }
 
-/**
- * A board in a mini-root session of a pausable game, cut off from the root's clock: its presses stay undecided until
- * the journal is full. Then the root's clock covers them, every third is skipped, and the board commits the backlog
- * poll by poll.
- */
-void solo_backlog(const bricks::tet::Library& library, std::uint64_t package) {
-    const auto game = load(library, package, "generic");
-    bool known = false;
-    const bayou::OwnerSessionConfig config{
-        .epoch = {.epoch = 7, .members = {1, 2}, .authority = 1},
-        .local = 1,
-        .class_id = 1,
-        .package_id = package,
-        .setup = {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 7},
-        .commitment = bayou::solo_commitment,
-        .can_forget = [](void*, const Replica::OperationType&) { return true; },
-        .mode = bayou::OwnerSessionConfig::Mode::Solo,
-        .discard_paused = [&](bayou::TimePoint created, bayou::TimePoint) -> std::optional<bool> {
-            if (!known)
-                return std::nullopt;
-
-            return created % 3 == 0;
-        }};
-    esp_partition_t flash(16 * 4096);
-    auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
-    bayou::DeviceSession session(*game, log, config);
-
-    Series submissions;
-    bayou::TimePoint now = 1;
-    for (;; ++now) {
-        const auto before = game->logic_calls();
-        const auto result = session.submit({press}, now, now);
-        if (result != bayou::Result::Applied) {
-            require(result == bayou::Result::Full);
-            break;
-        }
-
-        submissions.calls.push_back(game->logic_calls() - before);
-    }
-
-    submissions.print("mini-root board, undecided presses until the journal is full");
-
-    const auto before = game->logic_calls();
-    ++now;
-    require(session.submit({press}, now, now) == bayou::Result::Full);
-    std::cout << "mini-root board, a refused press: " << game->logic_calls() - before << " calls\n";
-
-    known = true;
-    std::uint64_t total = 0;
-    std::uint64_t worst = 0;
-    std::size_t polls = 0;
-    const auto& history = session.replica();
-    while (history.progress().committed < submissions.calls.size()) {
-        const auto start = game->logic_calls();
-        session.maintain(++now);
-        const auto calls = game->logic_calls() - start;
-        total += calls;
-        worst = std::max(worst, calls);
-        require(++polls < 1000);
-    }
-
-    require(history.view() == history.committed_view());
-    std::cout << "mini-root board, committing the backlog: " << polls << " polls, total " << total << " calls, at most "
-              << worst << " per poll\n";
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::uint64_t schedule = 0;
-    std::uint64_t pausable = 0;
     {
         bricks::tet::Library cache(&cache_a, &cache_b);
         schedule = cache.put(bricks::tet::test::read_package(argv[1], "schedule"));
-        pausable = cache.put(bricks::tet::test::read_package(argv[1], "schedule-pausable"));
-        cache.pin({schedule, pausable});
+        cache.pin({schedule});
     }
 
     const bricks::tet::Library cache(&cache_a, &cache_b);
     linked_device(cache, schedule);
-    solo_backlog(cache, pausable);
 }

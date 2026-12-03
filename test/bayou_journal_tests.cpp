@@ -1,4 +1,5 @@
 #include "bricks/tet/bayou_journal.hpp"
+#include "bricks/tet/device_journal.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -8,6 +9,8 @@
 
 using bricks::chronicler::Chronicler;
 using bricks::tet::BayouJournal;
+using bricks::tet::DeviceJournal;
+using Bytes = std::vector<std::uint8_t>;
 
 namespace {
 void require(bool ok, const char* message, std::source_location where = std::source_location::current()) {
@@ -157,6 +160,77 @@ void limits_match_physical_capacity() {
     journal.append(std::array<std::uint8_t, 1>{1});
     journal.checkpoint(std::vector<std::uint8_t>(4079, 1));
 }
+/// Frames in the device journal: control and clock records between them are skipped by recovery; checkpoints still
+/// release older frames while the ring wraps, and control survives every wrap.
+void device_journal_wraps_with_control() {
+    esp_partition_t flash(8 * 4096);
+    {
+        DeviceJournal device(&flash);
+        require(device.start_run(Bytes{0}), "the run starts");
+    }
+
+    for (unsigned round = 1; round <= 60; ++round) {
+        DeviceJournal device(&flash);
+        require(*device.control() == Bytes{static_cast<std::uint8_t>(round - 1)} &&
+                    device.clock() == (round == 1 ? std::nullopt : std::optional<std::uint64_t>((round - 1) * 10)),
+                "control and clock survive the wraps");
+
+        BayouJournal journal(device, limits);
+        unsigned value = 0;
+        unsigned recovered = 0;
+        journal.recover([&](bool checkpoint, std::span<const std::uint8_t> bytes) {
+            if (recovered == 0 && round > 1)
+                require(checkpoint, "recover latest checkpoint first");
+
+            value = bytes[0];
+            ++recovered;
+        });
+        require(value == (round == 1 ? 0 : round - 1), "checkpoint survives repeated wrap and reload");
+
+        try {
+            journal.append(record(round));
+        } catch (const std::runtime_error&) {
+            journal.checkpoint(record(value));
+            journal.append(record(round));
+        }
+
+        require(device.store_clock(round * 10) && device.store_control(Bytes{static_cast<std::uint8_t>(round)}),
+                "control between frames");
+        journal.checkpoint(record(round));
+    }
+}
+
+/// Recovery skips the run's records of other kinds. A Bayou journal writes only in the run it was opened in; the next
+/// run's history starts empty.
+void device_journal_run_ends() {
+    esp_partition_t flash(8 * 4096);
+    DeviceJournal device(&flash);
+    require(device.start_run(Bytes{1}), "the run starts");
+    {
+        BayouJournal journal(device, limits);
+        journal.recover([](bool, auto) {});
+        journal.append(record(1));
+        Bytes other(20, 0);
+        other[0] = 'E';
+        require(device.append(other).has_value(), "a record of another kind");
+        journal.append(record(2));
+    }
+    {
+        BayouJournal journal(device, limits);
+        unsigned recovered = 0;
+        journal.recover([&](bool, auto bytes) { require(bytes[0] == ++recovered, "the frames, in order"); });
+        require(recovered == 2 && journal.serial() == 2, "around the other record");
+        require(device.start_run(Bytes{2}), "the next run starts");
+        rejects([&] { journal.append(record(2)); });
+    }
+
+    BayouJournal next(device, limits);
+    unsigned recovered = 0;
+    next.recover([&](bool, auto) { ++recovered; });
+    require(recovered == 0 && next.serial() == 0, "the next run's history is empty");
+    next.append(record(3));
+}
+
 } // namespace
 
 int main() {
@@ -165,5 +239,7 @@ int main() {
     checkpoint_write_cuts();
     foreign_data_fails_closed();
     limits_match_physical_capacity();
+    device_journal_wraps_with_control();
+    device_journal_run_ends();
     std::cout << "Bayou journal tests passed\n";
 }

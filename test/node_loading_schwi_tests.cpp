@@ -1,6 +1,7 @@
 // Cold loading of runtime packages through Node and Replicator over the Schwi radio: blank boards, neighbours
 // without the root, late assignment, interrupted downloads, cache pressure and a game uploaded during play.
 #include "bricks/tet/node.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -15,9 +16,9 @@ namespace {
 
 using namespace bricks::tet::test;
 namespace tet = bricks::tet;
-using tet::Node;
+using tet::test::Node;
 using tet::Setup;
-using Status = tet::Node::Status;
+using Status = tet::test::Node::Status;
 
 /// In a line, each hearing only its neighbours: Far reaches the root only through Spare, which has no part.
 enum : std::size_t { Root, Near, Spare, Far, Count };
@@ -35,7 +36,7 @@ struct Board {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first, second;
+    esp_partition_t journal{16 * 4096}, first, second;
     std::mt19937_64 random;
     SchwiTransport transport;
     std::unique_ptr<Router> router;
@@ -59,8 +60,8 @@ struct Board {
         node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
         node = std::make_unique<Node>(
-            Node::Storage{.control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); });
+            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", Router::max_payload_size, index == Root, [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes) {
             ++frames_sent;
             router->send(packet(bytes));
@@ -184,10 +185,10 @@ struct Field {
         pass(1000ms);
     }
 
-    bool plays(std::size_t i, std::uint32_t owner) {
+    bool plays(std::size_t i) {
         bool applied = false;
         act(i, [&](Node& n, std::uint64_t local) {
-            applied = n.submit(owner, {1}, local) == tet::bayou::Result::Applied;
+            applied = n.input("discover", local);
         });
         return applied;
     }
@@ -234,12 +235,12 @@ void blank_boards_fetch_everything(const Games& games, double loss) {
             "a board without an entry is unassigned");
     require(field.board(Spare).chunks_sent > 0, "and served the game to the board beyond it");
 
-    require(!field.plays(Far, 3), "the session loads paused");
+    require(!field.plays(Far), "the session loads paused");
     field.start();
     if (loss > 0)
         field.pass(5000ms);
 
-    require(field.plays(Far, 3) && field.plays(Near, 2), "the parts are played once started");
+    require(field.plays(Far) && field.plays(Near), "the parts are played once started");
 }
 
 void neighbours_serve_without_the_root(const Games& games) {
@@ -254,7 +255,7 @@ void neighbours_serve_without_the_root(const Games& games) {
         field.restart(i);
 
     field.pass(1000ms);
-    require(field.node(Far).status() == Status::Loaded && field.plays(Far, 3), "a restart needs no download");
+    require(field.node(Far).status() == Status::Loaded && field.plays(Far), "a restart needs no download");
 
     field.board(Far).erase_library();
     field.restart(Far);
@@ -262,7 +263,7 @@ void neighbours_serve_without_the_root(const Games& games) {
             "an erased board waits for its objects");
 
     field.pass(30'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.plays(Far, 3),
+    require(field.node(Far).status() == Status::Loaded && field.plays(Far),
             "neighbours serve the session, setup and game without the root");
 }
 
@@ -298,7 +299,7 @@ void late_assignment(const Games& games) {
     require(field.node(Far).status() == Status::Loaded && field.node(Near).status() == Status::Loaded,
             "the new session assigns Far");
     field.start();
-    require(field.plays(Far, 3), "and Far plays");
+    require(field.plays(Far), "and Far plays");
 }
 
 void cache_pressure_drops_unused_games(const Games& games) {
@@ -317,7 +318,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
         field.pass(60'000ms);
         require(field.node(Far).status() == Status::Loaded, "each session loads on the small library");
         field.start();
-        require(field.plays(Far, 3), "and is played");
+        require(field.plays(Far), "and is played");
     }
 
     auto& library = field.node(Far).library();
@@ -342,7 +343,7 @@ void a_game_uploaded_during_play(const Games& games) {
     field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
     field.pass(60'000ms);
     field.start();
-    require(field.plays(Far, 3), "the first game runs");
+    require(field.plays(Far), "the first game runs");
 
     const auto attempts = field.node(Far)._load_attempts;
     const auto next = field.put(Root, games.named("delta", 12'000));
@@ -350,7 +351,7 @@ void a_game_uploaded_during_play(const Games& games) {
     // Five events: mini-root sessions keep at most eight per device.
     for (int i = 0; i < 5; ++i) {
         field.pass(3000ms);
-        require(field.plays(Far, 3), "play goes on while the next game is uploaded");
+        require(field.plays(Far), "play goes on while the next game is uploaded");
     }
 
     require(field.node(Far).library().contains(setup), "setups spread before they are used");

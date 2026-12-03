@@ -45,26 +45,18 @@ test("scoped packages default to mini and preserve explicit full requirement in 
   assert.match(full.js, /"requiredRoot":1/);
 });
 
-test("a mini package keeps guarded events; a merge that differs from its action is a warning", async () => {
-  const same = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
-    player.state.health.subtractClamped(1), player.state.health.subtractClamped(1));
+test("a merge action makes a package full: a mini game refuses an input at once, so nothing is merged later", async () => {
+  const guarded = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
+    player.state.health.subtractClamped(1));
     export default definePackage({classes:[player]});`);
-  assert.equal(same.result.files.length, 2, same.diagnostics);
-  assert.match(same.header, /required_root = bricks::tet::RootType::Mini/);
-  assert.doesNotMatch(same.diagnostics, /GAME1006/);
+  assert.equal(guarded.result.files.length, 2, guarded.diagnostics);
+  assert.match(guarded.header, /required_root = bricks::tet::RootType::Mini/);
 
-  const differs = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
+  const merged = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtract(1), player.state.health.subtractClamped(1));
     export default definePackage({classes:[player]});`);
-  assert.equal(differs.result.files.length, 2, differs.diagnostics);
-  assert.match(differs.header, /required_root = bricks::tet::RootType::Mini/);
-  assert.match(differs.diagnostics, /game.ts\(\d+,\d+\): warning GAME1006: The merge action of "hit" runs only under a full root/);
-
-  const declared = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
-    player.state.health.subtract(1), player.state.health.subtractClamped(1));
-    export default definePackage({root:"full",classes:[player]});`);
-  assert.match(declared.header, /required_root = bricks::tet::RootType::Full/);
-  assert.doesNotMatch(declared.diagnostics, /GAME1006/);
+  assert.equal(merged.result.files.length, 2, merged.diagnostics);
+  assert.match(merged.header, /required_root = bricks::tet::RootType::Full/);
 });
 
 /** The root byte of a v4 runtime package: magic, version, name (u16 length), revision (u32), pause, root. */
@@ -78,10 +70,9 @@ async function packageRoot(project: string): Promise<"mini" | "full"> {
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("runtime packages need a full root only when declared, or for legacy games with scalar actions", async () => {
+test("runtime packages need the root of their kind; legacy games always need a full root", async () => {
   const examples: Record<string, "mini" | "full"> = {
     "mini-counter": "mini",
-    "mini-solo": "mini", // guarded scalar events, no declaration: runs on the firmware mini-root
     "owner-combat": "full",
     scavenger: "full",
     "scoped-setup": "full",
@@ -96,7 +87,7 @@ test("runtime packages need a full root only when declared, or for legacy games 
   }
 });
 
-test("requiredRoot follows the declaration for device classes and scalar actions for legacy games", () => {
+test("requiredRoot follows the kind of device classes and is full for legacy games", () => {
   const operation = { name: "hit", predicate: 1, apply: [{ code: 1, kind: "subtract" as const, value: 1 }], reconcile: [] };
   const classGame = (declared: "mini" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, singleton: false },
     fields: [], targets: [], predicates: [], operations: [operation] });
@@ -104,7 +95,7 @@ test("requiredRoot follows the declaration for device classes and scalar actions
   assert.equal(requiredRoot([classGame("mini")]), "mini");
   assert.equal(requiredRoot([classGame("mini"), classGame("full")]), "full");
   assert.equal(requiredRoot([legacy([operation])]), "full");
-  assert.equal(requiredRoot([legacy([])]), "mini");
+  assert.equal(requiredRoot([legacy([])]), "full");
 });
 
 test("malformed package roots and class lists fail without emitting code", async () => {

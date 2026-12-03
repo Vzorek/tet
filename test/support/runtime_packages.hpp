@@ -51,6 +51,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     detail::put(out, static_cast<std::uint8_t>(spec.allow_pause), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.execution), 1);
+
     detail::put(out, spec.setup_schema_hash, 4);
     detail::put_count(out, spec.keys.size());
 

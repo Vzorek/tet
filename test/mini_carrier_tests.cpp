@@ -236,14 +236,31 @@ void lvar_table() {
     require(!table.has_news() && table.join({.owner = 2, .slot = 2, .value = 4}) == mini::LvarTable::Join::Known,
             "passed on, and a repeat is not news");
 
-    // Capacity: 256 entries, the rest refused and counted; counter sums saturate.
-    mini::LvarTable full(slots);
+    // No capacity: the table grows with the entries heard, in blocks that never move; counter sums saturate.
+    mini::LvarTable grown(slots);
+    std::uint32_t digest = 0;
 
-    for (std::uint32_t owner = 1; owner <= mini::LvarTable::capacity + 1; ++owner)
-        full.join({.owner = owner, .slot = 2, .value = 0x01000000u});
+    for (std::uint32_t owner = 1; owner <= 2000; ++owner) {
+        const mini::LvarTable::Entry entry{.owner = owner, .slot = 2, .value = 0x01000000u};
+        require(grown.join(entry) == mini::LvarTable::Join::Learned, "every owner's entry is learned");
+        digest ^= mini::LvarTable::hash(entry);
+    }
 
-    require(full.size() == mini::LvarTable::capacity && full.refused() == 1, "the 257th entry is refused and counted");
-    require(full.value(2) == 0xffffffffu, "a sum past u32 saturates");
+    require(grown.size() == 2000 && grown.digest() == digest && grown.entry(1999).owner == 2000,
+            "2000 entries, in arrival order, digested");
+    require(grown.value(2) == 0xffffffffu, "a sum past u32 saturates");
+    require(grown.join({.owner = 1234, .slot = 2, .value = 0x01000000u}) == mini::LvarTable::Join::Known &&
+                grown.join({.owner = 1234, .slot = 2, .value = 0x02000000u}) == mini::LvarTable::Join::Learned,
+            "each found again through its bucket");
+
+    std::size_t passed = 0;
+
+    while (const auto entry = grown.news()) {
+        grown.passed_on(*entry);
+        ++passed;
+    }
+
+    require(passed == 2000 && !grown.has_news(), "each passed on once");
 }
 
 void neighborhood() {

@@ -38,16 +38,8 @@ inline constexpr std::size_t execution_budget = 6;
 /** Root default: commit once complete watermarks prove the prefix, otherwise after 30 s. */
 inline constexpr CommitPolicy default_commitment{.select = CommitPolicy::watermark_then_timeout, .timeout = 30'000};
 
-/** Solo histories commit each operation as soon as it is ready: the owner's admission order is final. */
-inline constexpr CommitPolicy solo_commitment{.select = CommitPolicy::immediate};
-
+/** What an owner history needs: the bound full root commits and archives it, and the owner link carries it. */
 struct OwnerSessionConfig {
-    /// Who commits the history.
-    enum class Mode : std::uint8_t {
-        Linked, ///< The bound full root commits and archives it; the owner link carries it.
-        Solo,   ///< Mini-root session: the owner (origin 1) is its only writer and authority; nothing is archived.
-    };
-
     Epoch<2> epoch;
     Origin local;
     std::uint32_t class_id;
@@ -58,7 +50,6 @@ struct OwnerSessionConfig {
     DeltaTiming timing{};
     SessionReplica::CanForget can_forget = nullptr;
     void* eviction_context = nullptr;
-    Mode mode = Mode::Linked;
     /**
      * Authority of a pausable game: whether an event created at session time `created` is skipped, judged at session
      * time `now`; empty while run control does not yet cover `created`. Unset: nothing is skipped.
@@ -66,7 +57,7 @@ struct OwnerSessionConfig {
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
 };
 
-/** One owner history. Root implementations supply archival storage; devices use Chronicler. */
+/** One owner history. Root implementations supply archival storage; boards use the device journal. */
 class OwnerSession {
   public:
     virtual ~OwnerSession() = default;
@@ -75,8 +66,7 @@ class OwnerSession {
     virtual bool input(const std::string&, TimePoint, BoardTime) = 0;
     /// Submit the scheduled event due at `game_time`, if any: at most one per call. Empty when none was tried.
     virtual std::optional<Result> fire(TimePoint, std::uint32_t game_time) = 0;
-    /// Solo: commit what has become decidable and compact; a linked history commits when the router polls it. Both
-    /// continue rebuilding their view within `execution_budget`.
+    /// Continue rebuilding the view within `execution_budget`; the history commits when the router polls it.
     virtual void maintain(TimePoint) = 0;
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
@@ -88,12 +78,7 @@ class OwnerSession {
     virtual TimePoint recovered_time() const = 0;
 };
 
-/**
- * Serialized JS execution and binary anti-entropy over an existing durable journal.
- *
- * A solo history (mini-root session) has no link: the owner commits each operation it admits and compacts its
- * committed prefix without an archive, so play continues for as long as the journal holds the compact image.
- */
+/** Serialized JS execution and binary anti-entropy over an existing durable journal. */
 template <class Journal> class JournalSession : public OwnerSession {
   public:
     template <class Source>
@@ -102,11 +87,7 @@ template <class Journal> class JournalSession : public OwnerSession {
           m_replica(config.epoch, config.local, game.application(), game.targets(), config.commitment, Journal::persist,
                     &m_journal),
           m_link(config.epoch, config.local, config.class_id, config.timing), m_can_forget(config.can_forget),
-          m_eviction_context(config.eviction_context), m_solo(config.mode == OwnerSessionConfig::Mode::Solo),
-          m_discard_paused(config.discard_paused) {
-        if (m_solo && (config.local != 1 || config.epoch.authority != 1 || !config.can_forget))
-            throw std::runtime_error("a solo history is written and committed by its owner, with an eviction policy");
-
+          m_eviction_context(config.eviction_context), m_discard_paused(config.discard_paused) {
         if (m_game.records_creation() && m_discard_paused)
             m_replica.bind_discard(discard, this);
 
@@ -153,17 +134,11 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     bool receive(std::uint32_t sender, TimePoint now, std::span<const std::uint8_t> bytes) override {
         advance(now);
-        return !m_solo && m_link.receive(m_replica, sender, m_now, bytes);
+        return m_link.receive(m_replica, sender, m_now, bytes);
     }
 
     std::optional<LinkDatagram> poll(TimePoint now, std::span<std::uint8_t> output) override {
         advance(now);
-
-        if (m_solo) {
-            settle();
-            return std::nullopt;
-        }
-
         seal_known_history();
         work();
         if (m_replica.retained_operations() >= 4)
@@ -174,12 +149,7 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     void maintain(TimePoint now) override {
         advance(now);
-
-        // A linked history commits when the router polls it; its view keeps rebuilding on every poll of the board.
-        if (m_solo)
-            settle();
-        else
-            m_replica.refresh(execution_budget);
+        m_replica.refresh(execution_budget);
     }
 
     void stream(bool on) override {
@@ -222,7 +192,6 @@ template <class Journal> class JournalSession : public OwnerSession {
     TimePoint m_now = 0;
     SessionReplica::CanForget m_can_forget;
     void* m_eviction_context;
-    bool m_solo;
     std::function<std::optional<bool>(TimePoint, TimePoint)> m_discard_paused;
     std::optional<Refusal> m_refused;
 
@@ -241,14 +210,11 @@ template <class Journal> class JournalSession : public OwnerSession {
         advance(now);
         auto result = m_replica.submit(payload, m_now);
 
-        if (result == Result::Full && (m_solo ? settle() : compact()) == WriteResult::Accepted)
+        if (result == Result::Full && compact() == WriteResult::Accepted)
             result = m_replica.submit(payload, m_now);
 
         if (result == Result::Full && m_journal.log_full() && checkpoint() == WriteResult::Accepted)
             result = m_replica.submit(payload, m_now);
-
-        if (result == Result::Applied && m_solo)
-            settle();
 
         return result;
     }
@@ -262,27 +228,13 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 
     void recover(const OwnerSessionConfig& config) {
-        if ((!m_solo && !m_link.valid()) ||
+        if (!m_link.valid() ||
             !m_game.recover(m_journal, m_replica, config.package_id, config.class_id, config.setup, config.external))
             throw std::runtime_error("owner session recovery failed");
 
-        if (!m_solo)
-            m_link.observe(m_link.peer());
+        m_link.observe(m_link.peer());
 
         m_now = m_journal.last_record_time();
-    }
-
-    /**
-     * Solo: commit what was admitted, then retire the committed prefix without an archive once a few records have
-     * accumulated. Stable prerequisites and records the eviction policy keeps (an outbox) stay pinned.
-     */
-    WriteResult settle() {
-        work();
-
-        if (m_replica.retained_operations() < 4)
-            return WriteResult::Waiting;
-
-        return m_journal.compact(m_replica, Journal::unarchived, m_can_forget, m_eviction_context);
     }
 
     void seal_known_history() {

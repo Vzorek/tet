@@ -2,12 +2,13 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/mini/frames.hpp"
+#include "bricks/tet/mini/per_owner.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
-#include <vector>
 
 namespace bricks::tet::mini {
 
@@ -16,19 +17,21 @@ namespace bricks::tet::mini {
  *
  * The root adds an owner only after its request record is durable, and again for a duplicate, so a board whose ack
  * was lost hears it again. Up to 25 owners go in one `0xc2` frame, by Flood, so boards two hops away hear it as they
- * heard the request. See tet/docs/mini-root-games.md#requests.
+ * heard the request. Pending acks queue in a `std::deque`, whose fixed blocks never move, and each owner's place in it
+ * is a `PerOwner` lookup, so there is no board limit and no scan. See tet/docs/mini-root-games.md#requests.
  */
 class AckBatch final : public Airtime::Source {
   public:
+    /// Starts acknowledging in `run`.
     void open(std::uint32_t run) {
         m_run = run;
-        m_pending.clear();
+        clear();
         m_open = true;
     }
 
     void close() {
         m_open = false;
-        m_pending.clear();
+        clear();
     }
 
     /// Acknowledges `owner`'s requests up to `sequence`; an owner no ack frame can carry is ignored.
@@ -36,13 +39,16 @@ class AckBatch final : public Airtime::Source {
         if (owner == 0 || owner > max_owner)
             return;
 
-        const auto found = std::find_if(m_pending.begin(), m_pending.end(),
-                                        [&](const AckFrame::Acked& entry) { return entry.owner == owner; });
+        auto& place = m_place.at(owner);
 
-        if (found == m_pending.end())
-            m_pending.push_back({.owner = owner, .sequence = sequence});
-        else
-            found->sequence = std::max(found->sequence, sequence);
+        if (place) {
+            auto& pending = m_pending[place - 1 - m_sent];
+            pending.sequence = std::max(pending.sequence, sequence);
+            return;
+        }
+
+        m_pending.push_back({.owner = owner, .sequence = sequence});
+        place = m_sent + m_pending.size();
     }
 
     bool empty() const {
@@ -64,14 +70,27 @@ class AckBatch final : public Airtime::Source {
         if (!written)
             return std::nullopt;
 
-        m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(taken));
+        for (std::size_t i = 0; i < taken; ++i) {
+            m_place.at(m_pending.front().owner) = 0;
+            m_pending.pop_front();
+        }
+
+        m_sent += taken;
         return Airtime::Frame{.bytes = *written, .nearby = false};
     }
 
   private:
     bool m_open = false;
     std::uint32_t m_run = 0;
-    std::vector<AckFrame::Acked> m_pending;
+    std::deque<AckFrame::Acked> m_pending;
+    std::size_t m_sent = 0;         ///< Entries ever taken off `m_pending`'s front.
+    PerOwner<std::size_t> m_place; ///< Per owner, its place in `m_pending` counted from the first ever, plus one.
+
+    void clear() {
+        m_pending.clear();
+        m_place.clear();
+        m_sent = 0;
+    }
 };
 
 } // namespace bricks::tet::mini

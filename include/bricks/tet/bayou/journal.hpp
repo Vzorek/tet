@@ -294,25 +294,6 @@ class NativeJournal {
         }
     }
 
-    /**
-     * @brief Selects compaction without an archive: the retired records are then kept nowhere.
-     *
-     * Only the commitment authority of a history may forget its own committed prefix this way; a device in a full-root
-     * session compacts against the archive-backed frontier it received instead.
-     */
-    struct Unarchived {};
-    static constexpr Unarchived unarchived{};
-
-    /** Retire the authority's own committed prefix for good; nothing implies a durable copy elsewhere. */
-    template <journal_detail::CompactReplica ReplicaType>
-    WriteResult compact(ReplicaType& replica, Unarchived, typename ReplicaType::CanForget can_forget,
-                        void* context = nullptr) noexcept {
-        if (replica.local_origin() != replica.epoch().authority)
-            return WriteResult::Fault;
-
-        return compact(replica, replica.progress().committed, can_forget, context);
-    }
-
     /** Persist the compact image before retiring any live records. */
     template <journal_detail::CompactReplica ReplicaType>
     WriteResult compact(ReplicaType& replica, std::uint32_t archive_frontier,

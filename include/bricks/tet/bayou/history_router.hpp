@@ -19,7 +19,7 @@ namespace bricks::tet::bayou {
  *
  * Holds the owner histories of the loaded run, checks the addressing and physical sender of history datagrams, and
  * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
- * device gossip, later publications and interactions) attach as `Traffic` and share the same budget and packet
+ * publications, later interactions) attach as `Traffic` and share the same budget and packet
  * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
  * than every other packet from this board's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
  */

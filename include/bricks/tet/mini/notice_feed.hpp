@@ -1,8 +1,9 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
+#include "bricks/tet/device.hpp"
 #include "bricks/tet/mini/frames.hpp"
-#include "bricks/tet/mini/root_log.hpp"
+#include "bricks/tet/mini/root_records.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -21,11 +22,13 @@ namespace bricks::tet::mini {
  * 8 s while behind. The root, and every board holding the wanted notices in its 1 KiB ring of the last ones it
  * applied, answers after a random 0–100 ms unless it hears another answer to the same fetch first. A board applies
  * notice n only when it has applied n − 1, and drops the rest. The notices are the `Airtime` source at priority 3,
- * `fetcher()` the one at priority 7. See tet/docs/mini-root-games.md#notification-catch-up.
+ * `fetcher()` the one at priority 7. The head is the one the register carries: `share_head` keeps the two equal, so a
+ * board that missed the root's push learns the head from a register and fetches. See
+ * tet/docs/mini-root-games.md#notification-catch-up.
  */
 class NoticeFeed final : public Airtime::Source {
   public:
-    using Notice = RootLog::Notice;
+    using Notice = mini::Notice;
 
     static constexpr std::size_t ring_bytes = 1024;
     static constexpr std::uint64_t first_fetch_ms = 1000;
@@ -43,9 +46,6 @@ class NoticeFeed final : public Airtime::Source {
     /// A board's play: applies a notice in order, or not (then it is fetched again later).
     using Apply = std::function<bool(const Notice&)>;
 
-    /// A larger head heard in a notices frame, for the register.
-    std::function<void(std::uint32_t)> on_head;
-
     NoticeFeed(std::function<std::uint64_t()> random, const DataWords& notifications)
         : m_random(std::move(random)), m_words(notifications), m_fetcher(*this) {}
 
@@ -55,6 +55,7 @@ class NoticeFeed final : public Airtime::Source {
         m_run = run;
         m_store = &store;
         m_head = store.count();
+        m_pushed = m_head;
         m_open = true;
     }
 
@@ -74,7 +75,7 @@ class NoticeFeed final : public Airtime::Source {
         m_apply = {};
         m_ring.clear();
         m_ring_bytes = 0;
-        m_pushes.clear();
+        m_pushed = 0;
         m_answer.reset();
         m_head = 0;
         m_applied = 0;
@@ -82,12 +83,12 @@ class NoticeFeed final : public Airtime::Source {
         m_fetch_ms = first_fetch_ms;
     }
 
-    /// Root: notification `number` is durable; send it once.
+    /// Root: notification `number` is durable; send it once. Notifications are numbered in order, so the pushes due are
+    /// those after the last one sent, up to the head: a count, not a queue.
     void push(std::uint32_t number) {
         if (!m_open || !m_store)
             return;
 
-        m_pushes.push_back(number);
         m_head = std::max(m_head, number);
     }
 
@@ -107,9 +108,6 @@ class NoticeFeed final : public Airtime::Source {
             return;
 
         m_head = head;
-
-        if (on_head)
-            on_head(head);
     }
 
     /// Takes a `0xc3` fetch or `0xc4` notices frame; false if it is neither.
@@ -138,9 +136,8 @@ class NoticeFeed final : public Airtime::Source {
         if (!m_open)
             return std::nullopt;
 
-        while (!m_pushes.empty()) {
-            const auto number = m_pushes.front();
-            m_pushes.pop_front();
+        while (m_store && m_pushed < std::min(m_head, m_store->count())) {
+            const auto number = ++m_pushed;
             NoticesFrame frame{.run = m_run, .first = number};
 
             if (const auto notice = find(number); notice && frame.notices.add(notice->type, notice->data)) {
@@ -218,7 +215,7 @@ class NoticeFeed final : public Airtime::Source {
     std::uint32_t m_applied = 0;
     std::deque<Notice> m_ring; ///< The last notices this board applied, oldest first.
     std::size_t m_ring_bytes = 0;
-    std::deque<std::uint32_t> m_pushes;
+    std::uint32_t m_pushed = 0; ///< Root: the last notification pushed, or skipped at open (sent before a restart).
     std::optional<Answer> m_answer;
     std::optional<std::uint64_t> m_fetch_due_ms;
     std::uint64_t m_fetch_ms = first_fetch_ms;
@@ -251,12 +248,8 @@ class NoticeFeed final : public Airtime::Source {
 
         const auto last = frame.first + frame.notices.count - 1;
 
-        if (frame.notices.count && last > m_head) {
+        if (frame.notices.count && last > m_head)
             m_head = last;
-
-            if (on_head)
-                on_head(last);
-        }
 
         if (!m_apply)
             return;
@@ -319,5 +312,21 @@ class NoticeFeed final : public Airtime::Source {
         return Airtime::Frame{.bytes = *written, .nearby = true};
     }
 };
+
+/**
+ * @brief Keeps the register's notification head and the feed's one value: whichever learned a larger head tells the
+ * other.
+ *
+ * Called on every poll of a run, after both are open in the same run. On the root the feed's head is its notification
+ * count, so a new notification raises the head every register packet carries from then on (and resets its Trickle, so
+ * it goes out soon); after a restart the count the root replayed does the same. On a board a head heard in a register
+ * reaches the feed, which fetches, and one heard in a notices frame reaches the register, which passes it on. See
+ * tet/docs/mini-root-games.md#notification-catch-up.
+ */
+template <chronicler::Journal Log>
+void share_head(BasicDevice<Log>& device, NoticeFeed& feed, std::uint64_t local_ms) {
+    feed.learn_head(device.head());
+    device.learn_head(feed.head(), local_ms);
+}
 
 } // namespace bricks::tet::mini

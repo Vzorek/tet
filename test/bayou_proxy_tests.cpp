@@ -1,5 +1,6 @@
 #include "bricks/tet/bayou/proxy.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <unistd.h>
@@ -146,10 +147,10 @@ class FakeCard final : public bayou::CardSession {
 };
 
 struct Flash {
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, a{32 * 4096}, b{32 * 4096};
+    esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
 
-    tet::Node::Storage storage() {
-        return {&control, &journal, &a, &b};
+    tet::test::Node::Storage storage() {
+        return {&journal, &a, &b};
     }
 };
 
@@ -163,7 +164,7 @@ class Field {
     tet::PackageIndex _index;
     std::filesystem::path _directory;
     Flash _root_flash, _a_flash, _b_flash;
-    std::unique_ptr<tet::Node> _root, _a, _b;
+    std::unique_ptr<tet::test::Node> _root, _a, _b;
     std::uint64_t _now = 0;
     bool _a_linked = true, _b_linked = true;
     std::uint64_t _setup = 0;
@@ -192,15 +193,15 @@ class Field {
         run(2000);
     }
 
-    tet::Node& root() {
+    tet::test::Node& root() {
         return *_root;
     }
 
-    tet::Node& a() {
+    tet::test::Node& a() {
         return *_a;
     }
 
-    tet::Node& b() {
+    tet::test::Node& b() {
         return *_b;
     }
 
@@ -212,7 +213,7 @@ class Field {
 
         run(_now + 3000);
         require(_root->problem().empty() && _a->problem().empty() && _b->problem().empty());
-        require(_a->status() == tet::Node::Status::Loaded && _b->status() == tet::Node::Status::Loaded);
+        require(_a->status() == tet::test::Node::Status::Loaded && _b->status() == tet::test::Node::Status::Loaded);
     }
 
     void run(std::uint64_t until) {
@@ -241,14 +242,14 @@ class Field {
         _a.reset();
         boot(_a, _a_flash, a_mac);
         _a->poll(_now);
-        require(_a->status() == tet::Node::Status::Loaded);
+        require(_a->status() == tet::test::Node::Status::Loaded);
     }
 
     std::uint32_t run_id() const {
         return static_cast<std::uint32_t>(_root->device().state().run);
     }
 
-    bayou::ProxyHost::Tap tap(tet::Node& reader, bayou::CardSession& card, const std::string& input) {
+    bayou::ProxyHost::Tap tap(tet::test::Node& reader, bayou::CardSession& card, const std::string& input) {
         return reader.tap(card, input, _now);
     }
 
@@ -260,7 +261,7 @@ class Field {
     void boot_root() {
         auto services = bayou::file_root_services(_directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                                .total_arena_bytes = bayou::SessionGame::arena_bytes});
-        _root = std::make_unique<tet::Node>(
+        _root = std::make_unique<tet::test::Node>(
             _root_flash.storage(), root_mac, "laptop", 184, true, [this] { return ++_nonce; }, tet::RootType::Full,
             services);
         _root->send = _root->send_nearby = [this](const auto& packet) {
@@ -272,8 +273,8 @@ class Field {
         };
     }
 
-    void boot(std::unique_ptr<tet::Node>& reader, Flash& flash, std::uint64_t mac) {
-        reader = std::make_unique<tet::Node>(flash.storage(), mac, "reader", 184, false, [mac] { return mac; });
+    void boot(std::unique_ptr<tet::test::Node>& reader, Flash& flash, std::uint64_t mac) {
+        reader = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", 184, false, [mac] { return mac; });
         reader->send = reader->send_nearby = [this, mac](const auto& packet) {
             if (mac == a_mac ? _a_linked : _b_linked)
                 _root->receive(mac, packet, _now);

@@ -1,5 +1,6 @@
 // Run control and the game clock through the runtime Node entry point, over Schwi radio.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -45,11 +46,11 @@ struct Board {
     std::uint64_t skew; ///< Local clock at the first boot; a restart loses it.
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
     std::unique_ptr<Router> router;
-    std::unique_ptr<tet::Node> node;
+    std::unique_ptr<tet::test::Node> node;
     std::string failure; ///< Last error a poll raised.
 
     Board(std::size_t i, std::filesystem::path directory)
@@ -66,17 +67,16 @@ struct Board {
     void boot() {
         node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
-        tet::Node::RootServices services;
+        tet::test::Node::RootServices services;
         if (index == Root)
             // The root replays the class for the players and also plays it itself: two engines.
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
-        node = std::make_unique<tet::Node>(
-            tet::Node::Storage{
-                .control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
+        node = std::make_unique<tet::test::Node>(
+            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", Router::max_payload_size, index == Root, [this] { return random(); }, tet::RootType::Full,
+            std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
             router->send(packet(bytes));
@@ -167,7 +167,7 @@ class Field {
         return *m_sim.state(m_nodes[i]).board;
     }
 
-    tet::Node& node(std::size_t i) {
+    tet::test::Node& node(std::size_t i) {
         return *board(i).node;
     }
 
@@ -184,7 +184,7 @@ class Field {
         m_sim.set_position(m_nodes[i], {.x = 1000.0 * static_cast<double>(i + 1), .y = 0.0});
     }
 
-    void act(std::size_t i, std::function<void(tet::Node&, std::uint64_t)> action) {
+    void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
         now += 5ms;
         m_sim.at(now, m_nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
         m_sim.run_until(schwi::Simulation::TimePoint{now});
@@ -200,30 +200,30 @@ class Field {
     }
 
     void load() {
-        act(Root, [this](tet::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
+        act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(5000ms);
         for (std::size_t i = 0; i < Count; ++i)
             require(node(i).problem().empty() && state(i) == state(Root), "every board loads the session");
     }
 
     void start() {
-        act(Root, [](tet::Node& n, std::uint64_t local) { n.start(local); });
+        act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         pass(600ms);
     }
 
     /// The combat game does not allow pausing; Device::pause stands in for the pause a root restart makes.
     void pause() {
-        act(Root, [](tet::Node& n, std::uint64_t local) { n.device().pause(local); });
+        act(Root, [](tet::test::Node& n, std::uint64_t local) { n.device().pause(local); });
         pass(600ms);
     }
 
     void restart(std::size_t i) {
-        act(i, [this, i](tet::Node&, std::uint64_t) { board(i).restart(); });
+        act(i, [this, i](tet::test::Node&, std::uint64_t) { board(i).restart(); });
     }
 
     bool input(std::size_t i) {
         bool accepted = false;
-        act(i, [&](tet::Node& n, std::uint64_t local) { accepted = n.input("environment", local); });
+        act(i, [&](tet::test::Node& n, std::uint64_t local) { accepted = n.input("environment", local); });
         return accepted;
     }
 
@@ -292,7 +292,7 @@ void restarted_root_resumes_its_clock() {
     field.restart(Root);
     require(!field.synchronized(Root), "a restart loses the clock");
     require(!field.node(Root).device().active() && !field.input(Root), "no root input before the pause");
-    field.act(Root, [](tet::Node& n, std::uint64_t local) {
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
         require(n.submit(owner(Root), {1}, local) == bayou::Result::Waiting, "nor a root submission");
     });
     require(field.node(Root).render(0)->starts_with("paused "), "the adapter shows the root as paused");
@@ -462,19 +462,18 @@ void session_clock_exhaustion() {
     field.pass(3000ms);
     field.start();
     require(field.clock(Root) > UINT32_MAX, "the session clock has passed u32");
-    bool refused = false;
-    field.act(North, [&](tet::Node& n, std::uint64_t local) {
-        try {
-            n.input("environment", local);
-        } catch (const std::runtime_error& error) {
-            refused = std::string(error.what()) == "session clock exhausted u32";
-        }
-    });
-    require(refused, "an input fails explicitly");
+    // A hard error (tet/docs/runtime.md#hardware): the input is refused, the run stops, and each render tick indicates
+    // the error instead of rendering.
+    require(!field.input(North), "an input is refused");
+    require(field.node(North).error() == tet::Error::Clock &&
+                field.node(North).problem() == "session clock exhausted u32",
+            "the board stops on the exhausted clock");
+    field.act(North, [](tet::test::Node& n, std::uint64_t local) { n.tick(local); });
+    require(field.node(North).hardware()._error == tet::Error::Clock, "and indicates it each render tick");
     field.pass(5000ms);
-    require(field.board(Root).failure == "session clock exhausted u32", "the root reports the exhausted clock");
-    require(field.received(Root, North) == events && field.received(North, North) == events,
-            "no event is stamped with a wrapped time");
+    require(field.node(Root).error() == tet::Error::Clock, "the root stops on the exhausted clock too");
+    require(!field.input(North) && field.node(North).owner(owner(North)) == nullptr,
+            "no event is stamped with a wrapped time: the run is unloaded until a new one");
 }
 
 } // namespace

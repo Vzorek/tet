@@ -1,6 +1,5 @@
-// The relay ring, the relay and device gossip traffic classes, and how HistoryRouter routes carried frames and shares
+// The relay ring, the relay traffic class, and how HistoryRouter routes carried frames and shares
 // its budget with them. Network behaviour through Node is in node_relay_schwi_tests.
-#include "bricks/tet/bayou/gossip.hpp"
 #include "bricks/tet/bayou/relay.hpp"
 
 #include <iostream>
@@ -142,76 +141,7 @@ void relay_stores_until_the_destination_is_in_reach() {
     require(relay.used_bytes() <= bayou::Relay::ring_bytes && relay.evicted() > 0);
     require(relay.stored() == bayou::Relay::ring_bytes / (16 + 120));
     std::cout << "relay ring: " << relay.stored() << " datagrams of 120 bytes in " << bayou::Relay::ring_bytes
-              << " bytes; sizeof(Relay) " << sizeof(bayou::Relay) << ", sizeof(Gossip) " << sizeof(bayou::Gossip)
-              << '\n';
-}
-
-Bytes gossip_frame(std::uint32_t epoch, std::vector<std::array<std::uint32_t, 3>> entries) {
-    Bytes out(bayou::link_datagram_bytes);
-    bayou::detail::PacketWriter writer(out);
-    require(writer.byte(bayou::Gossip::tag) && writer.number(epoch) &&
-            writer.byte(static_cast<std::uint8_t>(entries.size())));
-
-    for (const auto& [owner, committed, revision] : entries)
-        require(writer.number(owner) && writer.number(committed) && writer.number(revision));
-
-    out.resize(writer.size());
-    return out;
-}
-
-/// Gossip joins frontiers by maximum, passes them on, and keeps frames within one datagram.
-void gossip_joins_and_passes_on_frontiers() {
-    std::uint64_t seed = 1;
-    const auto random = [&] { return seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; };
-    bayou::Gossip a(random), b(random);
-    a.open({.epoch = 9});
-    b.open({.epoch = 9});
-    std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
-
-    require(a.receive(0, gossip_frame(9, {{5, 10, 12}, {6, 1, 2}}), 0));
-    require(a.receive(0, gossip_frame(9, {{5, 4, 20}}), 0));
-    require((a.frontier(5) == bayou::Gossip::Frontier{.committed = 10, .revision = 20}));
-    require(!a.frontier(7));
-
-    // Frames of another run, malformed ones and foreign tags change nothing; a foreign tag is not consumed.
-    require(a.receive(0, gossip_frame(8, {{7, 1, 1}}), 0) && !a.frontier(7));
-    auto truncated = gossip_frame(9, {{7, 1, 1}});
-    truncated.pop_back();
-    require(a.receive(0, truncated, 0) && !a.frontier(7));
-    require(!a.receive(0, Bytes{0xb4, 1, 2}, 0));
-
-    // A passes on what it learned to B, which never heard the original frame.
-    std::optional<std::size_t> bytes;
-
-    for (std::uint64_t now = 0; now < 3000 && !bytes; now += 20)
-        bytes = a.poll(now, out);
-
-    require(bytes && b.receive(0, std::span(out).first(*bytes), 3000));
-    require((b.frontier(5) == bayou::Gossip::Frontier{.committed = 10, .revision = 20}));
-    require((b.frontier(6) == bayou::Gossip::Frontier{.committed = 1, .revision = 2}));
-
-    // Many owners: every frame fits one datagram and carries at most eleven entries; capacity is 32 owners.
-    for (std::uint32_t owner = 100; owner < 140; owner += 4) {
-        std::vector<std::array<std::uint32_t, 3>> entries;
-
-        for (std::uint32_t i = 0; i < 4; ++i)
-            entries.push_back({owner + i, 0xffffffffu, 0xffffffffu});
-
-        a.receive(0, gossip_frame(9, entries), 4000);
-    }
-
-    require(a.frontier(129) && !a.frontier(130));
-    std::size_t frames = 0;
-
-    for (std::uint64_t now = 4000; now < 200'000; now += 20) {
-        if (const auto size = a.poll(now, out)) {
-            require(*size <= bayou::link_datagram_bytes && out[0] == bayou::Gossip::tag && out[2] <= 11);
-            ++frames;
-        }
-    }
-
-    // A board that hears nobody says hello every 4 s, after the first intervals of 1 to 16 s.
-    require(frames > 0 && frames <= 56);
+              << " bytes; sizeof(Relay) " << sizeof(bayou::Relay) << '\n';
 }
 
 /// Stands in for an owner history in router tests.
@@ -332,7 +262,6 @@ void router_routes_carried_frames_and_alternates() {
 int main() {
     ring_keeps_newest_within_its_bytes();
     relay_stores_until_the_destination_is_in_reach();
-    gossip_joins_and_passes_on_frontiers();
     router_routes_carried_frames_and_alternates();
-    std::cout << "relay ring, relay, gossip and carried routing passed\n";
+    std::cout << "relay ring, relay and carried routing passed\n";
 }

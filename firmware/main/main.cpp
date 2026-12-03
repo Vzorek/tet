@@ -1,5 +1,6 @@
 // One image for every board: what a board plays follows from the setup and its MAC. Inputs, outputs
-// and root commands go over the serial console, one command per line.
+// and root commands go over the serial console, one command per line: the console is the board's
+// `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/node.hpp"
@@ -19,27 +20,39 @@
 #include "nvs_flash.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace {
+
+/// Set by ESP-IDF on any failed heap allocation, from whichever task it failed on; the main loop turns it into
+/// `Error::Memory`. The callback may not allocate, so it only sets this.
+std::atomic<bool> allocation_failed{false};
+
+void on_allocation_failed(std::size_t, std::uint32_t, const char*) {
+    allocation_failed.store(true);
+}
 
 using Transport = bricks::disnet::esp_now::EspNow;
 using Router = bricks::disnet::Flood<Transport>;
 using Packet = bricks::disnet::TransportPacket<Transport::Address>;
 using bricks::tet::Device;
-using bricks::tet::Node;
 
 constexpr const char* hardware = "c3-console";
 constexpr std::uint8_t radio_channel = 6;
@@ -129,9 +142,8 @@ const esp_partition_t* find_partition(const char* label) {
     return partition;
 }
 
-Node::Storage storage() {
-    return {.control = find_partition("tet_control"),
-            .journal = find_partition("tet_log"),
+bricks::tet::NodeStorage storage() {
+    return {.journal = find_partition("tet_journal"),
             .first_library = find_partition("tet_lib_a"),
             .second_library = find_partition("tet_lib_b")};
 }
@@ -196,6 +208,75 @@ void store_allowed() {
     nvs_close(nvs);
 }
 
+/// The console's events, by the names the `c3-console` adapters know.
+struct Tap {
+    static constexpr std::string_view name = "tap";
+};
+
+struct Light {
+    static constexpr std::string_view name = "light";
+};
+
+/**
+ * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
+ * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
+ * instead of the output.
+ */
+class ConsoleHardware {
+  public:
+    using Events = bricks::utility::type_list::type<Tap, Light>;
+    using State = std::optional<std::string>;
+
+    template <typename Event>
+    void on(std::function<void(const Event&)> handler) {
+        std::get<std::function<void(const Event&)>>(m_handlers) = std::move(handler);
+    }
+
+    /// Posts the event named `name`; false if the console has none of that name.
+    bool post(std::string_view name) {
+        return post<Tap>(name) || post<Light>(name);
+    }
+
+    void apply(const State& state) {
+        const auto output = state.value_or("null");
+
+        if (!m_error && output == m_shown)
+            return;
+
+        m_error.reset();
+        m_shown = output;
+        printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
+        fflush(stdout);
+    }
+
+    void error(bricks::tet::Error error) {
+        if (m_error == error)
+            return;
+
+        m_error = error;
+        printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
+        fflush(stdout);
+    }
+
+  private:
+    std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>> m_handlers;
+    std::string m_shown = "?";
+    std::optional<bricks::tet::Error> m_error;
+
+    template <typename Event>
+    bool post(std::string_view name) {
+        const auto& handler = std::get<std::function<void(const Event&)>>(m_handlers);
+
+        if (name != Event::name || !handler)
+            return false;
+
+        handler(Event{});
+        return true;
+    }
+};
+
+using Node = bricks::tet::Node<ConsoleHardware>;
+
 void restart() {
     printf("TET RESTARTING\n");
     fflush(stdout);
@@ -208,11 +289,12 @@ void print_status(Node& node, bool is_root) {
     const auto& state = device.state();
 
     printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx boundaries=%u running=%d "
-           "clock=%d time=%llu items=%u received=%u overflowed=%u sent=",
+           "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s sent=",
            device_mac(), is_root, state.seq, state.session, state.run,
            static_cast<unsigned>(state.timeline._boundaries.size()), state.timeline.running(),
            device.clock()._synchronized, device.clock().now(now_ms()),
-           static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed);
+           static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
+           node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none");
 
     for (const auto& [kind, count] : stats.sent)
         printf("%c:%u,", kind, count);
@@ -230,7 +312,7 @@ void print_status(Node& node, bool is_root) {
 /// Console commands. Every one is answered with a line starting with TET OK, or TET ERROR.
 class Console {
   public:
-    Console(Node& node, bool is_root) : m_node(node), m_is_root(is_root) {}
+    Console(Node& node, ConsoleHardware& hardware, bool is_root) : m_node(node), m_hardware(hardware), m_is_root(is_root) {}
 
     void poll() {
         char buffer[64];
@@ -251,6 +333,7 @@ class Console {
 
   private:
     Node& m_node;
+    ConsoleHardware& m_hardware;
     bool m_is_root;
     std::string m_line;
     std::vector<std::uint8_t> m_data;
@@ -309,9 +392,15 @@ class Console {
         } else if (name == "pause") {
             m_node.pause(now_ms());
         } else if (name == "in") {
+            // Answers whether the event became an event of the game.
             std::string event;
             in >> event;
-            result = m_node.input(event, now_ms());
+            const auto before = m_node._events;
+
+            if (!m_hardware.post(event))
+                throw std::runtime_error("unknown event");
+
+            result = m_node._events - before;
         } else if (name == "checkpoint") {
             result = m_node.checkpoint();
         } else if (name == "root") {
@@ -331,7 +420,7 @@ class Console {
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
-            erase_partitions({"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "wipelib") {
             erase_partitions({"tet_lib_a", "tet_lib_b"});
@@ -373,8 +462,9 @@ class Console {
 
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
-    const auto owned =
-        std::make_unique<Node>(storage(), device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
+    const auto console_hardware = std::make_unique<ConsoleHardware>();
+    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), hardware,
+                                              Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
@@ -391,8 +481,7 @@ class Console {
         node.receive(to_u64(packet.source.data()), packet.payload, now_ms());
     });
 
-    Console console(node, is_root);
-    std::string shown = "?";
+    Console console(node, *console_hardware, is_root);
 
     printf("TET READY %012llx root=%d reset=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()));
     fflush(stdout);
@@ -411,15 +500,12 @@ class Console {
                 router.handle_packet(packet);
 
             node.poll(now_ms());
+
+            if (allocation_failed.exchange(false))
+                node.stop(bricks::tet::Error::Memory, "an allocation failed");
+
             console.poll();
-
-            const auto output = node.render(now_ms()).value_or("null");
-
-            if (output != shown) {
-                shown = output;
-                printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
-                fflush(stdout);
-            }
+            node.tick(now_ms());
         } catch (const std::exception& error) {
             printf("TET FAIL %s\n", error.what());
             fflush(stdout);
@@ -437,7 +523,7 @@ void recovery_command(const std::string& name) {
             Node::clear_legacy_run_control(storage(), load_is_root());
             restart();
         } else if (name == "wipe") {
-            erase_partitions({"tet_control", "tet_log", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "restart") {
             restart();
@@ -451,7 +537,7 @@ void recovery_command(const std::string& name) {
 }
 
 /// Boot failed, for example on run-control storage of older firmware. Storage is never cleared on its own:
-/// `clearlegacy` clears legacy run control and the journal and keeps the library, `wipe` erases everything.
+/// `clearlegacy` clears a device journal of older firmware and keeps the library, `wipe` erases everything.
 [[noreturn]] void recover_boot(const std::string& reason) {
     std::string line;
     std::uint64_t next_report = 0;
@@ -484,6 +570,7 @@ extern "C" void app_main() {
     usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 2048};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(on_allocation_failed));
     load_allowed();
 
     try {

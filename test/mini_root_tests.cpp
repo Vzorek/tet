@@ -1,11 +1,12 @@
-// The root's side of mini games: RootLog, RootPlay, AckBatch, NoticeFeed and the register's notification head, on
-// the golden package (tet/docs/mini-root-games.md, step 6).
+// The root's side of mini games: its journal records, RootPlay on the device journal, AckBatch, NoticeFeed and the
+// register's notification head, on the golden package (tet/docs/mini-root-games.md, steps 6 and 6b).
 
+#include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/mini/ack_batch.hpp"
 #include "bricks/tet/mini/notice_feed.hpp"
-#include "bricks/tet/mini/root_log.hpp"
 #include "bricks/tet/mini/root_play.hpp"
+#include "bricks/tet/mini/root_records.hpp"
 #include "bricks/tet/mini/state_carrier.hpp"
 #include "bricks/tet/run_control.hpp"
 
@@ -19,7 +20,8 @@
 
 namespace bayou = bricks::tet::bayou;
 namespace mini = bricks::tet::mini;
-using bricks::chronicler::Chronicler;
+using bricks::tet::Airtime;
+using bricks::tet::DeviceJournal;
 using Bytes = std::vector<std::uint8_t>;
 using Words = std::vector<std::uint32_t>;
 using Result = mini::RootPlay::Result;
@@ -58,43 +60,45 @@ template <class Source> std::optional<Bytes> sent(Source& source, std::uint64_t 
     return out;
 }
 
-void root_log() {
-    esp_partition_t flash(32 * 4096);
-    auto log = Chronicler::create(&flash, 1, false);
-    {
-        mini::RootLog journal(log, &flash);
-        bool any = false;
-        journal.recover([&](const auto&) { any = true; }, [&](const auto&) { any = true; });
-        require(!any, "a fresh root log has nothing");
+void root_records() {
+    // A request that emitted, a root event, and a snapshot round-trip.
+    mini::RootRecord request{.owner = mini::max_owner, .sequence = 0xffffffffu, .code = 1, .words = {1},
+                             .reads = {{.slot = 2, .value = 12}}, .applied = true, .notices = 40};
+    request.emitted = mini::Notice{.number = 40, .type = 2, .data = {7, 300, 1}};
+    const auto bytes = *request.encode();
+    const auto back = mini::RootRecord::decode(bytes);
+    require(mini::RootRecord::is(bytes) && back.owner == request.owner && back.sequence == request.sequence &&
+                back.words == request.words && back.reads == request.reads && back.applied &&
+                back.emitted == request.emitted,
+            "a request record");
 
-        // 40 notifications, one per record, then a checkpoint, then two records after it.
-        for (std::uint32_t n = 1; n <= 40; ++n) {
-            mini::RootLog::Record record{.owner = n % 5 + 1, .sequence = n, .code = 1, .words = {n % 2},
-                                         .reads = {{.slot = 2, .value = n}}, .notices = n};
-            record.emitted = mini::RootLog::Notice{.number = n, .type = 2, .data = {7, 300, n % 2}};
-            require(journal.append(record), "room");
-        }
+    const mini::RootRecord event{.kind = mini::RootRecord::event_kind, .code = 1, .words = {1}, .applied = true,
+                                 .notices = 40};
+    const auto decoded = mini::RootRecord::decode(*event.encode());
+    require(decoded.kind == event.kind && decoded.code == 1 && !decoded.emitted && decoded.notices == 40, "an event");
 
-        require(journal.checkpoint({.state = {0, 5, 0}, .owners = {{3, 9}}, .floors = {{2, 40}}, .notices = 40,
-                                    .events = 4}),
-                "checkpoint");
-        require(journal.append({.kind = mini::RootLog::event_kind, .code = 1, .words = {1}, .notices = 40}), "event");
-        require(journal.append({.owner = 3, .sequence = 10, .code = 1, .words = {0}, .notices = 40}), "request");
-        require(journal.notice(17)->data == Words{7, 300, 1} && journal.notice(40)->number == 40 && !journal.notice(41),
-                "notices read back through the index");
+    const mini::RootSnapshot snapshot{.state = {0, 5, 0}, .owners = {{3, 9}}, .floors = {{2, 40}}, .notices = 40,
+                                      .events = 4};
+    const auto image = mini::RootSnapshot::decode(*snapshot.encode());
+    require(image.state == snapshot.state && image.owners == snapshot.owners && image.floors == snapshot.floors &&
+                image.notices == 40 && image.events == 4,
+            "a snapshot");
+
+    // A corrupt owner count is refused before anything is allocated for it.
+    const Bytes corrupt{mini::RootSnapshot::kind, 0, 0xff, 0xff, 0x7f, 0, 0, 0};
+    bool refused = false;
+
+    try {
+        mini::RootSnapshot::decode(corrupt);
+    } catch (const std::runtime_error&) {
+        refused = true;
     }
 
-    mini::RootLog journal(log, &flash);
-    std::optional<mini::RootLog::Checkpoint> checkpoint;
-    std::vector<char> kinds;
-    journal.recover([&](const auto& image) { checkpoint = image; },
-                    [&](const mini::RootLog::Record& record) { kinds.push_back(static_cast<char>(record.kind)); });
-    require(checkpoint && checkpoint->notices == 40 && checkpoint->events == 4 && checkpoint->owners.size() == 1 &&
-                checkpoint->floors[0].value == 40,
-            "the newest checkpoint");
-    require(kinds == std::vector<char>{'E', 'Q'} && journal.since() == 2, "then only the records after it");
-    require(journal.notice(1)->data == Words{7, 300, 1} && journal.notice(33)->number == 33,
-            "the notice index is rebuilt on recovery");
+    require(refused, "a snapshot claiming 2 million owners");
+
+    // Encoding never throws: a record over its bound or with more than 255 words has no bytes.
+    mini::RootRecord huge{.words = Words(256, 1)};
+    require(!huge.encode(), "a record that cannot be encoded");
 }
 
 constexpr std::uint32_t best = 131073, points = 131075;
@@ -116,11 +120,11 @@ struct Setup final : mini::StateCarrier::Directory {
     }
 };
 
-/// The root, its carrier, acks and play over a flash that outlives restarts; the root is owner 1.
+/// The root, its carrier, acks and play over a device journal that outlives restarts; the root is owner 1.
 struct Root {
     std::unique_ptr<bayou::SessionGame> game;
     Setup setup;
-    std::optional<Chronicler> log;
+    std::optional<DeviceJournal> journal;
     std::unique_ptr<mini::StateCarrier> carrier;
     mini::AckBatch acks;
     std::unique_ptr<mini::RootPlay> play;
@@ -128,15 +132,14 @@ struct Root {
 
     Root(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh) {
         game = load();
+        journal.emplace(&flash);
 
         if (fresh)
-            log.emplace(Chronicler::create(&flash, 1, false));
-        else
-            log.emplace(std::move(*Chronicler::load(&flash, 1, false)));
+            require(journal->start_run(Bytes{1}), "a run starts");
 
         carrier = std::make_unique<mini::StateCarrier>([] { return std::uint64_t{5}; }, setup, slots);
-        play = std::make_unique<mini::RootPlay>(*game, *log, &flash, *carrier, acks);
-        play->on_notice = [this](const mini::RootLog::Notice& notice) { notified.push_back(notice.number); };
+        play = std::make_unique<mini::RootPlay>(*game, *journal, *carrier, acks);
+        play->on_notice = [this](const mini::Notice& notice) { notified.push_back(notice.number); };
         play->open(5, 1);
     }
 
@@ -223,8 +226,8 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         before = play.state();
     }
 
-    // A restart: the newest checkpoint and the records after it give the same root; LVar reads never decrease, as
-    // the floors hold what records read even though the restarted table is empty.
+    // A restart replays the run (no snapshot yet) to the same root; LVar reads never decrease, as the floors hold what
+    // records read even though the restarted table is empty.
     Root root(load, flash, false);
     auto& play = *root.play;
     require(play.state() == before && play.notices() == 2 && play.applied(3) == 1 && play.applied(6) == 2,
@@ -236,75 +239,143 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
             "the winning claim read 12 blue points; the empty table reads no less");
     require(play.request(4, 1, 1, std::array{1u}) == Result::Duplicate, "a duplicate after a restart");
     require(play.request(7, 1, 1, std::array{1u}) == Result::Applied && play.notices() == 2, "still closed");
-
-    // 40 more records pass a checkpoint; another restart replays at most 32.
-    for (std::uint32_t i = 2; i < 42; ++i)
-        require(play.request(7, i, 1, std::array{0u}) == Result::Applied, "requests");
-
-    const auto state = play.state();
-    Root again(load, flash, false);
-    require(again.play->state() == state && again.play->applied(7) == 41, "after a checkpoint");
 }
 
-/// Owner 3 sends 31 requests (claims for red, whose guard is false), so the next record is the 32nd: a checkpoint
+void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // A claim for blue reads 12 and wins (notice 1); 40 awards for red (notices 2–41); 260 refused claims of owner 7.
+    // The 256th record is followed by a snapshot; 20 more awards (notices 42–61) come after it.
+    esp_partition_t flash(64 * 4096);
+    std::vector<mini::Notice> notices;
+    mini::RootPlay::State before{};
+    std::uint32_t beacon = 0;
+    {
+        Root root(load, flash, true);
+        root.hear(3, 12);
+        require(root.play->request(3, 1, 1, std::array{1u}) == Result::Applied && root.play->notices() == 1, "won");
+
+        for (int i = 0; i < 40; ++i)
+            require(root.play->input("award-red", {.now = 1, .game = 1}) == Result::Applied, "an award");
+
+        for (std::uint32_t sequence = 1; sequence <= 260; ++sequence)
+            require(root.play->request(7, sequence, 1, std::array{0u}) == Result::Applied, "a refused claim");
+
+        for (int i = 0; i < 20; ++i)
+            require(root.play->input("award-red", {.now = 2, .game = 2}) == Result::Applied, "an award after");
+
+        for (std::uint32_t n = 1; n <= root.play->notices(); ++n)
+            notices.push_back(*root.play->notice(n));
+
+        before = root.play->state();
+        beacon = root.beacon();
+    }
+
+    Root root(load, flash, false);
+    auto& play = *root.play;
+    require(play.replayed() == 321 - mini::RootPlay::snapshot_records, "only the records after the snapshot replayed");
+    require(play.state() == before && play.notices() == 61 && play.applied(3) == 1 && play.applied(7) == 260 &&
+                root.beacon() == beacon && root.notified.empty(),
+            "the same root, its event count included, and nothing pushed again");
+
+    // Notices before and after the snapshot are fetchable by number; the index before it is built on demand.
+    require(notices.size() == 61 && play.notice(61) == notices[60] && play.notice(42) == notices[41], "after");
+
+    for (std::uint32_t n = 1; n <= 61; ++n)
+        require(play.notice(n) == notices[n - 1], "every notice reads back the same");
+
+    require(!play.notice(62) && !play.notice(0), "no other");
+
+    // The floor of the winning claim's read is in the snapshot: the table is empty, the read is still 12.
+    const auto blue = *root.carrier->lvars().slot_of(points, 1);
+    require(root.carrier->lvars().value(blue) == 0 && play.lvar(blue) == 12, "LVar floors survive in the snapshot");
+    require(play.request(7, 260, 1, std::array{0u}) == Result::Duplicate &&
+                play.request(3, 1, 1, std::array{1u}) == Result::Duplicate,
+            "duplicates from before and after the snapshot");
+    require(play.request(7, 261, 1, std::array{0u}) == Result::Applied, "and the next one applies");
+}
+
+/// Owner 3 sends 255 requests (claims for red, whose guard is false), so the next record is the 256th: a snapshot
 /// follows it.
-void fill_to_checkpoint(Root& root) {
-    for (std::uint32_t sequence = 1; sequence < mini::RootLog::checkpoint_every; ++sequence)
+void fill_to_snapshot(Root& root) {
+    for (std::uint32_t sequence = 1; sequence < mini::RootPlay::snapshot_records; ++sequence)
         require(root.play->request(3, sequence, 1, std::array{0u}) == Result::Applied, "a request");
 }
 
 void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
-    // The request whose record triggers a checkpoint is in the checkpoint: after a restart its owner's sequence is
-    // known, so a retransmission is a duplicate and the next one applies.
+    // The request whose record triggers a snapshot is in the snapshot: after a restart its owner's sequence is known,
+    // so a retransmission is a duplicate and the next one applies.
     {
         esp_partition_t flash(64 * 4096);
         {
             Root root(load, flash, true);
-            fill_to_checkpoint(root);
+            fill_to_snapshot(root);
             require(root.play->request(4, 1, 1, std::array{0u}) == Result::Applied, "the 32nd record");
         }
 
         Root root(load, flash, false);
-        require(root.play->applied(4) == 1, "the checkpointing request survives a restart");
+        require(root.play->replayed() == 0, "boot starts at the snapshot");
+        require(root.play->applied(4) == 1, "the snapshotting request survives a restart");
         require(root.play->request(4, 1, 1, std::array{0u}) == Result::Duplicate, "its retransmission is a duplicate");
         require(root.play->request(4, 2, 1, std::array{0u}) == Result::Applied, "and the next one applies");
     }
 
-    // Likewise a root event: the checkpoint counts it, so recovery seeds the next event as the live root would.
+    // Likewise a root event: the snapshot counts it, so recovery seeds the next event as the live root would.
     {
         esp_partition_t flash(64 * 4096);
         {
             Root root(load, flash, true);
-            fill_to_checkpoint(root);
+            fill_to_snapshot(root);
             require(root.play->input("award-red", {.now = 1, .game = 1}) == Result::Applied, "the 32nd record");
         }
 
         Root root(load, flash, false);
-        require(root.beacon() == 1 && root.play->notices() == 1 && root.notified.empty(),
-                "the checkpoint counts the event that triggered it");
+        require(root.beacon() == 1 && root.play->notices() == 1 && root.notified.empty() &&
+                    root.play->replayed() == 0,
+                "the snapshot counts the event that triggered it");
     }
 
-    // A checkpoint too large to encode (many owners) marks the log full instead of throwing; the request whose record
-    // was journaled is still applied and acknowledged, and survives a restart.
+    // There is no board limit: owners, here 256 with the highest ids, take places as they first send, and the snapshot
+    // of them all lets boot start from it.
     {
         esp_partition_t flash(128 * 4096);
-        std::uint32_t last = 0;
+        constexpr std::uint32_t boards = 256, first = mini::max_owner - boards + 1;
+        mini::RootPlay::State state{};
         {
             Root root(load, flash, true);
 
-            for (std::uint32_t owner = 1000; !root.play->full(); ++owner) {
-                require(owner < mini::max_owner, "the checkpoint outgrows its bound");
+            for (std::uint32_t owner = first; owner <= mini::max_owner; ++owner)
                 require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied, "each owner's request");
-                last = owner;
-            }
 
-            require(root.play->applied(last) == 1 && root.drain_acks().back().owner == last,
-                    "the last request applied and acknowledged");
-            require(root.play->request(last + 1, 1, 1, std::array{0u}) == Result::Full, "then the root is full");
+            require(root.play->request(first - 1, 1, 1, std::array{0u}) == Result::Applied, "one owner more is welcome");
+            require(root.play->request(first, 2, 1, std::array{0u}) == Result::Applied, "known owners go on");
+            state = root.play->state();
         }
 
         Root root(load, flash, false);
-        require(root.play->applied(last) == 1, "the last request survives a restart");
+        require(root.play->applied(mini::max_owner) == 1 && root.play->applied(first) == 2 &&
+                    root.play->applied(first - 1) == 1 && root.play->state() == state,
+                "every request survives a restart");
+        require(root.play->replayed() == 258 - mini::RootPlay::snapshot_records, "from the snapshot of 256 owners");
+    }
+
+    // A snapshot that outgrows one journal record (about 1,360 owners on 4 KiB sectors) stops the root: the journal
+    // keeps every record before it, and nothing more is acknowledged.
+    {
+        esp_partition_t flash(64 * 4096);
+        Root root(load, flash, true);
+        std::uint32_t owner = 200;
+
+        while (root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied)
+            ++owner;
+
+        const auto owners = owner - 200;
+        root.drain_acks();
+        std::cout << "root snapshot outgrew a record at " << owners << " owners\n";
+        require(root.play->oversized() && root.play->full() && owners % mini::RootPlay::snapshot_records == 0 &&
+                    owners > 1000 && owners < 2000,
+                "the snapshot outgrew a record");
+        require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Full &&
+                    root.play->request(200, 1, 1, std::array{0u}) == Result::Duplicate && root.acks.empty(),
+                "the root acknowledges nothing more, not even duplicates");
     }
 
     // A record holds whether its request applied, so replay notices any other outcome, even one that emits nothing:
@@ -313,12 +384,10 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         esp_partition_t flash(64 * 4096);
         { Root root(load, flash, true); }
         {
-            auto log = std::move(*Chronicler::load(&flash, 1, false));
-            mini::RootLog journal(log, &flash);
-            journal.recover([](const auto&) {}, [](const auto&) {});
-            require(journal.append({.owner = 3, .sequence = 1, .code = 1, .words = {1}, .reads = {{.slot = 2}},
-                                    .applied = true}),
-                    "a forged record");
+            DeviceJournal journal(&flash);
+            const mini::RootRecord forged{.owner = 3, .sequence = 1, .code = 1, .words = {1}, .reads = {{.slot = 2}},
+                                          .applied = true};
+            require(journal.append(*forged.encode()).has_value(), "a forged record");
         }
 
         bool refused = false;
@@ -342,7 +411,7 @@ void full_root(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         ++sequence;
 
     root.drain_acks();
-    require(root.play->full() && sequence > 10, "the journal fills");
+    require(root.play->full() && sequence > 10, "the journal fills, and the root says so");
     require(root.play->request(3, sequence, 1, std::array{0u}) == Result::Full &&
                 root.play->request(3, 1, 1, std::array{0u}) == Result::Duplicate && root.acks.empty(),
             "a full root acknowledges nothing, not even duplicates");
@@ -420,8 +489,6 @@ void notice_feed() {
     mini::NoticeFeed a(random, notification_words()), b(random, notification_words());
     a.open_board(5, 0, a_list.apply());
     b.open_board(5, 0, b_list.apply());
-    std::vector<std::uint32_t> heads;
-    a.on_head = [&](std::uint32_t head) { heads.push_back(head); };
 
     // Pushes by Flood; A misses notice 2: it applies 1, drops 3 and knows it is behind.
     for (std::uint32_t data = 1; data <= 3; ++data) {
@@ -435,7 +502,7 @@ void notice_feed() {
             require(a.receive(*frame, 0), "a notices frame");
     }
 
-    require(a_list.applied == std::vector<std::uint32_t>{1} && a.head() == 3 && heads.back() == 3,
+    require(a_list.applied == std::vector<std::uint32_t>{1} && a.head() == 3,
             "1 applied, 3 dropped, the head learned");
 
     // A fetches 2–3 from its neighbours; the root answers within 100 ms.
@@ -521,6 +588,84 @@ void notice_feed() {
     require(e.applied() == 200 && fetch_old(200) && !fetch_old(1), "the newest kept, the oldest gone");
 }
 
+/**
+ * The register is the backstop for a lost push: a root and a board with real `Device`s, wired by `share_head` as a run
+ * wires them. The board misses the only push of the last notice and still applies it, having learned the head from
+ * the root's register and fetched it.
+ */
+void head_backstop() {
+    using bricks::tet::Device;
+    std::uint64_t seed = 11;
+    const auto random = [&seed] { return seed = seed * 6364136223846793005u + 1442695040888963407u; };
+    esp_partition_t root_flash(16 * 4096), board_flash(16 * 4096);
+    constexpr std::uint64_t root_mac = 0x100, board_mac = 0x200;
+    Device root(&root_flash, root_mac, mini::frame_bytes, true, random, [](std::uint64_t) {});
+    Device board(&board_flash, board_mac, mini::frame_bytes, false, random, [](std::uint64_t) {});
+    root.poll(0);
+    root.load_session(9, 1, 0);
+    root.start(10);
+
+    Notes notes;
+    Listener listener;
+    mini::NoticeFeed root_feed(random, notification_words()), board_feed(random, notification_words());
+    root_feed.open_root(1, notes);
+    board_feed.open_board(1, 0, listener.apply());
+
+    bool missed = false;
+    std::size_t fetches = 0;
+    std::optional<std::uint64_t> learned_ms;
+    Bytes buffer(mini::frame_bytes);
+    const auto frame = [&](Airtime::Source& source, std::uint64_t now) -> std::optional<Bytes> {
+        const auto sent = source.poll(now, buffer);
+        return sent ? std::optional(Bytes(buffer.begin(), buffer.begin() + sent->bytes)) : std::nullopt;
+    };
+
+    for (std::uint64_t now = 20; now <= 30'000 && listener.applied.empty(); now += 20) {
+        // The root's rule emitted notice 1, durable: RootPlay::on_notice hands it to the feed.
+        if (now == 5'000) {
+            notes.add(7);
+            root_feed.push(1);
+        }
+
+        mini::share_head(root, root_feed, now);
+        mini::share_head(board, board_feed, now);
+        root.poll(now);
+        board.poll(now);
+
+        for (auto* source : std::array<Airtime::Source*, 3>{&root.commands(), &root.neighbours(), &root_feed}) {
+            if (const auto bytes = frame(*source, now)) {
+                // The board misses the one Flood push of notice 1.
+                if (!missed && (*bytes)[0] == mini::NoticesFrame::tag) {
+                    missed = true;
+                    continue;
+                }
+
+                board.heard(now);
+                board.receive(*bytes, now, root_mac);
+                board_feed.receive(*bytes, now);
+            }
+        }
+
+        if (!learned_ms && board_feed.head() == 1)
+            learned_ms = now;
+
+        for (auto* source : std::array<Airtime::Source*, 3>{&board.neighbours(), &board_feed.fetcher(), &board_feed}) {
+            if (const auto bytes = frame(*source, now)) {
+                fetches += (*bytes)[0] == mini::FetchFrame::tag;
+                root.heard(now);
+                root.receive(*bytes, now, board_mac);
+                root_feed.receive(*bytes, now);
+            }
+        }
+    }
+
+    require(missed && root.head() == 1, "the push was lost; the root's register carries head 1");
+    require(learned_ms && board.head() == 1, "the board learned the head from a register");
+    require(fetches >= 1 && listener.applied == std::vector<std::uint32_t>{1}, "fetched and applied notice 1");
+    std::cout << "a missed push caught up through the register head: head learned " << *learned_ms - 5'000
+              << " ms after the notice\n";
+}
+
 void register_head() {
     using bricks::tet::RegisterPacket;
     bricks::tet::Register state{.seq = 3, .session = 9, .run = 4, .root = 0x100, .timeline = {}};
@@ -554,10 +699,11 @@ void register_head() {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: mini_root_tests <package-v4-mini-golden.hex>");
-    root_log();
+    root_records();
     ack_batch();
     notice_feed();
     register_head();
+    head_backstop();
 
     const auto bytes = read_hex(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
@@ -572,7 +718,8 @@ int main(int argc, char** argv) {
     };
 
     root_play(load);
+    snapshots(load);
     full_root(load);
     recovery(load);
-    std::cout << "mini root log, root play, acks, notice feed and register head passed\n";
+    std::cout << "mini root records, root play, acks, notice feed and register head passed\n";
 }

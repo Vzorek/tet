@@ -1,5 +1,6 @@
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/node.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <array>
@@ -21,10 +22,10 @@ void require(bool ok, std::source_location where = std::source_location::current
 }
 
 struct Flash {
-    esp_partition_t control{8 * 4096}, journal{8 * 4096}, a{32 * 4096}, b{32 * 4096};
+    esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
 
-    tet::Node::Storage storage() {
-        return {&control, &journal, &a, &b};
+    tet::test::Node::Storage storage() {
+        return {&journal, &a, &b};
     }
 };
 
@@ -110,11 +111,11 @@ int main(int argc, char** argv) {
                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
     Flash root_flash;
     std::array<Flash, 4> flash;
-    tet::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
-    std::array<std::unique_ptr<tet::Node>, 4> routers;
+    tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
+    std::array<std::unique_ptr<tet::test::Node>, 4> routers;
 
     for (std::size_t i = 0; i < routers.size(); ++i)
-        routers[i] = std::make_unique<tet::Node>(flash[i].storage(), 21 + i, "generic", 184, false, [i] { return i; });
+        routers[i] = std::make_unique<tet::test::Node>(flash[i].storage(), 21 + i, "generic", 184, false, [i] { return i; });
 
     auto& [a, b, c, d] = routers;
     const auto owner = [](std::size_t router) { return static_cast<std::uint32_t>(2 + router); };
@@ -160,7 +161,7 @@ int main(int argc, char** argv) {
     require(root.problem().empty());
 
     for (auto& router : routers)
-        require(router->problem().empty() && router->status() == tet::Node::Status::Loaded);
+        require(router->problem().empty() && router->status() == tet::test::Node::Status::Loaded);
 
     require(a->render(now) == "paused A source blue=0 idle done=0 | -");
     require(c->render(now) == "paused C factory blue=0 purple=0 green=0 idle done=0 | -");
