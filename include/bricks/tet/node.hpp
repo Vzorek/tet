@@ -1,22 +1,19 @@
 #pragma once
 
+#include "bricks/tet/airtime.hpp"
 #include "bricks/tet/device.hpp"
-#include "bricks/tet/bayou/gossip.hpp"
-#include "bricks/tet/bayou/history_router.hpp"
-#include "bricks/tet/bayou/proxy.hpp"
-#include "bricks/tet/bayou/relay.hpp"
-#include "bricks/tet/bayou/session.hpp"
-#include "bricks/tet/bayou/resident_games.hpp"
+#include "bricks/tet/full_run.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/replicator.hpp"
+#include "bricks/tet/run.hpp"
 #include "bricks/tet/setup_validation.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
-#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,20 +22,14 @@
 
 namespace bricks::tet {
 
-struct RootSessionServices {
-    bayou::ResidentGameLimits memory{.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                     .total_arena_bytes = bayou::SessionGame::arena_bytes};
-    std::function<std::unique_ptr<bayou::OwnerSession>(bayou::SessionGame&, const bayou::OwnerSessionConfig&)>
-        open_history;
-    /// Selects which known operations the root commits; only the root is a commitment authority.
-    bayou::CommitPolicy commitment = bayou::default_commitment;
-};
+static_assert(RegisterPacket::max_bytes <= bayou::link_datagram_bytes,
+              "the register with a full timeline must fit one datagram");
 
 /**
- * @brief Everything a board runs: run control, the object library and its replication.
+ * @brief Everything a board runs: run control, the object library and its replication, and the loaded run.
  *
  * Fetches the session that run control names, with its game and setup, and plays the part that the
- * setup gives to this board's MAC. A board without a part reports itself unassigned without waiting
+ * setup gives to this board's MAC through a `Run`. A board without a part reports itself unassigned without waiting
  * for the game. See tet/docs/runtime.md.
  */
 class Node {
@@ -83,34 +74,28 @@ class Node {
          std::function<std::uint64_t()> random, RootType root_capability = RootType::Mini, RootServices services = {})
         : m_mac(mac), m_is_root(is_root), m_root_capability(root_capability), m_hardware(std::move(hardware)),
           m_random(std::move(random)), m_services(std::move(services)),
-          m_library(storage.first_library, storage.second_library), m_gossip(m_random), m_histories(mac, is_root),
+          m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_hardware, limit, is_root, m_random),
           m_device(storage.control, storage.journal, mac, limit, is_root, m_random,
-                   [this](std::uint64_t session) { authorize_root_session(session); }) {
+                   [this](std::uint64_t session) { authorize_root_session(session); }),
+          m_airtime(limit) {
         if (limit < bayou::SessionLink::max_packet_bytes)
             throw std::runtime_error("transport cannot fit one Bayou record");
 
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
-        m_device.send = [this](const std::vector<std::uint8_t>& bytes) {
+        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes) {
             if (send)
                 send(bytes);
         };
-        m_histories.send = [this](const std::vector<std::uint8_t>& bytes) {
-            if (send)
-                send(bytes);
-        };
-        m_histories.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+        m_airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             if (send_nearby)
                 send_nearby(bytes);
         };
-        m_histories.attach(m_relay);
-        m_histories.attach(m_gossip);
-        m_device.send_nearby = m_replicator.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            if (send_nearby)
-                send_nearby(bytes);
-        };
+        m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
+        m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
+        m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
     }
 
     ~Node() {
@@ -203,16 +188,24 @@ class Node {
 
         m_device.load_session(id, run, local_ms);
         follow_register();
+        push(local_ms);
     }
 
+    /**
+     * @brief Root: start the run.
+     * @throws std::runtime_error If no session is loaded, this board does not command it, or the run has used
+     * `Timeline::operator_boundaries` starts and pauses.
+     */
     void start(std::uint64_t local_ms) {
         m_device.start(local_ms);
+        push(local_ms);
     }
 
     /**
      * @brief Root: pause the run.
-     * @throws std::runtime_error If no session is loaded, this board does not command it, or its game does not allow
-     * pausing (`allowPause`, see tet/docs/runtime.md#paused-events).
+     * @throws std::runtime_error If no session is loaded, this board does not command it, its game does not allow
+     * pausing (`allowPause`, see tet/docs/runtime.md#paused-events), or the run has used
+     * `Timeline::operator_boundaries` starts and pauses.
      */
     void pause(std::uint64_t local_ms) {
         const auto& control = m_device.state();
@@ -221,54 +214,50 @@ class Node {
             require_pausable(control.session);
 
         m_device.pause(local_ms);
+        push(local_ms);
     }
 
     bool input(const std::string& hardware_event, std::uint64_t local_ms) {
         load();
-        if (!m_device.active() || !m_local)
+        if (!m_device.active() || !m_run)
             return false;
 
-        const auto time = m_device.time(local_ms);
-        return m_local->input(hardware_event, time, board_time(local_ms));
+        return m_run->input(hardware_event, local_ms);
     }
 
     /** Sender is the original transport sender, not the last relay hop. */
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        m_device.heard(local_ms);
+
         if (!bytes.empty() && Replicator::handles(bytes[0])) {
             m_replicator.receive(bytes, local_ms);
-            m_histories.heard(sender, local_ms);
+            heard(sender, local_ms);
             return;
         }
 
         if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == detail::clock_magic)) {
             m_device.receive(bytes, local_ms, sender);
-            m_histories.heard(sender, local_ms);
+            heard(sender, local_ms);
             return;
         }
 
         load();
-        m_histories.receive(sender, bytes, local_ms, [&] { return m_device.time(local_ms); });
+
+        if (m_run)
+            m_run->receive(sender, bytes, local_ms);
     }
 
+    /// Does what is due, then sends what the airtime budget allows.
     void poll(std::uint64_t local_ms) {
         follow_register();
-        m_replicator.poll(local_ms);
+        m_replicator.update(local_ms);
         m_device.poll(local_ms);
         load();
-        // Before the histories commit and compact what arrived since the last poll.
-        collect_card_reports();
-        m_histories.poll(local_ms, [&] { return m_device.time(local_ms); });
 
-        if (!m_local)
-            return;
+        if (m_run)
+            m_run->poll(local_ms);
 
-        // A board in a mini-root session commits its own history; a pausable game's events become decidable as the
-        // root's clock arrives, also while paused. The router polls only linked histories.
-        m_local->maintain(m_device.time(local_ms));
-
-        // Only the owner's board submits its scheduled events, and only while the run is running here.
-        if (m_device.active())
-            m_local->fire(m_device.time(local_ms), m_device.game_time(local_ms));
+        m_airtime.poll(local_ms);
     }
 
     /**
@@ -279,20 +268,7 @@ class Node {
      */
     bayou::ProxyHost::Tap tap(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         load();
-
-        if (!m_proxy || !m_local)
-            return {};
-
-        const auto now = m_device.time(local_ms);
-        const auto time = board_time(local_ms);
-        auto& own = *m_local;
-        return m_proxy->tap(card, input, time, m_device.active(), own.replica(),
-                            [&](const bayou::SessionGame::Payload& report) -> std::optional<std::uint32_t> {
-                                if (own.submit(report, now, time.game) != bayou::Result::Applied)
-                                    return std::nullopt;
-
-                                return own.replica().progress().received[own.replica().local_origin()];
-                            });
+        return m_full ? m_full->tap(card, input, local_ms) : bayou::ProxyHost::Tap{};
     }
 
     /**
@@ -302,17 +278,16 @@ class Node {
     bayou::CardStore::Status provision_card(bayou::CardSession& card, const std::string& class_name,
                                             std::uint32_t card_id, bayou::CardStore::Commit& result) {
         load();
-        const auto index = m_proxy_classes.find(class_name);
 
-        if (!m_proxy || index == m_proxy_classes.end())
+        if (!m_full)
             throw std::runtime_error("this board hosts no proxied class " + class_name);
 
-        return m_proxy->provision(card, index->second, card_id, result);
+        return m_full->provision_card(card, class_name, card_id, result);
     }
 
     /// Root: reports of card events collected from readers' histories, or nothing without proxied classes.
     const bayou::CardReports* card_reports() const {
-        return m_card_reports.get();
+        return m_full ? m_full->card_reports() : nullptr;
     }
 
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
@@ -320,28 +295,55 @@ class Node {
         if (!m_device.active())
             return bayou::Result::Waiting;
 
-        auto* history = m_histories.writable(owner);
-        return history ? history->submit(payload, m_device.time(local_ms), m_device.game_time(local_ms))
-                       : bayou::Result::Invalid;
+        return m_full ? m_full->submit(owner, payload, local_ms) : bayou::Result::Invalid;
     }
 
     const bayou::SessionReplica* owner(std::uint32_t id) const {
-        const auto* history = m_histories.find(id);
-        return history ? &history->replica() : nullptr;
+        return m_full ? m_full->owner(id) : nullptr;
     }
 
     bool checkpoint() {
-        return m_histories.checkpoint();
+        return !m_full || m_full->checkpoint();
     }
 
     /// What device gossip has told this board of an owner's history in a mini-root session; see relays.md.
     std::optional<bayou::Gossip::Frontier> frontier(std::uint32_t owner) const {
-        return m_gossip.frontier(owner);
+        return m_full ? m_full->frontier(owner) : std::nullopt;
     }
 
     /// Other owners' history datagrams this board carries in a full-root session; see relays.md.
     const bayou::Relay& relay() const {
-        return m_relay;
+        static const bayou::Relay closed;
+        return m_full ? m_full->relay() : closed;
+    }
+
+    using Published = FullRun::Published;
+
+    /**
+     * @brief `owner`'s neighborhood field `code` (owner class × 65536 + field code) while that owner is in reach:
+     * this board's own value, or the latest advertisement heard within `PublicationTraffic::expiry_ms`.
+     */
+    std::optional<Published> neighborhood(std::uint32_t owner, std::uint32_t code, std::uint64_t local_ms) const {
+        return m_full ? m_full->neighborhood(owner, code, local_ms) : std::nullopt;
+    }
+
+    /// The latest value of `owner`'s global field `code` this board has learnt, from any number of hops away.
+    std::optional<Published> global(std::uint32_t owner, std::uint32_t code) const {
+        return m_full ? m_full->global(owner, code) : std::nullopt;
+    }
+
+    /**
+     * @brief An environment field's value: the start value the root resolved for the session, joined with every
+     * contribution this board has learnt of. Empty on a board that runs no class of the game.
+     */
+    std::optional<std::uint32_t> environment(std::uint32_t code) const {
+        return m_full ? m_full->environment(code) : std::nullopt;
+    }
+
+    /// Publications of this run: tables and counters; see publications.md.
+    const bayou::PublicationTraffic& publications() const {
+        static const bayou::PublicationTraffic closed;
+        return m_full ? m_full->publications() : closed;
     }
 
     /**
@@ -351,7 +353,7 @@ class Node {
      * the board's time and game time, so it can show clocks and animations.
      */
     std::optional<std::string> render(std::uint64_t local_ms) {
-        return m_local ? m_local->render(!m_device.active(), board_time(local_ms)) : std::nullopt;
+        return m_run ? m_run->render(local_ms) : std::nullopt;
     }
 
     Status status() const {
@@ -359,14 +361,20 @@ class Node {
         if (!control.seq)
             return Status::Idle;
 
-        return control.run == m_run ? m_status : Status::Waiting;
+        return control.run == m_run_id ? m_status : Status::Waiting;
     }
 
     /**
      * @brief Why no part is played here, or empty.
      */
     std::string problem() const {
-        return m_problem.empty() ? m_device._error : m_problem;
+        if (!m_problem.empty())
+            return m_problem;
+
+        if (const auto run = m_run ? m_run->problem() : std::string{}; !run.empty())
+            return run;
+
+        return m_device._error;
     }
 
     /// Use when offering games on this root. Peers may still cache and play full games. Superseded package
@@ -392,6 +400,11 @@ class Node {
         return m_device;
     }
 
+    /// Every frame this board sends, counted per source.
+    const Airtime& airtime() const {
+        return m_airtime;
+    }
+
   private:
     std::uint64_t m_mac;
     bool m_is_root;
@@ -399,46 +412,18 @@ class Node {
     std::string m_hardware;
     std::function<std::uint64_t()> m_random;
     RootServices m_services;
-    // Histories are explicitly destroyed before their shared class code.
-    std::unique_ptr<bayou::ResidentGames<>> m_classes;
-    std::unique_ptr<bayou::SessionGame> m_game;
-    bayou::OwnerSession* m_local = nullptr;
-    std::unique_ptr<bayou::ProxyHost> m_proxy;                      ///< Proxied classes this board's readers run.
-    std::map<std::string, std::uint32_t> m_proxy_classes;           ///< Their class codes by name.
-    std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what readers reported of cards.
-    std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
-    std::uint64_t m_run = 0;                                        ///< Run that m_status describes.
+    std::uint64_t m_run_id = 0; ///< Run that m_status describes.
     Status m_status = Status::Idle;
     std::optional<std::uint64_t> m_attempted; ///< Library version of the last attempt that waited.
     std::string m_problem;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
-    bayou::Relay m_relay;
-    bayou::Gossip m_gossip;
-    bayou::HistoryRouter m_histories;
     Replicator m_replicator;
     Device m_device;
-
-    /**
-     * How the commitment authority of a pausable game judges an event created at session time `created`: skipped if
-     * the root's timeline says the run was paused then. The full root knows its timeline up to its own clock. A board
-     * in a mini-root session knows it up to the latest clock the root announced, heard directly or passed on; until
-     * then the event stays tentative. Empty for games that cannot be paused and for boards that follow a full root's
-     * commits.
-     */
-    std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> discard_paused(const PackageIndex& index,
-                                                                                          bool linked) const {
-        if (!index.allow_pause || (linked && !m_is_root))
-            return {};
-
-        return [this, linked](bayou::TimePoint created, bayou::TimePoint now) -> std::optional<bool> {
-            const auto covered = linked ? std::uint64_t{now} : m_device.covered();
-            if (created > covered)
-                return std::nullopt;
-
-            return !m_device.state().timeline.running_at(created);
-        };
-    }
+    Airtime m_airtime;
+    // Declared last so it is destroyed first: the run borrows the library, the device, its journal and the airtime.
+    std::unique_ptr<Run> m_run;
+    FullRun* m_full = nullptr; ///< m_run, for what only Bayou runs offer.
 
     /// Root: refuse a command that would pause a run of a game that does not allow pausing.
     void require_pausable(std::uint64_t session_id) const {
@@ -447,11 +432,6 @@ class Node {
 
         if (!index.allow_pause)
             throw std::runtime_error("game " + index.name + " does not allow pausing");
-    }
-
-    /// What adapters and renderers learn of time; rules see only the game time their event recorded.
-    bayou::BoardTime board_time(std::uint64_t local_ms) const {
-        return {.now = local_ms, .game = m_device.game_time(local_ms)};
     }
 
     /// Before every command naming a session; checks adapters against every hardware type heard so far.
@@ -549,7 +529,7 @@ class Node {
         if (!control.seq)
             return;
 
-        if (control.run != m_run)
+        if (control.run != m_run_id)
             switch_run(control.run);
 
         // A stored id never changes content: only a missing object is worth another attempt.
@@ -571,7 +551,7 @@ class Node {
     void switch_run(std::uint64_t run) {
         unload();
         m_device.release_journal();
-        m_run = run;
+        m_run_id = run;
         m_attempted.reset();
         m_status = Status::Waiting;
         m_problem.clear();
@@ -579,16 +559,19 @@ class Node {
 
     void unload() {
         m_device.announce_clock(false);
-        m_proxy.reset();
-        m_proxy_classes.clear();
-        m_card_reports.reset();
-        m_reporters.clear();
-        m_local = nullptr;
-        m_gossip.close();
-        m_relay.close();
-        m_histories.clear();
-        m_classes.reset();
-        m_game.reset();
+        m_full = nullptr;
+        m_run.reset();
+    }
+
+    /// A command goes out at once, if a token is free; nothing else is sent outside `poll`.
+    void push(std::uint64_t local_ms) {
+        m_airtime.poll(local_ms, Airtime::Priority::Command);
+    }
+
+    /// Notes the original sender of a frame Node consumed itself.
+    void heard(std::uint64_t sender, std::uint64_t local_ms) {
+        if (m_run)
+            m_run->heard(sender, local_ms);
     }
 
     void settle(Status status, std::string problem) {
@@ -640,9 +623,9 @@ class Node {
         const auto setup = decode_setup(m_library.read(session.setup));
         const auto* entry = setup.find(m_mac);
 
-        // A board without a part still relays or gossips for the others.
+        // A board without a part still relays, gossips and passes publications on for the others.
         if (!m_is_root && !entry) {
-            open_routing(control, session);
+            open_run(control, session, setup, nullptr);
             settle(Status::Unassigned, "unassigned");
             return;
         }
@@ -670,205 +653,23 @@ class Node {
             check_environment(index, session);
         }
 
-        const auto linked = session.root_type == RootType::Full;
-        open_routing(control, session);
+        open_run(control, session, setup, &index);
 
         // Boards of a pausable mini-root game commit only what the root's clock announcements say was not paused.
-        m_device.announce_clock(m_is_root && !linked && index.allow_pause);
-
-        if (!m_is_root || linked)
-            open_histories(control, session, setup, index, linked);
+        // Only the root announces, and it opens no histories in a mini-root session, so this may follow them.
+        m_device.announce_clock(m_is_root && session.root_type != RootType::Full && index.allow_pause);
 
         m_library.touch(session.game);
         settle(Status::Loaded, "");
     }
 
-    /**
-     * Routing for a run, with its traffic classes: every board but the root relays other owners' histories in a
-     * full-root session, and every board gossips committed frontiers in a mini-root session (see relays.md).
-     */
-    void open_routing(const Register& control, const Session& session) {
-        const auto linked = session.root_type == RootType::Full;
-        m_histories.open(control.root, linked);
-
-        if (linked && !m_is_root)
-            m_relay.open(control.root);
-
-        if (!linked)
-            m_gossip.open({.epoch = static_cast<std::uint32_t>(control.run)});
-    }
-
-    /**
-     * Class code for this run. A board loads its class's logic and its adapter. The root loads logic only for the
-     * classes other devices play, and loads its own class again with its adapter, if it has one, for its own part.
-     */
-    void load_games(const Session& session, const Setup& setup, const PackageIndex& index) {
-        const auto code = m_library.package_code(session.game);
-        const auto* own = setup.find(m_mac);
-        const auto own_class = own ? index.find_class(own->class_name) : std::nullopt;
-
-        if (own && !own_class)
-            throw std::runtime_error("unknown assigned class");
-
-        if (m_is_root) {
-            bayou::ResidentGames<>::Selection replayed;
-
-            for (const auto& entry : setup.entries) {
-                const auto selected = index.find_class(entry.class_name);
-
-                if (!selected)
-                    throw std::runtime_error("unknown assigned class");
-
-                if (entry.mac != m_mac)
-                    replayed.set(*selected);
-            }
-
-            const auto& limits = m_services.memory;
-            const auto hosted = own ? hosted_count(index, *own_class) : 0;
-            const auto engines = replayed.count() + (own ? 1 : 0) + hosted;
-
-            if (!limits.class_arena_bytes || engines > limits.total_arena_bytes / limits.class_arena_bytes)
-                throw std::runtime_error("session exceeds the root's JS arena budget");
-
-            if (replayed.any())
-                m_classes = std::make_unique<bayou::ResidentGames<>>(index, code, limits, replayed);
-        }
-
-        if (!own)
-            return;
-
-        const auto arena = m_is_root ? m_services.memory.class_arena_bytes : bayou::SessionGame::arena_bytes;
-        m_game = bayou::load_class<bayou::SessionGame>(index, code, *own_class,
-                                                       index.adapter_range(*own_class, m_hardware), arena);
-    }
-
-    /// Proxied classes a reader of class index `host` runs, each in its own engine.
-    static std::size_t hosted_count(const PackageIndex& index, std::size_t host) {
-        return std::count_if(index.classes.begin(), index.classes.end(),
-                             [&](const auto& type) { return type.proxy && ((type.proxy->hosts >> host) & 1); });
-    }
-
-    /**
-     * In a full-root session the root commits and archives every history, and each board links its own to the root. In
-     * a mini-root session the root opens none: each board is the only writer of its history and commits it itself.
-     */
-    void open_histories(const Register& control, const Session& session, const Setup& setup, const PackageIndex& index,
-                        bool linked) {
-        if (m_is_root && !m_services.open_history)
-            throw std::runtime_error("root requires a durable owner-history provider");
-
-        load_games(session, setup, index);
-
-        std::vector<const Setup::Entry*> entries;
-
-        for (const auto& entry : setup.entries)
-            entries.push_back(&entry);
-
-        std::sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->mac < b->mac; });
-
-        // Every owner starts from the environment values the root resolved for this session.
-        std::vector<bayou::SetupEntry> external;
-
-        for (const auto& value : session.environment)
-            external.push_back({.key = value.code, .value = value.value});
-
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const auto& entry = *entries[i];
-
-            if (!m_is_root && entry.mac != m_mac)
-                continue;
-
-            const auto class_id = static_cast<std::uint32_t>(*index.find_class(entry.class_name) + 1);
-            const auto owner_id = static_cast<std::uint32_t>(i + 2);
-            auto& game = entry.mac == m_mac ? *m_game : m_classes->at(class_id);
-            std::vector<bayou::SetupEntry> row;
-
-            for (const auto& value : entry.values)
-                row.push_back({.key = value.key, .value = value.value});
-
-            std::array<std::uint8_t, 6> mac{};
-
-            for (unsigned byte = 0; byte < 6; ++byte)
-                mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
-
-            using Mode = bayou::OwnerSessionConfig::Mode;
-            const bayou::OwnerSessionConfig config{
-                .epoch = {.epoch = static_cast<std::uint32_t>(control.run),
-                          .members = {1, owner_id},
-                          .authority = static_cast<bayou::Origin>(linked ? 0 : 1)},
-                .local = static_cast<bayou::Origin>(m_is_root ? 0 : 1),
-                .class_id = class_id,
-                .package_id = session.game,
-                .setup = {.mac = mac, .run_seed = static_cast<std::uint32_t>(control.run), .row = row},
-                .external = external,
-                .commitment = linked ? m_services.commitment : bayou::solo_commitment,
-                // Node exposes owner-local submissions, with no pending cross-owner outbox.
-                // Replica still pins stable prerequisites independently of this policy.
-                .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
-                .mode = linked ? Mode::Linked : Mode::Solo,
-                .discard_paused = discard_paused(index, linked)};
-            auto history = m_is_root ? m_services.open_history(game, config)
-                                     : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
-
-            if (!history)
-                throw std::runtime_error("owner-history provider returned no history");
-
-            m_device.recovered_time(history->recovered_time());
-            auto& added = m_histories.add(
-                {.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
-            m_reporters.emplace_back(owner_id, class_id - 1);
-
-            if (entry.mac != m_mac)
-                continue;
-
-            m_local = &added;
-            open_proxy(session, index, class_id - 1, control.run, owner_id);
-
-            if (!linked)
-                m_gossip.open(
-                    {.epoch = static_cast<std::uint32_t>(control.run), .owner = owner_id, .history = m_local});
-        }
-
-        if (m_is_root && linked)
-            open_card_reports(index);
-    }
-
-    /// Proxied classes this board's own class may host, with their adapters for this board's hardware.
-    void open_proxy(const Session& session, const PackageIndex& index, std::size_t own_class, std::uint64_t run,
-                    std::uint32_t owner_id) {
-        const auto arena = m_is_root ? m_services.memory.class_arena_bytes : bayou::ProxyHost::arena_bytes;
-        auto proxy = std::make_unique<bayou::ProxyHost>(index, m_library.package_code(session.game), own_class,
-                                                        m_hardware, static_cast<std::uint32_t>(run), owner_id, arena);
-
-        if (proxy->empty())
-            return;
-
-        for (std::size_t i = 0; i < index.classes.size(); ++i) {
-            if (index.classes[i].proxy)
-                m_proxy_classes.emplace(index.classes[i].name, static_cast<std::uint32_t>(i + 1));
-        }
-
-        m_proxy = std::move(proxy);
-    }
-
-    void open_card_reports(const PackageIndex& index) {
-        std::vector<std::uint32_t> hosts;
-
-        for (const auto& type : index.classes)
-            hosts.push_back(type.proxy ? type.proxy->hosts : 0);
-
-        if (std::any_of(hosts.begin(), hosts.end(), [](auto mask) { return mask != 0; }))
-            m_card_reports = std::make_unique<bayou::CardReports>(std::move(hosts));
-    }
-
-    void collect_card_reports() {
-        if (!m_card_reports)
-            return;
-
-        for (const auto& [owner, class_index] : m_reporters) {
-            if (const auto* history = m_histories.find(owner))
-                m_card_reports->scan(owner, class_index, history->replica());
-        }
+    /// The run's routing and, unless this board only routes for the others (`index` null), its histories.
+    void open_run(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
+        FullRun::Board board{.mac = m_mac, .is_root = m_is_root, .hardware = m_hardware, .random = m_random};
+        auto run = std::make_unique<FullRun>(std::move(board), m_device, m_airtime, m_library, m_services, control,
+                                             session, setup, index);
+        m_full = run.get();
+        m_run = std::move(run);
     }
 };
 

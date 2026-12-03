@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/airtime.hpp"
 #include "bricks/tet/bayou/session.hpp"
 
 #include <array>
@@ -173,27 +174,41 @@ class HistoryRouter {
      * history is polled.
      */
     template <class Now> void poll(std::uint64_t local_ms, Now&& now) {
+        const auto sent = transmit(local_ms, m_packet, now);
+        if (!sent)
+            return;
+
+        const auto& out = sent->nearby ? send_nearby : send;
+
+        if (out)
+            out(std::vector<std::uint8_t>(m_packet.begin(), m_packet.begin() + sent->bytes));
+    }
+
+    /**
+     * @brief Writes the next packet any source has into `output`, if the budget allows; the board's `Airtime` sends
+     * it. `now` is session time, read only when a history is polled.
+     */
+    template <class Now>
+    std::optional<Airtime::Frame> transmit(std::uint64_t local_ms, std::span<std::uint8_t> output, Now&& now) {
         const auto histories = m_linked ? m_owners.size() : 0;
 
         if (!(histories + m_traffic_count) || local_ms < m_next_send)
-            return;
+            return std::nullopt;
 
         // Histories and traffic classes alternate; each group keeps its own round-robin order.
         for (const bool history_turn : {m_history_turn, !m_history_turn}) {
-            const auto sent = history_turn ? poll_histories(histories, local_ms, now) : poll_traffic(local_ms);
+            const auto sent =
+                history_turn ? poll_histories(histories, local_ms, output, now) : poll_traffic(local_ms, output);
 
             if (!sent)
                 continue;
 
             m_history_turn = !history_turn;
             m_next_send = local_ms + m_interval_ms;
-            const auto& out = sent->nearby ? send_nearby : send;
-
-            if (out)
-                out(std::vector<std::uint8_t>(m_packet.begin(), m_packet.begin() + sent->bytes));
-
-            return;
+            return sent;
         }
+
+        return std::nullopt;
     }
 
     /// The history this board may write for `owner`: the root writes to any owner, a board only to its own.
@@ -226,11 +241,6 @@ class HistoryRouter {
     }
 
   private:
-    struct Sent {
-        std::size_t bytes;
-        bool nearby;
-    };
-
     std::uint64_t m_mac;
     bool m_is_root;
     std::uint32_t m_interval_ms;
@@ -281,7 +291,9 @@ class HistoryRouter {
     }
 
     /// A history whose peer is out of reach streams ahead of acknowledgments, for relays to carry.
-    template <class Now> std::optional<Sent> poll_histories(std::size_t histories, std::uint64_t local_ms, Now&& now) {
+    template <class Now>
+    std::optional<Airtime::Frame> poll_histories(std::size_t histories, std::uint64_t local_ms,
+                                                 std::span<std::uint8_t> output, Now&& now) {
         if (!histories)
             return std::nullopt;
 
@@ -293,22 +305,22 @@ class HistoryRouter {
             auto& history = *m_owners[index].history;
             history.stream(!heard || local_ms - *heard > peer_silence_ms);
 
-            if (const auto packet = history.poll(time, m_packet)) {
+            if (const auto packet = history.poll(time, output)) {
                 m_next_history = (index + 1) % histories;
-                return Sent{.bytes = packet->bytes, .nearby = false};
+                return Airtime::Frame{.bytes = packet->bytes, .nearby = false};
             }
         }
 
         return std::nullopt;
     }
 
-    std::optional<Sent> poll_traffic(std::uint64_t local_ms) {
+    std::optional<Airtime::Frame> poll_traffic(std::uint64_t local_ms, std::span<std::uint8_t> output) {
         for (std::size_t offset = 0; offset < m_traffic_count; ++offset) {
             const auto index = (m_next_traffic + offset) % m_traffic_count;
 
-            if (const auto bytes = m_traffic[index]->poll(local_ms, m_packet)) {
+            if (const auto bytes = m_traffic[index]->poll(local_ms, output)) {
                 m_next_traffic = (index + 1) % m_traffic_count;
-                return Sent{.bytes = *bytes, .nearby = m_traffic[index]->nearby()};
+                return Airtime::Frame{.bytes = *bytes, .nearby = m_traffic[index]->nearby()};
             }
         }
 

@@ -40,6 +40,24 @@ test("runtime output contains executable guards/actions with no rule tables", ()
   assert.equal(handler(2, 0), false);
 });
 
+test("field definitions end with the declared scope, local when none is declared", () => {
+  const fields: unknown[][] = [];
+  const targets: unknown[][] = [];
+  const native = {
+    configure() {}, event() {}, install() {},
+    field(data: unknown[]) { fields.push(data); },
+    target(data: unknown[]) { targets.push(data); },
+  };
+  const scoped: NativeGame = {
+    ...model,
+    fields: [{ name: "health", value: 100 }, { name: "damage", value: 5, scope: "neighborhood" }],
+    targets: [{ name: "score", kind: "counter", scope: "global" }, { name: "alarm", kind: "flag", scope: "environment" }],
+  };
+  runInNewContext(runtimeGameSource(scoped), { __mjaculusModules: { "tet-bayou": native } });
+  assert.deepEqual(fields.map(data => [data.length, data[9]]), [[10, 1], [10, 2]]);
+  assert.deepEqual(targets.map(data => data[9]), [3, 4]);
+});
+
 test("runtime build uses existing analysis and emits no game-specific C++", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-runtime-build-"));
   try {

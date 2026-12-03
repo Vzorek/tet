@@ -61,10 +61,16 @@ report, a full ring, reader reboot and refused cards. It prints the reader RAM o
 a hosted class. See [proxied devices](../docs/proxied-devices.md).
 
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
-receiver-side loss. It measures register packets per second in agreeing
-neighbourhoods and how long commands, rejoins, restarts and newcomers take, and
-bounds them against the previous fixed 2 s broadcast. See
-[register dissemination](../docs/distribution.md#register-dissemination).
+receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
+register packets per second in agreeing neighbourhoods and how long commands, rejoins,
+restarts and newcomers take, and bounds them against the previous fixed 2 s broadcast.
+See [register dissemination](../docs/distribution.md#register-dissemination). It also
+checks the 32-boundary timeline cap and the register's size at it
+([paused events](../docs/runtime.md#paused-events)).
+
+`airtime_tests` checks the board's [airtime](../docs/runtime.md#airtime) token bucket:
+burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
+and detaching.
 
 For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
 the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
@@ -195,6 +201,13 @@ three relays under 20 % loss, mini-root gossip reaching a board two hops away, a
 root's clock announcements of a pausable mini-root game passed on along a line, with
 their frames counted ([paused events](../docs/runtime.md#paused-events)).
 
+`bayou_publication_traffic_tests` and `node_publication_schwi_tests` cover
+[publications](../docs/publications.md): frames, tables and passing values on between
+boards; then, through `Node` over Schwi with the `publications` package, a neighborhood
+value in and out of reach, a global value crossing three hops under loss and
+reordering, identical environment values under mini and full roots, and publications
+sharing the budget with a board's history and its relay.
+
 `node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
 with the runtime `mini` and `combat` packages:
 
@@ -224,4 +237,5 @@ It covers blank boards fetching session, setup and game with and without 30%
 loss; neighbours serving an erased board without the root; restarts during a
 transfer; late assignment by a new setup revision; cache pressure on a small
 library, where only the least recently used game is dropped and setups and
-sessions stay; and a game uploaded to the root while another session is played.
+sessions stay; a game uploaded to the root while another session is played; and
+the download time of a 64 KiB game along the line under the airtime budget.

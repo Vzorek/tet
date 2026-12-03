@@ -9,10 +9,12 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace {
 using namespace bricks::tet::test;
+using bricks::tet::Airtime;
 using bricks::tet::Device;
 
 constexpr std::uint64_t session = 7;
@@ -35,6 +37,7 @@ struct Board {
     Router router;
     std::mt19937_64 random;
     std::unique_ptr<Device> device;
+    std::unique_ptr<Airtime> airtime;
     double loss = 0.0;
     std::uint64_t now = 0;
     std::size_t pushed = 0;
@@ -69,14 +72,18 @@ struct Board {
     }
 
     void boot() {
+        airtime.reset();
         device = std::make_unique<Device>(
             &control, &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); },
             [](std::uint64_t) {});
-        device->send = [this](const std::vector<std::uint8_t>& bytes) {
+        airtime = std::make_unique<Airtime>(Router::max_payload_size);
+        airtime->attach(device->commands(), Airtime::Priority::Command);
+        airtime->attach(device->neighbours(), Airtime::Priority::Register);
+        airtime->send = [this](const std::vector<std::uint8_t>& bytes) {
             ++pushed;
             send(bytes, Device::push_ttl);
         };
-        device->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+        airtime->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             ++nearby;
             send(bytes, 0);
         };
@@ -87,6 +94,7 @@ struct Board {
 
     /// Erase storage and boot, as a reflashed or replaced board.
     void wipe() {
+        airtime.reset();
         device.reset();
         control = esp_partition_t{4 * 4096};
         journal = esp_partition_t{4 * 4096};
@@ -116,6 +124,14 @@ struct Board {
             boot();
 
         device->poll(now);
+        airtime->poll(now);
+        observe();
+    }
+
+    /// A root command, pushed at once.
+    template <class Command> void command(Command&& run) {
+        run(*device);
+        airtime->poll(now);
         observe();
     }
 };
@@ -149,16 +165,15 @@ class Field {
             on_board<Restart>([](bricks::schwi::Context&, Board& board) { board.boot(); }),
             on_board<Wipe>([](bricks::schwi::Context&, Board& board) { board.wipe(); }),
             on_board<Load>([](bricks::schwi::Context&, Board& board) {
-                board.device->load_session(session, 1, board.now);
-                board.observe();
+                board.command([&](Device& device) { device.load_session(session, 1, board.now); });
             }),
             on_board<Toggle>([](bricks::schwi::Context&, Board& board) {
-                if (board.device->active())
-                    board.device->pause(board.now);
-                else
-                    board.device->start(board.now);
-
-                board.observe();
+                board.command([&](Device& device) {
+                    if (device.active())
+                        device.pause(board.now);
+                    else
+                        device.start(board.now);
+                });
             }),
             bricks::schwi::on<bricks::schwi::PacketReceived>([](bricks::schwi::Context& context,
                                                                 std::unique_ptr<Board>& board,
@@ -424,12 +439,85 @@ Latency newcomer_latency(double loss) {
     return out;
 }
 
+/// Operator starts and pauses stop at `Timeline::operator_boundaries`; a root restart still pauses a running run; the
+/// register with a full timeline fits one frame.
+void timeline_cap() {
+    using bricks::tet::RegisterPacket;
+    using bricks::tet::Timeline;
+
+    esp_partition_t control{4 * 4096};
+    esp_partition_t journal{4 * 4096};
+    std::mt19937_64 random(7);
+    const auto boot = [&] {
+        return std::make_unique<Device>(
+            &control, &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](std::uint64_t) {});
+    };
+
+    auto device = boot();
+    std::uint64_t now = 0;
+    device->load_session(session, 1, now);
+
+    while (device->state().timeline._boundaries.size() < Timeline::operator_boundaries - 1) {
+        now += 100;
+
+        if (device->active())
+            device->pause(now);
+        else
+            device->start(now);
+    }
+
+    require(device->active(), "the operator's last start is allowed");
+
+    device = boot();
+    device->poll(0);
+    device->poll(2'500);
+    const auto restarted = device->state();
+    require(restarted.timeline._boundaries.size() == Timeline::operator_boundaries && !device->active(),
+            "a root restart pauses the run on a kept boundary");
+
+    std::string refusal;
+
+    try {
+        device->start(3'000);
+    } catch (const std::exception& error) {
+        refusal = error.what();
+    }
+
+    require(refusal == "too many pauses in one run" && device->state() == restarted,
+            "the operator's start after it is refused; the run needs a new run");
+
+    bricks::tet::Register full{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+
+    for (std::size_t i = 0; i < Timeline::max_boundaries; ++i)
+        full.timeline._boundaries.push_back(1 + i * std::uint64_t{UINT32_MAX});
+
+    const auto bytes = bricks::tet::encode(RegisterPacket{.state = full, .time = 1});
+    require(bytes.size() == RegisterPacket::max_bytes && bytes.size() <= Router::max_payload_size,
+            "a register with a full timeline fits one frame");
+    require(bricks::tet::decode_register_packet(bytes).state == full, "and round-trips");
+
+    full.timeline._boundaries.push_back(full.timeline._boundaries.back() + 1);
+    refusal.clear();
+
+    try {
+        bricks::tet::decode_register_packet(bricks::tet::encode(RegisterPacket{.state = full, .time = 1}));
+    } catch (const std::exception& error) {
+        refusal = error.what();
+    }
+
+    require(!refusal.empty(), "a longer timeline is refused");
+    std::cout << "timeline cap: " << Timeline::operator_boundaries << " operator boundaries, register " << bytes.size()
+              << " B at " << Timeline::max_boundaries << "\n";
+}
+
 } // namespace
 
 // Bounds are against the previous fixed broadcast every 2 s from every board, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
 int main() {
+    timeline_cap();
+
     // The Trickle state and clock forwarding are a few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
     require(sizeof(Device) <= 1192 + 128 + 128, "run control state stays fixed (1192 bytes before Trickle)");

@@ -28,6 +28,13 @@ static_assert(session_window >= session_worst_case_operations, "the slots must h
 using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, device_limits::members, session_window,
                                device_limits::targets, device_limits::seals, SessionGame::App>;
 
+/**
+ * Operations one poll of a history may execute, commits and view rebuilding together. One execution measured 6–7 ms
+ * on an ESP32-C3, so a poll stays near 40 ms, inside the board's 50 ms loop target. See
+ * tet/docs/replication.md#cost-of-admission-and-commitment.
+ */
+inline constexpr std::size_t execution_budget = 6;
+
 /** Root default: commit once complete watermarks prove the prefix, otherwise after 30 s. */
 inline constexpr CommitPolicy default_commitment{.select = CommitPolicy::watermark_then_timeout, .timeout = 30'000};
 
@@ -68,7 +75,8 @@ class OwnerSession {
     virtual bool input(const std::string&, TimePoint, BoardTime) = 0;
     /// Submit the scheduled event due at `game_time`, if any: at most one per call. Empty when none was tried.
     virtual std::optional<Result> fire(TimePoint, std::uint32_t game_time) = 0;
-    /// Solo: commit what has become decidable and compact. A linked history does this when the router polls it.
+    /// Solo: commit what has become decidable and compact; a linked history commits when the router polls it. Both
+    /// continue rebuilding their view within `execution_budget`.
     virtual void maintain(TimePoint) = 0;
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
@@ -102,6 +110,8 @@ template <class Journal> class JournalSession : public OwnerSession {
         if (m_game.records_creation() && m_discard_paused)
             m_replica.bind_discard(discard, this);
 
+        m_replica.bind_room(Journal::room);
+
         if (recover_now)
             recover(config);
     }
@@ -117,9 +127,13 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     /**
      * A refused scheduled event (its guard fails) is tried again once the view changes or a second of game time has
-     * passed, so a stuck schedule costs one guard evaluation per second.
+     * passed, so a stuck schedule costs one guard evaluation per second. Nothing fires while the view is being
+     * rebuilt; the event fires at a later poll with the game time it was due at.
      */
     std::optional<Result> fire(TimePoint now, std::uint32_t game_time) override {
+        if (!m_replica.current())
+            return std::nullopt;
+
         const auto payload = m_game.due(m_replica.view(), game_time);
         if (!payload)
             return std::nullopt;
@@ -151,7 +165,7 @@ template <class Journal> class JournalSession : public OwnerSession {
         }
 
         seal_known_history();
-        commit_ready();
+        work();
         if (m_replica.retained_operations() >= 4)
             compact();
 
@@ -159,11 +173,13 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 
     void maintain(TimePoint now) override {
-        if (!m_solo)
-            return;
-
         advance(now);
-        settle();
+
+        // A linked history commits when the router polls it; its view keeps rebuilding on every poll of the board.
+        if (m_solo)
+            settle();
+        else
+            m_replica.refresh(execution_budget);
     }
 
     void stream(bool on) override {
@@ -174,7 +190,8 @@ template <class Journal> class JournalSession : public OwnerSession {
         if (!m_game.has_renderer())
             return std::nullopt;
 
-        return m_game.render(m_replica.view(), paused, time);
+        // Rendering never waits for a rebuild of the view; it shows the last complete one meanwhile.
+        return m_game.render(m_replica.last_view(), paused, time);
     }
 
     WriteResult checkpoint() override {
@@ -218,6 +235,7 @@ template <class Journal> class JournalSession : public OwnerSession {
     /**
      * Durably admit a payload whose time, if it records one, is already written. When the journal is full, retire
      * the committed prefix and retry, then rewrite the image if the log itself ran out of space and retry once more.
+     * When neither can free anything the refusal costs no execution and no write.
      */
     Result append(const SessionGame::Payload& payload, TimePoint now) {
         advance(now);
@@ -226,7 +244,7 @@ template <class Journal> class JournalSession : public OwnerSession {
         if (result == Result::Full && (m_solo ? settle() : compact()) == WriteResult::Accepted)
             result = m_replica.submit(payload, m_now);
 
-        if (result == Result::Full && checkpoint() == WriteResult::Accepted)
+        if (result == Result::Full && m_journal.log_full() && checkpoint() == WriteResult::Accepted)
             result = m_replica.submit(payload, m_now);
 
         if (result == Result::Applied && m_solo)
@@ -259,7 +277,7 @@ template <class Journal> class JournalSession : public OwnerSession {
      * accumulated. Stable prerequisites and records the eviction policy keeps (an outbox) stay pinned.
      */
     WriteResult settle() {
-        commit_ready();
+        work();
 
         if (m_replica.retained_operations() < 4)
             return WriteResult::Waiting;
@@ -280,18 +298,27 @@ template <class Journal> class JournalSession : public OwnerSession {
             m_replica.seal(timestamp, m_now);
     }
 
-    void commit_ready() {
+    /**
+     * Commit what is ready, then continue rebuilding the view, executing at most `execution_budget` operations and
+     * committing at most 8: a commit executes at most one operation, and a rebuild left over continues next poll.
+     */
+    void work() {
+        const auto start = m_replica.executions();
+        const auto spent = [&] { return static_cast<std::size_t>(m_replica.executions() - start); };
+
+        // Authority policy still decides when a write is eligible.
         if (m_replica.local_origin() == m_replica.epoch().authority) {
-            // Bound work per tick. Authority policy still decides when a write is eligible.
-            for (std::size_t i = 0; i < 8; ++i) {
+            for (std::size_t i = 0; i < 8 && spent() < execution_budget; ++i) {
                 auto result = m_replica.commit(m_now);
-                if (result == Result::Full && checkpoint() == WriteResult::Accepted)
+                if (result == Result::Full && m_journal.log_full() && checkpoint() == WriteResult::Accepted)
                     result = m_replica.commit(m_now);
 
                 if (result != Result::Applied)
                     break;
             }
         }
+
+        m_replica.refresh(execution_budget - std::min(spent(), execution_budget));
     }
 
     void advance(TimePoint now) {

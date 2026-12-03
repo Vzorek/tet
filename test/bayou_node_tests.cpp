@@ -397,10 +397,16 @@ struct MiniField {
         }
     }
 
+    /// Polls both boards every 100 ms, noting the most operations one poll of the player executed.
     void run(std::uint64_t until) {
         for (; now < until; now += 100) {
             mini.poll(now);
+            const auto* own = player->owner(2);
+            const auto before = own ? own->executions() : 0;
             player->poll(local());
+
+            if (own)
+                worst_poll = std::max(worst_poll, own->executions() - before);
         }
     }
 
@@ -419,6 +425,7 @@ struct MiniField {
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
     bool partition = false;
+    std::uint64_t worst_poll = 0;
 };
 
 /**
@@ -630,17 +637,24 @@ void paused_events_under_mini_root(const std::string& packages) {
     require(field.history().progress().committed == 1 && field.history().view()[presses] == 2);
 
     // Nothing is committed while cut off, so the window fills and inputs are refused.
+    // Each press executes once, not once per press already waiting.
     unsigned admitted = 1;
-    while (admitted < 400 && field.player->input("press", field.now += 10))
+    for (auto executions = field.history().executions();
+         admitted < 400 && field.player->input("press", field.now += 10); executions = field.history().executions()) {
+        require(field.history().executions() - executions == 1);
         ++admitted;
+    }
 
     // 80 on the host: each tentative press holds its record and its commit reserve in the checkpoint budget.
     require(admitted == 80);
     require(!field.player->input("press", field.now += 10));
 
     // Back in range: everything made after the pause is skipped, and the window empties.
+    // Skipping them executes nothing, and no poll executes more than its budget.
     field.partition = false;
+    field.worst_poll = 0;
     field.run(field.now + 30'000);
+    require(field.worst_poll <= bayou::execution_budget);
     const auto progress = field.history().progress();
     require(progress.committed == progress.received[1] && progress.committed == 1 + admitted);
     require(field.history().view()[presses] == 1 && field.history().retained_operations() < 8);

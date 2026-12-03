@@ -1,11 +1,14 @@
 #include "bricks/tet/bayou/replica.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
 #include <source_location>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <vector>
 
 namespace bayou = bricks::tet::bayou;
 using bayou::Authorization;
@@ -265,6 +268,312 @@ void bounded_journal_and_resolver() {
     require(text(bounded.committed_view(), "A"));
 }
 
+/**
+ * Incremental admission and commitment against a straightforward oracle. The oracle folds the committed operations
+ * from the initial state in commit order and the tentative ones, sorted, on top, as admission did before it became
+ * incremental; it reads the replica only through its public interface. Three replicas exchange operations and commits
+ * in random order, the authority commits out of order and skips some, and views are checked only now and then, so
+ * that rebuilds stay pending across several steps.
+ */
+namespace differential {
+
+struct Mix {
+    std::uint32_t hash = 0;
+    std::uint32_t applied = 0;
+    std::uint32_t late = 0;
+    std::uint32_t refused = 0;
+    bool operator==(const Mix&) const = default;
+};
+
+bool check(const Mix& state, const std::uint32_t& value, const bayou::ExecutionContext&) {
+    return (state.hash + value) % 5 != 0;
+}
+
+void apply(Mix& state, const std::uint32_t& value, const bayou::ExecutionContext&) {
+    state.hash = state.hash * 31 + value;
+    ++state.applied;
+}
+
+void reconcile(Mix& state, const std::uint32_t& value, const bayou::ExecutionContext& context) {
+    state.hash = state.hash * 17 + value + (context.reason == bayou::Reason::Late ? 1000 : 0);
+    state.late += context.late;
+    state.refused += !context.late;
+}
+
+bool admit(const Mix& state, const std::uint32_t& value, const bayou::ExecutionContext&) {
+    return (state.hash ^ value) % 7 != 0;
+}
+
+/// Commits some operations only after a while, so the authority commits past them.
+bool hesitant(const bayou::CommitCandidate& candidate, const bayou::CommitContext& context, std::uint32_t) {
+    return (candidate.id.sequence + candidate.id.origin) % 3 != 0 || context.now - candidate.first_received >= 20;
+}
+
+std::optional<bool> skip(void*, const bayou::Operation<std::uint32_t, 3>& operation, bayou::TimePoint) {
+    return (operation.id.sequence * 7 + operation.id.origin) % 5 == 0;
+}
+
+constexpr bayou::Application<Mix, std::uint32_t> mix{
+    .initial = {}, .check = check, .apply = apply, .reconcile = reconcile, .admit = admit};
+using Mixed = bayou::Replica<Mix, std::uint32_t, 3, 64>;
+using Op = Mixed::OperationType;
+
+struct Key {
+    std::uint32_t timestamp;
+    bayou::Origin origin;
+    std::uint32_t sequence;
+    auto operator<=>(const Key&) const = default;
+};
+
+Key key(const Op& operation) {
+    return {.timestamp = operation.timestamp, .origin = operation.id.origin, .sequence = operation.id.sequence};
+}
+
+void execute(Mix& state, const Op& operation, std::optional<Key> greatest) {
+    const bool late = greatest && key(operation) < *greatest;
+    bayou::ExecutionContext context{.id = operation.id, .timestamp = operation.timestamp, .late = late};
+    context.reason = late ? bayou::Reason::Late : bayou::Reason::None;
+    const bool passes = check(state, operation.payload, context);
+    if (late || !passes) {
+        if (!late)
+            context.reason = bayou::Reason::DependencyCheck;
+
+        reconcile(state, operation.payload, context);
+    } else {
+        apply(state, operation.payload, context);
+    }
+}
+
+struct Expected {
+    Mix committed;
+    Mix view;
+};
+
+/// The committed state and the view by full replay, from what the replica reports about `made`.
+Expected replay(const Mixed& replica, const std::vector<Op>& made) {
+    Expected out{};
+    std::optional<Key> greatest;
+    for (std::uint32_t position = 0; position < replica.progress().committed; ++position) {
+        const auto commit = *replica.committed(position);
+        const auto& operation = *replica.operation(commit.id);
+        if (!commit.discarded)
+            execute(out.committed, operation, greatest);
+
+        greatest = std::max(greatest.value_or(key(operation)), key(operation));
+    }
+
+    const auto ready = [&](const Op& operation, auto&& self) -> bool {
+        for (bayou::Origin origin = 0; origin < 3; ++origin) {
+            const auto sequence = operation.dependencies[origin];
+            if (sequence == 0)
+                continue;
+
+            const auto* dependency = replica.operation({.origin = origin, .sequence = sequence});
+            if (!dependency || !self(*dependency, self))
+                return false;
+        }
+
+        return true;
+    };
+
+    std::vector<Op> tentative;
+    for (const auto& operation : made) {
+        if (replica.operation(operation.id) && !replica.is_committed(operation.id) && ready(operation, ready))
+            tentative.push_back(operation);
+    }
+
+    std::sort(tentative.begin(), tentative.end(), [](const Op& a, const Op& b) { return key(a) < key(b); });
+    out.view = out.committed;
+    for (const auto& operation : tentative)
+        execute(out.view, operation, greatest);
+
+    return out;
+}
+
+void matches(const Mixed& replica, const std::vector<Op>& made) {
+    const auto expected = replay(replica, made);
+    require(replica.committed_view() == expected.committed);
+    require(replica.view() == expected.view && replica.current() && replica.last_view() == expected.view);
+}
+
+void scenario(std::uint32_t seed) {
+    std::uint64_t random = seed * 0x9e3779b97f4a7c15ull + 1;
+    const auto draw = [&](std::uint32_t bound) {
+        random = random * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<std::uint32_t>(random >> 33) % bound;
+    };
+
+    constexpr bayou::Epoch<3> members{.epoch = 7, .members = {10, 20, 30}, .authority = 0};
+    Mixed a(members, 0, mix, {}, {.select = hesitant}), b(members, 1, mix), c(members, 2, mix);
+    a.bind_discard(skip, nullptr);
+    std::array<Mixed*, 3> replicas{&a, &b, &c};
+    std::vector<Op> made;
+    std::vector<bayou::Commit> commits;
+    std::array<std::size_t, 3> delivered_commits{};
+    bayou::TimePoint now = 0;
+
+    for (std::size_t step = 0; step < 160; ++step) {
+        ++now;
+        const auto action = draw(10);
+        auto& replica = *replicas[draw(3)];
+        if (action < 3 && made.size() < 48) {
+            const auto value = draw(1000);
+            const auto passes = admit(replay(replica, made).view, value, {});
+            bayou::OperationId id;
+            const auto result = replica.submit(value, now, {}, &id);
+            require(result == (passes ? Result::Applied : Result::Invalid));
+
+            if (result == Result::Applied)
+                made.push_back(*replica.operation(id));
+
+        } else if (action < 6 && !made.empty()) {
+            const auto& operation = made[draw(static_cast<std::uint32_t>(made.size()))];
+            if (operation.id.origin != replica.local_origin()) {
+                const auto result = replica.receive(operation, now);
+                require(result == Result::Applied || result == Result::Duplicate);
+            }
+
+        } else if (action == 6) {
+            bayou::Commit commit;
+            if (a.commit(now, &commit) == Result::Applied)
+                commits.push_back(commit);
+
+        } else if (action == 7 && &replica != &a) {
+            const auto index = static_cast<std::size_t>(replica.local_origin());
+            if (delivered_commits[index] < commits.size()) {
+                const auto result = replica.receive(commits[delivered_commits[index]], now);
+                require(result == Result::Applied || result == Result::Waiting);
+                delivered_commits[index] += result == Result::Applied;
+            }
+
+        } else if (action == 8) {
+            replica.refresh(draw(3));
+        } else {
+            matches(replica, made);
+        }
+    }
+
+    // Everything everywhere, committed in full.
+    for (std::size_t round = 0; round < 4; ++round) {
+        for (auto* replica : replicas) {
+            for (const auto& operation : made) {
+                if (operation.id.origin != replica->local_origin())
+                    replica->receive(operation, now);
+            }
+        }
+
+        now += 100;
+        for (bayou::Commit commit; a.commit(now, &commit) == Result::Applied;)
+            commits.push_back(commit);
+
+        for (auto* replica : {&b, &c}) {
+            const auto index = static_cast<std::size_t>(replica->local_origin());
+            while (delivered_commits[index] < commits.size() &&
+                   replica->receive(commits[delivered_commits[index]], now) == Result::Applied)
+                ++delivered_commits[index];
+        }
+    }
+
+    for (auto* replica : replicas) {
+        matches(*replica, made);
+        require(replica->progress().committed == made.size());
+        require(replica->view() == a.committed_view() && replica->committed_view() == a.committed_view());
+    }
+}
+
+/// What each path executes: own submissions and first-in-order commits never replay the window.
+void costs() {
+    constexpr bayou::Epoch<3> members{.epoch = 7, .members = {10, 20, 30}, .authority = 0};
+    Mixed a(members, 0, mix, {}, {.select = bayou::CommitPolicy::immediate}), b(members, 1, mix);
+    std::vector<Op> made;
+    bayou::TimePoint now = 0;
+
+    // Each submission executes once, however many are tentative.
+    for (std::uint32_t value = 1; made.size() < 20; ++value) {
+        const auto before = a.executions();
+        bayou::OperationId id;
+        if (a.submit(value, ++now, {}, &id) != Result::Applied)
+            continue;
+
+        require(a.executions() - before == 1 && a.current());
+        made.push_back(*a.operation(id));
+    }
+
+    // Commits in the view's order execute once each, the last one not at all: the view already holds it.
+    for (std::size_t i = 0; i < made.size(); ++i) {
+        const auto before = a.executions();
+        require(a.commit(++now) == Result::Applied && a.current());
+        require(a.executions() - before == (i + 1 < made.size() ? 1u : 0u));
+    }
+
+    matches(a, made);
+
+    // A peer's older operations arriving after b's own leave b's view to rebuild, a few operations per refresh.
+    for (std::uint32_t value = 1; b.retained_operations() < 3; ++value) {
+        bayou::OperationId id;
+        if (b.submit(value, ++now, {}, &id) == Result::Applied)
+            made.push_back(*b.operation(id));
+    }
+
+    for (std::size_t i = 0; i < 5; ++i) {
+        const auto before = b.executions();
+        require(b.receive(made[i], ++now) == Result::Applied);
+        require(b.executions() == before && !b.current());
+    }
+
+    const auto before = b.executions();
+    require(!b.refresh(3) && b.executions() - before == 3 && !b.current());
+    require(b.refresh(5) && b.executions() - before == 8 && b.current());
+    matches(b, made);
+
+    // An own submission while a rebuild is pending completes it first, so its guard sees the exact view. a's sixth
+    // operation has b's newest timestamp and the lower origin, so it sorts before b's newest.
+    bayou::OperationId id;
+    for (std::uint32_t value = 100; b.retained_operations() < 9; ++value) {
+        if (b.submit(value, ++now, {}, &id) == Result::Applied)
+            made.push_back(*b.operation(id));
+    }
+
+    require(made.back().timestamp == made[5].timestamp);
+    require(b.receive(made[5], ++now) == Result::Applied && !b.current());
+    for (std::uint32_t value = 200; b.submit(value, ++now, {}, &id) != Result::Applied; ++value)
+        require(b.current());
+
+    made.push_back(*b.operation(id));
+    matches(b, made);
+}
+
+/// A journal that has no room refuses before any execution and any guard.
+struct NoRoom {
+    static bayou::WriteResult persist(void*, const Mixed::RecordType&, bayou::TimePoint) {
+        return bayou::WriteResult::Accepted;
+    }
+
+    static bool room(void* context, const Mixed::RecordType&, bayou::TimePoint) {
+        return !*static_cast<bool*>(context);
+    }
+};
+
+void refusal_before_execution() {
+    constexpr bayou::Epoch<3> members{.epoch = 7, .members = {10, 20, 30}, .authority = 0};
+    bool full = false;
+    Mixed a(members, 0, mix, {}, {}, NoRoom::persist, &full);
+    a.bind_room(NoRoom::room);
+    require(a.submit(1, 1) == Result::Applied && a.executions() == 1);
+    full = true;
+    require(a.submit(2, 2) == Result::Full && a.executions() == 1 && a.retained_operations() == 1);
+}
+
+} // namespace differential
+
+void incremental_view_matches_full_replay() {
+    for (std::uint32_t seed = 1; seed <= 300; ++seed)
+        differential::scenario(seed);
+
+    differential::costs();
+    differential::refusal_before_execution();
+}
+
 } // namespace
 
 int main() {
@@ -272,4 +581,5 @@ int main() {
     seals_and_commitment();
     timeout_late_and_stable();
     bounded_journal_and_resolver();
+    incremental_view_matches_full_replay();
 }

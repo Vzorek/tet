@@ -42,6 +42,7 @@ struct Board {
     std::unique_ptr<Node> node;
     double loss = 0;
     std::size_t chunks_sent = 0;
+    std::size_t frames_sent = 0;
 
     Board(std::size_t i, std::size_t library_sectors)
         : index(i), skew(1000 + 333'333 * i), first(library_sectors * 4096), second(library_sectors * 4096), random(i),
@@ -60,9 +61,14 @@ struct Board {
         node = std::make_unique<Node>(
             Node::Storage{.control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes)); };
+        node->send = [this](const std::vector<std::uint8_t>& bytes) {
+            ++frames_sent;
+            router->send(packet(bytes));
+        };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
+            ++frames_sent;
+
             if (bytes[0] == tet::Replicator::chunk_magic)
                 ++chunks_sent;
 
@@ -216,7 +222,7 @@ void blank_boards_fetch_everything(const Games& games, double loss) {
     const auto game = field.put(Root, games.named("alpha"));
     const auto setup = field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far})));
     field.create(setup);
-    field.pass(loss > 0 ? 60'000ms : 20'000ms);
+    field.pass(loss > 0 ? 180'000ms : 60'000ms);
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).library().contains(game) && field.node(i).library().contains(setup),
@@ -240,7 +246,7 @@ void neighbours_serve_without_the_root(const Games& games) {
     Field field;
     const auto game = field.put(Root, games.named("alpha"));
     field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
-    field.pass(20'000ms);
+    field.pass(60'000ms);
     field.start();
     field.isolate(Root);
 
@@ -255,7 +261,7 @@ void neighbours_serve_without_the_root(const Games& games) {
     require(!field.node(Far).library().contains(game) && field.node(Far).status() == Status::Waiting,
             "an erased board waits for its objects");
 
-    field.pass(15'000ms);
+    field.pass(30'000ms);
     require(field.node(Far).status() == Status::Loaded && field.plays(Far, 3),
             "neighbours serve the session, setup and game without the root");
 }
@@ -273,7 +279,7 @@ void restarts_during_a_transfer(const Games& games) {
         field.restart(Near + static_cast<std::size_t>(i) % (Count - 1));
     }
 
-    field.pass(30'000ms);
+    field.pass(120'000ms);
     require(field.node(Far).library().contains(game), "the interrupted object is complete");
     require(field.node(Near).status() == Status::Loaded && field.node(Far).status() == Status::Loaded,
             "a restart only starts the unfinished object over");
@@ -283,7 +289,7 @@ void late_assignment(const Games& games) {
     Field field;
     field.put(Root, games.named("alpha"));
     field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near}))));
-    field.pass(20'000ms);
+    field.pass(60'000ms);
     require(field.node(Far).status() == Status::Unassigned, "Far has no part at first");
 
     // The organizer assigns Far in a new revision of the setup; a session of it puts Far into its role.
@@ -308,7 +314,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
 
     for (std::size_t i = 0; i < ids.size(); ++i) {
         sessions.push_back(field.create(setups[i]));
-        field.pass(20'000ms);
+        field.pass(60'000ms);
         require(field.node(Far).status() == Status::Loaded, "each session loads on the small library");
         field.start();
         require(field.plays(Far, 3), "and is played");
@@ -334,7 +340,7 @@ void a_game_uploaded_during_play(const Games& games) {
     Field field;
     field.put(Root, games.named("alpha"));
     field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
-    field.pass(20'000ms);
+    field.pass(60'000ms);
     field.start();
     require(field.plays(Far, 3), "the first game runs");
 
@@ -352,9 +358,45 @@ void a_game_uploaded_during_play(const Games& games) {
     require(field.node(Far)._load_attempts == attempts, "the running part is not evaluated again");
 
     field.create(setup);
-    field.pass(20'000ms);
+    field.pass(120'000ms);
     require(field.node(Far).status() == Status::Loaded && field.node(Near).status() == Status::Unassigned,
             "the next session loads with its own assignments");
+}
+
+/// A game of nearly the largest object size, from the root along the line: when each board first holds it.
+void download_time(const Games& games) {
+    Field field;
+    const auto padding = tet::Library::max_object_size - games.mini.size() - 1024;
+    const auto game = field.put(Root, games.named("alpha", padding));
+    const auto size = field.node(Root).library().find(game)->size;
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
+
+    std::vector<std::chrono::milliseconds> held(Count, 0ms);
+    const auto from = field.now;
+    std::size_t busiest = 0; ///< Most frames one board sent in one second.
+
+    while (field.now < from + 600'000ms && held[Far] == 0ms) {
+        std::vector<std::size_t> before;
+
+        for (std::size_t i = 0; i < Count; ++i)
+            before.push_back(field.board(i).frames_sent);
+
+        field.pass(1000ms);
+
+        for (std::size_t i = 0; i < Count; ++i)
+            busiest = std::max(busiest, field.board(i).frames_sent - before[i]);
+
+        for (std::size_t i = Near; i < Count; ++i) {
+            if (held[i] == 0ms && field.node(i).library().contains(game))
+                held[i] = field.now - from;
+        }
+    }
+
+    require(held[Far] != 0ms, "the game reaches the far end of the line");
+    require(busiest <= 8, "no board sends more than its burst and its rate in one second");
+    std::cout << "download of " << size << " B: one hop " << held[Near].count() / 1000.0 << " s, two hops "
+              << held[Spare].count() / 1000.0 << " s, three hops " << held[Far].count() / 1000.0 << " s; at most "
+              << busiest << " frames in one second from one board\n";
 }
 
 } // namespace
@@ -371,5 +413,6 @@ int main(int argc, char** argv) {
     late_assignment(games);
     cache_pressure_drops_unused_games(games);
     a_game_uploaded_during_play(games);
+    download_time(games);
     std::cout << "Node cold-loading Schwi tests passed\n";
 }

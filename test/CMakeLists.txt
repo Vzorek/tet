@@ -27,7 +27,7 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-proxy-golden.hex)
 
-foreach(native_test bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(native_test airtime_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
     target_include_directories(${native_test} PRIVATE ../include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -313,14 +313,31 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources} ../ts/native/card-trucks/game.ts
             ../ts/native/card-trucks/box-reader.ts ../ts/native/card-trucks/truck-reader.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/publications/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/publications/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/publications
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/publications/game.ts ../ts/native/publications/player-generic.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/solo/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
-        ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin)
+        ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
+        ${BAYOU_JS_DIR}/publications/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
     add_test(NAME bayou_js_tests COMMAND bayou_js_tests ${BAYOU_JS_DIR})
+
+    # Calls into game logic per submission and per commit; prints counts, not times.
+    add_executable(bayou_replay_benchmark bayou_replay_benchmark.cpp)
+    add_dependencies(bayou_replay_benchmark bayou_js_packages)
+    target_link_libraries(bayou_replay_benchmark PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(bayou_replay_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME bayou_replay_benchmark COMMAND bayou_replay_benchmark ${BAYOU_JS_DIR})
 
     add_executable(bayou_proxy_tests bayou_proxy_tests.cpp)
     add_dependencies(bayou_proxy_tests bayou_js_packages)
@@ -343,6 +360,13 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(bayou_relay_tests PRIVATE tet_runtime)
     add_test(NAME bayou_relay_tests COMMAND bayou_relay_tests)
 
+    add_executable(bayou_publication_traffic_tests bayou_publication_traffic_tests.cpp)
+    target_link_libraries(bayou_publication_traffic_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(bayou_publication_traffic_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME bayou_publication_traffic_tests COMMAND bayou_publication_traffic_tests)
+
     add_executable(node_relay_schwi_tests node_relay_schwi_tests.cpp)
     add_dependencies(node_relay_schwi_tests bayou_js_packages)
     target_include_directories(node_relay_schwi_tests PRIVATE
@@ -350,6 +374,17 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(node_relay_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_relay_schwi_tests COMMAND node_relay_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_relay_schwi_tests PROPERTIES TIMEOUT 300)
+
+    add_executable(node_publication_schwi_tests node_publication_schwi_tests.cpp)
+    add_dependencies(node_publication_schwi_tests bayou_js_packages)
+    target_include_directories(node_publication_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(node_publication_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(node_publication_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME node_publication_schwi_tests COMMAND node_publication_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(node_publication_schwi_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)

@@ -19,7 +19,9 @@ namespace bricks::tet {
  * A run loads paused, so even indices are starts and odd indices are pauses.
  */
 struct Timeline {
-    static constexpr std::size_t max_boundaries = 48; ///< Keeps the register in one packet.
+    static constexpr std::size_t max_boundaries = 32; ///< Keeps the register in one frame.
+    /// Operator starts and pauses stop here, keeping two boundaries for a root restart's pause and the start after it.
+    static constexpr std::size_t operator_boundaries = max_boundaries - 2;
 
     std::vector<std::uint64_t> _boundaries; ///< Strictly ascending game clock times, nonzero.
 
@@ -98,6 +100,10 @@ struct Register {
  * Wire format: the register, then u64 time, little endian; 0 if unknown.
  */
 struct RegisterPacket {
+    /// Bytes at `Timeline::max_boundaries` (175): header, seq, session, run and root, the count, the first boundary
+    /// and the others as u32 differences, then the time.
+    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 1 + 8 + (Timeline::max_boundaries - 1) * 4 + 8;
+
     Register state;
     std::uint64_t time = 0;
 };

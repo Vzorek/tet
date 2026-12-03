@@ -1,0 +1,202 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace bricks::tet {
+
+/// The budget of `Airtime`; the defaults: 4 frames/s per board, a burst of 4, a transfer share of 1
+/// in 4.
+struct AirtimeConfig {
+    std::uint32_t frames_per_second = 4;
+    std::uint32_t burst = 4;
+    std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
+};
+
+/**
+ * @brief The board's only radio scheduler: one token bucket for every frame the board sends.
+ *
+ * Tokens accrue at `Config::frames_per_second` up to `Config::burst`. While a token is free, sources are asked in
+ * fixed priority for one frame each; the first that writes one spends the token. The object transfer is the last
+ * source and takes every token the others leave; while it has data it is also asked first at every
+ * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
+ * counted per source. See tet/docs/runtime.md#airtime.
+ */
+class Airtime {
+  public:
+    /// Fixed priorities, highest first, as in tet/docs/mini-root-games.md#5-radio; gaps are kept for its later sources.
+    enum class Priority : std::uint8_t {
+        Command = 1,  ///< The root's register push, by Flood.
+        Register = 4, ///< Run control passed on between neighbours.
+        Session = 6,  ///< The run's own traffic.
+        Transfer = 8, ///< Object adverts, wants and chunks; takes what the others leave.
+    };
+
+    using Config = AirtimeConfig;
+
+    /// A frame a source wrote into the output: its size, and whether it goes to neighbours only instead of by Flood.
+    struct Frame {
+        std::size_t bytes = 0;
+        bool nearby = true;
+    };
+
+    /**
+     * @brief Something that sends frames. Asked only when a token is free, so it keeps what is due until then.
+     */
+    class Source {
+      public:
+        virtual ~Source() = default;
+
+        /// Writes at most one frame into `output` and describes it, or nothing to give up the turn.
+        virtual std::optional<Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
+    };
+
+    static constexpr std::size_t max_sources = 8;
+
+    std::function<void(const std::vector<std::uint8_t>&)> send; ///< By Flood; may be empty.
+    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+
+    /**
+     * @param limit Largest frame the transport carries.
+     */
+    explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_frame(limit) {
+        if (!config.frames_per_second || !config.burst || !config.transfer_share)
+            throw std::runtime_error("airtime needs a rate, a burst and a transfer share");
+    }
+
+    Airtime(const Airtime&) = delete;
+    Airtime& operator=(const Airtime&) = delete;
+
+    /**
+     * @brief Adds a source until `detach`. Sources of equal priority are asked in the order they were attached.
+     * @throws std::runtime_error If all slots are taken, or a second transfer source is attached.
+     */
+    void attach(Source& source, Priority priority) {
+        if (m_count == max_sources)
+            throw std::runtime_error("airtime sources exhausted");
+
+        if (priority == Priority::Transfer && transfer())
+            throw std::runtime_error("airtime has one transfer source");
+
+        const auto position = std::find_if(m_entries.begin(), m_entries.begin() + m_count,
+                                           [&](const Entry& entry) { return entry.priority > priority; });
+        std::move_backward(position, m_entries.begin() + m_count, m_entries.begin() + m_count + 1);
+        *position = {.source = &source, .priority = priority};
+        ++m_count;
+    }
+
+    void detach(const Source& source) {
+        const auto end = std::remove_if(m_entries.begin(), m_entries.begin() + m_count,
+                                        [&](const Entry& entry) { return entry.source == &source; });
+        m_count = static_cast<std::size_t>(end - m_entries.begin());
+    }
+
+    /// Sends while tokens are free and a source of priority `highest` or higher has a frame.
+    void poll(std::uint64_t local_ms, Priority highest = Priority::Transfer) {
+        refill(local_ms);
+
+        while (m_credit_ms >= period_ms() && next(local_ms, highest))
+            m_credit_ms -= period_ms();
+    }
+
+    /// Frames a source has sent since it was attached; 0 for one never attached.
+    std::size_t sent(const Source& source) const {
+        for (std::size_t i = 0; i < m_count; ++i) {
+            if (m_entries[i].source == &source)
+                return m_entries[i].sent;
+        }
+
+        return 0;
+    }
+
+    /// Frames sent since construction, by every source.
+    std::size_t total() const {
+        return m_total;
+    }
+
+  private:
+    struct Entry {
+        Source* source = nullptr;
+        Priority priority = Priority::Transfer;
+        std::size_t sent = 0;
+    };
+
+    Config m_config;
+    std::array<Entry, max_sources> m_entries{};
+    std::size_t m_count = 0;
+    std::vector<std::uint8_t> m_frame;
+    std::optional<std::uint64_t> m_refilled_ms; ///< Empty until the first poll, which starts with a full bucket.
+    std::uint64_t m_credit_ms = 0;              ///< Airtime saved, in milliseconds of the token period.
+    std::uint32_t m_since_transfer = 0;         ///< Tokens spent on other sources since the transfer last sent.
+    std::size_t m_total = 0;
+
+    std::uint64_t period_ms() const {
+        return 1000 / m_config.frames_per_second;
+    }
+
+    void refill(std::uint64_t local_ms) {
+        const auto full = period_ms() * m_config.burst;
+
+        if (m_refilled_ms && local_ms >= *m_refilled_ms)
+            m_credit_ms = std::min<std::uint64_t>(full, m_credit_ms + (local_ms - *m_refilled_ms));
+        else if (!m_refilled_ms)
+            m_credit_ms = full;
+
+        m_refilled_ms = local_ms;
+    }
+
+    Entry* transfer() {
+        const auto last = m_count ? &m_entries[m_count - 1] : nullptr;
+        return last && last->priority == Priority::Transfer ? last : nullptr;
+    }
+
+    /// Spends one token on the first source with a frame; false if none had one.
+    bool next(std::uint64_t local_ms, Priority highest) {
+        // The transfer's share comes first: otherwise steady session traffic could take every token.
+        auto* share = transfer();
+
+        if (share && (m_since_transfer + 1 < m_config.transfer_share || highest < Priority::Transfer))
+            share = nullptr;
+
+        if (share && ask(*share, local_ms))
+            return true;
+
+        for (std::size_t i = 0; i < m_count && m_entries[i].priority <= highest; ++i) {
+            if (&m_entries[i] != share && ask(m_entries[i], local_ms))
+                return true;
+        }
+
+        return false;
+    }
+
+    bool ask(Entry& entry, std::uint64_t local_ms) {
+        const auto frame = entry.source->poll(local_ms, m_frame);
+        if (!frame)
+            return false;
+
+        if (frame->bytes > m_frame.size())
+            throw std::runtime_error("an airtime source wrote past the frame");
+
+        ++entry.sent;
+        ++m_total;
+        m_since_transfer =
+            entry.priority == Priority::Transfer ? 0 : std::min(m_since_transfer + 1, m_config.transfer_share);
+
+        const auto& out = frame->nearby ? send_nearby : send;
+
+        if (out)
+            out(std::vector<std::uint8_t>(m_frame.begin(),
+                                          m_frame.begin() + static_cast<std::ptrdiff_t>(frame->bytes)));
+
+        return true;
+    }
+};
+
+} // namespace bricks::tet

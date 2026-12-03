@@ -63,9 +63,14 @@ function statement(action: Action): string {
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 
+// Declared scopes in the order of the reference backend's FieldBinding: local 1 through environment 4.
+const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as const;
+
 // Metadata describes storage/setup only. There are deliberately no action opcodes.
 // Bundle initializers carry the stable setup key. Environment fields are external
 // in every class, the singleton included: the root resolves them once per session.
+// The last word is the declared scope, which tells a board what to publish
+// (tet/docs/publications.md); a field without one is local.
 function definition(game: NativeGame, field: Field | Target, index: number): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
   const min = "kind" in field ? 0 : field.min ?? 0;
@@ -75,5 +80,6 @@ function definition(game: NativeGame, field: Field | Target, index: number): num
     init.kind === "random" ? init.max : 0,
     (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1),
     Number(field.scope === "environment" || (!!game.classInfo && field.ownerClass !== game.classInfo.code)),
-    Number(field.section === "info")];
+    Number(field.section === "info"),
+    scopeCodes[field.scope ?? "local"]];
 }

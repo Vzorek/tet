@@ -453,7 +453,7 @@ struct Pair {
 void reloads_and_switches_keep_identities(const Packages& packages) {
     Pair pair(packages, false);
     pair.create();
-    pair.run(5000);
+    pair.run(15'000);
     require(pair.player->status() == Status::Loaded, "the player fetched and loaded its part");
 
     const auto run = pair.player->device().state().run;
@@ -519,7 +519,7 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
 void restarts_never_reuse_event_identities(const Packages& packages) {
     Pair pair(packages, true);
     pair.create();
-    pair.run(2000);
+    pair.run(15'000);
     require(pair.root->status() == Status::Loaded && pair.player->status() == Status::Loaded, "both load");
 
     pair.root->start(pair.now);

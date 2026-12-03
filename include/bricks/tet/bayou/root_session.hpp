@@ -40,7 +40,7 @@ class RootSession final : private detail::SessionArchive, public JournalSession<
     std::optional<LinkDatagram> poll(TimePoint now, std::span<std::uint8_t> output) override {
         advance(now);
         seal_known_history();
-        commit_ready();
+        work();
         if (m_replica.retained_operations() >= 4)
             compact();
 

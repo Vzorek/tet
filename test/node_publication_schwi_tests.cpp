@@ -1,0 +1,484 @@
+// Publications through Node over the Schwi radio, with the cached `publications` package (native/publications):
+// a neighborhood value seen in reach and forgotten out of reach, a global value crossing hops under loss and
+// reordering, environment values identical on every board in mini-root and full-root sessions, and publications
+// sharing the board's budget with its own history and the relay.
+#include "bricks/tet/bayou/root_services.hpp"
+#include "support/runtime_packages.hpp"
+#include "support/schwi_common.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <random>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+namespace tet = bricks::tet;
+namespace bayou = tet::bayou;
+using namespace tet::test;
+using Traffic = bayou::PublicationTraffic;
+using Carried = bayou::HistoryRouter::Carried;
+
+std::vector<std::uint8_t> package;
+std::filesystem::path archive_root;
+
+// Field codes of the package: class code × 65536 + field code. The build numbers the exported player 1, root 2.
+constexpr std::uint32_t beacon = 65537, score = 65538, trophies = 65539;
+constexpr std::uint32_t alarms = 131073, siren = 131074;
+// Event codes, in name order.
+enum : std::uint32_t { Alarm = 1, Ping, Score, Siren, Trophy };
+
+constexpr std::uint64_t mac(std::size_t index) {
+    return 0x02'00'00'00'00'00ULL + index + 1;
+}
+
+struct Act {
+    std::function<void(std::uint64_t local_ms)> run;
+};
+
+/// One board: Node over real Flood and Schwi, with receiver-side loss and optional reordering.
+struct Board {
+    std::size_t index;
+    bool full;
+    std::filesystem::path archive;
+    std::chrono::milliseconds now{0};
+    esp_partition_t control{8 * 4096}, journal{8 * 4096}, first{32 * 4096}, second{32 * 4096};
+    std::mt19937_64 random;
+    SchwiTransport transport;
+    std::unique_ptr<Router> router;
+    std::unique_ptr<tet::Node> node;
+    double loss = 0;
+    bool reorder = false;
+    std::vector<std::vector<std::byte>> held; ///< Radio frames held back to be delivered in shuffled order.
+    std::vector<std::pair<std::uint64_t, std::uint8_t>> sent; ///< Local time and first byte of every frame sent.
+
+    Board(std::size_t i, bool full_root, std::filesystem::path directory)
+        : index(i), full(full_root), archive(std::move(directory)), random(i + 17),
+          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
+        tet::Node::RootServices services;
+
+        if (index == 0 && full)
+            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
+                                                           .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
+
+        node = std::make_unique<tet::Node>(
+            tet::Node::Storage{
+                .control = &control, .journal = &journal, .first_library = &first, .second_library = &second},
+            mac(index), "generic", Router::max_payload_size, index == 0, [this] { return random(); },
+            full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
+        node->send = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, tet::Device::push_ttl); };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
+        router->register_callback(
+            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    std::uint64_t local() const {
+        return static_cast<std::uint64_t>(now.count()) + 1000;
+    }
+
+    void transmit(const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+        require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
+        sent.emplace_back(local(), bytes[0]);
+        router->send({.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes},
+                     ttl);
+    }
+
+    std::size_t count(std::uint8_t tag, std::size_t from = 0) const {
+        return static_cast<std::size_t>(std::count_if(sent.begin() + static_cast<std::ptrdiff_t>(from), sent.end(),
+                                                      [&](const auto& item) { return item.second == tag; }));
+    }
+};
+
+struct State {
+    std::unique_ptr<Board> board;
+};
+
+/// Board 0 is the root and is given the singleton class. Boards hear each other within 6 m.
+class Field {
+  public:
+    std::chrono::milliseconds now{0};
+
+    Field(std::size_t count, bool full, const std::vector<std::size_t>& players)
+        : m_directory(archive_root / std::to_string(m_next_field++)) {
+        const auto type = m_sim.add_device_class(
+            [this, full, index = std::size_t{0}]() mutable {
+                return State{.board = std::make_unique<Board>(index++, full, m_directory)};
+            },
+            schwi::on<Act>([this](schwi::Context& ctx, State& state, const Act& act) {
+                bind(ctx, *state.board);
+                deliver_held(*state.board);
+                act.run(state.board->local());
+            }),
+            schwi::on<schwi::PacketReceived>(
+                [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
+                    auto& board = *state.board;
+                    bind(ctx, board);
+
+                    if (std::uniform_real_distribution<>(0, 1)(m_random) < board.loss)
+                        return;
+
+                    if (board.reorder)
+                        board.held.push_back(event.payload);
+                    else
+                        board.transport.handle_radio_receive(event.payload);
+                }));
+
+        for (std::size_t i = 0; i < count; ++i) {
+            m_nodes.push_back(m_sim.add_device(type));
+            place(i, 0.5 * static_cast<double>(i));
+        }
+
+        tet::Setup setup{.name = "publications",
+                         .revision = 1,
+                         .game = tet::decode_package_index(package).name,
+                         .entries = {{.mac = mac(0), .class_name = "root"}}};
+
+        for (const auto player : players)
+            setup.entries.push_back({.mac = mac(player), .class_name = "player"});
+
+        for (std::size_t i = 0; i < count; ++i) {
+            node(i).library().put(package);
+            m_setup = node(i).library().put(tet::encode(setup));
+        }
+
+        // Owner ids follow the setup sorted by MAC, from 2: the root is 2.
+        m_owner_ids.push_back({0, 2});
+
+        for (std::size_t i = 0; i < players.size(); ++i)
+            m_owner_ids.push_back({players[i], static_cast<std::uint32_t>(i + 3)});
+    }
+
+    ~Field() {
+        m_nodes.clear();
+        std::filesystem::remove_all(m_directory);
+    }
+
+    Field(const Field&) = delete;
+    Field& operator=(const Field&) = delete;
+
+    Board& board(std::size_t i) {
+        return *m_sim.state(m_nodes[i]).board;
+    }
+
+    tet::Node& node(std::size_t i) {
+        return *board(i).node;
+    }
+
+    std::size_t size() const {
+        return m_nodes.size();
+    }
+
+    std::uint32_t owner(std::size_t i) const {
+        for (const auto& [index, id] : m_owner_ids) {
+            if (index == i)
+                return id;
+        }
+
+        require(false, "the board has a part");
+        return 0;
+    }
+
+    void place(std::size_t i, double x) {
+        m_sim.set_position(m_nodes[i], {.x = x, .y = 0.0});
+    }
+
+    void act(std::size_t i, std::function<void(tet::Node&, std::uint64_t)> action) {
+        now += 5ms;
+        m_sim.at(now, m_nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
+        m_sim.run_until(schwi::Simulation::TimePoint{now});
+    }
+
+    void pass(std::chrono::milliseconds duration) {
+        for (const auto end = now + duration; now < end; now += 20ms) {
+            for (std::size_t i = 0; i < m_nodes.size(); ++i)
+                m_sim.at(now + 20ms, m_nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
+
+            m_sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
+        }
+    }
+
+    /// The root creates and starts the session while every board stands close.
+    void load() {
+        act(0, [this](tet::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
+        pass(8000ms);
+
+        for (std::size_t i = 0; i < m_nodes.size(); ++i)
+            require(node(i).status() == tet::Node::Status::Loaded || node(i).status() == tet::Node::Status::Unassigned,
+                    "every board loads the session");
+
+        act(0, [](tet::Node& n, std::uint64_t local) { n.start(local); });
+        pass(1000ms);
+    }
+
+    void play(std::size_t i, std::uint32_t event, unsigned times = 1) {
+        for (unsigned e = 0; e < times; ++e) {
+            act(i, [&](tet::Node& n, std::uint64_t local) {
+                require(n.submit(owner(i), {event}, local) == bayou::Result::Applied, "an event is accepted");
+            });
+            pass(300ms);
+        }
+    }
+
+    std::uint64_t local(std::size_t i) {
+        return board(i).local();
+    }
+
+    void set_loss(double loss) {
+        for (std::size_t i = 0; i < m_nodes.size(); ++i)
+            board(i).loss = loss;
+    }
+
+    void set_reorder(bool on) {
+        for (std::size_t i = 0; i < m_nodes.size(); ++i)
+            board(i).reorder = on;
+    }
+
+  private:
+    static inline unsigned m_next_field = 0;
+    std::filesystem::path m_directory;
+    schwi::Simulation m_sim{{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
+                                       .reachability_threshold = -36.0,
+                                       .delivery_delay = 2ms}}};
+    std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
+    std::vector<std::pair<std::size_t, std::uint32_t>> m_owner_ids;
+    std::uint64_t m_setup = 0;
+    std::mt19937_64 m_random{42};
+
+    static void bind(schwi::Context& ctx, Board& board) {
+        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        board.transport.bind(ctx);
+    }
+
+    /// Frames held back since the last poll arrive now, shuffled.
+    void deliver_held(Board& board) {
+        auto held = std::move(board.held);
+        board.held.clear();
+        std::shuffle(held.begin(), held.end(), m_random);
+
+        for (const auto& payload : held)
+            board.transport.handle_radio_receive(payload);
+    }
+};
+
+/// A player's own view of one of its fields.
+std::uint32_t own_value(Field& field, std::size_t player, std::uint32_t code) {
+    const auto value = field.node(player).global(field.owner(player), code);
+    require(value.has_value(), "a board reads its own global value");
+    return value->value;
+}
+
+/**
+ * Mini-root session: A pings while B stands next to it and C two hops away. B reads A's beacon; C, out of A's reach,
+ * never does, as nobody passes a neighborhood on. Once B walks away, it forgets the beacon within the expiry.
+ */
+void neighborhood_seen_in_reach_and_expiring() {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, false, {A, B, C});
+    field.load();
+    field.place(Root, 0);
+    field.place(A, 20);
+    field.place(B, 25);
+    field.place(C, 30);
+    // C heard A's beacon while every board stood close to load; wait until it has forgotten it.
+    field.pass(std::chrono::milliseconds(Traffic::expiry_ms + 2000));
+    require(!field.node(C).neighborhood(field.owner(A), beacon, field.local(C)), "C forgets the beacon of loading");
+    field.play(A, Ping, 3);
+    field.pass(6000ms);
+
+    const auto seen = field.node(B).neighborhood(field.owner(A), beacon, field.local(B));
+    require(seen && seen->value == 3, "B, in A's reach, reads A's beacon");
+    require(!field.node(C).neighborhood(field.owner(A), beacon, field.local(C)), "C, two hops away, does not");
+    require(field.node(A).neighborhood(field.owner(A), beacon, field.local(A))->value == 3, "A reads its own");
+
+    // An advertisement repeats while nothing changes, so B keeps it in reach.
+    field.pass(30'000ms);
+    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B)).has_value(), "B keeps it in reach");
+
+    field.place(B, 300);
+    const auto left = field.local(B);
+    // The last advertisement B heard may be up to one advertising period older than its leaving.
+    field.pass(std::chrono::milliseconds(Traffic::expiry_ms - Traffic::advertise_ms - 2000));
+    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B)).has_value(),
+            "B still remembers it within the expiry");
+    field.pass(std::chrono::milliseconds(Traffic::advertise_ms + 4000));
+    require(!field.node(B).neighborhood(field.owner(A), beacon, field.local(B)),
+            "B forgets the beacon once out of reach for longer than the expiry");
+    std::cout << "neighborhood: seen at 5 m, not two hops away, forgotten " << (field.local(B) - left) / 1000
+              << " s after leaving; " << field.board(A).count(bayou::PublicationFrame::tag)
+              << " publication frames from A in about 70 s\n";
+}
+
+/**
+ * Mini-root line root–A–B–C, each hearing only its neighbours, every frame lost with 20 % probability and frames
+ * delivered in shuffled order: A's global score and trophies reach C through B, end at A's own values, and C learns
+ * from device gossip that it holds A's latest revision.
+ */
+void global_crosses_hops_under_loss_and_reordering() {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, false, {A, B, C});
+    field.load();
+
+    for (std::size_t i = 0; i < Count; ++i)
+        field.place(i, 5.0 * static_cast<double>(i));
+
+    field.set_loss(0.2);
+    field.set_reorder(true);
+
+    for (unsigned round = 0; round < 4; ++round) {
+        field.play(A, Score, 2);
+        field.play(A, Trophy);
+        field.pass(2000ms);
+    }
+
+    field.pass(60'000ms);
+    const auto at_c = field.node(C).global(field.owner(A), score);
+    const auto trophies_at_c = field.node(C).global(field.owner(A), trophies);
+    require(at_c && at_c->value == 8 && own_value(field, A, score) == 8, "C reads A's score through B");
+    require(trophies_at_c && trophies_at_c->value == 4, "and A's trophies");
+    require(!at_c->behind && at_c->revision == field.node(A).owner(field.owner(A))->publication_revision(),
+            "C holds A's latest revision, as gossip confirms");
+    require(field.node(Root).global(field.owner(A), score)->value == 8, "the mini root passes values on too");
+
+    std::size_t frames = 0, forwarded = 0;
+
+    for (std::size_t i = 0; i < Count; ++i) {
+        frames += field.board(i).count(bayou::PublicationFrame::tag);
+        forwarded += field.node(i).publications()._forwarded;
+    }
+
+    std::cout << "global, 3 hops, 20 % loss, reordered: " << frames << " publication frames (" << forwarded
+              << " passed on) from 4 boards in about 80 s\n";
+}
+
+/// Every board that runs a class reads the same environment values: the root's start value and all contributions.
+void environment_identical_on_every_board(bool full) {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, full, {A, B, C});
+    field.load();
+
+    for (std::size_t i = 0; i < Count; ++i)
+        field.place(i, 5.0 * static_cast<double>(i));
+
+    field.play(A, Alarm, 2);
+    field.play(C, Alarm);
+    field.play(B, Siren);
+    field.pass(60'000ms);
+
+    const auto start = field.node(A).owner(field.owner(A))->stable_value(0);
+    require(start && *start >= 3, "A's own ledger holds the start value and its own alarms");
+    const auto expected = field.node(B).environment(alarms);
+    require(expected.has_value(), "B reads the alarm count");
+
+    for (const auto i : {A, B, C}) {
+        require(field.node(i).environment(alarms) == expected, "every player reads the same alarm count");
+        require(field.node(i).environment(siren) == 1u, "and the raised siren");
+    }
+
+    // Each player's own ledger has the session's start value plus its own alarms; the others' come by publication.
+    require(*expected == *start - 2 + 3, "the alarm count is the start value plus three alarms");
+
+    if (full)
+        require(field.node(Root).environment(alarms) == expected && field.node(Root).environment(siren) == 1u,
+                "the full root reads the same values");
+    else
+        require(!field.node(Root).environment(alarms), "the mini root runs no class, so it reads none");
+
+    std::cout << (full ? "full" : "mini") << "-root environment: " << *expected << " alarms on every board\n";
+}
+
+/**
+ * Full-root session: A's global score and neighborhood beacon reach B and the root, which also learns A's
+ * environment contributions from its own copy of A's history.
+ */
+void full_root_sessions_publish() {
+    enum : std::size_t { Root, A, B, Count };
+    Field field(Count, true, {A, B});
+    field.load();
+    field.play(A, Score, 3);
+    field.play(A, Ping);
+    field.pass(20'000ms);
+
+    require(field.node(B).global(field.owner(A), score)->value == 3, "B reads A's score");
+    require(field.node(Root).global(field.owner(A), score)->value == 3, "the root reads it too");
+    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B))->value == 1, "B reads A's beacon");
+    require(!field.node(B).global(field.owner(A), score)->behind, "no gossip in a full-root session");
+    std::cout << "full-root publications: " << field.board(A).count(bayou::PublicationFrame::tag)
+              << " publication frames from A\n";
+}
+
+/**
+ * A relay plays itself while carrying another owner's backlog near the root, and its score changes with every event:
+ * its own history keeps every other packet, the relay and publications take turns in the rest, and its own events
+ * commit. Nothing sends more than one packet a second.
+ */
+void publications_share_the_budget() {
+    enum : std::size_t { Root, Owner, Relay, Count };
+    Field field(Count, true, {Owner, Relay});
+    field.load();
+
+    field.place(Owner, 300);
+    field.place(Relay, 303);
+    field.pass(6000ms);
+    field.play(Owner, Score, 20);
+    field.pass(30'000ms);
+    require(field.node(Relay).relay().stored() >= 10, "the relay carries a backlog");
+
+    field.place(Relay, 3);
+    auto& relay = field.board(Relay);
+    const auto before = relay.sent.size();
+    field.play(Relay, Score, 10);
+    field.pass(20'000ms);
+
+    std::size_t own = 0, carried = 0, published = 0, other = 0;
+    std::optional<std::uint64_t> previous; ///< When the router last sent.
+
+    for (std::size_t i = before; i < relay.sent.size(); ++i) {
+        const auto [time, tag] = relay.sent[i];
+        const bool routed = tag == 0xb4 || tag == static_cast<std::uint8_t>(Carried::Up) ||
+                            tag == bayou::PublicationFrame::tag || tag == bayou::Gossip::tag;
+        own += tag == 0xb4;
+        carried += tag == static_cast<std::uint8_t>(Carried::Up);
+        published += tag == bayou::PublicationFrame::tag;
+        other += !routed;
+
+        // Run control and cache traffic keep their own schedules.
+        if (!routed)
+            continue;
+
+        require(!previous || time - *previous >= 1000, "the router sends at most one packet a second");
+        previous = time;
+    }
+
+    require(carried > 0 && published > 0, "the relay and publications both get turns");
+    require(own + 1 >= carried + published, "histories keep at least every other packet");
+    field.pass(40'000ms);
+    require(field.node(Root).owner(field.owner(Relay))->progress().committed == 10, "the relay's own events commit");
+    require(field.node(Root).global(field.owner(Relay), score)->value == 10, "and the root reads its score");
+    std::cout << "shared budget near the root in 23 s: " << own << " own history, " << carried << " carried, "
+              << published << " publication frames (" << other << " run control and cache)\n";
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc == 2, "usage: node_publication_schwi_tests <runtime package directory>");
+    package = tet::test::read_package(argv[1], "publications");
+    require(!package.empty(), "the package is built");
+    archive_root = std::filesystem::temp_directory_path() / ("tet-node-publication-" + std::to_string(::getpid()));
+
+    neighborhood_seen_in_reach_and_expiring();
+    global_crosses_hops_under_loss_and_reordering();
+    environment_identical_on_every_board(false);
+    environment_identical_on_every_board(true);
+    full_root_sessions_publish();
+    publications_share_the_budget();
+    std::filesystem::remove_all(archive_root);
+    std::cout << "Node publication tests passed\n";
+}

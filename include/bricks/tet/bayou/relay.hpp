@@ -386,7 +386,8 @@ class Relay final : public HistoryRouter::Traffic {
 
                 return a.heard.value_or(0) < b.heard.value_or(0);
             });
-            *slot = Client{.owner = owner, .mac = mac};
+            // A new owner in the slot: nothing carried of it yet.
+            *slot = Client{.owner = owner, .mac = mac, .heard = std::nullopt, .carried = std::nullopt};
         }
 
         slot->mac = mac;

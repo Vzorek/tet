@@ -211,8 +211,9 @@ int main(int argc, char** argv) {
     require(d->input("tick", now) && d->owner(owner(3))->view()[completed] == 1);
     require(d->render(now) == "D destination purple=0 idle done=1 WON | card 9 purple 0 D");
 
-    // The root replays every router's history to the same state and commits it.
-    run(now + 50'000);
+    // The root replays every router's history to the same state and commits it. Every router's global fields are
+    // published in the same budget, so the root's commits take longer than 50 s to reach every router.
+    run(now + 60'000);
 
     for (std::size_t i = 0; i < routers.size(); ++i) {
         const auto* replayed = root.owner(owner(i));

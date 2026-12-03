@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/chronicler.hpp"
+#include "bricks/tet/airtime.hpp"
 #include "bricks/tet/game_clock.hpp"
 #include "bricks/tet/run_control.hpp"
 #include "bricks/tet/trickle.hpp"
@@ -15,14 +16,13 @@ namespace bricks::tet {
  * Durable run control and clock. Gameplay and owner histories are owned by Node.
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
- * timer (RFC 6206), which goes quiet while they agree. See distribution.md, run control.
+ * timer (RFC 6206), which goes quiet while they agree. See distribution.md, run control. Frames go out through the
+ * board's `Airtime`, from two sources: `commands` and `neighbours`.
  */
 class Device {
   public:
     enum class Receive { Accepted, Duplicate, Rejected };
     static constexpr std::uint8_t push_ttl = 2;
-    std::function<void(const std::vector<std::uint8_t>&)> send;
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
     std::string _error;
 
     /**
@@ -33,7 +33,8 @@ class Device {
            std::function<void(std::uint64_t)> authorize)
         : m_authorize_root_session(std::move(authorize)),
           m_control(chronicler::Chronicler::load_or_create(control, 1, false)), m_journal_flash(journal),
-          m_writer(writer), m_limit(limit), m_is_root(is_root), m_random(random), m_trickle(std::move(random)) {
+          m_writer(writer), m_limit(limit), m_is_root(is_root), m_random(random), m_trickle(std::move(random)),
+          m_commands(*this), m_neighbours(*this) {
         if (m_control.size()) {
             if (stored_format(m_control) != control_format)
                 throw std::runtime_error("unsupported run-control journal; clear legacy storage explicitly");
@@ -48,6 +49,9 @@ class Device {
         m_restarted = commands_session();
         m_clock.passed(earliest_time(), 0);
     }
+
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
 
     /**
      * @brief Erase the journal, then run control, written in a format this firmware refuses.
@@ -83,7 +87,7 @@ class Device {
             next.root = m_writer;
             next.timeline = {};
         } else if (next.timeline.running()) {
-            next.timeline.toggle(m_clock.now(local_ms));
+            operator_toggle(next.timeline, local_ms);
         }
 
         command(std::move(next), local_ms);
@@ -116,26 +120,39 @@ class Device {
         return receive_register(bytes, now, sender);
     }
 
+    /// Keeps the clock and the Trickle timer; what falls due is sent when `neighbours` is asked.
     void poll(std::uint64_t now) {
         poll_clock(now);
 
         if (m_register.seq == 0)
             return;
 
-        const auto turn = m_trickle.turn(now);
-        const auto time = m_clock.stamp(now);
+        // The latest turn decides; a frame not sent by then gives way to it.
+        if (const auto turn = m_trickle.turn(now)) {
+            m_register_due = *turn;
+            m_announce_due = m_announce;
+        }
+    }
 
-        if (!send_nearby)
-            return;
+    /**
+     * @brief Any frame arrived from a neighbour, so this device is not alone.
+     *
+     * Only a device that has heard nobody for `TrickleConfig::lonely_after_ms` says hello often. Neighbours that agree
+     * stay quiet, so registers alone would leave a board beside one agreeing neighbour lonely, sending every 250 ms.
+     */
+    void heard(std::uint64_t local_ms) {
+        m_trickle.heard(local_ms);
+    }
 
-        if (turn && *turn)
-            send_nearby(encode(RegisterPacket{.state = m_register, .time = time}));
+    /// The root's latest command, pushed once by Flood (`push_ttl`); `Airtime::Priority::Command`.
+    Airtime::Source& commands() {
+        return m_commands;
+    }
 
-        if (turn && m_announce && commands_session() && time != 0)
-            send_nearby(encode(
-                ClockAnnouncement{.root = m_writer, .run = m_register.run, .seq = m_register.seq, .time = time}));
-
-        forward_clock(now);
+    /// The register, the root's clock announcements and those passed on, to neighbours only;
+    /// `Airtime::Priority::Register`.
+    Airtime::Source& neighbours() {
+        return m_neighbours;
     }
 
     /**
@@ -234,6 +251,19 @@ class Device {
     static constexpr std::uint64_t forward_window_ms = 500;
 
   private:
+    /// One of the device's airtime sources.
+    template <bool Commands> class Sender final : public Airtime::Source {
+      public:
+        explicit Sender(Device& device) : m_device(device) {}
+
+        std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
+            return Commands ? m_device.transmit_command(local_ms, output) : m_device.transmit_nearby(local_ms, output);
+        }
+
+      private:
+        Device& m_device;
+    };
+
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
@@ -263,6 +293,11 @@ class Device {
     unsigned m_clock_copies = 0;               ///< Copies of it heard, the first included.
     std::optional<std::uint64_t> m_forward_ms; ///< When to pass it on, unless enough copies were heard by then.
     std::size_t m_forwarded = 0;
+    bool m_push_due = false;     ///< A command not pushed yet.
+    bool m_register_due = false; ///< The Trickle timer's turn came and found too few agreeing neighbours.
+    bool m_announce_due = false; ///< The root's clock announcement for this Trickle interval.
+    Sender<true> m_commands;
+    Sender<false> m_neighbours;
 
     static std::vector<std::uint8_t> last_record(const chronicler::Chronicler& log) {
         std::vector<std::uint8_t> bytes(log.entry_size(log.size() - 1));
@@ -305,9 +340,18 @@ class Device {
             return;
 
         auto next = m_register;
-        next.timeline.toggle(m_clock.now(local_ms));
+        operator_toggle(next.timeline, local_ms);
 
         command(std::move(next), local_ms);
+    }
+
+    /// An operator's start or pause. The last two boundaries are kept for a root restart's pause and the start
+    /// after it; see tet/docs/runtime.md#paused-events.
+    void operator_toggle(Timeline& timeline, std::uint64_t local_ms) {
+        if (timeline._boundaries.size() >= Timeline::operator_boundaries)
+            throw std::runtime_error("too many pauses in one run");
+
+        timeline.toggle(m_clock.now(local_ms));
     }
 
     /// A restarted root first asks its neighbours, so that it resumes the clock it defined before.
@@ -393,9 +437,7 @@ class Device {
         ++next.seq;
         adopt(std::move(next));
         m_trickle.reset(local_ms);
-
-        if (send)
-            send(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}));
+        m_push_due = true;
     }
 
     Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
@@ -480,18 +522,59 @@ class Device {
         return Receive::Accepted;
     }
 
+    static std::optional<Airtime::Frame> write(const std::vector<std::uint8_t>& bytes, std::span<std::uint8_t> output,
+                                               bool nearby) {
+        if (bytes.size() > output.size())
+            throw std::runtime_error("run-control frame exceeds the airtime frame");
+
+        std::copy(bytes.begin(), bytes.end(), output.begin());
+        return Airtime::Frame{.bytes = bytes.size(), .nearby = nearby};
+    }
+
+    std::optional<Airtime::Frame> transmit_command(std::uint64_t local_ms, std::span<std::uint8_t> output) {
+        if (!m_push_due)
+            return std::nullopt;
+
+        m_push_due = false;
+        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}), output, false);
+    }
+
+    /// The register at its turn, then the root's clock announcement, then one heard that is due to be passed on.
+    std::optional<Airtime::Frame> transmit_nearby(std::uint64_t local_ms, std::span<std::uint8_t> output) {
+        if (m_register.seq == 0)
+            return std::nullopt;
+
+        const auto time = m_clock.stamp(local_ms);
+
+        if (m_register_due) {
+            m_register_due = false;
+            return write(encode(RegisterPacket{.state = m_register, .time = time}), output, true);
+        }
+
+        if (m_announce_due) {
+            m_announce_due = false;
+
+            if (m_announce && commands_session() && time != 0)
+                return write(encode(ClockAnnouncement{
+                                 .root = m_writer, .run = m_register.run, .seq = m_register.seq, .time = time}),
+                             output, true);
+        }
+
+        return forward_clock(local_ms, output);
+    }
+
     /// Pass the latest clock announcement on, unchanged, at its turn, unless enough boards around already did.
-    void forward_clock(std::uint64_t local_ms) {
+    std::optional<Airtime::Frame> forward_clock(std::uint64_t local_ms, std::span<std::uint8_t> output) {
         if (!m_forward_ms || local_ms < *m_forward_ms)
-            return;
+            return std::nullopt;
 
         m_forward_ms.reset();
 
         if (m_clock_copies >= forward_redundancy)
-            return;
+            return std::nullopt;
 
-        send_nearby(encode(m_heard_clock));
         ++m_forwarded;
+        return write(encode(m_heard_clock), output, true);
     }
 
     /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a

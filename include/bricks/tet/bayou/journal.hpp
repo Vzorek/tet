@@ -98,6 +98,12 @@ class NativeJournal {
         return static_cast<NativeJournal*>(context)->append(record, now);
     }
 
+    /// Whether `persist` would take the record now as far as the image is concerned; it writes nothing.
+    static bool room(void* context, const RecordType& record, std::uint32_t now) {
+        Staged staged;
+        return static_cast<NativeJournal*>(context)->stage(record, now, staged) != WriteResult::Full;
+    }
+
     template <class ReplicaType>
     bool recover(ReplicaType& replica) noexcept
         requires(SetupWords == 0)
@@ -278,6 +284,7 @@ class NativeJournal {
             if (used != 0)
                 m_journal.checkpoint(buffer.first(used));
 
+            m_log_full = false;
             return WriteResult::Accepted;
         } catch (const BayouJournal::CapacityError&) {
             return WriteResult::Full;
@@ -357,6 +364,7 @@ class NativeJournal {
                 return WriteResult::Full;
 
             m_journal.checkpoint(buffer.first(used));
+            m_log_full = false;
             if (!replica.apply_compaction(snapshot)) {
                 m_fault = true;
                 return WriteResult::Fault;
@@ -433,6 +441,14 @@ class NativeJournal {
         return m_reserve_bytes;
     }
 
+    /**
+     * Whether the last append was refused because the log, not the image, ran out of space: only then can rewriting
+     * the image with `checkpoint` make room.
+     */
+    bool log_full() const {
+        return m_log_full;
+    }
+
     /** Receipt-clock lower bound for the caller's first live tick after recovery. */
     std::uint32_t last_record_time() const {
         return m_last_record_time;
@@ -458,6 +474,7 @@ class NativeJournal {
     bool m_compact_image = false;
     std::uint32_t m_last_record_time = 0;
     bool m_fault = false;
+    bool m_log_full = false;
     bool m_archive_identity_ready = false;
 
     static std::array<std::uint8_t, context_bytes> context_for(const Epoch<Members>& epoch, Origin local) {
@@ -717,7 +734,17 @@ class NativeJournal {
         return {*packet, now};
     }
 
-    WriteResult append(const RecordType& record, std::uint32_t now) noexcept {
+    /// A record encoded in the scratch buffer with the accounting it would leave.
+    struct Staged {
+        std::size_t bytes = 0; ///< Context prefix included.
+        std::size_t image = 0;
+        std::size_t pending = 0;
+        std::size_t reserve = 0;
+        std::size_t commits = 0;
+    };
+
+    /// Encode a record and check that the image and the compact checkpoint would both still fit with it.
+    WriteResult stage(const RecordType& record, std::uint32_t now, Staged& out) noexcept {
         if (!m_owner || m_fault)
             return WriteResult::Fault;
 
@@ -730,36 +757,49 @@ class NativeJournal {
         if (!size)
             return WriteResult::Full;
 
-        auto pending = m_pending_commits;
-        auto reserve = m_reserve_bytes;
-        auto commits = m_commit_bytes;
+        Staged staged{.bytes = prefix + *size,
+                      .image = m_image_bytes + prefix + *size,
+                      .pending = m_pending_commits,
+                      .reserve = m_reserve_bytes,
+                      .commits = m_commit_bytes};
         if (const auto* operation = std::get_if<typename Codec::Record>(&record)) {
-            ++pending;
-            reserve += commit_reserve(operation->id);
+            ++staged.pending;
+            staged.reserve += commit_reserve(operation->id);
         } else if (const auto* commit = std::get_if<Commit>(&record)) {
             const auto owed = commit_reserve(commit->id);
-            if (pending == 0 || reserve < owed)
+            if (staged.pending == 0 || staged.reserve < owed)
                 return WriteResult::Fault;
 
-            --pending;
-            reserve -= owed;
-            commits += *size;
+            --staged.pending;
+            staged.reserve -= owed;
+            staged.commits += *size;
         }
 
         // The compact checkpoint must fit with this record too, or no later compaction could free the window.
-        const auto image = m_image_bytes + prefix + *size;
-        if (!fits_image(image, reserve) || !fits_image(compact_image_bytes(image, commits), reserve))
+        if (!fits_image(staged.image, staged.reserve) ||
+            !fits_image(compact_image_bytes(staged.image, staged.commits), staged.reserve))
             return WriteResult::Full;
 
+        out = staged;
+        return WriteResult::Accepted;
+    }
+
+    WriteResult append(const RecordType& record, std::uint32_t now) noexcept {
+        Staged staged;
+        if (const auto result = stage(record, now, staged); result != WriteResult::Accepted)
+            return result;
+
         try {
-            m_journal.append(scratch.first(prefix + *size));
-            m_image_bytes = image;
-            m_pending_commits = pending;
-            m_reserve_bytes = reserve;
-            m_commit_bytes = commits;
+            m_journal.append(std::span(m_scratch).first(staged.bytes));
+            m_image_bytes = staged.image;
+            m_pending_commits = staged.pending;
+            m_reserve_bytes = staged.reserve;
+            m_commit_bytes = staged.commits;
             m_last_record_time = now;
+            m_log_full = false;
             return WriteResult::Accepted;
         } catch (const BayouJournal::CapacityError&) {
+            m_log_full = true;
             return WriteResult::Full;
         } catch (...) {
             m_fault = true;

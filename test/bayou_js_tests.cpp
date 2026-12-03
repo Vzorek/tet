@@ -869,6 +869,86 @@ void discarding(const Stored& package) {
     require(restored.discarded(commits[1].id) && restored.committed(1) == commits[1]);
 }
 
+/**
+ * What a board pays for its own history (mini-root session, pausable schedule game). Each press executes once however
+ * many presses wait, a press refused by a full journal executes nothing and writes nothing, and once the root's clock
+ * covers the backlog the board commits it, skipping every third press, while no poll executes more than
+ * `execution_budget` operations. Before, every admission and every commit replayed the whole window.
+ */
+void budgeted_commitment(const Stored& package) {
+    constexpr std::uint32_t press = 1;
+    constexpr std::size_t presses = 1;
+    const auto owned = package.load("player");
+    auto& game = *owned;
+    bool known = false;
+    using Mode = bayou::OwnerSessionConfig::Mode;
+    const bayou::OwnerSessionConfig config{
+        .epoch = {.epoch = 42, .members = {1, 2}, .authority = 1},
+        .local = 1,
+        .class_id = static_cast<std::uint32_t>(*package.index.find_class("player") + 1),
+        .package_id = package.id,
+        .setup = {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 42},
+        .commitment = bayou::solo_commitment,
+        .can_forget = [](void*, const Replica::OperationType&) { return true; },
+        .mode = Mode::Solo,
+        .discard_paused = [&](bayou::TimePoint created, bayou::TimePoint) -> std::optional<bool> {
+            if (!known)
+                return std::nullopt;
+
+            return created / 10 % 3 == 0;
+        }};
+
+    esp_partition_t flash(16 * 4096);
+    auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+    bayou::DeviceSession session(game, log, config);
+    const auto& history = session.replica();
+    bayou::TimePoint now = 1000;
+    std::uint32_t made = 0;
+    std::uint32_t kept = 0;
+
+    for (; made < 40; ++made) {
+        const auto executions = history.executions();
+        const auto calls = game.logic_calls();
+        now += 10;
+        require(session.submit({press}, now, now) == bayou::Result::Applied);
+
+        // At most five calls into the logic: the admission guard (guard and action on a copy), then the one execution
+        // (the same two to check, and the action again to apply).
+        require(history.executions() - executions == 1 && game.logic_calls() - calls <= 5);
+        kept += now / 10 % 3 != 0;
+    }
+
+    require(history.retained_operations() == 40 && history.progress().committed == 0);
+
+    // Undecided, nothing can be freed: once the journal is full, a press is refused before anything executes.
+    for (now += 10; session.submit({press}, now, now) == bayou::Result::Applied; now += 10) {
+        kept += now / 10 % 3 != 0;
+        ++made;
+    }
+
+    const auto executions = history.executions();
+    const auto calls = game.logic_calls();
+    now += 10;
+    require(session.submit({press}, now, now) == bayou::Result::Full);
+    require(history.executions() == executions && game.logic_calls() == calls);
+
+    // The root's clock covers the backlog: it is committed within the budget of every poll.
+    known = true;
+    std::size_t polls = 0;
+    std::uint64_t worst = 0;
+    while (history.progress().committed < made || !history.current()) {
+        const auto before = history.executions();
+        session.maintain(now += 20);
+        worst = std::max(worst, history.executions() - before);
+        require(++polls < 200);
+    }
+
+    require(worst <= bayou::execution_budget && history.retained_operations() < 8);
+    require(history.view() == history.committed_view() && history.view()[presses] == kept);
+    std::cout << "budgeted commitment: " << made << " presses, " << polls << " polls, at most " << worst
+              << " executions per poll\n";
+}
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
@@ -900,6 +980,7 @@ int main(int argc, char** argv) {
     timers(stored(ids[3]));
     scheduling(stored(ids[4]));
     discarding(stored(ids[5]));
+    budgeted_commitment(stored(ids[5]));
     std::cout << "runtime JS combat/recovery and economy/stable ledger passed; arena=" << Game::arena_bytes
               << " native_game=" << sizeof(Game) << " replica=" << sizeof(Replica) << '\n';
 }

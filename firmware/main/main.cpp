@@ -25,6 +25,7 @@
 #include <deque>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -371,7 +372,10 @@ class Console {
     });
 
     const bool is_root = load_is_root();
-    Node node(storage(), device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
+    // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
+    const auto owned =
+        std::make_unique<Node>(storage(), device_mac(), hardware, Router::max_payload_size, is_root, random_u64);
+    auto& node = *owned;
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
         if (reach.isolated)

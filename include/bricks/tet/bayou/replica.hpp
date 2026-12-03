@@ -79,6 +79,8 @@ class Replica {
     using OperationType = Operation<Payload, Members>;
     using RecordType = Record<Payload, Members>;
     using Persist = WriteResult (*)(void*, const RecordType&, TimePoint);
+    /// Whether the journal would accept a record now, without writing it.
+    using Room = bool (*)(void*, const RecordType&, TimePoint);
 
     struct Compaction {
         State committed_state{};
@@ -113,6 +115,14 @@ class Replica {
     void bind_discard(Discard discard, void* context) {
         m_discard = discard;
         m_discard_context = context;
+    }
+
+    /**
+     * Ask the journal, before executing anything, whether it would hold an operation; it is asked with the journal
+     * context given at construction. Without it a refusal is known only once the operation was executed.
+     */
+    void bind_room(Room room) {
+        m_room = room;
     }
 
     Replica(Epoch<Members> epoch, Origin local, App app, std::array<Lattice, Targets> targets = {},
@@ -191,6 +201,7 @@ class Replica {
         m_app.initial = state;
         m_committed_state = state;
         m_view = state;
+        m_rebuild.reset();
         m_initialized = true;
         return true;
     }
@@ -203,9 +214,39 @@ class Replica {
         return m_local;
     }
 
+    /// The tentative view. Completes a pending rebuild first, which executes every operation it still lacks.
     const State& view() const {
         require_initial_state();
+        fold(unbounded);
         return m_view;
+    }
+
+    /**
+     * The view as last completed, without executing anything: equals view() unless a rebuild is pending, which lags it
+     * behind commits and operations admitted out of order. For presentation that must not block.
+     */
+    const State& last_view() const {
+        require_initial_state();
+        return m_view;
+    }
+
+    /// Whether the view is complete, with no rebuild pending.
+    bool current() const {
+        return !m_rebuild;
+    }
+
+    /**
+     * Continue a pending rebuild of the view, executing at most `budget` operations. Returns whether the view is
+     * complete. See tet/docs/replication.md#cost-of-admission-and-commitment.
+     */
+    bool refresh(std::size_t budget) {
+        require_initial_state();
+        return fold(budget);
+    }
+
+    /// Operations executed against a state so far, counting each guard and action pair once. For work budgets.
+    std::uint64_t executions() const {
+        return m_executions;
     }
 
     const State& committed_view() const {
@@ -403,6 +444,14 @@ class Replica {
 
         operation.id = {.origin = m_local, .sequence = operation.dependencies[m_local] + 1};
         ++operation.timestamp;
+
+        // Refuse a record the journal cannot hold before executing anything.
+        if (m_size == Capacity || !has_room(operation, now))
+            return Result::Full;
+
+        // The guard and the new operation need the complete view; a pending rebuild finishes here.
+        fold(unbounded);
+
         if (m_app.admit && !m_app.admit(m_view, payload, execution_context(operation)))
             return Result::Invalid;
 
@@ -713,6 +762,7 @@ class Replica {
         m_base = plan;
         m_committed_state = plan.committed_state;
         m_view = plan.committed_state;
+        m_rebuild.reset();
         m_greatest_commit = {.timestamp = plan.greatest_timestamp,
                              .origin = plan.greatest_id.origin,
                              .sequence = plan.greatest_id.sequence};
@@ -792,13 +842,22 @@ class Replica {
     std::size_t m_seal_size = 0;
     TimePoint m_now = 0;
     State m_committed_state;
-    State m_view;
     struct OrderKey {
         std::uint32_t timestamp;
         Origin origin;
         std::uint32_t sequence;
         auto operator<=>(const OrderKey&) const = default;
     };
+    /// A view being rebuilt from the committed state, one operation at a time in tentative order.
+    struct Rebuild {
+        State state;
+        std::optional<OrderKey> last; ///< The last operation folded into `state`; empty before the first.
+    };
+    // The view is a cache of the committed state plus the tentative operations: view() completes it on demand.
+    mutable State m_view;
+    mutable std::optional<Rebuild> m_rebuild;
+    mutable std::uint64_t m_executions = 0;
+    Room m_room = nullptr;
     Compaction m_base{};
     OrderKey m_greatest_commit{};
     bool m_valid = false;
@@ -1140,7 +1199,9 @@ class Replica {
                 .owner_identity = m_app.owner_scoped ? m_epoch.members.back() : 0};
     }
 
-    State execute(State state, const OperationType& operation, OrderKey greatest) const {
+    /// Execute one operation in place. Late against `greatest`, the greatest committed operation.
+    void execute(State& state, const OperationType& operation, OrderKey greatest) const {
+        ++m_executions;
         const bool late = order_key(operation) < greatest;
         auto context = execution_context(operation, late);
         const bool passes = !m_app.check || m_app.check(state, operation.payload, context);
@@ -1152,20 +1213,63 @@ class Replica {
         } else if (passes) {
             m_app.apply(state, operation.payload, context);
         }
-
-        return state;
     }
 
-    State replay(State state, OrderKey greatest, std::size_t size, const std::array<bool, Capacity>& ready,
-                 std::optional<Index> pending_commit = std::nullopt) const {
-        const auto order = ordered(size);
-        for (std::size_t i = 0; i < size; ++i) {
-            const auto index = order[i];
-            if (ready[index] && !m_records[index].committed && index != pending_commit)
-                state = execute(state, m_records[index].operation, greatest);
+    static constexpr std::size_t unbounded = std::numeric_limits<std::size_t>::max();
+
+    /// The view's operations: ready and not committed.
+    bool tentative(std::size_t index) const {
+        return m_records[index].ready && !m_records[index].committed;
+    }
+
+    /// The first tentative operation in order after `after`, or after none.
+    std::optional<Index> next_tentative(std::optional<OrderKey> after) const {
+        std::optional<Index> next;
+        for (std::size_t i = 0; i < m_size; ++i) {
+            if (!tentative(i))
+                continue;
+
+            const auto key = order_key(m_records[i].operation);
+            if ((!after || *after < key) && (!next || key < order_key(m_records[*next].operation)))
+                next = static_cast<Index>(i);
         }
 
-        return state;
+        return next;
+    }
+
+    /// Start the view again from the committed state; the next fold executes every tentative operation.
+    void restart_view() {
+        m_rebuild = Rebuild{.state = m_committed_state, .last = std::nullopt};
+    }
+
+    /**
+     * Continue a pending rebuild, executing at most `budget` operations; the view is complete once no tentative
+     * operation is left after the last one folded. An exception leaves the rebuild where it was.
+     */
+    bool fold(std::size_t budget) const {
+        if (!m_rebuild)
+            return true;
+
+        for (;;) {
+            const auto next = next_tentative(m_rebuild->last);
+            if (!next) {
+                m_view = m_rebuild->state;
+                m_rebuild.reset();
+                return true;
+            }
+
+            if (budget == 0)
+                return false;
+
+            const auto& operation = m_records[*next].operation;
+            execute(m_rebuild->state, operation, m_greatest_commit);
+            m_rebuild->last = order_key(operation);
+            --budget;
+        }
+    }
+
+    bool has_room(const OperationType& operation, TimePoint now) const {
+        return !m_room || !m_persist || m_room(m_journal, RecordType{operation}, now);
     }
 
     void grow_ledger() {
@@ -1339,7 +1443,35 @@ class Replica {
             }
         }
 
-        auto view = replay(m_committed_state, m_greatest_commit, size, ready);
+        if (!recovering && !has_room(operation, now))
+            return Result::Full;
+
+        // Operations this one makes ready, the operation itself included, join the view. When they all come after
+        // every operation already in it, as an owner's own new operation does, executing them on the view gives
+        // exactly what replaying the whole window would; otherwise the view is rebuilt.
+        std::optional<OrderKey> view_last;
+        std::optional<OrderKey> joining_first;
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto key = order_key(m_records[i].operation);
+            if (i < m_size && tentative(i))
+                view_last = std::max(view_last.value_or(key), key);
+            else if (ready[i] && !m_records[i].committed)
+                joining_first = std::min(joining_first.value_or(key), key);
+        }
+
+        const bool in_order = joining_first && (!view_last || *view_last < *joining_first);
+        std::optional<State> view;
+        if (in_order && !m_rebuild) {
+            view = m_view;
+            for (std::size_t i = 0; i < size; ++i) {
+                const auto index = order[i];
+                const bool joins =
+                    ready[index] && !m_records[index].committed && (index == m_size || !tentative(index));
+                if (joins)
+                    execute(*view, m_records[index].operation, m_greatest_commit);
+            }
+        }
+
         const auto outcome = persist(operation, now, recovering);
         if (outcome != Result::Applied)
             return outcome;
@@ -1349,7 +1481,13 @@ class Replica {
         for (std::size_t i = 0; i < size; ++i)
             m_records[i].ready = ready[i];
 
-        m_view = view;
+        if (view)
+            m_view = *view;
+        else if (joining_first && !m_rebuild)
+            restart_view();
+        else if (joining_first && m_rebuild->last && *joining_first < *m_rebuild->last)
+            restart_view();
+
         grow_ledger();
         m_now = now;
         return Result::Applied;
@@ -1454,17 +1592,26 @@ class Replica {
 
         // A skipped operation leaves the committed state as it was. It still takes its place in the committed order,
         // so the late-ordering frontier is that of every committed operation, as compaction records it.
-        auto state = m_committed_state;
-        const auto greatest = std::max(m_greatest_commit, order_key(entry.operation));
+        //
+        // When the operation is the first in the view's order and executes, the view already holds its effect, executed
+        // against the same state with the same lateness, and every operation after it stays late exactly when it was:
+        // the view stands, and the committed state needs one execution, or none when the view holds nothing else. Any
+        // other commit rebuilds the view; see tet/docs/replication.md#cost-of-admission-and-commitment.
+        const auto key = order_key(entry.operation);
+        const auto greatest = std::max(m_greatest_commit, key);
+        const bool first = next_tentative(std::nullopt) == index;
+        const bool only = first && !next_tentative(key);
+        const bool view_stands = first && !commit.discarded;
 
-        if (!commit.discarded)
-            state = execute(m_committed_state, entry.operation, m_greatest_commit);
-
-        std::array<bool, Capacity> ready{};
-        for (std::size_t i = 0; i < m_size; ++i)
-            ready[i] = m_records[i].ready;
-
-        auto view = replay(state, greatest, m_size, ready, index);
+        std::optional<State> state;
+        if (!commit.discarded) {
+            if (only && !m_rebuild) {
+                state = m_view;
+            } else {
+                state = m_committed_state;
+                execute(*state, entry.operation, m_greatest_commit);
+            }
+        }
 
         const auto outcome = persist(commit, now, recovering);
         if (outcome != Result::Applied)
@@ -1476,8 +1623,16 @@ class Replica {
         m_records[*index].discarded = commit.discarded;
         m_commits[m_commit_size++] = *index;
         m_greatest_commit = greatest;
-        m_committed_state = state;
-        m_view = view;
+        if (state)
+            m_committed_state = *state;
+
+        // A pending rebuild that already folded this operation continues. One that has not holds only operations
+        // committed since it started, so it holds the previous committed state, and starts again from this one.
+        if (!view_stands)
+            restart_view();
+        else if (m_rebuild && (!m_rebuild->last || *m_rebuild->last < key))
+            restart_view();
+
         m_now = now;
         return Result::Applied;
     }

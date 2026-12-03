@@ -475,7 +475,8 @@ class Library {
                 continue;
 
             const auto head = read(item.id, 0, 4);
-            const auto length = detail::Reader{.bytes = head, .offset = 2}.get(2);
+            // A two-byte length always fits size_t.
+            const auto length = static_cast<std::size_t>(detail::Reader{.bytes = head, .offset = 2}.get(2));
             const auto rest = read(item.id, 4, length + 4);
             detail::Reader in{.bytes = rest, .offset = length};
             const std::pair candidate{static_cast<std::uint32_t>(in.get(4)), item.id};

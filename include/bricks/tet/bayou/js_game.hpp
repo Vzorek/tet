@@ -29,6 +29,15 @@ struct BoardTime {
     std::uint32_t game = 0; ///< Game time: how long the run has been running, by this board's timeline.
 };
 
+/// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
+enum class FieldScope : std::uint8_t { Local = 1, Neighborhood = 2, Global = 3, Environment = 4 };
+
+/// A field's numeric code (owner class × 65536 + field code) and its declared scope.
+struct FieldDescription {
+    std::uint32_t code = 0;
+    FieldScope scope = FieldScope::Local;
+};
+
 /**
  * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
  * are firmware capacity limits, never game schemas. Only compiler-generated
@@ -37,7 +46,8 @@ struct BoardTime {
  * tet/docs/bayou-runtime.md#native-execution-boundary.
  *
  * The instance must outlive its applications and is serialized with their
- * replicas. Exceptions abort the caller's staged replay before persistence.
+ * replicas. An exception aborts an admission or commit before persistence; one during a rebuild of the view leaves
+ * the rebuild where it was.
  */
 template <std::size_t Fields = device_limits::fields, std::size_t Words = device_limits::payload_words,
           std::size_t Events = device_limits::events, std::size_t Targets = device_limits::targets,
@@ -172,6 +182,16 @@ class JsGame {
 
     std::size_t event_count() const {
         return m_event_count;
+    }
+
+    /// Scalar field `index` (a state index): its code and scope.
+    FieldDescription field(std::size_t index) const {
+        return describe(m_fields.at(index));
+    }
+
+    /// Monotonic field `index` (a ledger target): its code and scope.
+    FieldDescription target(std::size_t index) const {
+        return describe(m_target_definitions.at(index));
     }
 
     App application() {
@@ -337,6 +357,11 @@ class JsGame {
         return m_creation;
     }
 
+    /// Calls into the game logic's event handler so far, guards and actions each counted; for measuring replay work.
+    std::uint64_t logic_calls() const {
+        return m_logic_calls;
+    }
+
     /// Session clock at which a valid event was created, in a game that records it.
     std::optional<TimePoint> created(const Payload& payload) const {
         const auto index = creation_word(payload);
@@ -403,6 +428,7 @@ class JsGame {
         SetupField field{};
         bool external = false;
         bool readonly = false;
+        FieldScope scope = FieldScope::Local;
     };
 
     static constexpr std::uint16_t no_due_field = 0xffff;
@@ -461,6 +487,7 @@ class JsGame {
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
+    std::uint64_t m_logic_calls = 0;
 
     static std::uint32_t word(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0xffffffffu || std::floor(value) != value)
@@ -480,8 +507,12 @@ class JsGame {
             throw std::runtime_error("game logic cannot register an adapter or renderer");
     }
 
+    /// Nine words, or ten with the scope; code built before scopes were emitted declares none, which reads as local
+    /// (environment for an external field).
     static Definition read_definition(jac::Array data) {
-        if (data.length() != 9)
+        const auto length = data.length();
+
+        if (length != 9 && length != 10)
             throw std::runtime_error("invalid field definition");
 
         auto at = [&](unsigned index) { return word(data.get<double>(index)); };
@@ -489,10 +520,19 @@ class JsGame {
             .code = at(6),
             .bounds = {.min = at(1), .max = at(2)},
             .initializer = {.kind = static_cast<InitKind>(at(3)), .first = at(4), .last = at(5)}};
-        if (at(3) > 2 || at(7) > 1 || at(8) > 1 || !valid_setup(std::span(&definition, 1)))
+        const auto scope = length == 10 ? at(9) : at(7) != 0 ? 4 : 1;
+
+        if (at(3) > 2 || at(7) > 1 || at(8) > 1 || scope < 1 || scope > 4 || !valid_setup(std::span(&definition, 1)))
             throw std::runtime_error("invalid setup definition");
 
-        return {.field = definition, .external = at(7) != 0, .readonly = at(8) != 0};
+        return {.field = definition,
+                .external = at(7) != 0,
+                .readonly = at(8) != 0,
+                .scope = static_cast<FieldScope>(scope)};
+    }
+
+    static FieldDescription describe(const Definition& definition) {
+        return {.code = definition.field.code, .scope = definition.scope};
     }
 
     /**
@@ -826,10 +866,14 @@ class JsGame {
         m_context = context;
         m_valid = true;
         m_machine.resetWatchdog();
-        if (phase == 0 && !m_handler->template call<bool>(payload[0], 0))
-            return false;
+        if (phase == 0) {
+            ++m_logic_calls;
+            if (!m_handler->template call<bool>(payload[0], 0))
+                return false;
+        }
 
         m_mutable = true;
+        ++m_logic_calls;
         if (!m_handler->template call<bool>(payload[0], phase == 0 ? 1u : phase) || !m_valid)
             return false;
 

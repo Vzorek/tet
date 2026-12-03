@@ -47,7 +47,8 @@ struct SetupProblem {
         if (!mac)
             return text;
 
-        char device[13];
+        // Twelve digits for a 48-bit MAC; room for all sixteen of a wider value, which is printed whole.
+        char device[17];
         std::snprintf(device, sizeof(device), "%012llx", static_cast<unsigned long long>(mac));
         return std::string("device ") + device + ": " + text;
     }

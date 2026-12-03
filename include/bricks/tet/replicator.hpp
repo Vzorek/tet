@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/airtime.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/wire.hpp"
 
@@ -27,8 +28,11 @@ namespace bricks::tet {
  * Advertise 'A', u8 version, u64 mac, str8 hardware, u8 root, u8 count x {u8 kind, u64 id};
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
+ *
+ * Every frame goes out through the board's `Airtime` as its transfer source (`Airtime::Priority::Transfer`), which
+ * gets the tokens session traffic leaves and at least one in four; see tet/docs/distribution.md#replication.
  */
-class Replicator {
+class Replicator final : public Airtime::Source {
   public:
     static constexpr std::uint8_t advertise_magic = 'A';
     static constexpr std::uint8_t want_magic = 'W';
@@ -43,8 +47,7 @@ class Replicator {
         std::uint64_t heard_ms;
     };
 
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby; ///< Broadcasts to neighbours; may be empty.
-    std::map<std::uint64_t, Peer> _peers;                              ///< By MAC.
+    std::map<std::uint64_t, Peer> _peers; ///< By MAC.
 
     /**
      * @param mac Identity of this device.
@@ -93,19 +96,39 @@ class Replicator {
     }
 
     /**
-     * @brief Advertise, ask for missing objects and serve others.
+     * @brief Forget stale offers and start or drop assemblies for what is wanted now.
      */
-    void poll(std::uint64_t now) {
-        if (now >= m_next_advertise_ms) {
-            m_next_advertise_ms = now + s_advertise_period_ms + jitter(s_advertise_period_ms / 4);
-            advertise();
-        }
-
+    void update(std::uint64_t now) {
         std::erase_if(m_offers, [&](const auto& offer) {
             return m_library.contains(offer.first) || now > offer.second + s_offer_timeout_ms;
         });
-        ask(now);
-        serve(now);
+
+        const auto ids = wanted();
+
+        std::erase_if(m_assemblies,
+                      [&](const auto& entry) { return std::find(ids.begin(), ids.end(), entry.first) == ids.end(); });
+
+        for (const auto id : ids)
+            m_assemblies.try_emplace(id);
+    }
+
+    /**
+     * @brief One frame when a token is free: an advert when due, else a want for a missing object, else a chunk
+     * another device asked for.
+     */
+    std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
+        if (now >= m_next_advertise_ms) {
+            m_next_advertise_ms = now + s_advertise_period_ms + jitter(s_advertise_period_ms / 4);
+            return write(advertise(), output);
+        }
+
+        if (auto frame = ask(now))
+            return write(*frame, output);
+
+        if (auto frame = serve(now))
+            return write(*frame, output);
+
+        return std::nullopt;
     }
 
   private:
@@ -131,7 +154,6 @@ class Replicator {
     static constexpr std::uint64_t s_max_want_period_ms = 3000;
     static constexpr std::uint64_t s_full_retry_ms = 10'000;
     static constexpr std::uint64_t s_serve_jitter_ms = 60;
-    static constexpr std::size_t s_chunks_per_poll = 2;
     static constexpr std::size_t s_max_assemblies = 2; ///< Objects fetched at once, as they are assembled in RAM.
     static constexpr std::size_t s_max_offers = 64;
     static constexpr std::size_t s_max_rejected = 64;
@@ -162,13 +184,16 @@ class Replicator {
         return (size + chunk_size() - 1) / chunk_size();
     }
 
-    void transmit(const std::vector<std::uint8_t>& bytes) const {
-        if (send_nearby)
-            send_nearby(bytes);
+    static std::optional<Airtime::Frame> write(const std::vector<std::uint8_t>& bytes, std::span<std::uint8_t> output) {
+        if (bytes.size() > output.size())
+            throw std::runtime_error("cache frame exceeds the airtime frame");
+
+        std::copy(bytes.begin(), bytes.end(), output.begin());
+        return Airtime::Frame{.bytes = bytes.size(), .nearby = true};
     }
 
     /// One packet's worth of objects at a time, in turn.
-    void advertise() {
+    std::vector<std::uint8_t> advertise() {
         std::vector<std::uint8_t> out{advertise_magic, s_version};
         detail::put(out, m_mac, 8);
         detail::put_string(out, m_hardware, 1);
@@ -185,7 +210,7 @@ class Replicator {
             detail::put(out, item.id, 8);
         }
 
-        transmit(out);
+        return out;
     }
 
     void receive_advertise(detail::Reader& in, std::uint64_t now) {
@@ -229,22 +254,21 @@ class Replicator {
         return out;
     }
 
-    void ask(std::uint64_t now) {
-        const auto ids = wanted();
+    /// A want for the most important object whose next want is due.
+    std::optional<std::vector<std::uint8_t>> ask(std::uint64_t now) {
+        for (const auto id : wanted()) {
+            const auto it = m_assemblies.find(id);
 
-        std::erase_if(m_assemblies,
-                      [&](const auto& entry) { return std::find(ids.begin(), ids.end(), entry.first) == ids.end(); });
-
-        for (const auto id : ids) {
-            auto& assembly = m_assemblies[id];
-
-            if (now < assembly.next_want_ms)
+            if (it == m_assemblies.end() || now < it->second.next_want_ms)
                 continue;
 
+            auto& assembly = it->second;
             assembly.next_want_ms = now + assembly.retry_ms + jitter(assembly.retry_ms / 2);
             assembly.retry_ms = std::min(assembly.retry_ms * 2, s_max_want_period_ms);
-            transmit(want(id, assembly));
+            return want(id, assembly);
         }
+
+        return std::nullopt;
     }
 
     static std::vector<std::uint8_t> want(std::uint64_t id, const Assembly& assembly) {
@@ -292,13 +316,14 @@ class Replicator {
         }
     }
 
-    void serve(std::uint64_t now) {
-        for (std::size_t sent = 0; sent < s_chunks_per_poll; ++sent) {
+    /// A chunk that is due, or nothing.
+    std::optional<std::vector<std::uint8_t>> serve(std::uint64_t now) {
+        while (true) {
             const auto is_due = [&](const Pending& p) { return p.due_ms <= now; };
             const auto due = std::count_if(m_pending.begin(), m_pending.end(), is_due);
 
             if (due == 0)
-                return;
+                return std::nullopt;
 
             // At random, so that several holders share the work instead of all sending the same chunk.
             auto skipped = static_cast<std::ptrdiff_t>(m_random() % static_cast<std::uint64_t>(due));
@@ -318,7 +343,7 @@ class Replicator {
 
             const auto bytes = m_library.read(pending.id, pending.index * chunk_size(), chunk_size());
             out.insert(out.end(), bytes.begin(), bytes.end());
-            transmit(out);
+            return out;
         }
     }
 
