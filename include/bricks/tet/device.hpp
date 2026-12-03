@@ -128,6 +128,9 @@ class BasicDevice {
         if (m_register.seq == 0)
             return;
 
+        if (m_head_pending && now - *m_head_reset >= s_head_reset_ms)
+            head_news(now);
+
         // The latest turn decides; a frame not sent by then gives way to it.
         if (const auto turn = m_trickle.turn(now))
             m_register_due = *turn;
@@ -169,7 +172,7 @@ class BasicDevice {
             return;
 
         m_head = head;
-        m_trickle.reset(local_ms);
+        head_news(local_ms);
     }
 
     const GameClock& clock() const {
@@ -240,6 +243,9 @@ class BasicDevice {
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
+    /// A notification head difference resets the Trickle at most once per this (proposed): Flood pushes every
+    /// notice, so the register only backs pushes up, and resetting on every notice kept it at its fastest under input.
+    static constexpr std::uint64_t s_head_reset_ms = 5000;
     static constexpr std::uint32_t control_format = 0x33435942;
     std::function<void(std::uint64_t)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
@@ -257,6 +263,8 @@ class BasicDevice {
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
     Trickle m_trickle;
+    std::optional<std::uint64_t> m_head_reset; ///< When a head difference last reset the Trickle, in this run.
+    bool m_head_pending = false;               ///< A head difference since then, to reset for once the period ends.
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
     bool m_full = false;           ///< The journal refused a control or clock record in this run.
     bool m_push_due = false;       ///< A command not pushed yet.
@@ -495,6 +503,18 @@ class BasicDevice {
 
     /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
     /// neighbour with an older register or without a clock is answered at once. A newer one is adopted first.
+    /// A head difference: news for neighbours, reset for at once unless one did within `s_head_reset_ms`.
+    void head_news(std::uint64_t local_ms) {
+        if (m_head_reset && local_ms - *m_head_reset < s_head_reset_ms) {
+            m_head_pending = true;
+            return;
+        }
+
+        m_head_reset = local_ms;
+        m_head_pending = false;
+        m_trickle.reset(local_ms);
+    }
+
     void judge(const RegisterPacket& packet, std::uint64_t local_ms) {
         const auto& received = packet.state;
 
@@ -515,7 +535,12 @@ class BasicDevice {
             return;
         }
 
-        if (packet.head < m_head || (packet.time == 0 && m_clock._synchronized))
+        if (packet.head < m_head) {
+            head_news(local_ms);
+            return;
+        }
+
+        if (packet.time == 0 && m_clock._synchronized)
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);
@@ -590,6 +615,8 @@ class BasicDevice {
             m_full = false;
             m_event_floor = 0;
             m_head = 0;
+            m_head_reset.reset();
+            m_head_pending = false;
         }
 
         return true;

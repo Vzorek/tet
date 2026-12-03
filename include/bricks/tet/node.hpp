@@ -79,6 +79,9 @@ class Node {
     /// Broadcasts a packet to the network or to neighbours only; may be empty.
     std::function<void(const std::vector<std::uint8_t>&)> send;
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+
+    /// Told when a hard error stops a run, with the run and why, e.g. to keep it in the `FailureLog`; may be empty.
+    std::function<void(Error, std::uint64_t run, std::string_view problem)> on_failure;
     std::size_t _load_attempts = 0; ///< Load evaluations since boot, for diagnostics and tests.
     std::size_t _events = 0;        ///< Hardware inputs that became events since boot, for diagnostics.
 
@@ -592,6 +595,10 @@ class Node {
     /// Stops the game on this device until a new run: the run is unloaded, so nothing is input, sent or acknowledged.
     void fail(Error error, std::string problem) {
         m_error = error;
+
+        if (on_failure)
+            on_failure(error, m_run_id, problem);
+
         unload();
         settle(error == Error::Setup ? Status::Invalid : Status::Failed, std::move(problem));
     }

@@ -254,6 +254,10 @@ void missing_objects_are_retried(const Packages& packages) {
 /// A mini game built before the mini runtime (execution ABI 1) does not play: it is the hard error `Package`.
 void legacy_mini_packages_are_refused(const Packages& packages) {
     Board board(player_mac);
+    std::vector<std::pair<tet::Error, std::uint64_t>> told;
+    board.node->on_failure = [&](tet::Error error, std::uint64_t run, std::string_view) {
+        told.push_back({error, run});
+    };
     auto legacy = packages.mini;
     const auto abi = 2 + 2 + packages.mini_name.size() + 4 + 2;
     require(legacy[abi] == 2, "the mini package is built for the mini runtime");
@@ -268,6 +272,8 @@ void legacy_mini_packages_are_refused(const Packages& packages) {
     require(board.node->status() == Status::Failed && board.node->error() == tet::Error::Package &&
                 board.node->problem() == "rebuild this game: mini games run on the mini runtime",
             "an ABI 1 mini game is refused");
+    require(told.size() == 1 && told[0].first == tet::Error::Package && told[0].second == 1,
+            "and the failure is told once, with its run, e.g. for the failure log");
 }
 
 void deterministic_failures_wait_for_another_run(const Packages& packages) {

@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(tet_chronicler_host STATIC ../../chronicler/chronicler.cpp)
 target_include_directories(tet_chronicler_host PUBLIC ../include ../../chronicler/include ../../events/include
     ../../utility/include host_flash)
-foreach(storage_test chronicler_preserving_tests device_journal_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
+foreach(storage_test chronicler_preserving_tests device_journal_tests failure_log_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
     add_executable(${storage_test} ${storage_test}.cpp)
     target_link_libraries(${storage_test} PRIVATE tet_chronicler_host)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

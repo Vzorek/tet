@@ -73,6 +73,7 @@ async function packageRoot(project: string): Promise<"mini" | "full"> {
 test("runtime packages need the root of their kind; legacy games always need a full root", async () => {
   const examples: Record<string, "mini" | "full"> = {
     "mini-counter": "mini",
+    "mini-bench": "mini",
     "owner-combat": "full",
     scavenger: "full",
     "scoped-setup": "full",

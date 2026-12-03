@@ -21,6 +21,7 @@ class Board:
         self.name, self.path, self.log = name, path, log
         self.port, self.buffer, self.lines = None, '', []
         self.output, self.mac, self.fails = None, None, []
+        self.stamped = []  # (host monotonic seconds, line), to time what a board prints.
         self.error = None  # The hard error the board indicates (TET ERROR <Name>), until its next output.
 
     def flash(self, build, erase=False, reset='hard-reset', attempts=3):
@@ -91,6 +92,7 @@ class Board:
             if 'TET FAIL' in line or 'Guru Meditation' in line or 'abort()' in line or 'assert failed' in line:
                 self.fails.append(line)
             self.lines.append(line)
+            self.stamped.append((time.monotonic(), line))
 
     def write(self, text):
         for attempt in range(3):
@@ -153,7 +155,7 @@ class Bench:
         values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', head))
         out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'run') else v.strip('"')
                for k, v in values.items()}
-        out['sent'] = {k: int(n) for k, n in re.findall(r'(\w):(\d+)', values.get('sent', ''))}
+        out['sent'] = {k: int(n) for k, n in re.findall(r'(\w+):(\d+)', values.get('sent', ''))}
         out['output'] = output
         return out
 
@@ -186,6 +188,16 @@ def setup(name, revision, game, entries):
         out += struct.pack('<Q', mac) + string(class_name) + struct.pack('<H', len(choices))
         for key, value in choices.items():
             out += string(key) + string(value)
+    return out
+
+
+def setup3(name, revision, game, entries):
+    """A version 3 setup, as `tet::encode(const Setup&)`: entries of (mac, class, {key code: value})."""
+    out = b'S\x03' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
+    for mac, class_name, values in entries:
+        out += struct.pack('<Q', mac) + string(class_name) + struct.pack('<B', len(values))
+        for key, value in values.items():
+            out += struct.pack('<II', key, value)
     return out
 
 

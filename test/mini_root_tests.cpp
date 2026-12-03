@@ -666,6 +666,70 @@ void head_backstop() {
               << " ms after the notice\n";
 }
 
+/// A notice every 300 ms for 20 s: the register's Trickle is reset by a head difference at most once per 5 s, so it
+/// does not stay at its fastest; every notice still arrives by push.
+void head_bursts() {
+    using bricks::tet::Device;
+    std::uint64_t seed = 12;
+    const auto random = [&seed] { return seed = seed * 6364136223846793005u + 1442695040888963407u; };
+    esp_partition_t root_flash(16 * 4096), board_flash(16 * 4096);
+    constexpr std::uint64_t root_mac = 0x100, board_mac = 0x200;
+    Device root(&root_flash, root_mac, mini::frame_bytes, true, random, [](std::uint64_t) {});
+    Device board(&board_flash, board_mac, mini::frame_bytes, false, random, [](std::uint64_t) {});
+    root.poll(0);
+    root.load_session(9, 1, 0);
+    root.start(10);
+
+    Notes notes;
+    Listener listener;
+    mini::NoticeFeed root_feed(random, notification_words()), board_feed(random, notification_words());
+    root_feed.open_root(1, notes);
+    board_feed.open_board(1, 0, listener.apply());
+
+    std::uint32_t pushed = 0;
+    std::size_t registers = 0;
+    Bytes buffer(mini::frame_bytes);
+    const auto frame = [&](Airtime::Source& source, std::uint64_t now) -> std::optional<Bytes> {
+        const auto sent = source.poll(now, buffer);
+        return sent ? std::optional(Bytes(buffer.begin(), buffer.begin() + sent->bytes)) : std::nullopt;
+    };
+
+    for (std::uint64_t now = 20; now <= 30'000; now += 20) {
+        if (now >= 5'000 && now < 25'000 && now % 300 == 0) {
+            notes.add(7);
+            root_feed.push(++pushed);
+        }
+
+        mini::share_head(root, root_feed, now);
+        mini::share_head(board, board_feed, now);
+        root.poll(now);
+        board.poll(now);
+        const bool counted = now >= 5'000 && now < 25'000;
+
+        for (auto* source : std::array<Airtime::Source*, 3>{&root.commands(), &root.neighbours(), &root_feed}) {
+            if (const auto bytes = frame(*source, now)) {
+                registers += counted && source == &root.neighbours();
+                board.heard(now);
+                board.receive(*bytes, now, root_mac);
+                board_feed.receive(*bytes, now);
+            }
+        }
+
+        for (auto* source : std::array<Airtime::Source*, 3>{&board.neighbours(), &board_feed.fetcher(), &board_feed}) {
+            if (const auto bytes = frame(*source, now)) {
+                registers += counted && source == &board.neighbours();
+                root.heard(now);
+                root.receive(*bytes, now, board_mac);
+                root_feed.receive(*bytes, now);
+            }
+        }
+    }
+
+    std::cout << pushed << " notices in 20 s: " << registers << " register frames from two devices\n";
+    require(pushed > 60 && listener.applied.size() == pushed, "every notice arrived");
+    require(registers <= 60, "registers stay near one a second per device (237 when every notice reset the Trickle)");
+}
+
 void register_head() {
     using bricks::tet::RegisterPacket;
     bricks::tet::Register state{.seq = 3, .session = 9, .run = 4, .root = 0x100, .timeline = {}};
@@ -704,6 +768,7 @@ int main(int argc, char** argv) {
     notice_feed();
     register_head();
     head_backstop();
+    head_bursts();
 
     const auto bytes = read_hex(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);

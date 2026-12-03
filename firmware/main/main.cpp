@@ -3,6 +3,7 @@
 // `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
+#include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
 
 #include "driver/usb_serial_jtag.h"
@@ -20,6 +21,7 @@
 #include "nvs_flash.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -68,7 +70,7 @@ std::mutex incoming_mutex;
 std::deque<Packet> incoming;
 
 struct Stats {
-    std::map<char, unsigned> sent; ///< By packet kind.
+    std::map<std::uint8_t, unsigned> sent; ///< By packet kind, its first byte.
     unsigned received = 0;
     unsigned overflowed = 0;
     std::int64_t longest_loop_us = 0;
@@ -146,6 +148,30 @@ bricks::tet::NodeStorage storage() {
     return {.journal = find_partition("tet_journal"),
             .first_library = find_partition("tet_lib_a"),
             .second_library = find_partition("tet_lib_b")};
+}
+
+/// Found once at boot, so recording a failure later allocates nothing. Never erased by the firmware.
+bricks::tet::FailureLog& failures() {
+    static bricks::tet::FailureLog log(find_partition("tet_failures"));
+    return log;
+}
+
+void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& failure) {
+    const std::string_view detail(failure.detail.data(), strnlen(failure.detail.data(), failure.detail.size()));
+    printf("%s %.*s run=%llx uptime=%lu %.*s\n", tag, static_cast<int>(name(failure.error).size()),
+           name(failure.error).data(), static_cast<unsigned long long>(failure.run),
+           static_cast<unsigned long>(failure.uptime_ms), static_cast<int>(detail.size()), detail.data());
+}
+
+/// A full failure log stops the boot here; only a PC clears it, e.g. `parttool.py erase_partition
+/// --partition-name tet_failures`.
+[[noreturn]] void failures_full() {
+    while (true) {
+        printf("TET FAILURES FULL %u records; erase partition tet_failures from a PC\n",
+               static_cast<unsigned>(failures().used()));
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
 }
 
 void erase_partitions(std::initializer_list<const char*> labels) {
@@ -297,7 +323,7 @@ void print_status(Node& node, bool is_root) {
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none");
 
     for (const auto& [kind, count] : stats.sent)
-        printf("%c:%u,", kind, count);
+        printf("%02x:%u,", kind, count);
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
@@ -308,6 +334,32 @@ void print_status(Node& node, bool is_root) {
     fflush(stdout);
     stats.longest_loop_us = 0;
 }
+
+/// BENCH ONLY: prints `TET MINI made=… acked=… notices=…` whenever a mini run's requests made, requests the root
+/// acknowledged, or notices (applied on a board, emitted on the root) change, so a bench script can time them.
+class MiniWatch {
+  public:
+    void poll(const Node& node) {
+        const auto* run = node.mini();
+
+        if (!run)
+            return;
+
+        const auto notices = run->root() ? run->root()->notices() : run->local() ? run->local()->notices() : 0;
+        const std::array<std::uint32_t, 3> now{run->outbox().made(), run->outbox().acked(), notices};
+
+        if (now == m_shown)
+            return;
+
+        m_shown = now;
+        printf("TET MINI %llu made=%lu acked=%lu notices=%lu\n", now_ms(), static_cast<unsigned long>(now[0]),
+               static_cast<unsigned long>(now[1]), static_cast<unsigned long>(now[2]));
+        fflush(stdout);
+    }
+
+  private:
+    std::array<std::uint32_t, 3> m_shown{};
+};
 
 /// Console commands. Every one is answered with a line starting with TET OK, or TET ERROR.
 class Console {
@@ -381,6 +433,9 @@ class Console {
             const auto data = std::move(m_data);
             m_data.clear();
             result = m_node.library().put(data);
+        } else if (name == "failures") {
+            failures().each([](const auto& failure) { print_failure("TET FAILURE", failure); });
+            result = failures().used();
         } else if (name == "has") {
             result = m_node.library().contains(read_hex(in));
         } else if (name == "create") {
@@ -471,17 +526,21 @@ class Console {
         if (reach.isolated)
             return;
 
-        ++stats.sent[static_cast<char>(bytes[0])];
+        ++stats.sent[bytes[0]];
         router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
     };
     node.send = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, Device::push_ttl); };
     node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, 0); };
+    node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
+        failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
+    };
     router.register_callback([&](Packet packet) {
         ++stats.received;
         node.receive(to_u64(packet.source.data()), packet.payload, now_ms());
     });
 
     Console console(node, *console_hardware, is_root);
+    MiniWatch watch;
 
     printf("TET READY %012llx root=%d reset=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()));
     fflush(stdout);
@@ -506,6 +565,7 @@ class Console {
 
             console.poll();
             node.tick(now_ms());
+            watch.poll(node);
         } catch (const std::exception& error) {
             printf("TET FAIL %s\n", error.what());
             fflush(stdout);
@@ -574,6 +634,12 @@ extern "C" void app_main() {
     load_allowed();
 
     try {
+        if (failures().full())
+            failures_full();
+
+        if (const auto last = failures().newest())
+            print_failure("TET LASTFAIL", *last);
+
         run();
     } catch (const std::exception& error) {
         recover_boot(error.what());
