@@ -145,18 +145,22 @@ export function miniGameSource(game: NativeGame, requests: readonly RootRequest[
 }
 
 /**
- * The data layouts of the requests a class sends (kind 0) and the notifications it emits (kind 1), by type, each
- * request or notification's data captures in capture-name order: what `api.message` registers.
+ * The data layouts that `api.message` registers, by type, each one's data captures in capture-name order: the requests
+ * a class sends (kind 0), and every notification of the package (kind 1), since a board decodes notices of every type
+ * from the `0xc4` frames, which carry no data counts. A type without data registers one group of count 0.
  */
 export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
   const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
-  const declared = [requests.map(item => ({ code: item.code, data: item.captures })), game.package?.notifications ?? []];
-  return (["send", "notify"] as const).flatMap((emitted, kind) => {
-    const types = [...new Set(actions.filter(item => item.kind === emitted).map(item => item.code))].sort((a, b) => a - b);
-    return types.flatMap(type => declared[kind].find(item => item.code === type)!.data
-      .map(({ min, max, count }) => ({ kind: kind as 0 | 1, type, min, max, count })));
-  });
+  const notifications = game.package?.notifications ?? [];
+  const sent = [...new Set(actions.filter(item => item.kind === "send").map(item => item.code))];
+  const groups = (kind: 0 | 1, type: number, data: readonly Capture[]) => data.length
+    ? data.map(({ min, max, count }) => ({ kind, type, min, max, count }))
+    : [{ kind, type, min: 0, max: 0, count: 0 }];
+  return [
+    ...sent.sort((a, b) => a - b).flatMap(type => groups(0, type, requests.find(item => item.code === type)!.captures)),
+    ...[...notifications].sort((a, b) => a.code - b.code).flatMap(note => groups(1, note.code, note.data)),
+  ];
 }
 
 const observations = { environment: 1, neighborhoodMax: 2, neighborhoodSum: 3 } as const;

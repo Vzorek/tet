@@ -18,6 +18,12 @@ struct OperationId {
     bool operator==(const OperationId&) const = default;
 };
 
+/// How a monotonic field of a mini-runtime class joins; the first three are `Lattice`'s codes.
+enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
+
+/// What a recorded read takes (`observe`): an LVar's value, or the max or sum over the neighbours in reach.
+enum class Observation : std::uint8_t { Environment = 1, NeighborhoodMax = 2, NeighborhoodSum = 3 };
+
 enum class Reason : std::uint8_t { None, DependencyCheck, Late };
 struct ExecutionContext {
     OperationId id{};

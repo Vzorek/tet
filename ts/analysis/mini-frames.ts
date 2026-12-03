@@ -5,7 +5,7 @@ import type { Capture, NativeGame } from "./native-model.js";
  * The one-frame size check: an event, request, notification or beacon must fit one radio frame, without
  * fragmentation. Sizes are worst cases computed from declared ranges; headers take their worst case
  * (run 5 bytes, owner 2, sequences 5). See tet/docs/mini-root-games.md#one-frame-size-check, whose table these
- * constants are; `mini-frames.test.ts` checks the datagram against C++ `link_datagram_bytes`.
+ * constants are; `mini-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`mini/frames.hpp`).
  */
 export const miniFrames = {
   /** One Disnet datagram: a 192-byte frame less 8 bytes of transport header. */

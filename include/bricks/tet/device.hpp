@@ -191,6 +191,21 @@ class Device {
         return m_register;
     }
 
+    /// The highest notification number this device knows of in its run (mini games), as its packets carry it.
+    std::uint32_t head() const {
+        return m_head;
+    }
+
+    /// Something new to tell: a larger head, which this device's register packets carry from now on. The root sets
+    /// its notification count; a board the head it learned otherwise, such as from a notices frame.
+    void learn_head(std::uint32_t head, std::uint64_t local_ms) {
+        if (head <= m_head)
+            return;
+
+        m_head = head;
+        m_trickle.reset(local_ms);
+    }
+
     const GameClock& clock() const {
         return m_clock;
     }
@@ -279,6 +294,7 @@ class Device {
     static constexpr std::uint32_t control_format = 0x32435942;
     std::uint64_t m_journal_run = 0;
     Register m_register;
+    std::uint32_t m_head = 0; ///< Highest notification number known in this run; not stored, learned again.
     GameClock m_clock;
     std::uint64_t m_writer;
     std::size_t m_limit;
@@ -545,7 +561,8 @@ class Device {
             return std::nullopt;
 
         m_push_due = false;
-        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}), output, false);
+        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .head = m_head}),
+                     output, false);
     }
 
     /// The register at its turn, then the root's clock announcement, then one heard that is due to be passed on.
@@ -557,7 +574,7 @@ class Device {
 
         if (m_register_due) {
             m_register_due = false;
-            return write(encode(RegisterPacket{.state = m_register, .time = time}), output, true);
+            return write(encode(RegisterPacket{.state = m_register, .time = time, .head = m_head}), output, true);
         }
 
         if (m_announce_due) {
@@ -602,7 +619,13 @@ class Device {
             return;
         }
 
-        if (packet.time == 0 && m_clock._synchronized)
+        // A larger notification head is news to pass on; a smaller one is a neighbour behind, answered at once.
+        if (packet.head > m_head) {
+            learn_head(packet.head, local_ms);
+            return;
+        }
+
+        if (packet.head < m_head || (packet.time == 0 && m_clock._synchronized))
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);
@@ -636,7 +659,7 @@ class Device {
     /// Stored before it takes effect, so a restart never falls back to the previous command.
     void adopt(Register next, bool restart_pause = false) {
         if (next.run == 0 || next.run > UINT32_MAX ||
-            encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
+            encode(RegisterPacket{.state = next, .time = m_saved_time, .head = UINT32_MAX}).size() > m_limit)
             throw std::runtime_error("run register exceeds packet or identity limit");
 
         store(next, m_saved_time, restart_pause);
@@ -655,6 +678,7 @@ class Device {
             m_covered = 0;
             m_heard_clock = {};
             m_clock_copies = 0;
+            m_head = 0;
             m_forward_ms.reset();
         }
     }

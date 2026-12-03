@@ -27,7 +27,7 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-proxy-golden.hex)
 
-foreach(native_test airtime_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(native_test airtime_tests mini_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
     target_include_directories(${native_test} PRIVATE ../include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -329,6 +329,30 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
     add_test(NAME bayou_js_tests COMMAND bayou_js_tests ${BAYOU_JS_DIR})
+
+    # The mini runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
+    add_executable(mini_js_tests mini_js_tests.cpp)
+    target_link_libraries(mini_js_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mini_js_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mini_js_tests COMMAND mini_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+
+    # A board's own play in mini games (Outbox, LocalLog, LocalPlay) on the same golden package.
+    add_executable(mini_local_tests mini_local_tests.cpp)
+    target_link_libraries(mini_local_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mini_local_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mini_local_tests COMMAND mini_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+
+    # The root's side of mini games (RootLog, RootPlay, AckBatch, NoticeFeed, register head) on the golden package.
+    add_executable(mini_root_tests mini_root_tests.cpp)
+    target_link_libraries(mini_root_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(mini_root_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mini_root_tests COMMAND mini_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
 
     # Calls into game logic per submission and per commit; prints counts, not times.
     add_executable(bayou_replay_benchmark bayou_replay_benchmark.cpp)

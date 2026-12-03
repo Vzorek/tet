@@ -118,6 +118,12 @@ test("the spec's example reads as a mini game with a root class, a request, a no
   assert.deepEqual(events.claim.apply, [{ code: 1, kind: "send", value: 0, args: [{ value: 0, valueField: 1 }] }]);
   assert.deepEqual(playerGame.reactions?.map(item => [item.notification, item.apply]),
     [[1, [{ code: 3, kind: "set", value: 1 }]]]);
+
+  // Every request type a board sends has a rule in the root class: a root that drops a 0xc1 frame of an unknown
+  // type would leave the board's stop-and-wait outbox stuck.
+  const sent = games.flatMap(game => [...game.operations, ...game.reactions ?? []].flatMap(item => item.apply))
+    .filter(item => item.kind === "send").map(item => item.code);
+  assert.ok(sent.length > 0 && sent.every(code => referee.requests!.some(rule => rule.code === code)));
 });
 
 test("a recorded read lowers to one payload word after the inputs; an LVar threshold to none", async () => {
@@ -353,11 +359,30 @@ test("the frame budget is the firmware's datagram", async () => {
   const transport = Number(/link_transport_header_bytes = (\d+);/.exec(header)?.[1]);
   assert.match(header, /link_datagram_bytes = link_frame_bytes - link_transport_header_bytes;/);
   assert.equal(frame - transport, miniFrames.datagramBytes);
+  // The fixed bytes per frame are the C++ frames' (each also a static_assert there).
+  const frames = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/mini/frames.hpp", import.meta.url)), "utf8");
+  const constant = (name: string) => Number(new RegExp(`${name} = (\\d+);`).exec(frames)?.[1]);
+  assert.deepEqual({
+    eventFixedBytes: constant("event_fixed_bytes"), reactionFixedBytes: constant("reaction_fixed_bytes"),
+    requestFixedBytes: constant("request_fixed_bytes"), noticeFixedBytes: constant("notice_fixed_bytes"),
+    beaconFixedBytes: constant("beacon_fixed_bytes"),
+  }, { eventFixedBytes: miniFrames.eventFixedBytes, reactionFixedBytes: miniFrames.reactionFixedBytes,
+    requestFixedBytes: miniFrames.requestFixedBytes, noticeFixedBytes: miniFrames.noticeFixedBytes,
+    beaconFixedBytes: miniFrames.beaconFixedBytes });
 });
 
 test("requests, notifications and reactions are declared where the spec puts them", async () => {
   const refused: [string, RegExp][] = [
     [`${player}export const done = player.notification("done", {});`, /Declare requests and notifications on the singleton/],
+    // A request type exists only with its root rule: on the root class, with an action.
+    [`${player}const ask = event.capture({ n: event.u32(0, 3) });
+export const req = player.request("req", ask, player.state.health.set(0));
+player.registerEvent("x", req.send({ n: 1 }));`, /Declare requests and notifications on the singleton/],
+    [`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
+const ask = event.capture({ n: event.u32(0, 3) });
+// @ts-expect-error A request without its rule's action.
+export const req = root.request("req", ask);
+${player}player.registerEvent("x", req.send({ n: 1 }));`, /request requires a name, an event.capture binding, an optional guard and an action/],
     [`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
 export const done = root.notification("done", {});
 ${player}root.registerEvent("x", root.state.open.atLeast(0), root.state.open.set(0), root.state.open.set(0));`,

@@ -174,6 +174,34 @@ holds an independent v4 test encoder for variants (renamed, padded, extra
 adapters, another environment initializer) and a v3 encoder, used only to check
 that superseded packages are refused.
 
+`mini_carrier_tests` needs no JS engine: the mini frames (`0xc0`–`0xc4`) round-trip,
+refuse truncated, trailing and non-canonical bytes, and fit one datagram at their worst;
+`LvarTable` gives the same table and digest in every order and on repeats; `Neighborhood`
+orders beacons, expires and evicts; `StateCarrier` converges a 4-board line at 20 % loss.
+
+`mini_local_tests` covers a board's own play: `Outbox` backoff (1, 2, 4, 8, 8 s),
+cumulative acks and restart resend; `LocalLog`'s worst-case checkpoint, checkpoint plus
+suffix, and a record torn at every write position; `LocalPlay` on the golden package
+(recorded reads, LVar thresholds, requests, notices in order, a reaction's schedule,
+replay after a restart, and the 8-unacked bound across a restart).
+
+`mini_root_tests` covers the root's side on the golden package's referee: `RootLog`
+records, checkpoints and the notice index rebuilt on recovery; `RootPlay` applying
+requests in order (two claims, one win), duplicates acked again, gaps dropped, out-of-range
+data consumed, operator input through the referee's adapter, the same root after a restart
+and after a checkpoint, LVar reads floored by what records read, and a full journal that
+acks nothing; recovery when the 32nd record (a request or a root event) triggers the
+checkpoint, no notices pushed again on replay, a checkpoint over its bound marking the
+log full instead of throwing, and a record that replays with another outcome refused; `AckBatch`'s 25 owners per frame; `NoticeFeed`'s push, in-order apply, gap
+fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the register head's
+encoding, including a packet without it.
+
+`mini_js_tests` loads the golden mini-runtime package (`fixtures/package-v4-mini-golden.hex`,
+ABI 2, pinned by `ts/test/mini-package.test.ts`) and runs its classes through `JsGame`'s
+mini entry points: recorded reads, LVar thresholds and contributions, requests, the
+root's rule and notifications, a reaction's schedule, refusals and failures; see
+[mini runtime exports](../docs/bayou-runtime.md#mini-runtime-exports).
+
 `package_tests` needs no JS engine. It decodes the golden package shared with the
 TypeScript build (`fixtures/package-v4-golden.hex`) and a hand-assembled one,
 rejects truncated, trailing, unsorted, duplicate and out-of-range packages and

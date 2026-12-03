@@ -95,17 +95,21 @@ struct Register {
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock.
+ * @brief A register as sent to other devices, with the sender's clock and, in mini games, its notification head.
  *
- * Wire format: the register, then u64 time, little endian; 0 if unknown.
+ * Wire format: the register, then u64 time, little endian, 0 if unknown; then the head as a varint, the highest
+ * notification number the sender knows of in this run (tet/docs/mini-root-games.md#notification-catch-up). A packet
+ * that ends after the time has head 0.
  */
 struct RegisterPacket {
-    /// Bytes at `Timeline::max_boundaries` (175): header, seq, session, run and root, the count, the first boundary
-    /// and the others as u32 differences, then the time.
-    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 1 + 8 + (Timeline::max_boundaries - 1) * 4 + 8;
+    /// Bytes at `Timeline::max_boundaries` (180): header, seq, session, run and root, the count, the first boundary
+    /// and the others as u32 differences, the time, then the head at its widest.
+    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 1 + 8 + (Timeline::max_boundaries - 1) * 4 + 8 + 5;
+    static_assert(max_bytes == 180);
 
     Register state;
     std::uint64_t time = 0;
+    std::uint32_t head = 0;
 };
 
 /**
@@ -222,6 +226,14 @@ inline Register decode_register(std::span<const std::uint8_t> bytes) {
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
     auto out = encode(packet.state);
     detail::put(out, packet.time, 8);
+
+    for (auto head = packet.head; ; head >>= 7) {
+        out.push_back(static_cast<std::uint8_t>((head & 127u) | (head >= 128 ? 128u : 0u)));
+
+        if (head < 128)
+            break;
+    }
+
     return out;
 }
 
@@ -233,7 +245,27 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
     RegisterPacket out{.state = decode_register(in)};
     out.time = in.get(8);
 
-    if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)
+    // The head, a canonical varint of at most five bytes, when the sender has one.
+    for (unsigned shift = 0; in.remaining() != 0; shift += 7) {
+        const auto byte = static_cast<std::uint32_t>(in.get(1));
+
+        if (shift > 28 || (shift == 28 && byte > 15) || (shift > 0 && byte == 0))
+            throw std::runtime_error("invalid register packet head");
+
+        out.head |= (byte & 127u) << shift;
+
+        if (byte < 128) {
+            if (in.remaining() != 0)
+                throw std::runtime_error("invalid register packet");
+
+            break;
+        }
+
+        if (in.remaining() == 0)
+            throw std::runtime_error("invalid register packet head");
+    }
+
+    if (out.time > std::uint64_t{1} << 60)
         throw std::runtime_error("invalid register packet");
 
     return out;

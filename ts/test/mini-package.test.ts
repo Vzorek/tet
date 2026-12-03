@@ -69,17 +69,30 @@ const playerAdapter = `(function(n) {
 })(__mjaculusModules["tet-bayou"]);
 `;
 
+/** The root's operator buttons: award (event 1) to a team; its renderer shows whether the game is open. */
+const refereeAdapter = `(function(n) {
+  n.adapter(function(event) {
+    if (event === "award-red") return [1, 0];
+    if (event === "award-blue") return [1, 1];
+    return [];
+  });
+  n.renderer(function() { return "open " + n.read(0); });
+})(__mjaculusModules["tet-bayou"]);
+`;
+
 async function buildGolden(source = miniGoldenSource) {
   const dir = await mkdtemp(join(tmpdir(), "tet-mini-package-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
     await writeFile(join(dir, "game.ts"), source);
     await writeFile(join(dir, "player.js"), playerAdapter);
+    await writeFile(join(dir, "referee.js"), refereeAdapter);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", runtimePackage: {
-      name: "mini-golden", revision: 1, adapters: [{ className: "player", hardware: "generic", path: join(dir, "player.js") }],
+      name: "mini-golden", revision: 1, adapters: [{ className: "player", hardware: "generic", path: join(dir, "player.js") },
+        { className: "referee", hardware: "generic", path: join(dir, "referee.js") }],
     } });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error);
     const report = result.diagnostics.map(item => formatDiagnostic(item)).join("");
@@ -124,7 +137,9 @@ test("a mini package with mini-runtime constructs builds with ABI 2 and matches 
   // The reaction to won: its data in capture-name order (tally, then team), then the game time its schedule uses.
   has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 3);",
     "api.recordTime(5);");
-  has(player, "api.message(0, 1, 0, 1, 1);");
+  // The claim it sends, then every notification of the package, which it decodes from 0xc4 frames.
+  has(player, "api.message(0, 1, 0, 1, 1);", "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);",
+    "api.message(1, 2, 0, 1, 1);");
   // claim: an LVar threshold in the guard (no payload word), then the request.
   assert.ok(player.includes("if (phase === 0) return n.lvar(1, n.read(0)) >= 10;\n      n.request(1, [n.read(0)]);"));
   assert.ok(player.includes("n.contribute(1, n.read(0), 1);\n      n.contribute(0, 0, n.capture(3, 0));"));

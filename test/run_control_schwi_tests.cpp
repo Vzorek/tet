@@ -534,10 +534,13 @@ void timeline_cap() {
     for (std::size_t i = 0; i < Timeline::max_boundaries; ++i)
         full.timeline._boundaries.push_back(1 + i * std::uint64_t{UINT32_MAX});
 
-    const auto bytes = bricks::tet::encode(RegisterPacket{.state = full, .time = 1});
+    // The widest packet: a full timeline and the widest notification head (mini games).
+    const auto bytes = bricks::tet::encode(RegisterPacket{.state = full, .time = 1, .head = UINT32_MAX});
     require(bytes.size() == RegisterPacket::max_bytes && bytes.size() <= Router::max_payload_size,
             "a register with a full timeline fits one frame");
-    require(bricks::tet::decode_register_packet(bytes).state == full, "and round-trips");
+    require(bricks::tet::decode_register_packet(bytes).state == full &&
+                bricks::tet::decode_register_packet(bytes).head == UINT32_MAX,
+            "and round-trips");
 
     full.timeline._boundaries.push_back(full.timeline._boundaries.back() + 1);
     refusal.clear();

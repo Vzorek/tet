@@ -39,12 +39,6 @@ struct FieldDescription {
     FieldScope scope = FieldScope::Local;
 };
 
-/// How a monotonic field of a mini-runtime class joins; the first three are `Lattice`'s codes.
-enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
-
-/// What a recorded read takes (`observe`): an LVar's value, or the max or sum over the neighbours in reach.
-enum class Observation : std::uint8_t { Environment = 1, NeighborhoodMax = 2, NeighborhoodSum = 3 };
-
 /// One word of a class's own LVar component: its target's field code and kind, and the slot (a key value, else 0).
 struct ComponentDescription {
     std::uint32_t code = 0;
@@ -293,6 +287,20 @@ class JsGame {
     /// Whether this class is the root class with a rule for request `type` (mini runtime).
     bool rules(std::uint32_t type) const {
         return find(Entry::Request, type).has_value();
+    }
+
+    /**
+     * Data words of request `type` (`Entry::Request`) or notification `type` (`Entry::Reaction`), or nothing if the
+     * class does not know the type: the root class's rule gives a request's, a sender's layout otherwise; every class
+     * registers every notification's (mini runtime). What frame decoders need, as frames carry no data counts.
+     */
+    std::optional<std::size_t> data_words(Entry entry, std::uint32_t type) const {
+        if (entry == Entry::Request) {
+            if (const auto rule = find(Entry::Request, type))
+                return m_events[*rule].input_words;
+        }
+
+        return entry == Entry::Event ? std::nullopt : message_words(entry, type);
     }
 
     /// Scalar field `index` (a state index): its code and scope.
@@ -983,8 +991,8 @@ class JsGame {
                             .payload_word = static_cast<std::uint32_t>(operation.input_words + 1u)});
             m_observations[m_observation_count++] = {.capture = static_cast<std::uint16_t>(m_capture_count - 1),
                                                      .kind = static_cast<Observation>(observation),
-                                                     .code = word(field),
                                                      .slot_field = static_cast<std::uint8_t>(index),
+                                                     .code = word(field),
                                                      .slot = word(slot)};
             ++operation.observed;
         }));
@@ -997,8 +1005,8 @@ class JsGame {
             const auto code = word(type);
             const auto words = word(count);
             if (m_abi != mini_abi || word(kind) > 1 || m_layout_count == Captures || code == 0 || code > 0xff ||
-                word(min) > word(max) || words == 0 || words > record_words ||
-                message_words(entry, code) + words > record_words)
+                word(min) > word(max) || words > record_words ||
+                message_words(entry, code).value_or(0) + words > record_words)
                 throw std::runtime_error("invalid message layout");
 
             m_layouts[m_layout_count++] = {.entry = entry,
@@ -1180,12 +1188,14 @@ class JsGame {
             operation.input_words += capture.count;
     }
 
-    /// Data words of request (`Entry::Request`) or notification (`Entry::Reaction`) `type` as this class declared it.
-    std::size_t message_words(Entry entry, std::uint32_t type) const {
-        std::size_t words = 0;
+    /// Data words of request (`Entry::Request`) or notification (`Entry::Reaction`) `type` as this class registered
+    /// it, or nothing if it registered no layout for it.
+    std::optional<std::size_t> message_words(Entry entry, std::uint32_t type) const {
+        std::optional<std::size_t> words;
+
         for (std::size_t i = 0; i < m_layout_count; ++i) {
             if (m_layouts[i].entry == entry && m_layouts[i].type == type)
-                words += m_layouts[i].count;
+                words = words.value_or(0) + m_layouts[i].count;
         }
 
         return words;
@@ -1417,9 +1427,11 @@ class JsGame {
         if (!m_mutable || !m_effects)
             throw std::runtime_error("message outside a mini-runtime action");
 
-        const auto words = message_words(entry, type);
-        if (words == 0 || data.length() != words)
+        const auto declared = message_words(entry, type);
+        if (!declared || data.length() != *declared)
             throw std::runtime_error("undeclared message or wrong data length");
+
+        const auto words = *declared;
 
         std::array<std::uint32_t, record_words> buffer{};
         std::size_t at = 0;
@@ -1501,8 +1513,9 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->abi() != static_cast<std::uint32_t>(index.execution))
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
-    // A pausable game's events record when they were made, so an authority can skip those made while paused.
-    if (index.allow_pause) {
+    // A pausable game's events record when they were made, so an authority can skip those made while paused. The mini
+    // runtime refuses input while paused instead and keeps every event, so its records have no creation word.
+    if (index.allow_pause && index.execution == Package::Execution::BayouJs) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 
