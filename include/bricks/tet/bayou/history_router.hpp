@@ -16,19 +16,19 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief Routes a board's radio traffic for its owner histories and shares one send budget between them.
+ * @brief Routes a resident's radio traffic for its owner histories and shares one send budget between them.
  *
  * Holds the owner histories of the loaded run, checks the addressing and physical sender of history datagrams, and
  * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
  * publications, later interactions) attach as `Traffic` and share the same budget and packet
  * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
- * than every other packet from this board's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
+ * than every other packet from this resident's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
  */
 class HistoryRouter {
   public:
     /// One owner history of the loaded run.
     struct Owner {
-        std::uint64_t mac; ///< The owner's board.
+        std::uint64_t mac; ///< The owner's resident.
         std::uint32_t id;  ///< Logical owner identity; the root is 1.
         std::uint32_t class_id;
         std::unique_ptr<OwnerSession> history;
@@ -37,7 +37,7 @@ class HistoryRouter {
     /**
      * @brief A traffic class that shares the send budget with owner histories.
      *
-     * Traffic classes keep time on the board's local clock, never session time: reading session time can throw, and
+     * Traffic classes keep time on the resident's local clock, never session time: reading session time can throw, and
      * it raises the floor that the next event is stamped at.
      */
     class Traffic {
@@ -60,7 +60,7 @@ class HistoryRouter {
     };
 
     /**
-     * @brief A history datagram a relay carries for another board: one tag byte, then the original datagram.
+     * @brief A history datagram a resident carries for another: one tag byte, then the original datagram.
      *
      * `Up` goes from an owner toward the root, `Down` from the root toward an owner. The inner datagram keeps its
      * owner/class address; the original sender is implied by the direction. See tet/docs/relays.md.
@@ -72,8 +72,8 @@ class HistoryRouter {
 
     static constexpr std::size_t max_traffic = 4;
 
-    /// A history streams ahead of acknowledgments once its peer's board (the root, or on the root the owner's board)
-    /// has not been heard for this long.
+    /// A history streams ahead of acknowledgments once its peer's resident (the root, or on the root the owner's
+    /// resident) has not been heard for this long.
     static constexpr std::uint64_t peer_silence_ms = 5000;
 
     std::function<void(const std::vector<std::uint8_t>&)> send;
@@ -84,15 +84,15 @@ class HistoryRouter {
     std::function<void(std::uint32_t owner, std::uint32_t holds, bool duplicate)> on_uplink;
 
     /**
-     * @param mac This board.
-     * @param is_root Whether this board is the root, which talks to every owner; other boards talk to the root.
+     * @param mac This resident.
+     * @param is_root Whether this resident is the root, which talks to every owner; other residents talk to the root.
      * @param interval_ms Shortest time between two sends, in local milliseconds.
      */
     HistoryRouter(std::uint64_t mac, bool is_root, std::uint32_t interval_ms = 1000)
         : m_mac(mac), m_is_root(is_root), m_interval_ms(interval_ms) {}
 
     /**
-     * @brief Starts a run's routing. Histories are linked when a full root commits them; in a mini-root session each
+     * @brief Starts a run's routing. Histories are linked when a full root commits them; in a partial-root session each
      * owner commits its own history, so history datagrams are neither sent nor accepted.
      */
     void open(std::uint64_t root, bool linked, std::uint32_t run = 0) {
@@ -133,7 +133,7 @@ class HistoryRouter {
      * @brief Delivers a frame from its original sender. `now` is session time, called only when a history takes the
      * frame, as reading it can throw.
      *
-     * A history datagram addressed to one of this board's linked histories is consumed, and dropped unless it comes
+     * A history datagram addressed to one of this resident's linked histories is consumed, and dropped unless it comes
      * from the expected sender; a carried datagram for one of them is consumed as if it came from that sender. Every
      * other frame is offered to the traffic classes, in order.
      * @return Whether the frame was consumed.
@@ -160,7 +160,7 @@ class HistoryRouter {
         return false;
     }
 
-    /// Notes the sender of a frame, also of one that went elsewhere (run control, cache), so this board and its
+    /// Notes the sender of a frame, also of one that went elsewhere (run control, cache), so this resident and its
     /// traffic classes learn who is in reach.
     void heard(std::uint64_t sender, std::uint64_t local_ms) {
         if (!m_open)
@@ -194,7 +194,7 @@ class HistoryRouter {
     }
 
     /**
-     * @brief Writes the next packet any source has into `output`, if the budget allows; the board's `Airtime` sends
+     * @brief Writes the next packet any source has into `output`, if the budget allows; the resident's `Airtime` sends
      * it. `now` is session time, read only when a history is polled.
      */
     template <class Now>
@@ -220,12 +220,13 @@ class HistoryRouter {
         return std::nullopt;
     }
 
-    /// On a board: whether the root has not been heard for `peer_silence_ms`, so what goes to it streams for relays.
+    /// On a resident: whether the root has not been heard for `peer_silence_ms`, so what goes to it streams for
+    /// relaying residents.
     bool root_silent(std::uint64_t local_ms) const {
         return !m_root_heard || local_ms - *m_root_heard > peer_silence_ms;
     }
 
-    /// The history this board may write for `owner`: the root writes to any owner, a board only to its own.
+    /// The history this resident may write for `owner`: the root writes to any owner, a resident only to its own.
     OwnerSession* writable(std::uint32_t owner) {
         for (auto& entry : m_owners) {
             if (entry.id == owner && (m_is_root || entry.mac == m_mac))
@@ -264,7 +265,7 @@ class HistoryRouter {
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard; ///< Local time a frame the root sent itself last arrived.
     std::vector<Owner> m_owners;
-    std::vector<std::optional<std::uint64_t>> m_peer_heard; ///< On the root: local time each owner's board was heard.
+    std::vector<std::optional<std::uint64_t>> m_peer_heard; ///< On the root: when each owner's resident was last heard.
     std::array<Traffic*, max_traffic> m_traffic{};
     std::size_t m_traffic_count = 0;
     std::size_t m_next_history = 0; ///< History asked first at its group's next turn.
@@ -273,9 +274,9 @@ class HistoryRouter {
     std::uint64_t m_next_send = 0;
     std::array<std::uint8_t, link_datagram_bytes> m_packet{};
 
-    /// The root hears each owner from the owner's board; a board hears its history only from the bound root. A
-    /// carried datagram comes from a relay and is taken as from the expected sender (see tet/docs/relays.md).
-    /// Returns whether the address is one of this board's histories.
+    /// The root hears each owner from the owner's resident; a resident hears its history only from the bound root. A
+    /// carried datagram comes from a relaying resident and is taken as from the expected sender (see
+    /// tet/docs/relays.md). Returns whether the address is one of this resident's histories.
     template <class Now>
     bool route(std::uint64_t sender, LinkAddress address, std::span<const std::uint8_t> bytes, Now&& now,
                bool carried = false) {
@@ -340,7 +341,7 @@ class HistoryRouter {
         return true;
     }
 
-    /// The root takes datagrams carried up, a board those carried down, when addressed to one of its histories.
+    /// The root takes datagrams carried up, a resident those carried down, when addressed to one of its histories.
     template <class Now> bool route_carried(std::span<const std::uint8_t> bytes, Now&& now) {
         const auto expected = static_cast<std::uint8_t>(m_is_root ? Carried::Up : Carried::Down);
 
@@ -352,7 +353,7 @@ class HistoryRouter {
         return frame && route(0, frame->address, inner, now, true);
     }
 
-    /// A history whose peer is out of reach streams ahead of acknowledgments, for relays to carry.
+    /// A history whose peer is out of reach streams ahead of acknowledgments, for relaying residents to carry.
     template <class Now>
     std::optional<Airtime::Frame> poll_histories(std::size_t histories, std::uint64_t local_ms,
                                                  std::span<std::uint8_t> output, Now&& now) {

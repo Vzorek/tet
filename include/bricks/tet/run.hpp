@@ -10,16 +10,16 @@
 
 namespace bricks::tet {
 
-/// The board a run is played on; it outlives the run.
-struct RunBoard {
+/// The resident a run is played on; it outlives the run.
+struct RunResident {
     std::uint64_t mac;
     bool is_root;
-    std::string hardware; ///< Hardware type, which selects the adapter.
+    std::string device_type; ///< Device type, which selects the device adapter.
     std::function<std::uint64_t()> random;
 };
 
 /**
- * @brief What a board does with one loaded run, behind `Node`'s loading, status and dispatch.
+ * @brief What a device does with one loaded run, behind `Node`'s loading, status and dispatch.
  *
  * `Node` creates one when a run's routing opens and destroys it when the run changes, fails to load or stops on a hard
  * error. `Node` keeps run control and the object cache, and passes a run every other frame. See
@@ -40,7 +40,7 @@ class Run {
 
     virtual void poll(std::uint64_t local_ms) = 0;
 
-    /// Current hardware output, or nothing if this board plays no part.
+    /// Current hardware output, or nothing if this device plays no part.
     virtual std::optional<std::string> render(std::uint64_t local_ms) = 0;
 
     /// The hard error that stops this run, if any; `problem` says why.

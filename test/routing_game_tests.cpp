@@ -52,8 +52,8 @@ std::string card_written(const std::optional<std::string>& line) {
 
 /**
  * A short round of the routing game under a full root: sources A (blue) and B (green) feed factory C (blue + green
- * into purple), which feeds destination D. Trucks carry cargo as the adapter's card text, paying one unit of duty
- * per hop; a truck arriving over a missing link crashes. D completing its process wins the round, and the root's
+ * into purple), which feeds destination D. Trucks carry cargo as the device adapter's card text, paying one unit of
+ * duty per hop; a truck arriving over a missing link crashes. D completing its process wins the round, and the root's
  * replay of every router agrees with the routers.
  */
 int main(int argc, char** argv) {
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     auto& [a, b, c, d] = routers;
     const auto owner = [](std::size_t router) { return static_cast<std::uint32_t>(2 + router); };
 
-    // Every board hears every other: the game's links are rules, not radio range.
+    // Every resident hears every other: the game's links are rules, not radio range.
     std::uint64_t now = 0;
     wire(root, [&](const auto& packet) {
         for (auto& router : routers)

@@ -11,14 +11,14 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief A reader's report of one card event, stored as an operation of the reader's own owner history.
+ * @brief A host's report of one card event, stored as an operation of the host's own owner history.
  *
- * The report travels and is kept like the reader's own events: in its journal until the root commits it. Replay of
- * the reader's history and the root's replay treat it as a no-op: a report is never executed against any state.
+ * The report travels and is kept like the host's own events: in its journal until the root commits it. Replay of
+ * the host's history and the root's replay treat it as a no-op: a report is never executed against any state.
  *
  * Payload: word 0 is `marker | state_only (b24) | class code (b16..23) | executing host (b0..15)`, then the card id,
  * the card event number and the card event's payload words. Event codes never set b31, so no event is a report.
- * See tet/docs/proxied-devices.md#reports.
+ * See tet/docs/guests.md#reports.
  */
 struct CardReport {
     static constexpr std::uint32_t marker = 0x8000'0000;
@@ -26,7 +26,7 @@ struct CardReport {
     static constexpr std::size_t header_words = 3;
 
     std::uint32_t class_id = 0;
-    std::uint32_t host = 0; ///< Owner id of the reader that executed the event, not necessarily the reporter.
+    std::uint32_t host = 0; ///< Owner id of the host that executed the event, not necessarily the reporter.
     std::uint32_t card = 0;
     std::uint32_t number = 0;
     bool recorded = true; ///< The card keeps the event in its ring until the root confirms it.

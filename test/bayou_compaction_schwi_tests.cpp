@@ -172,7 +172,7 @@ struct DeviceHistory {
 
 struct Poll {};
 
-struct Board {
+struct Resident {
     std::uint8_t address;
     std::unique_ptr<RootHistory> authority;
     std::unique_ptr<DeviceHistory> device;
@@ -191,7 +191,7 @@ struct Board {
     std::size_t reordered = 0;
     std::size_t peak = 0;
 
-    Board(std::uint8_t id, const std::filesystem::path& archive)
+    Resident(std::uint8_t id, const std::filesystem::path& archive)
         : address(id), transport({.value = id}), router(transport), link(scheduler()) {
         if (id == root)
             authority = std::make_unique<RootHistory>(archive);
@@ -280,7 +280,7 @@ struct Board {
 };
 
 class Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
     schwi::Simulation simulation{{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
                                             .reachability_threshold = -36.0,
                                             .delivery_delay = 7ms}}};
@@ -291,7 +291,7 @@ class Field {
         simulation.set_position(nodes[0], {.x = 0.0, .y = 0.0});
     }
 
-    Board& board(std::uint8_t id) {
+    Resident& resident(std::uint8_t id) {
         return *simulation.state(nodes[id - root]);
     }
 
@@ -315,16 +315,16 @@ class Field {
 
     std::array<Handle, 2> add_nodes(const std::filesystem::path& archive) {
         const auto device = simulation.add_device_class(
-            [next = root, archive]() mutable { return std::make_unique<Board>(next++, archive); },
-            schwi::on<Poll>([](schwi::Context& context, std::unique_ptr<Board>& board, const Poll&) {
-                board->bind(context);
-                board->poll();
+            [next = root, archive]() mutable { return std::make_unique<Resident>(next++, archive); },
+            schwi::on<Poll>([](schwi::Context& context, std::unique_ptr<Resident>& resident, const Poll&) {
+                resident->bind(context);
+                resident->poll();
             }),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& context, std::unique_ptr<Board>& board, const schwi::PacketReceived& event) {
-                    board->bind(context);
+                [](schwi::Context& context, std::unique_ptr<Resident>& resident, const schwi::PacketReceived& event) {
+                    resident->bind(context);
                     require(event.payload.size() <= 192, "each transmission fits one radio frame");
-                    board->transport.handle_radio_receive(event.payload);
+                    resident->transport.handle_radio_receive(event.payload);
                 }));
         return {simulation.add_device(device), simulation.add_device(device)};
     }
@@ -346,9 +346,9 @@ void verify_state(const Replica& replica, std::uint32_t frontier, std::uint32_t 
 
 void run_soak(const std::filesystem::path& archive) {
     Field field(archive);
-    auto& authority = *field.board(root).authority;
-    auto& owner_board = field.board(owner);
-    auto& device = *owner_board.device;
+    auto& authority = *field.resident(root).authority;
+    auto& owner_resident = field.resident(owner);
+    auto& device = *owner_resident.device;
     const auto strength = device.replica->view()[player::info::field_strength - 1];
     Operation first{};
     std::uint32_t now = 0;
@@ -372,7 +372,7 @@ void run_soak(const std::filesystem::path& archive) {
         require(device.replica->submit(payload_for(frontier + operation_capacity + 1), now) == bayou::Result::Full,
                 "the owner keeps its four-record capacity limit");
         if (cycle % 5 == 0) {
-            owner_board.restart();
+            owner_resident.restart();
             for (const auto& operation : submitted) {
                 const auto* recovered = device.replica->operation(operation.id);
                 require(recovered && *recovered == operation, "an offline reboot restores the uncommitted suffix");
@@ -389,9 +389,9 @@ void run_soak(const std::filesystem::path& archive) {
         now += 280;
         if (authority.replica.progress().received[1] != frontier + operation_capacity)
             std::cerr << "cycle " << cycle << ", root received " << authority.replica.progress().received[1]
-                      << ", expected " << frontier + operation_capacity << ", sends " << field.board(root).sent << "/"
-                      << owner_board.sent << ", receives " << field.board(root).received << "/" << owner_board.received
-                      << "\n";
+                      << ", expected " << frontier + operation_capacity << ", sends " << field.resident(root).sent
+                      << "/" << owner_resident.sent << ", receives " << field.resident(root).received << "/"
+                      << owner_resident.received << "\n";
 
         require(authority.replica.progress().received[1] == frontier + operation_capacity,
                 "anti-entropy repairs the partition through loss, duplication and reordering");
@@ -411,7 +411,7 @@ void run_soak(const std::filesystem::path& archive) {
                 "owner checkpoints the compact image before reclaiming records");
         const auto revision = device.replica->publication_revision();
         field.connect(false);
-        owner_board.restart();
+        owner_resident.restart();
         require(device.replica->publication_revision() == revision, "recovery preserves publication revision");
         verify_state(authority.replica, frontier, strength);
         verify_state(*device.replica, frontier, strength);
@@ -451,15 +451,16 @@ void run_soak(const std::filesystem::path& archive) {
     }) && operations == frontier &&
                 commits == frontier,
             "the append-only archive includes every admission");
-    auto& root_board = field.board(root);
-    require(root_board.dropped + owner_board.dropped > 0 && root_board.duplicates + owner_board.duplicates > 0 &&
-                root_board.reordered + owner_board.reordered > 0,
+    auto& root_resident = field.resident(root);
+    require(root_resident.dropped + owner_resident.dropped > 0 &&
+                root_resident.duplicates + owner_resident.duplicates > 0 &&
+                root_resident.reordered + owner_resident.reordered > 0,
             "all delivery impairments were exercised");
-    const auto peak = std::max(root_board.peak, owner_board.peak);
+    const auto peak = std::max(root_resident.peak, owner_resident.peak);
     require(peak > 0 && peak <= 192, "all transmitted frames fit the radio budget");
 
     const auto revision = authority.replica.publication_revision();
-    root_board.authority.reset();
+    root_resident.authority.reset();
     const RootHistory reopened(archive);
     verify_state(reopened.replica, frontier, strength);
     require(reopened.replica.publication_revision() == revision, "reopened root preserves its publication revision");

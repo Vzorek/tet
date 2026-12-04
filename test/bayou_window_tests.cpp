@@ -79,10 +79,10 @@ std::array<bayou::Lattice, limits::targets> maxima() {
     return targets;
 }
 
-/** One board's flash, journal and replica; `restart` rebuilds the last two from flash as a power cycle does. */
-class Board {
+/** One device's flash, journal and replica; `restart` rebuilds the last two from flash as a power cycle does. */
+class Device {
   public:
-    Board(bayou::Origin local, bayou::CommitPolicy policy) : m_local(local), m_policy(policy) {
+    Device(bayou::Origin local, bayou::CommitPolicy policy) : m_local(local), m_policy(policy) {
         m_log.emplace(Chronicler::create(&m_flash, 1, false));
         start();
     }
@@ -92,7 +92,7 @@ class Board {
         m_journal.reset();
         m_log.reset();
         auto log = Chronicler::load(&m_flash, 1, false);
-        require(log.has_value(), "reload the board's log");
+        require(log.has_value(), "reload the device's log");
         m_log.emplace(std::move(*log));
         start();
     }
@@ -109,7 +109,7 @@ class Board {
         return *m_replica;
     }
 
-    /// The board's next receipt time.
+    /// The device's next receipt time.
     bayou::TimePoint tick() {
         return ++m_now;
     }
@@ -131,7 +131,7 @@ class Board {
     void start() {
         m_journal.emplace(*m_log, epoch.epoch);
         m_replica.emplace(epoch, m_local, application, maxima(), m_policy, Journal::persist, &*m_journal);
-        require(recover(*m_journal, *m_replica), "recover the board's journal");
+        require(recover(*m_journal, *m_replica), "recover the device's journal");
     }
 };
 
@@ -165,10 +165,10 @@ Cost cost_of(const Replica::OperationType& operation) {
 }
 
 /** Submit `payloads` in turn until the journal refuses one; returns how many were admitted. */
-std::size_t fill(Board& board, auto&& payload_for) {
+std::size_t fill(Device& device, auto&& payload_for) {
     std::size_t admitted = 0;
     while (true) {
-        const auto result = board.replica().submit(payload_for(admitted), board.tick());
+        const auto result = device.replica().submit(payload_for(admitted), device.tick());
         if (result == Result::Full)
             return admitted;
 
@@ -178,14 +178,14 @@ std::size_t fill(Board& board, auto&& payload_for) {
 }
 
 /**
- * How many of the board's operations fit the checkpoint, from the empty compact image the journal starts with, each
+ * How many of the device's operations fit the checkpoint, from the empty compact image the journal starts with, each
  * at the cost the codec gives it. The refused operation, never stored, costs what the admitted one `period` before it
  * did: the payloads repeat with that period and no varint grows meanwhile.
  */
-std::size_t predicted(const Board& board, std::size_t admitted, std::size_t period) {
+std::size_t predicted(const Device& device, std::size_t admitted, std::size_t period) {
     std::vector<Cost> costs;
     for (std::uint32_t k = 1; k <= admitted; ++k)
-        costs.push_back(cost_of(*board.replica().operation({.origin = 1, .sequence = k})));
+        costs.push_back(cost_of(*device.replica().operation({.origin = 1, .sequence = k})));
 
     costs.push_back(costs[costs.size() - period]);
 
@@ -203,7 +203,7 @@ std::size_t predicted(const Board& board, std::size_t admitted, std::size_t peri
 }
 
 /** Deliver the root's commits for the device's first `count` operations. */
-void commit_from_root(Board& device, std::uint32_t count) {
+void commit_from_root(Device& device, std::uint32_t count) {
     for (std::uint32_t k = 0; k < count; ++k) {
         const bayou::Commit commit{.position = k, .id = {.origin = 1, .sequence = k + 1}};
         require(device.replica().receive(commit, device.tick()) == Result::Applied, "a pending commit always fits");
@@ -211,7 +211,7 @@ void commit_from_root(Board& device, std::uint32_t count) {
 }
 
 void small_events_fill_the_checkpoint() {
-    Board device(1, never);
+    Device device(1, never);
     const auto admitted = fill(device, [](std::size_t) { return small_payload(); });
     const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
     require(admitted == predicted(device, admitted, 1), "admit exactly what the checkpoint holds");
@@ -241,7 +241,7 @@ void small_events_fill_the_checkpoint() {
 }
 
 void mixed_events_are_counted_at_their_size() {
-    Board device(1, never);
+    Device device(1, never);
     const auto payload_for = [](std::size_t k) { return k % 3 == 2 ? large_payload() : small_payload(); };
     const auto admitted = fill(device, payload_for);
     const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
@@ -260,7 +260,7 @@ void mixed_events_are_counted_at_their_size() {
 
 /** Fill, commit part, optionally restart, then fill again: returns the total admitted. */
 std::size_t refill(bool restart) {
-    Board device(1, never);
+    Device device(1, never);
     const auto first = fill(device, [](std::size_t) { return small_payload(); });
     commit_from_root(device, static_cast<std::uint32_t>(first / 2));
     const auto image = device.journal().image_bytes();
@@ -283,7 +283,7 @@ std::size_t refill(bool restart) {
 
 void recovery_preserves_the_accounting() {
     const auto uninterrupted = refill(false);
-    require(refill(true) == uninterrupted, "a restart admits exactly what an uninterrupted board admits");
+    require(refill(true) == uninterrupted, "a restart admits exactly what an uninterrupted device admits");
     std::cout << "half committed, with and without a restart: " << uninterrupted << " admitted\n";
 }
 
@@ -380,8 +380,8 @@ void worst_case_events_compact() {
  * the sender keeps it and sends it again, and it is admitted once a compaction frees space.
  */
 void remote_operations_wait_for_space() {
-    Board root(0, immediate);
-    Board device(1, never);
+    Device root(0, immediate);
+    Device device(1, never);
     const auto root_admitted = fill(root, [](std::size_t) { return small_payload(); });
     const auto full_image = root.journal().image_bytes();
     require(device.replica().submit(small_payload(), device.tick()) == Result::Applied,

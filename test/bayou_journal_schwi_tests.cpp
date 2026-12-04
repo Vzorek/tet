@@ -37,7 +37,7 @@ struct Retry {
 
 // Test-only replication model. Schwi, Disnet Flood and Chronicler are real;
 // the fixed contribution table and record/ACK messages are fixture protocol.
-struct Board {
+struct Resident {
     std::uint8_t origin;
     esp_partition_t flash{8 * 4096};
     std::unique_ptr<Chronicler> storage;
@@ -52,7 +52,7 @@ struct Board {
     std::size_t recovered_records = 0;
     std::size_t sent_packets = 0;
 
-    explicit Board(std::uint8_t index)
+    explicit Resident(std::uint8_t index)
         : origin(index), transport(SchwiAddress{.value = static_cast<std::uint8_t>(index + 1)}), router(transport) {
         restart_application();
         router.register_callback([this](Packet packet) { receive(packet); });
@@ -186,7 +186,7 @@ struct Board {
 };
 
 struct Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
 
     schwi::Simulation simulation{{.radio = {
                                       .rssi_from_distance = [](double distance) { return -30.0 - distance; },
@@ -197,19 +197,19 @@ struct Field {
 
     Field() {
         const auto type = simulation.add_device_class(
-            [next = std::uint8_t{0}]() mutable { return std::make_unique<Board>(next++); },
-            schwi::on<Publish>([](schwi::Context& ctx, std::unique_ptr<Board>& board, const Publish& event) {
-                board->transport.bind(ctx);
-                board->publish(event);
+            [next = std::uint8_t{0}]() mutable { return std::make_unique<Resident>(next++); },
+            schwi::on<Publish>([](schwi::Context& ctx, std::unique_ptr<Resident>& resident, const Publish& event) {
+                resident->transport.bind(ctx);
+                resident->publish(event);
             }),
-            schwi::on<Retry>([](schwi::Context& ctx, std::unique_ptr<Board>& board, const Retry& event) {
-                board->transport.bind(ctx);
-                board->retry(event.sequence);
+            schwi::on<Retry>([](schwi::Context& ctx, std::unique_ptr<Resident>& resident, const Retry& event) {
+                resident->transport.bind(ctx);
+                resident->retry(event.sequence);
             }),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& ctx, std::unique_ptr<Board>& board, const schwi::PacketReceived& event) {
-                    board->transport.bind(ctx);
-                    board->transport.handle_radio_receive(event.payload);
+                [](schwi::Context& ctx, std::unique_ptr<Resident>& resident, const schwi::PacketReceived& event) {
+                    resident->transport.bind(ctx);
+                    resident->transport.handle_radio_receive(event.payload);
                 }));
         for (std::size_t index = 0; index < origins; ++index)
             nodes.push_back(simulation.add_device(type));
@@ -222,7 +222,7 @@ struct Field {
         simulation.set_position(nodes[1], {.x = disconnected ? 50.0 : 5.0, .y = 0.0});
     }
 
-    Board& board(std::size_t index) {
+    Resident& resident(std::size_t index) {
         return *simulation.state(nodes[index]);
     }
 
@@ -241,8 +241,8 @@ void partition_restart_and_reordered_retries() {
     field.at(1ms, 0, Publish{.sequence = 1, .value = 2});
     field.at(1ms, 1, Publish{.sequence = 1, .value = 3});
     field.run(5ms);
-    auto& left = field.board(0);
-    auto& right = field.board(1);
+    auto& left = field.resident(0);
+    auto& right = field.resident(1);
     require(left.total() == 2 && right.total() == 3, "partitioned contributions must stay independent");
     require(!left.acknowledged[0] && !right.acknowledged[0], "partition must block acknowledgements");
 
@@ -259,7 +259,7 @@ void partition_restart_and_reordered_retries() {
     field.at(11ms, 0, Retry{.sequence = 2});
     field.at(12ms, 1, Retry{.sequence = 1});
     field.run(15ms);
-    require(right.values[Board::index(0, 1)] == 0 && right.values[Board::index(0, 2)] == 5,
+    require(right.values[Resident::index(0, 1)] == 0 && right.values[Resident::index(0, 2)] == 5,
             "the later retry must arrive before the first contribution");
     field.at(16ms, 0, Retry{.sequence = 1});
     field.at(17ms, 0, Retry{.sequence = 2});
@@ -277,13 +277,13 @@ void partition_restart_and_reordered_retries() {
 
 void capacity_refusal_never_acknowledges() {
     Field field;
-    auto& receiver = field.board(1);
+    auto& receiver = field.resident(1);
     receiver.fill_until_refused();
     field.at(1ms, 0, Publish{.sequence = 1, .value = 9});
     field.run(7ms);
     require(receiver.refused_records == 1 && receiver.total() == 0,
             "a full journal must refuse the incoming contribution without applying it");
-    require(!field.board(0).acknowledged[0] && receiver.sent_packets == 0,
+    require(!field.resident(0).acknowledged[0] && receiver.sent_packets == 0,
             "a refused contribution must never produce a successful ACK");
     receiver.restart_application();
     require(receiver.total() == 0, "a refused contribution must not reappear after restart");
@@ -291,7 +291,7 @@ void capacity_refusal_never_acknowledges() {
     receiver.journal->checkpoint(receiver.values);
     field.at(8ms, 0, Retry{.sequence = 1});
     field.run(14ms);
-    require(receiver.total() == 9 && field.board(0).acknowledged[0],
+    require(receiver.total() == 9 && field.resident(0).acknowledged[0],
             "a checkpoint must permit a later durable retry and acknowledgement");
     receiver.restart_application();
     require(receiver.total() == 9, "retry acknowledgement must survive restart");

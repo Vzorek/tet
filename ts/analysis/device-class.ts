@@ -6,14 +6,14 @@ import {
   type Initializer, type NativeGame, type ObservationKind, type Operand, type PackageMetadata, type Predicate,
   type RootNotification, type SetupKey, type Target,
 } from "./native-model.js";
-import { frameProblems } from "./mini-frames.js";
+import { frameProblems } from "./partial-frames.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
 
 const maxEntries = 32;
 const maxElements = 64;
 // In a 192-byte frame, 8 bytes of Disnet framing, 9 bytes of link envelope
 // and 48 bytes of fixed worst-case codec overhead leave 25 u32 words, including the opcode.
-// Full-root games only: a mini game's limit is the one-frame size check (GAME1013).
+// Games with a full root only: in a game with a partial root, the limit is the one-frame size check (GAME1013).
 const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
 /** A KeyedCounter has one slot per value of its setup key's range. */
@@ -22,20 +22,20 @@ const maxKeyedSlots = 16;
 const maxDataElements = 184;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
 export const minScheduleDelay = 1000;
-// Package v4 stores key names, labels and hardware identifiers as str8.
+// Package v4 stores key names, labels and device type names as str8.
 const maxShortString = 255;
 
 export interface DeviceClassOptions {
   /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
   setupKeyHash?: SetupKeyHash;
-  /** The build option `--allow-pause`, which a mini game cannot have. */
+  /** The build option `--allow-pause`, which a game with a partial root cannot have. */
   allowPause?: boolean;
 }
 
-/** Warning: a mini package declares a merge action that differs from its event action and so never runs. */
-/** Information: which kind (mini or full) the build derived for a package without `root`, and why. */
+/** Warning: a partial-root package declares a merge action that differs from its event action and so never runs. */
+/** Information: which kind (partial or full) the build derived for a package without `root`, and why. */
 export const derivedRootCode = 1010;
-/** Error: a construct that a mini game cannot have, or a read or write of another class's fields. */
+/** Error: a construct that a game with a partial root cannot have, or a read or write of another class's fields. */
 export const scopeRuleCode = 1011;
 /** Error: an event, request, notification or beacon that may not fit one radio frame. */
 export const frameSizeCode = 1013;
@@ -143,11 +143,11 @@ export function readDeviceClasses(
     throw new InvalidDefinition(definitions[1], "A native package must have one default export of its device classes.");
   }
   const wrapper = packageCall(definitions[0]);
-  // Constructs a mini game cannot have (the scope rule), and constructs only a mini game has. Without a declared root
-  // the first decide the package's kind; see tet/docs/mini-root-games.md#scope-rule.
+  // Constructs a game with a partial root cannot have (the scope rule), and constructs only a game with a partial root has. Without a declared root
+  // the first decide the package's kind; see tet/docs/partial-root-games.md#scope-rule.
   const fullOnly: Construct[] = [];
-  const miniOnly: Construct[] = [];
-  let declaredRoot: "mini" | "full" | undefined;
+  const partialOnly: Construct[] = [];
+  let declaredRoot: "partial" | "full" | undefined;
   let allowPause: boolean | undefined;
   let pausedEvents: "discard" | undefined;
   let adaptersNode: ts.Expression | undefined;
@@ -156,8 +156,8 @@ export function readDeviceClasses(
     const options = properties(wrapper.arguments[0], ["root", "allowPause", "pausedEvents", "classes", "adapters"],
       "package");
     const root = options.get("root");
-    const value = root ? expr.literal(root) : "mini";
-    if (value !== "mini" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be mini or full.");
+    const value = root ? expr.literal(root) : "partial";
+    if (value !== "partial" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be partial or full.");
     if (root) declaredRoot = value;
     const pausable = options.get("allowPause");
     const allowed = pausable && expr.literal(pausable);
@@ -168,12 +168,12 @@ export function readDeviceClasses(
     if (paused && policy !== "discard") throw new InvalidDefinition(paused, "Package pausedEvents must be discard.");
     pausedEvents = policy as "discard" | undefined;
     adaptersNode = options.get("adapters");
-    const why = "every mini game may be paused, and pausing drops nothing";
+    const why = "every game with a partial root may be paused, and pausing drops nothing";
     if (pausable) fullOnly.push({ node: pausable, what: "allowPause", why });
     if (paused) fullOnly.push({ node: paused, what: "pausedEvents", why });
   }
   if (readOptions.allowPause) {
-    fullOnly.push({ node: definitions[0], what: "the build option --allow-pause", why: "every mini game may be paused" });
+    fullOnly.push({ node: definitions[0], what: "the build option --allow-pause", why: "every game with a partial root may be paused" });
   }
   const declarations = exportedClasses(definitions[0]);
   if (!declarations.length) throw new InvalidDefinition(definitions[0], "A package requires at least one device class.");
@@ -278,8 +278,8 @@ export function readDeviceClasses(
       if (call.arguments.length < 3 || call.arguments.length > 4) {
         fail(call, "request requires a name, an event.capture binding, an optional guard and an action.");
       }
-      // Mini-only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
-      miniOnly.push({ node: call, what: "a request type" });
+      // Partial-root only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
+      partialOnly.push({ node: call, what: "a request type" });
       requestCalls.push(call);
     }
   }
@@ -379,19 +379,19 @@ export function readDeviceClasses(
   }
 
   // `{ hosts: ["box"], stateOnly: ["peek"] }`: names are resolved once every class is known.
-  function proxiedOptions(node: ts.Expression) {
-    const options = properties(node, ["hosts", "stateOnly"], "proxied class options");
+  function guestOptions(node: ts.Expression) {
+    const options = properties(node, ["hosts", "stateOnly"], "guest class options");
     const names = (key: string, required: boolean) => {
       const input = options.get(key);
       if (!input) {
-        if (required) fail(node, `A proxied class requires ${key}.`);
+        if (required) fail(node, `A guest class requires ${key}.`);
         return { values: [] as string[], nodes: [] as ts.Expression[] };
       }
       const list = expr.resolve(input);
-      if (!ts.isArrayLiteralExpression(list)) fail(input, `Declare proxied ${key} as a static array of names.`);
-      const values = list.elements.map(element => nameOf(element, `proxied ${key} entry`));
-      if (new Set(values).size !== values.length) fail(input, `Proxied ${key} lists a name twice.`);
-      if (required && !values.length) fail(input, `A proxied class requires at least one host class.`);
+      if (!ts.isArrayLiteralExpression(list)) fail(input, `Declare guest ${key} as a static array of names.`);
+      const values = list.elements.map(element => nameOf(element, `guest ${key} entry`));
+      if (new Set(values).size !== values.length) fail(input, `Guest ${key} lists a name twice.`);
+      if (required && !values.length) fail(input, `A guest class requires at least one host class.`);
       return { values, nodes: [...list.elements] };
     };
     const hosts = names("hosts", true);
@@ -490,22 +490,22 @@ export function readDeviceClasses(
   const classes = constructors.map(definition => {
     const [nameNode, schemaNode, optionsNode] = definition.arguments!;
     const name = nameOf(nameNode, "device-class name");
-    const options = optionsNode && properties(optionsNode, ["singleton", "proxied"], "device class options");
+    const options = optionsNode && properties(optionsNode, ["singleton", "guest"], "device class options");
     const singletonNode = options && options.get("singleton");
     const singleton = singletonNode ? expr.literal(singletonNode) : false;
     if (typeof singleton !== "boolean") fail(singletonNode, "Use a literal boolean singleton option.");
-    const proxiedNode = options && options.get("proxied");
-    const proxied = proxiedNode && proxiedOptions(proxiedNode);
-    if (proxied && singleton) fail(proxiedNode, "A proxied class runs on cards; it cannot be the singleton.");
-    return { definition, name, singleton, schemaNode, proxied };
+    const guestNode = options && options.get("guest");
+    const guest = guestNode && guestOptions(guestNode);
+    if (guest && singleton) fail(guestNode, "A guest class runs on no resident of its own; it cannot be the singleton.");
+    return { definition, name, singleton, schemaNode, guest };
   }).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
   const names = new Set<string>();
   let singletonClass: ts.NewExpression | undefined;
-  for (const { proxied } of classes) {
-    for (const [index, host] of (proxied?.hosts ?? []).entries()) {
+  for (const { guest } of classes) {
+    for (const [index, host] of (guest?.hosts ?? []).entries()) {
       const target = classes.find(item => item.name === host);
-      if (!target) fail(proxied!.hostNodes[index], `Proxied class host "${host}" is not a device class of this package.`);
-      if (target.proxied) fail(proxied!.hostNodes[index], `Proxied class host "${host}" is itself proxied; a host must be a board.`);
+      if (!target) fail(guest!.hostNodes[index], `Guest class host "${host}" is not a device class of this package.`);
+      if (target.guest) fail(guest!.hostNodes[index], `Guest class host "${host}" is itself a guest class; a host must be a resident.`);
     }
   }
   for (const { definition, name, singleton } of classes) {
@@ -517,7 +517,7 @@ export function readDeviceClasses(
     }
   }
   // A singleton that declares a request or a notification is the root class: the root plays it. Its state has one
-  // writer, the root: its own events (operator inputs through its adapter) and its request rules change it.
+  // writer, the root: its own events (organizer inputs through its device adapter) and its request rules change it.
   for (const call of [...notificationCalls, ...requestCalls]) {
     if (memberOwner(call) !== singletonClass) {
       fail(call, "Declare requests and notifications on the singleton class, which the root plays.");
@@ -525,17 +525,17 @@ export function readDeviceClasses(
   }
   const rootDefinition = notificationCalls.length || requestCalls.length ? singletonClass : undefined;
   for (const call of reactionCalls) {
-    if (memberOwner(call) === rootDefinition) fail(call, "Reactions belong to board classes; the root class acts in its request rules.");
+    if (memberOwner(call) === rootDefinition) fail(call, "Reactions belong to non-root classes; the root class acts in its request rules.");
   }
 
-  const games = classes.map(({ definition, name, singleton, schemaNode, proxied }, index) => {
+  const games = classes.map(({ definition, name, singleton, schemaNode, guest }, index) => {
     const classInfo = { name, code: index + 1, singleton };
     const game: NativeGame = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
-    if (proxied) {
-      fullOnly.push({ node: proxied.node, what: `proxied class "${name}"`, why: "cards report through a full root" });
-      game.proxied = {
-        hosts: proxied.hosts.map(host => classes.findIndex(item => item.name === host)),
-        stateOnly: proxied.stateOnly, node: proxied.node,
+    if (guest) {
+      fullOnly.push({ node: guest.node, what: `guest class "${name}"`, why: "guests report through a full root" });
+      game.guest = {
+        hosts: guest.hosts.map(host => classes.findIndex(item => item.name === host)),
+        stateOnly: guest.stateOnly, node: guest.node,
       };
     }
     const resolved = expr.resolve(schemaNode);
@@ -568,14 +568,14 @@ export function readDeviceClasses(
           fail(codec, "Declare environment Flags, GCounters, Maxes and KeyedCounters in the singleton device class state.");
         }
         if (scope === "global") {
-          fullOnly.push({ node: codec, what: `global field "${name}"`, why: "mini games have no global scope" });
+          fullOnly.push({ node: codec, what: `global field "${name}"`, why: "games with a partial root have no global scope" });
         }
         if (scope === "neighborhood" && definition === rootDefinition) {
           fullOnly.push({ node: codec, what: `neighborhood field "${name}" of the root class`,
-            why: "the root never moves, so no board would read it" });
+            why: "the root never moves, so no device would read it" });
         }
         if (codecKind === "max" || codecKind === "keyed") {
-          miniOnly.push({ node: codec, what: `environment.${factory} "${name}"` });
+          partialOnly.push({ node: codec, what: `environment.${factory} "${name}"` });
         }
         if (codecKind === "keyed") {
           if (codec.arguments.length < 1 || codec.arguments.length > 2) fail(codec, "KeyedCounter requires a setup key and optional labels.");
@@ -696,19 +696,19 @@ export function readDeviceClasses(
   function adapterDeclarations(): AdapterDeclaration[] {
     if (!adaptersNode) return [];
     const byClass = expr.properties(adaptersNode);
-    if (!byClass) fail(adaptersNode, "Declare adapters as a static object of class names.");
+    if (!byClass) fail(adaptersNode, "Declare device adapters as a static object of class names.");
     const result: AdapterDeclaration[] = [];
     for (const [className, input] of byClass) {
-      if (!names.has(className)) fail(input, `Adapters name unknown device class "${className}".`);
-      const byHardware = expr.properties(input);
-      if (!byHardware) fail(input, "Declare a class's adapters as a static object of hardware types.");
-      for (const [hardware, pathNode] of byHardware) {
-        shortString(pathNode, hardware, "hardware type");
+      if (!names.has(className)) fail(input, `Device adapters name unknown device class "${className}".`);
+      const byDeviceType = expr.properties(input);
+      if (!byDeviceType) fail(input, "Declare a class's device adapters as a static object of device types.");
+      for (const [deviceType, pathNode] of byDeviceType) {
+        shortString(pathNode, deviceType, "device type");
         const path = expr.literal(pathNode);
-        if (typeof path !== "string" || !path) fail(pathNode, "An adapter must be a literal relative path.");
+        if (typeof path !== "string" || !path) fail(pathNode, "A device adapter must be a literal relative path.");
         // Paths are relative to the file that spells them, like an import.
         const base = dirname(expr.resolve(pathNode).getSourceFile().fileName);
-        result.push({ className, hardware, path: resolve(base, path), node: pathNode });
+        result.push({ className, deviceType, path: resolve(base, path), node: pathNode });
       }
     }
     return result;
@@ -778,8 +778,8 @@ export function readDeviceClasses(
   }
 
   /**
-   * Where a rule runs: a board event, the root class's own event (an operator input; one writer, journaled on the
-   * root), a board's reaction to a notification, or the root's rule for a board's request.
+   * Where a rule runs: a device event, the root class's own event (an organizer input; one writer, journaled on the
+   * root), a device's reaction to a notification, or the root's rule for a device's request.
    */
   type Context = "event" | "root" | "reaction" | "rule";
   /** The root runs it: root state has one writer and its LVar reads are recorded on the root, in either kind of game. */
@@ -801,7 +801,7 @@ export function readDeviceClasses(
     }
 
     // The scope rule: a class reads another class's fields only through observe or an LVar threshold, and writes them
-    // only by contributing to an LVar or sending a request. This holds in mini and full games alike.
+    // only by contributing to an LVar or sending a request. This holds in games with a partial or a full root alike.
     function refuseForeign(node: ts.Node, input: ts.Expression, access: "read" | "write"): void {
       const ref = fieldReference(input);
       if (!ref || ref.owner === definition || !isDeviceConstructor(ref.owner)) return;
@@ -863,7 +863,7 @@ export function readDeviceClasses(
       return { min, max };
     }
 
-    // A read of other boards' values names a field of a scope, of any class, and what to take over the owners it covers.
+    // A read of other devices' values names a field of a scope, of any class, and what to take over the owners it covers.
     const observations: Record<string, { kind: ObservationKind; scope: FieldScope }> = {
       "observe.environment": { kind: "environment", scope: "environment" },
       "observe.neighborhood.max": { kind: "neighborhoodMax", scope: "neighborhood" },
@@ -873,8 +873,8 @@ export function readDeviceClasses(
     function observation(call: ts.CallExpression, name: string, code: number): Capture {
       const kindName = callKind(call)!;
       const { kind, scope } = observations[kindName];
-      miniOnly.push({ node: call, what: `${kindName} in event.capture` });
-      if (game.proxied) fail(call, "A proxied class runs on cards, which hear no other boards: it cannot read them.");
+      partialOnly.push({ node: call, what: `${kindName} in event.capture` });
+      if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
       const ref = fieldReference(call.arguments[0]);
       const owner = ref && games.find(item => item.definition === ref.owner)?.game;
       const field = owner && ref.section === "state" ? [...owner.fields, ...owner.targets].find(item =>
@@ -883,7 +883,7 @@ export function readDeviceClasses(
       if (field.scope !== scope) {
         fail(call.arguments[0], `${kindName} reads a ${scope} field; "${ref!.name}" is ${field.scope ?? "local"}.`);
       }
-      if (owner.proxied) fail(call.arguments[0], "Cards publish nothing: a proxied class's fields cannot be read.");
+      if (owner.guest) fail(call.arguments[0], "Guests publish nothing: a guest class's fields cannot be read.");
       const target = "kind" in field ? field : undefined;
       if (kind === "environment") {
         if (call.arguments.length !== (target?.kind === "keyed" ? 2 : 1)) {
@@ -894,7 +894,7 @@ export function readDeviceClasses(
       const flag = target ? target.kind === "flag" : (field as { codecKind?: string }).codecKind === "flag";
       const low = target ? target.kind === "max" ? target.min ?? 0 : 0 : (field as { min?: number }).min ?? 0;
       const high = flag ? 1 : target ? target.kind === "max" ? target.max ?? maxU32 : maxU32 : (field as { max?: number }).max ?? maxU32;
-      // A sum may exceed the field's range; the board saturates it at u32.
+      // A sum may exceed the field's range; the device saturates it at u32.
       const sum = kind === "neighborhoodSum";
       const slot = target?.kind === "keyed" ? keyedSlot(call.arguments[1], target, undefined, "event") : undefined;
       return {
@@ -945,7 +945,7 @@ export function readDeviceClasses(
         }
         slots.set(name, { list, descriptor });
       }
-      // The board records reads after the adapter's inputs, one word each.
+      // The device records reads after the device adapter's inputs, one word each.
       for (const slot of reads) slot.descriptor.payloadWord = ++inputWords;
       return { call, slots };
     }
@@ -1123,7 +1123,7 @@ export function readDeviceClasses(
         }
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a notification's replay records no read.");
-          if (context === "event") miniOnly.push({ node: guard, what: "an LVar threshold guard" });
+          if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard" });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
         }
@@ -1164,17 +1164,17 @@ export function readDeviceClasses(
       });
     }
 
-    // One action of a board event, a reaction or a root rule.
+    // One action of a device event, a reaction or a root rule.
     function readAction(call: ts.CallExpression, captures: Binding | undefined, context: Context): Action {
       const kind = callKind(call);
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
         const code = contributionCode(call, target);
-        if (!onRoot(context)) miniOnly.push({ node: call, what: "a contribution inside a guarded or reacting action" });
+        if (!onRoot(context)) partialOnly.push({ node: call, what: "a contribution inside a guarded or reacting action" });
         return { code, kind: "contribute", ...read() };
       };
       switch (kind) {
         case "DeviceClass.schedule": case "DeviceClass.cancel": {
-          // A reaction schedules from the game time its board records in the N record.
+          // A reaction schedules from the game time its device records in the N record.
           if (context === "rule") fail(call, "Request rules do not schedule events.");
           if (memberOwner(call) !== definition) fail(call, "Schedule events of this device class.");
           const target = nameOf(call.arguments[0], "scheduled event name");
@@ -1197,8 +1197,8 @@ export function readDeviceClasses(
           return { code, kind: "contribute", ...operand(call.arguments[1], captures), slot };
         }
         case "Request.send": {
-          if (onRoot(context)) fail(call, "Board events and reactions send requests; the root class does not.");
-          miniOnly.push({ node: call, what: "sending a request" });
+          if (onRoot(context)) fail(call, "Events and reactions of non-root classes send requests; the root class does not.");
+          partialOnly.push({ node: call, what: "sending a request" });
           const request = declared(requests, memberOwner(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(call.arguments[0], request.captures, captures, "request data") };
         }
@@ -1266,7 +1266,7 @@ export function readDeviceClasses(
       const uses = dependencies.get(name)?.guards.filter(guard => callKind(guard) === "due") ?? [];
       if (uses.length > 1) fail(uses[1], "An event uses due() at most once.");
       if (!uses.length) continue;
-      // User field names cannot contain "__", so this name never collides with a declared one.
+      // Field names a designer declares cannot contain "__", so this name never collides with a declared one.
       game.fields.push({
         name: `${name}__due`, scope: "local", section: "state", initializer: { kind: "literal", value: 0 },
         ownerClass: game.classInfo!.code, fieldCode: ++nextFieldCode, codecKind: "number", min: 0, max: maxU32, value: 0,
@@ -1278,7 +1278,7 @@ export function readDeviceClasses(
     }
     const scheduled = new Set<string>();
 
-    // The root class's own events (operator inputs) run on the root, where its state has one writer.
+    // The root class's own events (organizer inputs) run on the root, where its state has one writer.
     const eventContext: Context = definition === rootDefinition ? "root" : "event";
     for (const name of names) {
       const event = events.get(name)!;
@@ -1294,18 +1294,18 @@ export function readDeviceClasses(
         // Root state is not a history in either kind of game: nothing is merged later.
         if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
       } else if (merge) {
-        fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a mini game refuses an input at once, so nothing is merged later" });
-      } else miniOnly.push({ node: event, what: `event "${name}" without a merge action` });
+        fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
+      } else partialOnly.push({ node: event, what: `event "${name}" without a merge action` });
       const captures = capturesNode && binding(capturesNode);
       const { guards } = dependencies.get(name) ?? { guards: [] };
       const due = dueFields.get(name);
-      // Every recorded word, reads included; the adapter supplies all but the reads.
+      // Every recorded word, reads included; the device adapter supplies all but the reads.
       const inputWords = [...captures?.slots.values() ?? []]
         .reduce((words, slot) => words + (slot.descriptor.payloadWord ? slot.descriptor.count : 0), 0);
       const adapterWords = [...captures?.slots.values() ?? []]
         .reduce((words, slot) => words + (slot.descriptor.payloadWord && !slot.descriptor.observe ? slot.descriptor.count : 0), 0);
       if (due !== undefined && adapterWords) {
-        fail(dependency, `Scheduled event "${name}" cannot record inputs: its board submits it without an adapter.`);
+        fail(dependency, `Scheduled event "${name}" cannot record inputs: its device submits it without a device adapter.`);
       }
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due);
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
@@ -1315,14 +1315,14 @@ export function readDeviceClasses(
         fail(action, `Event "${name}" emits at most one notification.`);
       }
       const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...authored];
-      // Without a merge (a mini game) nothing is merged later; under today's solo runtime a mini package never runs
+      // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
       // its merge, so the event's own action stands in for it.
       const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : authored;
       // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs.
       const timed = guards.some(guard => callKind(guard) === "elapsed" || callKind(guard) === "due") ||
         [...apply, ...reconcile].some(item => item.kind === "schedule");
       const node = dependency ?? event;
-      // An owner-link operation of a full-root game carries at most 24 recorded words, the game time included.
+      // An owner-link operation of a game with a full root carries at most 24 recorded words, the game time included.
       ownerLinkWords.push({ node, words: inputWords, timed });
       game.operations.push({
         name, predicate: predicateCodes[0] ?? 0,
@@ -1355,7 +1355,7 @@ export function readDeviceClasses(
       });
     }
 
-    // This board class's reactions, one per notification.
+    // This device class's reactions, one per notification.
     for (const call of reactionCalls.filter(item => memberOwner(item) === definition)) {
       const { call: noteCall, notification } = declared(notifications, call.arguments[0], "notification");
       if (game.reactions?.some(item => item.notification === notification.code)) {
@@ -1390,16 +1390,16 @@ export function readDeviceClasses(
       .filter(field => field.scope !== "environment" || game.classInfo!.singleton)
       .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
     game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
-    // A card has no radio: it never sees environment fields, so a proxied class carries only its own.
-    game.targets = [...game.proxied ? [] : environmentTargets,
+    // A guest has no radio: it never sees environment fields, so a guest class carries only its own.
+    game.targets = [...game.guest ? [] : environmentTargets,
       ...game.targets.filter(target => target.scope !== "environment")];
     if (game.targets.length > maxEntries) fail(definition, `At most ${maxEntries} visible monotonic fields are supported.`);
     lowerEvents(definition, game);
     return game;
   });
 
-  // The package's root byte follows its kind: a mini game is built for the mini runtime (ABI 2) and a full game asks
-  // for a full root (tet/docs/mini-root-games.md step 7).
+  // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
+  // for a full root (tet/docs/partial-root-games.md step 7).
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") {
@@ -1419,38 +1419,38 @@ export function readDeviceClasses(
     diagnostics.push({ file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), code, source: "GAME", category, messageText });
   }
 
-  // Mini or full: declared, or derived from the first construct a mini game cannot have (in source order).
-  function classify(): "mini" | "full" {
+  // Partial or full: declared, or derived from the first construct a game with a partial root cannot have (in source order).
+  function classify(): "partial" | "full" {
     const order = (a: Construct, b: Construct) => {
       const fa = a.node.getSourceFile().fileName;
       const fb = b.node.getSourceFile().fileName;
       return fa !== fb ? (fa < fb ? -1 : 1) : a.node.getStart() - b.node.getStart();
     };
     fullOnly.sort(order);
-    miniOnly.sort(order);
+    partialOnly.sort(order);
     const error = ts.DiagnosticCategory.Error;
-    if (declaredRoot === "mini") {
+    if (declaredRoot === "partial") {
       for (const item of fullOnly) {
-        report(item.node, scopeRuleCode, `A mini game cannot have ${item.what}: ${item.why}.`, error);
+        report(item.node, scopeRuleCode, `A game with a partial root cannot have ${item.what}: ${item.why}.`, error);
       }
-      return "mini";
+      return "partial";
     }
     if (declaredRoot === "full") {
-      for (const item of miniOnly) {
-        report(item.node, 1003, `${capitalized(item.what)} needs a mini game; this package declares root: "full".`, error);
+      for (const item of partialOnly) {
+        report(item.node, 1003, `${capitalized(item.what)} needs a game with a partial root; this package declares root: "full".`, error);
       }
       return "full";
     }
     const first = fullOnly[0];
     if (!first) {
-      report(definitions[0], derivedRootCode, "This package is a mini game: every construct is allowed under a mini root.",
+      report(definitions[0], derivedRootCode, "This package is a game with a partial root: every construct is allowed under a partial root.",
         ts.DiagnosticCategory.Message);
-      return "mini";
+      return "partial";
     }
-    report(first.node, derivedRootCode, `This package is a full-root game: it has ${first.what}, which a mini game cannot ` +
+    report(first.node, derivedRootCode, `This package is a game with a full root: it has ${first.what}, which a game with a partial root cannot ` +
       `have (${first.why}).`, ts.DiagnosticCategory.Message);
-    for (const item of miniOnly) {
-      report(item.node, 1003, `${capitalized(item.what)} needs a mini game, but ${first.what} makes this package full-root.`, error);
+    for (const item of partialOnly) {
+      report(item.node, 1003, `${capitalized(item.what)} needs a game with a partial root, but ${first.what} makes this package full-root.`, error);
     }
     return "full";
   }

@@ -12,7 +12,7 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief Fixed RAM ring of history datagrams a relay carries, oldest first.
+ * @brief Fixed RAM ring of history datagrams a relaying resident carries, oldest first.
  *
  * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops the oldest until it
  * fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
@@ -189,9 +189,9 @@ template <std::size_t Bytes> class RelayRing {
 };
 
 /**
- * @brief Carries other owners' history datagrams between boards that do not hear each other at the same time.
+ * @brief Carries other owners' history datagrams between residents that do not hear each other at the same time.
  *
- * A traffic class of `HistoryRouter`, open on every board of a full-root session except the root. It stores an
+ * A traffic class of `HistoryRouter`, open on every resident of a full-root session except the root. It stores an
  * owner's datagram or uplink frame it overhears while the root is out of its reach, and the root's datagram or ack
  * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
  * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
@@ -205,7 +205,7 @@ class Relay final : public HistoryRouter::Traffic {
     static constexpr std::size_t max_clients = 16;
 
     struct Config {
-        std::uint64_t reach_ms = 5000;      ///< A board heard this recently is in reach.
+        std::uint64_t reach_ms = 5000;      ///< A resident heard this recently is in reach.
         std::uint64_t max_age_ms = 600'000; ///< A stored datagram older than this is dropped.
         std::uint64_t client_ms = 600'000;  ///< Root datagrams are kept for an owner carried for this recently.
         std::uint8_t sends = 2;             ///< Times each stored datagram is sent on before it is dropped.
@@ -214,15 +214,15 @@ class Relay final : public HistoryRouter::Traffic {
     Relay() {}
     explicit Relay(Config config) : m_config(config) {}
 
-    /// One owner of the run and its board.
+    /// One owner of the run and its resident.
     struct Member {
         std::uint32_t owner;
         std::uint64_t mac;
     };
 
     /**
-     * Starts relaying for a run whose root is `root`. An uplink frame names only its owner, so `roster` says which board
-     * sends it itself: copies other relays send on are not stored again.
+     * Starts relaying for a run whose root is `root`. An uplink frame names only its owner, so `roster` says which
+     * resident sends it itself: copies other residents send on are not stored again.
      */
     void open(std::uint64_t root, std::vector<Member> roster = {}) {
         close();
@@ -238,14 +238,14 @@ class Relay final : public HistoryRouter::Traffic {
         m_ring.clear();
     }
 
-    /// Stores an overheard history datagram, uplink or ack frame of another board while its destination is out of
+    /// Stores an overheard history datagram, uplink or ack frame of another resident while its destination is out of
     /// reach.
     bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) override {
         if (!m_open)
             return false;
 
         if (const auto uplink = UplinkFrame::read(bytes)) {
-            if (board(uplink->owner) == sender)
+            if (resident(uplink->owner) == sender)
                 up(uplink->owner, sender, bytes, now);
 
             return false;
@@ -342,7 +342,7 @@ class Relay final : public HistoryRouter::Traffic {
   private:
     using Ring = RelayRing<ring_bytes>;
 
-    /// An owner whose board this relay has heard.
+    /// An owner whose resident this relay has heard.
     struct Client {
         std::uint32_t owner = 0; ///< Zero for a free slot.
         std::uint64_t mac = 0;
@@ -397,8 +397,8 @@ class Relay final : public HistoryRouter::Traffic {
         return true;
     }
 
-    /// A newer acknowledgment from the same board supersedes an older one, and a newer uplink frame of an owner every
-    /// stored one whose events it holds. Anything else is kept.
+    /// A newer acknowledgment from the same resident supersedes an older one, and a newer uplink frame of an owner
+    /// every stored one whose events it holds. Anything else is kept.
     void store(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         if (is_progress(bytes)) {
             m_ring.erase_if([&](const Ring::Entry& entry) {
@@ -424,8 +424,8 @@ class Relay final : public HistoryRouter::Traffic {
                datagram[LinkEnvelope<>::header_bytes] == 0xb0;
     }
 
-    /// The board of `owner` in the roster, if it has one.
-    std::optional<std::uint64_t> board(std::uint32_t owner) const {
+    /// The resident of `owner` in the roster, if it has one.
+    std::optional<std::uint64_t> resident(std::uint32_t owner) const {
         for (const auto& member : m_roster) {
             if (member.owner == owner)
                 return member.mac;

@@ -74,7 +74,7 @@ test("runtime build uses existing analysis and emits no game-specific C++", asyn
   }
 });
 
-test("adapter changes to module properties cannot alter generated replay bindings", () => {
+test("device adapter changes to module properties cannot alter generated replay bindings", () => {
   let handler: (code: number, phase: number) => boolean = () => false;
   const state = [100, 5];
   const native = {
@@ -86,7 +86,7 @@ test("adapter changes to module properties cannot alter generated replay binding
   };
   runInNewContext(runtimeGameSource(model), { __mjaculusModules: { "tet-bayou": native } });
   native.read = () => 0;
-  native.subtract = () => { throw Error("adapter replaced export"); };
+  native.subtract = () => { throw Error("device adapter replaced export"); };
   assert.equal(handler(1, 0), true);
   handler(1, 1);
   assert.equal(state[0], 95);

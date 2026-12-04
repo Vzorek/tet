@@ -29,10 +29,10 @@ void require(bool ok, std::source_location where = std::source_location::current
     }
 }
 
-std::unique_ptr<Game> load(const bricks::tet::Library& library, std::uint64_t id, const char* hardware) {
+std::unique_ptr<Game> load(const bricks::tet::Library& library, std::uint64_t id, const char* device_type) {
     const auto index = bricks::tet::decode_package_index(library.package_source(id));
     const auto class_index = *index.find_class("player");
-    const auto adapter = hardware ? index.adapter_range(class_index, hardware) : std::nullopt;
+    const auto adapter = device_type ? index.adapter_range(class_index, device_type) : std::nullopt;
     return bayou::load_class<Game>(index, library.package_code(id), class_index, adapter, Game::arena_bytes);
 }
 
@@ -56,8 +56,8 @@ struct Series {
 };
 
 /**
- * A board in a full-root session: 80 presses wait for the root, which then commits them in their order. Counted on
- * the board's own game.
+ * A device in a full-root session: 80 presses wait for the root, which then commits them in their order. Counted on
+ * the device's own game.
  */
 void linked_device(const bricks::tet::Library& library, std::uint64_t package) {
     const auto player_game = load(library, package, "generic");
@@ -78,7 +78,7 @@ void linked_device(const bricks::tet::Library& library, std::uint64_t package) {
         made.push_back(*player.operation(id));
     }
 
-    submissions.print("full-root board, 80 presses");
+    submissions.print("full-root device, 80 presses");
 
     for (const auto& operation : made)
         require(root.receive(operation, 100) == bayou::Result::Applied);
@@ -94,7 +94,7 @@ void linked_device(const bricks::tet::Library& library, std::uint64_t package) {
     }
 
     require(player.progress().committed == 80 && player.view() == root.view());
-    std::cout << "full-root board, 80 commits received: total " << total << " calls, at most " << worst
+    std::cout << "full-root device, 80 commits received: total " << total << " calls, at most " << worst
               << " per commit\n";
 }
 

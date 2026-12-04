@@ -37,7 +37,7 @@ The game is rebuilt from its public TypeScript definition during normal CMake
 builds, and this regression runs in CTest, including with runtime tests disabled.
 
 `bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).
-Unlike the older shared-history fixture, each player stores only its own state
+Unlike the older shared-history fixture, each player device stores only its own state
 and root replays separate owner journals. Five schedules test partitioned hits,
 cross-owner receipt gaps, loss, reordering, duplicates, background load and a
 sender reboot before the hit arrives. `bayou_owner_link_tests`, `bayou_evidence_tests`
@@ -56,11 +56,11 @@ records (every varint at five bytes) and checks that it compacts into one
 4,079-byte checkpoint while one operation more does not. It prints the host RAM
 of a device session. See [device limits](../docs/runtime.md#device-limits).
 
-`bayou_proxy_tests` carries fake NTAG215 cards of the `card-trucks` example
-between two box readers and a full root: state continuity, re-reports and the
-root's card view, removal during every write of a tap, a reader dying before its
-report, a full ring, reader reboot and refused cards. It prints the reader RAM of
-a hosted class. See [proxied devices](../docs/proxied-devices.md).
+`bayou_host_tests` carries fake NTAG215 cards of the `card-trucks` example
+between two box hosts and a full root: state continuity, re-reports and the
+root's card view, removal during every write of a visit, a host dying before its
+report, a full ring, host reboot and refused cards. It prints the host RAM of
+a guest class. See [guests](../docs/guests.md).
 
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
@@ -72,7 +72,7 @@ checks the 32-boundary timeline cap and the register's size at it
 survive a restart in the device journal, and that a full journal stops input without
 throwing ([restart and session switch](../docs/runtime.md#restart-and-session-switch)).
 
-`airtime_tests` checks the board's [airtime](../docs/runtime.md#airtime) token bucket:
+`airtime_tests` checks the resident's [airtime](../docs/runtime.md#airtime) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
 detaching, and the adapted [Flood TTL](../docs/radio.md#flood-ttl).
 
@@ -130,7 +130,7 @@ threshold monotonicity, delivery order, bounds, and rejection without partial mu
 `mechanics_schwi_tests` runs the C++ expedition example through the same real
 Flood/router/radio path:
 
-- An alarm missed by the output board is recovered from a relay after the origin
+- An alarm missed by the output board is recovered from a relaying resident after the origin
   leaves radio range. Repeated raises and attempted clears cannot turn it off.
 - Partitioned checkpoint stations contribute different maxima. Healing unlocks
   the gate; late smaller values and invalid values cannot regress or advance it.
@@ -162,33 +162,33 @@ its event dispatch and packet encoding are also test-only.
 
 The former Runner/gossip execution suites and physical fixture were removed with
 that execution path. `bayou_node_tests` replaces its Node entry-point coverage:
-cached JS, adapter input, partitions, convergence, compaction and restart. The
+cached JS, device adapter input, partitions, convergence, compaction and restart. The
 remaining Schwi tests exercise native replication and reference games; they are
 not a claim of runtime-JS physical-board validation. `library_tests` retains cache
 recovery and object validation with envelope-only fixtures. `bayou_node_tests`
-also runs a laptop root that has no adapter for its hardware and replays the
-player's state exactly, and a scoped session whose random environment start value
-is the same for the root's own headless part, its resident replay and both players.
+also runs a laptop root that has no device adapter for its device type and replays the
+player device's state exactly, and a scoped session whose random environment start value
+is the same for the root's own headless part, the loaded classes it replays the players with, and both player devices.
 `routing_game_tests` plays a short round of the [routing game example](../docs/routing-game.md)
-through `Node`: four routers, trucks as adapter card text, a crash and a win,
+through `Node`: four routers, trucks as device adapter card text, a crash and a win,
 with the root's replay of every router equal to the router's own state.
 
 Runtime tests read the v4 `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
 are the build's stable hashes, `0xf568ac3c` (season) and `0xdd0e9ae0` (team), and
-its player has a `generic` adapter; `mini-counter` declares a minimal one, since a
-board needs an adapter entry for its hardware. `support/runtime_packages.hpp` also
+its player has a `generic` device adapter; `partial-counter` declares a minimal one, since a
+device needs a device adapter entry for its device type. `support/runtime_packages.hpp` also
 holds an independent v4 test encoder for variants (renamed, padded, extra
-adapters, another environment initializer) and a v3 encoder, used only to check
+device adapters, another environment initializer) and a v3 encoder, used only to check
 that superseded packages are refused.
 
-`mini_carrier_tests` needs no JS engine: the mini frames (`0xc0`–`0xc4`) round-trip,
+`partial_carrier_tests` needs no JS engine: the partial-root frames (`0xc0`–`0xc4`) round-trip,
 refuse truncated, trailing and non-canonical bytes, and fit one datagram at their worst;
 `LvarTable` gives the same table and digest in every order and on repeats, and grows to
 2000 entries with no capacity, each found again and passed on once; `Neighborhood`
-orders beacons, expires and evicts; `StateCarrier` converges a 4-board line at 20 % loss.
+orders beacons, expires and evicts; `StateCarrier` converges a 4-resident line at 20 % loss.
 
-`mini_local_tests` covers a board's own play on a device journal (one partition, a
+`partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
 and restart resend; the `E`, `N`, `R` and `P` records round-trip at their worst and a
 record torn at every write position is dropped whole; `LocalPlay` on the golden package
@@ -199,37 +199,37 @@ a restart, a snapshot that shortens replay to the same state, a power cut at eve
 of a claim (the request is journaled again at boot when the cut fell after its event),
 and a full journal that refuses input and notices and reports it, also after a restart.
 
-`mini_root_tests` covers the root's side on the golden package's referee: `Q`, `E` and
+`partial_root_tests` covers the root's side on the golden package's referee: `Q`, `E` and
 `P` records round-trip and a record over its bound does not encode; `RootPlay` applying
 requests in order (two claims, one win), duplicates acked again, gaps dropped, out-of-range
-data consumed, operator input through the referee's adapter, the same root after a restart
+data consumed, organizer input through the referee's device adapter, the same root after a restart
 without a snapshot and after one (event count, owners' sequences, LVar floors, duplicates
 from both sides of it, every notice fetchable by number, the index before the snapshot
 built on demand), and a full journal that acks nothing and reports it; recovery when the
 256th record (a request or a root event) triggers the snapshot, no notices pushed again on
-replay, 257 owners with the highest ids kept with no board limit and restored from the
+replay, 257 owners with the highest ids kept with no device limit and restored from the
 snapshot, a snapshot that outgrows one journal record (at 1,536 owners) stopping the root
 with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 25 owners per frame; `NoticeFeed`'s push,
 in-order apply, gap fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the
 register head's encoding, including a packet without it.
 
-`mini_js_tests` loads the golden mini-runtime package (`fixtures/package-v4-mini-golden.hex`,
-ABI 2, pinned by `ts/test/mini-package.test.ts`) and runs its classes through `JsGame`'s
-mini entry points: recorded reads, LVar thresholds and contributions, requests, the
+`partial_js_tests` loads the golden partial-root runtime package (`fixtures/package-v4-partial-golden.hex`,
+ABI 2, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
+partial-root entry points: recorded reads, LVar thresholds and contributions, requests, the
 root's rule and notifications, a reaction's schedule, refusals and failures; see
-[mini runtime exports](../docs/bayou-runtime.md#mini-runtime-exports).
+[partial-root runtime exports](../docs/bayou-runtime.md#partial-root-runtime-exports).
 
-`mini_run_schwi_tests` plays the golden mini package through `Node` and `MiniRun` over
-Schwi: a referee root and three players on `RecordingHardware`. Neighborhood reads and
-LVars converge, a claim is acknowledged and notifies once, a second does not, paused boards
-refuse their buttons while the operator's still work; a board and the root restart from
-their journals; and a board filling an 8-sector journal stops with `Error::StorageFull`,
+`partial_run_schwi_tests` plays the golden partial-root package through `Node` and `PartialRun` over
+Schwi: a referee root and three player devices on `RecordingHardware`. Neighborhood reads and
+LVars converge, a claim is acknowledged and notifies once, a second does not, paused devices
+refuse their buttons while the organizer's still work; a device and the root restart from
+their journals; and a device filling an 8-sector journal stops with `Error::StorageFull`,
 indicated on every tick, until a new run clears it. Every host test runs `Node` as
 `tet::test::Node`, on the recording hardware of
 [`support/recording_hardware.hpp`](support/recording_hardware.hpp).
-`mini_run_journal_tests` is the same source built on
+`partial_run_journal_tests` is the same source built on
 [`ForwardingJournal`](support/forwarding_journal.hpp), a second `chronicler::Journal` that
-offers only the concept's API: the device journal and the mini runtime compile and play
+offers only the concept's API: the device journal and the partial-root runtime compile and play
 on it, so they reach for nothing past the concept.
 
 `package_tests` needs no JS engine. It decodes the golden package shared with the
@@ -239,16 +239,16 @@ pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
 v3 setups and sessions and decodes a v2 setup, runs `validate_setup` over a table
 with every problem code, checks that an ABI 2 header is ABI 1's with another ABI byte and
-that a 301-device setup is valid (no board limit), and checks the environment derivation's
+that a 301-device setup is valid (no device limit), and checks the environment derivation's
 test vector.
 
 `node_clock_schwi_tests` ports the clock-recovery scenarios of the removed run-control
-suites to runtime `Node`. A full root with file archives and two players run the cached
+suites to runtime `Node`. A full root with file archives and two player devices run the cached
 combat package over Schwi radio and Disnet Flood. It checks that a restarted root
 resumes its clock from neighbours and pauses at its boot, refusing local input until
 then; that a lonely root skips 7 days and dates the pause 10 s after its last save;
-that a disconnected, restarted player keeps its run and phase and is never ahead;
-repeated player, root and whole-field restarts without losing committed events; and
+that a disconnected, restarted player device keeps its run and phase and is never ahead;
+repeated player-device, root and whole-field restarts without losing committed events; and
 that u32 session-clock exhaustion stops the run with the hard error `Error::Clock`,
 indicated on the next render tick, without admitting an event. The
 renderer's pause argument is checked along the way. `bayou_js_tests` additionally
@@ -257,27 +257,27 @@ proves that rendering in either phase cannot alter replay or admission.
 `bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/relays.md):
 the relay ring's byte capacity, eviction order and dedupe, carried routing and the
 turns between histories and traffic classes; then, through `Node` over Schwi, an owner
-committing through a walking relay, a relay that keeps its own history's share, and
-three relays under 20 % loss. Their device-gossip and clock-announcement cases went
-with those mechanisms in step 7 of [mini-root games](../docs/mini-root-games.md#6-deletions).
+committing through a walking relaying resident, a relaying resident that keeps its own history's share, and
+three relaying residents under 20 % loss. Their device-gossip and clock-announcement cases went
+with those mechanisms in step 7 of [games with a partial root](../docs/partial-root-games.md#6-deletions).
 
 `bayou_publication_traffic_tests` and `node_publication_schwi_tests` cover
 [publications](../docs/publications.md): frames, tables and passing values on between
-boards; then, through `Node` over Schwi with the `publications` package, a neighborhood
+residents; then, through `Node` over Schwi with the `publications` package, a neighborhood
 value in and out of reach, a global value crossing three hops under loss and
-reordering, identical environment values on every board and the root, and publications
-sharing the budget with a board's history and its relay, all under a full root since
-step 7 (mini games share state through the state carrier instead).
+reordering, identical environment values on every resident and the root, and publications
+sharing the budget with a resident's history and its relay, all under a full root since
+step 7 (games with a partial root share state through the state carrier instead).
 
-`node_loading_tests` wires boards directly and checks [session loading](../docs/runtime.md#loading-a-session)
-with the runtime `mini` and `combat` packages:
+`node_loading_tests` wires devices directly and checks [session loading](../docs/runtime.md#loading-a-session)
+with the runtime `partial` and `combat` packages:
 
-- An unassigned board reports `unassigned` without the game and runs no JS, yet
-  still asks for the game. Unknown classes, missing adapters, unused setup keys
+- An unassigned device reports `unassigned` without the game and runs no JS, yet
+  still asks for the game. Unknown classes, missing device adapters, unused setup keys
   and v2 setups report their reason and are not evaluated again in the same run.
-- A v3 package is refused with `rebuild this game` by a board and by the root.
-- Ranged loading: the heap peak while a board loads the mini package grows by
-  less than 2 KiB when the package gains a 40,000-byte adapter for other hardware.
+- A v3 package is refused with `rebuild this game` by a device and by the root.
+- Ranged loading: the heap peak while a device loads the partial-root package grows by
+  less than 2 KiB when the package gains a 40,000-byte device adapter for another device type.
 - Missing session, setup and game are awaited one by one, evaluated only when
   the library changes, and the part loads when the last one arrives.
 - A bundle that throws fails the load; unrelated library activity does not run it
@@ -287,17 +287,17 @@ with the runtime `mini` and `combat` packages:
 - A crash storing a new run's register (read-only host flash), and power cut at
   each write of a run switch: the previous run stays in force with its events, or
   the new run starts empty. Reloads keep the run, new sessions start paused, and a
-  full-root player's sequence numbers continue across compaction and restarts and
+  full-root player device's sequence numbers continue across compaction and restarts and
   are all committed.
 - Legacy control storage, including older firmware's `tet_control` journal at the
   start of the merged `tet_journal` partition, is refused at boot and cleared only by
   `Node::clear_legacy_run_control`, which keeps the library and refuses current storage.
 
-`node_loading_schwi_tests` runs a root, two players and an unassigned board in a
-Schwi line, where the far player reaches the root only through the unassigned
-board. Package variants of `mini` (other names, padded logic) span many chunks.
-It covers blank boards fetching session, setup and game with and without 30%
-loss; neighbours serving an erased board without the root; restarts during a
+`node_loading_schwi_tests` runs a root, two player devices and an unassigned resident in a
+Schwi line, where the far player device reaches the root only through the unassigned
+resident. Package variants of `partial` (other names, padded logic) span many chunks.
+It covers blank devices fetching session, setup and game with and without 30%
+loss; neighbours serving an erased device without the root; restarts during a
 transfer; late assignment by a new setup revision; cache pressure on a small
 library, where only the least recently used game is dropped and setups and
 sessions stay; a game uploaded to the root while another session is played; and

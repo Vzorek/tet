@@ -80,7 +80,7 @@ test("generated logic records the time after the inputs and compares only the re
   assert.doesNotMatch(untimed, /eventTime|recordTime/);
 });
 
-test("the timers example builds with stable timers, and its adapter gets the board clock and game time", async () => {
+test("the timers example builds with stable timers, and its device adapter gets the device clock and game time", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-timers-example-"));
   try {
     const project = fileURLToPath(new URL("../../native/timers/tsconfig.json", import.meta.url));
@@ -102,7 +102,8 @@ test("the timers example builds with stable timers, and its adapter gets the boa
       read: () => 0,
       gameTime: () => gameTime,
     } } });
-    // The adapter returns only the event code and inputs; native code appends the recorded time.
+    // The event translation function (the `adapter` export) returns only the event code and inputs; native code
+    // appends the recorded time.
     assert.deepEqual(Array.from(input("score", 1500)), [2, 3]);
     gameTime = 61_000;
     assert.equal(render(true, 1600), "paused t=61000 now=1600 presses=1 since=100 opened=0 score=0");

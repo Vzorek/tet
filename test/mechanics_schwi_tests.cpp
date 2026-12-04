@@ -170,7 +170,7 @@ struct ExpeditionGame {
         }
     }
 
-    ExpeditionNode& board() {
+    ExpeditionNode& observed() {
         return sim.state(nodes[3]);
     }
 
@@ -197,22 +197,22 @@ struct ExpeditionGame {
 
 void alarm_survives_lost_push_and_origin_departure() {
     ExpeditionGame game;
-    game.board().drop_radio = true;
+    game.observed().drop_radio = true;
     game.sim.at(1ms, game.nodes[0], Alarm{});
     game.run_until(30ms);
     require(game.sim.state(game.nodes[1]).output.alarm_on, "neighbor must retain the alarm contribution");
-    require(game.board().dropped > 0 && !game.board().output.alarm_on, "missed push must leave alarm pending");
+    require(game.observed().dropped > 0 && !game.observed().output.alarm_on, "missed push must leave alarm pending");
     game.sim.set_position(game.nodes[0], {.x = -100.0, .y = 0.0});
-    game.board().drop_radio = false;
+    game.observed().drop_radio = false;
     game.sim.at(31ms, game.nodes[1], Sync{});
     game.run_until(50ms);
-    require(game.board().output.alarm_on, "a relay must recover the alarm after its origin leaves");
+    require(game.observed().output.alarm_on, "relaying must recover the alarm after its origin leaves");
     game.sim.at(51ms, game.nodes[1], Contribution{.kind = 1, .writer = 0, .value = 1});
     game.sim.at(52ms, game.nodes[1], Contribution{.kind = 1, .writer = 0, .value = 0});
     game.run_until(70ms);
-    require(game.board().output.alarm_on, "duplicate or attempted clear must not turn alarm off");
-    require(game.board().rejected == 1, "attempted clear must be rejected");
-    require(!game.board().output.checkpoint_gate_open && !game.board().output.supply_depot_open,
+    require(game.observed().output.alarm_on, "duplicate or attempted clear must not turn alarm off");
+    require(game.observed().rejected == 1, "attempted clear must be rejected");
+    require(!game.observed().output.checkpoint_gate_open && !game.observed().output.supply_depot_open,
             "alarm must not establish unrelated game facts");
 }
 
@@ -224,7 +224,7 @@ void checkpoint_progress_survives_partition_and_old_updates() {
     game.gossip(10ms, 50ms);
     game.run_until(70ms);
     require(game.sim.state(game.nodes[0]).output.checkpoint_gate_open, "checkpoint 4 unlocks locally");
-    require(!game.board().output.checkpoint_gate_open, "remote checkpoint 4 remains unknown during partition");
+    require(!game.observed().output.checkpoint_gate_open, "remote checkpoint 4 remains unknown during partition");
     game.reconnect();
     game.gossip(71ms, 111ms);
     game.run_until(130ms);
@@ -235,11 +235,11 @@ void checkpoint_progress_survives_partition_and_old_updates() {
     game.sim.at(132ms, game.nodes[0], Contribution{.kind = 2, .writer = 0, .value = 4});
     game.sim.at(133ms, game.nodes[0], Contribution{.kind = 2, .writer = 0, .value = 99});
     game.run_until(150ms);
-    require(game.board().state.checkpoint.at_least(4) == Observation::Established,
+    require(game.observed().state.checkpoint.at_least(4) == Observation::Established,
             "old progress must not regress checkpoint");
-    require(game.board().state.checkpoint.at_least(5) == Observation::Pending,
+    require(game.observed().state.checkpoint.at_least(5) == Observation::Pending,
             "invalid progress must not unlock later thresholds");
-    require(game.board().rejected == 1, "out-of-range progress must be rejected");
+    require(game.observed().rejected == 1, "out-of-range progress must be rejected");
 }
 
 void supply_goal_counts_concurrent_writers_once() {
@@ -249,23 +249,24 @@ void supply_goal_counts_concurrent_writers_once() {
     game.sim.at(1ms, game.nodes[2], Collect{.amount = 3});
     game.gossip(10ms, 50ms);
     game.run_until(70ms);
-    require(!game.board().output.supply_depot_open, "three known supplies do not meet the goal of six");
+    require(!game.observed().output.supply_depot_open, "three known supplies do not meet the goal of six");
     game.reconnect();
     game.gossip(71ms, 111ms);
     game.run_until(130ms);
-    require(game.board().state.supplies.at_least(5) == Observation::Established, "concurrent writers must sum to five");
-    require(!game.board().output.supply_depot_open, "duplicate gossip must not turn five supplies into six");
+    require(game.observed().state.supplies.at_least(5) == Observation::Established,
+            "concurrent writers must sum to five");
+    require(!game.observed().output.supply_depot_open, "duplicate gossip must not turn five supplies into six");
     game.sim.at(131ms, game.nodes[0],
                 Contribution{.kind = 3, .writer = game.sim.state(game.nodes[0]).writer, .value = 2});
     game.sim.at(132ms, game.nodes[2],
                 Contribution{.kind = 3, .writer = game.sim.state(game.nodes[2]).writer, .value = 1});
     game.run_until(150ms);
-    require(!game.board().output.supply_depot_open, "duplicate and stale totals must not award extra supplies");
+    require(!game.observed().output.supply_depot_open, "duplicate and stale totals must not award extra supplies");
     game.sim.at(151ms, game.nodes[1], Collect{.amount = 1});
     game.run_until(170ms);
-    require(game.board().output.supply_depot_open, "a new collection at a third writer must reach six");
-    require(game.board().state.supplies.at_least(7) == Observation::Pending, "goal completion must not overcount");
-    require(!game.board().output.extraction_ready, "supplies alone do not satisfy checkpoint prerequisite");
+    require(game.observed().output.supply_depot_open, "a new collection at a third writer must reach six");
+    require(game.observed().state.supplies.at_least(7) == Observation::Pending, "goal completion must not overcount");
+    require(!game.observed().output.extraction_ready, "supplies alone do not satisfy checkpoint prerequisite");
     game.sim.at(171ms, game.nodes[2], Visit{.checkpoint = 3});
     game.gossip(191ms, 231ms);
     game.run_until(250ms);
@@ -278,32 +279,32 @@ void supply_goal_counts_concurrent_writers_once() {
 
 void new_writer_is_discovered_after_partition() {
     ExpeditionGame game;
-    // Board has never written and knows no writers. The other group discovers
-    // two writers first; board discovers itself first, while isolated.
+    // The observed resident has never written and knows no writers. The other group discovers
+    // two writers first; the observed resident discovers itself first, while isolated.
     game.sim.set_position(game.nodes[3], {.x = 100.0, .y = 0.0});
     game.sim.at(1ms, game.nodes[0], Collect{.amount = 2});
     game.sim.at(2ms, game.nodes[1], Collect{.amount = 3});
     game.run_until(30ms);
-    require(game.board().state.supplies._totals.empty(), "isolated device has no preallocated writer entries");
+    require(game.observed().state.supplies._totals.empty(), "isolated device has no preallocated writer entries");
     require(game.sim.state(game.nodes[0]).state.supplies._totals.size() == 2,
             "entries must be allocated only for discovered contributors");
     game.sim.at(31ms, game.nodes[3], Collect{.amount = 1});
     game.run_until(50ms);
-    require(game.board().state.supplies._totals.size() == 1, "a new writer can contribute locally during partition");
-    require(!game.board().output.supply_depot_open, "isolated contribution must not imply missing totals");
+    require(game.observed().state.supplies._totals.size() == 1, "a new writer can contribute locally during partition");
+    require(!game.observed().output.supply_depot_open, "isolated contribution must not imply missing totals");
     game.sim.set_position(game.nodes[3], {.x = 15.0, .y = 0.0});
     game.gossip(51ms, 91ms);
     game.run_until(110ms);
     for (auto node : game.nodes) {
         const auto& counter = game.sim.state(node).state.supplies;
         require(counter._totals.size() == 3, "reconnection must discover the new writer on every replica");
-        require(counter._totals == game.board().state.supplies._totals,
+        require(counter._totals == game.observed().state.supplies._totals,
                 "different discovery orders must converge by stable identity");
         require(counter.at_least(6) == Observation::Established, "new writer must complete the team goal");
         require(counter.at_least(7) == Observation::Pending, "discovery must not count a writer twice");
     }
 
-    const auto writer = game.board().writer;
+    const auto writer = game.observed().writer;
     game.sim.at(111ms, game.nodes[3], Collect{.amount = 1});
     game.sim.at(121ms, game.nodes[3], Contribution{.kind = 3, .writer = writer, .value = 1});
     game.gossip(131ms, 151ms);
@@ -328,16 +329,16 @@ void counter_totals_tolerate_every_delivery_order() {
             game.sim.at(std::chrono::milliseconds{1 + static_cast<int>(i) * 20}, game.nodes[0], log[order[i]]);
 
         game.run_until(70ms);
-        require(game.board().output.supply_depot_open, "cumulative contributions must unlock regardless of order");
-        require(game.board().state.supplies.at_least(8) == Observation::Established,
+        require(game.observed().output.supply_depot_open, "cumulative contributions must unlock regardless of order");
+        require(game.observed().state.supplies.at_least(8) == Observation::Established,
                 "cumulative total is five plus three");
-        require(game.board().state.supplies.at_least(9) == Observation::Pending,
+        require(game.observed().state.supplies.at_least(9) == Observation::Pending,
                 "earlier total two must not be added again");
         game.sim.at(71ms, game.nodes[0], Contribution{.kind = 3, .writer = 999999, .value = 101});
         game.sim.at(72ms, game.nodes[0], Contribution{.kind = 3, .writer = 0, .value = 101});
         game.run_until(90ms);
-        require(game.board().rejected == 2, "over-capacity totals from new and existing writers must be rejected");
-        require(game.board().state.supplies.at_least(9) == Observation::Pending,
+        require(game.observed().rejected == 2, "over-capacity totals from new and existing writers must be rejected");
+        require(game.observed().state.supplies.at_least(9) == Observation::Pending,
                 "malformed contributions cannot inflate count");
     } while (std::next_permutation(order.begin(), order.end()));
 }

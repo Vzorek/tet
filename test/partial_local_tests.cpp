@@ -1,0 +1,573 @@
+// A device's own play in games with a partial root: Outbox, its journal records and LocalPlay on the device journal, on
+// the golden package (tet/docs/partial-root-games.md, steps 6 and 6b).
+
+#include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/local_records.hpp"
+#include "bricks/tet/partial/neighborhood.hpp"
+#include "bricks/tet/partial/outbox.hpp"
+#include "bricks/tet/partial/state_carrier.hpp"
+
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <source_location>
+#include <vector>
+
+namespace bayou = bricks::tet::bayou;
+namespace tet = bricks::tet;
+namespace partial = bricks::tet::partial;
+using bricks::tet::DeviceJournal;
+using Bytes = std::vector<std::uint8_t>;
+using Play = partial::LocalPlay;
+
+namespace {
+
+void require(bool ok, const char* what, std::source_location where = std::source_location::current()) {
+    if (!ok) {
+        std::cerr << where.file_name() << ':' << where.line() << ": " << what << '\n';
+        std::abort();
+    }
+}
+
+Bytes read_hex(const std::string& path) {
+    std::ifstream input(path);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
+    Bytes out;
+
+    for (std::size_t i = 0; i + 1 < text.size() && text[i] != '\n'; i += 2)
+        out.push_back(static_cast<std::uint8_t>(std::stoul(text.substr(i, 2), nullptr, 16)));
+
+    return out;
+}
+
+partial::DataWords request_layout() {
+    partial::DataWords out{};
+    out.fill(partial::undeclared);
+    out[1] = 1; // claim: team
+    return out;
+}
+
+/// The frame an Airtime source wrote, or nothing.
+std::optional<Bytes> sent(partial::Outbox& outbox, std::uint64_t now) {
+    Bytes out(tet::frame_bytes);
+    const auto frame = outbox.poll(now, out);
+
+    if (!frame)
+        return std::nullopt;
+
+    require(!frame->nearby, "requests go by Flood");
+    out.resize(frame->bytes);
+    return out;
+}
+
+std::vector<std::uint32_t> sequences(const Bytes& bytes) {
+    const auto frame = partial::RequestFrame::read(bytes, request_layout());
+    require(frame.has_value(), "a request frame decodes");
+    std::vector<std::uint32_t> out;
+
+    for (std::size_t i = 0; i < frame->requests.count; ++i)
+        out.push_back(frame->first + static_cast<std::uint32_t>(i));
+
+    return out;
+}
+
+Bytes ack(std::uint32_t run, std::uint32_t owner, std::uint32_t sequence) {
+    tet::AckFrame frame{.run = run};
+    frame.add({.owner = owner, .sequence = sequence});
+    Bytes out(tet::frame_bytes);
+    out.resize(*frame.write(out));
+    return out;
+}
+
+void outbox() {
+    partial::Outbox box;
+    box.open(3, 7);
+    require(!sent(box, 0), "nothing to send");
+    require(box.push(1, std::array{1u}) == 1u && box.push(1, std::array{0u}) == 2u, "sequences count from 1");
+    require(sequences(*sent(box, 0)) == std::vector<std::uint32_t>{1, 2}, "the oldest and those after it, at once");
+
+    // Retries after 1 s, doubling to 8 s.
+    std::vector<std::uint64_t> times;
+
+    for (std::uint64_t now = 1; now <= 30'000 && times.size() < 5; ++now) {
+        if (sent(box, now))
+            times.push_back(now);
+    }
+
+    require(times == std::vector<std::uint64_t>{1000, 3000, 7000, 15'000, 23'000}, "1 s, 2 s, 4 s, 8 s, 8 s");
+
+    // Acks are cumulative and for this owner and run only; what is left goes out again at once.
+    require(box.push(1, std::array{1u}) == 3u, "a third");
+    require(box.receive(ack(4, 7, 3)) && box.requests().size() == 3, "another run's ack is ignored");
+    require(box.receive(ack(3, 8, 3)) && box.requests().size() == 3, "another owner's ack is ignored");
+    require(box.receive(ack(3, 7, 2)) && box.requests().size() == 1 && box.acked() == 2, "acked up to 2");
+    require(sequences(*sent(box, 23'001)) == std::vector<std::uint32_t>{3}, "the rest at once");
+    require(!box.receive(Bytes{partial::StateFrame::tag}), "not an ack frame");
+
+    // At most 8 unacknowledged.
+    for (std::uint32_t i = 0; i < 7; ++i)
+        require(box.push(1, std::array{1u}).has_value(), "room");
+
+    require(box.full() && !box.push(1, std::array{1u}), "a ninth is refused");
+
+    // A restart: the journal's counters and unsynced requests, resent from the oldest.
+    partial::Outbox restarted;
+    restarted.open(3, 7, box.made(), 2);
+
+    for (const auto& request : box.requests())
+        require(restarted.restore(request), "requests restore in order");
+
+    require(!restarted.restore(box.requests()[0]), "a request already restored is refused");
+    require(sequences(*sent(restarted, 0)).front() == 3, "after a restart it sends again from the oldest");
+}
+
+/// A device: one partition and its journal, with a started run.
+DeviceJournal& started(std::optional<DeviceJournal>& journal, esp_partition_t& flash) {
+    journal.emplace(&flash);
+    require(journal->start_run(Bytes{1}), "a run starts");
+    return *journal;
+}
+
+void local_records() {
+    using Records = partial::LocalRecords;
+    Records::Bytes bytes;
+    std::array<std::uint32_t, Records::max_record_bytes> words{};
+
+    // Each record round-trips; words run to the record's end.
+    const std::array data{5u, 70'000u, 1u};
+    const auto event = Records::event(Records::encode(Records::Event{.code = 4, .words = data}, bytes), words);
+    require(event.code == 4 && std::ranges::equal(event.words, data), "an event");
+    const auto notice = Records::notice(
+        Records::encode(Records::Notice{.number = 3, .type = 2, .game_time = 9000, .data = data}, bytes), words);
+    require(notice.number == 3 && notice.type == 2 && notice.game_time == 9000 && std::ranges::equal(notice.data, data),
+            "a notice");
+
+    auto request = *partial::Outbox::Request::make(1, data);
+    request.sequence = 0xffffffffu;
+    const auto back = Records::request(Records::encode(request, bytes));
+    require(back.sequence == request.sequence && back.type == 1 && back.words == 3 && back.bytes == request.bytes &&
+                back.data == request.data,
+            "a request");
+
+    // The worst cases: a request with the most data a frame carries, a snapshot of 64 words at their widest.
+    partial::Outbox::Request largest{
+        .sequence = 0xffffffffu, .type = 255, .words = 33, .bytes = partial::Outbox::max_data_bytes};
+    largest.data.fill(0x7f);
+    require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
+    Records::Snapshot worst{
+        .next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu, .state_count = Records::state_words};
+    worst.state.fill(0xffffffffu);
+    const auto encoded = Records::encode(worst, bytes);
+    require(encoded.size() <= Records::max_snapshot_bytes && Records::snapshot(encoded).state == worst.state,
+            "the worst-case snapshot round-trips");
+
+    // A record torn at any write is dropped whole; the records before it survive.
+    std::size_t lost = 0, kept = 0;
+
+    for (int writes = 0; writes < 8; ++writes) {
+        esp_partition_t torn(16 * 4096);
+        {
+            std::optional<DeviceJournal> journal;
+            started(journal, torn).append(Records::encode(Records::Event{.code = 1, .words = std::array{1u}}, bytes));
+            torn.writes_until_failure = writes;
+
+            try {
+                journal->append(Records::encode(Records::Event{.code = 2, .words = std::array{2u}}, bytes));
+            } catch (const std::exception&) {
+            }
+
+            torn.writes_until_failure = -1;
+        }
+
+        DeviceJournal journal(&torn);
+        std::vector<std::uint8_t> codes;
+        journal.records([&](const auto&, std::span<const std::uint8_t> record, std::size_t) {
+            codes.push_back(Records::event(record, words).code);
+            return true;
+        });
+
+        require(codes == std::vector<std::uint8_t>{1} || codes == std::vector<std::uint8_t>{1, 2},
+                "a torn record is dropped, never half read");
+        lost += codes.size() == 1;
+        kept += codes.size() == 2;
+    }
+
+    require(lost && kept, "some writes tore the record and some completed it");
+}
+
+/// The golden package's player and the codes it uses.
+constexpr std::uint32_t team_key = 0xdd0e9ae0, best = 131073, points = 131075;
+enum Word : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, PointsRed, PointsBlue, Picks };
+
+const std::array slots{
+    partial::LvarTable::Slot{.code = best, .key = 0, .kind = bayou::LvarKind::Max, .max = 300},
+    partial::LvarTable::Slot{.code = points, .key = 0, .kind = bayou::LvarKind::Keyed},
+    partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Keyed},
+};
+
+/// Residents' MACs are their owner ids; class 1 (player) is owners 1–8, whose word 1 is `carrying`.
+struct Setup final : partial::StateCarrier::Directory {
+    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
+        return mac >= 1 && mac <= 8 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    }
+
+    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+        return index == Carrying ? std::optional<std::uint32_t>(65538) : std::nullopt;
+    }
+};
+
+/// One resident: its class, carrier, outbox and play, over a device journal that outlives restarts.
+struct Resident {
+    std::unique_ptr<bayou::SessionGame> game;
+    Setup setup;
+    std::optional<DeviceJournal> journal;
+    std::unique_ptr<partial::StateCarrier> carrier;
+    partial::Outbox outbox;
+    std::unique_ptr<Play> play;
+
+    Resident(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh) {
+        game = load();
+
+        if (fresh)
+            started(journal, flash);
+        else
+            journal.emplace(&flash);
+
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots);
+        play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
+        const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row});
+    }
+
+    /// A frame from owner `from` (heard from its own device) with a carrying value and a points component.
+    void hear(std::uint32_t from, std::uint32_t carrying, std::uint32_t blue_points, std::uint64_t now) {
+        partial::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
+        frame.add(partial::StateFrame::Value{.index = Carrying, .value = carrying});
+        frame.add(partial::StateFrame::Component{.owner = from, .slot = 2, .value = blue_points});
+        Bytes bytes(tet::frame_bytes);
+        bytes.resize(*frame.write(bytes));
+        require(carrier->receive(from, bytes, now), "a state frame");
+    }
+};
+
+void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(32 * 4096);
+    using R = Play::Result;
+    Play::State before_restart{};
+    {
+        Resident resident(load, flash, true);
+        auto& play = *resident.play;
+        require(play.state()[Team] == 1 && play.sequence() == 1, "a fresh start from the setup");
+
+        // pick: carrying is a neighborhood field, picks a local GCounter, both words of the state.
+        require(play.input("pick", {.now = 10, .game = 10}) == R::Applied, "pick");
+        require(play.state()[Carrying] == 1 && play.state()[Picks] == 1 && play.sequence() == 2, "picked");
+
+        // score needs a neighbour carrying; its contribution reaches the carrier's table as this resident's component.
+        require(play.input("score", {.now = 20, .game = 20}) == R::Refused, "nobody near carries");
+        resident.hear(3, 1, 4, 20);
+        require(play.input("score", {.now = 30, .game = 30}) == R::Applied, "scored");
+        const auto blue = *resident.carrier->lvars().slot_of(points, 1);
+        require(play.state()[PointsBlue] == 1 && resident.carrier->lvars().value(blue) == 5 &&
+                    resident.carrier->lvars().value(0) == 120,
+                "own components join the table: 4 heard + 1 own, best 120");
+
+        // claim reads the joined points as a threshold, then sends a request to the outbox.
+        require(play.input("claim", {.now = 40, .game = 40}) == R::Refused, "5 points are not 10");
+        resident.hear(3, 1, 9, 40);
+        require(play.input("claim", {.now = 50, .game = 50}) == R::Applied, "claimed");
+        require(resident.outbox.requests().size() == 1 && resident.outbox.made() == 1, "a request waits for its ack");
+
+        // Notices apply in order only; won's reaction finishes and schedules the celebration from its game time.
+        const std::array won{7u, 300u, 1u};
+        require(play.notice(2, 2, won, {.now = 60, .game = 5000}) == R::Ignored, "notice 2 before notice 1");
+        require(play.notice(1, 1, std::array{0u}, {.now = 60, .game = 5000}) == R::Applied, "bonus: no reaction");
+        require(play.notice(2, 2, won, {.now = 70, .game = 5000}) == R::Applied, "won");
+        require(play.notice(2, 2, won, {.now = 80, .game = 5000}) == R::Ignored, "won again");
+        require(play.state()[Finished] == 1 && play.state()[CelebrateDue] == 6000 && play.notices() == 2, "finished");
+        require(play.due({.now = 90, .game = 5999}) == R::Ignored, "not due yet");
+        require(play.due({.now = 100, .game = 6000}) == R::Applied && play.state()[Cheer] == 1, "celebrated");
+
+        // A scored-out resident no longer scores: its own field, atMost.
+        require(play.input("score", {.now = 110, .game = 6010}) == R::Refused, "finished residents do not score");
+        before_restart = play.state();
+    }
+
+    // After a restart the resident replays its journal, not its device adapter, and reaches the same state; the claim's
+    // `R` record is not synced, so the claim is sent again.
+    {
+        Resident resident(load, flash, false);
+        require(resident.play->state() == before_restart && resident.play->sequence() == 5 &&
+                    resident.play->notices() == 2,
+                "the same state, sequence and notices after a restart");
+        require(resident.outbox.requests().size() == 1 && resident.outbox.requests()[0].sequence == 1,
+                "the unacknowledged claim waits again");
+        require(sequences(*sent(resident.outbox, 1000)) == std::vector<std::uint32_t>{1}, "and is resent");
+
+        // The root's ack marks its record synced in place.
+        require(resident.outbox.receive(ack(5, 2, 1)) && resident.outbox.requests().empty(), "acked");
+        require(!resident.journal->log().get_unsynced(), "no request waits in the journal");
+    }
+
+    // A restart after the ack resends nothing; replay still counts the claim.
+    Resident resident(load, flash, false);
+    require(resident.outbox.requests().empty() && resident.outbox.made() == 1 && resident.outbox.acked() == 1 &&
+                !sent(resident.outbox, 0),
+            "an acked request is not resent");
+    require(resident.play->state() == before_restart, "the same state again");
+}
+
+/// The resident's next state frame, as a neighbour that hears it from the resident's own MAC takes its beacon.
+partial::Neighborhood::Heard beacon(Resident& resident, partial::Neighborhood& neighbour, std::uint64_t now) {
+    Bytes bytes(tet::frame_bytes);
+    const auto sent = resident.carrier->poll(now, bytes);
+    require(sent.has_value(), "a state frame goes out");
+    bytes.resize(sent->bytes);
+
+    const auto frame = partial::StateFrame::read(bytes);
+    require(frame.has_value(), "a state frame decodes");
+    std::vector<partial::Neighborhood::Value> values;
+
+    for (const auto& value : frame->beacon())
+        values.push_back({.code = *resident.setup.neighborhood_code(frame->owner, value.index), .value = value.value});
+
+    return neighbour.hear(frame->owner, frame->sequence, values, now);
+}
+
+void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(32 * 4096);
+    using R = Play::Result;
+    using Heard = partial::Neighborhood::Heard;
+    partial::Neighborhood neighbour;
+    {
+        Resident resident(load, flash, true);
+        require(beacon(resident, neighbour, 0) == Heard::Newer, "the first beacon");
+        require(beacon(resident, neighbour, 5000) == Heard::Same, "nothing changed: still near");
+
+        // A reaction changes the state as an event does, so neighbours must take the beacon after it as news.
+        require(resident.play->notice(1, 1, std::array{0u}, {.now = 6000, .game = 6000}) == R::Applied, "bonus");
+        require(resident.play->notice(2, 2, std::array{7u, 300u, 1u}, {.now = 6000, .game = 6000}) == R::Applied,
+                "won");
+        require(beacon(resident, neighbour, 10'000) == Heard::Newer, "the beacon after a reaction is news");
+    }
+
+    // A restarted resident beacons from where it was, within the neighbour's 20 s memory, and is heard.
+    Resident resident(load, flash, false);
+    require(beacon(resident, neighbour, 12'000) == Heard::Same, "after a restart: the same beacon, not an older one");
+    require(resident.play->input("pick", {.now = 13'000, .game = 13'000}) == R::Applied, "pick");
+    require(beacon(resident, neighbour, 13'000) == Heard::Newer &&
+                neighbour.aggregate(bayou::Observation::NeighborhoodMax, 65538, 13'000) == 1,
+            "and its next change is news");
+}
+
+void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(64 * 4096);
+    using R = Play::Result;
+    {
+        Resident resident(load, flash, true);
+        resident.hear(3, 1, 10, 0);
+
+        for (std::uint64_t i = 0; i < 8; ++i)
+            require(resident.play->input("claim", {.now = i, .game = 0}) == R::Applied, "claims while there is room");
+
+        const auto state = resident.play->state();
+        require(resident.play->input("claim", {.now = 9, .game = 0}) == R::Full && resident.play->sequence() == 9 &&
+                    resident.play->state() == state,
+                "a ninth unacked request refuses its event");
+
+        // Once acked, 8 more fit; a restart then still holds only what the journal leaves unacked.
+        require(resident.outbox.receive(ack(5, 2, 8)) && resident.outbox.requests().empty(), "acked");
+
+        for (std::uint64_t i = 0; i < 8; ++i)
+            require(resident.play->input("claim", {.now = 20 + i, .game = 0}) == R::Applied, "8 more");
+
+        for (std::uint64_t i = 0; i < 40; ++i)
+            require(resident.play->input("pick", {.now = 100 + i, .game = 0}) == R::Applied, "picks");
+    }
+
+    Resident resident(load, flash, false);
+    require(resident.outbox.requests().size() == 8 && resident.outbox.requests()[0].sequence == 9 &&
+                resident.outbox.made() == 16,
+            "after a restart: exactly the 8 unsynced claims, not 16");
+    require(resident.play->state()[Picks] == 40 && resident.play->sequence() == 57, "every event replayed");
+    resident.hear(3, 1, 10, 0);
+    require(resident.play->input("claim", {.now = 200, .game = 0}) == R::Full, "and still no ninth");
+}
+
+/// Picks until `count` events are journaled.
+void picks(Resident& resident, std::uint32_t count) {
+    for (std::uint32_t i = 0; i < count; ++i)
+        require(resident.play->input("pick", {.now = i, .game = 0}) == Play::Result::Applied, "a pick");
+}
+
+void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Without a snapshot a restart replays every record; with one, only those after it, to the same state.
+    esp_partition_t short_run(64 * 4096), long_run(64 * 4096);
+    Play::State before{};
+    {
+        Resident resident(load, short_run, true);
+        picks(resident, 200);
+    }
+    {
+        Resident resident(load, long_run, true);
+        resident.hear(3, 1, 10, 0);
+        require(resident.play->input("claim", {.now = 0, .game = 0}) == Play::Result::Applied, "a claim before");
+        picks(resident, 300);
+        before = resident.play->state();
+    }
+
+    Resident fresh(load, short_run, false);
+    require(fresh.play->replayed() == 200 && fresh.play->state()[Picks] == 200, "no snapshot: all 200 replayed");
+
+    // The claim's E and R records and 254 picks make 256 records; the snapshot follows them.
+    Resident resident(load, long_run, false);
+    require(resident.play->state() == before && resident.play->sequence() == 302, "the same state from the snapshot");
+    require(resident.play->replayed() == 301 - (Play::snapshot_records - 1), "only the records after it replayed");
+    require(resident.outbox.requests().size() == 1 && resident.outbox.requests()[0].sequence == 1,
+            "the claim from before the snapshot still waits");
+}
+
+void power_cut_before_request(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Each write of a claim, power lost there: after a restart the claim either never happened or waits in the
+    // outbox with its `R` record, journaled again at boot when the cut fell between the event and its request.
+    std::size_t none = 0, waiting = 0, rejournaled = 0;
+
+    for (int cut = 0; cut < 12; ++cut) {
+        esp_partition_t flash(16 * 4096);
+        {
+            Resident resident(load, flash, true);
+            resident.hear(3, 1, 10, 0);
+            flash.writes_until_failure = cut;
+
+            try {
+                resident.play->input("claim", {.now = 0, .game = 0});
+            } catch (const std::exception&) {
+            }
+
+            flash.writes_until_failure = -1;
+        }
+
+        std::size_t events = 0, requests = 0;
+        DeviceJournal(&flash).records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            events += bytes[0] == partial::LocalRecords::event_kind;
+            requests += bytes[0] == partial::LocalRecords::request_kind;
+            return true;
+        });
+
+        rejournaled += events == 1 && requests == 0;
+        Resident resident(load, flash, false);
+
+        if (resident.play->sequence() == 1) {
+            require(resident.outbox.requests().empty() && resident.outbox.made() == 0, "no claim, no request");
+            ++none;
+        } else {
+            require(resident.play->sequence() == 2 && resident.outbox.requests().size() == 1 &&
+                        resident.outbox.requests()[0].handle.has_value(),
+                    "the claim and its journaled request");
+            ++waiting;
+        }
+
+        Resident again(load, flash, false);
+        require(again.outbox.requests().size() == resident.outbox.requests().size(), "journaled once, not twice");
+    }
+
+    require(none && waiting && rejournaled, "both outcomes occur, and a cut between event and request");
+}
+
+void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // A game with a partial root keeps its records for the run, so the ring fills; then the resident refuses input and
+    // says so.
+    esp_partition_t flash(4 * 4096);
+    std::uint32_t applied = 0;
+    Play::State state{};
+    {
+        Resident resident(load, flash, true);
+
+        while (resident.play->input("pick", {.now = applied, .game = 0}) == Play::Result::Applied)
+            ++applied;
+
+        state = resident.play->state();
+        require(applied > 100 && resident.play->full(), "the journal fills and the resident says so");
+        require(resident.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full &&
+                    resident.play->notice(1, 1, std::array{0u}, {.now = 0, .game = 0}) == Play::Result::Full &&
+                    resident.play->state() == state,
+                "no more input or notices");
+    }
+
+    Resident again(load, flash, false);
+    require(again.play->state() == state && again.play->state()[Picks] == applied, "every accepted pick survives");
+    require(again.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full && again.play->full(),
+            "still full after a restart, until a new run");
+}
+
+void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    // Opening again in the same run rebuilds the same play from the journal, as RootPlay and NoticeFeed do.
+    esp_partition_t flash(32 * 4096);
+    Resident resident(load, flash, true);
+    auto& play = *resident.play;
+    const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
+    const bayou::SetupContext setup{.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row};
+    resident.hear(3, 1, 10, 0);
+    require(play.input("pick", {.now = 1, .game = 1}) == Play::Result::Applied &&
+                play.input("claim", {.now = 2, .game = 2}) == Play::Result::Applied &&
+                play.notice(1, 1, std::array{0u}, {.now = 3, .game = 3}) == Play::Result::Applied,
+            "a pick, a claim and a notice");
+    const auto state = play.state();
+
+    play.open(5, 2, setup, row);
+    require(play.state() == state && play.sequence() == 3 && play.notices() == 1 && play.replayed() == 3,
+            "the same play after opening again");
+    std::size_t journaled = 0;
+    resident.journal->records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+        journaled += bytes[0] == partial::LocalRecords::request_kind;
+        return true;
+    });
+    require(resident.outbox.requests().size() == 1 && resident.outbox.made() == 1 && journaled == 1,
+            "the unacknowledged claim, once, and journaled once");
+    require(play.input("pick", {.now = 4, .game = 4}) == Play::Result::Applied && play.sequence() == 4,
+            "and it plays on");
+
+    // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.
+    require(resident.journal->start_run(Bytes{2}), "a new run starts");
+    play.open(6, 2, setup, row);
+    require(play.sequence() == 1 && play.notices() == 0 && play.replayed() == 0 && play.state()[Picks] == 0 &&
+                play.state()[Team] == 1,
+            "a fresh play in the new run");
+    require(resident.outbox.requests().empty() && resident.outbox.made() == 0 && !sent(resident.outbox, 0),
+            "an empty outbox: the previous run's requests stay behind");
+    require(play.input("pick", {.now = 5, .game = 5}) == Play::Result::Applied && play.state()[Picks] == 1,
+            "it plays in the new run");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc == 2, "usage: partial_local_tests <package-v4-partial-golden.hex>");
+    outbox();
+    local_records();
+
+    const auto bytes = read_hex(argv[1]);
+    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
+    bricks::tet::Library library(&cache_a, &cache_b);
+    const auto id = library.put(bytes);
+    const auto index = bricks::tet::decode_package_index(library.package_source(id));
+    const auto load = [&] {
+        const auto class_index = *index.find_class("player");
+        return bayou::load_class<bayou::SessionGame>(index, library.package_code(id), class_index,
+                                                     index.adapter_range(class_index, "generic"),
+                                                     bayou::SessionGame::arena_bytes);
+    };
+
+    local_play(load);
+    beacon_sequence(load);
+    outbox_bounds(load);
+    snapshots(load);
+    power_cut_before_request(load);
+    full_journal(load);
+    reopen(load);
+    std::cout << "partial-root outbox, local records and local play passed\n";
+}

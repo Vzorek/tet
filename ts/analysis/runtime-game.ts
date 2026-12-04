@@ -2,9 +2,9 @@ import { operationPredicates, type NativeGame, type Action, type Capture, type O
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
- * board class's reactions are events of its history after its own: their first recorded word is the notice number,
+ * device class's reactions are events of its history after its own: their first recorded word is the notice number,
  * the notification's data follow, and their guard sits inside the action, so a notice is applied once whatever the
- * guard (tet/docs/mini-root-games.md#notifications-in-full-root-games). A full game sends no requests.
+ * guard (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root). A game with a full root sends no requests.
  */
 export function runtimeGameSource(game: NativeGame): string {
   const reactions = game.reactions ?? [];
@@ -73,12 +73,12 @@ export function runtimeGameSource(game: NativeGame): string {
   return lines.join('\n');
 }
 
-/** Capture code of a full game's reaction's notice number; notification data captures are numbered from 1. */
+/** Capture code of the notice number of a reaction in a game with a full root; notification data captures are numbered from 1. */
 const noticeCapture = 0xffff;
 
-/** A Bayou guard; `atMost` and data tests come from full games' root-class constructs. */
+/** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
 function bayouGuard(predicate: Predicate): string {
-  return predicate.source === "atMost" || predicate.source === "capture" ? miniGuard(predicate) : guard(predicate);
+  return predicate.source === "atMost" || predicate.source === "capture" ? partialGuard(predicate) : guard(predicate);
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -87,7 +87,7 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
 /**
  * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
  * and its local Flag and GCounter fields, which have one writer and are their own only component. Each takes one
- * state word after the scalar fields, a KeyedCounter one per slot (tet/docs/mini-root-games.md#the-state-carrier).
+ * state word after the scalar fields, a KeyedCounter one per slot (tet/docs/partial-root-games.md#the-state-carrier).
  */
 export function ownComponents(game: NativeGame): number[] {
   const actions = [...game.operations.flatMap(operation => operation.apply), ...(game.requests ?? []).flatMap(rule => rule.apply),
@@ -104,19 +104,19 @@ export function targetSlots(target: Target): number {
 }
 
 /**
- * Executable logic of a mini-runtime class (package ABI 2): its events, and as further handler entries the root
- * class's request rules or a board class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
+ * Executable logic of a partial-root runtime class (package ABI 2): its events, and as further handler entries the root
+ * class's request rules or a device class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
  * `request` and `notify` from rules, and registers `rule`, `on`, `observe` and `message`; see
- * tet/docs/bayou-runtime.md#mini-runtime-exports. `requests` are the package's request types, which the root class
+ * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
  * declares and any class may send.
  */
-export function miniGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
+export function partialGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
   const notifications = game.package?.notifications ?? [];
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
   const timed = game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed);
   const lines = [
-    '// Generated executable mini-runtime game (ABI 2). State, LVar components and validation remain native.',
+    '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
       timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, notify: api.notify };`,
@@ -129,7 +129,8 @@ export function miniGameSource(game: NativeGame, requests: readonly RootRequest[
       target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
   }
 
-  // Captures in word order: the adapter's (and random draws) by name, then the board's reads; then the time word.
+  // Captures in word order: the device adapter's (and random draws) by name, then the device's reads; then the time
+  // word.
   const define = (entry: number, captures: readonly Capture[], timedEntry: boolean) => {
     for (const capture of captures.filter(item => !item.observe)) {
       lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
@@ -173,8 +174,8 @@ export function miniGameSource(game: NativeGame, requests: readonly RootRequest[
   lines.push('  api.install(function(event, phase) {', '    switch (event) {');
   for (const [index, entry] of entries.entries()) {
     lines.push(`    case ${index + 1}:`);
-    lines.push(`      if (phase === 0) return ${entry.guards.map(miniGuard).join(' && ') || 'true'};`);
-    for (const action of entry.apply) lines.push(`      ${miniStatement(action)}`);
+    lines.push(`      if (phase === 0) return ${entry.guards.map(partialGuard).join(' && ') || 'true'};`);
+    for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
     lines.push('      return true;');
   }
   lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
@@ -183,7 +184,7 @@ export function miniGameSource(game: NativeGame, requests: readonly RootRequest[
 
 /**
  * The data layouts that `api.message` registers, by type, each one's data captures in capture-name order: the requests
- * a class sends (kind 0), and every notification of the package (kind 1), since a board decodes notices of every type
+ * a class sends (kind 0), and every notification of the package (kind 1), since a device decodes notices of every type
  * from the `0xc4` frames, which carry no data counts. A type without data registers one group of count 0.
  */
 export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
@@ -206,18 +207,18 @@ function slotOperand(slot: Operand | undefined): string {
   return slot ? operand(slot) : "0";
 }
 
-function miniGuard(predicate: Predicate): string {
+function partialGuard(predicate: Predicate): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
     case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
-    // A threshold on a growing value stays true; a replaying board answers it with the largest value.
+    // A threshold on a growing value stays true; a replaying device answers it with the largest value.
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
-    case "target": throw Error("a ledger threshold has no mini-runtime form");
+    case "target": throw Error("a ledger threshold has no partial-root runtime form");
     default: return guard(predicate);
   }
 }
 
-function miniStatement(action: Action): string {
+function partialStatement(action: Action): string {
   const data = () => `[${(action.args ?? []).map(operand).join(", ")}]`;
   switch (action.kind) {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
@@ -252,7 +253,7 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // Metadata describes storage/setup only. There are deliberately no action opcodes.
 // Bundle initializers carry the stable setup key. Environment fields are external
 // in every class, the singleton included: the root resolves them once per session.
-// The last word is the declared scope, which tells a board what to publish
+// The last word is the declared scope, which tells a device what to publish
 // (tet/docs/publications.md); a field without one is local.
 function definition(game: NativeGame, field: Field | Target, index: number): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };

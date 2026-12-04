@@ -15,7 +15,7 @@
 // it. See tet/docs/runtime.md#hardware.
 namespace bricks::tet::test {
 
-/// Generic host hardware's buttons, by the names the test packages' `generic` adapters know.
+/// Generic host hardware's buttons, by the names the test packages' `generic` device adapters know.
 struct Discover {
     static constexpr std::string_view name = "discover";
 };

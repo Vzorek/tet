@@ -20,8 +20,9 @@ inline constexpr std::size_t events = 64;
 inline constexpr std::size_t payload_words = 8;
 /// Capture definitions of one class over all its events.
 inline constexpr std::size_t captures = 64;
-/// Words of one mini-runtime record after its code: recorded inputs, reads and game time. A record's varint words take
-/// at most 182 bytes of a 184-byte datagram, so it never decodes to more. See tet/docs/mini-root-games.md.
+/// Words of one partial-root runtime record after its code: recorded inputs, reads and game time. A record's varint
+/// words take at most 182 bytes of a 184-byte datagram, so it never decodes to more. See
+/// tet/docs/partial-root-games.md.
 inline constexpr std::size_t record_words = 182;
 /// Slots of one KeyedCounter LVar: the values of its setup key.
 inline constexpr std::size_t keyed_slots = 16;
@@ -34,16 +35,16 @@ inline constexpr std::size_t seals = 8;
 /// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
 inline constexpr std::size_t checkpoint_bytes = 4079;
 
-/// First card page a proxied class may use: the first user page of MIFARE Ultralight and NTAG21x cards.
+/// First card page a guest class may use: the first user page of MIFARE Ultralight and NTAG21x cards.
 inline constexpr std::size_t card_first_page = 4;
-/// Card pages a proxied class may use from `card_first_page`: pages 4 to 100, as the routing game's cards.
+/// Card pages a guest class may use from `card_first_page`: pages 4 to 100, as the routing game's cards.
 inline constexpr std::size_t card_pages = 97;
 /// Ring entries on one card; a slot marks the unconfirmed ones in one 32-bit word.
 inline constexpr std::size_t card_ring = 32;
 /// Payload words of one card event: the event code plus up to four recorded input words. A bridge report carries
 /// them with three words of its own in one event payload.
 inline constexpr std::size_t card_payload_words = 5;
-/// Proxied classes one reader can host.
+/// Guest classes one host can run.
 inline constexpr std::size_t hosted_classes = 4;
 
 } // namespace bricks::tet::bayou::device_limits

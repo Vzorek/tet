@@ -92,8 +92,8 @@ struct History {
                     application.resolve_stable);
     }
 
-    History(std::uint8_t board, std::uint8_t owner)
-        : epoch{.epoch = run_epoch, .members = {root, owner}, .authority = 0}, local(board == root ? 0 : 1),
+    History(std::uint8_t resident, std::uint8_t owner)
+        : epoch{.epoch = run_epoch, .members = {root, owner}, .authority = 0}, local(resident == root ? 0 : 1),
           link(scheduler(epoch, local)) {
         restart();
     }
@@ -151,7 +151,7 @@ struct Restart {
 };
 struct CommitHit {};
 
-struct Board {
+struct Resident {
     std::uint8_t id;
     std::array<std::unique_ptr<History>, 3> histories;
     bayou::LinkAirtime<3> airtime{interval};
@@ -174,7 +174,7 @@ struct Board {
     std::size_t foreign_links = 0, repeated_hits = 0;
     std::optional<std::uint32_t> first_hit;
 
-    explicit Board(std::uint8_t address) : id(address), transport({.value = id}), router(transport) {
+    explicit Resident(std::uint8_t address) : id(address), transport({.value = id}), router(transport) {
         for (auto owner : {a, b, c}) {
             if (id == root || id == owner)
                 histories[owner - a] = std::make_unique<History>(id, owner);
@@ -199,13 +199,13 @@ struct Board {
 
     History& history(std::uint8_t owner) {
         auto* result = find(owner);
-        require(result != nullptr, "board owns this link");
+        require(result != nullptr, "resident owns this link");
         return *result;
     }
 
     void send(std::uint32_t target, std::span<const std::uint8_t> bytes) {
         require(bytes.size() + radio_headers <= 192 && (!last_send || now - *last_send >= interval),
-                "all traffic shares the board send limit and fits one frame");
+                "all traffic shares the resident send limit and fits one frame");
         last_send = now;
         peak = std::max(peak, bytes.size() + radio_headers);
         ++sent;
@@ -470,15 +470,15 @@ struct Board {
     }
 };
 
-template <class Event> auto on_board() {
-    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Board>& board, const Event& event) {
-        board->bind(context);
-        board->handle(event);
+template <class Event> auto on_resident() {
+    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Resident>& resident, const Event& event) {
+        resident->bind(context);
+        resident->handle(event);
     });
 }
 
 class Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
     schwi::Simulation simulation;
     std::vector<Handle> nodes;
 
@@ -488,16 +488,16 @@ class Field {
                                 .reachability_threshold = -36.0,
                                 .delivery_delay = delay}}) {
         const auto device = simulation.add_device_class(
-            [next = root]() mutable { return std::make_unique<Board>(next++); }, on_board<Poll>(), on_board<Fire>(),
-            on_board<Storm>(), on_board<CommitHit>(), on_board<Restart>(),
+            [next = root]() mutable { return std::make_unique<Resident>(next++); }, on_resident<Poll>(),
+            on_resident<Fire>(), on_resident<Storm>(), on_resident<CommitHit>(), on_resident<Restart>(),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& context, std::unique_ptr<Board>& board, const schwi::PacketReceived& event) {
-                    board->bind(context);
-                    board->transport.handle_radio_receive(event.payload);
+                [](schwi::Context& context, std::unique_ptr<Resident>& resident, const schwi::PacketReceived& event) {
+                    resident->bind(context);
+                    resident->transport.handle_radio_receive(event.payload);
                 }));
         for (auto address : {root, a, b, c}) {
             nodes.push_back(simulation.add_device(device));
-            board(address).impaired = impaired;
+            resident(address).impaired = impaired;
         }
 
         for (std::uint32_t now = 0; now <= 2200; ++now)
@@ -518,7 +518,7 @@ class Field {
         simulation.run_until(schwi::Simulation::TimePoint{std::chrono::milliseconds(now)});
     }
 
-    Board& board(std::uint8_t id) {
+    Resident& resident(std::uint8_t id) {
         return *simulation.state(nodes[id - root]);
     }
 
@@ -535,10 +535,10 @@ static_assert(root_ram < 60 * 1024);
 
 void combat(std::chrono::milliseconds delay, bool reverse, bool impaired, bool restart_before_delivery = false) {
     Field field(delay, reverse, impaired);
-    auto& authority = field.board(root);
-    auto& attacker = field.board(a);
-    auto& victim = field.board(b);
-    auto& third = field.board(c);
+    auto& authority = field.resident(root);
+    auto& attacker = field.resident(a);
+    auto& victim = field.resident(b);
+    auto& third = field.resident(c);
 
     field.at(9, root, Storm{});
     field.at(20, c, Fire{.target = 0});
@@ -575,7 +575,7 @@ void combat(std::chrono::milliseconds delay, bool reverse, bool impaired, bool r
     field.run(110);
     require(*attacker.history(a).replica->operation(first_owner_event) == fire &&
                 *victim.history(b).replica->operation(first_owner_event) == hit,
-            "both partitioned boards recover their original event and captured inputs");
+            "both partitioned residents recover their original event and captured inputs");
     field.move(b, 3);
     field.run(370);
     require(authority.waiting_for_evidence > 0 && authority.history(b).replica->retained_operations() == 0 &&
@@ -600,7 +600,7 @@ void combat(std::chrono::milliseconds delay, bool reverse, bool impaired, bool r
     std::array<bayou::Progress<2>, 3> saved_progress{};
     for (auto owner : {a, b, c}) {
         const auto& central = *authority.history(owner).replica;
-        const auto& local = *field.board(owner).history(owner).replica;
+        const auto& local = *field.resident(owner).history(owner).replica;
         require(central.progress() == local.progress() && central.view() == local.view() &&
                     central.committed_view() == local.committed_view(),
                 "owner and matching root history agree on durable state");
@@ -608,21 +608,22 @@ void combat(std::chrono::milliseconds delay, bool reverse, bool impaired, bool r
         require(central.retained_operations() == (owner == a ? 2 : 1), "only own operations are retained");
         for (auto other : {a, b, c}) {
             if (other != owner)
-                require(!field.board(owner).find(other), "peer private history is never instantiated");
+                require(!field.resident(owner).find(other), "peer private history is never instantiated");
         }
     }
 
     for (auto id : {root, a, b, c}) {
-        auto& board = field.board(id);
-        require(board.foreign_links == 0 && board.sent > 0 && board.peak <= 192, "all frames use scoped routing");
-        board.online = false;
+        auto& resident = field.resident(id);
+        require(resident.foreign_links == 0 && resident.sent > 0 && resident.peak <= 192,
+                "all frames use scoped routing");
+        resident.online = false;
         field.at(1701, id, Restart{});
     }
 
     field.run(1750);
     for (auto owner : {a, b, c}) {
         require(authority.history(owner).replica->progress() == saved_progress[owner - a] &&
-                    field.board(owner).history(owner).replica->progress() == saved_progress[owner - a],
+                    field.resident(owner).history(owner).replica->progress() == saved_progress[owner - a],
                 "both sides restore every committed link frontier offline");
     }
 
@@ -635,13 +636,13 @@ void combat(std::chrono::milliseconds delay, bool reverse, bool impaired, bool r
             "commits and recorded hit survive checkpoint and restart with the radios off");
     std::size_t peak = 0, sent = 0, dropped = 0, duplicates = 0, reordered = 0, load = 0;
     for (auto id : {root, a, b, c}) {
-        auto& board = field.board(id);
-        peak = std::max(peak, board.peak);
-        sent += board.sent;
-        dropped += board.dropped;
-        duplicates += board.duplicates;
-        reordered += board.reordered;
-        load += board.load_sent;
+        auto& resident = field.resident(id);
+        peak = std::max(peak, resident.peak);
+        sent += resident.sent;
+        dropped += resident.dropped;
+        duplicates += resident.duplicates;
+        reordered += resident.reordered;
+        load += resident.load_sent;
     }
 
     if (impaired)

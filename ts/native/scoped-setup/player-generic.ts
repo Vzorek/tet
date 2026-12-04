@@ -2,7 +2,7 @@ import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 import { gauge } from "./display.js";
 
-// Host "generic" hardware: named button events in, one text line out.
+// Device type "generic": named button events in, one text line out.
 defineAdapter<typeof player>(game => ({
   input(event) {
     if (event === "award") return game.events.award();

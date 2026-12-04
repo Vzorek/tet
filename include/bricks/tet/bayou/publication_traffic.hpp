@@ -122,7 +122,7 @@ struct PublicationEntry {
 enum class PublicationMerge : std::uint8_t {
     Learned, ///< The entry is new or newer than what was stored.
     Same,    ///< Equal to what was stored.
-    Behind,  ///< Older than what was stored: whoever sent it lacks this board's value.
+    Behind,  ///< Older than what was stored: whoever sent it lacks this resident's value.
     Refused, ///< No free slot.
 };
 
@@ -226,18 +226,18 @@ template <std::size_t Slots> class PublicationTable {
 };
 
 /**
- * @brief Publications of a run: a traffic class of `HistoryRouter` that spreads scoped field values between boards.
+ * @brief Publications of a run: a traffic class of `HistoryRouter` that spreads scoped field values between residents.
  *
- * - **Neighborhood:** a board advertises its own neighborhood fields to its neighbours every `advertise_ms` and at
+ * - **Neighborhood:** a resident advertises its own neighborhood fields to its neighbours every `advertise_ms` and at
  *   once when they change. A receiver keeps the latest value of each owner it hears and forgets it after `expiry_ms`
  *   without hearing it again. Nobody passes them on.
- * - **Global:** a board publishes its own global fields when they change and every `refresh_ms`, with its history's
- *   publication revision. Every board keeps what it learns and passes on what was new to it, so values cross several
- *   hops and walking boards. The larger revision wins (monotonic fields grow with it).
+ * - **Global:** a resident publishes its own global fields when they change and every `refresh_ms`, with its history's
+ *   publication revision. Every resident keeps what it learns and passes on what was new to it, so values cross several
+ *   hops and walking residents. The larger revision wins (monotonic fields grow with it).
  * - **Environment:** each history's cumulative contribution to each environment field (its component) spreads like a
  *   global value and joins by maximum. A field's value is the session's start value joined with every component.
  *
- * Frames go to neighbours only. Time is the board's local clock. See tet/docs/publications.md.
+ * Frames go to neighbours only. Time is the resident's local clock. See tet/docs/publications.md.
  */
 class PublicationTraffic final : public HistoryRouter::Traffic {
   public:
@@ -252,7 +252,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         Lattice lattice = Lattice::Counter; ///< For a target: how it joins.
     };
 
-    /// A device of the setup. `class_id` 0 when the board does not have the game to tell.
+    /// A device of the setup. `class_id` 0 when the resident does not have the game to tell.
     struct Member {
         std::uint32_t owner = 0;
         std::uint64_t mac = 0;
@@ -260,14 +260,14 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     };
 
     /**
-     * A history this board publishes from. A board publishes its own; the full root publishes every owner's
+     * A history this resident publishes from. A resident publishes its own; the full root publishes every owner's
      * environment components as well, as it holds all their histories.
      */
     struct Source {
         std::uint32_t owner = 0;
         const OwnerSession* history = nullptr;
         std::vector<Field> fields{};
-        bool own = false; ///< This board plays it: neighborhood and global fields are published too.
+        bool own = false; ///< This resident plays it: neighborhood and global fields are published too.
     };
 
     struct Run {
@@ -325,7 +325,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         m_sources.push_back({.source = std::move(source)});
     }
 
-    /// The neighborhood value of `owner`'s field while it is in reach: this board's own, or one heard lately.
+    /// The neighborhood value of `owner`'s field while it is in reach: this resident's own, or one heard lately.
     std::optional<Value> neighborhood(std::uint32_t owner, std::uint32_t code, std::uint64_t local_ms) const {
         if (const auto own = live(owner, code, Kind::Neighborhood))
             return own;
@@ -333,7 +333,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return stored(m_neighborhood, owner, code, local_ms);
     }
 
-    /// The latest global value of `owner`'s field this board knows.
+    /// The latest global value of `owner`'s field this resident knows.
     std::optional<Value> global(std::uint32_t owner, std::uint32_t code) const {
         if (const auto own = live(owner, code, Kind::Global))
             return own;
@@ -342,8 +342,8 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     }
 
     /**
-     * The environment field's value as far as this board knows: its start value joined with every component heard.
-     * Empty when the field is unknown, or when this board runs no class and so does not know whether it is a Flag.
+     * The environment field's value as far as this resident knows: its start value joined with every component heard.
+     * Empty when the field is unknown, or when this resident runs no class and so does not know whether it is a Flag.
      */
     std::optional<std::uint32_t> environment(std::uint32_t code) const {
         const auto baseline = std::find_if(m_run.environment.begin(), m_run.environment.end(),
@@ -366,7 +366,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
     }
 
-    /// The environment component of one owner's history this board knows, or nothing.
+    /// The environment component of one owner's history this resident knows, or nothing.
     std::optional<std::uint32_t> component(std::uint32_t owner, std::uint32_t code) const {
         if (const auto* entry = m_environment.find(owner, code, 0))
             return entry->value;
@@ -405,7 +405,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
             break;
         case Kind::Global:
             if (auto* own = own_source(frame->owner)) {
-                // A neighbour holds an older view of this board's own values: publish them again.
+                // A neighbour holds an older view of this resident's own values: publish them again.
                 if (frame->revision < own->source.history->replica().publication_revision())
                     own->outbox[1].dirty = true;
 
@@ -445,14 +445,14 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return true;
     }
 
-    std::size_t _sent = 0;      ///< Frames of this board's own neighborhood and global values.
+    std::size_t _sent = 0;      ///< Frames of this resident's own neighborhood and global values.
     std::size_t _forwarded = 0; ///< Frames of stored global values and environment components.
     std::size_t _received = 0;  ///< Frames accepted.
     std::size_t _rejected = 0;  ///< Frames of unknown owners, wrong classes or codes, or a neighborhood not its own.
     std::size_t _refused = 0;   ///< Values dropped because a table was full.
 
   private:
-    /// When a group of this board's own fields was last sent and what it held.
+    /// When a group of this resident's own fields was last sent and what it held.
     struct Outbox {
         std::uint32_t digest = 0;
         std::uint32_t revision = 0;
@@ -509,7 +509,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
                            [&](const auto& entry) { return entry.key == code; });
     }
 
-    /// Fields belong to the owner's class; a neighborhood comes from the owner's own board.
+    /// Fields belong to the owner's class; a neighborhood comes from the owner's own resident.
     bool acceptable(const PublicationFrame& frame, const Member& member, std::uint64_t sender) const {
         if (frame.kind == Kind::Neighborhood && sender != member.mac)
             return false;
@@ -538,7 +538,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return const_cast<PublicationTraffic*>(this)->own_source(owner);
     }
 
-    /// One of this board's own values, read from its history.
+    /// One of this resident's own values, read from its history.
     std::optional<Value> live(std::uint32_t owner, std::uint32_t code, Kind kind) const {
         const auto* publisher = own_source(owner);
 
@@ -588,7 +588,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
     /**
      * Joins a stored kind: news is passed on once and an older frame is answered. An equal one only postpones this
-     * board's refresh of it: the neighbour who sent it may not reach everyone this board reaches, so it does not
+     * resident's refresh of it: the neighbour who sent it may not reach everyone this resident reaches, so it does not
      * cancel passing news on.
      */
     template <class Table> void join(Table& table, const PublicationFrame& frame, std::uint64_t local_ms) {
@@ -606,7 +606,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         }
     }
 
-    /// Notes changes of this board's own values and joins its histories' environment components.
+    /// Notes changes of this resident's own values and joins its histories' environment components.
     void read_sources(std::uint64_t local_ms) {
         for (auto& publisher : m_sources) {
             const auto& source = publisher.source;
@@ -672,7 +672,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     }
 
     /**
-     * This board's own neighborhood and global values: `changed` sends groups whose values changed; otherwise
+     * This resident's own neighborhood and global values: `changed` sends groups whose values changed; otherwise
      * neighborhood values are advertised every `advertise_ms` and global ones republished every `refresh_ms`.
      */
     std::optional<std::size_t> publish(std::uint64_t local_ms, std::span<std::uint8_t> output, bool changed) {
@@ -737,7 +737,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return bytes;
     }
 
-    /// Stored global values and environment components that were new to this board, or newer than a neighbour's.
+    /// Stored global values and environment components that were new to this resident, or newer than a neighbour's.
     std::optional<std::size_t> forward(std::uint64_t local_ms, std::span<std::uint8_t> output) {
         for (const bool global : {m_forward_global, !m_forward_global}) {
             const auto sent = global ? send_stored(m_global, Kind::Global, local_ms, output, true)

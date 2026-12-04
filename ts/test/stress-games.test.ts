@@ -219,7 +219,7 @@ const errors = [
       owner.registerEvent("deliver", sequence(root.state.shipments.add(1), root.state.railOpen.raise()));
       export default definePackage({ root: "full", classes: [root, owner] });
     `,
-    expected: /without a merge action needs a mini game; this package declares root: "full"/,
+    expected: /without a merge action needs a game with a partial root; this package declares root: "full"/,
   },
 ];
 

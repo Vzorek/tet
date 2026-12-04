@@ -1,6 +1,6 @@
-// Publication frames, the fixed publication tables, and the publication traffic class between boards without a
+// Publication frames, the fixed publication tables, and the publication traffic class between residents without a
 // history: acceptance rules, neighbourhood expiry, passing global values and environment components on, refresh and
-// capacity. Publishing a board's own history's values through Node is in node_publication_schwi_tests.
+// capacity. Publishing a device's own history's values through Node is in node_publication_schwi_tests.
 #include "bricks/tet/bayou/publication_traffic.hpp"
 
 #include <iostream>
@@ -48,7 +48,7 @@ Frame frame(Kind kind, std::uint32_t owner, std::uint32_t revision, std::initial
     return out;
 }
 
-/// Owners 2 to 5 on boards with MACs 102 to 105, playing the player class; the environment field starts at 10.
+/// Owners 2 to 5 on residents with MACs 102 to 105, playing the player class; the environment field starts at 10.
 Traffic::Run run(std::uint32_t player = player_class) {
     Traffic::Run out{.epoch = epoch};
 
@@ -148,7 +148,7 @@ void neighborhood_comes_from_its_owner_and_expires() {
     traffic.open(run());
     const auto advertisement = encode(frame(Kind::Neighborhood, 3, 5, {{code(2), 1}}));
 
-    // Only owner 3's own board (MAC 103) may advertise its neighborhood.
+    // Only owner 3's own resident (MAC 103) may advertise its neighborhood.
     require(traffic.receive(104, advertisement, 1000));
     require(!traffic.neighborhood(3, code(2), 1000) && traffic._rejected == 1);
     require(traffic.receive(103, advertisement, 1000));
@@ -172,7 +172,7 @@ void neighborhood_comes_from_its_owner_and_expires() {
     require(!traffic.receive(103, Bytes{0xbb, 1}, 3000));
 }
 
-/// A line of boards that hear only their neighbours, without histories of their own: each passes global values and
+/// A line of residents that hear only their neighbours, without histories of their own: each passes global values and
 /// environment components on to the next.
 void global_values_cross_several_hops() {
     std::array<Traffic, 4> line;
@@ -187,7 +187,7 @@ void global_values_cross_several_hops() {
         }
     };
 
-    // Board 0 hears owner 4's global frame and its environment component, out of order with an older one.
+    // Resident 0 hears owner 4's global frame and its environment component, out of order with an older one.
     line[0].receive(104, encode(frame(Kind::Global, 4, 8, {{code(1), 30}, {code(3), 2}})), 0);
     line[0].receive(104, encode(frame(Kind::Global, 4, 7, {{code(1), 50}})), 0);
     line[0].receive(104, encode(frame(Kind::Environment, 4, 0, {{environment_code, 6}})), 0);
@@ -196,9 +196,9 @@ void global_values_cross_several_hops() {
     std::uint64_t now = 0;
 
     for (int step = 0; step < 12; ++step, now += 1000) {
-        for (std::size_t board = 0; board < line.size(); ++board) {
-            if (const auto bytes = poll(line[board], now))
-                send(board, *bytes, now);
+        for (std::size_t resident = 0; resident < line.size(); ++resident) {
+            if (const auto bytes = poll(line[resident], now))
+                send(resident, *bytes, now);
         }
     }
 
@@ -206,11 +206,11 @@ void global_values_cross_several_hops() {
         require(traffic.global(4, code(1)) == Traffic::Value{.value = 30, .revision = 8});
         require(traffic.global(4, code(3)) == Traffic::Value{.value = 2, .revision = 8});
         require(traffic.component(4, environment_code) == 6u);
-        // Without a class this board cannot tell a Flag from a GCounter, so it reads no environment value.
+        // Without a class this resident cannot tell a Flag from a GCounter, so it reads no environment value.
         require(!traffic.environment(environment_code));
     }
 
-    // Each board passed each value on once: one global and one environment frame, then nothing until a refresh.
+    // Each resident passed each value on once: one global and one environment frame, then nothing until a refresh.
     require(line[3]._forwarded == 2 && line[1]._forwarded == 2);
     const auto before = line[1]._forwarded;
     require(!poll(line[1], now));
@@ -222,7 +222,7 @@ void global_values_cross_several_hops() {
 
 /**
  * A neighbour with an older value is answered. One with the same value does not cancel passing news on, as it may not
- * reach everyone this board reaches, but it postpones this board's refresh of that value.
+ * reach everyone this resident reaches, but it postpones this resident's refresh of that value.
  */
 void older_neighbours_are_answered_and_equal_ones_postpone_refresh() {
     Traffic a, b;

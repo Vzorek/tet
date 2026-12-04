@@ -20,8 +20,8 @@ namespace bricks::tet {
  */
 struct Timeline {
     static constexpr std::size_t max_boundaries = 32; ///< Keeps the register in one frame.
-    /// Operator starts and pauses stop here, keeping two boundaries for a root restart's pause and the start after it.
-    static constexpr std::size_t operator_boundaries = max_boundaries - 2;
+    /// Organizer starts and pauses stop here, keeping two boundaries for a root restart's pause and the start after it.
+    static constexpr std::size_t organizer_boundaries = max_boundaries - 2;
 
     std::vector<std::uint64_t> _boundaries; ///< Strictly ascending game clock times, nonzero.
 
@@ -95,10 +95,11 @@ struct Register {
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock and, in mini games, its notification head.
+ * @brief A register as sent to other devices, with the sender's clock and, in games with a partial root, its
+ * notification head.
  *
  * Wire format: the register, then u64 time, little endian, 0 if unknown; then the head as a varint, the highest
- * notification number the sender knows of in this run (tet/docs/mini-root-games.md#notification-catch-up). A packet
+ * notification number the sender knows of in this run (tet/docs/partial-root-games.md#notification-catch-up). A packet
  * that ends after the time has head 0.
  */
 struct RegisterPacket {

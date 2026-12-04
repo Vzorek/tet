@@ -1,0 +1,193 @@
+# Tet
+
+A framework for running partially distributed outdoor games on potentially
+constrained embedded devices with some networking ability. This glossary is the
+language of the games and their runs; the code uses the same terms. A defined term
+is in _emphasis_ where another definition uses it.
+
+## People
+
+**Designer**:
+The person who creates the _game definition_.
+_Avoid_: user
+
+**Organizer**:
+The person who runs a _game_: makes the _setup_ and starts its _sessions_. The
+_designer_ and the organizer may be the same person or two.
+_Avoid_: user, admin
+
+**Player**:
+A person playing the _game_ using the _devices_.
+_Avoid_: player (alone) for a device
+
+## Devices
+
+**Device type**:
+A group of physical devices sharing the same design of electronics and mechanical
+form.
+_Avoid_: hardware type
+
+**Device**:
+A single unique participant in a _run_, implementing at most one _device class_ on a
+physical device of some _device type_, using a _device adapter_. It has its own
+_device state_, events and identity. _Residents_ and _guests_ are both devices.
+_Avoid_: node
+
+**Physical state**:
+The current state of a _device_'s own hardware, such as a button held down or a
+sensor's reading, as its _device adapter_ reports it. Events may read it, and what
+they read is recorded with them; the game never writes it, and it holds nothing of the
+game's.
+_Avoid_: hardware state, device state (that is the in-game state)
+
+**Device adapter**:
+A designer-provided set of functions for one _device class_ on one _device type_:
+- a render function, which takes the _device state_ and uses the hardware's inputs
+  and outputs to present it to the _players_;
+- an event translation function, which takes events produced by the hardware (an
+  identifier and arguments) and returns the corresponding events of the _game
+  definition_.
+- a poll function, which returns the device's current _physical state_ when an event
+  asks for it.
+_Avoid_: adapter (alone)
+
+**Player device**:
+A _device_ tied to one _player_. A _game_ may have none.
+
+**Station device**:
+A _device_ that stays in one physical spot during a _game_.
+
+**Token device**:
+A movable _device_ tied to no _player_; likely in _games_ without _player devices_.
+_Avoid_: item
+
+## Network
+
+**Network**:
+An abstract mesh network of _devices_, not necessarily built on a single network
+technology.
+
+**Resident**:
+A _device_ with its own radio: it can reach other residents, and the _root_, itself.
+A resident can also be a _host_.
+_Avoid_: board, node
+
+**Guest**:
+A _device_ that cannot reach other devices itself: it acts only during a _visit_ to a
+_host_, which does its reading and writing. Otherwise it behaves like any other
+device. A _card_ is the first kind; there may be others.
+_Avoid_: proxied device, proxy, card or tag (for the general concept)
+
+**Host**:
+A _resident_ that _guests_ visit: it reads and writes the guest and runs its events
+for it.
+_Avoid_: ProxyHost, proxy, relay, reader (for the general concept)
+
+**Visit**:
+One _guest_ at one _host_, from the moment the host can read it until it is gone: the
+guest's events run on the host, and its new _device state_ is written back.
+_Avoid_: tap, contact, session
+
+**Card**:
+A _guest_ whose _device state_ lives on an NFC tag; its _host_ is a card reader, and a
+_visit_ is the card held to the reader.
+
+**Hop**:
+One edge of the _network_: two _residents_ within radio reach, or a _guest_ and the
+_host_ it is visiting.
+
+**Neighborhood**:
+The set of _devices_ one _hop_ from a given device. A _guest_'s neighborhood during a
+_visit_ is its _host_ alone; a host's neighborhood includes the guests visiting it.
+_Avoid_: nearby, in range
+
+**Neighbor**:
+A _device_ in another device's _neighborhood_.
+
+**Advertisement**:
+A _resident_'s periodic broadcast of itself and its neighborhood-visible state to
+whoever is in reach; it is how residents learn their _neighbors_.
+_Avoid_: beacon (in prose)
+
+**Entering and leaving**:
+A _device_ enters another's _neighborhood_ when it is first heard there, or when its
+_visit_ begins; it leaves when it is no longer heard, or when the visit ends. Both
+are events the _game_ can react to.
+
+**Transaction**:
+An explicit exchange between two _neighbors_ that changes the state of both. It
+either settles on both sides or, when they part midway, ends in the failure mode its
+_designer_ declared for it: loss (what was moved may vanish) or doubling (it may
+exist on both sides), never the other.
+
+**Escrow**:
+What one side of a _transaction_ has set aside from its own state until the other
+side confirms.
+
+**Relaying**:
+Passing other _devices_' messages on toward the _root_ and back: at once to whoever is
+in reach, or later, by holding them until the root or the device comes into reach.
+Every _resident_ relays; a _guest_ does not. It is something residents do, not a kind
+of resident.
+_Avoid_: relay (as a noun for a device), host, proxy
+
+**Repeater**:
+A _resident_ with no _device class_: it only relays.
+
+## Game runtime
+
+**Game definition**:
+The abstract definition of a game, independent of any _devices_: its _device
+classes_, their _device adapters_ and its _environmental state_.
+
+**Game**:
+Short for _game definition_.
+
+**Device class**:
+A role in a _game_, such as `truck` or `box`, with its own _device state_ and events.
+_Avoid_: class (alone), role
+
+**Device state**:
+The in-game state of one _device_, as its _device class_ defines it: what its events
+change and its _device adapter_ renders.
+_Avoid_: in-game state
+
+**Environmental state**:
+State of a _game_ that is no single _device_'s own: values several devices contribute
+to or read.
+_Avoid_: shared state
+
+**Setup**:
+A _game_ and the assignment of _devices_ to its _device classes_.
+_Avoid_: lineup, plan
+
+**Session**:
+One playthrough of a _setup_.
+
+**Run**:
+One loading of a _session_ on the _devices_. Devices that restart during it come back
+to the same run.
+
+**Root**:
+The one _device_ of a _run_ that referees it: it controls the run, answers requests
+and keeps what the _game_ must agree on. It implements an implicit root _device
+class_. _Partial root_ and _full root_ are its two kinds.
+
+**Partial root**:
+A _root_ that answers each request at once; _devices_ act alone and send it requests.
+It referees a subset of what a _full root_ does. Say "a game with a partial root".
+_Avoid_: mini root, mini game
+
+**Full root**:
+A _root_ that orders and commits every _device_'s history; it can referee anything a
+_partial root_ can.
+Say "a game with a full root".
+_Avoid_: full game
+
+**Neighborhood interaction**:
+An event of one _device_ that reads or changes state shared with its _neighborhood_,
+such as a _station device_ scoring when a carrier is near, or a truck visiting a box.
+
+**Owner**:
+Ambiguous: in the docs both the project's owner and a _device_'s numeric identity in
+a _run_. Say **owner id** for the identity.

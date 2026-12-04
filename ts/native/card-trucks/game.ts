@@ -1,13 +1,13 @@
 import { definePackage, DeviceClass, object, local, event, sequence } from "../authoring.js";
 
-// A box is a board with an NFC reader. It counts the trucks it served.
+// A box is a resident with an NFC reader. It counts the trucks it served.
 export const box = new DeviceClass("box", {
   state: object({ served: local.number({ min: 0, max: 1000000 }, 0) }),
 });
 const serve = box.state.served.add(1);
 box.registerEvent("serve", box.state.served.atLeast(0), serve, serve);
 
-// A truck is a card carried between boxes: a box's reader runs it during a tap, against the state on the card.
+// A truck is a guest, a card carried between boxes: the box it visits runs it, against the state on the card.
 export const truck = new DeviceClass("truck", {
   state: object({
     cargo: local.number({ min: 0, max: 20 }, 0),
@@ -15,9 +15,9 @@ export const truck = new DeviceClass("truck", {
     inspections: local.number({ min: 0, max: 1000000 }, 0),
     visits: local.GCounter(),
   }),
-}, { proxied: { hosts: ["box"], stateOnly: ["inspect"] } });
+}, { guest: { hosts: ["box"], stateOnly: ["inspect"] } });
 
-// Cargo moves between boxes; the reader records which box and how much.
+// Cargo moves between boxes; the host box records which box and how much.
 const load = event.capture({ amount: event.u32(1, 5), box: event.u32(1, 65535) });
 const loaded = truck.state.cargo.add(load.amount);
 truck.registerEvent("load", load, truck.state.cargo.atLeast(0), loaded, loaded);

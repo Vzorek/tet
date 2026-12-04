@@ -69,11 +69,12 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
 } // namespace detail
 
 /**
- * @brief One kind of board, as the runtime sees it: named events in, the renderer's result and hard errors out.
+ * @brief The hardware of one device type, as the runtime sees it: named events in, the renderer's result and hard
+ * errors out.
  *
- * `Events` lists the hardware's event types, each named for the JS adapter (`static constexpr std::string_view name`);
- * the hardware is their source (`on<Event>(handler)`). `apply` takes the renderer's result each render tick, `error`
- * takes the hard error instead while one lasts. See tet/docs/runtime.md#hardware.
+ * `Events` lists the hardware's event types, each named for the device adapter (`static constexpr std::string_view
+ * name`); the hardware is their source (`on<Event>(handler)`). `apply` takes the renderer's result each render tick,
+ * `error` takes the hard error instead while one lasts. See tet/docs/runtime.md#hardware.
  */
 template <class H>
 concept Hardware = requires(H& hardware, typename H::State state, Error error) {

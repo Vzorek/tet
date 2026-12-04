@@ -15,7 +15,7 @@ namespace bricks::tet {
  * Owner ids are below 16,384, so a block's place is the id divided by 64: lookup is two array reads, a block never
  * moves once allocated, and memory follows the owners actually heard instead of a declared worst case. A default `T`
  * means "none". A failed block allocation throws `std::bad_alloc`, which stops the run with `Error::Memory`. See
- * tet/docs/mini-root-games.md.
+ * tet/docs/partial-root-games.md.
  */
 template <class T> class PerOwner {
   public:

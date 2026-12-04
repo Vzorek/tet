@@ -20,7 +20,7 @@ namespace bricks::tet {
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
  * timer (RFC 6206), which goes quiet while they agree. See distribution.md, run control. Frames go out through the
- * board's `Airtime`, from two sources: `commands` and `neighbours`.
+ * resident's `Airtime`, from two sources: `commands` and `neighbours`.
  */
 template <chronicler::Journal Log>
 class BasicDevice {
@@ -60,7 +60,7 @@ class BasicDevice {
     /**
      * @brief Erase a device journal written in a format this firmware refuses.
      *
-     * Only on an explicit operator request. Formatting erases the journal's metadata first, so an interrupted clear
+     * Only on an explicit organizer request. Formatting erases the journal's metadata first, so an interrupted clear
      * leaves the old journal, which still refuses to boot, or an empty one.
      * @throws std::runtime_error If run control is in the current format, whose run binding protects event
      * identities.
@@ -90,7 +90,7 @@ class BasicDevice {
             next.root = m_writer;
             next.timeline = {};
         } else if (next.timeline.running()) {
-            operator_toggle(next.timeline, local_ms);
+            organizer_toggle(next.timeline, local_ms);
         }
 
         if (!command(std::move(next), local_ms))
@@ -139,7 +139,7 @@ class BasicDevice {
      * @brief Any frame arrived from a neighbour, so this device is not alone.
      *
      * Only a device that has heard nobody for `TrickleConfig::lonely_after_ms` says hello often. Neighbours that agree
-     * stay quiet, so registers alone would leave a board beside one agreeing neighbour lonely, sending every 250 ms.
+     * stay quiet, so registers alone would leave a resident beside one agreeing neighbour lonely, sending every 250 ms.
      */
     void heard(std::uint64_t local_ms) {
         m_trickle.heard(local_ms);
@@ -159,13 +159,14 @@ class BasicDevice {
         return m_register;
     }
 
-    /// The highest notification number this device knows of in its run (mini games), as its packets carry it.
+    /// The highest notification number this device knows of in its run (games with a partial root), as its packets
+    /// carry it.
     std::uint32_t head() const {
         return m_head;
     }
 
     /// Something new to tell: a larger head, which this device's register packets carry from now on. The root sets
-    /// its notification count; a board the head it learned otherwise, such as from a notices frame.
+    /// its notification count; a device the head it learned otherwise, such as from a notices frame.
     void learn_head(std::uint32_t head, std::uint64_t local_ms) {
         if (head <= m_head)
             return;
@@ -191,9 +192,9 @@ class BasicDevice {
     }
 
     /**
-     * @brief Game time now: how long the run has been running, by the timeline this board knows.
+     * @brief Game time now: how long the run has been running, by the timeline this device knows.
      *
-     * Measured at the time `time` would stamp, without advancing it. A pause this board has not heard of
+     * Measured at the time `time` would stamp, without advancing it. A pause this device has not heard of
      * is not subtracted; events record this value, so time it counted keeps counting for them.
      */
     std::uint32_t game_time(std::uint64_t local_ms) const {
@@ -316,18 +317,18 @@ class BasicDevice {
             return;
 
         auto next = m_register;
-        operator_toggle(next.timeline, local_ms);
+        organizer_toggle(next.timeline, local_ms);
 
         if (!command(std::move(next), local_ms))
             throw std::runtime_error(_error);
     }
 
-    /// An operator's start or pause. The last two boundaries are kept for a root restart's pause and the start
+    /// An organizer's start or pause. The last two boundaries are kept for a root restart's pause and the start
     /// after it, so a start right after a restart pause may use them; see tet/docs/runtime.md#paused-events.
-    void operator_toggle(Timeline& timeline, std::uint64_t local_ms) {
+    void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
         const bool after_restart = m_restart_paused && !timeline.running();
 
-        if (timeline._boundaries.size() >= Timeline::operator_boundaries && !after_restart)
+        if (timeline._boundaries.size() >= Timeline::organizer_boundaries && !after_restart)
             throw std::runtime_error("too many pauses in one run");
 
         timeline.toggle(m_clock.now(local_ms));
@@ -416,7 +417,7 @@ class BasicDevice {
     }
 
     /**
-     * @param restart_pause Whether this is a root restart's pause, which lets the operator's next start through.
+     * @param restart_pause Whether this is a root restart's pause, which lets the organizer's next start through.
      * @return False if the journal refused it; nothing changed.
      */
     bool command(Register next, std::uint64_t local_ms, bool restart_pause = false) {

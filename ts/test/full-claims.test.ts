@@ -9,14 +9,14 @@ import { buildNativeGame } from "../analysis/native-game.js";
 import type { NativeGame } from "../analysis/native-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A full-root game with a root class (tet/docs/mini-root-games.md#notifications-in-full-root-games;
-// tet/test/full_root_schwi_tests.cpp): the root class runs on the mini runtime (ABI 2 logic), the board class in its
-// history (ABI 1), turning each notice into an operation of its own history. A full game has no requests.
+// A game with a full root and a root class (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root;
+// tet/test/full_root_schwi_tests.cpp): the root class runs on the partial-root runtime (ABI 2 logic), the device class in its
+// history (ABI 1), turning each notice into an operation of its own history. A game with a full root has no requests.
 const native = fileURLToPath(new URL("../../native/", import.meta.url));
 const project = join(native, "full-claims", "tsconfig.json");
 const tsconfig = `{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts"],"exclude":[]}`;
 
-test("full-claims builds its root class for the mini runtime and its players' reactions for Bayou", async () => {
+test("full-claims builds its root class for the partial-root runtime and its players' reactions for Bayou", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-full-claims-"));
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
@@ -30,7 +30,7 @@ test("full-claims builds its root class for the mini runtime and its players' re
     const header = 2 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 1, 1]);
 
-    // Classes in name order: player 1, referee 2. The operator's call reads the claims LVar and notifies.
+    // Classes in name order: player 1, referee 2. The organizer's call reads the claims LVar and notifies.
     const player = await readFile(join(dir, "class-1.js"), "utf8");
     const referee = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(referee, /api\.configure\(true, 2, 2\);/);
@@ -48,10 +48,10 @@ test("full-claims builds its root class for the mini runtime and its players' re
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("a full game refuses requests: sending one and declaring one are mini-only (GAME1003)", async () => {
+test("a game with a full root refuses requests: sending one and declaring one are partial-root only (GAME1003)", async () => {
   const dir = await mkdtemp(join(native, ".full-claims-requests-"));
-  // The full game's event keeps a merge, which a mini game refuses.
-  const source = (root: "mini" | "full") => `import { definePackage, DeviceClass, object, local, event, sequence } from "../authoring.js";
+  // The event of the game with a full root keeps a merge, which a game with a partial root refuses.
+  const source = (root: "partial" | "full") => `import { definePackage, DeviceClass, object, local, event, sequence } from "../authoring.js";
 const referee = new DeviceClass("referee", { state: object({ asked: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
 const ping = referee.notification("ping", { n: event.u32(0, 9) });
 const asked = event.capture({ n: event.u32(0, 9) });
@@ -67,19 +67,19 @@ export default definePackage({ root: "${root}", classes: [referee, player] });
     await writeFile(join(dir, "game.ts"), source("full"));
     const full = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
     const errors = full.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("\n");
-    assert.match(errors, /error GAME1003: Sending a request needs a mini game; this package declares root: "full"/);
-    assert.match(errors, /error GAME1003: A request type needs a mini game; this package declares root: "full"/);
+    assert.match(errors, /error GAME1003: Sending a request needs a game with a partial root; this package declares root: "full"/);
+    assert.match(errors, /error GAME1003: A request type needs a game with a partial root; this package declares root: "full"/);
     assert.deepEqual(full.files, []);
 
-    // The same request in a mini game builds.
-    await writeFile(join(dir, "game.ts"), source("mini"));
-    const mini = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
-    assert.deepEqual(mini.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.ok(mini.files.length > 0);
+    // The same request in a game with a partial root builds.
+    await writeFile(join(dir, "game.ts"), source("partial"));
+    const partial = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
+    assert.deepEqual(partial.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
+    assert.ok(partial.files.length > 0);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("a full game's board class with notifications keeps one hidden word, so at most 63 fields", () => {
+test("a device class with notifications in a game with a full root keeps one hidden word, so at most 63 fields", () => {
   const field = (index: number) => ({ name: `f${index}`, scope: "local", section: "state", codecKind: "number", min: 0,
     max: 1, value: 0, initializer: { kind: "literal", value: 0 } });
   const game = (fields: number) => ({
@@ -88,10 +88,10 @@ test("a full game's board class with notifications keeps one hidden word, so at 
   }) as unknown as NativeGame;
   assert.deepEqual(deviceLimitProblems(game(63)), []);
   assert.deepEqual(deviceLimitProblems(game(64)).map(problem => problem.message),
-    ["Class player has 64 scalar fields (one more state word holds the notice number); a board accepts at most 63"]);
+    ["Class player has 64 scalar fields (one more state word holds the notice number); a device accepts at most 63"]);
 });
 
-test("a full game's root class may not contribute, and its histories keep refusing mini-only reads", async () => {
+test("the root class of a game with a full root may not contribute, and its histories keep refusing partial-root-only reads", async () => {
   const dir = await mkdtemp(join(native, ".full-claims-refused-"));
   try {
     const cases = [

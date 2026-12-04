@@ -1,9 +1,10 @@
-// A full game with a root class through Node over the Schwi radio
-// (tet/docs/mini-root-games.md#notifications-in-full-root-games): the full-claims example, its referee on a full root
-// and three players. A claim is a stable event of the player's history that adds to the claims LVar; the operator's
-// call is a root event that reads it and notifies every board, and each board's reaction is an operation of its own
-// history. Covers the root event's LVar threshold, reactions committed once, a board that missed the push and catches
-// up, and a root restart replaying to the same state. A full game has no requests.
+// A game with a full root and a root class through Node over the Schwi radio
+// (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root): the full-claims example, its referee on a
+// full root and three player devices. A claim is a stable event of the player's history that adds to the claims LVar;
+// the organizer's call is a root event that reads it and notifies every resident, and each resident's reaction is an
+// operation of its own history. Covers the root event's LVar threshold, reactions committed once, a resident that
+// missed the push and catches up, and a root restart replaying to the same state. A game with a full root has no
+// requests.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -25,7 +26,7 @@ namespace {
 
 namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
-namespace mini = tet::mini;
+namespace partial = tet::partial;
 using namespace tet::test;
 using Status = tet::test::Node::Status;
 
@@ -42,7 +43,7 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
 }
 
-/// Owner ids follow the setup sorted by MAC: the root 2, the players 3 to 5.
+/// Owner ids follow the setup sorted by MAC: the root 2, the player devices 3 to 5.
 constexpr std::uint32_t owner(std::size_t index) {
     return static_cast<std::uint32_t>(index + 2);
 }
@@ -51,7 +52,7 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-struct Board {
+struct Resident {
     std::size_t index;
     std::filesystem::path archive;
     std::uint64_t skew;
@@ -64,7 +65,7 @@ struct Board {
     std::unique_ptr<tet::test::Node> node;
     std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag.
 
-    Board(std::size_t i, std::filesystem::path directory)
+    Resident(std::size_t i, std::filesystem::path directory)
         : index(i), archive(std::move(directory)), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
@@ -109,7 +110,7 @@ struct Board {
 };
 
 struct State {
-    std::unique_ptr<Board> board;
+    std::unique_ptr<Resident> resident;
 };
 
 struct Field {
@@ -123,15 +124,15 @@ struct Field {
     explicit Field(const std::filesystem::path& directory) {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}, directory]() mutable {
-                return State{.board = std::make_unique<Board>(index++, directory)};
+                return State{.resident = std::make_unique<Resident>(index++, directory)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                bind(ctx, *state.board);
-                act.run(state.board->local());
+                bind(ctx, *state.resident);
+                act.run(state.resident->local());
             }),
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
-                bind(ctx, *state.board);
-                state.board->transport.handle_radio_receive(event.payload);
+                bind(ctx, *state.resident);
+                state.resident->transport.handle_radio_receive(event.payload);
             }));
 
         for (std::size_t i = 0; i < Count; ++i) {
@@ -154,17 +155,17 @@ struct Field {
         setup = node(Root).library().put(tet::encode(plan));
     }
 
-    static void bind(schwi::Context& ctx, Board& board) {
-        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        board.transport.bind(ctx);
+    static void bind(schwi::Context& ctx, Resident& resident) {
+        resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        resident.transport.bind(ctx);
     }
 
-    Board& board(std::size_t i) {
-        return *sim.state(nodes[i]).board;
+    Resident& resident(std::size_t i) {
+        return *sim.state(nodes[i]).resident;
     }
 
     tet::test::Node& node(std::size_t i) {
-        return *board(i).node;
+        return *resident(i).node;
     }
 
     const tet::FullRun& run(std::size_t i) {
@@ -213,7 +214,7 @@ struct Field {
         return node(i)._events == before + 1;
     }
 
-    /// The operator's call button on the root; whether its root event applied.
+    /// The organizer's call button on the root; whether its root event applied.
     bool call() {
         bool applied = false;
         act(Root, [&](tet::test::Node& n, std::uint64_t local) { applied = n.input("call", local); });
@@ -227,13 +228,13 @@ struct Field {
 
     void restart(std::size_t i) {
         act(i, [this, i](tet::test::Node&, std::uint64_t) {
-            board(i).booted = board(i).now;
-            board(i).skew = 0;
-            board(i).boot();
+            resident(i).booted = resident(i).now;
+            resident(i).skew = 0;
+            resident(i).boot();
         });
     }
 
-    const mini::RootPlay& root() {
+    const partial::RootPlay& root() {
         const auto* play = run(Root).root();
         require(play != nullptr, "the root plays the root class");
         return *play;
@@ -247,11 +248,11 @@ struct Field {
     }
 
     /// The root's records of the class, in journal order.
-    std::vector<mini::RootRecord> records() {
-        std::vector<mini::RootRecord> out;
+    std::vector<partial::RootRecord> records() {
+        std::vector<partial::RootRecord> out;
         node(Root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
-            if (mini::RootRecord::is(bytes))
-                out.push_back(mini::RootRecord::decode(bytes));
+            if (partial::RootRecord::is(bytes))
+                out.push_back(partial::RootRecord::decode(bytes));
 
             return true;
         });
@@ -271,17 +272,17 @@ struct Field {
     }
 
     /// Every player's history holds `notices` notices and the root committed them, each reaction once.
-    void every_board_applied(std::uint32_t notices, const std::string& what) {
+    void every_device_applied(std::uint32_t notices, const std::string& what) {
         const auto committed_all = [&] {
             return std::ranges::all_of(std::array{Ann, Ben, Cat}, [&](std::size_t i) {
                 return committed(i)[Notices] == notices && node(Root).owner(owner(i))->view() == committed(i);
             });
         };
-        require(settle(committed_all), (what + ": the root committed every board's reactions").c_str());
+        require(settle(committed_all), (what + ": the root committed every resident's reactions").c_str());
 
         for (const auto i : {Ann, Ben, Cat}) {
             require(run(i).notices() == notices && run(i).feed()->applied() == notices,
-                    (what + ": the board's history holds every notice").c_str());
+                    (what + ": the resident's history holds every notice").c_str());
             require(shown(i)->find("heard=" + std::to_string(notices) + " ") != std::string::npos,
                     (what + ": its reaction ran once per notice").c_str());
             require(committed(i)[Heard] == notices, (what + ": the root committed each reaction once").c_str());
@@ -290,11 +291,12 @@ struct Field {
 };
 
 /// The root's records are root events only, each recording the claims it read, at least the threshold.
-void require_calls(const std::vector<mini::RootRecord>& records, std::size_t count) {
+void require_calls(const std::vector<partial::RootRecord>& records, std::size_t count) {
     require(records.size() == count, "one record per call");
 
     for (const auto& record : records)
-        require(record.kind == mini::RootRecord::event_kind && record.reads.size() == 1 && record.reads[0].value >= 3,
+        require(record.kind == partial::RootRecord::event_kind && record.reads.size() == 1 &&
+                    record.reads[0].value >= 3,
                 "a root event that read the claims LVar");
 }
 
@@ -308,7 +310,7 @@ void claims(const std::filesystem::path& directory) {
     require(field.node(Root).owner(owner(Root)) == nullptr, "the root class is no history");
     field.start();
 
-    // The operator's call reads the claims LVar, joined from the histories' contributions: refused below three.
+    // The organizer's call reads the claims LVar, joined from the histories' contributions: refused below three.
     require(field.claim(Ann) && field.claim(Ben), "claims are events");
     field.pass(10'000ms);
     require(field.root().lvar(0) == 2, "the root read both claims");
@@ -318,28 +320,31 @@ void claims(const std::filesystem::path& directory) {
     require(field.call(), "and every call after it");
     require(field.root().notices() == 2 && field.shown(Root) == "rounds=2", "each call notified once");
     require_calls(field.records(), 2);
-    field.every_board_applied(2, "after two calls");
+    field.every_device_applied(2, "after two calls");
     require(field.shown(Ann) == "heard=2 last=2", "the reaction took the notice's data");
 
-    // A board's events go up in uplink frames, as in a mini game, and only the root acknowledges them.
+    // A resident's events go up in uplink frames, as in a game with a partial root, and only the root acknowledges
+    // them.
     for (std::size_t i = 0; i < Count; ++i) {
         if (i == Root) {
-            require(!field.board(i).sent.contains(0xc1) && field.board(i).sent.contains(0xc2), "the root acknowledges");
+            require(!field.resident(i).sent.contains(0xc1) && field.resident(i).sent.contains(0xc2),
+                    "the root acknowledges");
         } else {
-            require(field.board(i).sent.contains(0xc1) && !field.board(i).sent.contains(0xc2), "boards send uplinks");
+            require(field.resident(i).sent.contains(0xc1) && !field.resident(i).sent.contains(0xc2),
+                    "residents send uplinks");
         }
     }
 
     // Ben misses the push of the next notice and catches up from the register's head and a fetch.
     field.away(Ben);
     field.pass(1000ms);
-    require(field.call(), "the operator calls a third round");
+    require(field.call(), "the organizer calls a third round");
     field.pass(10'000ms);
     require(field.root().notices() == 3 && field.run(Ben).notices() == 2, "Ben, away, missed notice 3");
     field.near(Ben);
     field.pass(30'000ms);
-    field.every_board_applied(3, "after Ben came back");
-    require(field.board(Ben).sent[0xc3] > 0, "Ben fetched it");
+    field.every_device_applied(3, "after Ben came back");
+    require(field.resident(Ben).sent[0xc3] > 0, "Ben fetched it");
 
     // A restarted root replays its records to the same state and goes on.
     const auto before = field.shown(Root);
@@ -349,16 +354,16 @@ void claims(const std::filesystem::path& directory) {
     require(field.shown(Root) == before && field.root().notices() == 3, "replayed to the same state");
     require(field.root().replayed() == 3, "from its three records");
     field.start();
-    require(field.call(), "the operator calls after the restart");
+    require(field.call(), "the organizer calls after the restart");
     require(field.root().notices() == 4 && field.shown(Root) == "rounds=4", "the root goes on");
     require_calls(field.records(), 4);
-    field.every_board_applied(4, "after the root's restart");
+    field.every_device_applied(4, "after the root's restart");
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).error() == std::nullopt && field.node(i).problem().empty(), "nobody failed");
 
-    std::cout << "full-root claims: " << field.board(Root).sent[0xc4] << " notices frames from the root, "
-              << field.board(Ben).sent[0xc3] << " fetches from Ben\n";
+    std::cout << "full-root claims: " << field.resident(Root).sent[0xc4] << " notices frames from the root, "
+              << field.resident(Ben).sent[0xc3] << " fetches from Ben\n";
 }
 
 } // namespace
@@ -372,5 +377,5 @@ int main(int argc, char** argv) {
     archive_root = directory;
     claims(archive_root / "claims");
     std::filesystem::remove_all(archive_root);
-    std::cout << "Full-root games with a root class passed\n";
+    std::cout << "Games with a full root with a root class passed\n";
 }

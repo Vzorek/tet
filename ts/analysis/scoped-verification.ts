@@ -7,8 +7,8 @@ import {
 } from "./native-model.js";
 
 /**
- * What runs an operation: a board event, the root class's own event (an operator input), a root request rule, or a
- * board class's reaction to a notification (tet/docs/mini-root-games.md#what-the-verifier-proves).
+ * What runs an operation: a device event, the root class's own event (an organizer input), a root request rule, or a
+ * device class's reaction to a notification (tet/docs/partial-root-games.md#what-the-verifier-proves).
  */
 export type ScopedRole = "event" | "root-event" | "request" | "reaction";
 
@@ -19,7 +19,7 @@ export interface ScopedOperationVerification {
   operation: string;
   role: ScopedRole;
   /**
-   * Whether a concurrent replay exists: board events of a full game. Mini games and the root class's single-writer
+   * Whether a concurrent replay exists: device events of a game with a full root. Games with a partial root and the root class's single-writer
    * inputs have none, so their stability and commutativity are skipped (unknown, with the reason).
    */
   replayed: boolean;
@@ -158,7 +158,7 @@ interface Input {
   name: string;
   predicates: (Predicate | undefined)[];
   apply: readonly Action[];
-  /** A full game's merge, which its replay may run instead. */
+  /** The merge of a game with a full root, which its replay may run instead. */
   reconcile?: readonly Action[];
   captures: readonly Capture[];
   timed: boolean;
@@ -231,7 +231,7 @@ function captureVars(game: NativeGame, input: Input, space: Space, prefix: strin
     let max = descriptor.max;
     let elision: [number, number] = [min, max];
     if (descriptor.observe) {
-      // A recorded read is whatever the board heard; only the declared range bounds it, and never for elision.
+      // A recorded read is whatever the device heard; only the declared range bounds it, and never for elision.
       elision = [0, wordMax];
       if (descriptor.observe.kind === "environment") {
         const target = game.targets.find(item => targetId(item) === descriptor.observe!.code);
@@ -308,8 +308,8 @@ function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr
 
 /**
  * An input's guard over `state`. A recorded read compares its fixed value; an LVar threshold reads the LVar's
- * variable with `atLeast` only, since only a lower bound on a growing value stays true. Without `lvars` (a full
- * game's replayed board event) an LVar threshold is unsupported.
+ * variable with `atLeast` only, since only a lower bound on a growing value stays true. Without `lvars` (a replayed device event
+ * of a game with a full root) an LVar threshold is unsupported.
  */
 function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[], values: Map<string, Expr>,
   state: readonly Expr[], lvars?: Lvars): Expr {
@@ -493,7 +493,7 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
     if (exactDomain) domain.push(...limits);
     return { map, limits: and(...limits) };
   };
-  // A full game's reactions are operations of the same histories, so the concurrent choice includes them. A reaction
+  // In a game with a full root, reactions are operations of the same histories, so the concurrent choice includes them. A reaction
   // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
   const reactions = (game.reactions ?? []).map((reaction): Operation => ({
     name: `on ${reaction.notification}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
@@ -571,7 +571,7 @@ function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedO
   };
 }
 
-/** A full game's board event: replayed against concurrent operations, as before mini games. */
+/** A device event of a game with a full root: replayed against concurrent operations, as before games with a partial root. */
 async function verifyReplayed(game: NativeGame, operation: Operation, result: ScopedOperationVerification,
   catalog: Catalog, options: VerificationOptions): Promise<void> {
   const { model, guard, elisionInvariant } = scopedModel(game, operation, catalog);
@@ -597,7 +597,7 @@ async function verifyReplayed(game: NativeGame, operation: Operation, result: Sc
 }
 
 /**
- * An input with one writer and no concurrent replay: a mini game's board event or reaction, or the root class's
+ * An input with one writer and no concurrent replay: a device event or reaction of a game with a partial root, or the root class's
  * event or request rule. Bounds, overflow and all-or-nothing execution as for replayed events; LVar reads are
  * variables over their ranges; recorded reads are fixed inputs over the read field's range.
  */
@@ -624,8 +624,8 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
 }
 
 /**
- * Whether each input's outputs stay in their declared ranges, reading the catalog's widened keys over u32. A full
- * game's event may also send from its merge, which runs when its guard fails.
+ * Whether each input's outputs stay in their declared ranges, reading the catalog's widened keys over u32. In a game with a full root, an
+ * event may also send from its merge, which runs when its guard fails.
  */
 async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, catalog: Catalog,
   options: VerificationOptions): Promise<Map<string, VerificationResult>> {
@@ -666,10 +666,10 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
   options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
   const open = catalogOf(classes);
   const plans = classes.map(game => {
-    const mini = game.package?.kind === "mini";
+    const partial = game.package?.kind === "partial";
     const root = isRootClass(game);
     return { game, inputs: inputsOf(game, open).map(input => ({ input,
-      replayed: !mini && !root && input.role !== "root-event" && input.role !== "request" })) };
+      replayed: !partial && !root && input.role !== "root-event" && input.role !== "request" })) };
   });
   // Rounds: a key is narrowed once every sender is proven to keep it in range, reading only keys narrowed in earlier
   // rounds, so no proof relies on itself. Keys never proven stay widened.
@@ -711,10 +711,10 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
         } else {
           await verifySingleWriter(game, input, result, catalog, options);
           result.preconditionStability = result.commutativity = replayed
-            ? unknown("A full game's reaction is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/mini-root-games.md#open-questions)")
+            ? unknown("A reaction in a game with a full root is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)")
             : unknown(input.role === "root-event" || input.role === "request"
               ? "Skipped: the root class's state has one writer, the root, in arrival order; nothing replays concurrently"
-              : "Skipped: a mini game has no concurrent replay; each board applies its own inputs in order");
+              : "Skipped: a game with a partial root has no concurrent replay; each device applies its own inputs in order");
         }
       } catch (error) {
         const failed = unknown(error instanceof Error ? error.message : String(error));

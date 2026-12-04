@@ -21,7 +21,7 @@ namespace bricks::tet {
  * records, not that semantic state. It never infers disposability from a join,
  * an acknowledgement, or Chronicler's advisory flags.
  *
- * On a `DeviceJournal` (a board's history): one serialized owner, the device
+ * On a `DeviceJournal` (a device's history): one serialized owner, the device
  * journal, in its run's session. Recovery skips the journal's other records;
  * the discard rule (a frame older than the newest checkpoint) is the journal's
  * `Records` policy while this journal lives, and writes are refused once the

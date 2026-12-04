@@ -16,7 +16,7 @@ export const player = new DeviceClass("player", {
   }),
 });
 
-// Guarded scalar events whose merge equals the action, so the package stays mini.
+// Guarded scalar events whose merge equals the action, so the package stays partial.
 const ping = player.state.beacon.add(1);
 player.registerEvent("ping", player.state.beacon.atLeast(0), ping, ping);
 const score = player.state.score.add(1);

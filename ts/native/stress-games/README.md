@@ -1,7 +1,7 @@
 # Native DeviceClass stress games
 
 Each project exports a singleton root, a player and a station. The root owns the
-shared environment milestones. Player and station events have their own mutable
+milestones in the environmental state. Player and station events have their own mutable
 state and owner link. The setup bundles supply one root setting and a team or
 location identifier for the two other classes. All bundle values may be set to
 `1` for the supplied workloads. The player and station also draw their own

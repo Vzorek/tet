@@ -176,7 +176,7 @@ export declare function configuredChoice<const Values extends readonly [string, 
 export declare function defineAdapter<HardwareEvent extends string, ClassEvent extends string,
   LogicalOutput, HardwareOutput>(adapter: {
     readonly inputs: Readonly<Partial<Record<HardwareEvent, ClassEvent>>>;
-    // The game itself never sees pauses; an adapter may show them.
+    // The game itself never sees pauses; a device adapter may show them.
     readonly render: (output: Readonly<LogicalOutput>, game: { readonly paused: boolean }) => HardwareOutput;
   }): void;
 

@@ -40,7 +40,7 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-struct Board {
+struct Resident {
     std::size_t index;
     std::filesystem::path archive;
     std::uint64_t skew; ///< Local clock at the first boot; a restart loses it.
@@ -53,7 +53,7 @@ struct Board {
     std::unique_ptr<tet::test::Node> node;
     std::string failure; ///< Last error a poll raised.
 
-    Board(std::size_t i, std::filesystem::path directory)
+    Resident(std::size_t i, std::filesystem::path directory)
         : index(i), archive(std::move(directory)), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
@@ -69,7 +69,7 @@ struct Board {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
         if (index == Root)
-            // The root replays the class for the players and also plays it itself: two engines.
+            // The root replays the class for the player devices and also plays it itself: two engines.
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
@@ -85,8 +85,8 @@ struct Board {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
             router->send(packet(bytes), 0);
         };
-        // Receiving a history datagram reads session time, so it fails like a poll once the clock is exhausted (relays
-        // still carry datagrams then).
+        // Receiving a history datagram reads session time, so it fails like a poll once the clock is exhausted (it
+        // still relays datagrams then).
         router->register_callback([this](Packet received) {
             try {
                 node->receive(mac(received.source.value - 1), received.payload, local());
@@ -117,7 +117,7 @@ struct Board {
 };
 
 struct State {
-    std::unique_ptr<Board> board;
+    std::unique_ptr<Resident> resident;
 };
 
 class Field {
@@ -127,15 +127,15 @@ class Field {
     Field() : m_directory(archive_root / std::to_string(m_next_field++)) {
         const auto type = m_sim.add_device_class(
             [this, index = std::size_t{0}]() mutable {
-                return State{.board = std::make_unique<Board>(index++, m_directory)};
+                return State{.resident = std::make_unique<Resident>(index++, m_directory)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                bind(ctx, *state.board);
-                act.run(state.board->local());
+                bind(ctx, *state.resident);
+                act.run(state.resident->local());
             }),
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
-                bind(ctx, *state.board);
-                state.board->transport.handle_radio_receive(event.payload);
+                bind(ctx, *state.resident);
+                state.resident->transport.handle_radio_receive(event.payload);
             }));
 
         for (std::size_t i = 0; i < Count; ++i) {
@@ -163,19 +163,19 @@ class Field {
     Field(const Field&) = delete;
     Field& operator=(const Field&) = delete;
 
-    Board& board(std::size_t i) {
-        return *m_sim.state(m_nodes[i]).board;
+    Resident& resident(std::size_t i) {
+        return *m_sim.state(m_nodes[i]).resident;
     }
 
     tet::test::Node& node(std::size_t i) {
-        return *board(i).node;
+        return *resident(i).node;
     }
 
     const tet::Register& state(std::size_t i) {
         return node(i).device().state();
     }
 
-    /// Boards stand in a line and hear only their direct neighbours.
+    /// Residents stand in a line and hear only their direct neighbours.
     void connect(std::size_t i) {
         m_sim.set_position(m_nodes[i], {.x = 5.0 * static_cast<double>(i), .y = 0.0});
     }
@@ -193,7 +193,7 @@ class Field {
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
-                m_sim.at(now + 20ms, m_nodes[i], Act{.run = [this, i](std::uint64_t) { board(i).poll(); }});
+                m_sim.at(now + 20ms, m_nodes[i], Act{.run = [this, i](std::uint64_t) { resident(i).poll(); }});
 
             m_sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
@@ -203,7 +203,7 @@ class Field {
         act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(5000ms);
         for (std::size_t i = 0; i < Count; ++i)
-            require(node(i).problem().empty() && state(i) == state(Root), "every board loads the session");
+            require(node(i).problem().empty() && state(i) == state(Root), "every resident loads the session");
     }
 
     void start() {
@@ -218,7 +218,7 @@ class Field {
     }
 
     void restart(std::size_t i) {
-        act(i, [this, i](tet::test::Node&, std::uint64_t) { board(i).restart(); });
+        act(i, [this, i](tet::test::Node&, std::uint64_t) { resident(i).restart(); });
     }
 
     bool input(std::size_t i) {
@@ -228,7 +228,7 @@ class Field {
     }
 
     std::uint64_t clock(std::size_t i) {
-        auto& b = board(i);
+        auto& b = resident(i);
         b.now = now;
         return b.node->device().clock().now(b.local());
     }
@@ -248,19 +248,19 @@ class Field {
         return replica->progress().received[1];
     }
 
-    /// Root has archived and committed every event, and the player agrees with it.
+    /// Root has archived and committed every event, and the player device agrees with it.
     void converge(std::size_t player, std::uint32_t events) {
         pass(40'000ms);
         const auto* root = node(Root).owner(owner(player));
         const auto* local = node(player).owner(owner(player));
-        require(root && local && root->view() == local->view(), "the player and root agree");
+        require(root && local && root->view() == local->view(), "the player device and root agree");
         require(root->progress().received[1] == events && root->progress().committed == events,
-                "the root commits every event the player made");
+                "the root commits every event the player device made");
     }
 
     void healthy() {
         for (std::size_t i = 0; i < Count; ++i)
-            require(board(i).failure.empty() && node(i).problem().empty(), "no board reports a failure");
+            require(resident(i).failure.empty() && node(i).problem().empty(), "no resident reports a failure");
     }
 
   private:
@@ -272,9 +272,9 @@ class Field {
     std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
     std::uint64_t m_setup = 0;
 
-    static void bind(schwi::Context& ctx, Board& board) {
-        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        board.transport.bind(ctx);
+    static void bind(schwi::Context& ctx, Resident& resident) {
+        resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        resident.transport.bind(ctx);
     }
 };
 
@@ -295,7 +295,7 @@ void restarted_root_resumes_its_clock() {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
         require(n.submit(owner(Root), {1}, local) == bayou::Result::Waiting, "nor a root submission");
     });
-    require(field.node(Root).render(0)->starts_with("paused "), "the adapter shows the root as paused");
+    require(field.node(Root).render(0)->starts_with("paused "), "the device adapter shows the root as paused");
 
     field.pass(2500ms);
     require(field.synchronized(Root) && field.distance(Root, North) <= 250, "the root resumes the clock it defined");
@@ -305,7 +305,7 @@ void restarted_root_resumes_its_clock() {
     require(timeline._boundaries.back() + 250 >= before && timeline._boundaries.back() <= before + 250,
             "the pause is dated to the root's boot");
     require(!field.input(North) && !field.input(Root), "the pause gates local input");
-    require(field.node(North).render(0)->starts_with("paused "), "the adapter shows the pause");
+    require(field.node(North).render(0)->starts_with("paused "), "the device adapter shows the pause");
 
     field.start();
     require(field.input(North) && field.input(Root), "play goes on after an explicit start");
@@ -334,7 +334,7 @@ void lonely_root_defines_a_new_clock() {
                 field.clock(Root) <= field.clock(North) + lost_clock_ms,
             "the lost clock skips a week past the latest known time");
     require(field.state(North).timeline.running() && field.input(North) && field.input(North),
-            "boards that have not heard of the restart play on");
+            "residents that have not heard of the restart play on");
 
     field.connect(Root);
     field.pass(5000ms);
@@ -382,7 +382,7 @@ void disconnected_device_rejoins() {
     field.healthy();
 }
 
-/// Restarts of players, of the root and of everything never change the run or lose events.
+/// Restarts of player devices, of the root and of everything never change the run or lose events.
 void repeated_restarts() {
     Field field;
     field.load();
@@ -397,8 +397,8 @@ void repeated_restarts() {
         field.restart(South);
         field.pass(3000ms);
         require(field.state(North) == field.state(Root) && field.state(North).timeline.running(),
-                "player restarts change nothing");
-        require(field.input(North), "players play on");
+                "player device restarts change nothing");
+        require(field.input(North), "player devices play on");
         ++events;
 
         const auto before = field.clock(Root);
@@ -467,7 +467,7 @@ void session_clock_exhaustion() {
     require(!field.input(North), "an input is refused");
     require(field.node(North).error() == tet::Error::Clock &&
                 field.node(North).problem() == "session clock exhausted u32",
-            "the board stops on the exhausted clock");
+            "the device stops on the exhausted clock");
     field.act(North, [](tet::test::Node& n, std::uint64_t local) { n.tick(local); });
     require(field.node(North).hardware()._error == tet::Error::Clock, "and indicates it each render tick");
     field.pass(5000ms);

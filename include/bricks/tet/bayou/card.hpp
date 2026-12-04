@@ -12,7 +12,7 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief Page access to the one card selected for a tap: MIFARE Ultralight or NTAG21x, four-byte pages.
+ * @brief Page access to the one card selected for a visit: MIFARE Ultralight or NTAG21x, four-byte pages.
  *
  * The firmware implements it over the MFRC522 driver; tests use a fake. A failed call may still have reached the card.
  */
@@ -35,9 +35,9 @@ class CardSession {
 };
 
 /**
- * @brief A proxied class's data on one card: the header, the newer valid state slot and its pending ring entries.
+ * @brief A guest class's data on one card: the header, the newer valid state slot and its pending ring entries.
  *
- * See tet/docs/proxied-devices.md#card-layout.
+ * See tet/docs/guests.md#card-layout.
  */
 struct CardImage {
     static constexpr std::size_t max_state = device_limits::fields + device_limits::targets;
@@ -53,7 +53,7 @@ struct CardImage {
     struct Slot {
         std::uint32_t revision = 0; ///< Grows by one with every commit; the newer valid slot wins.
         std::uint32_t events = 0;   ///< Number of the last event the card committed.
-        std::uint32_t pending = 0;  ///< Bit p: ring entry p holds an event the root has not confirmed to a reader.
+        std::uint32_t pending = 0;  ///< Bit p: ring entry p holds an event the root has not confirmed to a host.
         std::array<std::uint32_t, max_state> state{}; ///< Scalar fields, then monotonic fields.
 
         bool operator==(const Slot&) const = default;
@@ -61,7 +61,7 @@ struct CardImage {
 
     struct Entry {
         std::uint32_t number = 0; ///< Card event number.
-        std::uint32_t host = 0;   ///< Owner id of the reader that executed it.
+        std::uint32_t host = 0;   ///< Owner id of the host that executed it.
         std::array<std::uint32_t, device_limits::card_payload_words> payload{};
 
         bool operator==(const Entry&) const = default;
@@ -74,10 +74,10 @@ struct CardImage {
 };
 
 /**
- * @brief Reads and commits one proxied class's data on one card, following the layout in its package.
+ * @brief Reads and commits one guest class's data on one card, following the layout in its package.
  *
  * Every word is little endian in one page. A commit writes the ring entry, if any, then the inactive slot, its checksum
- * page last: that page is the commit point. Every page is read back. See tet/docs/proxied-devices.md#writing-a-card.
+ * page last: that page is the commit point. Every page is read back. See tet/docs/guests.md#a-visit.
  */
 class CardStore {
   public:
@@ -101,13 +101,13 @@ class CardStore {
     enum class Commit {
         Committed,    ///< The commit page was written and read back.
         NotCommitted, ///< Failed before the commit page: the previous state stands.
-        Ambiguous,    ///< Failed on the commit page: the next tap reads which state stands.
+        Ambiguous,    ///< Failed on the commit page: the next visit reads which state stands.
     };
 
     static constexpr std::uint32_t magic = 0x6354'4554; ///< "TETc".
     static constexpr unsigned attempts = 4;
 
-    CardStore(CardSession& card, const PackageIndex::Proxy& layout, std::uint32_t class_id, std::uint32_t run)
+    CardStore(CardSession& card, const PackageIndex::Guest& layout, std::uint32_t class_id, std::uint32_t run)
         : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {}
 
     /// Class code in the card's header, before the class is known; 0 if there is no readable Tet header.
@@ -137,7 +137,7 @@ class CardStore {
                std::uint32_t(m_layout.fields + m_layout.targets) << 16 | std::uint32_t{m_layout.entry_words} << 24;
     }
 
-    /// Read and validate everything a tap needs.
+    /// Read and validate everything a visit needs.
     Status load(CardImage& image) {
         if (const auto status = check_card(); status != Status::Ok)
             return status;
@@ -251,7 +251,7 @@ class CardStore {
 
   private:
     CardSession& m_card;
-    PackageIndex::Proxy m_layout;
+    PackageIndex::Guest m_layout;
     std::uint32_t m_class_id;
     std::uint32_t m_run;
 
@@ -260,7 +260,7 @@ class CardStore {
     }
 
     std::size_t slot_page(std::size_t slot) const {
-        return header_page() + PackageIndex::Proxy::header_words + slot * m_layout.slot_words();
+        return header_page() + PackageIndex::Guest::header_words + slot * m_layout.slot_words();
     }
 
     std::size_t entry_page(std::size_t position) const {
@@ -297,7 +297,7 @@ class CardStore {
     }
 
     Status read_header(CardImage::Header& header) {
-        std::array<std::uint32_t, PackageIndex::Proxy::header_words> words{};
+        std::array<std::uint32_t, PackageIndex::Guest::header_words> words{};
 
         if (!read_words(header_page(), words))
             return Status::Unreadable;
@@ -320,7 +320,7 @@ class CardStore {
     }
 
     Status read_slot(std::size_t index, const CardImage::Header& header, CardImage::Slot& slot, bool& valid) {
-        std::array<std::uint32_t, CardImage::max_state + PackageIndex::Proxy::slot_overhead> words{};
+        std::array<std::uint32_t, CardImage::max_state + PackageIndex::Guest::slot_overhead> words{};
         const auto content = std::span(words).first(m_layout.slot_words());
 
         if (!read_words(slot_page(index), content))
@@ -337,7 +337,7 @@ class CardStore {
     }
 
     Status read_entry(std::size_t position, const CardImage::Header& header, CardImage::Entry& entry) {
-        std::array<std::uint32_t, device_limits::card_payload_words + PackageIndex::Proxy::entry_overhead> words{};
+        std::array<std::uint32_t, device_limits::card_payload_words + PackageIndex::Guest::entry_overhead> words{};
         const auto content = std::span(words).first(m_layout.entry_size());
 
         if (!read_words(entry_page(position), content))
@@ -394,7 +394,7 @@ class CardStore {
         return true;
     }
 
-    /// Write and read back, retrying as the routing game's readers do.
+    /// Write and read back, retrying as the routing game's card readers do.
     bool write_word(std::size_t page, std::uint32_t value) {
         const CardSession::Page bytes{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
                                       static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};

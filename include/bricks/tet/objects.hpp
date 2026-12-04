@@ -71,7 +71,7 @@ struct Setup {
  * Version 3, little endian: 'N', u8 3, u64 nonce, u64 game, u64 setup, u64 root, u8 root type,
  * u8 environment x {u32 code, u32 value}. The environment start values are resolved once by the root that
  * created the session, so that every device starts from the same ones. Version 2 lacks them; version 1 also
- * lacks the root type and defaults to a control-only mini-root.
+ * lacks the root type and defaults to a control-only partial root.
  */
 struct Session {
     static constexpr std::size_t max_environment = PackageIndex::max_environment;
@@ -87,7 +87,7 @@ struct Session {
     std::uint64_t game = 0;              ///< Game version id.
     std::uint64_t setup = 0;             ///< Setup version id.
     std::uint64_t root = 0;              ///< MAC of the root that created it.
-    RootType root_type = RootType::Mini; ///< Whether this session has archival owner histories.
+    RootType root_type = RootType::Partial; ///< Whether this session has archival owner histories.
     std::vector<Value> environment{};    ///< Resolved environment start values, by field code.
 
     bool operator==(const Session&) const = default;

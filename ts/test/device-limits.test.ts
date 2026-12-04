@@ -51,12 +51,12 @@ test("a class at every device limit fits, one more of each is refused", () => {
   };
   assert.deepEqual(deviceLimitProblems(game(atLimit)), []);
   const messages = (counts: Parameters<typeof game>[0]) => deviceLimitProblems(game({ ...atLimit, ...counts })).map(p => p.message);
-  assert.deepEqual(messages({ fields: deviceLimits.fields + 1 }), ["Class player has 65 scalar fields; a board accepts at most 64"]);
-  assert.deepEqual(messages({ targets: deviceLimits.targets + 1 }), ["Class player has 9 monotonic fields; a board accepts at most 8"]);
-  assert.deepEqual(messages({ events: deviceLimits.events + 1 }), ["Class player has 65 events; a board accepts at most 64"]);
-  assert.deepEqual(messages({ captures: deviceLimits.captures }), ["Class player has 65 captures in all events; a board accepts at most 64"]);
+  assert.deepEqual(messages({ fields: deviceLimits.fields + 1 }), ["Class player has 65 scalar fields; a device accepts at most 64"]);
+  assert.deepEqual(messages({ targets: deviceLimits.targets + 1 }), ["Class player has 9 monotonic fields; a device accepts at most 8"]);
+  assert.deepEqual(messages({ events: deviceLimits.events + 1 }), ["Class player has 65 events; a device accepts at most 64"]);
+  assert.deepEqual(messages({ captures: deviceLimits.captures }), ["Class player has 65 captures in all events; a device accepts at most 64"]);
   assert.deepEqual(messages({ words: deviceLimits.payloadWords }), [
-    "Event player.e0 records 8 input words; a board accepts at most 7 (8 payload words, one of them the event code)",
+    "Event player.e0 records 8 input words; a device accepts at most 7 (8 payload words, one of them the event code)",
   ]);
 });
 
@@ -68,7 +68,7 @@ test("a timed event leaves one payload word for its recorded game time", () => {
   };
   assert.deepEqual(timed(deviceLimits.payloadWords - 2), []);
   assert.deepEqual(timed(deviceLimits.payloadWords - 1), [
-    "Event player.e0 records 7 input words; a board accepts at most 6 " +
+    "Event player.e0 records 7 input words; a device accepts at most 6 " +
       "(8 payload words, one of them the event code, one its recorded game time)",
   ]);
 });
@@ -100,7 +100,7 @@ test("the runtime build reports an event that records too many input words at th
     const refused = await build(deviceLimits.payloadWords);
     assert.deepEqual(refused.result.files, []);
     assert.match(refused.report,
-      /game\.ts\(\d+,\d+\): error GAME1005: Event player\.set records 8 input words; a board accepts at most 7/);
+      /game\.ts\(\d+,\d+\): error GAME1005: Event player\.set records 8 input words; a device accepts at most 7/);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

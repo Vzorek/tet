@@ -1,5 +1,5 @@
 // A device's one journal: control records where the newest wins, runs as Chronicler sessions, game records under
-// one overwrite rule (tet/docs/mini-root-games.md#storage-one-journal-per-device).
+// one overwrite rule (tet/docs/partial-root-games.md#storage-one-journal-per-device).
 
 #include "bricks/tet/device_journal.hpp"
 
@@ -36,7 +36,7 @@ Bytes game(std::uint8_t kind, std::size_t size, std::uint8_t fill) {
     return out;
 }
 
-/// Releases every game record: compaction as a full game might do it.
+/// Releases every game record: compaction as a game with a full root might do it.
 struct All final : DeviceJournal::Records {
     bool discardable(const DeviceJournal::Entry&, std::span<const std::uint8_t>) const override {
         return true;
@@ -76,7 +76,8 @@ void control_never_fills() {
     require(again.started() && again.clock() == 86'400'000u && *again.control() == Bytes{8},
             "the newest control and clock were carried forward, never lost");
 
-    // A mini game keeps its records for the run: one pins its sector, so clock saves behind it do fill the ring.
+    // A game with a partial root keeps its records for the run: one pins its sector, so clock saves behind it do fill
+    // the ring.
     esp_partition_t pinned(8 * 4096);
     DeviceJournal journal(&pinned);
     require(journal.start_run(Bytes{9}) && journal.append(game('E', 40, 1)).has_value(), "a kept game record");
@@ -162,7 +163,8 @@ void game_policy_compacts() {
     journal.use(&all);
 
     for (int i = 0; i < 2000; ++i)
-        require(journal.append(game('B', 100, 1)).has_value(), "a full game's released records are overwritten");
+        require(journal.append(game('B', 100, 1)).has_value(),
+                "released records of a game with a full root are overwritten");
 
     require(*journal.control() == Bytes{1}, "the run's control survives");
     DeviceJournal again(&flash);

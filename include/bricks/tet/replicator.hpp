@@ -25,11 +25,11 @@ namespace bricks::tet {
  * once its hash matches.
  *
  * Wire formats, little endian:
- * Advertise 'A', u8 version, u64 mac, str8 hardware, u8 root, u8 count x {u8 kind, u64 id};
+ * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, u8 count x {u8 kind, u64 id};
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
- * Every frame goes out through the board's `Airtime` as its transfer source (`Airtime::Priority::Transfer`), which
+ * Every frame goes out through the resident's `Airtime` as its transfer source (`Airtime::Priority::Transfer`), which
  * gets the tokens session traffic leaves and at least one in four; see tet/docs/distribution.md#replication.
  */
 class Replicator final : public Airtime::Source {
@@ -42,7 +42,7 @@ class Replicator final : public Airtime::Source {
      * @brief A device heard from.
      */
     struct Peer {
-        std::string hardware;
+        std::string device_type;
         bool is_root;
         std::uint64_t heard_ms;
     };
@@ -55,11 +55,11 @@ class Replicator final : public Airtime::Source {
      * @param is_root A root keeps every object it hears of, other devices only setups and what they need.
      * @param random Source of random numbers, for jitter.
      */
-    Replicator(Library& library, std::uint64_t mac, std::string hardware, std::size_t limit, bool is_root,
+    Replicator(Library& library, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
                std::function<std::uint64_t()> random)
-        : m_library(library), m_mac(mac), m_hardware(std::move(hardware)), m_limit(limit), m_is_root(is_root),
+        : m_library(library), m_mac(mac), m_device_type(std::move(device_type)), m_limit(limit), m_is_root(is_root),
           m_random(std::move(random)) {
-        if (limit < s_chunk_header + 32 || m_hardware.size() > 64)
+        if (limit < s_chunk_header + 32 || m_device_type.size() > 64)
             throw std::runtime_error("transport packets are too small");
     }
 
@@ -160,7 +160,7 @@ class Replicator final : public Airtime::Source {
 
     Library& m_library;
     std::uint64_t m_mac;
-    std::string m_hardware;
+    std::string m_device_type;
     std::size_t m_limit;
     bool m_is_root;
     std::function<std::uint64_t()> m_random;
@@ -196,7 +196,7 @@ class Replicator final : public Airtime::Source {
     std::vector<std::uint8_t> advertise() {
         std::vector<std::uint8_t> out{advertise_magic, s_version};
         detail::put(out, m_mac, 8);
-        detail::put_string(out, m_hardware, 1);
+        detail::put_string(out, m_device_type, 1);
         detail::put(out, m_is_root, 1);
 
         const auto& items = m_library.items();
@@ -215,14 +215,14 @@ class Replicator final : public Airtime::Source {
 
     void receive_advertise(detail::Reader& in, std::uint64_t now) {
         const auto mac = in.get(8);
-        auto hardware = in.get_string(1);
+        auto device_type = in.get_string(1);
         const bool is_root = in.get(1) != 0;
         const auto count = in.get(1);
 
         if (in.remaining() != count * 9)
             return;
 
-        _peers[mac] = {.hardware = std::move(hardware), .is_root = is_root, .heard_ms = now};
+        _peers[mac] = {.device_type = std::move(device_type), .is_root = is_root, .heard_ms = now};
 
         for (std::uint64_t i = 0; i < count; ++i) {
             const auto kind = static_cast<ObjectKind>(in.get(1));

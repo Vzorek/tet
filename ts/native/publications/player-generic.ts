@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 
-// Host "generic" hardware: each named button records its event.
+// Device type "generic": each named button records its event.
 defineAdapter<typeof player>(game => ({
   input(event) {
     switch (event) {

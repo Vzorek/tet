@@ -94,8 +94,8 @@ export declare namespace event {
 }
 
 /**
- * A value of other boards that a rule reads in a mini game: bind it in `event.capture` like a recorded input. The
- * board that creates the event records what it knows when it creates it, in one payload word after the adapter's
+ * A value of other devices that a rule reads in a game with a partial root: bind it in `event.capture` like a recorded input. The
+ * device that creates the event records what it knows when it creates it, in one payload word after the device adapter's
  * inputs; replay reads that word, so the rule's result never changes afterwards. Verification treats it as any value
  * in the field's declared range.
  */
@@ -110,11 +110,11 @@ export type ScopedField<S extends FieldScope> =
   | (ReadableField<boolean> & Scoped<S>);
 export declare namespace observe {
   /**
-   * An LVar's exact value as the creating board knows it: its start value joined with every contribution heard. A
+   * An LVar's exact value as the creating device knows it: its start value joined with every contribution heard. A
    * KeyedCounter needs `slot`: a literal, or an info field initialised from the counter's setup key.
    */
   function environment(field: ScopedField<"environment">, slot?: U32Operand): RecordedRead;
-  /** Over the other owners of the field's class in radio reach of the creating board. */
+  /** Over the other owners of the field's class in radio reach of the creating device. */
   namespace neighborhood {
     /** The largest value; the field's declared minimum when none is in reach. */
     function max(field: ScopedField<"neighborhood">): RecordedRead;
@@ -146,16 +146,16 @@ export interface Predicate { readonly [conditionBrand]: true }
 export declare function all(...dependencies: readonly Predicate[]): Predicate;
 /**
  * Holds when the run had been running at least `ms` of game time when the event was created.
- * The event records its board's game time once (one payload word, after its recorded inputs);
+ * The event records its device's game time once (one payload word, after its recorded inputs);
  * replay and reconciliation read that record, never a live clock, so the result never changes.
- * A pause the creating board had not heard of still counts. `ms` is a build-time constant;
+ * A pause the creating device had not heard of still counts. `ms` is a build-time constant;
  * `seconds(n)` and `minutes(n)` spell it in larger units.
  */
 export declare function elapsed(ms: number): Predicate;
 /**
  * Holds when this event's scheduled game time has come: an earlier event of the same owner scheduled it with
  * `schedule(event, delay)`, and this event's recorded game time is at or after the time it was scheduled for.
- * The owner's board submits the event itself once its game time gets there; no adapter is involved, so a
+ * The owner's device submits the event itself once its game time gets there; no device adapter is involved, so a
  * scheduled event records no inputs. Its action first consumes the pending time, then runs.
  */
 export declare function due(): Predicate;
@@ -171,8 +171,8 @@ export type U32Operand = U32PredicateOperand;
 export interface ReadableU32Field extends ReadableField<number> {
   atLeast(value: U32PredicateOperand): Predicate;
   /**
-   * An upper bound, only on fields with one writer: a board class's own fields in its events and reactions, and the
-   * root class's fields in its events and request rules; in mini and full-root games.
+   * An upper bound, only on fields with one writer: a device class's own fields in its events and reactions, and the
+   * root class's fields in its events and request rules; in games with a partial or a full root.
    */
   atMost(value: U32PredicateOperand): Predicate;
 }
@@ -187,11 +187,11 @@ export interface FlagField<S extends FieldScope = FieldScope> extends ReadableFi
 }
 export interface GCounterField<S extends FieldScope = FieldScope> extends ReadableField<number>, Scoped<S> {
   add(amount: number): StableAction;
-  /** In a mini game, also inside a guarded event: `amount` may be a local field or a capture. */
+  /** In a game with a partial root, also inside a guarded event: `amount` may be a local field or a capture. */
   add(amount: U32Operand): Action;
 }
 /**
- * A threshold on an LVar, directly in a mini game's guard: it holds once the joined value reaches `value` and then
+ * A threshold on an LVar, directly in a guard of a game with a partial root: it holds once the joined value reaches `value` and then
  * stays true, so the event records no word for it. Root request rules may test it too.
  */
 export interface LvarThreshold {
@@ -199,14 +199,14 @@ export interface LvarThreshold {
 }
 export interface EnvironmentFlagField extends FlagField<"environment">, LvarThreshold {}
 export interface EnvironmentGCounterField extends GCounterField<"environment">, LvarThreshold {}
-/** An LVar joined by maximum (mini games). */
+/** An LVar joined by maximum (games with a partial root). */
 export interface MaxField extends ReadableField<number>, Scoped<"environment">, LvarThreshold {
   max(value: U32Operand): Action;
 }
-/** A counter per value of a setup key (mini games), such as points per team. */
+/** A counter per value of a setup key (games with a partial root), such as points per team. */
 export interface KeyedCounterField extends ReadableField<number>, Scoped<"environment"> {
   /**
-   * Add `amount` to `slot`'s counter. On boards `slot` is a literal or an info field initialised from the counter's
+   * Add `amount` to `slot`'s counter. On devices `slot` is a literal or an info field initialised from the counter's
    * setup key; in root rules it may also be request data.
    */
   add(slot: U32Operand, amount: U32Operand): Action;
@@ -275,7 +275,7 @@ export declare namespace neighborhood {
   function Flag(initial?: Initializer<boolean>): FlagCodec<"neighborhood">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"neighborhood">;
 }
-/** Per-device fields visible throughout the game. Full-root games only (mini games refuse them). */
+/** Per-device fields visible throughout the game. Games with a full root only (games with a partial root refuse them). */
 export declare namespace global {
   function number(range: NumberRange, initial: Initializer<number>): NumberCodec<"global">;
   function number(initial?: Initializer<number>): NumberCodec<"global">;
@@ -283,16 +283,16 @@ export declare namespace global {
   function GCounter(initial?: Initializer<number>): GCounterCodec<"global">;
 }
 /**
- * Shared monotonic fields declared on the singleton root and contributed to by every class: in a mini game, the
+ * Shared monotonic fields declared on the singleton root and contributed to by every class: in a game with a partial root, the
  * LVars (order-independent merges).
  */
 export declare namespace environment {
   function Flag(initial?: Initializer<boolean>): FlagCodec<"environment">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"environment">;
-  /** The largest value contributed with `.max(v)` (mini games). */
+  /** The largest value contributed with `.max(v)` (games with a partial root). */
   function Max(range: NumberRange, initial?: Initializer<number>): MaxCodec;
   /**
-   * One counter per value of setup key `key` (mini games); the key's range gives the slots, at most 16. `options`
+   * One counter per value of setup key `key` (games with a partial root); the key's range gives the slots, at most 16. `options`
    * labels the values as in `setup.fromBundle`.
    */
   function KeyedCounter(key: string, options?: { readonly values: Readonly<Record<string, number>> }): KeyedCounterCodec;
@@ -303,18 +303,18 @@ export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap> {
   readonly state: ObjectCodec<S>;
 }
 /**
- * Without `root` the build derives it: mini when every construct is allowed in a mini game, else full (it says which,
- * GAME1010). `"mini"` asserts it, refusing each construct a mini game cannot have (GAME1011); `"full"` forces Bayou.
+ * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
+ * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` forces Bayou.
  */
-export type RootRequirement = "mini" | "full";
+export type RootRequirement = "partial" | "full";
 /**
- * What becomes of events a board created while the run was paused, before it heard of the pause. Only for a pausable
+ * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
  * game, which must say so: `discard`, the commitment authority skips them, judged by the root's timeline.
  */
 export type PausedEvents = "discard";
-/** Game-wide package policy. A singleton class is independent of root hardware. */
+/** Game-wide package policy. A singleton class is independent of the root's device type. */
 /**
- * Adapter entry files by class name, then hardware type, relative to this file:
+ * Device adapter entry files by class name, then device type, relative to this file:
  * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
  */
 export type AdapterPaths = Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -333,7 +333,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly classes: C; readonly adapters?: AdapterPaths;
 };
 
-// Adapter authoring. Adapters run on the device, outside replay: they turn
+// Device adapter authoring. Device adapters run on the device, outside replay: they turn
 // hardware events into event payloads and render the class's own fields.
 /** Event payload words: the event code followed by its recorded inputs. */
 export type AdapterInput = readonly number[];
@@ -356,49 +356,50 @@ export interface AdapterGame<C> {
   readonly info: AdapterInfo<C>;
   readonly state: AdapterState<C>;
   /**
-   * Game time in ms: how long the run has been running, by the timeline this board knows.
+   * Game time in ms: how long the run has been running, by the timeline this device knows.
    * Read-only and not replicated; rules see only the game time their event recorded.
    */
   readonly time: AdapterValue<number>;
 }
 /**
  * UI state that is not part of the game (cursors, menus, animation phases) belongs in
- * ordinary variables of the adapter module: they persist for the session on this board
+ * ordinary variables of the device adapter module: they persist for the session on this device
  * and are never replicated or replayed.
  */
 export interface Adapter {
   /**
    * Return an event payload, or undefined to ignore the hardware event. `now` is the
-   * board's local clock in ms, a hardware value that differs between boards. For a proxied
-   * class, the adapter runs on the reader during a tap and `host` is the reader's owner id.
+   * device's local clock in ms, a hardware value that differs between devices. For a guest
+   * class, the device adapter runs on the host during a visit and `host` is the host's owner id.
    */
   input(event: string, now: number, host?: number): AdapterInput | undefined;
-  /** Presentation only; `paused` is the run's pause status and `now` the board's local clock in ms. */
+  /** Presentation only; `paused` is the run's pause status and `now` the device's local clock in ms. */
   render(paused: boolean, now: number): string;
 }
 /**
- * Register this class's adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
- * Import the class with `import type`; adapters cannot run game declarations.
- * Adapters are synchronous: async functions, generators, Promise and import() are rejected.
+ * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
+ * Import the class with `import type`; device adapters cannot run game declarations.
+ * Device adapters are synchronous: async functions, generators, Promise and import() are rejected.
  */
 export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
 /**
- * A proxied class runs on cards (MIFARE Ultralight / NTAG): a reader of a host class runs it during a
- * tap, against the state the card carries. Its events reach the root as reports in the reader's history.
+ * A guest class runs on guests, devices without a radio; cards (MIFARE Ultralight / NTAG) are the one
+ * kind so far. A host of a host class runs it during a visit, against the state the card carries. Its
+ * events reach the root as reports in the host's history.
  */
-export interface ProxiedOptions {
-  /** Names of the classes whose readers may run this class. */
+export interface GuestOptions {
+  /** Names of the classes whose hosts may run this class. */
   readonly hosts: readonly string[];
   /**
    * Events kept only in the card's state slots. Every other event also stays in the card's ring until
-   * the root confirms its report, so a report lost with a reader is sent again by the next reader.
+   * the root confirms its report, so a report lost with a host is sent again by the next host.
    * Events contributing to monotonic fields always use the ring.
    */
   readonly stateOnly?: readonly string[];
 }
 export interface DeviceClassOptions {
   readonly singleton?: boolean;
-  readonly proxied?: ProxiedOptions;
+  readonly guest?: GuestOptions;
 }
 /** A notification's data: named event inputs (`event.u32`, `event.list`), limited only by the radio frame. */
 export type NotificationDataMap = Readonly<Record<string, EventSpec<unknown>>>;
@@ -409,7 +410,7 @@ export interface NotificationOptions {
   readonly once?: boolean;
 }
 export interface NotificationHandle { readonly [notificationBrand]: true }
-/** A notification type of the root class; every board receives every notification, in the root's order. */
+/** A notification type of the root class; every device receives every notification, in the root's order. */
 export interface Notification<D extends NotificationDataMap> extends NotificationHandle {
   /** The data as captures, for reactions (`on`). */
   readonly data: Captures<D>;
@@ -420,7 +421,7 @@ export interface Notification<D extends NotificationDataMap> extends Notificatio
 export type RequestArgs<C> = {
   readonly [K in keyof C as K extends string ? K : never]: C[K] extends CapturedList<number> ? DataArgument<number[]> : U32Operand;
 };
-/** A request type of the root class: a board's action sends it; it has no reply. */
+/** A request type of the root class: a device's action sends it; it has no reply. */
 export interface Request<C extends CaptureBinding> {
   readonly [requestBrand]: true;
   send(args: RequestArgs<C>): Action;
@@ -432,9 +433,9 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   /** @deprecated Pass a schema with a state property. */
   constructor(name: string, codec: ObjectCodec<S>);
   /**
-   * A stable event (one Flag raise or GCounter add of a literal), or, in a mini game, any unguarded event. Mini games
-   * take no merge argument (a refused input is refused at once); full-root games keep it. The root class's events are
-   * its operator inputs: they run on the root against its own state, take no merge in either kind of game, may read
+   * A stable event (one Flag raise or GCounter add of a literal), or, in a game with a partial root, any unguarded event. Games with a partial root
+   * take no merge argument (a refused input is refused at once); games with a full root keep it. The root class's events are
+   * its organizer inputs: they run on the root against its own state, take no merge in either kind of game, may read
    * LVar thresholds, contribute to LVars and emit at most one notification.
    */
   registerEvent(event: string, action: Action): void;
@@ -456,9 +457,9 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   request<C extends CaptureBinding>(name: string, captures: C, action: Action): Request<C>;
   request<C extends CaptureBinding>(name: string, captures: C, dependency: Predicate, action: Action): Request<C>;
   /**
-   * React to a notification on a board class, at most once per notification. The guard tests only this class's fields
+   * React to a notification on a device class, at most once per notification. The guard tests only this class's fields
    * and `notification.data` (no LVars, no timers); the action may update this class's state, contribute to LVars and
-   * send requests, and schedule this class's events from the game time the board records with the notice.
+   * send requests, and schedule this class's events from the game time the device records with the notice.
    */
   on(notification: NotificationHandle, action: Action): void;
   on(notification: NotificationHandle, dependency: Predicate, action: Action): void;

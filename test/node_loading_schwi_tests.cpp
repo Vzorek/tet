@@ -1,4 +1,4 @@
-// Cold loading of runtime packages through Node and Replicator over the Schwi radio: blank boards, neighbours
+// Cold loading of runtime packages through Node and Replicator over the Schwi radio: blank residents, neighbours
 // without the root, late assignment, interrupted downloads, cache pressure and a game uploaded during play.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
@@ -31,7 +31,7 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-struct Board {
+struct Resident {
     std::size_t index;
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
@@ -45,7 +45,7 @@ struct Board {
     std::size_t chunks_sent = 0;
     std::size_t frames_sent = 0;
 
-    Board(std::size_t i, std::size_t library_sectors)
+    Resident(std::size_t i, std::size_t library_sectors)
         : index(i), skew(1000 + 333'333 * i), first(library_sectors * 4096), second(library_sectors * 4096), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
@@ -90,7 +90,7 @@ struct Board {
 };
 
 struct State {
-    std::unique_ptr<Board> board;
+    std::unique_ptr<Resident> resident;
 };
 
 struct Field {
@@ -106,18 +106,18 @@ struct Field {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}, far_library_sectors]() mutable {
                 const auto i = index++;
-                return State{.board = std::make_unique<Board>(i, i == Far ? far_library_sectors : 32)};
+                return State{.resident = std::make_unique<Resident>(i, i == Far ? far_library_sectors : 32)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                bind(ctx, *state.board);
-                act.run(state.board->local());
+                bind(ctx, *state.resident);
+                act.run(state.resident->local());
             }),
             schwi::on<schwi::PacketReceived>(
                 [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
-                    bind(ctx, *state.board);
+                    bind(ctx, *state.resident);
 
-                    if (std::uniform_real_distribution<>(0, 1)(random) >= state.board->loss)
-                        state.board->transport.handle_radio_receive(event.payload);
+                    if (std::uniform_real_distribution<>(0, 1)(random) >= state.resident->loss)
+                        state.resident->transport.handle_radio_receive(event.payload);
                 }));
 
         for (std::size_t i = 0; i < Count; ++i) {
@@ -126,17 +126,17 @@ struct Field {
         }
     }
 
-    static void bind(schwi::Context& ctx, Board& board) {
-        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        board.transport.bind(ctx);
+    static void bind(schwi::Context& ctx, Resident& resident) {
+        resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        resident.transport.bind(ctx);
     }
 
-    Board& board(std::size_t i) {
-        return *sim.state(nodes[i]).board;
+    Resident& resident(std::size_t i) {
+        return *sim.state(nodes[i]).resident;
     }
 
     Node& node(std::size_t i) {
-        return *board(i).node;
+        return *resident(i).node;
     }
 
     void connect(std::size_t i) {
@@ -164,9 +164,9 @@ struct Field {
 
     void restart(std::size_t i) {
         act(i, [this, i](Node&, std::uint64_t) {
-            board(i).booted = board(i).now;
-            board(i).skew = 0;
-            board(i).boot();
+            resident(i).booted = resident(i).now;
+            resident(i).skew = 0;
+            resident(i).boot();
         });
     }
 
@@ -195,17 +195,17 @@ struct Field {
 
     void set_loss(double loss) {
         for (std::size_t i = 0; i < Count; ++i)
-            board(i).loss = loss;
+            resident(i).loss = loss;
     }
 };
 
 struct Games {
-    std::vector<std::uint8_t> mini;
+    std::vector<std::uint8_t> partial;
     std::string name;
 
-    /// The mini game under another name, with bundles padded to span many chunks.
+    /// The game with a partial root under another name, with bundles padded to span many chunks.
     std::vector<std::uint8_t> named(const std::string& game, std::size_t padding = 4000) const {
-        return package_variant(mini, {.name = game, .revision = 1, .padding = padding});
+        return package_variant(partial, {.name = game, .revision = 1, .padding = padding});
     }
 };
 
@@ -217,7 +217,7 @@ Setup lineup(const std::string& game, std::uint32_t revision, std::vector<std::s
     return out;
 }
 
-void blank_boards_fetch_everything(const Games& games, double loss) {
+void blank_residents_fetch_everything(const Games& games, double loss) {
     Field field;
     field.set_loss(loss);
     const auto game = field.put(Root, games.named("alpha"));
@@ -227,13 +227,13 @@ void blank_boards_fetch_everything(const Games& games, double loss) {
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).library().contains(game) && field.node(i).library().contains(setup),
-                "every board holds the game and the setup");
+                "every resident holds the game and the setup");
 
     require(field.node(Near).status() == Status::Loaded && field.node(Far).status() == Status::Loaded,
-            "assigned boards take their parts");
+            "assigned residents take their parts");
     require(field.node(Spare).status() == Status::Unassigned && field.node(Spare).problem() == "unassigned",
-            "a board without an entry is unassigned");
-    require(field.board(Spare).chunks_sent > 0, "and served the game to the board beyond it");
+            "a resident without an entry is unassigned");
+    require(field.resident(Spare).chunks_sent > 0, "and served the game to the resident beyond it");
 
     require(!field.plays(Far), "the session loads paused");
     field.start();
@@ -257,10 +257,10 @@ void neighbours_serve_without_the_root(const Games& games) {
     field.pass(1000ms);
     require(field.node(Far).status() == Status::Loaded && field.plays(Far), "a restart needs no download");
 
-    field.board(Far).erase_library();
+    field.resident(Far).erase_library();
     field.restart(Far);
     require(!field.node(Far).library().contains(game) && field.node(Far).status() == Status::Waiting,
-            "an erased board waits for its objects");
+            "an erased resident waits for its objects");
 
     field.pass(30'000ms);
     require(field.node(Far).status() == Status::Loaded && field.plays(Far),
@@ -306,7 +306,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
     Field field(8);
     std::vector<std::uint64_t> ids, setups, sessions;
     // About 6.7 KiB per game: Far's small library holds two of them, not three.
-    const auto padding = 6700 - games.mini.size();
+    const auto padding = 6700 - games.partial.size();
 
     for (const auto* name : {"alpha", "beta", "gamma"}) {
         ids.push_back(field.put(Root, games.named(name, padding)));
@@ -348,7 +348,7 @@ void a_game_uploaded_during_play(const Games& games) {
     const auto attempts = field.node(Far)._load_attempts;
     const auto next = field.put(Root, games.named("delta", 12'000));
     const auto setup = field.put(Root, tet::encode(lineup("delta", 1, {Far})));
-    // Five events: mini-root sessions keep at most eight per device.
+    // Five events: partial-root sessions keep at most eight per device.
     for (int i = 0; i < 5; ++i) {
         field.pass(3000ms);
         require(field.plays(Far), "play goes on while the next game is uploaded");
@@ -364,28 +364,28 @@ void a_game_uploaded_during_play(const Games& games) {
             "the next session loads with its own assignments");
 }
 
-/// A game of nearly the largest object size, from the root along the line: when each board first holds it.
+/// A game of nearly the largest object size, from the root along the line: when each resident first holds it.
 void download_time(const Games& games) {
     Field field;
-    const auto padding = tet::Library::max_object_size - games.mini.size() - 1024;
+    const auto padding = tet::Library::max_object_size - games.partial.size() - 1024;
     const auto game = field.put(Root, games.named("alpha", padding));
     const auto size = field.node(Root).library().find(game)->size;
     field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
 
     std::vector<std::chrono::milliseconds> held(Count, 0ms);
     const auto from = field.now;
-    std::size_t busiest = 0; ///< Most frames one board sent in one second.
+    std::size_t busiest = 0; ///< Most frames one resident sent in one second.
 
     while (field.now < from + 600'000ms && held[Far] == 0ms) {
         std::vector<std::size_t> before;
 
         for (std::size_t i = 0; i < Count; ++i)
-            before.push_back(field.board(i).frames_sent);
+            before.push_back(field.resident(i).frames_sent);
 
         field.pass(1000ms);
 
         for (std::size_t i = 0; i < Count; ++i)
-            busiest = std::max(busiest, field.board(i).frames_sent - before[i]);
+            busiest = std::max(busiest, field.resident(i).frames_sent - before[i]);
 
         for (std::size_t i = Near; i < Count; ++i) {
             if (held[i] == 0ms && field.node(i).library().contains(game))
@@ -394,21 +394,21 @@ void download_time(const Games& games) {
     }
 
     require(held[Far] != 0ms, "the game reaches the far end of the line");
-    require(busiest <= 8, "no board sends more than its burst and its rate in one second");
+    require(busiest <= 8, "no resident sends more than its burst and its rate in one second");
     std::cout << "download of " << size << " B: one hop " << held[Near].count() / 1000.0 << " s, two hops "
               << held[Spare].count() / 1000.0 << " s, three hops " << held[Far].count() / 1000.0 << " s; at most "
-              << busiest << " frames in one second from one board\n";
+              << busiest << " frames in one second from one resident\n";
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_loading_schwi_tests <bayou_js directory>");
-    const auto mini = read_package(argv[1], "mini");
-    const Games games{.mini = mini, .name = tet::decode_package_index(mini).name};
+    const auto partial = read_package(argv[1], "partial");
+    const Games games{.partial = partial, .name = tet::decode_package_index(partial).name};
 
-    blank_boards_fetch_everything(games, 0);
-    blank_boards_fetch_everything(games, 0.3);
+    blank_residents_fetch_everything(games, 0);
+    blank_residents_fetch_everything(games, 0.3);
     neighbours_serve_without_the_root(games);
     restarts_during_a_transfer(games);
     late_assignment(games);

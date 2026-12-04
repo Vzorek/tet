@@ -26,9 +26,9 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(package_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex
-    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-proxy-golden.hex)
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-guest-golden.hex)
 
-foreach(native_test airtime_tests uplink_tests mini_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(native_test airtime_tests uplink_tests partial_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
     target_include_directories(${native_test} PRIVATE ../include ../../events/include ../../utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -269,10 +269,10 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/scoped
         DEPENDS bayou_game_package ${bayou_build_sources} fixtures/bayou-render.js
         VERBATIM)
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/mini/package.bin
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/mini-counter/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/mini
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/partial-counter/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/partial
         DEPENDS bayou_game_package ${bayou_build_sources}
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/timers/package.bin
@@ -323,12 +323,12 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/full-claims/game.ts ../ts/native/full-claims/player-generic.ts
             ../ts/native/full-claims/referee-generic.ts
         VERBATIM)
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/mini-publications/package.bin
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-publications/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/mini-publications/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/mini-publications
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/partial-publications/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/partial-publications
         DEPENDS bayou_game_package ${bayou_build_sources}
-            ../ts/native/mini-publications/game.ts ../ts/native/mini-publications/player-generic.ts
+            ../ts/native/partial-publications/game.ts ../ts/native/partial-publications/player-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -340,39 +340,39 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/flag-race/referee-console.ts
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
-        ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/timers/package.bin
+        ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
-        ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/mini-publications/package.bin)
+        ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
     add_test(NAME bayou_js_tests COMMAND bayou_js_tests ${BAYOU_JS_DIR})
 
-    # The mini runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
-    add_executable(mini_js_tests mini_js_tests.cpp)
-    target_link_libraries(mini_js_tests PRIVATE tet_runtime)
+    # The partial-root runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
+    add_executable(partial_js_tests partial_js_tests.cpp)
+    target_link_libraries(partial_js_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mini_js_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_js_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME mini_js_tests COMMAND mini_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+    add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
 
-    # A board's own play in mini games (Outbox, its records, LocalPlay on the device journal) on the same golden package.
-    add_executable(mini_local_tests mini_local_tests.cpp)
-    target_link_libraries(mini_local_tests PRIVATE tet_runtime)
+    # A device's own play in games with a partial root (Outbox, its records, LocalPlay on the device journal) on the same golden package.
+    add_executable(partial_local_tests partial_local_tests.cpp)
+    target_link_libraries(partial_local_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mini_local_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_local_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME mini_local_tests COMMAND mini_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+    add_test(NAME partial_local_tests COMMAND partial_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
 
-    # The root's side of mini games (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
-    add_executable(mini_root_tests mini_root_tests.cpp)
-    target_link_libraries(mini_root_tests PRIVATE tet_runtime)
+    # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
+    add_executable(partial_root_tests partial_root_tests.cpp)
+    target_link_libraries(partial_root_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mini_root_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_root_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME mini_root_tests COMMAND mini_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
+    add_test(NAME partial_root_tests COMMAND partial_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
 
     # Calls into game logic per submission and per commit; prints counts, not times.
     add_executable(bayou_replay_benchmark bayou_replay_benchmark.cpp)
@@ -383,13 +383,13 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME bayou_replay_benchmark COMMAND bayou_replay_benchmark ${BAYOU_JS_DIR})
 
-    add_executable(bayou_proxy_tests bayou_proxy_tests.cpp)
-    add_dependencies(bayou_proxy_tests bayou_js_packages)
-    target_link_libraries(bayou_proxy_tests PRIVATE tet_runtime)
+    add_executable(bayou_host_tests bayou_host_tests.cpp)
+    add_dependencies(bayou_host_tests bayou_js_packages)
+    target_link_libraries(bayou_host_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(bayou_proxy_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(bayou_host_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME bayou_proxy_tests COMMAND bayou_proxy_tests ${BAYOU_JS_DIR})
+    add_test(NAME bayou_host_tests COMMAND bayou_host_tests ${BAYOU_JS_DIR})
 
     add_executable(bayou_window_tests bayou_window_tests.cpp)
     target_link_libraries(bayou_window_tests PRIVATE tet_runtime)
@@ -430,19 +430,19 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME node_publication_schwi_tests COMMAND node_publication_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_publication_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Mini games through Node (MiniRun) on the golden package shared with the TypeScript build.
-    add_executable(mini_run_schwi_tests mini_run_schwi_tests.cpp)
-    target_include_directories(mini_run_schwi_tests PRIVATE
+    # Games with a partial root through Node (PartialRun) on the golden package shared with the TypeScript build.
+    add_executable(partial_run_schwi_tests partial_run_schwi_tests.cpp)
+    target_include_directories(partial_run_schwi_tests PRIVATE
         ../../disnet/include ../../disnet/test ../../utility/include)
-    target_link_libraries(mini_run_schwi_tests PRIVATE tet_runtime schwi)
+    target_link_libraries(partial_run_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mini_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME mini_run_schwi_tests COMMAND mini_run_schwi_tests
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
-    set_tests_properties(mini_run_schwi_tests PROPERTIES TIMEOUT 300)
+    add_test(NAME partial_run_schwi_tests COMMAND partial_run_schwi_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+    set_tests_properties(partial_run_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # A full game with a root class through Node: root events read LVars, notices become history operations (full-claims).
+    # A game with a full root and a root class through Node: root events read LVars, notices become history operations (full-claims).
     add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)
     add_dependencies(full_root_schwi_tests bayou_js_packages)
     target_include_directories(full_root_schwi_tests PRIVATE
@@ -454,8 +454,8 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME full_root_schwi_tests COMMAND full_root_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
-    # The flag-race example (ts/native/flag-race) with six boards and a mini root; its congestion run with twenty
-    # boards is a ctest entry of its own, as it takes longer.
+    # The flag-race example (ts/native/flag-race) with six residents and a partial root; its congestion run with twenty
+    # residents is a ctest entry of its own, as it takes longer.
     add_executable(flag_race_schwi_tests flag_race_schwi_tests.cpp)
     add_dependencies(flag_race_schwi_tests bayou_js_packages)
     target_include_directories(flag_race_schwi_tests PRIVATE
@@ -468,7 +468,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(flag_race_schwi_tests PROPERTIES TIMEOUT 600)
     add_test(NAME flag_race_congestion_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} congestion)
     set_tests_properties(flag_race_congestion_tests PROPERTIES TIMEOUT 1200)
-    # Fifty devices over 11 hops: with the fixed Flood TTL of 2, with the TTL each board adapts from 10, and from 2.
+    # Fifty devices over 11 hops: with the fixed Flood TTL of 2, with the TTL each resident adapts from 10, and from 2.
     add_test(NAME flag_race_area_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area 2 adapted adapted/2)
     set_tests_properties(flag_race_area_tests PROPERTIES TIMEOUT 1200)
     # The same on ns-3's ESP-NOW MAC and PHY, with collisions: configure with -DSCHWI_WITH_NS3=ON and ns-3 3.44 on
@@ -480,18 +480,18 @@ if (TET_BUILD_RUNTIME_TESTS)
         set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
     endif()
 
-    # The same, on a second chronicler::Journal: the device journal and the mini runtime need only the concept.
-    add_executable(mini_run_journal_tests mini_run_schwi_tests.cpp)
-    target_compile_definitions(mini_run_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
-    target_include_directories(mini_run_journal_tests PRIVATE
+    # The same, on a second chronicler::Journal: the device journal and the partial-root runtime need only the concept.
+    add_executable(partial_run_journal_tests partial_run_schwi_tests.cpp)
+    target_compile_definitions(partial_run_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
+    target_include_directories(partial_run_journal_tests PRIVATE
         ../../disnet/include ../../disnet/test ../../utility/include)
-    target_link_libraries(mini_run_journal_tests PRIVATE tet_runtime schwi)
+    target_link_libraries(partial_run_journal_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(mini_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME mini_run_journal_tests COMMAND mini_run_journal_tests
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
-    set_tests_properties(mini_run_journal_tests PROPERTIES TIMEOUT 300)
+    add_test(NAME partial_run_journal_tests COMMAND partial_run_journal_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+    set_tests_properties(partial_run_journal_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)

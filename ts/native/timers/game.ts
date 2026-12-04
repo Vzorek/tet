@@ -1,6 +1,6 @@
 import { definePackage, DeviceClass, object, global, event, all, sequence, elapsed, seconds, minutes } from "../authoring.js";
 
-// Timers read the game time each event recorded when its board created it, never a live clock.
+// Timers read the game time each event recorded when its device created it, never a live clock.
 export const player = new DeviceClass("player", {
   state: object({
     opened: global.number({ min: 0, max: 1 }, 0),

@@ -9,7 +9,7 @@ import { loadProject } from "./project.js";
 import { capacityProblems, encodeRuntimePackage, type RuntimePackage } from "./runtime-package.js";
 import { adapterTables, bundleAdapters, type AdapterEntry } from "./adapter-bundle.js";
 import type { SetupKeyHash } from "./setup-keys.js";
-import { miniGameSource, runtimeGameSource } from "./runtime-game.js";
+import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
@@ -36,7 +36,7 @@ export interface NativeBuildOptions {
     allowPause?: boolean;
     /** What becomes of events made during a pause; required with `allowPause`. */
     pausedEvents?: "discard";
-    /** Adapters in addition to those declared in definePackage (the CLI's --adapter). */
+    /** Device adapters in addition to those declared in definePackage (the CLI's --adapter). */
     adapters?: readonly AdapterEntry[];
   };
   /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
@@ -80,7 +80,7 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
   const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
   const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
   if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard": events a board made during a pause it had not heard of ' +
+    return 'A pausable game must declare pausedEvents: "discard": events a device made during a pause it had not heard of ' +
       "are then skipped at commitment.";
   }
   if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
@@ -110,15 +110,15 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
   if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
   const rootVerification = scopedPackage.root;
-  // Every mini package is emitted for the mini runtime, as ABI 2 (tet/docs/mini-root-games.md step 7). A full package
-  // runs its root class on the mini runtime and its board classes' reactions in their histories (step 8); requests are
-  // mini-only, refused while reading the classes. The native reference backend emits neither.
+  // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (tet/docs/partial-root-games.md step 7). A full package
+  // runs its root class on the partial-root runtime and its device classes' reactions in their histories (step 8); requests are
+  // partial-root only, refused while reading the classes. The native reference backend emits neither.
   const runtime = options.backend === "runtime";
-  const mini = classes?.[0]?.package?.kind === "mini" && runtime;
-  const unbuilt = (classes ?? []).map(runtime ? fullRootConstruct : miniRuntimeConstruct).find(item => item);
-  if (unbuilt && !mini) {
+  const partial = classes?.[0]?.package?.kind === "partial" && runtime;
+  const unbuilt = (classes ?? []).map(runtime ? fullRootConstruct : partialRuntimeConstruct).find(item => item);
+  if (unbuilt && !partial) {
     const message = `${unbuilt.message} ${runtime
-      ? "A full-root game cannot have it (tet/docs/game-build.md#mini-or-full)."
+      ? "A game with a full root cannot have it (tet/docs/game-build.md#partial-or-full)."
       : "The native reference backend cannot emit it; build with the runtime backend."}`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
     return { diagnostics, files: [], verification, rootVerification };
@@ -146,8 +146,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
     const requests = games.flatMap(g => g.requests ?? []);
-    const onMini = (g: Game) => mini || isRootClass(g);
-    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onMini(g) ? { requests } : undefined)),
+    const onPartial = (g: Game) => partial || isRootClass(g);
+    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
       ...layouts.flatMap(layout => layout.problems)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
@@ -166,14 +166,14 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     });
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
-    const sources = games.map(g => onMini(g) ? miniGameSource(g, requests) : runtimeGameSource(g));
+    const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g));
     const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
-      requiredRoot: requiredRoot(games), ...(mini ? { abi: 2 as const } : {}),
+      requiredRoot: requiredRoot(games), ...(partial ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
         requiredKeys: g.requiredKeys ?? [], logic: sources[i],
-        ...(layouts[i].layout ? { proxy: layouts[i].layout } : {}),
+        ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
       })),
       adapters: bundled.adapters,
     };
@@ -190,7 +190,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       return { diagnostics, files: [], verification, rootVerification };
     }
     const adapterFiles = bundled.adapters.map(adapter => resolve(output,
-      `adapter-${encodeURIComponent(adapter.className)}-${encodeURIComponent(adapter.hardware)}.js`));
+      `adapter-${encodeURIComponent(adapter.className)}-${encodeURIComponent(adapter.deviceType)}.js`));
     await mkdir(output, { recursive: true });
     await Promise.all(games.map((g, index) => writeFile(files[index], sources[index], "utf8")));
     await Promise.all(bundled.adapters.map((adapter, index) => writeFile(adapterFiles[index], adapter.code, "utf8")));
@@ -217,26 +217,26 @@ export async function buildNativeGame(project: string, outDir: string, options: 
 }
 
 /**
- * Whether a class of a full package is its root class: the singleton, when the package has notifications (a full game
- * has no requests). The root runs it on the mini runtime (ABI 2 logic in an ABI 1 package), not in a history
- * (tet/docs/mini-root-games.md#notifications-in-full-root-games).
+ * Whether a class of a full package is its root class: the singleton, when the package has notifications (a game with a full root
+ * has no requests). The root runs it on the partial-root runtime (ABI 2 logic in an ABI 1 package), not in a history
+ * (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root).
  */
 export function isRootClass(game: Game): boolean {
   return !!game.classInfo?.singleton && (game.package?.notifications?.length ?? 0) > 0;
 }
 
 /**
- * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a full game runs
- * notifications, reactions and `atMost` guards: its root class on the mini runtime, its board classes in their
- * histories. Requests are mini-only, refused with the other mini-only constructs by
+ * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a game with a full root runs
+ * notifications, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
+ * histories. Requests are partial-root only, refused with the other partial-root-only constructs by
  * `readDeviceClasses`. Its histories still cannot hold Max or KeyedCounter fields, recorded reads, LVar thresholds or
  * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
- * LVar reads, but full games publish environment values from histories, so boards would never see it.
+ * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
  */
 function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
-  if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs the mini runtime.` };
+  if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs the partial-root runtime.` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));
@@ -248,22 +248,22 @@ function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | un
     const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
       : operation.apply.some(item => item.kind === "contribute") ? "a contribution inside its action" : undefined;
-    if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the mini runtime.` };
+    if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };
   }
 
   const reaction = (game.reactions ?? []).find(item => item.apply.some(action => action.kind === "contribute") ||
     item.predicates.some(code => game.predicates[code - 1]?.source === "lvar"));
-  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} contributes or reads an LVar threshold, which needs the mini runtime.` };
+  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} contributes or reads an LVar threshold, which needs the partial-root runtime.` };
 }
 
 /**
- * The first construct of a class that only the mini runtime can run, if any. A mini package that has one is emitted
- * for the mini runtime (package ABI 2, tet/docs/mini-root-games.md step 4); the native reference backend never emits
+ * The first construct of a class that only the partial-root runtime can run, if any. A partial-root package that has one is emitted
+ * for the partial-root runtime (package ABI 2, tet/docs/partial-root-games.md step 4); the native reference backend never emits
  * them.
  */
-function miniRuntimeConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
+function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
-  const later = "the mini runtime";
+  const later = "the partial-root runtime";
   const note = game.package?.notifications?.[0];
   if (note) return { node: note.sourceNode, message: `Notification "${note.name}" needs ${later}.` };
   const request = game.requests?.[0];
@@ -283,12 +283,12 @@ function miniRuntimeConstruct(game: Game): { node?: ts.Node; message: string } |
 }
 
 /**
- * The root a runtime package needs: a device-class package's derived or declared kind, which also makes a mini package
- * ABI 2 (tet/docs/game-build.md#mini-or-full). Legacy single-object games have no device classes and so no mini
+ * The root a runtime package needs: a device-class package's derived or declared kind, which also makes a partial-root package
+ * ABI 2 (tet/docs/game-build.md#partial-or-full). Legacy single-object games have no device classes and so no partial-root
  * runtime: they always need a full root.
  */
-export function requiredRoot(games: readonly Game[]): "mini" | "full" {
-  return games.every(g => g.classInfo && g.requiredRoot === "mini") ? "mini" : "full";
+export function requiredRoot(games: readonly Game[]): "partial" | "full" {
+  return games.every(g => g.classInfo && g.requiredRoot === "partial") ? "partial" : "full";
 }
 
 async function readGame(program: ts.Program, options: NativeBuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
@@ -901,7 +901,7 @@ function cppClasses(games: Game[]): string {
   const legacy = games.length === 1 && legacyClass(games[0]);
   return [
     ...cppHeader(true, games.some(game => eventPayloadWords(game) > 1)),
-    `inline constexpr bricks::tet::RootType required_root = bricks::tet::RootType::${games[0].requiredRoot === "full" ? "Full" : "Mini"};`,
+    `inline constexpr bricks::tet::RootType required_root = bricks::tet::RootType::${games[0].requiredRoot === "full" ? "Full" : "Partial"};`,
     "constexpr bool can_host(bricks::tet::RootType capability) { return bricks::tet::supports_root(capability, required_root); }",
     "inline constexpr bool hard_root_features = bricks::tet::root_hard_features(required_root);",
     "// Binding arrays follow the scalar and target operand tables, respectively.",

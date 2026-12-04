@@ -85,21 +85,21 @@ void ring_keeps_newest_within_its_bytes() {
 /// A relay stores an owner's datagrams while the root is out of its reach and sends them on once it hears the root,
 /// each twice; it stores the root's answers only for owners it carried for and that are out of reach.
 void relay_stores_until_the_destination_is_in_reach() {
-    constexpr std::uint64_t root = 1, owner_board = 7, other_board = 8;
+    constexpr std::uint64_t root = 1, owner_mac = 7, other_mac = 8;
     bayou::Relay relay;
     std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
     relay.open(root);
 
     // Nothing heard of the root yet: the owner's operations are stored, an identical repeat once.
     const auto first = datagram(3, 1, 0xb1, 1), second = datagram(3, 1, 0xb1, 2);
-    require(!relay.receive(owner_board, first, 0) && !relay.receive(owner_board, first, 10));
-    require(!relay.receive(owner_board, second, 20));
+    require(!relay.receive(owner_mac, first, 0) && !relay.receive(owner_mac, first, 10));
+    require(!relay.receive(owner_mac, second, 20));
     require(relay.stored() == 2 && relay._stored_up == 2);
     require(!relay.poll(100, out));
 
-    // A newer acknowledgment from the same board replaces the older one.
-    relay.receive(owner_board, datagram(3, 1, 0xb0, 1), 30);
-    relay.receive(owner_board, datagram(3, 1, 0xb0, 2), 40);
+    // A newer acknowledgment from the same resident replaces the older one.
+    relay.receive(owner_mac, datagram(3, 1, 0xb0, 1), 30);
+    relay.receive(owner_mac, datagram(3, 1, 0xb0, 2), 40);
     require(relay.stored() == 3);
 
     // In the root's reach: each is carried up, oldest first, twice, then dropped.
@@ -116,27 +116,27 @@ void relay_stores_until_the_destination_is_in_reach() {
     require((sent == std::vector<std::uint8_t>{1, 2, 2, 1, 2, 2}) && relay.stored() == 0);
 
     // While the root is in reach, an owner's datagram is not stored: Flood forwards it as it is.
-    relay.receive(owner_board, datagram(3, 1, 0xb1, 3), 1500);
+    relay.receive(owner_mac, datagram(3, 1, 0xb1, 3), 1500);
     require(relay.stored() == 0);
 
     // The root's datagram for owner 3, out of reach, is kept; for owner 4, never carried for, it is not.
-    relay.receive(other_board, datagram(4, 1, 0xb1, 1), 1500);
+    relay.receive(other_mac, datagram(4, 1, 0xb1, 1), 1500);
     relay.receive(root, datagram(3, 1, 0xb0, 7), 7000);
     relay.receive(root, datagram(4, 1, 0xb0, 7), 7000);
     require(relay.stored() == 1 && relay._stored_down == 1);
     require(!relay.poll(7100, out));
-    relay.heard(owner_board, 7200);
+    relay.heard(owner_mac, 7200);
     require(relay.poll(7300, out) == 41 && out[0] == static_cast<std::uint8_t>(Carried::Down) && out[10] == 0xb0);
 
     // Stored datagrams expire.
-    relay.receive(owner_board, datagram(3, 1, 0xb1, 9), 20'000);
+    relay.receive(owner_mac, datagram(3, 1, 0xb1, 9), 20'000);
     require(relay.stored() == 2);
     relay.poll(20'000 + 600'001, out);
     require(relay.stored() == 0 && relay._expired == 2);
 
     // A full ring drops its oldest entries and stays within its bytes.
     for (std::uint8_t i = 0; i < 200; ++i)
-        relay.receive(owner_board, datagram(3, 1, 0xb1, i, 120), 700'000 + i);
+        relay.receive(owner_mac, datagram(3, 1, 0xb1, i, 120), 700'000 + i);
 
     require(relay.used_bytes() <= bayou::Relay::ring_bytes && relay.evicted() > 0);
     require(relay.stored() == bayou::Relay::ring_bytes / (16 + 120));
@@ -155,7 +155,7 @@ class FakeHistory final : public bayou::OwnerSession {
         return bayou::Result::Invalid;
     }
 
-    bool input(const std::string&, bayou::TimePoint, bayou::BoardTime) override {
+    bool input(const std::string&, bayou::TimePoint, bayou::DeviceTime) override {
         return false;
     }
 
@@ -183,7 +183,7 @@ class FakeHistory final : public bayou::OwnerSession {
         streaming = on;
     }
 
-    std::optional<std::string> render(bool, bayou::BoardTime) override {
+    std::optional<std::string> render(bool, bayou::DeviceTime) override {
         return std::nullopt;
     }
 
@@ -213,7 +213,7 @@ class Busy final : public bayou::HistoryRouter::Traffic {
     }
 };
 
-/// The root takes a carried-up datagram as if from its owner, a board a carried-down one as if from the root; a
+/// The root takes a carried-up datagram as if from its owner, a resident a carried-down one as if from the root; a
 /// history and the traffic classes take turns, and a history streams while its peer is out of reach.
 void router_routes_carried_frames_and_alternates() {
     const auto now = [] { return bayou::TimePoint{5}; };
@@ -230,30 +230,31 @@ void router_routes_carried_frames_and_alternates() {
     require(!root.receive(99, carried(Carried::Up, datagram(4, 2, 0xb1, 1)), 0, now));
     require(root.receive(7, history, 0, now) && at_root.senders.size() == 2);
 
-    bayou::HistoryRouter board(7, false);
+    bayou::HistoryRouter resident(7, false);
     std::vector<std::uint8_t> sent;
-    board.send = [&](const auto& bytes) { sent.push_back(bytes.at(0)); };
-    board.open(1, true);
+    resident.send = [&](const auto& bytes) { sent.push_back(bytes.at(0)); };
+    resident.open(1, true);
     auto& own = static_cast<FakeHistory&>(
-        board.add({.mac = 7, .id = 3, .class_id = 2, .history = std::make_unique<FakeHistory>()}));
-    require(board.receive(99, carried(Carried::Down, history), 0, now) && own.senders == std::vector<std::uint32_t>{1});
-    require(!board.receive(99, carried(Carried::Up, history), 0, now));
+        resident.add({.mac = 7, .id = 3, .class_id = 2, .history = std::make_unique<FakeHistory>()}));
+    require(resident.receive(99, carried(Carried::Down, history), 0, now) &&
+            own.senders == std::vector<std::uint32_t>{1});
+    require(!resident.receive(99, carried(Carried::Up, history), 0, now));
 
     Busy busy;
-    board.attach(busy);
+    resident.attach(busy);
     own.pending = 3;
 
     for (std::uint64_t local_ms = 0; local_ms < 8000; local_ms += 1000)
-        board.poll(local_ms, now);
+        resident.poll(local_ms, now);
 
     require((sent == std::vector<std::uint8_t>{0xb4, 0xb9, 0xb4, 0xb9, 0xb4, 0xb9, 0xb9, 0xb9}));
     require(own.streaming);
-    board.heard(1, 8000);
+    resident.heard(1, 8000);
     own.pending = 1;
-    board.poll(8000, now);
+    resident.poll(8000, now);
     require(!own.streaming);
-    board.poll(13'500, now);
-    board.poll(14'500, now);
+    resident.poll(13'500, now);
+    resident.poll(14'500, now);
     require(own.streaming);
 }
 

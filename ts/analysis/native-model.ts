@@ -22,7 +22,7 @@ export type Field = FieldMetadata & {
 };
 /**
  * A monotonic field. `max` (an LVar joined by maximum) has a range; `keyed` (a counter per value of setup key `key`)
- * has slots for the key's values `min` through `max`. Both exist only in mini games.
+ * has slots for the key's values `min` through `max`. Both exist only in games with a partial root.
  */
 export type Target = FieldMetadata & {
   name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
@@ -47,8 +47,9 @@ export type Predicate = {
 /** What a recorded read takes: an LVar's exact value, or the max or sum over neighbours in reach. */
 export type ObservationKind = "environment" | "neighborhoodMax" | "neighborhoodSum";
 /**
- * `payloadWord`: a recorded word. With `observe`, the creating board writes it with the value it reads of field
- * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the adapter's.
+ * `payloadWord`: a recorded word. With `observe`, the creating device writes it with the value it reads of field
+ * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the device
+ * adapter's.
  */
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
@@ -84,7 +85,7 @@ export type Operation = {
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
-  /** The event records its board's game time in the payload word after its recorded inputs. */
+  /** The event records its device's game time in the payload word after its recorded inputs. */
   timed?: boolean;
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
   due?: number;
@@ -95,8 +96,8 @@ export type RootNotification = { name: string; code: number; data: Capture[]; on
 export type RootRequest = {
   name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; sourceNode?: ts.Node;
 };
-/** A board class's reaction to notification `notification` (its code); `captures` are the notification's data. */
-/** `timed`: the action schedules an event, from the game time the board recorded when it applied the notice. */
+/** A device class's reaction to notification `notification` (its code); `captures` are the notification's data. */
+/** `timed`: the action schedules an event, from the game time the device recorded when it applied the notice. */
 export type Reaction = { notification: number; predicates: number[]; apply: Action[]; timed?: boolean; sourceNode?: ts.Node };
 /** A setup row key, shared by every field initialized from it. */
 export type SetupKey = {
@@ -112,8 +113,8 @@ export type EnvironmentInitializer =
   | { code: number; kind: "literal"; value: number }
   | { code: number; kind: "random"; min: number; max: number }
   | { code: number; kind: "bundle"; key: number };
-/** One adapter entry file for a (class, hardware) pair. */
-export type AdapterDeclaration = { className: string; hardware: string; path: string; node?: ts.Node };
+/** One device adapter entry file for a (class, device type) pair. */
+export type AdapterDeclaration = { className: string; deviceType: string; path: string; node?: ts.Node };
 /** Package-wide metadata, shared by every class of one build. */
 export interface PackageMetadata {
   keys: SetupKey[];
@@ -123,25 +124,25 @@ export interface PackageMetadata {
   allowPause?: boolean;
   pausedEvents?: "discard";
   /**
-   * Mini or full, derived from the constructs the package uses unless definePackage declares `root`
-   * (tet/docs/mini-root-games.md#1-authoring-api). Until the mini runtime replaces solo mode, the package's root byte
+   * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
+   * (tet/docs/partial-root-games.md#1-authoring-api). Until the partial-root runtime replaces solo mode, the package's root byte
    * still follows `NativeGame.requiredRoot`.
    */
-  kind?: "mini" | "full";
+  kind?: "partial" | "full";
   /** Notification types of the root class, by code. */
   notifications?: RootNotification[];
 }
-/** A class that cards carry, run by readers of its host classes during a tap. */
-export interface ProxiedClass {
-  /** Indexes of the classes whose readers may run it, in build (name) order. */
+/** A class of guests, run by hosts of its host classes during a visit. */
+export interface GuestClass {
+  /** Indexes of the classes whose hosts may run it, in build (name) order. */
   hosts: number[];
   /** Events kept only in the card's state slots, not in its event ring. */
   stateOnly: string[];
   node: ts.Node;
 }
 export interface NativeGame {
-  requiredRoot?: "mini" | "full";
-  proxied?: ProxiedClass;
+  requiredRoot?: "partial" | "full";
+  guest?: GuestClass;
   classInfo?: { name: string; code: number; singleton: boolean };
   legacyObject?: true;
   /** Sorted setup key names; positions are the native reference backend's keys. */
@@ -155,7 +156,7 @@ export interface NativeGame {
   operations: Operation[];
   /** The root class's request types, by code (only on the root class). */
   requests?: RootRequest[];
-  /** This board class's reactions to notifications. */
+  /** This device class's reactions to notifications. */
   reactions?: Reaction[];
 }
 /** `code` is the GAME diagnostic number; 1003 (unsupported) unless the failure has its own. */

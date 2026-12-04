@@ -1,5 +1,5 @@
 #include "bricks/tet/bayou/js_game.hpp"
-#include "bricks/tet/bayou/resident_games.hpp"
+#include "bricks/tet/bayou/loaded_games.hpp"
 #include "bricks/tet/bayou/journal.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/library.hpp"
@@ -29,10 +29,10 @@ struct Stored {
     std::uint64_t id;
     bricks::tet::PackageIndex index;
 
-    std::unique_ptr<Game> load(const std::string& class_name, const char* hardware = "generic",
+    std::unique_ptr<Game> load(const std::string& class_name, const char* device_type = "generic",
                                std::size_t arena = Game::arena_bytes) const {
         const auto class_index = *index.find_class(class_name);
-        const auto adapter = hardware ? index.adapter_range(class_index, hardware) : std::nullopt;
+        const auto adapter = device_type ? index.adapter_range(class_index, device_type) : std::nullopt;
         return bayou::load_class<Game>(index, library.package_code(id), class_index, adapter, arena);
     }
 };
@@ -153,7 +153,7 @@ void scoped_setup(const Stored& package) {
         original = game.initial(setup, external);
         require(original[0] >= 1 && original[0] <= 10 && original[1] == 1 && original[2] == 100);
         require(game.initial_targets(setup, external)[0] == 3);
-        // The example's generic adapter, bundled from TypeScript with its helper module.
+        // The example's generic device adapter, bundled from TypeScript with its helper module.
         require(game.render(original, false, {}) == "blue [##########] 0" &&
                 game.render(original, true, {}) == "paused blue [##########] 0");
         auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
@@ -179,10 +179,10 @@ void scoped_setup(const Stored& package) {
     require(replica.stable_value(0) == 4);
 }
 
-void resident_root(const Stored& package) {
-    using Catalog = bayou::ResidentGames<Game>;
-    const bayou::ResidentGameLimits limits{.class_arena_bytes = Game::arena_bytes,
-                                           .total_arena_bytes = 2 * Game::arena_bytes};
+void root_with_loaded_classes(const Stored& package) {
+    using Catalog = bayou::LoadedGames<Game>;
+    const bayou::LoadedGameLimits limits{.class_arena_bytes = Game::arena_bytes,
+                                         .total_arena_bytes = 2 * Game::arena_bytes};
     const bayou::Epoch<2> other_epoch{.epoch = epoch.epoch, .members = {11, 33}, .authority = 0};
     const std::array first_row{bayou::SetupEntry{.key = team_key, .value = 0}};
     const std::array second_row{bayou::SetupEntry{.key = team_key, .value = 1}};
@@ -192,18 +192,18 @@ void resident_root(const Stored& package) {
     esp_partition_t first_flash(8 * 4096), second_flash(8 * 4096);
     Game::State first_final{}, second_final{};
     {
-        Catalog resident(package.index, package.library.package_code(package.id), limits);
-        require(resident.size() == 2 && resident.arena_bytes() == limits.total_arena_bytes);
-        auto& player = resident.at(1);
-        // Resident runtimes run logic only: the root never runs an adapter while replaying, though the package has
-        // one for the player on generic hardware.
+        Catalog loaded(package.index, package.library.package_code(package.id), limits);
+        require(loaded.size() == 2 && loaded.arena_bytes() == limits.total_arena_bytes);
+        auto& player = loaded.at(1);
+        // Loaded runtimes run logic only: the root never runs a device adapter while replaying, though the package
+        // has one for the player on the `generic` device type.
         require(package.index.adapter_range(*package.index.find_class("player"), "generic").has_value());
         require(!player.has_renderer() && !player.input("award", player.initial(first_setup, external), {}));
         const auto first_initial = player.initial(first_setup, external);
         const auto second_initial = player.initial(second_setup, external);
         require(first_initial[1] == 0 && second_initial[1] == 1);
         const std::array root_row{bayou::SetupEntry{.key = season_key, .value = 77}};
-        require(resident.at(2).initial({.mac = {}, .run_seed = 0, .row = root_row})[0] == 77);
+        require(loaded.at(2).initial({.mac = {}, .run_seed = 0, .row = root_row})[0] == 77);
         require(player.initial(first_setup, external) == first_initial);
 
         auto first_log = bricks::chronicler::Chronicler::create(&first_flash, 1, false);
@@ -234,7 +234,7 @@ void resident_root(const Stored& package) {
         require(first_journal.checkpoint(first) == bayou::WriteResult::Accepted);
         require(second_journal.checkpoint(second) == bayou::WriteResult::Accepted);
 
-        // A bad third owner's setup must not poison either resident class or history.
+        // A bad third owner's setup must not poison either loaded class or history.
         const std::array invalid_row{bayou::SetupEntry{.key = team_key, .value = 2}};
         bool failed = false;
         try {
@@ -245,7 +245,7 @@ void resident_root(const Stored& package) {
 
         require(failed && first.view() == first_final && second.view() == second_final);
         require(player.initial(second_setup, external) == second_initial);
-        require(resident.size() == 2 && resident.arena_bytes() == limits.total_arena_bytes);
+        require(loaded.size() == 2 && loaded.arena_bytes() == limits.total_arena_bytes);
     }
 
     // Reload code once, then recover owners in reverse order without their setup rows.
@@ -452,8 +452,8 @@ bool load_fails(const std::string& logic, const std::optional<std::string>& adap
     return false;
 }
 
-// Logic registers first and is sealed; the adapter may register only adapter and renderer; nothing registers later.
-// An adapter that tampers with the binding module cannot change what replay does.
+// Logic registers first and is sealed; the device adapter may register only `adapter` and `renderer`; nothing
+// registers later. A device adapter that tampers with the binding module cannot change what replay does.
 void registration_phases() {
     const std::string module = "})(__mjaculusModules[\"tet-bayou\"]);";
     const std::string logic_body = R"(
@@ -472,17 +472,17 @@ void registration_phases() {
     const auto adapter = [&](const std::string& body) { return "(function(n) {" + body + module; };
 
     require(load_fails(logic_body + "api.renderer(function() { return ''; });" + module, std::nullopt,
-                       "game logic cannot register an adapter or renderer"));
+                       "game logic cannot register `adapter` or `renderer`"));
     require(load_fails(logic_body + "api.adapter(function() { return []; });" + module, std::nullopt,
-                       "game logic cannot register an adapter or renderer"));
+                       "game logic cannot register `adapter` or `renderer`"));
 
     for (const auto* call :
          {"n.configure(false, 2);", "n.field([1, 0, 1, 0, 0, 0, 2, 0, 0]);", "n.event(2, false, 0, 255, 0, 255, 0);",
           "n.captureDefinition(1, 1, 0, 1, 1, 0);", "n.target([0, 0, 1, 0, 0, 0, 3, 0, 0], 0);", "n.recordTime(1);",
           "n.install(function() { n.set(0, 99); return true; });"})
-        require(load_fails(logic, adapter(call), "adapters may register only adapter and renderer"));
+        require(load_fails(logic, adapter(call), "a device adapter may register only `adapter` and `renderer`"));
 
-    require(load_fails(logic, adapter("throw new Error('adapter broke');"), "adapter broke"));
+    require(load_fails(logic, adapter("throw new Error('device adapter broke');"), "device adapter broke"));
 
     // Registration from a callback, after loading, is sealed.
     Game late(logic, adapter("n.renderer(function() { n.renderer(function() { return 'x'; }); return 'y'; });"));
@@ -521,8 +521,9 @@ bool throws(const std::function<void()>& call, const std::string& expected) {
     return false;
 }
 
-// A timed event's time word follows its recorded inputs and is written natively, never by the adapter. Rules read
-// only that recorded time; the board's game time exists only for adapters and renderers.
+// A timed event's time word follows its recorded inputs and is written natively, never by the event translation
+// function (the `adapter` export). Rules read only that recorded time; the device's game time exists only for event
+// translation functions and renderers.
 void recorded_time_boundaries() {
     const std::string module = "})(__mjaculusModules[\"tet-bayou\"]);";
     const std::string header = R"(
@@ -556,10 +557,11 @@ void recorded_time_boundaries() {
     const auto state = game.initial();
     require(game.input("go", state, {.now = 4, .game = 500}) == Game::Payload{1, 4, 500, 0});
     require(game.render(state, false, {.now = 3, .game = 600}) == "600/3");
-    require(throws([&] { game.input("forge", state, {.now = 4, .game = 500}); }, "invalid adapter event payload"));
+    require(throws([&] { game.input("forge", state, {.now = 4, .game = 500}); },
+                   "invalid event payload from the event translation function"));
     require(throws([&] { game.input("peek", state, {}); }, "event time outside event"));
 
-    // Every local submission is stamped with this board's game time; other payloads are left alone.
+    // Every local submission is stamped with this device's game time; other payloads are left alone.
     require(game.record_time({1, 4, 77, 0}, 9) == Game::Payload{1, 4, 9, 0});
     require(game.record_time({2}, 9) == Game::Payload{2} &&
             game.record_time({1, 4, 0, 1}, 9) == Game::Payload{1, 4, 0, 1});
@@ -570,7 +572,7 @@ void recorded_time_boundaries() {
     app.apply(applied, {1, 4, 500, 0}, context);
     require(applied[0] == 504);
     require(!app.check(state, {1, 4, 500, 1}, context) && !app.resolve_stable({1, 4, 500, 1}));
-    require(throws([&] { app.check(state, {2}, context); }, "game time outside an adapter or renderer"));
+    require(throws([&] { app.check(state, {2}, context); }, "game time outside a device adapter"));
     require(throws([&] { app.check(state, {3}, context); }, "event does not record its time"));
 
     const auto registration = [&](const std::string& body) { return header + body + module; };
@@ -599,7 +601,8 @@ void timers(const Stored& package) {
     const auto root_owned = package.load("player", nullptr);
     auto &player_game = *player_owned, &root_game = *root_owned;
 
-    // The adapter receives the board's clock and reads its game time; its own variables last between calls.
+    // The event translation function (the `adapter` export) receives the device's clock and reads its game time; its
+    // own variables last between calls.
     const auto state = player_game.initial();
     require(player_game.render(state, false, {.now = 5, .game = 0}) == "t=0 now=5 presses=0 since=5 opened=0 score=0");
     const auto early = player_game.input("open", state, {.now = 1000, .game = 9999});
@@ -656,7 +659,7 @@ void timers(const Stored& package) {
 }
 
 /**
- * A scheduled event's due time lives in a scalar field: the board finds what is due from its view and the game time,
+ * A scheduled event's due time lives in a scalar field: the device finds what is due from its view and the game time,
  * the event records a normal game time, and the guard checks it like any. Registration refuses descriptors that the
  * runtime could not submit: an untimed event, recorded inputs, or a field that is not a full-range state word.
  */
@@ -784,8 +787,8 @@ void scheduling(const Stored& package) {
 
 /**
  * The pausable build of the same game: every event also records its creation time on the session clock, after the
- * game time; the adapter supplies neither. The authority asks for a decision per operation; a skipped one keeps its
- * position and identity, leaves the committed state untouched, travels as a commit flag of no extra size, and
+ * game time; the device adapter supplies neither. The authority asks for a decision per operation; a skipped one keeps
+ * its position and identity, leaves the committed state untouched, travels as a commit flag of no extra size, and
  * survives journal recovery. An undecided operation waits, and so does everything after it.
  */
 void discarding(const Stored& package) {
@@ -870,9 +873,9 @@ void discarding(const Stored& package) {
 }
 
 /**
- * What a board of a full-root session pays for its own history (pausable schedule game) while its root commits nothing:
- * each press executes once however many presses wait, and a press refused by a full journal executes nothing and
- * writes nothing. Before, every admission replayed the whole window.
+ * What a device of a full-root session pays for its own history (pausable schedule game) while its root commits
+ * nothing: each press executes once however many presses wait, and a press refused by a full journal executes nothing
+ * and writes nothing. Before, every admission replayed the whole window.
  */
 void budgeted_admission(const Stored& package) {
     constexpr std::uint32_t press = 1;
@@ -946,7 +949,7 @@ int main(int argc, char** argv) {
     combat(stored(ids[0]));
     economy(stored(ids[1]));
     scoped_setup(stored(ids[2]));
-    resident_root(stored(ids[2]));
+    root_with_loaded_classes(stored(ids[2]));
     timers(stored(ids[3]));
     scheduling(stored(ids[4]));
     discarding(stored(ids[5]));

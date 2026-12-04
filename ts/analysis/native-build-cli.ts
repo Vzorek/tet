@@ -5,13 +5,13 @@ import { buildNativeGame } from "./native-game.js";
 import { formatDiagnostic } from "./project.js";
 
 const usage = "Usage: node native-build-cli.js --project <tsconfig.json> --out-dir <directory> [--backend native|runtime] " +
-  "[--allow-pause --paused-events discard] [--timeout-ms <ms>] [--name <name>] [--revision <u32>] [--adapter <class>:<hardware>=<path>]...";
+  "[--allow-pause --paused-events discard] [--timeout-ms <ms>] [--name <name>] [--revision <u32>] [--adapter <class>:<device-type>=<path>]...";
 
-/** `class:hardware=path`; adapters normally come from definePackage, this flag serves tests. */
-function adapterFlag(value: string): { className: string; hardware: string; path: string } {
+/** `class:device-type=path`; device adapters normally come from definePackage, this flag serves tests. */
+function adapterFlag(value: string): { className: string; deviceType: string; path: string } {
   const match = /^([^:=]+):([^=]+)=(.+)$/.exec(value);
-  if (!match) throw Error(`--adapter expects <class>:<hardware>=<path>, got "${value}"`);
-  return { className: match[1], hardware: match[2], path: resolve(match[3]) };
+  if (!match) throw Error(`--adapter expects <class>:<device-type>=<path>, got "${value}"`);
+  return { className: match[1], deviceType: match[2], path: resolve(match[3]) };
 }
 
 async function main(): Promise<void> {

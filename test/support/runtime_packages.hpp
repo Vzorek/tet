@@ -22,19 +22,19 @@ struct PackageSpec {
         bool owner_scoped = false;
         std::vector<std::uint16_t> required{};
         std::string logic{};
-        std::optional<PackageIndex::Proxy> proxy{};
+        std::optional<PackageIndex::Guest> guest{};
     };
 
     struct Adapter {
         std::uint16_t class_index;
-        std::string hardware;
+        std::string device_type;
         std::string code;
     };
 
     std::string name;
     std::uint32_t revision = 1;
     bool allow_pause = false;
-    RootType required_root = RootType::Mini;
+    RootType required_root = RootType::Partial;
     Package::Execution execution = Package::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0;
     std::vector<PackageIndex::Key> keys{};
@@ -82,16 +82,16 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
     for (const auto& type : spec.classes) {
         detail::put_string(out, type.name, 2);
-        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.proxy ? 4 : 0), 1);
+        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0), 1);
 
-        if (const auto& proxy = type.proxy) {
-            detail::put(out, proxy->hosts, 4);
+        if (const auto& guest = type.guest) {
+            detail::put(out, guest->hosts, 4);
 
             for (const auto byte :
-                 {proxy->first_page, proxy->pages, proxy->ring, proxy->fields, proxy->targets, proxy->entry_words})
+                 {guest->first_page, guest->pages, guest->ring, guest->fields, guest->targets, guest->entry_words})
                 detail::put(out, byte, 1);
 
-            detail::put(out, proxy->recorded, 8);
+            detail::put(out, guest->recorded, 8);
         }
 
         detail::put(out, type.required.size(), 1);
@@ -104,13 +104,13 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
     auto adapters = spec.adapters;
     std::sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
-        return std::pair(a.class_index, a.hardware) < std::pair(b.class_index, b.hardware);
+        return std::pair(a.class_index, a.device_type) < std::pair(b.class_index, b.device_type);
     });
     detail::put_count(out, adapters.size());
 
     for (const auto& adapter : adapters) {
         detail::put(out, adapter.class_index, 2);
-        detail::put_string(out, adapter.hardware, 1);
+        detail::put_string(out, adapter.device_type, 1);
         detail::put_string(out, adapter.code, 4);
     }
 
@@ -138,18 +138,18 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                                .owner_scoped = type.owner_scoped,
                                .required = type.required,
                                .logic = text(type.logic),
-                               .proxy = type.proxy});
+                               .guest = type.guest});
 
     for (const auto& adapter : index.adapters)
         out.adapters.push_back(
-            {.class_index = adapter.class_index, .hardware = adapter.hardware, .code = text(adapter.code)});
+            {.class_index = adapter.class_index, .device_type = adapter.device_type, .code = text(adapter.code)});
 
     return out;
 }
 
 /**
- * @brief The same game as a superseded version 3 package: one bundle per adapter, its class's logic followed by the
- * adapter, as the build used to emit them. Only for checking that such packages are refused.
+ * @brief The same game as a superseded version 3 package: one bundle per device adapter, its class's logic followed
+ * by the device adapter, as the build used to emit them. Only for checking that such packages are refused.
  */
 inline std::vector<std::uint8_t> encode_version3(const PackageSpec& spec) {
     std::vector<std::uint8_t> out{detail::package_magic, detail::runtime_package_version};
@@ -171,7 +171,7 @@ inline std::vector<std::uint8_t> encode_version3(const PackageSpec& spec) {
     for (const auto& adapter : spec.adapters) {
         const auto& type = spec.classes.at(adapter.class_index);
         detail::put_string(out, type.name, 2);
-        detail::put_string(out, adapter.hardware, 2);
+        detail::put_string(out, adapter.device_type, 2);
         detail::put_string(out, type.logic + adapter.code, 4);
     }
 

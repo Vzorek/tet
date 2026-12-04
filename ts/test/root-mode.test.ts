@@ -30,12 +30,12 @@ async function build(source: string) {
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("scoped packages default to mini and preserve explicit full requirement in generated code", async () => {
+test("scoped packages default to partial and preserve explicit full requirement in generated code", async () => {
   for (const expression of ["player", "[player]", "definePackage({classes:[player]})",
-    'definePackage({root:"mini",classes:[player]})']) {
+    'definePackage({root:"partial",classes:[player]})']) {
     const out = await build(`player.registerEvent("flag", player.state.flag.raise()); export default ${expression};`);
     assert.equal(out.result.files.length, 2, out.diagnostics);
-    assert.match(out.header, /required_root = bricks::tet::RootType::Mini/);
+    assert.match(out.header, /required_root = bricks::tet::RootType::Partial/);
     assert.match(out.js, /"requiredRoot":0/);
   }
   const full = await build('export default definePackage({root:"full",classes:[player]});');
@@ -45,12 +45,12 @@ test("scoped packages default to mini and preserve explicit full requirement in 
   assert.match(full.js, /"requiredRoot":1/);
 });
 
-test("a merge action makes a package full: a mini game refuses an input at once, so nothing is merged later", async () => {
+test("a merge action makes a package full: a game with a partial root refuses an input at once, so nothing is merged later", async () => {
   const guarded = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtractClamped(1));
     export default definePackage({classes:[player]});`);
   assert.equal(guarded.result.files.length, 2, guarded.diagnostics);
-  assert.match(guarded.header, /required_root = bricks::tet::RootType::Mini/);
+  assert.match(guarded.header, /required_root = bricks::tet::RootType::Partial/);
 
   const merged = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtract(1), player.state.health.subtractClamped(1));
@@ -60,23 +60,23 @@ test("a merge action makes a package full: a mini game refuses an input at once,
 });
 
 /** The root byte of a v4 runtime package: magic, version, name (u16 length), revision (u32), pause, root. */
-async function packageRoot(project: string): Promise<"mini" | "full"> {
+async function packageRoot(project: string): Promise<"partial" | "full"> {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-class-"));
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
-    return bytes[2 + 2 + bytes.readUInt16LE(2) + 4 + 1] ? "full" : "mini";
+    return bytes[2 + 2 + bytes.readUInt16LE(2) + 4 + 1] ? "full" : "partial";
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
 test("runtime packages need the root of their kind; legacy games always need a full root", async () => {
-  const examples: Record<string, "mini" | "full"> = {
-    "mini-counter": "mini",
-    "mini-bench": "mini",
-    "flag-race": "mini",
-    "mini-publications": "mini",
-    publications: "full", // global fields; native/mini-publications is its mini port
+  const examples: Record<string, "partial" | "full"> = {
+    "partial-counter": "partial",
+    "partial-bench": "partial",
+    "flag-race": "partial",
+    "partial-publications": "partial",
+    publications: "full", // global fields; native/partial-publications is its partial-root port
     "owner-combat": "full",
     scavenger: "full",
     "scoped-setup": "full",
@@ -93,11 +93,11 @@ test("runtime packages need the root of their kind; legacy games always need a f
 
 test("requiredRoot follows the kind of device classes and is full for legacy games", () => {
   const operation = { name: "hit", predicate: 1, apply: [{ code: 1, kind: "subtract" as const, value: 1 }], reconcile: [] };
-  const classGame = (declared: "mini" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, singleton: false },
+  const classGame = (declared: "partial" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, singleton: false },
     fields: [], targets: [], predicates: [], operations: [operation] });
   const legacy = (operations: typeof operation[]) => ({ fields: [], targets: [], predicates: [], operations });
-  assert.equal(requiredRoot([classGame("mini")]), "mini");
-  assert.equal(requiredRoot([classGame("mini"), classGame("full")]), "full");
+  assert.equal(requiredRoot([classGame("partial")]), "partial");
+  assert.equal(requiredRoot([classGame("partial"), classGame("full")]), "full");
   assert.equal(requiredRoot([legacy([operation])]), "full");
   assert.equal(requiredRoot([legacy([])]), "full");
 });

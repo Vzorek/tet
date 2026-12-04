@@ -54,7 +54,7 @@ class TaggedTraffic final : public bayou::HistoryRouter::Traffic {
 };
 
 /**
- * Further traffic classes share the router's one-packet-per-second budget in round-robin order, also in a mini-root
+ * Further traffic classes share the router's one-packet-per-second budget in round-robin order, also in a partial root
  * session where no history datagram is routed, and frames the histories do not take are offered to them.
  */
 void router_shares_budget_with_traffic() {
@@ -92,7 +92,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
         packages, {.code = 131074, .kind = tet::PackageIndex::InitKind::Random, .a = 1000, .b = 2000});
     const auto name = tet::decode_package_index(bytes).name;
     Flash root_flash, red_flash, blue_flash;
-    // One resident engine replays the players; the root's own part has another.
+    // One loaded engine replays the players; the root's own part has another.
     auto services = bayou::file_root_services(directory / "environment",
                                               {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
@@ -184,9 +184,9 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
 }
 
 /**
- * Game time through Node. The renderer sees it stand still during a pause. A player that has not heard of a pause
- * keeps counting, records that game time with its event, and the root keeps the result after reconciliation. Timers
- * fire at the recorded game time, and restart reproduces every recorded time.
+ * Game time through Node. The renderer sees it stand still during a pause. A player device that has not heard of a
+ * pause keeps counting, records that game time with its event, and the root keeps the result after reconciliation.
+ * Timers fire at the recorded game time, and restart reproduces every recorded time.
  */
 void timers_follow_game_time(const std::string& packages, const std::filesystem::path& directory) {
     const auto bytes = tet::test::read_package(packages, "timers");
@@ -235,8 +235,8 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         // The door's timer holds from ten seconds of game time on.
         require(!player.input("open", 10'999) && player.owner(2)->view()[0] == 0);
 
-        // Cut off, the player has not heard of the root's pause and keeps counting. The timers game does not allow
-        // pausing; Device::pause stands in for the pause a root restart makes, which every game has.
+        // Cut off, the player device has not heard of the root's pause and keeps counting. The timers game does not
+        // allow pausing; Device::pause stands in for the pause a root restart makes, which every game has.
         partition = true;
         root.device().pause(6000);
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
@@ -251,7 +251,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(root.owner(2)->view()[0] == 1 && root.owner(2)->progress().committed == 1);
         require(root.owner(2)->operation(opened)->payload == *recorded_open);
 
-        // Having heard of the pause, the player's game time stands still until the root starts again.
+        // Having heard of the pause, the player device's game time stands still until the root starts again.
         require(player.render(now) == "paused t=5000 now=50000 presses=2 since=38000 opened=1 score=0");
         root.start(now);
         const auto resumed = now;
@@ -282,42 +282,43 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
 constexpr std::uint32_t press = 1, ring = 2, start = 3, tick = 5;
 constexpr std::size_t presses = 1, rings = 2, ticks = 3, ring_due = 4, tick_due = 5;
 
-/// A full root (MAC 33) with file archives and one board (MAC 44) playing the player, wired both ways unless `partition`
-/// is set.
+/// A full root (MAC 33) with file archives and one device (MAC 44) playing the player, wired both ways unless
+/// `partition` is set.
 struct RootField {
     RootField(const std::vector<std::uint8_t>& package, const std::filesystem::path& archive)
         : bytes(package),
-          mini(root_flash.storage(), 33, "generic", 184, true, [] { return 12; }, tet::RootType::Full,
-               bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                   .total_arena_bytes = bayou::SessionGame::arena_bytes})) {
+          partial(
+              root_flash.storage(), 33, "generic", 184, true, [] { return 12; }, tet::RootType::Full,
+              bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
+                                                  .total_arena_bytes = bayou::SessionGame::arena_bytes})) {
         const auto setup_id =
-            mini.library().put(tet::encode(tet::Setup{.name = "schedule",
-                                                      .revision = 1,
-                                                      .game = tet::decode_package_index(bytes).name,
-                                                      .entries = {{.mac = 44, .class_name = "player"}}}));
-        mini.library().put(bytes);
-        session = mini.library().read(mini.create_session(setup_id, 0));
-        setup = mini.library().read(setup_id);
-        wire(mini, [this](const auto& packet) {
+            partial.library().put(tet::encode(tet::Setup{.name = "schedule",
+                                                         .revision = 1,
+                                                         .game = tet::decode_package_index(bytes).name,
+                                                         .entries = {{.mac = 44, .class_name = "player"}}}));
+        partial.library().put(bytes);
+        session = partial.library().read(partial.create_session(setup_id, 0));
+        setup = partial.library().read(setup_id);
+        wire(partial, [this](const auto& packet) {
             if (!partition && player)
                 player->receive(33, packet, local());
         });
         boot(true);
     }
 
-    /// The board's own clock, which starts at 0 when it boots.
+    /// The device's own clock, which starts at 0 when it boots.
     std::uint64_t local() const {
         return now - booted;
     }
 
-    /// A board restart keeps its flash and loses everything else, its clock included.
+    /// A device restart keeps its flash and loses everything else, its clock included.
     void boot(bool first = false) {
         booted = now;
         player.reset();
         player = std::make_unique<tet::test::Node>(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
         wire(*player, [this](const auto& packet) {
             if (!partition)
-                mini.receive(44, packet, now);
+                partial.receive(44, packet, now);
         });
 
         if (first) {
@@ -327,10 +328,10 @@ struct RootField {
         }
     }
 
-    /// Polls both boards every 100 ms, noting the most operations one poll of the player executed.
+    /// Polls both devices every 100 ms, noting the most operations one poll of the player executed.
     void run(std::uint64_t until) {
         for (; now < until; now += 100) {
-            mini.poll(now);
+            partial.poll(now);
             const auto* own = player->owner(2);
             const auto before = own ? own->executions() : 0;
             player->poll(local());
@@ -350,7 +351,7 @@ struct RootField {
 
     std::vector<std::uint8_t> bytes, session, setup;
     Flash root_flash, player_flash;
-    tet::test::Node mini;
+    tet::test::Node partial;
     std::unique_ptr<tet::test::Node> player;
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
@@ -360,18 +361,18 @@ struct RootField {
 
 /**
  * Scheduled events through Node, in a full-root session. A press rings 30 s of
- * game time later, exactly then: the board submits the ring itself when its game time gets there. A started tick
- * repeats every 10 s, three times, and stops. The pending times are replicated state, so a board restarted between
+ * game time later, exactly then: the device submits the ring itself when its game time gets there. A started tick
+ * repeats every 10 s, three times, and stops. The pending times are replicated state, so a device restarted between
  * ticks recovers them and fires on time, with the same state.
  */
 void schedule_through_node(const std::string& packages, const std::filesystem::path& directory) {
     RootField field(tet::test::read_package(packages, "schedule"), directory / "schedule");
     field.run(1000);
-    field.mini.start(field.now);
+    field.partial.start(field.now);
     field.run(3000);
     require(field.player->status() == tet::test::Node::Status::Loaded && field.player->problem().empty());
 
-    // Game time on both boards is the local clock less 1000 ms; the press records 2000 and rings at 32,000.
+    // Game time on both devices is the local clock less 1000 ms; the press records 2000 and rings at 32,000.
     require(field.player->input("press", field.now));
     require(field.history().view()[ring_due] == 32'000);
     field.run(32'999);
@@ -389,7 +390,7 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.run(45'100);
     require(field.history().view()[ticks] == 1 && field.history().view()[tick_due] == 54'000);
 
-    // Restarted between ticks, the board recovers the pending time and fires on time.
+    // Restarted between ticks, the device recovers the pending time and fires on time.
     const auto before = field.history().view();
     field.boot();
     field.player->poll(field.local());
@@ -401,7 +402,7 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.run(66'000);
     require(field.history().view()[ticks] == 3 && field.history().view()[tick_due] == 74'000);
 
-    // No ticks are left, so the due tick fails its guard; the board submits nothing more.
+    // No ticks are left, so the due tick fails its guard; the device submits nothing more.
     const auto made = field.history().progress().received[1];
     field.run(130'000);
     require(field.history().view()[ticks] == 3 && field.history().progress().received[1] == made);
@@ -429,24 +430,24 @@ void unpausable_session_refuses_pause(const std::string& packages, const std::fi
     require(!tet::decode_package_index(bytes).allow_pause);
     RootField field(bytes, directory / "unpausable");
     field.run(1000);
-    require(refusal([&] { field.mini.pause(field.now); }) == "game " + name + " does not allow pausing");
-    field.mini.start(field.now);
+    require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
+    field.partial.start(field.now);
     field.run(3000);
     require(field.player->input("press", field.now));
     require(field.history().operation({.origin = 1, .sequence = 1})->payload[2] == 0);
 
-    const auto session = field.mini.device().state().session;
-    require(refusal([&] { field.mini.pause(field.now); }) == "game " + name + " does not allow pausing");
-    require(refusal([&] { field.mini.load_session(session, field.now); }) ==
+    const auto session = field.partial.device().state().session;
+    require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
+    require(refusal([&] { field.partial.load_session(session, field.now); }) ==
             "game " + name + " does not allow pausing");
     field.run(5000);
-    require(field.mini.device().state().timeline.running() && field.player->device().active());
+    require(field.partial.device().state().timeline.running() && field.player->device().active());
 }
 
 /**
- * Events a partitioned board made while the root had paused the run of a pausable game, under a full root: the root
- * commits them as skipped, and the board's history agrees. The board's game time goes back when it hears of the
- * pause, and a later event records the lower time. An event the root submits into the board's history records the
+ * Events a partitioned device made while the root had paused the run of a pausable game, under a full root: the root
+ * commits them as skipped, and the device's history agrees. The device's game time goes back when it hears of the
+ * pause, and a later event records the lower time. An event the root submits into the device's history records the
  * root's game time.
  */
 void paused_events_under_full_root(const std::string& packages, const std::filesystem::path& directory) {
@@ -497,7 +498,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(root.problem().empty() && player.problem().empty());
         require(player.input("press", now));
 
-        // Cut off, the player does not hear that the root pauses at 5000, and presses again at 8000.
+        // Cut off, the player device does not hear that the root pauses at 5000, and presses again at 8000.
         partition = true;
         root.pause(5000);
         require(player.render(8000) == "t=7000 presses=1 rings=0 ticks=0 left=0");
@@ -514,7 +515,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(player.owner(2)->discarded(during_pause));
         require(history.view()[presses] == 1 && player.owner(2)->view() == history.view());
 
-        // Having heard of the pause, the player's game time went back from 7000 to 4000, and stays there.
+        // Having heard of the pause, the player device's game time went back from 7000 to 4000, and stays there.
         require(player.render(now) == "paused t=4000 presses=1 rings=0 ticks=0 left=0");
         root.start(now);
         run(now + 2000);
@@ -552,11 +553,11 @@ int main(int argc, char** argv) {
     paused_events_under_full_root(argv[1], directory);
 
     {
-        // A mini root hosts mini games only.
+        // A partial root hosts games with a partial root only.
         Flash flash;
-        tet::test::Node mini(flash.storage(), 33, "generic", 184, true, [] { return 12; });
-        require(!mini.can_host(mini.library().put(bytes)));
-        require(mini.can_host(mini.library().put(tet::test::read_package(argv[1], "mini"))));
+        tet::test::Node partial(flash.storage(), 33, "generic", 184, true, [] { return 12; });
+        require(!partial.can_host(partial.library().put(bytes)));
+        require(partial.can_host(partial.library().put(tet::test::read_package(argv[1], "partial"))));
     }
 
     // Root commitment policy is platform configuration. The owner stays partitioned throughout,
@@ -603,7 +604,7 @@ int main(int argc, char** argv) {
         require(rejected);
     }
 
-    // The root is a laptop and the package has an adapter for `generic` only: the root replays logic alone and
+    // The root is a laptop and the package has a device adapter for `generic` only: the root replays logic alone and
     // still reaches the player's state.
     Flash root_flash, player_flash;
     std::uint64_t session_id = 0;

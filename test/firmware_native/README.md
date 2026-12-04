@@ -15,7 +15,7 @@ IDF_COMPONENT_MANAGER=0 idf.py -C tet/test/firmware_native -B /tmp/tet-bayou-hw-
 Install the same image on four claimed test boards. The USB console accepts one
 command per line. `status` displays the local MAC. Configure every board with `setup <origin> <mac0> <mac1> <mac2> <mac3>`,
 using origins 0–3 and the same ordered MAC roster. Origin 0 is the commitment
-authority and also participates as a player. Setup is stored locally across reboot.
+authority and also participates as a player device. Setup is stored locally across reboot.
 
 Run the complete physical scenario with the exact current lease paths:
 
@@ -26,7 +26,7 @@ python tet/test/firmware_native/four_board_test.py \
 ```
 
 The four-board driver clears this fixture's setup and test log on each board.
-It plays the generated resource game: all four players spend the single shared
+It plays the generated resource game: all four player devices spend the single shared
 resource, visit camp and unlock the factory while partitioned. The root commits
 its purchase; reconnection must retain one purchase, reconcile three conflicts,
 and preserve permanent unlocks. It then fills all 16 history slots, checks

@@ -1,5 +1,6 @@
-// Relays through Node over the Schwi radio: an owner out of the root's reach commits through a walking relay, a relay
-// keeps its own history's share of the budget, and several relays work under loss.
+// Relaying through Node over the Schwi radio: an owner out of the root's reach commits through a walking resident
+// that relays for it, a relaying resident keeps its own history's share of the budget, and several walking residents
+// relay under loss.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -32,8 +33,8 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-/// One board: Node over real Flood and Schwi, with receiver-side loss. Counts what it sends by frame tag.
-struct Board {
+/// One resident: Node over real Flood and Schwi, with receiver-side loss. Counts what it sends by frame tag.
+struct Resident {
     std::size_t index;
     bool full;
     std::filesystem::path archive;
@@ -46,7 +47,7 @@ struct Board {
     double loss = 0;
     std::vector<std::uint8_t> sent; ///< First byte of every frame sent, in order.
 
-    Board(std::size_t i, bool full_root, std::filesystem::path directory)
+    Resident(std::size_t i, bool full_root, std::filesystem::path directory)
         : index(i), full(full_root), archive(std::move(directory)), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
@@ -57,9 +58,9 @@ struct Board {
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
 
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Router::max_payload_size, index == 0, [this] { return random(); },
-            full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
+            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            mac(index), "generic", Router::max_payload_size, index == 0, [this] { return random(); },
+            full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
         router->register_callback(
@@ -84,33 +85,33 @@ struct Board {
 };
 
 struct State {
-    std::unique_ptr<Board> board;
+    std::unique_ptr<Resident> resident;
 };
 
-/// Board 0 is the root. Boards hear each other within 6 m.
+/// Resident 0 is the root. Residents hear each other within 6 m.
 class Field {
   public:
     std::chrono::milliseconds now{0};
 
-    /// `players` lists the boards with a part (the root may be one of them); the others are unassigned. The package
-    /// is combat with a full root, else mini-counter, unless given.
+    /// `players` lists the residents with a part (the root may be one of them); the others are unassigned. The package
+    /// is combat with a full root, else partial-counter, unless given.
     Field(std::size_t count, bool full, const std::vector<std::size_t>& players,
           const std::vector<std::uint8_t>* game = nullptr)
         : m_directory(archive_root / std::to_string(m_next_field++)) {
         const auto type = m_sim.add_device_class(
             [this, full, index = std::size_t{0}]() mutable {
-                return State{.board = std::make_unique<Board>(index++, full, m_directory)};
+                return State{.resident = std::make_unique<Resident>(index++, full, m_directory)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                bind(ctx, *state.board);
-                act.run(state.board->local());
+                bind(ctx, *state.resident);
+                act.run(state.resident->local());
             }),
             schwi::on<schwi::PacketReceived>(
                 [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
-                    bind(ctx, *state.board);
+                    bind(ctx, *state.resident);
 
-                    if (std::uniform_real_distribution<>(0, 1)(m_random) >= state.board->loss)
-                        state.board->transport.handle_radio_receive(event.payload);
+                    if (std::uniform_real_distribution<>(0, 1)(m_random) >= state.resident->loss)
+                        state.resident->transport.handle_radio_receive(event.payload);
                 }));
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -143,12 +144,12 @@ class Field {
     Field(const Field&) = delete;
     Field& operator=(const Field&) = delete;
 
-    Board& board(std::size_t i) {
-        return *m_sim.state(m_nodes[i]).board;
+    Resident& resident(std::size_t i) {
+        return *m_sim.state(m_nodes[i]).resident;
     }
 
     tet::test::Node& node(std::size_t i) {
-        return *board(i).node;
+        return *resident(i).node;
     }
 
     std::uint32_t owner(std::size_t i) const {
@@ -157,7 +158,7 @@ class Field {
                 return id;
         }
 
-        require(false, "the board has a part");
+        require(false, "the resident has a part");
         return 0;
     }
 
@@ -180,14 +181,15 @@ class Field {
         }
     }
 
-    /// The root creates and starts the session while every board stands close.
+    /// The root creates and starts the session while every resident stands close.
     void load() {
         act(0, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(8000ms);
 
         for (std::size_t i = 0; i < m_nodes.size(); ++i)
-            require(node(i).status() == tet::test::Node::Status::Loaded || node(i).status() == tet::test::Node::Status::Unassigned,
-                    "every board loads the session");
+            require(node(i).status() == tet::test::Node::Status::Loaded ||
+                        node(i).status() == tet::test::Node::Status::Unassigned,
+                    "every resident loads the session");
 
         act(0, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         pass(1000ms);
@@ -217,7 +219,7 @@ class Field {
 
     void set_loss(double loss) {
         for (std::size_t i = 0; i < m_nodes.size(); ++i)
-            board(i).loss = loss;
+            resident(i).loss = loss;
     }
 
   private:
@@ -231,19 +233,19 @@ class Field {
     std::uint64_t m_setup = 0;
     std::mt19937_64 m_random{42};
 
-    static void bind(schwi::Context& ctx, Board& board) {
-        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        board.transport.bind(ctx);
+    static void bind(schwi::Context& ctx, Resident& resident) {
+        resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        resident.transport.bind(ctx);
     }
 };
 
 constexpr double near_root = 3.0, far = 300.0;
 
 /**
- * The owner plays far from the root; a board without a part walks between them. Its history reaches the root only
+ * The owner plays far from the root; a resident without a part walks between them. Its history reaches the root only
  * through the walker's ring, the root commits it, and the commitments travel back the same way.
  */
-void owner_commits_through_a_walking_relay() {
+void owner_commits_through_a_walking_resident() {
     enum : std::size_t { Root, Owner, Walker, Count };
     Field field(Count, true, {Root, Owner});
     field.load();
@@ -255,7 +257,7 @@ void owner_commits_through_a_walking_relay() {
     field.pass(20'000ms);
     require(field.at_root(Owner) == 0, "the root never hears the owner directly");
     require(field.node(Walker).relay().stored() > 0, "the walker stores the owner's history");
-    std::cout << "walking relay: " << field.node(Walker).relay().stored() << " datagrams in "
+    std::cout << "walking resident: " << field.node(Walker).relay().stored() << " datagrams in "
               << field.node(Walker).relay().used_bytes() << " ring bytes after six events\n";
 
     unsigned trips = 0;
@@ -274,37 +276,38 @@ void owner_commits_through_a_walking_relay() {
             "root and owner agree");
 
     const auto& relay = field.node(Walker).relay();
-    std::cout << "walking relay: " << trips << " trips; stored " << relay._stored_up << " up, " << relay._stored_down
+    std::cout << "walking resident: " << trips << " trips; stored " << relay._stored_up << " up, " << relay._stored_down
               << " down; carried " << relay._sent_up << " up, " << relay._sent_down << " down\n";
 }
 
 /**
- * A relay that plays itself sends its own events first while it carries another owner's: its uplink is a source of
- * higher priority than the router, whose history frames and traffic classes take turns. Its own events commit.
+ * A relaying resident that plays itself sends its own events first while it carries another owner's: its uplink is a
+ * source of higher priority than the router, whose history frames and traffic classes take turns. Its own events
+ * commit.
  */
-void relay_keeps_its_own_history_first() {
-    enum : std::size_t { Root, Owner, Relay, Count };
-    Field field(Count, true, {Root, Owner, Relay});
+void relaying_resident_keeps_its_own_history_first() {
+    enum : std::size_t { Root, Owner, Carrier, Count };
+    Field field(Count, true, {Root, Owner, Carrier});
     field.load();
 
     field.place(Owner, far);
-    field.place(Relay, far + 3);
+    field.place(Carrier, far + 3);
     field.pass(6000ms);
     field.play(Owner, 20);
     field.pass(30'000ms);
     // The owner's 20 events fit two uplink frames; its history's seals and progress come with them.
-    require(field.node(Relay).relay().stored() >= 2, "the relay carries a backlog");
+    require(field.node(Carrier).relay().stored() >= 2, "the carrier holds a backlog");
 
-    // Back at the root with a backlog of carried frames, the relay plays as well.
-    field.place(Relay, near_root);
-    auto& sent = field.board(Relay).sent;
+    // Back at the root with a backlog of carried frames, the carrier plays as well.
+    field.place(Carrier, near_root);
+    auto& sent = field.resident(Carrier).sent;
     const auto before = sent.size();
-    const auto carried_before = field.node(Relay).relay()._sent_up;
-    field.play(Relay, 10);
+    const auto carried_before = field.node(Carrier).relay()._sent_up;
+    field.play(Carrier, 10);
     field.pass(20'000ms);
 
-    // Carried frames are the relay's count; the rest of its uplink and history frames are its own.
-    const auto carried = field.node(Relay).relay()._sent_up - carried_before;
+    // Carried frames are the carrier's count; the rest of its uplink and history frames are its own.
+    const auto carried = field.node(Carrier).relay()._sent_up - carried_before;
     std::size_t routed = 0;
 
     for (std::size_t i = before; i < sent.size(); ++i)
@@ -312,26 +315,27 @@ void relay_keeps_its_own_history_first() {
 
     const auto own = routed - carried;
     require(own + 1 >= carried && carried > 0, "relayed traffic takes at most every other packet");
-    require(field.at_root(Owner) > 0, "the relay carries the owner's history meanwhile");
+    require(field.at_root(Owner) > 0, "the carrier carries the owner's history meanwhile");
     field.pass(40'000ms);
-    require(field.at_root(Relay) == 10 && field.committed_at_root(Relay) == 10, "the relay's own history commits");
+    require(field.at_root(Carrier) == 10 && field.committed_at_root(Carrier) == 10,
+            "the carrier's own history commits");
     std::cout << "own history first: " << own << " own and " << carried << " carried frames in 23 s near the root\n";
 }
 
 /**
- * Two owners far away, three relays walking together, 20 % loss: every event of both owners commits, and each ring
- * stays within its bytes.
+ * Two owners far away, three residents walking together and relaying, 20 % loss: every event of both owners commits,
+ * and each ring stays within its bytes.
  */
-void several_relays_under_loss() {
-    enum : std::size_t { Root, First, Second, Relay1, Relay2, Relay3, Count };
+void several_walking_residents_under_loss() {
+    enum : std::size_t { Root, First, Second, Walker1, Walker2, Walker3, Count };
     Field field(Count, true, {Root, First, Second});
     field.load();
     field.set_loss(0.2);
 
     const auto walk = [&](double x) {
-        field.place(Relay1, x);
-        field.place(Relay2, x + 1);
-        field.place(Relay3, x + 2);
+        field.place(Walker1, x);
+        field.place(Walker2, x + 1);
+        field.place(Walker3, x + 2);
     };
 
     field.place(First, far);
@@ -363,12 +367,13 @@ void several_relays_under_loss() {
     require(done(), "every event of both owners commits, and both owners learn it");
     std::size_t carried = 0;
 
-    for (const auto relay : {Relay1, Relay2, Relay3}) {
-        require(field.node(relay).relay().used_bytes() <= bayou::Relay::ring_bytes, "each ring stays within its bytes");
-        carried += field.node(relay).relay()._sent_up + field.node(relay).relay()._sent_down;
+    for (const auto walker : {Walker1, Walker2, Walker3}) {
+        require(field.node(walker).relay().used_bytes() <= bayou::Relay::ring_bytes,
+                "each ring stays within its bytes");
+        carried += field.node(walker).relay()._sent_up + field.node(walker).relay()._sent_down;
     }
 
-    std::cout << "three relays, 20 % loss: " << trips << " trips, " << carried << " carried frames\n";
+    std::cout << "three walking residents, 20 % loss: " << trips << " trips, " << carried << " carried frames\n";
 }
 
 } // namespace
@@ -379,9 +384,9 @@ int main(int argc, char** argv) {
     require(!full_package.empty(), "the package is built");
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-relay-" + std::to_string(::getpid()));
 
-    owner_commits_through_a_walking_relay();
-    relay_keeps_its_own_history_first();
-    several_relays_under_loss();
+    owner_commits_through_a_walking_resident();
+    relaying_resident_keeps_its_own_history_first();
+    several_walking_residents_under_loss();
     std::filesystem::remove_all(archive_root);
     std::cout << "Node relay tests passed\n";
 }

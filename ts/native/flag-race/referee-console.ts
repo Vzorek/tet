@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { referee } from "./game.js";
 
-// The root's console: the operator's `tap` awards red, `light` awards blue. The output is JSON for bench scripts.
+// The root's console: the organizer's `tap` awards red, `light` awards blue. The output is JSON for bench scripts.
 defineAdapter<typeof referee>(game => ({
   input(event) {
     if (event === "tap") return game.events.award(0);

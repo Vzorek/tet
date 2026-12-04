@@ -7,11 +7,11 @@ import { all, definePackage, DeviceClass, event, global, local, neighborhood, ob
  * process inputs is a Source, one without outputs a Destination, any other a Factory. The round is won when a
  * Destination completes its process (`rg::is_victory`). See tet/docs/routing-game.md for the full mapping and gaps.
  *
- * GAP (proxied devices): a card is not a tet device yet, so its cargo is not replicated state. The reader's adapter
+ * GAP (guests): a card is not a guest here, so its cargo is not replicated state. The reader's device adapter
  * reads the card, decides the visit by the original rules, and submits the router's half of it: a load or an unload
  * with the card's id and amount as recorded inputs. The card's own half (its new load and last router) is written
- * back by the adapter outside any history. Nothing ties an unload to the load that filled the card, so a card whose
- * write was lost, or a copied card, can deliver the same cargo twice, and partitioned routers cannot notice.
+ * back by the device adapter outside any history. Nothing ties an unload to the load that filled the card, so a card
+ * whose write was lost, or a copied card, can deliver the same cargo twice, and partitioned routers cannot notice.
  */
 export const router = new DeviceClass("router", {
   info: object({
@@ -55,7 +55,7 @@ export const router = new DeviceClass("router", {
     // The process is idle or busy (exactly one is 1): a guard can only test "at least", so each state has a field.
     idle: local.number({ min: 0, max: 1 }, 1),
     busy: local.number({ min: 0, max: 1 }, 0),
-    // Game second at which the running process started, as the adapter read it; display and restart only.
+    // Game second at which the running process started, as the device adapter read it; display and restart only.
     startedAt: local.number({ min: 0, max: 86400 }, 0),
     // Completed runs (`executions_complete`). A Destination with one completed run has won the round.
     completed: global.number({ min: 0, max: 100000 }, 0),
@@ -68,7 +68,7 @@ const r = router;
 
 // A card visit that unloads: the card's id, the cargo left after the duty for the hop, and the router it came from.
 // Only a router whose process consumes the colour accepts it; that guard reads immutable info, so it is stable.
-// GAP: the hop's legality (linked routers, `are_neighbors`) and the duty are checked by the adapter on the card's
+// GAP: the hop's legality (linked routers, `are_neighbors`) and the duty are checked by the device adapter on the card's
 // data; a rule cannot test a bit of `links` against a recorded input.
 const unload = event.capture({ card: event.u32(0, 65535), amount: event.u32(1, 6), from: event.u32(0, 25) });
 const unloadGray = r.state.gray.add(unload.amount);
@@ -90,7 +90,7 @@ r.registerEvent("unloadGreen", unload, r.info.inGreen.atLeast(1), unloadGreen, u
 
 // A card visit that loads: only a router producing the colour loads it, and only cargo in storage. The card has
 // already left with the cargo when replay finds the stock short, so reconciliation keeps the load and clamps the
-// debit (the stress games' convention). The adapter limits the amount to the card's capacity of six.
+// debit (the stress games' convention). The device adapter limits the amount to the card's capacity of six.
 const load = event.capture({ card: event.u32(0, 65535), amount: event.u32(1, 6) });
 r.registerEvent("loadGray", load, all(r.info.outGray.atLeast(1), r.state.gray.atLeast(load.amount)),
   r.state.gray.subtract(load.amount), r.state.gray.subtractClamped(load.amount));
@@ -110,7 +110,7 @@ r.registerEvent("loadGreen", load, all(r.info.outGreen.atLeast(1), r.state.green
   r.state.green.subtract(load.amount), r.state.green.subtractClamped(load.amount));
 
 // A card that arrives from a router not linked to this one crashes (the card is marked invalid for the round).
-// The card's mark is the adapter's write; the router only reports the crash.
+// The card's mark is the device adapter's write; the router only reports the crash.
 const crash = event.capture({ card: event.u32(0, 65535) });
 const crashed = r.state.crashes.add(1);
 r.registerEvent("crash", crash, r.state.crashes.atLeast(0), crashed, crashed);
@@ -118,9 +118,9 @@ r.registerEvent("crash", crash, r.state.crashes.atLeast(0), crashed, crashed);
 // The process starts when it is idle and storage holds every input (`handle_tick`), consuming them. A Source has no
 // inputs, so only `idle` guards it.
 // GAP (since / periodic flows): the duration is not a rule. `elapsed(ms)` compares the event's recorded game time
-// with a constant, and no rule can compare it with the time a field recorded at start, so the adapter's tick submits
-// `finish` once `duration` seconds have passed by its game time. `startedAt` is the adapter's reading, kept for
-// display and restart, not trusted by any rule.
+// with a constant, and no rule can compare it with the time a field recorded at start, so the device adapter's tick
+// submits `finish` once `duration` seconds have passed by its game time. `startedAt` is the device adapter's reading,
+// kept for display and restart, not trusted by any rule.
 const start = event.capture({ at: event.u32(0, 86400) });
 const startGuard = all(
   r.state.idle.atLeast(1),
@@ -165,7 +165,7 @@ const produce = sequence(
 );
 r.registerEvent("finish", r.state.busy.atLeast(1), produce, sequence());
 
-// The round ends when the root pauses the run; a visit a board made after that, unaware, does not count.
+// The round ends when the root pauses the run; a visit a device made after that, unaware, does not count.
 export default definePackage({
   root: "full",
   allowPause: true,

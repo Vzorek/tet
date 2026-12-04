@@ -84,7 +84,7 @@ struct Commit {
     bayou::OperationId expected;
 };
 
-struct Board {
+struct Resident {
     using Chronicler = bricks::chronicler::Chronicler;
     bayou::Origin origin;
     esp_partition_t flash{8 * 4096};
@@ -106,7 +106,7 @@ struct Board {
     std::size_t dropped = 0;
     std::size_t peak_datagram = 0;
 
-    explicit Board(bayou::Origin index)
+    explicit Resident(bayou::Origin index)
         : origin(index), scheduler(epoch.epoch, origin, timing, application.resolve_stable), transport(address(origin)),
           router(transport) {
         restart();
@@ -253,15 +253,15 @@ struct Board {
     }
 };
 
-template <class Event> auto on_board() {
-    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Board>& board, const Event& event) {
-        board->bind(context);
-        board->handle(event);
+template <class Event> auto on_resident() {
+    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Resident>& resident, const Event& event) {
+        resident->bind(context);
+        resident->handle(event);
     });
 }
 
 class Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
     schwi::Simulation simulation;
     std::vector<Handle> nodes;
 
@@ -271,16 +271,17 @@ class Field {
                                 .reachability_threshold = -36.0,
                                 .delivery_delay = delay}}) {
         const auto device = simulation.add_device_class(
-            [next = bayou::Origin{0}]() mutable { return std::make_unique<Board>(next++); }, on_board<Poll>(),
-            on_board<Play>(), on_board<Seal>(), on_board<Checkpoint>(), on_board<Restart>(), on_board<Commit>(),
+            [next = bayou::Origin{0}]() mutable { return std::make_unique<Resident>(next++); }, on_resident<Poll>(),
+            on_resident<Play>(), on_resident<Seal>(), on_resident<Checkpoint>(), on_resident<Restart>(),
+            on_resident<Commit>(),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& context, std::unique_ptr<Board>& board, const schwi::PacketReceived& event) {
-                    board->bind(context);
-                    board->transport.handle_radio_receive(event.payload);
+                [](schwi::Context& context, std::unique_ptr<Resident>& resident, const schwi::PacketReceived& event) {
+                    resident->bind(context);
+                    resident->transport.handle_radio_receive(event.payload);
                 }));
         for (auto index = 0; index < 4; ++index) {
             nodes.push_back(simulation.add_device(device));
-            board(index).impaired = impaired;
+            resident(index).impaired = impaired;
         }
 
         partition(true);
@@ -297,7 +298,7 @@ class Field {
         simulation.run_until(schwi::Simulation::TimePoint{std::chrono::milliseconds(time)});
     }
 
-    Board& board(std::size_t index) {
+    Resident& resident(std::size_t index) {
         return *simulation.state(nodes[index]);
     }
 
@@ -310,7 +311,7 @@ class Field {
 
     bool converged(std::uint32_t committed) {
         for (std::size_t i = 0; i < 4; ++i) {
-            const auto& replica = *board(i).replica;
+            const auto& replica = *resident(i).replica;
             if (replica.progress().committed != committed || replica.retained_operations() != 2 ||
                 value(replica.view(), generated::field_aHealth) != 0 ||
                 value(replica.view(), generated::field_bHealth) != 0 ||
@@ -324,9 +325,9 @@ class Field {
 
 void partitioned_combat(bool late, std::chrono::milliseconds delay, bool reverse, bool impaired) {
     Field field(delay, reverse, impaired);
-    auto& root = field.board(0);
-    auto& a = field.board(1);
-    auto& b = field.board(2);
+    auto& root = field.resident(0);
+    auto& a = field.resident(1);
+    auto& b = field.resident(2);
     if (late)
         field.at(1, 0, Seal{.timestamp = 8});
 
@@ -367,7 +368,7 @@ void partitioned_combat(bool late, std::chrono::milliseconds delay, bool reverse
     const auto learned = *a.learned_environment;
     require(now < learned + 249, "radio converges before the first catch-up tick");
     for (std::size_t i = 0; i < 4; ++i) {
-        const auto& replica = *field.board(i).replica;
+        const auto& replica = *field.resident(i).replica;
         require(replica.committed_id(0) == environment_id && replica.committed_view() == root.replica->committed_view(),
                 "receipt of the attack cannot rewrite the environmental committed prefix");
         require(value(replica.committed_view(), generated::field_bHealth) == 100,
@@ -395,17 +396,17 @@ void partitioned_combat(bool late, std::chrono::milliseconds delay, bool reverse
     std::array<State, 4> saved_state{};
     std::size_t duplicates = 0, dropped = 0;
     for (std::size_t i = 0; i < 4; ++i) {
-        auto& board = field.board(i);
-        require(board.replica->committed_id(0) == environment_id && board.replica->committed_id(1) == attack_id,
+        auto& resident = field.resident(i);
+        require(resident.replica->committed_id(0) == environment_id && resident.replica->committed_id(1) == attack_id,
                 "same immutable prefix at every replica");
-        require(board.replica->committed_view() == board.replica->view(), "all final effects are committed");
-        require(*board.replica->operation(attack_id) == attack, "reconciliation does not replace attack identity");
-        require(board.peak_datagram > 0 && board.peak_datagram <= bayou::max_datagram_bytes, "no fragmentation");
-        duplicates += board.duplicate_records;
-        dropped += board.dropped;
-        saved_progress[i] = board.replica->progress();
-        saved_state[i] = board.replica->view();
-        board.online = false;
+        require(resident.replica->committed_view() == resident.replica->view(), "all final effects are committed");
+        require(*resident.replica->operation(attack_id) == attack, "reconciliation does not replace attack identity");
+        require(resident.peak_datagram > 0 && resident.peak_datagram <= bayou::max_datagram_bytes, "no fragmentation");
+        duplicates += resident.duplicate_records;
+        dropped += resident.dropped;
+        saved_progress[i] = resident.replica->progress();
+        saved_state[i] = resident.replica->view();
+        resident.online = false;
         field.at(now + 1, i, Checkpoint{});
         field.at(now + 2, i, Restart{});
     }
@@ -415,10 +416,10 @@ void partitioned_combat(bool late, std::chrono::milliseconds delay, bool reverse
 
     field.run(now + 20);
     for (std::size_t i = 0; i < 4; ++i) {
-        const auto& board = field.board(i);
-        require(board.replica->view() == saved_state[i] && board.replica->progress() == saved_progress[i] &&
-                    *board.replica->operation(attack_id) == attack && board.display_a.hp == 0,
-                "every board recovers both deaths and attack identity from Chronicler without radio repair");
+        const auto& resident = field.resident(i);
+        require(resident.replica->view() == saved_state[i] && resident.replica->progress() == saved_progress[i] &&
+                    *resident.replica->operation(attack_id) == attack && resident.display_a.hp == 0,
+                "every resident recovers both deaths and attack identity from Chronicler without radio repair");
     }
 }
 
@@ -431,7 +432,7 @@ void healthy_duel(bool b_attacks) {
     field.at(10, attacker, Play{.code = attack});
     field.run(60);
     for (auto index : {1, 2}) {
-        const auto& replica = *field.board(index).replica;
+        const auto& replica = *field.resident(index).replica;
         require(value(replica.view(), b_attacks ? generated::field_aHealth : generated::field_bHealth) == 0 &&
                     value(replica.view(), b_attacks ? generated::field_bHealth : generated::field_aHealth) == 100 &&
                     value(replica.view(), generated::field_reconciledKills) == 0,
@@ -449,7 +450,7 @@ void dead_attacker_with_live_target() {
     field.at(35, 0, Commit{.expected = environment_id});
     field.run(50);
     field.partition(false);
-    auto& a = field.board(1);
+    auto& a = field.resident(1);
     std::uint32_t now = 50;
     while (!a.learned_environment && now < 200)
         field.run(++now);

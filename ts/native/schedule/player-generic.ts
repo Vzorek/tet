@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 
-// Host "generic" hardware: buttons press, start and stop. Scheduled events need no adapter.
+// Device type "generic": buttons press, start and stop. Scheduled events need no device adapter.
 defineAdapter<typeof player>(game => ({
   input(event) {
     if (event === "press") return game.events.press();

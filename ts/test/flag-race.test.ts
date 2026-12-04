@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { buildNativeGame } from "../analysis/native-game.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// The example of tet/docs/mini-root-games.md (step 9; tet/test/flag_race_schwi_tests.cpp plays it): a mini package of
-// execution ABI 2 whose referee is the root class, with `generic` adapters for host tests and `c3-console` adapters
-// for the bench.
+// The example of tet/docs/partial-root-games.md (step 9; tet/test/flag_race_schwi_tests.cpp plays it): a partial-root package of
+// execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `c3-console`
+// device adapters for the bench.
 const project = fileURLToPath(new URL("../../native/flag-race/tsconfig.json", import.meta.url));
 
-test("flag-race builds as a mini ABI 2 package: a claim request, a root event, and reactions to both notices", async () => {
+test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both notices", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-flag-race-"));
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
@@ -22,7 +22,7 @@ test("flag-race builds as a mini ABI 2 package: a claim request, a root event, a
       "adapter-player-generic.js", "adapter-referee-c3-console.js", "adapter-referee-generic.js", "class-1.js",
       "class-2.js", "package.bin"]);
 
-    // Header: 'G', v4, name, revision, not pausable, mini root, ABI 2.
+    // Header: 'G', v4, name, revision, not pausable, partial root, ABI 2.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "flag-race";
     assert.deepEqual([...bytes.subarray(0, 2)], [0x47, 4]);
@@ -40,7 +40,7 @@ test("flag-race builds as a mini ABI 2 package: a claim request, a root event, a
     assert.match(player, /api\.on\(4, 2\);/);
     assert.match(player, /api\.on\(5, 1\);/);
 
-    // The claim rule: first to arrive while open with 10 points wins, once. The operator's award is a root event that
+    // The claim rule: first to arrive while open with 10 points wins, once. The organizer's award is a root event that
     // contributes to the LVar and notifies the award's number.
     assert.match(referee, /api\.rule\(2, 1\);/);
     assert.match(referee, /return n\.read\(1\) >= 1 && n\.lvar\(0, n\.capture\(1, 0\)\) >= 10;\n\s*n\.set\(1, 0\);\n\s*n\.notify\(2, \[n\.capture\(1, 0\)\]\);/);

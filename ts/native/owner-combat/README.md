@@ -2,7 +2,7 @@
 
 [game.ts](game.ts) declares one player schema, instantiated per device. It does
 not declare a health field for each participant. Only the test deployment has
-a fixed four-node roster: root, A, B and C.
+a fixed four-device roster: root, A, B and C.
 
 Root records and commits an environmental death in A's history while A is
 partitioned. A can still fire using its local state. The fire records its target;
@@ -27,7 +27,7 @@ Five schedules cover normal and reversed polling, short and longer delays,
 deterministic loss/duplication/reordering, saturated background offers and reboot
 before hit delivery. Retained fire records reconstruct outgoing retries after
 reboot; the receiver deduplicates them from its journal. Gameplay retry backoff
-is 12–192 ms in this accelerated simulation, sharing the board's send budget.
+is 12–192 ms in this accelerated simulation, sharing the resident's send budget.
 There is no delivery acknowledgment or automatic retirement of those retries.
 
 The tested host configuration reports these core object sizes:

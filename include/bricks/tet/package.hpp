@@ -24,13 +24,14 @@ namespace bricks::tet {
  * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 pause (0 or 1),
  * u8 root requirement, str32 schema,
  * u16 classes x {str16 name, u16 choices x {str16 name, u16 allowed x str16}},
- * u16 bundles x {str16 class, str16 hardware, str32 code}. strN is a uN length
+ * u16 bundles x {str16 class, str16 device_type, str32 code}. strN is a uN length
  * followed by that many bytes. Version 3 inserts a u8 execution ABI after the
  * root requirement (0 = legacy, 1 = runtime Bayou JS). Versions 1 and 2 remain supported.
  */
 struct Package {
-    /// Legacy and BayouJs in versions 3 and 4; Mini (the mini runtime's generated exports) only in version 4.
-    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1, Mini = 2 };
+    /// Legacy and BayouJs in versions 3 and 4; Partial (the partial-root runtime's generated exports) only in
+    /// version 4.
+    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1, Partial = 2 };
 
     /**
      * @brief Per-device value a class declares with `configuredChoice`.
@@ -51,35 +52,35 @@ struct Package {
     };
 
     /**
-     * @brief A class bundled with its adapter for one hardware type.
+     * @brief A class bundled with its device adapter for one device type.
      */
     struct Bundle {
         std::string class_name;
-        std::string hardware;
+        std::string device_type;
         std::string code; ///< ES module importing `tet`, the firmware runtime.
     };
 
     std::string name;                        ///< Stable across versions.
     std::uint32_t revision = 0;              ///< Increases per version of the same name.
     bool allow_pause = false;                ///< Not read by any runtime; versions 1 to 3 cannot be played.
-    RootType required_root = RootType::Mini; ///< Version 1 packages default to mini.
+    RootType required_root = RootType::Partial; ///< Version 1 packages default to partial.
     Execution execution = Execution::Legacy; ///< Version 3: select the native runtime binding ABI.
     std::string schema;                      ///< State definition, as passed to `defineState`.
     std::vector<Class> classes;
     std::vector<Bundle> bundles;
 
     /**
-     * @brief Find the bundle running a class on a hardware type.
-     * @throws std::runtime_error If the class has no adapter for that hardware.
+     * @brief Find the bundle running a class on a device type.
+     * @throws std::runtime_error If the class has no device adapter for that device type.
      */
-    const Bundle& bundle(std::string_view class_name, std::string_view hardware) const {
+    const Bundle& bundle(std::string_view class_name, std::string_view device_type) const {
         const auto it = std::find_if(bundles.begin(), bundles.end(), [&](const Bundle& b) {
-            return b.class_name == class_name && b.hardware == hardware;
+            return b.class_name == class_name && b.device_type == device_type;
         });
 
         if (it == bundles.end())
-            throw std::runtime_error("class " + std::string(class_name) + " has no adapter for " +
-                                     std::string(hardware));
+            throw std::runtime_error("class " + std::string(class_name) + " has no device adapter for " +
+                                     std::string(device_type));
 
         return *it;
     }
@@ -167,7 +168,8 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
     const auto bundle_count = in.get(2);
 
     for (std::uint64_t i = 0; i < bundle_count; ++i) {
-        Package::Bundle bundle{.class_name = in.get_string(2), .hardware = in.get_string(2), .code = in.get_string(4)};
+        Package::Bundle bundle{
+            .class_name = in.get_string(2), .device_type = in.get_string(2), .code = in.get_string(4)};
 
         const auto known = std::any_of(out.classes.begin(), out.classes.end(),
                                        [&](const Package::Class& c) { return c.name == bundle.class_name; });
@@ -176,7 +178,7 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
             throw std::runtime_error("package bundle for unknown class");
 
         const auto duplicate = std::any_of(out.bundles.begin(), out.bundles.end(), [&](const Package::Bundle& b) {
-            return b.class_name == bundle.class_name && b.hardware == bundle.hardware;
+            return b.class_name == bundle.class_name && b.device_type == bundle.device_type;
         });
 
         if (duplicate)
@@ -205,19 +207,19 @@ struct PackageSource {
  * @brief Everything in a version 4 package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 mini),
- * [ABI 2: u16 max boards, at least 1], u32 setup schema hash,
+ * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 partial),
+ * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
- * u16 classes x {str16 name, u8 flags, [proxy], u8 required x u16 key index, str32 logic},
- * u16 adapters x {u16 class index, str8 hardware, str32 code}.
- * Class flags: b0 singleton, b1 owner scoped, b2 proxied. A proxied class has its card layout after the flags:
+ * u16 classes x {str16 name, u8 flags, [guest], u8 required x u16 key index, str32 logic},
+ * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter.
+ * Class flags: b0 singleton, b1 owner scoped, b2 guest. A guest class has its card layout after the flags:
  * u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry payload words,
- * u64 recorded event mask (bit e - 1 for event e). See tet/docs/proxied-devices.md#card-layout.
+ * u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
- * ascending, adapters by class index then hardware bytes. The schema hash is FNV-1a 32 over the encoded key table,
- * from its count to its last label byte; it is for diagnostics and not checked.
- * See tet/docs/distribution.md#package-format.
+ * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
+ * table, from its count to its last label byte; it is for diagnostics and not checked. See
+ * tet/docs/distribution.md#package-format.
  */
 struct PackageIndex {
     static constexpr std::size_t max_keys = 64;
@@ -278,13 +280,13 @@ struct PackageIndex {
     };
 
     /**
-     * @brief Card layout of a proxied class: a card carries its state between readers of the host classes.
+     * @brief Card layout of a guest class: a card carries its state between hosts of the host classes.
      *
      * Pages from `first_page`: a header, two state slots of `fields + targets` words and a ring of `ring` events of
-     * `entry_words` payload words each. See tet/docs/proxied-devices.md#card-layout.
+     * `entry_words` payload words each. See tet/docs/guests.md#card-layout.
      */
-    struct Proxy {
-        std::uint32_t hosts;      ///< Bit i: readers playing class index i may run this class.
+    struct Guest {
+        std::uint32_t hosts;      ///< Bit i: hosts playing class index i may run this class.
         std::uint8_t first_page;  ///< First card page used.
         std::uint8_t pages;       ///< Card pages reserved from `first_page`.
         std::uint8_t ring;        ///< Ring entries.
@@ -310,7 +312,7 @@ struct PackageIndex {
             return header_words + 2 * slot_words() + std::size_t{ring} * entry_size();
         }
 
-        bool operator==(const Proxy&) const = default;
+        bool operator==(const Guest&) const = default;
     };
 
     struct Class {
@@ -319,14 +321,14 @@ struct PackageIndex {
         bool owner_scoped;
         std::vector<std::uint16_t> required; ///< Indexes into `keys`.
         Range logic;
-        std::optional<Proxy> proxy{}; ///< Set for a proxied class, which cards carry instead of boards.
+        std::optional<Guest> guest{}; ///< Set for a guest class, which cards carry instead of residents.
 
         bool operator==(const Class&) const = default;
     };
 
     struct Adapter {
         std::uint16_t class_index;
-        std::string hardware;
+        std::string device_type;
         Range code;
 
         bool operator==(const Adapter&) const = default;
@@ -336,9 +338,10 @@ struct PackageIndex {
     std::uint32_t revision = 0;
     /// Whether the root may pause a run. A pausable game discards events made during a pause; see runtime.md.
     bool allow_pause = false;
-    RootType required_root = RootType::Mini;
-    /// BayouJs: classes run on Bayou replicas. Mini: they use the mini runtime's exports (requests, notifications,
-    /// reactions, LVars), which firmware before ABI 2 does not have. See tet/docs/game-build.md#mini-or-full.
+    RootType required_root = RootType::Partial;
+    /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
+    /// notifications, reactions, LVars), which firmware before ABI 2 does not have. See
+    /// tet/docs/game-build.md#partial-or-full.
     Package::Execution execution = Package::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
@@ -371,11 +374,11 @@ struct PackageIndex {
     }
 
     /**
-     * @brief The adapter running a class on a hardware type, or nothing if the class has none for it.
+     * @brief The device adapter running a class on a device type, or nothing if the class has none for it.
      */
-    std::optional<Range> adapter_range(std::size_t class_index, std::string_view hardware) const {
+    std::optional<Range> adapter_range(std::size_t class_index, std::string_view device_type) const {
         for (const auto& adapter : adapters) {
-            if (adapter.class_index == class_index && adapter.hardware == hardware)
+            if (adapter.class_index == class_index && adapter.device_type == device_type)
                 return adapter.code;
         }
 
@@ -385,7 +388,7 @@ struct PackageIndex {
     bool operator==(const PackageIndex&) const = default;
 };
 
-/// Reads one range of package code, such as a class's logic or one adapter.
+/// Reads one range of package code, such as a class's logic or one device adapter.
 using PackageCode = std::function<std::string(PackageIndex::Range)>;
 
 namespace detail {
@@ -558,10 +561,10 @@ inline void read_environment(RangedReader& in, PackageIndex& out) {
     }
 }
 
-/// A proxied class's card layout; its host mask is checked once every class is known.
-inline PackageIndex::Proxy read_proxy(RangedReader& in) {
+/// A guest class's card layout; its host mask is checked once every class is known.
+inline PackageIndex::Guest read_guest(RangedReader& in) {
     namespace limits = bayou::device_limits;
-    PackageIndex::Proxy proxy{.hosts = static_cast<std::uint32_t>(in.get(4)),
+    PackageIndex::Guest guest{.hosts = static_cast<std::uint32_t>(in.get(4)),
                               .first_page = static_cast<std::uint8_t>(in.get(1)),
                               .pages = static_cast<std::uint8_t>(in.get(1)),
                               .ring = static_cast<std::uint8_t>(in.get(1)),
@@ -570,16 +573,16 @@ inline PackageIndex::Proxy read_proxy(RangedReader& in) {
                               .entry_words = static_cast<std::uint8_t>(in.get(1)),
                               .recorded = in.get(8)};
 
-    const auto fits = proxy.first_page >= limits::card_first_page && proxy.used_pages() <= proxy.pages &&
-                      proxy.first_page + std::size_t{proxy.pages} <= limits::card_first_page + limits::card_pages;
-    const auto sized = proxy.ring <= limits::card_ring && proxy.fields <= limits::fields &&
-                       proxy.targets <= limits::targets && proxy.entry_words >= 1 &&
-                       proxy.entry_words <= limits::card_payload_words;
+    const auto fits = guest.first_page >= limits::card_first_page && guest.used_pages() <= guest.pages &&
+                      guest.first_page + std::size_t{guest.pages} <= limits::card_first_page + limits::card_pages;
+    const auto sized = guest.ring <= limits::card_ring && guest.fields <= limits::fields &&
+                       guest.targets <= limits::targets && guest.entry_words >= 1 &&
+                       guest.entry_words <= limits::card_payload_words;
 
-    if (!proxy.hosts || !fits || !sized || (proxy.recorded && !proxy.ring))
-        throw std::runtime_error("invalid proxied class card layout");
+    if (!guest.hosts || !fits || !sized || (guest.recorded && !guest.ring))
+        throw std::runtime_error("invalid guest class card layout");
 
-    return proxy;
+    return guest;
 }
 
 inline void read_classes(RangedReader& in, PackageIndex& out) {
@@ -593,7 +596,7 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
         const auto flags = in.get(1);
 
-        // A proxied class has no device of its own, so it cannot be the singleton.
+        // A guest class runs on no resident of its own, so it cannot be the singleton.
         if (flags > 7 || (flags & 5) == 5)
             throw std::runtime_error("invalid package class flags");
 
@@ -601,7 +604,7 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         type.owner_scoped = (flags & 2) != 0;
 
         if (flags & 4)
-            type.proxy = read_proxy(in);
+            type.guest = read_guest(in);
 
         const auto required = in.get(1);
 
@@ -630,16 +633,16 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         out.classes.push_back(std::move(type));
     }
 
-    // A card runs on readers that play a class of their own, never on another proxied class's cards.
+    // A card runs on hosts that play a class of their own, never on another guest class's cards.
     for (const auto& type : out.classes) {
-        if (!type.proxy)
+        if (!type.guest)
             continue;
 
         for (std::size_t host = 0; host < 32; ++host) {
-            const auto selected = (type.proxy->hosts >> host) & 1;
+            const auto selected = (type.guest->hosts >> host) & 1;
 
-            if (selected && (host >= out.classes.size() || out.classes[host].proxy))
-                throw std::runtime_error("invalid proxied class hosts");
+            if (selected && (host >= out.classes.size() || out.classes[host].guest))
+                throw std::runtime_error("invalid guest class hosts");
         }
     }
 }
@@ -648,27 +651,27 @@ inline void read_adapters(RangedReader& in, PackageIndex& out) {
     const auto count = in.get(2);
 
     if (count > PackageIndex::max_adapters)
-        throw std::runtime_error("package adapter capacity exceeded");
+        throw std::runtime_error("package device adapter capacity exceeded");
 
     for (std::uint64_t i = 0; i < count; ++i) {
         PackageIndex::Adapter adapter{
-            .class_index = static_cast<std::uint16_t>(in.get(2)), .hardware = in.get_string(1), .code = {}};
+            .class_index = static_cast<std::uint16_t>(in.get(2)), .device_type = in.get_string(1), .code = {}};
         adapter.code = in.skip_string(4);
 
         if (adapter.class_index >= out.classes.size())
-            throw std::runtime_error("package adapter for unknown class");
+            throw std::runtime_error("package device adapter for unknown class");
 
-        if (adapter.hardware.empty())
-            throw std::runtime_error("package adapter without hardware");
+        if (adapter.device_type.empty())
+            throw std::runtime_error("package device adapter without device type");
 
-        // Unique and in order, so that a hardware type has at most one adapter per class.
+        // Unique and in order, so that a device type has at most one device adapter per class.
         if (!out.adapters.empty()) {
             const auto& previous = out.adapters.back();
-            const auto ordered = std::pair(previous.class_index, std::string_view(previous.hardware)) <
-                                 std::pair(adapter.class_index, std::string_view(adapter.hardware));
+            const auto ordered = std::pair(previous.class_index, std::string_view(previous.device_type)) <
+                                 std::pair(adapter.class_index, std::string_view(adapter.device_type));
 
             if (!ordered)
-                throw std::runtime_error("package adapters are duplicate or unsorted");
+                throw std::runtime_error("package device adapters are duplicate or unsorted");
         }
 
         out.adapters.push_back(std::move(adapter));
@@ -718,7 +721,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     const auto execution = in.get(1);
 
     if (execution != static_cast<std::uint8_t>(Package::Execution::BayouJs) &&
-        execution != static_cast<std::uint8_t>(Package::Execution::Mini))
+        execution != static_cast<std::uint8_t>(Package::Execution::Partial))
         throw std::runtime_error("unsupported package execution ABI");
 
     out.execution = static_cast<Package::Execution>(execution);

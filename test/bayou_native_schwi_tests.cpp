@@ -53,7 +53,7 @@ struct Commit {
     std::optional<bayou::OperationId> id;
 };
 
-struct Board {
+struct Resident {
     using Chronicler = bricks::chronicler::Chronicler;
 
     bayou::Origin origin;
@@ -72,7 +72,7 @@ struct Board {
     std::size_t compact_contributions = 0;
     std::size_t restarts = 0;
 
-    explicit Board(bayou::Origin index)
+    explicit Resident(bayou::Origin index)
         : origin(index), scheduler(epoch.epoch, origin, timing, application.resolve_stable), transport(address(origin)),
           router(transport) {
         application_restart();
@@ -182,15 +182,15 @@ struct Board {
     }
 };
 
-template <class Event> auto on_board() {
-    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Board>& board, const Event& event) {
-        board->bind(context);
-        board->handle(event);
+template <class Event> auto on_resident() {
+    return schwi::on<Event>([](schwi::Context& context, std::unique_ptr<Resident>& resident, const Event& event) {
+        resident->bind(context);
+        resident->handle(event);
     });
 }
 
 class Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
 
   public:
     Field(std::chrono::milliseconds delivery_delay, bool reverse_tick_order)
@@ -200,12 +200,13 @@ class Field {
                           .delivery_delay = delivery_delay,
                       }}) {
         const auto device = simulation.add_device_class(
-            [next = bayou::Origin{0}]() mutable { return std::make_unique<Board>(next++); }, on_board<Poll>(),
-            on_board<Submit>(), on_board<Seal>(), on_board<Checkpoint>(), on_board<Restart>(), on_board<Commit>(),
+            [next = bayou::Origin{0}]() mutable { return std::make_unique<Resident>(next++); }, on_resident<Poll>(),
+            on_resident<Submit>(), on_resident<Seal>(), on_resident<Checkpoint>(), on_resident<Restart>(),
+            on_resident<Commit>(),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& context, std::unique_ptr<Board>& board, const schwi::PacketReceived& event) {
-                    board->bind(context);
-                    board->transport.handle_radio_receive(event.payload);
+                [](schwi::Context& context, std::unique_ptr<Resident>& resident, const schwi::PacketReceived& event) {
+                    resident->bind(context);
+                    resident->transport.handle_radio_receive(event.payload);
                 }));
         for (auto index = 0; index < 2; ++index)
             nodes.push_back(simulation.add_device(device));
@@ -232,7 +233,7 @@ class Field {
         simulation.set_position(nodes[1], {.x = disconnected ? 50.0 : 5.0, .y = 0.0});
     }
 
-    Board& board(std::size_t index) {
+    Resident& resident(std::size_t index) {
         return *simulation.state(nodes[index]);
     }
 
@@ -260,8 +261,8 @@ void run_game(std::chrono::milliseconds delay, bool reverse_tick_order) {
     field.at(26, 0, Checkpoint{});
     field.run(30);
 
-    auto& authority = field.board(0);
-    auto& follower = field.board(1);
+    auto& authority = field.resident(0);
+    auto& follower = field.resident(1);
     require(field_value(authority.replica->view(), generated::field_purchases) == 1 &&
                 field_value(follower.replica->view(), generated::field_purchases) == 1,
             "partitioned spends both apply tentatively");
@@ -293,25 +294,25 @@ void run_game(std::chrono::milliseconds delay, bool reverse_tick_order) {
 
     const auto expected_progress = bayou::Progress<2>{.received = {2, 2}, .committed = 4, .sealed = {12, 12}};
     const auto expected_state = State{1, 1, 0};
-    for (auto* board : {&authority, &follower}) {
-        require(board->replica->progress() == expected_progress,
+    for (auto* resident : {&authority, &follower}) {
+        require(resident->replica->progress() == expected_progress,
                 "operations, authority commits and origin seals converge");
-        require(board->replica->view() == expected_state && board->replica->committed_view() == expected_state,
+        require(resident->replica->view() == expected_state && resident->replica->committed_view() == expected_state,
                 "generated game converges on one purchase and one reconciled spend");
-        require(board->replica->stable_value(factory) == 1 && board->replica->stable_value(visits) == 1,
+        require(resident->replica->stable_value(factory) == 1 && resident->replica->stable_value(visits) == 1,
                 "permanent factory and visit effects converge without duplicate increments");
-        require(board->sent > 0 && board->peak_datagram <= Codec::max_packet_bytes,
+        require(resident->sent > 0 && resident->peak_datagram <= Codec::max_packet_bytes,
                 "native packets stay within their compiled bound");
-        require(board->compact_contributions > 0, "both deployed peers send optimized generated effects");
+        require(resident->compact_contributions > 0, "both deployed peers send optimized generated effects");
     }
 
     field.at(191, 0, Checkpoint{});
     field.at(192, 0, Restart{});
     field.at(192, 1, Restart{});
     field.run(220);
-    for (auto* board : {&authority, &follower})
-        require(board->replica->progress() == expected_progress && board->replica->view() == expected_state &&
-                    board->replica->stable_value(factory) == 1 && board->replica->stable_value(visits) == 1,
+    for (auto* resident : {&authority, &follower})
+        require(resident->replica->progress() == expected_progress && resident->replica->view() == expected_state &&
+                    resident->replica->stable_value(factory) == 1 && resident->replica->stable_value(visits) == 1,
                 "restart restores committed application state, causal progress and stable ledger");
 
     require(authority.restarts == 3 && follower.restarts == 2,

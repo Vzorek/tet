@@ -1,4 +1,4 @@
-/** A text gauge; adapters may import ordinary helper modules and npm packages. */
+/** A text gauge; device adapters may import ordinary helper modules and npm packages. */
 export function gauge(value: number, max: number, width = 10): string {
   const filled = Math.round((value / max) * width);
   let text = "";

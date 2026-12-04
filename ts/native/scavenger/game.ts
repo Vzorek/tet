@@ -26,11 +26,11 @@ const explore = sequence(
 player.registerEvent("explore", rolls, player.state.health.atLeast(1), explore, explore);
 
 // The test triggers this environment input by time; it changes only this
-// player's state. Event dissemination belongs to the surrounding runtime.
+// player device's state. Event dissemination belongs to the surrounding runtime.
 const storm = player.state.health.subtractClamped(player.info.maxHealth);
 player.registerEvent("storm", player.state.health.atLeast(0), storm, storm);
 
-// Each player's discovery count grows monotonically and is visible globally.
+// Each player device's discovery count grows monotonically and is visible globally.
 player.registerEvent("discover", player.state.discoveries.add(1));
 
 export default definePackage({ root: "full", classes: [player] });

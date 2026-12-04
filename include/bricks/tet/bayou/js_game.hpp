@@ -21,13 +21,13 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief Time as one board sees it while it handles hardware input or renders. Never replicated.
+ * @brief Time as one device sees it while it handles hardware input or renders. Never replicated.
  *
  * Rules never read it: a timed event records the game time once, and replay reads that record.
  */
-struct BoardTime {
-    std::uint64_t now = 0;  ///< The board's local clock in ms, a hardware value.
-    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this board's timeline.
+struct DeviceTime {
+    std::uint64_t now = 0;  ///< The device's local clock in ms, a hardware value.
+    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this device's timeline.
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
@@ -40,8 +40,8 @@ struct FieldDescription {
     std::uint32_t min = 0;
 };
 
-/// A mini-runtime LVar: its field, how it joins, its slots (a KeyedCounter's key values from `first`) and a Max's
-/// declared maximum.
+/// A partial-root runtime LVar: its field, how it joins, its slots (a KeyedCounter's key values from `first`) and a
+/// Max's declared maximum.
 struct LvarDescription {
     FieldDescription field{};
     LvarKind kind = LvarKind::Counter;
@@ -58,12 +58,12 @@ struct ComponentDescription {
 };
 
 /**
- * @brief Values a mini-runtime rule reads from outside its class's state.
+ * @brief Values a partial-root runtime rule reads from outside its class's state.
  *
  * Codes are field codes (owner class × 65536 + field code); `slot` is a KeyedCounter's key value, else 0. What to
- * answer is the caller's: a board creating an event answers from what it has heard; one replaying a journaled event
+ * answer is the caller's: a device creating an event answers from what it has heard; one replaying a journaled event
  * answers LVar thresholds with the largest value, since a threshold that held stays true; a root replays the values
- * its record holds. See tet/docs/mini-root-games.md.
+ * its record holds. See tet/docs/partial-root-games.md.
  */
 class Reads {
   public:
@@ -72,12 +72,12 @@ class Reads {
     /// The joined value of LVar `code` at `slot`.
     virtual std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const = 0;
 
-    /// The max or sum of neighborhood field `code` over the owners in reach, other than this board.
+    /// The max or sum of neighborhood field `code` over the owners in reach, other than this device.
     virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const = 0;
 };
 
 /**
- * @brief Receives what a mini-runtime rule emits while it runs.
+ * @brief Receives what a partial-root runtime rule emits while it runs.
  *
  * Calls arrive during `JsGame::execute`. Unless that returns `Applied`, the receiver drops the requests and
  * notifications it got from that call. LVar reads are reported whatever the outcome, since a root records them with
@@ -87,7 +87,7 @@ class Effects {
   public:
     virtual ~Effects() = default;
 
-    /// A board's request of `type` to the root, its data in capture-name order.
+    /// A device's request of `type` to the root, its data in capture-name order.
     virtual void request(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
 
     /// The root's notification of `type`, its data in capture-name order.
@@ -98,11 +98,12 @@ class Effects {
 };
 
 /**
- * @brief A notice that a full game's board class has no reaction to, as an operation of the board's own history.
+ * @brief A notice that a device class of a game with a full root has no reaction to, as an operation of the device's
+ * own history.
  *
- * A board turns every notice it applies into an operation, so its history holds the largest notice number applied
+ * A device turns every notice it applies into an operation, so its history holds the largest notice number applied
  * (`JsGame::notices`). Payload: word 0 is `marker | type`, word 1 the notice number, the rest zero. Event codes never
- * set b30, and card reports set b31. See tet/docs/mini-root-games.md#notifications-in-full-root-games.
+ * set b30, and card reports set b31. See tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root.
  */
 struct NoticeMark {
     static constexpr std::uint32_t marker = 0x4000'0000;
@@ -113,10 +114,10 @@ struct NoticeMark {
 };
 
 /**
- * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
+ * Runtime-loaded game logic, with an optional device adapter. Template arguments
  * are firmware capacity limits, never game schemas. Only compiler-generated
  * deterministic handlers may be installed; this is not a verifier for arbitrary
- * JavaScript callbacks. Logic and adapter register in two sealed phases; see
+ * JavaScript callbacks. Logic and device adapter register in two sealed phases; see
  * tet/docs/bayou-runtime.md#native-execution-boundary.
  *
  * The instance must outlive its applications and is serialized with their
@@ -133,15 +134,17 @@ class JsGame {
     // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
     // not a claim about whole-device RAM (bindings and replicas add overhead).
     static constexpr std::size_t arena_bytes = 6144 * sizeof(JSWord);
-    /// Words of a mini-runtime record after its code; see `device_limits::record_words`.
+    /// Words of a partial-root runtime record after its code; see `device_limits::record_words`.
     static constexpr std::size_t record_words = device_limits::record_words;
     using RecordWords = std::span<std::uint32_t, record_words>;
 
-    /// What a mini-runtime record runs: a class event, the root's rule for a request, or a reaction to a notification.
+    /// What a partial-root runtime record runs: a class event, the root's rule for a request, or a reaction to a
+    /// notification.
     enum class Entry : std::uint8_t { Event, Request, Reaction };
 
     /**
-     * @brief One mini-runtime input: an event code, a request type or a notification type, and the record's words.
+     * @brief One partial-root runtime input: an event code, a request type or a notification type, and the record's
+     * words.
      *
      * `words` are what follows the code in the record: recorded inputs, recorded reads and, for a timed entry, the
      * game time; exactly as many as the entry declares.
@@ -163,7 +166,7 @@ class JsGame {
         }
 
         bool operator()(const State& state, const Payload& payload, const ExecutionContext& context) const {
-            // A card report rides in its reader's history and is never executed.
+            // A card report rides in its host's history and is never executed.
             if (CardReport::marks(payload[0]))
                 return CardReport::decode(payload).has_value();
 
@@ -240,8 +243,8 @@ class JsGame {
 
     /**
      * @param logic Generated game logic. It may register only logic: configure, field, target, event,
-     * captureDefinition and install. Registration of logic is sealed before the adapter runs.
-     * @param adapter Hardware adapter, if any. It may register only adapter and renderer.
+     * captureDefinition and install. Registration of logic is sealed before the device adapter runs.
+     * @param adapter Device adapter, if any. It may register only `adapter` and `renderer`.
      * @throws std::runtime_error If either throws, calls the other phase's exports, or the logic is incomplete.
      */
     JsGame(const std::string& logic, const std::optional<std::string>& adapter, std::size_t memory_limit = arena_bytes)
@@ -293,12 +296,13 @@ class JsGame {
         return m_event_count;
     }
 
-    /// The execution ABI the logic declared: 1 runs on Bayou replicas, 2 in the mini runtime.
+    /// The execution ABI the logic declared: 1 runs on Bayou replicas, 2 in the partial-root runtime.
     std::uint32_t abi() const {
         return m_abi;
     }
 
-    /// Words of this class's own LVar components, kept in the state right after its scalar fields (mini runtime).
+    /// Words of this class's own LVar components, kept in the state right after its scalar fields (partial-root
+    /// runtime).
     std::size_t component_count() const {
         return m_component_count;
     }
@@ -319,12 +323,12 @@ class JsGame {
         throw std::out_of_range("no such LVar component");
     }
 
-    /// Whether this class has a reaction to notification `type` (mini runtime).
+    /// Whether this class has a reaction to notification `type` (partial-root runtime).
     bool reacts(std::uint32_t type) const {
         return find(Entry::Reaction, type).has_value();
     }
 
-    /// Whether this class is the root class with a rule for request `type` (mini runtime).
+    /// Whether this class is the root class with a rule for request `type` (partial-root runtime).
     bool rules(std::uint32_t type) const {
         return find(Entry::Request, type).has_value();
     }
@@ -332,7 +336,7 @@ class JsGame {
     /**
      * Data words of request `type` (`Entry::Request`) or notification `type` (`Entry::Reaction`), or nothing if the
      * class does not know the type: the root class's rule gives a request's, a sender's layout otherwise; every class
-     * registers every notification's (mini runtime). What frame decoders need, as frames carry no data counts.
+     * registers every notification's (partial-root runtime). What frame decoders need, as frames carry no data counts.
      */
     std::optional<std::size_t> data_words(Entry entry, std::uint32_t type) const {
         if (entry == Entry::Request) {
@@ -353,9 +357,9 @@ class JsGame {
         return describe(m_target_definitions.at(index));
     }
 
-    /// Monotonic field `index` as a mini-runtime LVar.
+    /// Monotonic field `index` as a partial-root runtime LVar.
     LvarDescription lvar_description(std::size_t index) const {
-        if (m_abi != mini_abi || index >= m_target_count)
+        if (m_abi != partial_abi || index >= m_target_count)
             throw std::out_of_range("no such LVar");
 
         const auto& lvar = m_lvars[index];
@@ -366,15 +370,17 @@ class JsGame {
                 .max = m_target_definitions[index].field.bounds.max};
     }
 
-    /// Full game: the largest notice number a history's `state` holds, a hidden word after the scalar fields.
+    /// Game with a full root: the largest notice number a history's `state` holds, a hidden word after the scalar
+    /// fields.
     std::uint32_t notices(const State& state) const {
         return notified() ? state[m_field_count] : 0;
     }
 
     /**
-     * Full game, board: notice `number` of `type` with `data` as an operation of the board's own history. With a
-     * reaction it is the reaction's code, the number, the data and, if the reaction schedules, `game_time`; without
-     * one a `NoticeMark`. Nothing if this class does not know the notification or `data` does not match its layout.
+     * Game with a full root, device: notice `number` of `type` with `data` as an operation of the device's own history.
+     * With a reaction it is the reaction's code, the number, the data and, if the reaction schedules, `game_time`;
+     * without one a `NoticeMark`. Nothing if this class does not know the notification or `data` does not match its
+     * layout.
      */
     std::optional<Payload> notice(std::uint32_t number, std::uint32_t type, std::span<const std::uint32_t> data,
                                   std::uint32_t game_time) const {
@@ -418,14 +424,15 @@ class JsGame {
     }
 
     // Resolve each owner's setup independently. The loaded class never retains
-    // a player's baseline, setup row, MAC or external environment values.
+    // a device's baseline, setup row, MAC or external environment values.
     State initial(const SetupContext& setup = {}, std::span<const SetupEntry> external = {}) const {
         State result{};
         for (std::size_t i = 0; i < m_field_count; ++i)
             result[i] = setup_value(m_fields[i], setup, external);
 
-        // A class's own LVar components follow (mini runtime). A local monotonic field is its own only component and
-        // starts from its setup; a component of an environment field starts at 0, the root's start value being apart.
+        // A class's own LVar components follow (partial-root runtime). A local monotonic field is its own only
+        // component and starts from its setup; a component of an environment field starts at 0, the root's start value
+        // being apart.
         for (std::size_t i = 0; i < m_target_count; ++i) {
             const auto& lvar = m_lvars[i];
             if (lvar.component != no_component && !m_target_definitions[i].external)
@@ -499,12 +506,12 @@ class JsGame {
     }
 
     /**
-     * Hardware adapters record input words once; replay never invokes them. The adapter is called as
-     * `adapter(event, now)` and can read the board's game time; a timed event records that game time. A proxied
-     * class's adapter runs on a reader during a tap and is called as `adapter(event, now, host)`, where `host` is
-     * the reader's owner id.
+     * Device adapters record input words once; replay never invokes them. The event translation function (the
+     * `adapter` export) is called as `adapter(event, now)` and can read the device's game time; a timed event records
+     * that game time. A guest class's event translation function runs on a host during a visit and is called as
+     * `adapter(event, now, host)`, where `host` is the host's owner id.
      */
-    std::optional<Payload> input(const std::string& event, const State& state, BoardTime time,
+    std::optional<Payload> input(const std::string& event, const State& state, DeviceTime time,
                                  std::optional<std::uint32_t> host = std::nullopt) {
         if (!m_adapter)
             return std::nullopt;
@@ -522,23 +529,23 @@ class JsGame {
             return std::nullopt;
 
         if (values.length() > Words)
-            throw std::runtime_error("adapter input exceeds packet capacity");
+            throw std::runtime_error("event translation input exceeds packet capacity");
 
         Payload payload{};
         for (std::uint32_t i = 0; i < values.length(); ++i)
             payload[i] = word(values.template get<double>(i));
 
-        // Recorded times follow the inputs; an adapter cannot supply them, nor make a reaction.
+        // Recorded times follow the inputs; the event translation function cannot supply them, nor make a reaction.
         if (!valid_payload(payload) || m_events[payload[0] - 1].entry != Entry::Event ||
             (reserved_words(payload) && values.length() > input_end(payload)))
-            throw std::runtime_error("invalid adapter event payload");
+            throw std::runtime_error("invalid event payload from the event translation function");
 
         return record_time(payload, time.game);
     }
 
     /**
      * Write the game time into a timed event's time word; any other payload is returned unchanged.
-     * Every local submission passes through `record`, so the recorded time is always the creating board's.
+     * Every local submission passes through `record`, so the recorded time is always the creating device's.
      */
     Payload record_time(Payload payload, std::uint32_t game_time) const {
         if (const auto index = recorded_time_word(payload); index < Words)
@@ -548,7 +555,7 @@ class JsGame {
     }
 
     /**
-     * Write what the creating board records: its game time into a timed event, and, in a pausable game, which
+     * Write what the creating device records: its game time into a timed event, and, in a pausable game, which
      * discards events made while paused, the session clock into every event. See tet/docs/runtime.md#paused-events.
      */
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
@@ -600,7 +607,7 @@ class JsGame {
     }
 
     /**
-     * The scheduled event that is due at this game time, as its board submits it: the one whose due-time field holds
+     * The scheduled event that is due at this game time, as its device submits it: the one whose due-time field holds
      * the earliest nonzero time not after `game_time`. Its guard and recorded time are checked like any event's.
      */
     std::optional<Payload> due(const State& state, std::uint32_t game_time) const {
@@ -632,7 +639,7 @@ class JsGame {
      * `renderer(paused, now)`. The pause, `now` and the game time are presentation context only;
      * actions and replay never receive them.
      */
-    std::string render(const State& state, bool paused, BoardTime time) {
+    std::string render(const State& state, bool paused, DeviceTime time) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
@@ -643,12 +650,13 @@ class JsGame {
     }
 
     /**
-     * Mini runtime: hardware input as a complete event record in `out`, or nothing if the adapter ignores it. The
-     * adapter returns the event code and its inputs as for `input`; the board then records its reads and, for a timed
-     * event, its game time. Replay never calls the adapter.
-     * @throws std::runtime_error If the adapter returns an invalid event or supplies words that the board records.
+     * Partial-root runtime: hardware input as a complete event record in `out`, or nothing if the event translation
+     * function (the `adapter` export) ignores it. It returns the event code and its inputs as for `input`; the device
+     * then records its reads and, for a timed event, its game time. Replay never calls it.
+     * @throws std::runtime_error If the event translation function returns an invalid event or supplies words that
+     * the device records.
      */
-    std::optional<Call> input(const std::string& event, const State& state, BoardTime time, const Reads& reads,
+    std::optional<Call> input(const std::string& event, const State& state, DeviceTime time, const Reads& reads,
                               RecordWords out) {
         if (!m_adapter)
             return std::nullopt;
@@ -667,7 +675,7 @@ class JsGame {
 
             const auto code = word(values.template get<double>(0u));
             if (code == 0 || code > m_event_count || values.length() - 1 > adapter_words(m_events[code - 1]))
-                throw std::runtime_error("invalid adapter event payload");
+                throw std::runtime_error("invalid event payload from the event translation function");
 
             for (std::uint32_t i = 1; i < values.length(); ++i)
                 out[i - 1] = word(values.template get<double>(i));
@@ -677,14 +685,14 @@ class JsGame {
         }
 
         if (!call)
-            throw std::runtime_error("invalid adapter event payload");
+            throw std::runtime_error("invalid event payload from the event translation function");
 
         return call;
     }
 
     /**
-     * Mini runtime: the scheduled event due at this game time as a complete record in `out`, as `due` finds it.
-     * A due event records no adapter inputs, only its reads and its game time.
+     * Partial-root runtime: the scheduled event due at this game time as a complete record in `out`, as `due` finds it.
+     * A due event records no inputs from the event translation function, only its reads and its game time.
      */
     std::optional<Call> due(const State& state, std::uint32_t game_time, const Reads& reads, RecordWords out) const {
         const auto payload = due(state, game_time);
@@ -695,8 +703,9 @@ class JsGame {
     }
 
     /**
-     * Mini runtime: the reaction to notice `type` with `data`, as the record its board replays, or nothing if this
-     * class does not react to it. A reaction that schedules records the board's game time when it applied the notice.
+     * Partial-root runtime: the reaction to notice `type` with `data`, as the record its device replays, or nothing if
+     * this class does not react to it. A reaction that schedules records the device's game time when it applied the
+     * notice.
      */
     std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> data, std::uint32_t game_time,
                                  RecordWords out) const {
@@ -713,18 +722,19 @@ class JsGame {
     }
 
     /**
-     * Mini runtime: run one record on `state`, its guard and then its action, as the board or root that owns the state.
+     * Partial-root runtime: run one record on `state`, its guard and then its action, as the device or root that owns
+     * the state.
      *
      * Random captures draw from `context` as in Bayou (owner identity and local sequence). LVar thresholds read
      * `reads`; requests, notifications and LVar reads go to `effects` while the call runs (see `Effects`). A
      * contribution changes the class's own component words in `state`, so it is journaled with the record.
-     * @throws std::runtime_error If this is not a mini-runtime class, or the logic throws or times out; `state` is
-     * then unchanged.
+     * @throws std::runtime_error If this is not a partial-root runtime class, or the logic throws or times out; `state`
+     * is then unchanged.
      */
     Outcome execute(State& state, const Call& call, const ExecutionContext& context, const Reads& reads,
                     Effects& effects) {
-        if (m_abi != mini_abi)
-            throw std::runtime_error("not a mini-runtime class");
+        if (m_abi != partial_abi)
+            throw std::runtime_error("not a partial-root runtime class");
 
         const auto index = find(call.entry, call.code);
         if (!index || !valid_words(m_events[*index], call.words))
@@ -762,7 +772,8 @@ class JsGame {
     }
 
   private:
-    /// Logic registers first and is sealed before the adapter runs, so the adapter cannot add or replace logic.
+    /// Logic registers first and is sealed before the device adapter runs, so the device adapter cannot add or replace
+    /// logic.
     enum class Phase { Logic, Adapter, Sealed };
 
     struct Definition {
@@ -776,15 +787,16 @@ class JsGame {
     static constexpr std::uint16_t no_component = 0xffff;
     static constexpr std::size_t no_entry = static_cast<std::size_t>(-1);
     static constexpr std::uint32_t bayou_abi = 1;
-    static constexpr std::uint32_t mini_abi = 2;
+    static constexpr std::uint32_t partial_abi = 2;
 
-    /// An entry of the handler: a class event, or (mini runtime) a request rule or a reaction, after the events.
+    /// An entry of the handler: a class event, or (partial-root runtime) a request rule or a reaction, after the
+    /// events.
     struct Event {
         StableContribution stable{};
         std::uint16_t capture_begin = 0;
         std::uint16_t capture_count = 0;
         std::uint16_t input_words = 0;
-        std::uint16_t observed = 0;             ///< Recorded reads among the input words, after the adapter's.
+        std::uint16_t observed = 0;             ///< Recorded reads among the input words, after the `adapter` export's.
         std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
         bool reject_on_submit = false;
         bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
@@ -792,7 +804,8 @@ class JsGame {
         std::uint8_t type = 0; ///< The request or notification type of a rule or reaction.
     };
 
-    /// A monotonic field in the mini runtime: how it joins, its slots and where this class keeps its own component.
+    /// A monotonic field in the partial-root runtime: how it joins, its slots and where this class keeps its own
+    /// component.
     struct Lvar {
         LvarKind kind = LvarKind::Counter;
         std::uint32_t first = 0;                ///< A KeyedCounter's first slot (key value); 0 otherwise.
@@ -800,7 +813,7 @@ class JsGame {
         std::uint16_t component = no_component; ///< State index of this class's component at slot `first`.
     };
 
-    /// A recorded read: the board writes the word of capture `capture` when it creates the event.
+    /// A recorded read: the device writes the word of capture `capture` when it creates the event.
     struct Read {
         std::uint16_t capture = 0; ///< Index into the class's capture definitions.
         Observation kind = Observation::Environment;
@@ -821,7 +834,7 @@ class JsGame {
     // Clears borrowed transaction pointers even when JS throws or times out.
     class Invocation {
       public:
-        /// @param game_time The board's game time, given only to adapters and renderers.
+        /// @param game_time The device's game time, given only to event translation functions and renderers.
         Invocation(JsGame& game, State& state, std::optional<std::uint32_t> game_time = std::nullopt) : m_game(game) {
             game.m_state = &state;
             game.m_game_time = game_time;
@@ -869,10 +882,10 @@ class JsGame {
     State* m_state = nullptr;
     std::size_t m_entry = no_entry;           ///< The entry running, while one runs.
     std::span<const std::uint32_t> m_words{}; ///< Its recorded words, after its code.
-    const Reads* m_reads = nullptr;           ///< Set only while a mini-runtime record runs.
+    const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
     Effects* m_effects = nullptr;
     ExecutionContext m_context{};
-    std::optional<std::uint32_t> m_game_time; ///< Set only while an adapter or renderer runs.
+    std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
@@ -890,10 +903,10 @@ class JsGame {
             throw std::runtime_error("game registration is sealed");
 
         if (m_phase != phase && phase == Phase::Logic)
-            throw std::runtime_error("adapters may register only adapter and renderer");
+            throw std::runtime_error("a device adapter may register only `adapter` and `renderer`");
 
         if (m_phase != phase)
-            throw std::runtime_error("game logic cannot register an adapter or renderer");
+            throw std::runtime_error("game logic cannot register `adapter` or `renderer`");
     }
 
     /// Nine words, or ten with the scope; code built before scopes were emitted declares none, which reads as local
@@ -958,7 +971,7 @@ class JsGame {
 
     void install(jac::Module& module) {
         jac::FunctionFactory ff(m_machine.context());
-        // Logic for the mini runtime passes ABI 2 third; Bayou logic passes nothing, which reads as ABI 1.
+        // Logic for the partial-root runtime passes ABI 2 third; Bayou logic passes nothing, which reads as ABI 1.
         module.addExport("configure", ff.newFunction([this](bool owner, double code, jac::Value abi) {
             registration(Phase::Logic);
             if (m_configured)
@@ -969,7 +982,7 @@ class JsGame {
                 throw std::runtime_error("invalid class code");
 
             m_abi = abi.isUndefined() ? bayou_abi : word(abi.to<double>());
-            if (m_abi != bayou_abi && m_abi != mini_abi)
+            if (m_abi != bayou_abi && m_abi != partial_abi)
                 throw std::runtime_error("unsupported logic ABI");
 
             m_configured = true;
@@ -984,7 +997,7 @@ class JsGame {
             m_fields[index] = read_definition(data);
             ++m_field_count;
         }));
-        // Bayou: target(definition, kind), a flag (0) or counter (2) in the stable ledger. Mini runtime:
+        // Bayou: target(definition, kind), a flag (0) or counter (2) in the stable ledger. Partial-root runtime:
         // target(definition, kind, first, slots, own) with the LvarKind codes; a KeyedCounter has `slots` slots from
         // key value `first`, and `own` gives this class component words in its state, after the scalar fields.
         module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind, jac::Value first,
@@ -992,16 +1005,16 @@ class JsGame {
             registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
             const auto kind = word(raw_kind);
-            const auto mini = m_abi == mini_abi;
-            if (index != m_target_count || index >= Targets || (!mini && kind != 0 && kind != 2) ||
-                kind > static_cast<std::uint32_t>(LvarKind::Keyed) || mini == first.isUndefined())
+            const auto partial = m_abi == partial_abi;
+            if (index != m_target_count || index >= Targets || (!partial && kind != 0 && kind != 2) ||
+                kind > static_cast<std::uint32_t>(LvarKind::Keyed) || partial == first.isUndefined())
                 throw std::runtime_error("target capacity or kind");
 
             m_target_definitions[index] = read_definition(data);
             if (kind == 0 && m_target_definitions[index].field.bounds.max > 1)
                 throw std::runtime_error("invalid flag baseline");
 
-            if (mini)
+            if (partial)
                 m_lvars[index] = lvar(static_cast<LvarKind>(kind), word(first.to<double>()), word(slots.to<double>()),
                                       own.to<bool>(), m_target_definitions[index]);
             else
@@ -1015,11 +1028,11 @@ class JsGame {
             const auto authorization = word(auth);
             const auto destination = word(target);
             const auto dependency = word(threshold);
-            // Events come first; a mini-runtime class's rules and reactions follow them.
+            // Events come first; a partial-root runtime class's rules and reactions follow them.
             if (word(code) != m_entry_count + 1 || m_entry_count != m_event_count || m_entry_count == Events ||
                 authorization > 2 ||
                 (authorization == 0 && (destination != no_target || word(value) != 0 || dependency != no_target)) ||
-                (authorization != 0 && (destination >= m_target_count || m_abi == mini_abi)) ||
+                (authorization != 0 && (destination >= m_target_count || m_abi == partial_abi)) ||
                 (dependency != no_target && dependency >= m_target_count) ||
                 (authorization == 1 && dependency != no_target) || (authorization == 2 && dependency == no_target))
                 throw std::runtime_error("invalid event descriptor");
@@ -1033,18 +1046,18 @@ class JsGame {
                                          .reject_on_submit = reject};
             ++m_event_count;
         }));
-        // Mini runtime: the next entry is the root class's rule for request `type`; captures are its data.
+        // Partial-root runtime: the next entry is the root class's rule for request `type`; captures are its data.
         module.addExport("rule", ff.newFunction([this](double code, double type) {
             registration(Phase::Logic);
             add_entry(word(code), Entry::Request, word(type));
         }));
-        // Mini runtime: the next entry is this class's reaction to notification `type`; captures are its data.
+        // Partial-root runtime: the next entry is this class's reaction to notification `type`; captures are its data.
         module.addExport("on", ff.newFunction([this](double code, double type) {
             registration(Phase::Logic);
             add_entry(word(code), Entry::Reaction, word(type));
         }));
-        // Full game: the last event is this class's reaction to notification `type`, an operation of its history whose
-        // first recorded word is the notice number and whose others are the notification's data.
+        // Game with a full root: the last event is this class's reaction to notification `type`, an operation of its
+        // history whose first recorded word is the notice number and whose others are the notification's data.
         module.addExport("reaction", ff.newFunction([this](double event, double type) {
             registration(Phase::Logic);
             const auto code = word(type);
@@ -1082,12 +1095,13 @@ class JsGame {
                                         .payload_word = word(offset)};
             define_capture(capture);
         }));
-        // Mini runtime: a one-word capture of the last event that its board records after the adapter's inputs, in
-        // word order: observe(event, code, min, max, kind, field code, slot field + 1 or 0, literal slot).
+        // Partial-root runtime: a one-word capture of the last event that its device records after the inputs of the
+        // `adapter` export, in word order: observe(event, code, min, max, kind, field code, slot field + 1 or 0,
+        // literal slot).
         module.addExport("observe", ff.newFunction([this](double event, double code, double min, double max,
                                                           double kind, double field, double slot_field, double slot) {
             registration(Phase::Logic);
-            if (m_abi != mini_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+            if (m_abi != partial_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
                 m_entry_count == 0 || m_observation_count == Captures || m_events[m_entry_count - 1].timed)
                 throw std::runtime_error("recorded read ordering");
 
@@ -1111,8 +1125,9 @@ class JsGame {
             ++operation.observed;
         }));
         // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
-        // in capture-name order: message(kind, type, min, max, count). A full game's board class sends no requests and
-        // keeps one hidden word after its scalar fields for its notifications: the notice number its history holds.
+        // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
+        // no requests and keeps one hidden word after its scalar fields for its notifications: the notice number its
+        // history holds.
         module.addExport("message", ff.newFunction([this](double kind, double type, double min, double max,
                                                           double count) {
             registration(Phase::Logic);
@@ -1138,14 +1153,14 @@ class JsGame {
                 throw std::runtime_error("recorded time ordering");
 
             auto& operation = m_events[m_entry_count - 1];
-            const auto capacity = m_abi == mini_abi ? record_words + 1 : Words;
+            const auto capacity = m_abi == partial_abi ? record_words + 1 : Words;
             if (operation.timed || operation.stable.authorization != Authorization::None ||
                 operation.input_words + 2u > capacity || operation.entry == Entry::Request)
                 throw std::runtime_error("invalid recorded time descriptor");
 
             operation.timed = true;
         }));
-        // A scheduled event's board submits it once the game time reaches the time in its due field.
+        // A scheduled event's device submits it once the game time reaches the time in its due field.
         module.addExport("schedule", ff.newFunction([this](double event, double code) {
             registration(Phase::Logic);
             if (word(event) != m_entry_count || m_entry_count == 0)
@@ -1171,7 +1186,7 @@ class JsGame {
         module.addExport("adapter", ff.newFunction([this](jac::Function adapter) {
             registration(Phase::Adapter);
             if (m_adapter)
-                throw std::runtime_error("duplicate hardware adapter");
+                throw std::runtime_error("duplicate event translation function");
 
             m_adapter = std::move(adapter);
         }));
@@ -1188,10 +1203,10 @@ class JsGame {
         }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
-        // Adapters and renderers read the board's game time, as part of their read-only snapshot.
+        // Device adapters, input and renderer, read the device's game time, as part of their read-only snapshot.
         module.addExport("gameTime", ff.newFunction([this] {
             if (!m_game_time)
-                throw std::runtime_error("game time outside an adapter or renderer");
+                throw std::runtime_error("game time outside a device adapter");
 
             return static_cast<double>(*m_game_time);
         }));
@@ -1225,15 +1240,16 @@ class JsGame {
             const auto min = m_fields[index].field.bounds.min;
             set(index, old <= min || amount >= old - min ? min : old - amount);
         }));
-        // Mini runtime: add to this class's own component of LVar `target` at `slot` (raise a flag, join a max).
+        // Partial-root runtime: add to this class's own component of LVar `target` at `slot` (raise a flag, join a
+        // max).
         module.addExport("contribute", ff.newFunction([this](double target, double slot, double value) {
             contribute(word(target), word(slot), word(value));
         }));
-        // Mini runtime: the value of LVar `target` at `slot`, for a threshold guard or a root rule's read.
+        // Partial-root runtime: the value of LVar `target` at `slot`, for a threshold guard or a root rule's read.
         module.addExport("lvar", ff.newFunction([this](double target, double slot) {
             return static_cast<double>(lvar_value(word(target), word(slot)));
         }));
-        // Mini runtime: a board's action sends request `type`; the root's emits notification `type`.
+        // Partial-root runtime: a device's action sends request `type`; the root's emits notification `type`.
         module.addExport("request", ff.newFunction([this](double type, jac::Array data) {
             emit(Entry::Request, word(type), data);
         }));
@@ -1242,7 +1258,7 @@ class JsGame {
         }));
     }
 
-    /// A mini-runtime LVar descriptor; `own` allocates this class's component words after its scalar fields.
+    /// A partial-root runtime LVar descriptor; `own` allocates this class's component words after its scalar fields.
     Lvar lvar(LvarKind kind, std::uint32_t first, std::uint32_t slots, bool own, const Definition& definition) {
         const auto keyed = kind == LvarKind::Keyed;
 
@@ -1266,7 +1282,7 @@ class JsGame {
 
     /// The next entry after the events: a request rule or a reaction, one per type.
     void add_entry(std::uint32_t code, Entry entry, std::uint32_t type) {
-        if (m_abi != mini_abi || code != m_entry_count + 1 || m_entry_count == Events || type == 0 || type > 0xff ||
+        if (m_abi != partial_abi || code != m_entry_count + 1 || m_entry_count == Events || type == 0 || type > 0xff ||
             find(entry, type))
             throw std::runtime_error("invalid rule or reaction descriptor");
 
@@ -1279,10 +1295,11 @@ class JsGame {
     /// Add a capture to the last entry; a recorded one takes the words right after the entry's previous ones.
     void define_capture(const RandomCapture& capture) {
         auto& operation = m_events[m_entry_count - 1];
-        // Bayou payloads hold the code and its inputs in `Words`; a mini-runtime record holds `record_words` after it.
-        const auto mini = m_abi == mini_abi;
-        const std::size_t capacity = mini ? record_words + 1 : Words;
-        const std::size_t elements = mini && capture.payload_word ? record_words : 64;
+        // Bayou payloads hold the code and its inputs in `Words`; a partial-root runtime record holds `record_words`
+        // after it.
+        const auto partial = m_abi == partial_abi;
+        const std::size_t capacity = partial ? record_words + 1 : Words;
+        const std::size_t elements = partial && capture.payload_word ? record_words : 64;
         const auto random = capture.payload_word == 0;
 
         if (m_capture_count == Captures || capture.code == 0 || capture.count == 0 || capture.count > elements ||
@@ -1336,7 +1353,8 @@ class JsGame {
         if (entry == Entry::Event)
             return code == 0 || code > m_event_count ? std::nullopt : std::optional<std::size_t>(code - 1);
 
-        // A full game's reactions are events; a mini-runtime class's rules and reactions follow its events.
+        // In a game with a full root, reactions are events; a partial-root runtime class's rules and reactions follow
+        // its events.
         for (std::size_t i = 0; i < m_entry_count; ++i) {
             if (m_events[i].entry == entry && m_events[i].type == code)
                 return i;
@@ -1349,7 +1367,7 @@ class JsGame {
         return std::span(m_captures).subspan(event.capture_begin, event.capture_count);
     }
 
-    /// Words the adapter supplies for an event: its recorded inputs other than the board's reads.
+    /// Words the event translation function supplies for an event: its recorded inputs other than the device's reads.
     static std::size_t adapter_words(const Event& event) {
         return event.input_words - event.observed;
     }
@@ -1376,8 +1394,8 @@ class JsGame {
     }
 
     /**
-     * Complete event `code`'s record in `out`, whose front holds the adapter's words: the board's reads after them,
-     * then its game time if timed. Nothing if a word is out of its range.
+     * Complete event `code`'s record in `out`, whose front holds the event translation function's words: the device's
+     * reads after them, then its game time if timed. Nothing if a word is out of its range.
      */
     std::optional<Call> complete(std::uint32_t code, const State& state, std::uint32_t game_time, const Reads& reads,
                                  RecordWords out) const {
@@ -1406,7 +1424,7 @@ class JsGame {
         return Call{.entry = Entry::Event, .code = code, .words = words};
     }
 
-    /// Whether a Bayou payload is a valid event; a mini-runtime class has none, its records being larger.
+    /// Whether a Bayou payload is a valid event; a partial-root runtime class has none, its records being larger.
     bool valid_payload(const Payload& payload) const {
         if (m_abi != bayou_abi || payload[0] == 0 || payload[0] > m_event_count)
             return false;
@@ -1434,7 +1452,7 @@ class JsGame {
         return m_creation && event.entry == Entry::Event;
     }
 
-    /// Words a valid event's creating board records after its inputs.
+    /// Words a valid event's creating device records after its inputs.
     std::size_t reserved_words(const Payload& payload) const {
         const auto& event = m_events[payload[0] - 1];
         return event.timed + creates(event);
@@ -1507,10 +1525,10 @@ class JsGame {
         throw std::runtime_error("invalid event capture");
     }
 
-    /// The running mini-runtime LVar `target`, and its slot index; outside one, or for a bad slot, it throws.
+    /// The running partial-root runtime LVar `target`, and its slot index; outside one, or for a bad slot, it throws.
     std::pair<const Lvar&, std::uint32_t> lvar_slot(std::uint32_t target, std::uint32_t slot) const {
         if (!m_reads || target >= m_target_count)
-            throw std::runtime_error("LVar access outside a mini-runtime rule");
+            throw std::runtime_error("LVar access outside a partial-root runtime rule");
 
         const auto& lvar = m_lvars[target];
         if (slot < lvar.first || slot - lvar.first >= lvar.slots)
@@ -1560,10 +1578,11 @@ class JsGame {
                                                   : component + value;
     }
 
-    /// A request (`Entry::Request`) or notification (`Entry::Reaction`) from a mini-runtime action, in its layout.
+    /// A request (`Entry::Request`) or notification (`Entry::Reaction`) from a partial-root runtime action, in its
+    /// layout.
     void emit(Entry entry, std::uint32_t type, jac::Array data) {
         if (!m_mutable || !m_effects)
-            throw std::runtime_error("message outside a mini-runtime action");
+            throw std::runtime_error("message outside a partial-root runtime action");
 
         const auto declared = message_words(entry, type);
         if (!declared || data.length() != *declared)
@@ -1639,7 +1658,7 @@ class JsGame {
 };
 
 /**
- * @brief Load one class of a package: its logic, and the adapter range when one is given.
+ * @brief Load one class of a package: its logic, and the device adapter's range when one is given.
  *
  * Each phase's code is read from storage just before it is evaluated, so only one is held at a time.
  * @throws std::runtime_error If the code throws, its class code or ownership disagrees with the index, or a discard
@@ -1657,15 +1676,17 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    // A full game's root class runs the mini runtime on the root (`mini::RootPlay`): only the singleton may.
+    // The root class of a game with a full root runs the partial-root runtime on the root (`partial::RootPlay`): only
+    // the singleton may.
     const auto root_class = index.execution == Package::Execution::BayouJs && index.classes[class_index].singleton &&
-                            game->abi() == static_cast<std::uint32_t>(Package::Execution::Mini);
+                            game->abi() == static_cast<std::uint32_t>(Package::Execution::Partial);
 
     if (game->abi() != static_cast<std::uint32_t>(index.execution) && !root_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
-    // A pausable game's events record when they were made, so an authority can skip those made while paused. The mini
-    // runtime refuses input while paused instead and keeps every event, so its records have no creation word.
+    // A pausable game's events record when they were made, so an authority can skip those made while paused. The
+    // partial-root runtime refuses input while paused instead and keeps every event, so its records have no creation
+    // word.
     if (index.allow_pause && index.execution == Package::Execution::BayouJs && !root_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");

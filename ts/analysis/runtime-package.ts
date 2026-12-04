@@ -7,7 +7,7 @@ export const maxPackageSize = 64 * 1024;
 
 /**
  * Index capacities of package v4, as C++ `PackageIndex` and `Setup::max_values` decode them: a device reserves room
- * for the whole index, so the build refuses a package that a board would reject.
+ * for the whole index, so the build refuses a package that a device would reject.
  */
 export const packageLimits = {
   keys: 64,
@@ -22,13 +22,13 @@ export const packageLimits = {
 export function capacityProblems(game: RuntimePackage): string[] {
   const problems: string[] = [];
   const over = (count: number, limit: number, what: string) => {
-    if (count > limit) problems.push(`Package has ${count} ${what}; a board accepts at most ${limit}`);
+    if (count > limit) problems.push(`Package has ${count} ${what}; a device accepts at most ${limit}`);
   };
   over(game.keys.length, packageLimits.keys, "setup keys");
   over(game.keys.reduce((sum, key) => sum + key.labels.length, 0), packageLimits.labels, "setup labels in all");
   over(game.environment.length, packageLimits.environment, "environment fields");
   over(game.classes.length, packageLimits.classes, "device classes");
-  over(game.adapters.length, packageLimits.adapters, "adapters");
+  over(game.adapters.length, packageLimits.adapters, "device adapters");
   for (const device of game.classes) {
     over(device.requiredKeys.length, packageLimits.valuesPerSetupEntry, `setup keys required by class ${device.name}`);
   }
@@ -36,16 +36,16 @@ export function capacityProblems(game: RuntimePackage): string[] {
 }
 
 /**
- * TET package v4. Logic is stored once per class; adapters once per
- * (class, hardware). Setup metadata lets a root validate rows without running JS.
+ * TET package v4. Logic is stored once per class; device adapters once per
+ * (class, device type). Setup metadata lets a root validate rows without running JS.
  */
 export interface RuntimePackage {
   name: string;
   revision: number;
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
-  requiredRoot: "mini" | "full";
-  /** The execution ABI: 1 (default) Bayou replicas, 2 the mini runtime. */
+  requiredRoot: "partial" | "full";
+  /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;
   keys: readonly SetupKey[];
   environment: readonly EnvironmentInitializer[];
@@ -56,10 +56,10 @@ export interface RuntimePackage {
     /** Stable keys, each present in `keys`. */
     requiredKeys: readonly number[];
     logic: string;
-    /** Set for a proxied class: its card layout (class flag b2). */
-    proxy?: CardLayout;
+    /** Set for a guest class: its card layout (class flag b2). */
+    guest?: CardLayout;
   }[];
-  adapters: readonly { className: string; hardware: string; code: string }[];
+  adapters: readonly { className: string; deviceType: string; code: string }[];
 }
 
 class Writer {
@@ -126,8 +126,8 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   // 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
   out.integer(game.allowPause ? 1 : 0, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
-  // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the mini runtime's exports, which
-  // firmware before them refuses instead of misrunning (tet/docs/mini-root-games.md#6-deletions).
+  // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
+  // firmware before them refuses instead of misrunning (tet/docs/partial-root-games.md#6-deletions).
   out.integer(game.abi ?? 1, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
@@ -147,15 +147,15 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(game.classes.length, 2, "class count");
   for (const device of game.classes) {
     out.string(device.name, 2, "class name");
-    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.proxy) << 2, 1, "class flags");
-    if (device.proxy) {
-      const proxy = device.proxy;
-      out.integer(proxy.hosts, 4, "proxy hosts");
-      for (const [value, label] of [[proxy.firstPage, "first page"], [proxy.pages, "pages"], [proxy.ring, "ring"],
-        [proxy.fields, "fields"], [proxy.targets, "targets"], [proxy.entryWords, "entry words"]] as const) {
-        out.integer(value, 1, `proxy ${label}`);
+    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2, 1, "class flags");
+    if (device.guest) {
+      const guest = device.guest;
+      out.integer(guest.hosts, 4, "guest hosts");
+      for (const [value, label] of [[guest.firstPage, "first page"], [guest.pages, "pages"], [guest.ring, "ring"],
+        [guest.fields, "fields"], [guest.targets, "targets"], [guest.entryWords, "entry words"]] as const) {
+        out.integer(value, 1, `guest ${label}`);
       }
-      out.u64(proxy.recorded, "proxy recorded events");
+      out.u64(guest.recorded, "guest recorded events");
     }
     out.integer(device.requiredKeys.length, 1, "required key count");
     for (const key of device.requiredKeys) {
@@ -169,19 +169,19 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const classIndex = new Map(game.classes.map((device, position) => [device.name, position]));
   const adapters = game.adapters.map(adapter => {
     const position = classIndex.get(adapter.className);
-    if (position === undefined) throw Error(`Adapter names unknown class ${adapter.className}`);
-    if (!adapter.hardware) throw Error(`Adapter for class ${adapter.className} has an empty hardware type`);
+    if (position === undefined) throw Error(`Device adapter names unknown class ${adapter.className}`);
+    if (!adapter.deviceType) throw Error(`Device adapter for class ${adapter.className} has an empty device type`);
     return { ...adapter, position };
-  }).sort((a, b) => a.position - b.position || compareBytes(a.hardware, b.hardware));
-  out.integer(adapters.length, 2, "adapter count");
+  }).sort((a, b) => a.position - b.position || compareBytes(a.deviceType, b.deviceType));
+  out.integer(adapters.length, 2, "device adapter count");
   for (const [i, adapter] of adapters.entries()) {
     const previous = adapters[i - 1];
-    if (previous && previous.position === adapter.position && previous.hardware === adapter.hardware) {
-      throw Error(`Duplicate adapter for class ${adapter.className} on hardware ${adapter.hardware}`);
+    if (previous && previous.position === adapter.position && previous.deviceType === adapter.deviceType) {
+      throw Error(`Duplicate device adapter for class ${adapter.className} on device type ${adapter.deviceType}`);
     }
-    out.integer(adapter.position, 2, "adapter class");
-    out.string(adapter.hardware, 1, "hardware");
-    out.string(adapter.code, 4, "adapter code");
+    out.integer(adapter.position, 2, "device adapter class");
+    out.string(adapter.deviceType, 1, "device type");
+    out.string(adapter.code, 4, "device adapter code");
   }
 
   const result = out.bytes();

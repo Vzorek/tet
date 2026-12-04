@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 
-// Host "generic" hardware: a button per event. The render shows whether the race is over, who won and the bonuses.
+// Device type "generic": a button per event. The render shows whether the race is over, who won and the bonuses.
 defineAdapter<typeof player>(game => ({
   input(event) {
     switch (event) {

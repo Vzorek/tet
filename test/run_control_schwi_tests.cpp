@@ -27,8 +27,8 @@ struct Wipe {};
 struct Load {};
 struct Toggle {};
 
-/// One board: Device over real Chronicler partitions, Disnet Flood and Schwi, with receiver-side loss.
-struct Board {
+/// One resident: Device over real Chronicler partitions, Disnet Flood and Schwi, with receiver-side loss.
+struct Resident {
     std::uint8_t id;
     bool is_root;
     esp_partition_t journal{8 * 4096};
@@ -41,11 +41,11 @@ struct Board {
     std::uint64_t now = 0;
     std::size_t pushed = 0;
     std::size_t nearby = 0;
-    std::vector<std::uint64_t> reached; ///< When this board first held each command sequence.
+    std::vector<std::uint64_t> reached; ///< When this resident first held each command sequence.
     std::optional<std::uint64_t> booted;
     std::optional<std::uint64_t> clock_at; ///< When the clock was first known after the last boot.
 
-    Board(std::uint8_t index, bool root)
+    Resident(std::uint8_t index, bool root)
         : id(index), is_root(root), transport(SchwiAddress{.value = static_cast<std::uint8_t>(index + 1)}),
           router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl}), random(1000 + index) {
         router.register_callback([this](Packet packet) {
@@ -133,17 +133,17 @@ struct Board {
     }
 };
 
-using Handle = bricks::schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+using Handle = bricks::schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
 
-template <class Event, class Act> auto on_board(Act act) {
+template <class Event, class Act> auto on_resident(Act act) {
     return bricks::schwi::on<Event>(
-        [act](bricks::schwi::Context& context, std::unique_ptr<Board>& board, const Event&) {
-            board->bind(context);
-            act(context, *board);
+        [act](bricks::schwi::Context& context, std::unique_ptr<Resident>& resident, const Event&) {
+            resident->bind(context);
+            act(context, *resident);
         });
 }
 
-/// Boards placed by the caller; the radio reaches 6 distance units. Board 0 is the root.
+/// Residents placed by the caller; the radio reaches 6 distance units. Resident 0 is the root.
 class Field {
   public:
     explicit Field(std::size_t count, double loss = 0.0)
@@ -153,35 +153,35 @@ class Field {
         const auto device = m_simulation.add_device_class(
             [next = std::uint8_t{0}]() mutable {
                 const auto index = next++;
-                return std::make_unique<Board>(index, index == 0);
+                return std::make_unique<Resident>(index, index == 0);
             },
-            on_board<Poll>([](bricks::schwi::Context& context, Board& board) {
-                board.poll();
+            on_resident<Poll>([](bricks::schwi::Context& context, Resident& resident) {
+                resident.poll();
                 context.after(std::chrono::milliseconds(poll_ms), context.self(), Poll{});
             }),
-            on_board<Restart>([](bricks::schwi::Context&, Board& board) { board.boot(); }),
-            on_board<Wipe>([](bricks::schwi::Context&, Board& board) { board.wipe(); }),
-            on_board<Load>([](bricks::schwi::Context&, Board& board) {
-                board.command([&](Device& device) { device.load_session(session, 1, board.now); });
+            on_resident<Restart>([](bricks::schwi::Context&, Resident& resident) { resident.boot(); }),
+            on_resident<Wipe>([](bricks::schwi::Context&, Resident& resident) { resident.wipe(); }),
+            on_resident<Load>([](bricks::schwi::Context&, Resident& resident) {
+                resident.command([&](Device& device) { device.load_session(session, 1, resident.now); });
             }),
-            on_board<Toggle>([](bricks::schwi::Context&, Board& board) {
-                board.command([&](Device& device) {
+            on_resident<Toggle>([](bricks::schwi::Context&, Resident& resident) {
+                resident.command([&](Device& device) {
                     if (device.active())
-                        device.pause(board.now);
+                        device.pause(resident.now);
                     else
-                        device.start(board.now);
+                        device.start(resident.now);
                 });
             }),
             bricks::schwi::on<bricks::schwi::PacketReceived>([](bricks::schwi::Context& context,
-                                                                std::unique_ptr<Board>& board,
+                                                                std::unique_ptr<Resident>& resident,
                                                                 const bricks::schwi::PacketReceived& event) {
-                board->bind(context);
-                board->transport.handle_radio_receive(event.payload);
+                resident->bind(context);
+                resident->transport.handle_radio_receive(event.payload);
             }));
 
         for (std::size_t i = 0; i < count; ++i) {
             m_nodes.push_back(m_simulation.add_device(device));
-            board(i).loss = loss;
+            resident(i).loss = loss;
             at(1 + (i * 7919) % 2'000, i, Poll{});
         }
     }
@@ -194,7 +194,7 @@ class Field {
         m_simulation.run_until(bricks::schwi::Simulation::TimePoint{std::chrono::milliseconds(ms)});
     }
 
-    Board& board(std::size_t index) {
+    Resident& resident(std::size_t index) {
         return *m_simulation.state(m_nodes[index]);
     }
 
@@ -210,18 +210,18 @@ class Field {
         std::size_t out = 0;
 
         for (std::size_t i = 0; i < size(); ++i)
-            out += board(i).pushed + board(i).nearby;
+            out += resident(i).pushed + resident(i).nearby;
 
         return out;
     }
 
-    /// How long after a command the last board first held its sequence.
+    /// How long after a command the last resident first held its sequence.
     std::uint64_t spread(std::uint64_t seq, std::uint64_t command_ms) {
         std::uint64_t out = 0;
 
         for (std::size_t i = 0; i < size(); ++i) {
-            const auto& reached = board(i).reached;
-            require(reached.size() > seq, "every board receives the command");
+            const auto& reached = resident(i).reached;
+            require(reached.size() > seq, "every resident receives the command");
             out = std::max(out, reached[seq] - command_ms);
         }
 
@@ -239,7 +239,7 @@ void begin(Field& field) {
     field.at(200, 0, Toggle{});
 }
 
-/// Restarts at random times give the boards unrelated phases, instead of the order of the first wave.
+/// Restarts at random times give the residents unrelated phases, instead of the order of the first wave.
 void scatter(Field& field, std::uint64_t from_ms) {
     std::mt19937_64 random(42);
 
@@ -266,7 +266,7 @@ struct Latency {
     }
 };
 
-/// Register packets per second sent by agreeing, fully connected boards: the higher of two minutes, from
+/// Register packets per second sent by agreeing, fully connected residents: the higher of two minutes, from
 /// 10 s to 70 s and from 70 s to 130 s, so that a rate creeping up would show.
 double agreeing_rate(std::size_t count, double loss) {
     Field field(count, loss);
@@ -284,8 +284,8 @@ double agreeing_rate(std::size_t count, double loss) {
     field.run(130'000);
 
     for (std::size_t i = 0; i < count; ++i)
-        require(field.board(i).device->state().seq == 2 && field.board(i).device->clock()._synchronized,
-                "agreeing boards hold the register and the clock");
+        require(field.resident(i).device->state().seq == 2 && field.resident(i).device->clock()._synchronized,
+                "agreeing residents hold the register and the clock");
 
     const auto first = static_cast<double>(middle - start) / 60.0;
     const auto second = static_cast<double>(field.sent() - middle) / 60.0;
@@ -293,7 +293,7 @@ double agreeing_rate(std::size_t count, double loss) {
     return std::max(first, second);
 }
 
-/// Root commands 30 s apart, after a 20 s settle: when the last board holds each.
+/// Root commands 30 s apart, after a 20 s settle: when the last resident holds each.
 Latency command_latency(Field& field, const char* name, double loss) {
     begin(field);
     scatter(field, 5'000);
@@ -311,7 +311,7 @@ Latency command_latency(Field& field, const char* name, double loss) {
     return out;
 }
 
-/// Ten boards in a line, each hearing only its neighbours; the root at one end.
+/// Ten residents in a line, each hearing only its neighbours; the root at one end.
 Latency line_latency(double loss) {
     constexpr std::size_t count = 10;
     Field field(count, loss);
@@ -322,7 +322,7 @@ Latency line_latency(double loss) {
     return command_latency(field, "line N=10", loss);
 }
 
-/// A 5x5 grid, each board hearing four neighbours; the root in a corner.
+/// A 5x5 grid, each resident hearing four neighbours; the root in a corner.
 Latency grid_latency(double loss) {
     constexpr std::size_t side = 5;
     Field field(side * side, loss);
@@ -333,7 +333,7 @@ Latency grid_latency(double loss) {
     return command_latency(field, "grid 5x5", loss);
 }
 
-/// A cluster of eight; boards that miss two commands while away, then return: when they hold the newest.
+/// A cluster of eight; residents that miss two commands while away, then return: when they hold the newest.
 Latency rejoin_latency(std::size_t away, double loss) {
     constexpr std::size_t count = 8;
     Field field(count, loss);
@@ -360,16 +360,16 @@ Latency rejoin_latency(std::size_t away, double loss) {
         field.run(return_ms);
 
         for (std::size_t i = 0; i < away; ++i) {
-            require(field.board(count - 1 - i).device->state().seq == newest - 2,
-                    "partitioned boards miss the commands");
+            require(field.resident(count - 1 - i).device->state().seq == newest - 2,
+                    "partitioned residents miss the commands");
             field.place(count - 1 - i, static_cast<double>(count - 1 - i) * 0.5);
         }
 
         field.run(leave_ms + 20'000);
 
         for (std::size_t i = 0; i < away; ++i) {
-            const auto& reached = field.board(count - 1 - i).reached;
-            require(reached.size() > newest, "a rejoining board is repaired");
+            const auto& reached = field.resident(count - 1 - i).reached;
+            require(reached.size() > newest, "a rejoining resident is repaired");
             out.add(reached[newest] - return_ms, trials * away);
         }
     }
@@ -378,7 +378,7 @@ Latency rejoin_latency(std::size_t away, double loss) {
     return out;
 }
 
-/// A board restarts with its stored register but without a clock: when it knows the time again.
+/// A resident restarts with its stored register but without a clock: when it knows the time again.
 Latency restart_clock_latency(double loss) {
     constexpr std::size_t count = 8;
     Field field(count, loss);
@@ -390,21 +390,21 @@ Latency restart_clock_latency(double loss) {
     scatter(field, 5'000);
 
     Latency out;
-    auto& board = field.board(count - 1);
+    auto& resident = field.resident(count - 1);
 
     for (std::uint64_t trial = 0; trial < trials; ++trial) {
         const auto restart_ms = 20'000 + trial * 10'000 + offset(trial);
         field.at(restart_ms, count - 1, Restart{});
         field.run(30'000 + trial * 10'000);
-        require(board.device->state().seq == 2 && board.clock_at, "a restarted board recovers the clock");
-        out.add(*board.clock_at - restart_ms, trials);
+        require(resident.device->state().seq == 2 && resident.clock_at, "a restarted resident recovers the clock");
+        out.add(*resident.clock_at - restart_ms, trials);
     }
 
     out.report("restart clock", loss);
     return out;
 }
 
-/// A board with erased storage comes into range of agreeing boards: when it holds register and clock.
+/// A resident with erased storage comes into range of agreeing residents: when it holds register and clock.
 Latency newcomer_latency(double loss) {
     constexpr std::size_t count = 8;
     Field field(count, loss);
@@ -416,7 +416,7 @@ Latency newcomer_latency(double loss) {
     scatter(field, 5'000);
 
     Latency out;
-    auto& board = field.board(count - 1);
+    auto& resident = field.resident(count - 1);
 
     for (std::uint64_t trial = 0; trial < trials; ++trial) {
         const auto leave_ms = 20'000 + trial * 10'000;
@@ -424,19 +424,19 @@ Latency newcomer_latency(double loss) {
         field.place(count - 1, 1000.0);
         field.at(leave_ms, count - 1, Wipe{});
         field.run(arrive_ms);
-        require(board.device->state().seq == 0, "a wiped board holds no register");
+        require(resident.device->state().seq == 0, "a wiped resident holds no register");
 
         field.place(count - 1, 3.0);
         field.run(leave_ms + 10'000);
-        require(board.reached.size() > 2 && board.clock_at, "a newcomer obtains register and clock");
-        out.add(std::max(board.reached[2], *board.clock_at) - arrive_ms, trials);
+        require(resident.reached.size() > 2 && resident.clock_at, "a newcomer obtains register and clock");
+        out.add(std::max(resident.reached[2], *resident.clock_at) - arrive_ms, trials);
     }
 
     out.report("newcomer", loss);
     return out;
 }
 
-/// Operator starts and pauses stop at `Timeline::operator_boundaries`; a root restart still pauses a running run; the
+/// Organizer starts and pauses stop at `Timeline::organizer_boundaries`; a root restart still pauses a running run; the
 /// register with a full timeline fits one frame.
 void timeline_cap() {
     using bricks::tet::RegisterPacket;
@@ -459,7 +459,7 @@ void timeline_cap() {
             device->poll(now);
         }
 
-        /// Operator starts and pauses until the timeline has `count` boundaries.
+        /// Organizer starts and pauses until the timeline has `count` boundaries.
         void operate(std::size_t count) {
             while (boundaries() < count)
                 toggle();
@@ -474,7 +474,7 @@ void timeline_cap() {
                 device->start(now);
         }
 
-        /// Why the operator's next start or pause is refused, or empty if it was made.
+        /// Why the organizer's next start or pause is refused, or empty if it was made.
         std::string refusal() {
             const auto before = device->state();
 
@@ -496,25 +496,25 @@ void timeline_cap() {
     Root ordinary;
     ordinary.boot();
     ordinary.device->load_session(session, 1, ordinary.now);
-    ordinary.operate(Timeline::operator_boundaries);
-    require(!ordinary.device->active(), "the operator's pause on the 30th boundary is allowed");
+    ordinary.operate(Timeline::organizer_boundaries);
+    require(!ordinary.device->active(), "the organizer's pause on the 30th boundary is allowed");
     require(ordinary.refusal() == "too many pauses in one run", "an ordinary start from 30 is refused");
 
     Root restarted;
     restarted.boot();
     restarted.device->load_session(session, 1, restarted.now);
-    restarted.operate(Timeline::operator_boundaries - 1);
-    require(restarted.device->active(), "the operator's start on the 29th boundary is allowed");
+    restarted.operate(Timeline::organizer_boundaries - 1);
+    require(restarted.device->active(), "the organizer's start on the 29th boundary is allowed");
 
     restarted.boot();
-    require(restarted.boundaries() == Timeline::operator_boundaries && !restarted.device->active(),
+    require(restarted.boundaries() == Timeline::organizer_boundaries && !restarted.device->active(),
             "a root restart pauses the run on a kept boundary");
 
     // The flag is stored with the register, so another restart while paused keeps it.
     restarted.boot();
     require(restarted.refusal().empty() && restarted.device->active() &&
-                restarted.boundaries() == Timeline::operator_boundaries + 1,
-            "the operator's start after a restart pause takes the second kept boundary");
+                restarted.boundaries() == Timeline::organizer_boundaries + 1,
+            "the organizer's start after a restart pause takes the second kept boundary");
     require(restarted.refusal() == "too many pauses in one run", "an ordinary pause from 30 is refused");
 
     restarted.boot();
@@ -529,7 +529,7 @@ void timeline_cap() {
     for (std::size_t i = 0; i < Timeline::max_boundaries; ++i)
         full.timeline._boundaries.push_back(1 + i * std::uint64_t{UINT32_MAX});
 
-    // The widest packet: a full timeline and the widest notification head (mini games).
+    // The widest packet: a full timeline and the widest notification head (games with a partial root).
     const auto bytes = bricks::tet::encode(RegisterPacket{.state = full, .time = 1, .head = UINT32_MAX});
     require(bytes.size() == RegisterPacket::max_bytes && bytes.size() <= Router::max_payload_size,
             "a register with a full timeline fits one frame");
@@ -547,8 +547,8 @@ void timeline_cap() {
     }
 
     require(!refusal.empty(), "a longer timeline is refused");
-    std::cout << "timeline cap: " << Timeline::operator_boundaries << " operator boundaries, register " << bytes.size()
-              << " B at " << Timeline::max_boundaries << "\n";
+    std::cout << "timeline cap: " << Timeline::organizer_boundaries << " organizer boundaries, register "
+              << bytes.size() << " B at " << Timeline::max_boundaries << "\n";
 }
 
 /// Run control and the clock save share the device journal: a restarted root resumes its register and dates its
@@ -594,49 +594,49 @@ void full_journal_stops_input() {
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device board(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
     bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
     state.timeline.toggle(1'000);
-    require(board.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2'000}), 0, 0x100) ==
+    require(resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2'000}), 0, 0x100) ==
                 Device::Receive::Accepted,
             "a running run");
-    require(board.active(), "takes input");
+    require(resident.active(), "takes input");
 
-    // Game records a mini game keeps for its run, until the ring has no room.
+    // Game records a game with a partial root keeps for its run, until the ring has no room.
     std::vector<std::uint8_t> record(200, 1);
     record[0] = 'E';
     std::size_t kept = 0;
 
-    while (board.journal().append(record))
+    while (resident.journal().append(record))
         ++kept;
 
     // Then the head sector's last bytes, too few for a clock record.
-    for (const std::vector<std::uint8_t> small{'E', 0}; board.journal().append(small);)
+    for (const std::vector<std::uint8_t> small{'E', 0}; resident.journal().append(small);)
         ++kept;
 
-    board.poll(100);
-    require(board.full() && !board.active() && !board._error.empty(), "the refused clock save stops input");
-    std::cout << "full journal after " << kept << " records: " << board._error << "\n";
+    resident.poll(100);
+    require(resident.full() && !resident.active() && !resident._error.empty(), "the refused clock save stops input");
+    std::cout << "full journal after " << kept << " records: " << resident._error << "\n";
 
     auto pause = state;
     ++pause.seq;
     pause.timeline.toggle(3'000);
-    require(board.receive(bricks::tet::encode(RegisterPacket{.state = pause, .time = 3'000}), 200, 0x100) ==
+    require(resident.receive(bricks::tet::encode(RegisterPacket{.state = pause, .time = 3'000}), 200, 0x100) ==
                     Device::Receive::Rejected &&
-                board.state() == state,
+                resident.state() == state,
             "a register that cannot be stored does not take effect");
 
     auto next = bricks::tet::Register{.seq = 3, .session = session + 1, .run = 3, .root = 0x100, .timeline = {}};
-    require(board.receive(bricks::tet::encode(RegisterPacket{.state = next, .time = 4'000}), 300, 0x100) ==
+    require(resident.receive(bricks::tet::encode(RegisterPacket{.state = next, .time = 4'000}), 300, 0x100) ==
                     Device::Receive::Accepted &&
-                board.state() == next,
+                resident.state() == next,
             "a new run starts on the full journal");
-    require(!board.full() && board._error.empty(), "and the journal is usable again");
+    require(!resident.full() && resident._error.empty(), "and the journal is usable again");
 }
 
 } // namespace
 
-// Bounds are against the previous fixed broadcast every 2 s from every board, measured with this file:
+// Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
 int main() {
@@ -650,8 +650,8 @@ int main() {
     require(sizeof(Device) <= 1192 + 128 + 128 + 128,
             "run control state stays fixed (1192 bytes before Trickle and the device journal)");
 
-    require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing boards are quieter than 2 packets/s");
-    require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing boards are quieter than 10 packets/s");
+    require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing residents are quieter than 2 packets/s");
+    require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing residents are quieter than 10 packets/s");
     require(agreeing_rate(20, 0.3) <= 3.0, "loss costs little extra traffic");
 
     require(line_latency(0.0).worst <= 1'000, "a command crosses nine hops within a second");
@@ -659,13 +659,13 @@ int main() {
     require(grid_latency(0.0).worst <= 1'000, "a command crosses the grid within a second");
     require(grid_latency(0.3).worst <= 3'000, "a command crosses the lossy grid within 3 s");
 
-    require(rejoin_latency(1, 0.0).worst <= 500, "a lonely board says hello and is repaired at once");
+    require(rejoin_latency(1, 0.0).worst <= 500, "a lonely resident says hello and is repaired at once");
     require(rejoin_latency(2, 0.0).worst <= 2'500, "a returning pair is repaired within one long interval");
-    require(rejoin_latency(1, 0.3).worst <= 1'000, "a lonely board is repaired despite loss");
-    require(restart_clock_latency(0.0).worst <= 400, "a restarted board asks for the clock at once");
-    require(restart_clock_latency(0.3).worst <= 600, "a restarted board gets the clock despite loss");
+    require(rejoin_latency(1, 0.3).worst <= 1'000, "a lonely resident is repaired despite loss");
+    require(restart_clock_latency(0.0).worst <= 400, "a restarted resident asks for the clock at once");
+    require(restart_clock_latency(0.3).worst <= 600, "a restarted resident gets the clock despite loss");
 
-    // A board without a register cannot say so, so it waits for a neighbour's next turn.
+    // A resident without a register cannot say so, so it waits for a neighbour's next turn.
     require(newcomer_latency(0.0).worst <= 2'500, "a newcomer is served within one long interval");
     require(newcomer_latency(0.3).worst <= 5'000, "a newcomer is served despite loss");
     return 0;

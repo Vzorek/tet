@@ -1,4 +1,4 @@
-// Airtime: one token bucket for every frame a board sends, asked in fixed priority, with a guaranteed share for the
+// Airtime: one token bucket for every frame a resident sends, asked in fixed priority, with a guaranteed share for the
 // object transfer.
 #include "bricks/tet/airtime.hpp"
 
@@ -72,13 +72,13 @@ class Beacon final : public Airtime::Source {
     std::uint64_t m_next_ms = 0;
 };
 
-struct Board {
+struct Resident {
     Airtime airtime{184};
     std::vector<std::uint8_t> sent;
     std::vector<bool> flooded;
     std::vector<std::uint8_t> ttls; ///< The TTL of each frame sent by Flood.
 
-    Board() {
+    Resident() {
         airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             sent.push_back(bytes.at(0));
             flooded.push_back(true);
@@ -98,34 +98,36 @@ struct Board {
 };
 
 void burst_then_rate() {
-    Board board;
+    Resident resident;
     Queue endless('s');
-    board.airtime.attach(endless, Priority::Session);
+    resident.airtime.attach(endless, Priority::Session);
 
-    board.airtime.poll(0);
-    require(board.sent.size() == 4, "a full bucket sends a burst of four at once");
+    resident.airtime.poll(0);
+    require(resident.sent.size() == 4, "a full bucket sends a burst of four at once");
 
-    board.run(20, 60'000);
-    const auto sent = board.sent.size();
+    resident.run(20, 60'000);
+    const auto sent = resident.sent.size();
     require(sent >= 4 + 239 && sent <= 4 + 240, "then four frames a second");
-    require(board.airtime.sent(endless) == sent && board.airtime.total() == sent, "frames are counted per source");
+    require(resident.airtime.sent(endless) == sent && resident.airtime.total() == sent,
+            "frames are counted per source");
 }
 
 void priority_and_routing() {
-    Board board;
+    Resident resident;
     Queue transfer('t', 10);
     Queue session('s', 2);
     Queue command('c', 1, false);
     // Attached out of order on purpose: priority decides, not the order of attachment.
-    board.airtime.attach(transfer, Priority::Transfer);
-    board.airtime.attach(session, Priority::Session);
-    board.airtime.attach(command, Priority::Command);
+    resident.airtime.attach(transfer, Priority::Transfer);
+    resident.airtime.attach(session, Priority::Session);
+    resident.airtime.attach(command, Priority::Command);
 
-    board.airtime.poll(0);
-    require(board.sent == std::vector<std::uint8_t>{'c', 's', 's', 't'}, "sources are asked in priority order");
-    require(board.flooded == std::vector<bool>{true, false, false, false}, "each frame goes the way its source says");
-    require(board.ttls == std::vector<std::uint8_t>{bricks::tet::fixed_flood_ttl},
-            "without a mini run adapting it, Flood gets the fixed TTL");
+    resident.airtime.poll(0);
+    require(resident.sent == std::vector<std::uint8_t>{'c', 's', 's', 't'}, "sources are asked in priority order");
+    require(resident.flooded == std::vector<bool>{true, false, false, false},
+            "each frame goes the way its source says");
+    require(resident.ttls == std::vector<std::uint8_t>{bricks::tet::fixed_flood_ttl},
+            "without a partial-root run adapting it, Flood gets the fixed TTL");
 }
 
 /// The Flood TTL starts at 10 once adapting, rises by 2 after 3 misses since it last changed up to 16, drops by 1
@@ -133,7 +135,7 @@ void priority_and_routing() {
 void flood_ttl_adapts() {
     using bricks::tet::FloodTtl;
     FloodTtl flood;
-    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "fixed until a mini run adapts it");
+    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "fixed until a partial-root run adapts it");
     flood.missed(0);
     flood.missed(0);
     flood.missed(0);
@@ -168,23 +170,23 @@ void flood_ttl_adapts() {
     flood.adapt(false);
     require(flood.ttl() == bricks::tet::fixed_flood_ttl, "back to the fixed TTL when adapting stops");
 
-    Board board;
+    Resident resident;
     Queue request('r', 1, false);
-    board.airtime.attach(request, Priority::Requests);
-    board.airtime.flood().adapt(true);
-    board.airtime.poll(0);
-    require(board.ttls == std::vector<std::uint8_t>{10}, "Airtime sends by Flood with the adapting TTL");
+    resident.airtime.attach(request, Priority::Requests);
+    resident.airtime.flood().adapt(true);
+    resident.airtime.poll(0);
+    require(resident.ttls == std::vector<std::uint8_t>{10}, "Airtime sends by Flood with the adapting TTL");
 }
 
 void idle_tokens_are_kept() {
-    Board board;
+    Resident resident;
     Queue later('l', 0);
-    board.airtime.attach(later, Priority::Session);
+    resident.airtime.attach(later, Priority::Session);
 
-    board.run(0, 10'000);
-    require(board.sent.size() == 4 + 40, "an endless source takes every token");
+    resident.run(0, 10'000);
+    require(resident.sent.size() == 4 + 40, "an endless source takes every token");
 
-    Board quiet;
+    Resident quiet;
     Queue some('q', 2);
     quiet.airtime.attach(some, Priority::Session);
     quiet.run(0, 10'000);
@@ -194,52 +196,52 @@ void idle_tokens_are_kept() {
 }
 
 void transfer_gets_one_in_four() {
-    Board board;
+    Resident resident;
     Queue session('s');
     Queue transfer('t');
-    board.airtime.attach(session, Priority::Session);
-    board.airtime.attach(transfer, Priority::Transfer);
+    resident.airtime.attach(session, Priority::Session);
+    resident.airtime.attach(transfer, Priority::Transfer);
 
-    board.run(0, 60'000);
-    const auto transfers = board.airtime.sent(transfer);
-    const auto total = board.airtime.total();
+    resident.run(0, 60'000);
+    const auto transfers = resident.airtime.sent(transfer);
+    const auto total = resident.airtime.total();
     require(transfers * 4 >= total - 3 && transfers * 4 <= total + 3,
             "an endless session source leaves the transfer one token in four");
 
-    for (std::size_t i = 0; i + 4 <= board.sent.size(); ++i) {
-        const auto window = std::span(board.sent).subspan(i, 4);
+    for (std::size_t i = 0; i + 4 <= resident.sent.size(); ++i) {
+        const auto window = std::span(resident.sent).subspan(i, 4);
         require(std::count(window.begin(), window.end(), 't') >= 1, "in every four frames");
     }
 }
 
 void transfer_takes_what_is_left() {
-    Board board;
+    Resident resident;
     Beacon beacon('b', 1000);
     Queue transfer('t');
-    board.airtime.attach(beacon, Priority::Register);
-    board.airtime.attach(transfer, Priority::Transfer);
+    resident.airtime.attach(beacon, Priority::Register);
+    resident.airtime.attach(transfer, Priority::Transfer);
 
-    board.run(0, 60'000);
-    const auto beacons = board.airtime.sent(beacon);
+    resident.run(0, 60'000);
+    const auto beacons = resident.airtime.sent(beacon);
     require(beacons >= 60 && beacons <= 61, "a beacon keeps its pace under a transfer backlog");
-    require(board.airtime.total() >= 4 + 239, "the transfer fills the rest of the budget");
+    require(resident.airtime.total() >= 4 + 239, "the transfer fills the rest of the budget");
 }
 
 void detach_and_slots() {
-    Board board;
+    Resident resident;
     Queue session('s');
     Queue transfer('t');
-    board.airtime.attach(session, Priority::Session);
-    board.airtime.attach(transfer, Priority::Transfer);
-    board.airtime.detach(session);
-    board.airtime.poll(0);
-    require(board.sent == std::vector<std::uint8_t>(4, 't'), "a detached source is not asked");
-    require(board.airtime.sent(session) == 0, "nor counted");
+    resident.airtime.attach(session, Priority::Session);
+    resident.airtime.attach(transfer, Priority::Transfer);
+    resident.airtime.detach(session);
+    resident.airtime.poll(0);
+    require(resident.sent == std::vector<std::uint8_t>(4, 't'), "a detached source is not asked");
+    require(resident.airtime.sent(session) == 0, "nor counted");
 
     bool refused = false;
 
     try {
-        board.airtime.attach(session, Priority::Transfer);
+        resident.airtime.attach(session, Priority::Transfer);
     } catch (const std::runtime_error&) {
         refused = true;
     }

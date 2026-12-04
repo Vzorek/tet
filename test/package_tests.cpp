@@ -96,8 +96,8 @@ PackageSpec golden_spec() {
                             {.code = 131075, .kind = Init::RootRow, .a = 0x80000002, .b = 0}},
             .classes = {{.name = "player", .owner_scoped = true, .required = {0}, .logic = "L1"},
                         {.name = "root", .singleton = true, .owner_scoped = true, .required = {1}, .logic = "L2!"}},
-            .adapters = {{.class_index = 0, .hardware = "screen", .code = "BB"},
-                         {.class_index = 0, .hardware = "button", .code = "A"}}};
+            .adapters = {{.class_index = 0, .device_type = "screen", .code = "BB"},
+                         {.class_index = 0, .device_type = "button", .code = "A"}}};
 }
 
 std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range) {
@@ -122,10 +122,10 @@ void golden_package() {
             "logic ranges");
     require(index.adapter_range(0, "button") == PackageIndex::Range{.offset = 158, .size = 1} &&
                 index.adapter_range(0, "screen") == PackageIndex::Range{.offset = 172, .size = 2},
-            "adapter ranges, in sorted order");
+            "device adapter ranges, in sorted order");
     require(text(bytes, index.logic_range(1)) == "L2!" && text(bytes, *index.adapter_range(0, "screen")) == "BB",
             "ranges point at the code");
-    require(!index.adapter_range(1, "button") && !index.adapter_range(0, "laptop"), "no adapter");
+    require(!index.adapter_range(1, "button") && !index.adapter_range(0, "laptop"), "no device adapter");
     require(index.find_class("root") == 1 && !index.find_class("ghost"), "class lookup");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "round trip");
 }
@@ -159,11 +159,13 @@ void malformed_packages() {
         return refusal([&] { decode_package_index(test::encode_package(spec)); }) == message;
     };
 
-    require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package adapter for unknown class"),
-            "an adapter for a class index past the classes");
-    require(rejects([](auto& s) { s.adapters[0].hardware = "button"; }, "package adapters are duplicate or unsorted"),
-            "two adapters for one class and hardware");
-    require(rejects([](auto& s) { s.adapters[0].hardware = ""; }, "package adapter without hardware"), "no hardware");
+    require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
+            "a device adapter for a class index past the classes");
+    require(rejects([](auto& s) { s.adapters[0].device_type = "button"; },
+                    "package device adapters are duplicate or unsorted"),
+            "two device adapters for one class and device type");
+    require(rejects([](auto& s) { s.adapters[0].device_type = ""; }, "package device adapter without device type"),
+            "no device type");
     require(rejects([](auto& s) { s.classes[0].required = {2}; }, "invalid package class key index"),
             "a required key past the keys");
     require(rejects([](auto& s) { s.classes[0].required = {0, 0}; }, "invalid package class key index"),
@@ -249,7 +251,7 @@ void shared_golden_package(const std::string& path) {
     require(index.adapters.size() == 3 && text(bytes, *index.adapter_range(0, "badge")) == "b" &&
                 text(bytes, *index.adapter_range(0, "generic")) == "g" &&
                 text(bytes, *index.adapter_range(1, "generic")) == "r",
-            "adapters");
+            "device adapters");
 
     // The key table runs from its count, right after the hash, to the environment count.
     const auto table = std::span(bytes).subspan(15 + index.name.size());
@@ -294,7 +296,7 @@ void library_ranges() {
     const auto index = decode_package_index(library.package_source(id));
     require(index == decode_package_index(bytes), "the index decodes from storage");
     require(library.package_code(id)(index.logic_range(0)) == spec.classes[0].logic, "logic across storage parts");
-    require(library.package_code(id)(*index.adapter_range(0, "button")) == "A", "an adapter");
+    require(library.package_code(id)(*index.adapter_range(0, "button")) == "A", "a device adapter");
     require(library.newest_game("golden") == newer, "the newest revision, by header only");
 }
 
@@ -353,7 +355,7 @@ void setup_validation() {
     spec.keys[0].max = 3; // Labels allow 0 and 1 of 0..3.
     const auto index = decode_package_index(test::encode_package(spec));
     constexpr std::uint64_t root = 0x10, button = 0x20, lamp = 0x30, unheard = 0x40;
-    const SeenHardware seen{{root, "laptop"}, {button, "button"}, {lamp, "lamp"}};
+    const SeenDeviceTypes seen{{root, "laptop"}, {button, "button"}, {lamp, "lamp"}};
     const auto team = [](std::uint32_t value) { return Setup::Value{.key = 0x80000001, .value = value}; };
     const auto armed = [](std::uint32_t value) { return Setup::Value{.key = 0x80000002, .value = value}; };
     const Setup::Entry root_entry{.mac = root, .class_name = "root", .values = {armed(1)}};
@@ -380,18 +382,18 @@ void setup_validation() {
          {{Code::NoAdapter, button}, {Code::SingletonPlacement, button}, {Code::MissingKey, root}}},
         {"singleton twice",
          {root_entry, {.mac = unheard, .class_name = "root", .values = {armed(0)}}},
-         {{Code::UnseenHardware, unheard}, {Code::SingletonPlacement, unheard}, {Code::SingletonCount, 0}}},
+         {{Code::UnseenDeviceType, unheard}, {Code::SingletonPlacement, unheard}, {Code::SingletonCount, 0}}},
         {"duplicate device",
          {root_entry,
           {.mac = button, .class_name = "player", .values = {team(0)}},
           {.mac = button, .class_name = "player", .values = {team(1)}}},
          {{Code::DuplicateMac, button}}},
-        {"no adapter",
+        {"no device adapter",
          {root_entry, {.mac = lamp, .class_name = "player", .values = {team(0)}}},
          {{Code::NoAdapter, lamp}}},
         {"never heard",
          {root_entry, {.mac = unheard, .class_name = "player", .values = {team(0)}}},
-         {{Code::UnseenHardware, unheard}}},
+         {{Code::UnseenDeviceType, unheard}}},
         // Reported once: the singleton requires the key its environment reads.
         {"environment key missing", {{.mac = root, .class_name = "root"}}, {{Code::MissingKey, root}}},
     };
@@ -416,7 +418,7 @@ void setup_validation() {
         require(found == c.expected, c.name);
     }
 
-    // The root may play a class without an adapter for its hardware: it runs headless.
+    // The root may play a class without a device adapter for its device type: it runs headless.
     auto headless = golden_spec();
     headless.classes[1].singleton = false;
     headless.environment.pop_back();
@@ -427,10 +429,12 @@ void setup_validation() {
     require(validate_setup(decode_package_index(test::encode_package(headless)), root_plays, root, seen).empty(),
             "a headless root");
 
-    const SetupProblem problem{.code = Code::NoAdapter, .mac = lamp, .text = "class player has no adapter for lamp"};
-    require(problem.describe() == "device 000000000030: class player has no adapter for lamp" && !problem.warning(),
+    const SetupProblem problem{
+        .code = Code::NoAdapter, .mac = lamp, .text = "class player has no device adapter for lamp"};
+    require(problem.describe() == "device 000000000030: class player has no device adapter for lamp" &&
+                !problem.warning(),
             "problems name their device");
-    require(SetupProblem{.code = Code::UnseenHardware, .mac = unheard, .text = ""}.warning(), "unheard is a warning");
+    require(SetupProblem{.code = Code::UnseenDeviceType, .mac = unheard, .text = ""}.warning(), "unheard is a warning");
 }
 
 void environment_start_values() {
@@ -466,16 +470,17 @@ void environment_start_values() {
 
 } // namespace
 
-/// A proxied class's card layout after its flags, as the TypeScript build encodes it (`proxied.test.ts`).
-void shared_proxy_golden_package(const std::string& path) {
+/// A guest class's card layout after its flags, as the TypeScript build encodes it (`guest.test.ts`).
+void shared_guest_golden_package(const std::string& path) {
     std::ifstream input(path);
     const std::string hex{std::istreambuf_iterator<char>(input), {}};
     const auto bytes = from_hex(hex);
-    require(!bytes.empty(), "the shared proxy golden package is readable");
+    require(!bytes.empty(), "the shared guest golden package is readable");
 
     const auto index = decode_package_index(bytes);
-    require(index.classes.size() == 2 && !index.classes[0].proxy && index.classes[1].proxy, "the truck is proxied");
-    require(*index.classes[1].proxy == PackageIndex::Proxy{.hosts = 1,
+    require(index.classes.size() == 2 && !index.classes[0].guest && index.classes[1].guest,
+            "the truck is a guest class");
+    require(*index.classes[1].guest == PackageIndex::Guest{.hosts = 1,
                                                            .first_page = 4,
                                                            .pages = 97,
                                                            .ring = 12,
@@ -486,7 +491,7 @@ void shared_proxy_golden_package(const std::string& path) {
             "card layout");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
 
-    // A proxied class cannot be the singleton: it has no device of its own.
+    // A guest class cannot be the singleton: it runs on no resident of its own.
     const std::string_view name{"\x05\x00truck", 7}; // The class name, not the package name "trucks".
     auto flags = bytes;
     const auto at = std::search(flags.begin(), flags.end(), name.begin(), name.end()) + name.size();
@@ -500,23 +505,24 @@ void shared_proxy_golden_package(const std::string& path) {
         refused = true;
     }
 
-    require(refused, "a proxied singleton is refused");
+    require(refused, "a guest singleton is refused");
 }
 
-/// An ABI 2 header is an ABI 1 header with another ABI byte: no board limit, so a setup may list any number of devices.
-void mini_header() {
+/// An ABI 2 header is an ABI 1 header with another ABI byte: no device limit, so a setup may list any number of
+/// devices.
+void partial_header() {
     auto spec = golden_spec();
-    spec.execution = Package::Execution::Mini;
+    spec.execution = Package::Execution::Partial;
     const auto bytes = test::encode_package(spec);
     const auto index = decode_package_index(bytes);
-    require(index.execution == Package::Execution::Mini && test::encode_package(test::decode_spec(bytes)) == bytes &&
+    require(index.execution == Package::Execution::Partial && test::encode_package(test::decode_spec(bytes)) == bytes &&
                 bytes.size() == test::encode_package(golden_spec()).size(),
             "an ABI 2 header round-trips, as long as ABI 1's");
 
     constexpr std::uint64_t root = 0x10;
     const auto team = Setup::Value{.key = 0x80000001, .value = 1};
     const Setup::Entry root_entry{.mac = root, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}};
-    SeenHardware seen{{root, "laptop"}};
+    SeenDeviceTypes seen{{root, "laptop"}};
     Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
 
     for (std::uint64_t mac = 0x100; mac < 0x100 + 300; ++mac) {
@@ -528,10 +534,10 @@ void mini_header() {
 }
 
 int main(int argc, char** argv) {
-    require(argc == 3, "usage: package_tests <package-v4-golden.hex> <package-v4-proxy-golden.hex>");
-    mini_header();
+    require(argc == 3, "usage: package_tests <package-v4-golden.hex> <package-v4-guest-golden.hex>");
+    partial_header();
     shared_golden_package(argv[1]);
-    shared_proxy_golden_package(argv[2]);
+    shared_guest_golden_package(argv[2]);
     golden_package();
     malformed_packages();
     index_read_cost();

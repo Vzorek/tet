@@ -1,10 +1,10 @@
 import { definePackage, DeviceClass, object, local, environment, event, all, sequence } from "../authoring.js";
 
-// A full-root game with a root class (tet/docs/mini-root-games.md#notifications-in-full-root-games). A player's claim
-// is a stable event of its own history that adds to the `claims` LVar. The referee's operator calls a round with a
-// root event, which reads that LVar: once the players have claimed three times in all, each call counts a round and
-// notifies every board. Each board's reaction to the notice is an operation of its own history. A full game has no
-// requests: they are mini-only.
+// A game with a full root and a root class (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root). A player device's claim
+// is a stable event of its own history that adds to the `claims` LVar. The organizer calls a round at the referee with a
+// root event, which reads that LVar: once the player devices have claimed three times in all, each call counts a round and
+// notifies every device. Each device's reaction to the notice is an operation of its own history. A game with a full root has no
+// requests: they are partial-root only.
 export const referee = new DeviceClass("referee", {
   state: object({
     claims: environment.GCounter(),

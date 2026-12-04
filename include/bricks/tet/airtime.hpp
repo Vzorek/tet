@@ -14,7 +14,7 @@
 
 namespace bricks::tet {
 
-/// The budget of `Airtime`; the defaults: 4 frames/s per board, a burst of 4, a transfer share of 1
+/// The budget of `Airtime`; the defaults: 4 frames/s per resident, a burst of 4, a transfer share of 1
 /// in 4.
 struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
@@ -24,7 +24,7 @@ struct AirtimeConfig {
 };
 
 /**
- * @brief The board's only radio scheduler: one token bucket for every frame the board sends.
+ * @brief The resident's only radio scheduler: one token bucket for every frame the resident sends.
  *
  * Tokens accrue at `Config::frames_per_second` up to `Config::burst`. While a token is free, sources are asked in
  * fixed priority for one frame each; the first that writes one spends the token. The object transfer is the last
@@ -35,15 +35,15 @@ struct AirtimeConfig {
  */
 class Airtime {
   public:
-    /// Fixed priorities, highest first, as in tet/docs/mini-root-games.md#5-radio.
+    /// Fixed priorities, highest first, as in tet/docs/partial-root-games.md#5-radio.
     enum class Priority : std::uint8_t {
         Command = 1,  ///< The root's register push, by Flood.
-        Ack = 2,      ///< The root's acknowledgements of requests (mini games).
-        Notices = 3,  ///< Notifications pushed by the root and answers to fetches (mini games).
+        Ack = 2,      ///< The root's acknowledgements of requests (games with a partial root).
+        Notices = 3,  ///< Notifications pushed by the root and answers to fetches (games with a partial root).
         Register = 4, ///< Run control passed on between neighbours.
-        Requests = 5, ///< A board's requests to the root (mini games).
-        Session = 6,  ///< The run's own traffic: the state carrier, or a full game's router.
-        Fetch = 7,    ///< A board's fetches of notifications it missed (mini games).
+        Requests = 5, ///< A resident's requests to the root (games with a partial root).
+        Session = 6,  ///< The run's own traffic: the state carrier, or the router of a game with a full root.
+        Fetch = 7,    ///< A resident's fetches of notifications it missed (games with a partial root).
         Transfer = 8, ///< Object adverts, wants and chunks; takes what the others leave.
     };
 

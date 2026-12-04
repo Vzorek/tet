@@ -13,7 +13,7 @@ struct ExpeditionOutput {
     bool extraction_ready;
 };
 
-// One shared state, three independent mechanics. Rendered outputs are local
+// One environmental state, three independent mechanics. Rendered outputs are local
 // projections; extraction readiness is derived directly, without a stored flag
 // or an implicit root handler. Writer identities are stable; their entries are discovered on demand.
 struct Expedition {

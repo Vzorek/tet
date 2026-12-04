@@ -2,18 +2,18 @@ import { defineAdapter } from "../authoring.js";
 import type { router } from "./game.js";
 
 /*
- * Host "generic" hardware for a router: text inputs in, one text line out. No display, audio or admin screens.
+ * Device type "generic", for a router: text inputs in, one text line out. No display, audio or admin screens.
  *
  * - `tick`: the original's one-second `handle_tick`. Starts the idle process when storage holds its inputs, or
- *   finishes the running one once its duration has passed by this board's game time.
- * - `card <seq> <colour> <load> <last>`: a truck card tapped on the reader, as read from the card: its sequence
+ *   finishes the running one once its duration has passed by this device's game time.
+ * - `card <seq> <colour> <load> <last>`: a truck card held to the reader, as read from the card: its sequence
  *   number, cargo colour (the card type), cargo carried and the letter of the last router it visited (`-` before the
  *   first visit). `card <seq> <colour> crashed` is a card that made an invalid hop this round.
  *
  * The visit follows `handle_card_visit`: an invalid hop crashes the card; a hop to another router with cargo costs
  * one unit of duty; cargo this router consumes is unloaded whole; otherwise this router's matching output is loaded
- * up to the card's capacity of six. The router's half becomes an event. GAP (proxied devices): the card's half, its
- * new contents, is what a reader would write back to the card. Here the adapter only shows it after `|` in the
+ * up to the card's capacity of six. The router's half becomes an event. GAP (guests): the card's half, its
+ * new contents, is what a reader would write back to the card. Here the device adapter only shows it after `|` in the
  * rendered line, and shows it even when the event is refused or the write would fail: tet has no card write that is
  * atomic with the event.
  */
@@ -21,7 +21,7 @@ defineAdapter<typeof router>(game => {
   const colours = ["gray", "blue", "purple", "pink", "red", "orange", "yellow", "green"];
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const capacity = 6;
-  // The card as this reader would write it after the last tap.
+  // The card as this reader would write it after the last visit.
   let written = "-";
 
   const info = game.info;

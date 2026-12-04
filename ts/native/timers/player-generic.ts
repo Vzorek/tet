@@ -1,9 +1,9 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 
-// Host "generic" hardware. `now` is the board's clock; game.time is the game time this board knows.
+// Device type "generic". `now` is the device's clock; game.time is the game time this device knows.
 defineAdapter<typeof player>(game => {
-  // Adapter-local UI state: it lasts for the session on this board and is never replicated.
+  // Device-adapter-local UI state: it lasts for the session on this device and is never replicated.
   let presses = 0;
   let pressed = 0;
   return {

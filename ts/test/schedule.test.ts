@@ -165,7 +165,7 @@ test("a pausable package records each event's creation time, refuses stable even
     captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 6, payloadWord: 1 }] }]);
   assert.deepEqual(deviceLimitProblems(game), []);
   assert.match(deviceLimitProblems(game, true)[0].message,
-    /records 6 input words; a board accepts at most 5 \(8 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
+    /records 6 input words; a device accepts at most 5 \(8 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
 
   const counted = `import { DeviceClass, object, local, definePackage } from AUTHORING;
 const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
@@ -193,7 +193,7 @@ player.registerEvent("add", player.state.n.atLeast(0), add, add);
       const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
       assert.deepEqual(errors(result.diagnostics), []);
       assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
-      // A pausable game may run merges under a mini root, so the merge-never-runs warning does not apply.
+      // A pausable game may run merges under a partial root, so the merge-never-runs warning does not apply.
       assert.equal(result.diagnostics.some(d => d.code === 1006), false);
       const conflict = await buildNativeGame(project, join(dir, "conflict"), { backend: "runtime",
         runtimePackage: { name: "x", revision: 1, allowPause: false } });

@@ -242,10 +242,10 @@ struct Observation {
     std::uint32_t converged = 0;
 };
 
-class Board {
+class Resident {
   public:
-    Board(std::uint8_t id, Statistics& stats, std::uint32_t seed, std::uint32_t count,
-          const std::filesystem::path& directory, unsigned nodes)
+    Resident(std::uint8_t id, Statistics& stats, std::uint32_t seed, std::uint32_t count,
+             const std::filesystem::path& directory, unsigned nodes)
         : id(id), stats(stats), seed(seed), goal(count), transport({.value = id}),
           queues{.egress = {}, .ingress = {}, .random_state = seed * 443u + id * 997u} {
         if (id == root) {
@@ -507,7 +507,7 @@ struct Tick {
 };
 
 class Field {
-    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Board>>;
+    using Handle = schwi::TypedDeviceHandle<std::unique_ptr<Resident>>;
     schwi::Simulation simulation;
     std::vector<Handle> nodes;
     std::uint8_t next_owner = 2;
@@ -521,14 +521,14 @@ class Field {
                                 .delivery_delay = std::chrono::milliseconds(2 + seed % 7)}}) {
         const auto device = simulation.add_device_class(
             [this, seed, goal, directory, count, next = root]() mutable {
-                return std::make_unique<Board>(next++, stats, seed, goal, directory, count);
+                return std::make_unique<Resident>(next++, stats, seed, goal, directory, count);
             },
-            schwi::on<Tick>([](schwi::Context& context, std::unique_ptr<Board>& node, Tick tick) {
+            schwi::on<Tick>([](schwi::Context& context, std::unique_ptr<Resident>& node, Tick tick) {
                 node->bind(context);
                 node->tick(tick.grant == node->id);
             }),
             schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& context, std::unique_ptr<Board>& node, const schwi::PacketReceived& packet) {
+                [](schwi::Context& context, std::unique_ptr<Resident>& node, const schwi::PacketReceived& packet) {
                     node->bind(context);
                     require(packet.payload.size() <= 192, "Schwi received one bounded radio frame");
                     node->transport.handle_radio_receive(packet.payload);
@@ -539,17 +539,17 @@ class Field {
         }
     }
 
-    Board& board(std::size_t id) {
+    Resident& resident(std::size_t id) {
         return *simulation.state(nodes[id - 1]);
     }
 
     bool done() {
         for (std::size_t id = 2; id <= nodes.size(); ++id) {
-            auto& owner = board(id);
+            auto& owner = resident(id);
             if (owner.confirmed != owner.goal)
                 return false;
 
-            const auto& root_slot = *board(root).histories[id - 2];
+            const auto& root_slot = *resident(root).histories[id - 2];
             for (const auto& publication : root_slot.publications)
                 if (publication.revision != owner.owner->replica->publication_revision())
                     return false;
@@ -563,7 +563,7 @@ class Field {
             for (std::size_t id = 2; id <= nodes.size(); ++id) {
                 const auto group = (id + seed) % 3;
                 const bool apart = group != 0 && now >= 48 + 16 * group && now < 320 + 160 * group + seed % 20;
-                auto& node = board(id);
+                auto& node = resident(id);
                 if (node.partitioned != apart) {
                     simulation.set_position(nodes[id - 1], {.x = apart ? 40.0 * group : 0.0, .y = 0.0});
                     node.partitioned = apart;
@@ -573,7 +573,7 @@ class Field {
                 node.impairments = now < 8'000;
             }
 
-            board(root).impairments = now < 8'000;
+            resident(root).impairments = now < 8'000;
             const auto grant = grant_airtime(now);
             simulation.at(std::chrono::milliseconds(now), Tick{.grant = grant});
             simulation.run_until(schwi::Simulation::TimePoint{std::chrono::milliseconds(now)});
@@ -582,8 +582,8 @@ class Field {
         }
 
         for (std::size_t id = 2; id <= nodes.size(); ++id) {
-            const auto& owner = board(id);
-            const auto& history = *board(root).histories[id - 2];
+            const auto& owner = resident(id);
+            const auto& history = *resident(root).histories[id - 2];
             std::cerr << "owner " << id << " submitted " << owner.submitted << " confirmed " << owner.confirmed
                       << " root received " << history.replica.progress().received[1] << " root committed "
                       << history.replica.progress().committed << " expected publication "
@@ -599,14 +599,14 @@ class Field {
     std::uint8_t grant_airtime(std::uint32_t now) {
         // Alternate root and owner service under contention so the root's
         // downlink capacity isn't divided by the number of owners.
-        auto& central = board(root);
+        auto& central = resident(root);
         if (now % 4 == 0 && central.queues.egress.size)
             return account_partition(central);
 
         for (std::size_t examined = 1; examined < nodes.size(); ++examined) {
             const auto id = next_owner;
             next_owner = id == nodes.size() ? 2 : id + 1;
-            auto& node = board(id);
+            auto& node = resident(id);
             if (node.queues.egress.size)
                 return account_partition(node);
         }
@@ -614,8 +614,8 @@ class Field {
         return central.queues.egress.size ? account_partition(central) : 0;
     }
 
-    std::uint8_t account_partition(Board& sender) {
-        if (sender.partitioned || board(sender.queues.egress.slots.front().peer).partitioned)
+    std::uint8_t account_partition(Resident& sender) {
+        if (sender.partitioned || resident(sender.queues.egress.slots.front().peer).partitioned)
             ++stats.partition_drop;
 
         return sender.id;
@@ -636,15 +636,15 @@ struct ArchiveDirectory {
     }
 };
 
-void verify(Board& board, RootHistory& root_history, std::uint32_t now) {
-    auto& owner = *board.owner->replica;
+void verify(Resident& resident, RootHistory& root_history, std::uint32_t now) {
+    auto& owner = *resident.owner->replica;
     const auto& central = root_history.replica;
-    History<max_events> reference(board.owner->epoch, 0, application, player::targets, commit_policy);
+    History<max_events> reference(resident.owner->epoch, 0, application, player::targets, commit_policy);
     std::array<std::uint32_t, player::setup_word_count> words{};
-    require(setup(board.owner->epoch, words) && player::install_initial_words(reference, words),
+    require(setup(resident.owner->epoch, words) && player::install_initial_words(reference, words),
             "set up the unpruned sequential reference");
-    for (std::uint32_t i = 0; i < board.submitted; ++i) {
-        const auto& operation = board.events[i].operation;
+    for (std::uint32_t i = 0; i < resident.submitted; ++i) {
+        const auto& operation = resident.events[i].operation;
         const auto* archived = root_history.archive.operation({.origin = 1, .sequence = i + 1});
         require(archived && *archived == operation && root_history.archive.committed_id(i) == operation.id,
                 "root archive serves every original payload and absolute commit position");
@@ -658,7 +658,7 @@ void verify(Board& board, RootHistory& root_history, std::uint32_t now) {
                 owner.committed_view() == central.committed_view() &&
                 owner.committed_view() == reference.committed_view(),
             "compacted replicas agree with an independent unpruned sequential replay");
-    require(owner.compacted_count() == board.goal && central.compacted_count() == board.goal &&
+    require(owner.compacted_count() == resident.goal && central.compacted_count() == resident.goal &&
                 owner.retained_operations() == 0 && central.retained_operations() == 0,
             "owner and root reclaimed their full hot histories");
     for (bayou::Target target = 0; target < player::targets.size(); ++target)
@@ -671,8 +671,8 @@ void verify(Board& board, RootHistory& root_history, std::uint32_t now) {
                 "competing publication converges to the replayed state");
 
     const auto revision = owner.publication_revision();
-    board.owner->restart();
-    const auto& recovered = *board.owner->replica;
+    resident.owner->restart();
+    const auto& recovered = *resident.owner->replica;
     require(recovered.view() == reference.view() && recovered.progress() == reference.progress() &&
                 revision == recovered.publication_revision(),
             "final compacted owner image survives restart");
@@ -685,8 +685,8 @@ void stress(unsigned nodes, std::uint32_t seed, std::uint32_t count) {
     std::vector<std::uint32_t> latencies;
     std::uint32_t longest_pending_gap = 0;
     for (unsigned id = 2; id <= nodes; ++id) {
-        auto& owner = field.board(id);
-        verify(owner, *field.board(root).histories[id - 2], finish);
+        auto& owner = field.resident(id);
+        verify(owner, *field.resident(root).histories[id - 2], finish);
         std::uint32_t last_confirmed = 0;
         for (std::size_t i = 0; i < owner.submitted; ++i) {
             const auto& event = owner.events[i];

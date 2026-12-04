@@ -76,7 +76,7 @@ void compact_repeatedly_across_reboots() {
     }
 }
 
-/// As above, in a board's device journal: a clock save after every round and a control record every tenth sit between
+/// As above, in a device's own journal: a clock save after every round and a control record every tenth sit between
 /// the frames; compaction still releases the frames it retires, so the ring wraps many times.
 void compact_in_the_device_journal() {
     using Journal = bayou::NativeJournal<1, 1, 160>;

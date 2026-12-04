@@ -61,14 +61,15 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
      * Off, the next operation or commit offered is always the first one the peer has not acknowledged, so an
      * unanswered peer hears the same record again (stop and wait). On, each send moves an optimistic cursor to the
      * next record, and it goes back to the first unacknowledged one after the last (go back N). Used while the peer
-     * is out of reach and a relay may carry the stream: see tet/docs/relays.md.
+     * is out of reach and another resident may carry the stream: see tet/docs/relays.md.
      */
     void optimistic(bool on) {
         m_optimistic = on;
     }
 
     /**
-     * @brief Leaves this origin's own operations to the board's uplink (tet/docs/radio.md#uplink): never offers them.
+     * @brief Leaves this origin's own operations to the resident's uplink (tet/docs/radio.md#uplink): never offers
+     * them.
      *
      * Seals, commits, the peer's operations and progress still go through the scheduler.
      */

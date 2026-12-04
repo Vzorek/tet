@@ -5,18 +5,18 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import type { NativeGame } from "./native-model.js";
 
-/** Diagnostic code for adapter build failures. */
+/** Diagnostic code for device adapter build failures. */
 export const adapterDiagnosticCode = 1004;
 
-/** One declared adapter entry file for a (class, hardware) pair. */
+/** One declared device adapter entry file for a (class, device type) pair. */
 export interface AdapterEntry {
   className: string;
-  hardware: string;
+  deviceType: string;
   path: string;
   node?: ts.Node;
 }
 
-/** What an adapter can name: its own class's events and readable fields. */
+/** What a device adapter can name: its own class's events and readable fields. */
 export interface AdapterTables {
   className: string;
   /** Event name -> [event code, recorded input words]. */
@@ -27,11 +27,11 @@ export interface AdapterTables {
 }
 
 export interface AdapterBundleOptions {
-  /** Compiler options of the game project, used to type-check TypeScript adapters. */
+  /** Compiler options of the game project, used to type-check TypeScript device adapters. */
   compilerOptions: ts.CompilerOptions;
-  /** Game declaration files; adapters may import only types from them. */
+  /** Game declaration files; device adapters may import only types from them. */
   logicFiles: readonly string[];
-  /** Authoring declaration files; imports of these resolve to the adapter shim. */
+  /** Authoring declaration files; imports of these resolve to the device adapter shim. */
   authoringFiles: readonly string[];
   /** Probe time limit per bundle, in milliseconds. */
   probeTimeoutMs?: number;
@@ -39,14 +39,14 @@ export interface AdapterBundleOptions {
 
 export interface BundledAdapter {
   className: string;
-  hardware: string;
+  deviceType: string;
   code: string;
 }
 
 export function adapterTables(game: NativeGame): AdapterTables {
   const tables: AdapterTables = { className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {} };
   for (const [index, operation] of game.operations.entries()) {
-    // The board records reads (observe) itself, after the inputs the adapter supplies.
+    // The device records reads (observe) itself, after the inputs the device adapter supplies.
     const inputs = (operation.captures ?? []).reduce((words, capture) =>
       words + (capture.payloadWord && !capture.observe ? capture.count : 0), 0);
     tables.events[operation.name] = [index + 1, inputs];
@@ -57,8 +57,8 @@ export function adapterTables(game: NativeGame): AdapterTables {
   return tables;
 }
 
-// Builds the adapter's `game` object from the prelude tables. Only adapter and
-// renderer are registered; reads go through the native read binding.
+// Builds the device adapter's `game` object from the prelude tables. Only `adapter`
+// (the event translation function) and `renderer` are registered; reads go through the native read binding.
 const shim = `
 var api = __mjaculusModules["tet-bayou"];
 var read = api.read;
@@ -94,7 +94,7 @@ export function defineAdapter(factory) {
 }
 `;
 
-/** Bundles, lowers and probes every declared adapter. */
+/** Bundles, lowers and probes every declared device adapter. */
 export async function bundleAdapters(
   entries: readonly AdapterEntry[], classes: readonly AdapterTables[], options: AdapterBundleOptions,
 ): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }> {
@@ -104,15 +104,15 @@ export async function bundleAdapters(
   const owners = new Map<string, string>();
   const seen = new Set<string>();
   for (const entry of entries) {
-    const label = `${entry.className}:${entry.hardware}`;
-    if (!byClass.has(entry.className)) report(`Adapter ${label} names unknown device class "${entry.className}".`, entry.node);
-    if (!entry.hardware) report(`Adapter for class "${entry.className}" has an empty hardware type.`, entry.node);
-    if (seen.has(label)) report(`Duplicate adapter for class "${entry.className}" on hardware "${entry.hardware}".`, entry.node);
+    const label = `${entry.className}:${entry.deviceType}`;
+    if (!byClass.has(entry.className)) report(`Device adapter ${label} names unknown device class "${entry.className}".`, entry.node);
+    if (!entry.deviceType) report(`Device adapter for class "${entry.className}" has an empty device type.`, entry.node);
+    if (seen.has(label)) report(`Duplicate device adapter for class "${entry.className}" on device type "${entry.deviceType}".`, entry.node);
     seen.add(label);
     const path = resolve(entry.path);
     const owner = owners.get(path);
     if (owner !== undefined && owner !== entry.className) {
-      report(`${path} is the adapter of class "${owner}"; class "${entry.className}" cannot use it.`, entry.node);
+      report(`${path} is the device adapter of class "${owner}"; class "${entry.className}" cannot use it.`, entry.node);
     }
     owners.set(path, entry.className);
   }
@@ -131,7 +131,7 @@ export async function bundleAdapters(
   const adapters: BundledAdapter[] = [];
   for (const entry of entries) {
     const tables = byClass.get(entry.className)!;
-    const label = `${entry.className}:${entry.hardware}`;
+    const label = `${entry.className}:${entry.deviceType}`;
     const otherEntries = new Map([...owners].filter(([, owner]) => owner !== entry.className));
     let bundled: { code: string; inputs: string[] };
     try {
@@ -139,7 +139,7 @@ export async function bundleAdapters(
     } catch (error) {
       const messages = (error as { errors?: Message[] }).errors;
       if (!messages) throw error;
-      for (const message of messages) report(`Adapter ${label}: ${formatMessage(message)}`, entry.node);
+      for (const message of messages) report(`Device adapter ${label}: ${formatMessage(message)}`, entry.node);
       continue;
     }
     if (program) {
@@ -149,21 +149,21 @@ export async function bundleAdapters(
     const code = lower(`(function () {\n${prelude(tables)}${bundled.code}})();\n`);
     const syntax = es5Violations(code);
     if (syntax.length) {
-      report(`Adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
+      report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
       continue;
     }
     const probe = probeAdapter(code, options.probeTimeoutMs ?? 1000);
     if (probe) {
-      report(`Adapter ${label}: ${probe}`, entry.node);
+      report(`Device adapter ${label}: ${probe}`, entry.node);
       continue;
     }
-    adapters.push({ className: entry.className, hardware: entry.hardware, code });
+    adapters.push({ className: entry.className, deviceType: entry.deviceType, code });
   }
   return { adapters, diagnostics };
 }
 
 function prelude(tables: AdapterTables): string {
-  return `// Adapter for class ${tables.className}; tables name only this class's events and fields.\n` +
+  return `// Device adapter for class ${tables.className}; tables name only this class's events and fields.\n` +
     `var __tetClass = ${JSON.stringify({ events: tables.events, info: tables.info, state: tables.state })};\n`;
 }
 
@@ -182,10 +182,10 @@ async function bundle(
       builder.onLoad({ filter: /\.([mc]?[jt]sx?)$/, namespace: "file" }, async args => {
         const path = resolve(args.path);
         if (logic.has(path)) {
-          return { errors: [{ text: `${path} declares game logic; adapters may only "import type" from it.` }] };
+          return { errors: [{ text: `${path} declares game logic; device adapters may only "import type" from it.` }] };
         }
         const owner = otherEntries.get(path);
-        if (owner !== undefined) return { errors: [{ text: `${path} is the adapter of class "${owner}"; import shared helpers instead.` }] };
+        if (owner !== undefined) return { errors: [{ text: `${path} is the device adapter of class "${owner}"; import shared helpers instead.` }] };
         const contents = await readFile(path, "utf8");
         const errors = synchronousOnly(path, contents);
         if (errors.length) return { errors };
@@ -197,8 +197,8 @@ async function bundle(
   const result = await build({
     entryPoints: [entry], bundle: true, format: "iife", platform: "neutral", mainFields: ["module", "main"],
     write: false, metafile: true, logLevel: "silent", target: "esnext", charset: "utf8", plugins: [plugin],
-    // esbuild names each module in a comment relative to this directory; relative to the adapter, the bundle (and so
-    // the package's content ID) does not depend on where the project is checked out.
+    // esbuild names each module in a comment relative to this directory; relative to the device adapter, the bundle
+    // (and so the package's content ID) does not depend on where the project is checked out.
     absWorkingDir: dirname(entry),
   });
   const cwd = dirname(entry);
@@ -213,14 +213,14 @@ function formatMessage(message: Message): string {
   return at ? `${at.file}:${at.line}:${at.column + 1}: ${message.text}` : message.text;
 }
 
-// mQuickJS runs adapters synchronously: there is no job queue to settle a Promise.
+// mQuickJS runs device adapters synchronously: there is no job queue to settle a Promise.
 function synchronousOnly(path: string, contents: string): { text: string; location: { file: string; line: number; column: number } }[] {
   const kind = /\.[mc]?tsx?$/.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const source = ts.createSourceFile(path, contents, ts.ScriptTarget.Latest, true, path.endsWith("x") ? ts.ScriptKind.TSX : kind);
   const errors: { text: string; location: { file: string; line: number; column: number } }[] = [];
   const report = (node: ts.Node, what: string): void => {
     const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    errors.push({ text: `${what} is unsupported: mQuickJS adapters are synchronous.`, location: { file: path, line: line + 1, column: character } });
+    errors.push({ text: `${what} is unsupported: mQuickJS runs device adapters synchronously.`, location: { file: path, line: line + 1, column: character } });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
@@ -268,8 +268,8 @@ export function es5Violations(code: string): string[] {
 
 /**
  * Runs the bundle once against a recording stub. Loading must register exactly
- * one adapter and one renderer and call nothing else: no game registration,
- * reads or mutations happen while an adapter loads.
+ * `adapter` (the event translation function) and `renderer` once each and call nothing
+ * else: no game registration, reads or mutations happen while a device adapter loads.
  */
 export function probeAdapter(code: string, timeoutMs = 1000): string | undefined {
   const calls: string[] = [];
@@ -290,7 +290,7 @@ export function probeAdapter(code: string, timeoutMs = 1000): string | undefined
   }
   const sorted = [...calls].sort();
   if (sorted.length !== 2 || sorted[0] !== "adapter" || sorted[1] !== "renderer") {
-    return `loading must register one adapter and one renderer and call nothing else; it called ${calls.length ? calls.join(", ") : "nothing"}.`;
+    return `loading must register \`adapter\` and \`renderer\` once each and call nothing else; it called ${calls.length ? calls.join(", ") : "nothing"}.`;
   }
 }
 

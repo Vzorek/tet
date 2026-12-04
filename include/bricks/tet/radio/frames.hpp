@@ -10,7 +10,7 @@
 #include <span>
 
 /**
- * The frames every game type sends between its boards and the root (tet/docs/radio.md): `0xc1` uplink, a board's
+ * The frames every game type sends between its residents and the root (tet/docs/radio.md): `0xc1` uplink, a resident's
  * unacknowledged events, and `0xc2` acks. Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
  */
 namespace bricks::tet {
@@ -37,7 +37,7 @@ inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or notice numbe
 /**
  * @brief `0xc1`: an owner's unacknowledged events from `first` on, by Flood to the root.
  *
- * Each event is a length byte and its bytes, which only the game type reads: a mini game's request, a full game's
+ * Each event is a length byte and its bytes, which only the game type reads: a request of a game with a partial root, a
  * Bayou operation. Reading keeps views into the frame's bytes.
  */
 struct UplinkFrame {

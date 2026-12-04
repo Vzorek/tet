@@ -21,7 +21,7 @@ nonzero contribution from a collector. Entries use stable 64-bit writer identiti
 not positions assigned in discovery order. No roster is required in the definition.
 Each accepted local deposit prepares an absolute total for its writer; the executor must serialize prepare, durable
 commit, and apply. Received contributions join with the local total by maximum.
-Thus retries, relays, and old contributions do not count as new deposits.
+Thus retries, relayed copies, and old contributions do not count as new deposits.
 Thresholds refer to the sum of distinct writers' totals. Sparse entries are kept
 in identity order in a vector. An existing writer's increment does not allocate;
 a new writer can grow the vector. Merge stages the union before replacing state.
@@ -44,9 +44,9 @@ Storage and field identities must be validated against the deployment before
 accepting replicated data. These bindings and persistence are provided by the
 production Tet runtime.
 
-Authoring sketches live in `tet/design/lvars/expedition`: shared state plus
+Authoring sketches live in `tet/design/lvars/expedition`: environmental state plus
 separate class entry points for the alarm station, checkpoint station, collectors,
-and output board. They are bundled with the example adapters and executed in
+and output board. They are bundled with the example device adapters and executed in
 native reference tests. The old Jaculus execution fixture has been removed.
 
 Run `mechanics_schwi_tests` through the host CMake project in `tet/test` to exercise

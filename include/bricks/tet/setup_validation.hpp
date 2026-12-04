@@ -28,9 +28,9 @@ struct SetupProblem {
         SingletonCount,     ///< The singleton class is not assigned exactly once.
         SingletonPlacement, ///< The singleton class is assigned to a device other than the root.
         DuplicateMac,       ///< A device is listed twice.
-        NoAdapter,          ///< The device was heard with a hardware type its class has no adapter for.
-        UnseenHardware,     ///< Warning: the device was never heard, so its adapter cannot be checked.
-        ProxiedClass,       ///< The entry assigns a proxied class, which cards carry, to a device.
+        NoAdapter,          ///< The device was heard with a device type its class has no device adapter for.
+        UnseenDeviceType,   ///< Warning: the device was never heard, so its device adapter cannot be checked.
+        GuestClass,         ///< The entry assigns a guest class, whose devices visit hosts, to a resident.
     };
 
     Code code;
@@ -39,7 +39,7 @@ struct SetupProblem {
 
     /// Warnings do not prevent a session.
     bool warning() const {
-        return code == Code::UnseenHardware;
+        return code == Code::UnseenDeviceType;
     }
 
     /// The text, naming the device.
@@ -56,14 +56,14 @@ struct SetupProblem {
     bool operator==(const SetupProblem&) const = default;
 };
 
-/// Hardware type of every device heard, by MAC, including the root itself.
-using SeenHardware = std::map<std::uint64_t, std::string>;
+/// Device type of every device heard, by MAC, including the root itself.
+using SeenDeviceTypes = std::map<std::uint64_t, std::string>;
 
 namespace detail {
 
 class SetupValidator {
   public:
-    SetupValidator(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac, const SeenHardware& seen)
+    SetupValidator(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac, const SeenDeviceTypes& seen)
         : m_index(index), m_setup(setup), m_root_mac(root_mac), m_seen(seen) {}
 
     std::vector<SetupProblem> run() {
@@ -87,7 +87,7 @@ class SetupValidator {
     const PackageIndex& m_index;
     const Setup& m_setup;
     std::uint64_t m_root_mac;
-    const SeenHardware& m_seen;
+    const SeenDeviceTypes& m_seen;
     std::vector<SetupProblem> m_problems;
 
     void add(Code code, std::uint64_t mac, std::string text) {
@@ -111,9 +111,9 @@ class SetupValidator {
 
         const auto& type = m_index.classes[*class_index];
 
-        if (type.proxy) {
-            add(Code::ProxiedClass, entry.mac,
-                "class " + entry.class_name + " is proxied: cards carry it, not devices");
+        if (type.guest) {
+            add(Code::GuestClass, entry.mac,
+                "class " + entry.class_name + " is a guest class: its devices visit hosts and are not in the setup");
             return;
         }
 
@@ -160,7 +160,7 @@ class SetupValidator {
                 "setup key " + key.name + " value " + std::to_string(value) + " is not one of its labels");
     }
 
-    /// The root may play a class without an adapter for its hardware: it then runs headless.
+    /// The root may play a class without a device adapter for its device type: it then runs headless.
     void check_adapter(const Setup::Entry& entry, std::size_t class_index) {
         if (entry.mac == m_root_mac)
             return;
@@ -168,12 +168,12 @@ class SetupValidator {
         const auto seen = m_seen.find(entry.mac);
 
         if (seen == m_seen.end()) {
-            add(Code::UnseenHardware, entry.mac, "device was never heard, so its adapter cannot be checked");
+            add(Code::UnseenDeviceType, entry.mac, "device was never heard, so its device adapter cannot be checked");
             return;
         }
 
         if (!m_index.adapter_range(class_index, seen->second))
-            add(Code::NoAdapter, entry.mac, "class " + entry.class_name + " has no adapter for " + seen->second);
+            add(Code::NoAdapter, entry.mac, "class " + entry.class_name + " has no device adapter for " + seen->second);
     }
 
     void check_singleton() {
@@ -242,12 +242,12 @@ class SetupValidator {
 /**
  * @brief Every problem that keeps a setup from being played with a game, and warnings.
  * @param root_mac The root that creates or runs the session; only it may play the singleton class, and it may play
- * a class without an adapter for its hardware.
- * @param seen_hardware Hardware types heard, by MAC; a device that was never heard gets a warning.
+ * a class without a device adapter for its device type.
+ * @param seen_device_types Device types heard, by MAC; a device that was never heard gets a warning.
  */
 inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
-                                                const SeenHardware& seen_hardware) {
-    return detail::SetupValidator(index, setup, root_mac, seen_hardware).run();
+                                                const SeenDeviceTypes& seen_device_types) {
+    return detail::SetupValidator(index, setup, root_mac, seen_device_types).run();
 }
 
 /**

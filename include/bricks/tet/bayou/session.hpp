@@ -57,23 +57,24 @@ struct OwnerSessionConfig {
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
 };
 
-/** One owner history. Root implementations supply archival storage; boards use the device journal. */
+/** One owner history. Root implementations supply archival storage; other devices use the device journal. */
 class OwnerSession {
   public:
     virtual ~OwnerSession() = default;
-    /// Submit a local event; a timed event records `game_time`, this board's game time.
+    /// Submit a local event; a timed event records `game_time`, this device's game time.
     virtual Result submit(const SessionGame::Payload&, TimePoint, std::uint32_t game_time) = 0;
-    virtual bool input(const std::string&, TimePoint, BoardTime) = 0;
+    virtual bool input(const std::string&, TimePoint, DeviceTime) = 0;
     /// Submit the scheduled event due at `game_time`, if any: at most one per call. Empty when none was tried.
     virtual std::optional<Result> fire(TimePoint, std::uint32_t game_time) = 0;
     /// Continue rebuilding the view within `execution_budget`; the history commits when the router polls it.
     virtual void maintain(TimePoint) = 0;
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
-    /// Whether to stream operations ahead of the peer's acknowledgments, for relays to carry; see tet/docs/relays.md.
+    /// Whether to stream operations ahead of the peer's acknowledgments, for relaying residents to carry; see
+    /// tet/docs/relays.md.
     virtual void stream(bool) {}
 
-    // The uplink's side of the history (tet/docs/radio.md#uplink): a board's own operations go to the root as uplink
+    // The uplink's side of the history (tet/docs/radio.md#uplink): a resident's own operations go to the root as uplink
     // events, numbered by their sequence, instead of through the owner link.
 
     // The defaults are a history with no uplink side.
@@ -100,7 +101,7 @@ class OwnerSession {
     virtual std::uint32_t holds() const {
         return 0;
     }
-    virtual std::optional<std::string> render(bool paused, BoardTime) = 0;
+    virtual std::optional<std::string> render(bool paused, DeviceTime) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
     virtual TimePoint recovered_time() const = 0;
@@ -129,7 +130,7 @@ template <class Journal> class JournalSession : public OwnerSession {
         return append(m_game.record(payload, game_time, now), now);
     }
 
-    bool input(const std::string& event, TimePoint now, BoardTime time) override {
+    bool input(const std::string& event, TimePoint now, DeviceTime time) override {
         const auto payload = m_game.input(event, m_replica.view(), time);
         return payload && append(m_game.record(*payload, time.game, now), now) == Result::Applied;
     }
@@ -209,7 +210,7 @@ template <class Journal> class JournalSession : public OwnerSession {
         return m_replica.progress().received[m_replica.local_origin() == 0 ? 1 : 0];
     }
 
-    std::optional<std::string> render(bool paused, BoardTime time) override {
+    std::optional<std::string> render(bool paused, DeviceTime time) override {
         if (!m_game.has_renderer())
             return std::nullopt;
 

@@ -21,12 +21,12 @@ struct FloodTtlConfig {
 };
 
 /**
- * @brief The TTL a board gives Flood: raised while deliveries keep failing, lowered now and then to try less.
+ * @brief The TTL a resident gives Flood: raised while deliveries keep failing, lowered now and then to try less.
  *
- * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a board each uplink frame it sends again
- * because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was lost.
- * Counting misses since the last change rather than in a row keeps a far board's failures from being hidden by near
- * boards' successes at the root. See tet/docs/radio.md#flood-ttl.
+ * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a resident each uplink frame it sends
+ * again because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was
+ * lost. Counting misses since the last change rather than in a row keeps a far resident's failures from being hidden by
+ * near residents' successes at the root. See tet/docs/radio.md#flood-ttl.
  */
 class FloodTtl {
   public:

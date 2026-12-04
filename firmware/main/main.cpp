@@ -1,4 +1,4 @@
-// One image for every board: what a board plays follows from the setup and its MAC. Inputs, outputs
+// One image for every board: what a device plays follows from the setup and its MAC. Inputs, outputs
 // and root commands go over the serial console, one command per line: the console is the board's
 // `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
@@ -56,7 +56,7 @@ using Router = bricks::disnet::Flood<Transport>;
 using Packet = bricks::disnet::TransportPacket<Transport::Address>;
 using bricks::tet::Device;
 
-constexpr const char* hardware = "c3-console";
+constexpr const char* device_type = "c3-console";
 constexpr std::uint8_t radio_channel = 6;
 /// BENCH ONLY, remove for the field: the lowest power allowed (8 × 0.25 dBm = 2 dBm), because the bench hub cannot
 /// power several boards transmitting at full power. Goes together with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER in
@@ -234,7 +234,7 @@ void store_allowed() {
     nvs_close(nvs);
 }
 
-/// The console's events, by the names the `c3-console` adapters know.
+/// The console's events, by the names the `c3-console` device adapters know.
 struct Tap {
     static constexpr std::string_view name = "tap";
 };
@@ -336,12 +336,12 @@ void print_status(Node& node, bool is_root) {
     stats.longest_loop_us = 0;
 }
 
-/// BENCH ONLY: prints `TET MINI made=… acked=… notices=…` whenever a mini run's requests made, requests the root
-/// acknowledged, or notices (applied on a board, emitted on the root) change, so a bench script can time them.
-class MiniWatch {
+/// BENCH ONLY: prints `TET PARTIAL made=… acked=… notices=…` whenever a partial-root run's requests made, requests the
+/// root acknowledged, or notices (applied on a device, emitted on the root) change, so a bench script can time them.
+class PartialWatch {
   public:
     void poll(const Node& node) {
-        const auto* run = node.mini();
+        const auto* run = node.partial();
 
         if (!run)
             return;
@@ -353,7 +353,7 @@ class MiniWatch {
             return;
 
         m_shown = now;
-        printf("TET MINI %llu made=%lu acked=%lu notices=%lu\n", now_ms(), static_cast<unsigned long>(now[0]),
+        printf("TET PARTIAL %llu made=%lu acked=%lu notices=%lu\n", now_ms(), static_cast<unsigned long>(now[0]),
                static_cast<unsigned long>(now[1]), static_cast<unsigned long>(now[2]));
         fflush(stdout);
     }
@@ -483,7 +483,7 @@ class Console {
             restart();
         } else if (name == "peers") {
             for (const auto& [mac, peer] : m_node.replicator()._peers)
-                printf("TET PEER %012llx %s root=%d %llu ms ago\n", mac, peer.hardware.c_str(), peer.is_root,
+                printf("TET PEER %012llx %s root=%d %llu ms ago\n", mac, peer.device_type.c_str(), peer.is_root,
                        now_ms() - peer.heard_ms);
 
             result = m_node.replicator()._peers.size();
@@ -520,7 +520,7 @@ class Console {
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<ConsoleHardware>();
-    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), hardware,
+    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), device_type,
                                               Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 
@@ -542,7 +542,7 @@ class Console {
     });
 
     Console console(node, *console_hardware, is_root);
-    MiniWatch watch;
+    PartialWatch watch;
 
     printf("TET READY %012llx root=%d reset=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()));
     fflush(stdout);

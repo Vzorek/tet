@@ -5,7 +5,7 @@ import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
  * `tet/include/bricks/tet/bayou/limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
- * loaded at run time, so the runtime build refuses a class that a board built from that firmware would reject.
+ * loaded at run time, so the runtime build refuses a class that a device built from that firmware would reject.
  * Sizes and reasons: tet/docs/runtime.md#device-limits.
  */
 export const deviceLimits = {
@@ -16,9 +16,9 @@ export const deviceLimits = {
   payloadWords: 8,
   /** Capture definitions over all events of one class. */
   captures: 64,
-  /** Mini runtime: words of one record after its code (inputs, reads, game time); the frame check keeps within it. */
+  /** Partial-root runtime: words of one record after its code (inputs, reads, game time); the frame check keeps within it. */
   recordWords: 182,
-  /** Mini runtime: slots of one KeyedCounter. */
+  /** Partial-root runtime: slots of one KeyedCounter. */
   keyedSlots: 16,
 } as const;
 
@@ -30,26 +30,26 @@ export interface DeviceLimitProblem {
 
 /**
  * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
- * records its creation time on the session clock, one more payload word. A mini-runtime class (package ABI 2) has
- * the limits of `miniLimitProblems` instead of the 8-word payload.
+ * records its creation time on the session clock, one more payload word. A partial-root runtime class (package ABI 2) has
+ * the limits of `partialLimitProblems` instead of the 8-word payload.
  */
 export function deviceLimitProblems(
-  game: NativeGame, pausable = false, mini?: { requests: readonly RootRequest[] },
+  game: NativeGame, pausable = false, partial?: { requests: readonly RootRequest[] },
 ): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {
-    if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a board accepts at most ${limit}` });
+    if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a device accepts at most ${limit}` });
   };
-  // A full game's board class that knows notifications keeps one hidden state word, the notice number its history
-  // holds (tet/docs/mini-root-games.md#notifications-in-full-root-games).
-  const layouts = mini ? [] : messageLayouts(game, []);
+  // In a game with a full root, a device class that knows notifications keeps one hidden state word, the notice number its history
+  // holds (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root).
+  const layouts = partial ? [] : messageLayouts(game, []);
   over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
     layouts.length ? "scalar fields (one more state word holds the notice number)" : "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
-  if (mini) return [...problems, ...miniLimitProblems(game, mini.requests)];
+  if (partial) return [...problems, ...partialLimitProblems(game, partial.requests)];
 
-  // A full game's reactions are events of the class, each recording the notice number before the notification's data.
+  // In a game with a full root, reactions are events of the class, each recording the notice number before the notification's data.
   const notifications = game.package?.notifications ?? [];
   const reactions = game.reactions ?? [];
   over(game.operations.length + reactions.length, deviceLimits.events, reactions.length ? "events and reactions" : "events");
@@ -67,7 +67,7 @@ export function deviceLimitProblems(
     if (words > limit) {
       problems.push({
         node: operation.sourceNode,
-        message: `Event ${name}.${operation.name} records ${words} input words; a board accepts at most ` +
+        message: `Event ${name}.${operation.name} records ${words} input words; a device accepts at most ` +
           `${limit} (${deviceLimits.payloadWords} payload words, one of them the event code` +
           `${operation.timed ? ", one its recorded game time" : ""}${pausable ? ", one its creation time" : ""})`,
       });
@@ -77,15 +77,15 @@ export function deviceLimitProblems(
 }
 
 /**
- * The mini runtime's per-class limits. A record's size is the one-frame check's (GAME1013), which also keeps it
+ * The partial-root runtime's per-class limits. A record's size is the one-frame check's (GAME1013), which also keeps it
  * within `recordWords`; instead the class's own LVar component words share the state with its scalar fields, and
  * request rules and reactions are handler entries with captures, like events.
  */
-function miniLimitProblems(game: NativeGame, requests: readonly RootRequest[]): DeviceLimitProblem[] {
+function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {
-    if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a board accepts at most ${limit}` });
+    if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a device accepts at most ${limit}` });
   };
   const components = ownComponents(game).reduce((sum, index) => sum + targetSlots(game.targets[index]), 0);
   over(game.fields.length + components, deviceLimits.fields, "state words (scalar fields and its own LVar components)");

@@ -31,7 +31,7 @@ player.registerEvent("discover", player.state.discoveries.add(1));
 
 An accepted exploration keeps its original damage and loot if its alive
 precondition is invalidated during replay. New explorations are refused when
-the player's current state is dead. Refusal consumes neither an operation
+the player device's current state is dead. Refusal consumes neither an operation
 sequence nor journal space. There is one accepted event identity for the whole
 composite; its normal and reconciliation actions read the same captured values.
 
@@ -43,14 +43,14 @@ bounds before the initializer for a bounded field. Numeric actions can read an
 info field, as the example's storm action does with `maxHealth`.
 
 The local, neighborhood and global codecs describe visibility for per-device
-fields. Each player owns a separate `discoveries` counter with global
-visibility. A singleton class can declare shared monotonic fields using
+fields. Each player device owns a separate `discoveries` counter with global
+visibility. A singleton class can declare monotonic fields of the environmental state using
 `environment.Flag` and `environment.GCounter`. The two-argument event registration
 accepts one flag raise or positive literal counter addition.
 
 The example uses `export default player` for its single class. A package can
 also default-export an array of classes. The test injects the storm input into
-the player's event history.
+the player device's event history.
 
 `sequence` flattens nested static sequences/arrays in order. Numeric actions are
 atomic as a group: checked overflow or an out-of-bounds final state rejects the

@@ -29,6 +29,6 @@ root.registerEvent("storm", root.state.storm.atLeast(0), storm, storm);
 export default definePackage({
   root: "full",
   classes: [root, player],
-  // Generic host hardware; the adapter and its helper module bundle into one script.
+  // Device type "generic"; the device adapter and its helper module bundle into one script.
   adapters: { player: { generic: "./player-generic.ts" } },
 });

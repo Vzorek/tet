@@ -320,8 +320,8 @@ def run():
         check('a 16 KB game arrives', arrived)
         measure('seconds for a 16 KB game, with upload', round(time.monotonic() - began, 2))
         wait(3)
-        check('it is refused for lack of an adapter',
-              all(status(b)['problem'] == 'class badge has no adapter for c3-console' for b in panels),
+        check('it is refused for lack of a device adapter',
+              all(status(b)['problem'] == 'class badge has no device adapter for c3-console' for b in panels),
               [status(b)['problem'] for b in panels])
         measure('smallest free heap after it', [status(b)['minheap'] for b in boards])
         took = new_session(first)
