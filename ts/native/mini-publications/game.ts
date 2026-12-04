@@ -1,0 +1,28 @@
+import { definePackage, DeviceClass, object, neighborhood, environment, setup } from "../authoring.js";
+
+// `publications` ported to a mini game (tet/docs/mini-root-games.md, step 9). Mini games have no global scope, so the
+// player's global `score` becomes a neighborhood field and its global `trophies` an LVar on the root class; the
+// root's environment `alarms` (its start value drawn by the session) and `siren` stay LVars.
+const root = new DeviceClass("root", {
+  state: object({
+    alarms: environment.GCounter(setup.random.u32(1, 1000)),
+    siren: environment.Flag(),
+    trophies: environment.GCounter(),
+  }),
+}, { singleton: true });
+
+export const player = new DeviceClass("player", {
+  state: object({
+    beacon: neighborhood.number({ min: 0, max: 1000 }, 0),
+    score: neighborhood.number({ min: 0, max: 1000 }, 0),
+  }),
+});
+
+player.registerEvent("ping", player.state.beacon.atMost(999), player.state.beacon.add(1));
+player.registerEvent("score", player.state.score.atMost(999), player.state.score.add(1));
+player.registerEvent("trophy", root.state.trophies.add(1));
+player.registerEvent("alarm", root.state.alarms.add(1));
+player.registerEvent("siren", root.state.siren.raise());
+
+export default definePackage({ classes: [root, player], root: "mini",
+  adapters: { player: { generic: "./player-generic.ts" } } });

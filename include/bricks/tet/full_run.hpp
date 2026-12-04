@@ -8,6 +8,7 @@
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/bayou/resident_games.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/mini/mini_run.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/run.hpp"
 
@@ -39,7 +40,11 @@ struct RootSessionServices {
  * card reports.
  *
  * Opened by `Node` once the register's session (and, on an assigned board, its game) is stored; it opens the run's
- * routing and its histories. A mini game plays as a `mini::MiniRun` instead. See tet/docs/runtime.md#class-split.
+ * routing and its histories. A game with a root class (a singleton with notifications, built for the mini runtime)
+ * runs it on the root in a `mini::RootPlay` instead of a history, and its notices reach boards through a
+ * `mini::NoticeFeed`, where each becomes an operation of the board's own history. Requests are mini-only. A mini game
+ * plays as a `mini::MiniRun` instead. See tet/docs/runtime.md#class-split and
+ * tet/docs/mini-root-games.md#notifications-in-full-root-games.
  */
 class FullRun final : public Run {
   public:
@@ -71,18 +76,30 @@ class FullRun final : public Run {
         if (index)
             open_histories(control, session, setup, *index);
 
-        m_airtime.attach(m_sender, Airtime::Priority::Session);
+        attach(m_sender, Airtime::Priority::Session);
+
+        if (m_feed)
+            attach(*m_feed, Airtime::Priority::Notices);
+
+        if (m_feed && m_local)
+            attach(m_feed->fetcher(), Airtime::Priority::Fetch);
     }
 
     ~FullRun() override {
-        m_airtime.detach(m_sender);
+        for (auto* source : m_attached)
+            m_airtime.detach(*source);
     }
 
     FullRun(const FullRun&) = delete;
     FullRun& operator=(const FullRun&) = delete;
 
-    /// Only while the run is active here: a paused run takes no input.
+    /// Only while the run is active here: a paused run takes no input. The root's operator events also while paused.
     bool input(const std::string& hardware_event, std::uint64_t local_ms) override {
+        if (m_root) {
+            refresh_lvars();
+            return m_root->input(hardware_event, board_time(local_ms)) == mini::RootPlay::Result::Applied;
+        }
+
         if (!m_local || !m_device.active())
             return false;
 
@@ -91,6 +108,13 @@ class FullRun final : public Run {
     }
 
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) override {
+        m_now = local_ms;
+
+        if (m_feed && m_feed->receive(bytes, local_ms)) {
+            m_histories.heard(sender, local_ms);
+            return;
+        }
+
         m_histories.receive(sender, bytes, local_ms, [&] { return m_device.time(local_ms); });
     }
 
@@ -100,8 +124,18 @@ class FullRun final : public Run {
 
     /// Frames go out when the board's airtime asks the router; see `Sender`.
     void poll(std::uint64_t local_ms) override {
+        m_now = local_ms;
+
         // Before the histories commit and compact what arrived since the last poll.
         collect_card_reports();
+
+        if (m_feed)
+            mini::share_head(m_device, *m_feed, local_ms);
+
+        if (m_root && m_device.active()) {
+            refresh_lvars();
+            m_root->due(board_time(local_ms));
+        }
 
         if (!m_local)
             return;
@@ -116,15 +150,43 @@ class FullRun final : public Run {
 
     /// The renderer learns whether local input is gated, and the board's time and game time.
     std::optional<std::string> render(std::uint64_t local_ms) override {
+        if (m_root)
+            return m_game->has_renderer()
+                       ? std::optional(m_game->render(m_root->state(), !m_device.active(), board_time(local_ms)))
+                       : std::nullopt;
+
         return m_local ? m_local->render(!m_device.active(), board_time(local_ms)) : std::nullopt;
     }
 
+    /// The root class's journal full, or its snapshot too large for one record, stops the run.
     std::optional<Error> error() const override {
+        if (m_root && m_root->full())
+            return Error::StorageFull;
+
         return std::nullopt;
     }
 
     std::string problem() const override {
-        return {};
+        if (m_root && m_root->oversized())
+            return "the root's snapshot outgrew one journal record; input stops until a new run";
+
+        return error() ? "device journal full: the root class's records are not stored; input stops until a new run"
+                       : std::string{};
+    }
+
+    /// The root class's play on the root, or null.
+    const mini::RootPlay* root() const {
+        return m_root.get();
+    }
+
+    /// Notice catch-up, or null in a game without notifications.
+    const mini::NoticeFeed* feed() const {
+        return m_feed.get();
+    }
+
+    /// The largest notice number this board's own history holds.
+    std::uint32_t notices() const {
+        return m_local ? m_game->notices(m_local->replica().view()) : 0;
     }
 
     /// See `Node::tap`.
@@ -209,6 +271,18 @@ class FullRun final : public Run {
         FullRun& m_run;
     };
 
+    /// The root class reads no neighborhood values (scope rule), so its carrier knows no owners.
+    class NoNeighbours final : public mini::StateCarrier::Directory {
+      public:
+        std::optional<std::uint32_t> owner(std::uint64_t) const override {
+            return std::nullopt;
+        }
+
+        std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t) const override {
+            return std::nullopt;
+        }
+    };
+
     Board m_board;
     Device& m_device;
     Airtime& m_airtime;
@@ -226,6 +300,88 @@ class FullRun final : public Run {
     std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
     bayou::OwnerSession* m_local = nullptr;
     Sender m_sender;
+    // The root class and notice catch-up. The carrier holds the root's LVar reads, joined from its histories; it is no
+    // airtime source, and the ack batch sends nothing: a full game has no requests.
+    NoNeighbours m_directory;
+    std::vector<mini::LvarTable::Slot> m_slots;
+    std::unique_ptr<mini::StateCarrier> m_carrier;
+    mini::AckBatch m_acks;
+    std::unique_ptr<mini::NoticeFeed> m_feed;
+    std::unique_ptr<mini::RootPlay> m_root;
+    std::vector<bayou::SetupEntry> m_start; ///< Environment start values the root resolved for the session.
+    std::vector<Airtime::Source*> m_attached;
+    std::uint64_t m_now = 0; ///< Local time of the poll or frame being handled: a notice applied then is stamped with it.
+
+    void attach(Airtime::Source& source, Airtime::Priority priority) {
+        m_airtime.attach(source, priority);
+        m_attached.push_back(&source);
+    }
+
+    /**
+     * Joins the root's LVar reads from the histories it holds: each owner's environment components (stable
+     * contributions, which are never skipped, so admitted is final) and the start values, as owner 1, which no setup
+     * entry has. The root class's `RootPlay` floors them by what its records read.
+     */
+    void refresh_lvars() {
+        const auto& table = m_carrier->lvars();
+        const auto join = [&](std::uint32_t owner, std::uint8_t slot, std::uint64_t value) {
+            const auto flag = table.slot(slot).kind == bayou::LvarKind::Flag;
+            const auto word = static_cast<std::uint32_t>(std::min<std::uint64_t>(value, 0xffffffffu));
+            const auto joined = flag ? std::min(word, std::uint32_t{1}) : word;
+            m_carrier->contribute({.owner = flag ? 0 : owner, .slot = slot, .value = joined});
+        };
+
+        for (const auto& [owner, class_index] : m_reporters) {
+            const auto* history = m_histories.find(owner);
+
+            if (!history || !m_classes)
+                continue;
+
+            const auto& game = m_classes->at(static_cast<std::uint32_t>(class_index + 1));
+
+            for (std::size_t target = 0; target < game.target_count(); ++target) {
+                const auto field = game.target(target);
+                const auto slot = table.slot_of(field.code, 0);
+
+                if (field.scope != bayou::FieldScope::Environment || !slot)
+                    continue;
+
+                std::uint64_t sum = 0;
+
+                for (bayou::Origin origin = 0; origin < 2; ++origin)
+                    sum += history->replica().stable_component(static_cast<bayou::Target>(target), origin).value_or(0);
+
+                join(owner, *slot, sum);
+            }
+        }
+
+        for (const auto& start : m_start) {
+            if (const auto slot = table.slot_of(start.key, 0))
+                join(1, *slot, start.value);
+        }
+    }
+
+    /**
+     * Board: notice n becomes an operation of this board's own history, only when the history holds n − 1; the
+     * notice is applied once the history takes it. A notice the history already holds counts as applied.
+     */
+    bool apply_notice(const mini::Notice& notice) {
+        const auto held = m_game->notices(m_local->replica().view());
+
+        if (notice.number <= held)
+            return true;
+
+        if (notice.number != held + 1)
+            return false;
+
+        const auto time = board_time(m_now);
+        const auto payload = m_game->notice(notice.number, notice.type, notice.data, time.game);
+
+        if (!payload)
+            throw HardError(Error::Package, "a notice this class cannot apply");
+
+        return m_local->submit(*payload, m_device.time(m_now), time.game) == bayou::Result::Applied;
+    }
 
     /**
      * How the commitment authority of a pausable game judges an event created at session time `created`: skipped if
@@ -401,10 +557,20 @@ class FullRun final : public Run {
         for (const auto& value : session.environment)
             external.push_back({.key = value.code, .value = value.value});
 
+        m_start = external;
+
+        // Before the histories, which then open none for the root class.
+        if (m_board.is_root && m_game && m_game->abi() == static_cast<std::uint32_t>(Package::Execution::Mini))
+            open_root_class(static_cast<std::uint32_t>(control.run), entries, external);
+
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];
 
             if (!m_board.is_root && entry.mac != m_board.mac)
+                continue;
+
+            // The root class's state is the root's own play, not a history.
+            if (m_root && entry.mac == m_board.mac)
                 continue;
 
             const auto class_id = static_cast<std::uint32_t>(*index.find_class(entry.class_name) + 1);
@@ -456,6 +622,64 @@ class FullRun final : public Run {
 
         if (m_board.is_root)
             open_card_reports(index);
+
+        if (m_local)
+            open_notices(static_cast<std::uint32_t>(control.run));
+    }
+
+    /// Setup values a class resolves for the owner of `entry` in run `run`; `row` keeps them.
+    static bayou::SetupContext context(const Setup::Entry& entry, std::uint32_t run,
+                                       std::vector<bayou::SetupEntry>& row) {
+        std::array<std::uint8_t, 6> mac{};
+
+        for (unsigned byte = 0; byte < 6; ++byte)
+            mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
+
+        row.clear();
+
+        for (const auto& value : entry.values)
+            row.push_back({.key = value.key, .value = value.value});
+
+        return {.mac = mac, .run_seed = run, .row = row};
+    }
+
+    /// Root: the root class's play, replayed from the device journal, and the notices it serves.
+    void open_root_class(std::uint32_t run, const std::vector<const Setup::Entry*>& entries,
+                         std::span<const bayou::SetupEntry> external) {
+        const auto own = std::find_if(entries.begin(), entries.end(),
+                                      [&](const auto* entry) { return entry->mac == m_board.mac; });
+        const auto owner = static_cast<std::uint32_t>(own - entries.begin() + 2);
+        std::vector<bayou::SetupEntry> row;
+        const auto setup = context(**own, run, row);
+
+        m_slots = mini::lvar_slots(*m_game);
+        m_carrier = std::make_unique<mini::StateCarrier>(m_board.random, m_directory, m_slots);
+        m_feed = std::make_unique<mini::NoticeFeed>(m_board.random, mini::notification_words(*m_game));
+        m_root = std::make_unique<mini::RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
+        m_root->on_notice = [this](const mini::Notice& notice) { m_feed->push(notice.number); };
+
+        try {
+            m_root->open(run, owner, setup, external);
+        } catch (const HardError&) {
+            throw;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception& error) {
+            throw HardError(Error::Journal, std::string("the root class's records do not replay: ") + error.what());
+        }
+
+        m_feed->open_root(run, *m_root);
+    }
+
+    /// Board: notices this board has not applied, from where its own history stands.
+    void open_notices(std::uint32_t run) {
+        const auto words = mini::notification_words(*m_game);
+
+        if (!mini::notified(words))
+            return;
+
+        m_feed = std::make_unique<mini::NoticeFeed>(m_board.random, words);
+        m_feed->open_board(run, notices(), [this](const mini::Notice& notice) { return apply_notice(notice); });
     }
 
     /// Proxied classes this board's own class may host, with their adapters for this board's hardware.

@@ -1,13 +1,20 @@
 import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
 
-/** Executable game code, not an action table. Numeric IDs match the wire ABI. */
+/**
+ * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
+ * board class's reactions are events of its history after its own: their first recorded word is the notice number,
+ * the notification's data follow, and their guard sits inside the action, so a notice is applied once whatever the
+ * guard (tet/docs/mini-root-games.md#notifications-in-full-root-games). A full game sends no requests.
+ */
 export function runtimeGameSource(game: NativeGame): string {
+  const reactions = game.reactions ?? [];
+  const notifications = game.package?.notifications ?? [];
   const lines = [
     '// Generated executable Bayou game. State and transaction validation remain native.',
     '(function(api) {',
     // Untimed games keep their former bytes; only timers need the recorded game time.
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
-      game.operations.some(operation => operation.timed) ? ", eventTime: api.eventTime" : ""} };`,
+      game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed) ? ", eventTime: api.eventTime" : ""} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
   ];
   for (const [index, field] of game.fields.entries()) {
@@ -28,20 +35,50 @@ export function runtimeGameSource(game: NativeGame): string {
     if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
   }
+  for (const [index, reaction] of reactions.entries()) {
+    const entry = game.operations.length + index + 1;
+    const data = notifications.find(item => item.code === reaction.notification)!.data;
+    lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
+    lines.push(`  api.captureDefinition(${entry}, ${noticeCapture}, 1, ${0xffff_ffff}, 1, 1);`);
+    for (const capture of data) {
+      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord! + 1});`);
+    }
+    if (reaction.timed) lines.push(`  api.recordTime(${entry});`);
+    lines.push(`  api.reaction(${entry}, ${reaction.notification});`);
+  }
+  for (const { kind, type, min, max, count } of messageLayouts(game, [])) {
+    lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
+  }
   lines.push('  api.install(function(event, phase) {', '    switch (event) {');
   for (const [index, operation] of game.operations.entries()) {
     lines.push(`    case ${index + 1}:`);
     const guards = operationPredicates(game, operation).filter(p => p.source !== "target");
     lines.push('      if (phase === 0) {');
-    lines.push(`        return ${guards.map(guard).join(' && ') || 'true'};`, '      }');
+    lines.push(`        return ${guards.map(bayouGuard).join(' && ') || 'true'};`, '      }');
     lines.push('      if (phase === 1) {');
     for (const action of operation.apply) lines.push(`        ${statement(action)}`);
     lines.push('      } else {');
     for (const action of operation.reconcile) lines.push(`        ${statement(action)}`);
     lines.push('      }', '      return true;');
   }
+  for (const [index, reaction] of reactions.entries()) {
+    lines.push(`    case ${game.operations.length + index + 1}:`);
+    const guards = reaction.predicates.map(code => game.predicates[code - 1]);
+    lines.push('      if (phase === 0) return true;');
+    lines.push(`      if (${guards.map(bayouGuard).join(' && ') || 'true'}) {`);
+    for (const action of reaction.apply) lines.push(`        ${statement(action)}`);
+    lines.push('      }', '      return true;');
+  }
   lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
+}
+
+/** Capture code of a full game's reaction's notice number; notification data captures are numbered from 1. */
+const noticeCapture = 0xffff;
+
+/** A Bayou guard; `atMost` and data tests come from full games' root-class constructs. */
+function bayouGuard(predicate: Predicate): string {
+  return predicate.source === "atMost" || predicate.source === "capture" ? miniGuard(predicate) : guard(predicate);
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */

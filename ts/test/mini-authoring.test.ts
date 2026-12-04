@@ -228,11 +228,10 @@ test("reads and writes of another class's fields are refused in any game (GAME10
 });
 
 test("atMost and LVar thresholds stay where one writer or growth makes them last", async () => {
-  // atMost: a board's own field, in mini and full games alike; a full game cannot run it until step 8.
+  // atMost: a board's own field, in mini and full games alike; a full game runs it since step 8.
   const full = await build(`${player}player.registerEvent("low", player.state.health.atMost(5), player.state.health.add(1), player.state.health.add(1));
 export default definePackage({ root: "full", classes: [player] });\n`);
-  assert.deepEqual(errors(full.found).map(item => item.text), ["Event player.low uses an atMost guard, which needs the mini " +
-    "runtime. A full-root game cannot have it until the root class runs in full games (tet/docs/mini-root-games.md, step 8)."]);
+  assert.deepEqual(errors(full.found).map(item => item.text), []);
   // An LVar threshold in a full game's board event stays mini-only.
   const threshold = await build(`const root = new DeviceClass("root", { state: object({ alarms: environment.GCounter() }) }, { singleton: true });
 ${player}player.registerEvent("alarmed", root.state.alarms.atLeast(3), player.state.health.set(1), player.state.health.set(1));

@@ -493,8 +493,8 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
     if (exactDomain) domain.push(...limits);
     return { map, limits: and(...limits) };
   };
-  // A full game's reactions are operations of the same histories, so the concurrent choice includes them; their
-  // commit-time path is not built yet (step 8), so each may apply its action or not, whatever its guard.
+  // A full game's reactions are operations of the same histories, so the concurrent choice includes them. A reaction
+  // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
   const reactions = (game.reactions ?? []).map((reaction): Operation => ({
     name: `on ${reaction.notification}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
     captures: catalog.notifications.get(reaction.notification)?.data ?? [], timed: !!reaction.timed,
@@ -711,7 +711,7 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
         } else {
           await verifySingleWriter(game, input, result, catalog, options);
           result.preconditionStability = result.commutativity = replayed
-            ? unknown("A full game's reaction is a history operation whose commit path is not built yet (tet/docs/mini-root-games.md, step 8)")
+            ? unknown("A full game's reaction is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/mini-root-games.md#open-questions)")
             : unknown(input.role === "root-event" || input.role === "request"
               ? "Skipped: the root class's state has one writer, the root, in arrival order; nothing replays concurrently"
               : "Skipped: a mini game has no concurrent replay; each board applies its own inputs in order");

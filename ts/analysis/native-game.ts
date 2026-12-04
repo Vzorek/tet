@@ -111,15 +111,15 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
   const rootVerification = scopedPackage.root;
   // Every mini package is emitted for the mini runtime, as ABI 2 (tet/docs/mini-root-games.md step 7). A full package
-  // cannot use the mini runtime's constructs until the root class runs in full games (step 8), nor can the native
-  // reference backend.
-  const unbuilt = (classes ?? []).map(miniRuntimeConstruct).find(item => item);
-  const mini = classes?.[0]?.package?.kind === "mini" && options.backend === "runtime";
-  const miniKind = classes?.[0]?.package?.kind === "mini";
+  // runs its root class on the mini runtime and its board classes' reactions in their histories (step 8); requests are
+  // mini-only, refused while reading the classes. The native reference backend emits neither.
+  const runtime = options.backend === "runtime";
+  const mini = classes?.[0]?.package?.kind === "mini" && runtime;
+  const unbuilt = (classes ?? []).map(runtime ? fullRootConstruct : miniRuntimeConstruct).find(item => item);
   if (unbuilt && !mini) {
-    const message = `${unbuilt.message} ${miniKind
-      ? "The native reference backend cannot emit it; build with the runtime backend."
-      : "A full-root game cannot have it until the root class runs in full games (tet/docs/mini-root-games.md, step 8)."}`;
+    const message = `${unbuilt.message} ${runtime
+      ? "A full-root game cannot have it (tet/docs/game-build.md#mini-or-full)."
+      : "The native reference backend cannot emit it; build with the runtime backend."}`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
     return { diagnostics, files: [], verification, rootVerification };
   }
@@ -146,7 +146,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
     const requests = games.flatMap(g => g.requests ?? []);
-    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, mini ? { requests } : undefined)),
+    const onMini = (g: Game) => mini || isRootClass(g);
+    const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onMini(g) ? { requests } : undefined)),
       ...layouts.flatMap(layout => layout.problems)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
@@ -165,7 +166,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     });
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
-    const sources = games.map(g => mini ? miniGameSource(g, requests) : runtimeGameSource(g));
+    const sources = games.map(g => onMini(g) ? miniGameSource(g, requests) : runtimeGameSource(g));
     const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
       requiredRoot: requiredRoot(games), ...(mini ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
@@ -216,9 +217,49 @@ export async function buildNativeGame(project: string, outDir: string, options: 
 }
 
 /**
+ * Whether a class of a full package is its root class: the singleton, when the package has notifications (a full game
+ * has no requests). The root runs it on the mini runtime (ABI 2 logic in an ABI 1 package), not in a history
+ * (tet/docs/mini-root-games.md#notifications-in-full-root-games).
+ */
+export function isRootClass(game: Game): boolean {
+  return !!game.classInfo?.singleton && (game.package?.notifications?.length ?? 0) > 0;
+}
+
+/**
+ * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a full game runs
+ * notifications, reactions and `atMost` guards: its root class on the mini runtime, its board classes in their
+ * histories. Requests are mini-only, refused with the other mini-only constructs by
+ * `readDeviceClasses`. Its histories still cannot hold Max or KeyedCounter fields, recorded reads, LVar thresholds or
+ * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
+ * LVar reads, but full games publish environment values from histories, so boards would never see it.
+ */
+function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
+  const name = game.classInfo?.name ?? "game";
+  const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
+  if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs the mini runtime.` };
+
+  if (isRootClass(game)) {
+    const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));
+    if (event) return { node: event.sourceNode, message: `Root event ${name}.${event.name} contributes to an LVar.` };
+    return;
+  }
+
+  for (const operation of game.operations) {
+    const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
+      : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
+      : operation.apply.some(item => item.kind === "contribute") ? "a contribution inside its action" : undefined;
+    if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the mini runtime.` };
+  }
+
+  const reaction = (game.reactions ?? []).find(item => item.apply.some(action => action.kind === "contribute") ||
+    item.predicates.some(code => game.predicates[code - 1]?.source === "lvar"));
+  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} contributes or reads an LVar threshold, which needs the mini runtime.` };
+}
+
+/**
  * The first construct of a class that only the mini runtime can run, if any. A mini package that has one is emitted
- * for the mini runtime (package ABI 2, tet/docs/mini-root-games.md step 4); a full package cannot have one until the
- * root class runs in full games (step 8), and the native reference backend never emits them.
+ * for the mini runtime (package ABI 2, tet/docs/mini-root-games.md step 4); the native reference backend never emits
+ * them.
  */
 function miniRuntimeConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";

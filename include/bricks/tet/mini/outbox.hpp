@@ -193,6 +193,10 @@ class BasicOutbox final : public Airtime::Source {
         if (!written)
             return std::nullopt;
 
+        // A due time means the last frame's retry timer ran out unacknowledged; something new clears it (`sooner`).
+        if (m_due_ms && m_flood)
+            m_flood->missed(now);
+
         m_due_ms = now + m_retry_ms;
         m_retry_ms = std::min(2 * m_retry_ms, last_retry_ms);
         return Airtime::Frame{.bytes = *written, .nearby = false};
@@ -212,6 +216,11 @@ class BasicOutbox final : public Airtime::Source {
         return m_acked;
     }
 
+    /// Where to report a frame sent again because the last went unacknowledged.
+    void report(FloodTtl& flood) {
+        m_flood = &flood;
+    }
+
   private:
     bool m_open = false;
     BasicDeviceJournal<Log>* m_journal = nullptr;
@@ -223,6 +232,7 @@ class BasicOutbox final : public Airtime::Source {
     std::size_t m_count = 0;
     std::optional<std::uint64_t> m_due_ms;
     std::uint64_t m_retry_ms = first_retry_ms;
+    FloodTtl* m_flood = nullptr;
 
     const Request& back() const {
         return m_requests[m_count - 1];

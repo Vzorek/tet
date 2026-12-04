@@ -122,20 +122,20 @@ int main(int argc, char** argv) {
 
     // Every board hears every other: the game's links are rules, not radio range.
     std::uint64_t now = 0;
-    root.send = root.send_nearby = [&](const auto& packet) {
+    wire(root, [&](const auto& packet) {
         for (auto& router : routers)
             router->receive(11, packet, now);
-    };
+    });
 
     for (std::size_t i = 0; i < routers.size(); ++i) {
-        routers[i]->send = routers[i]->send_nearby = [&, i](const auto& packet) {
+        wire(*routers[i], [&, i](const auto& packet) {
             root.receive(21 + i, packet, now);
 
             for (std::size_t j = 0; j < routers.size(); ++j) {
                 if (j != i)
                     routers[j]->receive(21 + i, packet, now);
             }
-        };
+        });
     }
 
     const auto run = [&](std::uint64_t until) {

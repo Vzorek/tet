@@ -1,5 +1,7 @@
 #pragma once
 
+#include "bricks/tet/flood_ttl.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -18,6 +20,7 @@ struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
     std::uint32_t burst = 4;
     std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
+    FloodTtlConfig flood{};
 };
 
 /**
@@ -27,7 +30,8 @@ struct AirtimeConfig {
  * fixed priority for one frame each; the first that writes one spends the token. The object transfer is the last
  * source and takes every token the others leave; while it has data it is also asked first at every
  * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
- * counted per source. See tet/docs/runtime.md#airtime.
+ * counted per source. Frames not sent to neighbours only go by Flood with the TTL of `flood()`. See
+ * tet/docs/runtime.md#airtime.
  */
 class Airtime {
   public:
@@ -64,13 +68,13 @@ class Airtime {
 
     static constexpr std::size_t max_sources = 8;
 
-    std::function<void(const std::vector<std::uint8_t>&)> send; ///< By Flood; may be empty.
+    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send; ///< By Flood; may be empty.
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
     /**
      * @param limit Largest frame the transport carries.
      */
-    explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_frame(limit) {
+    explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_flood(config.flood), m_frame(limit) {
         if (!config.frames_per_second || !config.burst || !config.transfer_share)
             throw std::runtime_error("airtime needs a rate, a burst and a transfer share");
     }
@@ -104,6 +108,7 @@ class Airtime {
 
     /// Sends while tokens are free and a source of priority `highest` or higher has a frame.
     void poll(std::uint64_t local_ms, Priority highest = Priority::Transfer) {
+        m_flood.poll(local_ms);
         refill(local_ms);
 
         while (m_credit_ms >= period_ms() && next(local_ms, highest))
@@ -125,6 +130,15 @@ class Airtime {
         return m_total;
     }
 
+    /// The TTL of frames sent by Flood.
+    FloodTtl& flood() {
+        return m_flood;
+    }
+
+    const FloodTtl& flood() const {
+        return m_flood;
+    }
+
   private:
     struct Entry {
         Source* source = nullptr;
@@ -133,6 +147,7 @@ class Airtime {
     };
 
     Config m_config;
+    FloodTtl m_flood;
     std::array<Entry, max_sources> m_entries{};
     std::size_t m_count = 0;
     std::vector<std::uint8_t> m_frame;
@@ -193,11 +208,13 @@ class Airtime {
         m_since_transfer =
             entry.priority == Priority::Transfer ? 0 : std::min(m_since_transfer + 1, m_config.transfer_share);
 
-        const auto& out = frame->nearby ? send_nearby : send;
+        const std::vector<std::uint8_t> bytes(m_frame.begin(),
+                                              m_frame.begin() + static_cast<std::ptrdiff_t>(frame->bytes));
 
-        if (out)
-            out(std::vector<std::uint8_t>(m_frame.begin(),
-                                          m_frame.begin() + static_cast<std::ptrdiff_t>(frame->bytes)));
+        if (frame->nearby && send_nearby)
+            send_nearby(bytes);
+        else if (!frame->nearby && send)
+            send(bytes, m_flood.ttl());
 
         return true;
     }

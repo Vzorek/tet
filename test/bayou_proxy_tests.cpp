@@ -264,21 +264,21 @@ class Field {
         _root = std::make_unique<tet::test::Node>(
             _root_flash.storage(), root_mac, "laptop", 184, true, [this] { return ++_nonce; }, tet::RootType::Full,
             services);
-        _root->send = _root->send_nearby = [this](const auto& packet) {
+        wire(*_root, [this](const auto& packet) {
             if (_a_linked)
                 _a->receive(root_mac, packet, _now);
 
             if (_b_linked)
                 _b->receive(root_mac, packet, _now);
-        };
+        });
     }
 
     void boot(std::unique_ptr<tet::test::Node>& reader, Flash& flash, std::uint64_t mac) {
         reader = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", 184, false, [mac] { return mac; });
-        reader->send = reader->send_nearby = [this, mac](const auto& packet) {
+        wire(*reader, [this, mac](const auto& packet) {
             if (mac == a_mac ? _a_linked : _b_linked)
                 _root->receive(mac, packet, _now);
-        };
+        });
     }
 };
 

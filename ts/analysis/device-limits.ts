@@ -41,13 +41,22 @@ export function deviceLimitProblems(
   const over = (count: number, limit: number, what: string) => {
     if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a board accepts at most ${limit}` });
   };
-  over(game.fields.length, deviceLimits.fields, "scalar fields");
+  // A full game's board class that knows notifications keeps one hidden state word, the notice number its history
+  // holds (tet/docs/mini-root-games.md#notifications-in-full-root-games).
+  const layouts = mini ? [] : messageLayouts(game, []);
+  over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
+    layouts.length ? "scalar fields (one more state word holds the notice number)" : "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
   if (mini) return [...problems, ...miniLimitProblems(game, mini.requests)];
 
-  over(game.operations.length, deviceLimits.events, "events");
-  over(game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0), deviceLimits.captures,
-    "captures in all events");
+  // A full game's reactions are events of the class, each recording the notice number before the notification's data.
+  const notifications = game.package?.notifications ?? [];
+  const reactions = game.reactions ?? [];
+  over(game.operations.length + reactions.length, deviceLimits.events, reactions.length ? "events and reactions" : "events");
+  over(game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
+    reactions.reduce((sum, reaction) => sum + 1 + notifications.find(item => item.code === reaction.notification)!.data.length, 0),
+  deviceLimits.captures, reactions.length ? "captures in all events and reactions" : "captures in all events");
+  over(layouts.length, deviceLimits.captures, "data groups in the notifications it knows");
 
   const maxInputWords = deviceLimits.payloadWords - 1;
   for (const operation of game.operations) {

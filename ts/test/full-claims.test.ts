@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { deviceLimitProblems } from "../analysis/device-limits.js";
+import { buildNativeGame } from "../analysis/native-game.js";
+import type { NativeGame } from "../analysis/native-model.js";
+import { formatDiagnostic } from "../analysis/project.js";
+
+// A full-root game with a root class (tet/docs/mini-root-games.md#notifications-in-full-root-games;
+// tet/test/full_root_schwi_tests.cpp): the root class runs on the mini runtime (ABI 2 logic), the board class in its
+// history (ABI 1), turning each notice into an operation of its own history. A full game has no requests.
+const native = fileURLToPath(new URL("../../native/", import.meta.url));
+const project = join(native, "full-claims", "tsconfig.json");
+const tsconfig = `{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts"],"exclude":[]}`;
+
+test("full-claims builds its root class for the mini runtime and its players' reactions for Bayou", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-full-claims-"));
+  try {
+    const result = await buildNativeGame(project, dir, { backend: "runtime" });
+    assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
+      "adapter-referee-generic.js", "class-1.js", "class-2.js", "package.bin"]);
+
+    // Header: 'G', v4, name, revision, not pausable, full root, ABI 1.
+    const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
+    const name = "full-claims";
+    const header = 2 + 2 + name.length + 4;
+    assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 1, 1]);
+
+    // Classes in name order: player 1, referee 2. The operator's call reads the claims LVar and notifies.
+    const player = await readFile(join(dir, "class-1.js"), "utf8");
+    const referee = await readFile(join(dir, "class-2.js"), "utf8");
+    assert.match(referee, /api\.configure\(true, 2, 2\);/);
+    assert.match(referee, /return n\.lvar\(0, 0\) >= 3 && n\.read\(0\) <= 999;/);
+    assert.match(referee, /n\.notify\(1, \[n\.read\(0\)\]\);/);
+
+    // The claim is a stable contribution; the reaction is event 2, the notice number first, its guard inside. The
+    // player registers the notification's layout and sends nothing.
+    assert.match(player, /api\.configure\(true, 1\);/);
+    assert.match(player, /api\.event\(1, false, 1, 0, 1, 255, 0\);/);
+    assert.match(player, /api\.captureDefinition\(2, 65535, 1, 4294967295, 1, 1\);\n\s*api\.captureDefinition\(2, 1, 0, 1000, 1, 2\);\n\s*api\.reaction\(2, 1\);/);
+    assert.match(player, /api\.message\(1, 1, 0, 1000, 1\);/);
+    assert.doesNotMatch(player, /api\.message\(0,|request/);
+    assert.match(player, /case 2:\n\s*if \(phase === 0\) return true;\n\s*if \(n\.read\(0\) <= 999\) \{/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("a full game refuses requests: sending one and declaring one are mini-only (GAME1003)", async () => {
+  const dir = await mkdtemp(join(native, ".full-claims-requests-"));
+  // The full game's event keeps a merge, which a mini game refuses.
+  const source = (root: "mini" | "full") => `import { definePackage, DeviceClass, object, local, event, sequence } from "../authoring.js";
+const referee = new DeviceClass("referee", { state: object({ asked: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
+const ping = referee.notification("ping", { n: event.u32(0, 9) });
+const asked = event.capture({ n: event.u32(0, 9) });
+const ask = referee.request("ask", asked, referee.state.asked.atMost(8),
+  sequence(referee.state.asked.add(1), ping.notify({ n: asked.n })));
+const player = new DeviceClass("player", { state: object({ score: local.number({ min: 0, max: 9 }, 0) }) });
+player.registerEvent("press", player.state.score.atMost(8), sequence(player.state.score.add(1), ask.send({ n: player.state.score }))${
+  root === "full" ? ", player.state.score.add(1)" : ""});
+export default definePackage({ root: "${root}", classes: [referee, player] });
+`;
+  try {
+    await writeFile(join(dir, "tsconfig.json"), tsconfig);
+    await writeFile(join(dir, "game.ts"), source("full"));
+    const full = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
+    const errors = full.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("\n");
+    assert.match(errors, /error GAME1003: Sending a request needs a mini game; this package declares root: "full"/);
+    assert.match(errors, /error GAME1003: A request type needs a mini game; this package declares root: "full"/);
+    assert.deepEqual(full.files, []);
+
+    // The same request in a mini game builds.
+    await writeFile(join(dir, "game.ts"), source("mini"));
+    const mini = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
+    assert.deepEqual(mini.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
+    assert.ok(mini.files.length > 0);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("a full game's board class with notifications keeps one hidden word, so at most 63 fields", () => {
+  const field = (index: number) => ({ name: `f${index}`, scope: "local", section: "state", codecKind: "number", min: 0,
+    max: 1, value: 0, initializer: { kind: "literal", value: 0 } });
+  const game = (fields: number) => ({
+    classInfo: { name: "player", code: 1, singleton: false }, fields: Array.from({ length: fields }, (_, i) => field(i)),
+    targets: [], predicates: [], operations: [], package: { notifications: [{ name: "ping", code: 1, data: [] }] },
+  }) as unknown as NativeGame;
+  assert.deepEqual(deviceLimitProblems(game(63)), []);
+  assert.deepEqual(deviceLimitProblems(game(64)).map(problem => problem.message),
+    ["Class player has 64 scalar fields (one more state word holds the notice number); a board accepts at most 63"]);
+});
+
+test("a full game's root class may not contribute, and its histories keep refusing mini-only reads", async () => {
+  const dir = await mkdtemp(join(native, ".full-claims-refused-"));
+  try {
+    const cases = [
+      [`root.registerEvent("bump", root.state.alarms.add(1));`, /Root event root\.bump contributes to an LVar/],
+      [`player.registerEvent("alarmed", root.state.alarms.atLeast(3), player.state.score.set(1), player.state.score.set(1));`,
+        /LVar threshold/],
+    ] as const;
+    for (const [line, text] of cases) {
+      await writeFile(join(dir, "game.ts"), `import { definePackage, DeviceClass, object, local, environment, event } from "../authoring.js";
+const root = new DeviceClass("root", { state: object({ alarms: environment.GCounter(), seen: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
+const ping = root.notification("ping", { n: event.u32(0, 9) });
+const player = new DeviceClass("player", { state: object({ score: local.number({ min: 0, max: 9 }, 0) }) });
+player.registerEvent("press", player.state.score.atMost(8), player.state.score.add(1), player.state.score.add(1));
+${line}
+export default definePackage({ root: "full", classes: [root, player] });
+`);
+      await writeFile(join(dir, "tsconfig.json"), tsconfig);
+      const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });
+      const messages = result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("\n");
+      assert.match(messages, text);
+      assert.deepEqual(result.files, []);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

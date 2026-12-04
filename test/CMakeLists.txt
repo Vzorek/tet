@@ -315,11 +315,36 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/publications/game.ts ../ts/native/publications/player-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/claims/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-claims/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/claims
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/full-claims/game.ts ../ts/native/full-claims/player-generic.ts
+            ../ts/native/full-claims/referee-generic.ts
+        VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/mini-publications/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/mini-publications/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/mini-publications
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/mini-publications/game.ts ../ts/native/mini-publications/player-generic.ts
+        VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/flag-race/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/flag-race
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/flag-race/game.ts ../ts/native/flag-race/player-generic.ts
+            ../ts/native/flag-race/referee-generic.ts ../ts/native/flag-race/player-console.ts
+            ../ts/native/flag-race/referee-console.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/mini/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
-        ${BAYOU_JS_DIR}/publications/package.bin)
+        ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
+        ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/mini-publications/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
@@ -416,6 +441,44 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME mini_run_schwi_tests COMMAND mini_run_schwi_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-mini-golden.hex)
     set_tests_properties(mini_run_schwi_tests PROPERTIES TIMEOUT 300)
+
+    # A full game with a root class through Node: root events read LVars, notices become history operations (full-claims).
+    add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)
+    add_dependencies(full_root_schwi_tests bayou_js_packages)
+    target_include_directories(full_root_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(full_root_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(full_root_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME full_root_schwi_tests COMMAND full_root_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
+
+    # The flag-race example (ts/native/flag-race) with six boards and a mini root; its congestion run with twenty
+    # boards is a ctest entry of its own, as it takes longer.
+    add_executable(flag_race_schwi_tests flag_race_schwi_tests.cpp)
+    add_dependencies(flag_race_schwi_tests bayou_js_packages)
+    target_include_directories(flag_race_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(flag_race_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(flag_race_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME flag_race_schwi_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} scenarios)
+    set_tests_properties(flag_race_schwi_tests PROPERTIES TIMEOUT 600)
+    add_test(NAME flag_race_congestion_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} congestion)
+    set_tests_properties(flag_race_congestion_tests PROPERTIES TIMEOUT 1200)
+    # Fifty devices over 11 hops: with the fixed Flood TTL of 2, with the TTL each board adapts from 10, and from 2.
+    add_test(NAME flag_race_area_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area 2 adapted adapted/2)
+    set_tests_properties(flag_race_area_tests PROPERTIES TIMEOUT 1200)
+    # The same on ns-3's ESP-NOW MAC and PHY, with collisions: configure with -DSCHWI_WITH_NS3=ON and ns-3 3.44 on
+    # CMAKE_PREFIX_PATH (schwi/README.md).
+    if (TARGET schwi_ns3)
+        target_link_libraries(flag_race_schwi_tests PRIVATE schwi_ns3)
+        target_compile_definitions(flag_race_schwi_tests PRIVATE TET_SCHWI_NS3)
+        add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 2 adapted)
+        set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
+    endif()
 
     # The same, on a second chronicler::Journal: the device journal and the mini runtime need only the concept.
     add_executable(mini_run_journal_tests mini_run_schwi_tests.cpp)

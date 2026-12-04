@@ -1,0 +1,30 @@
+import { definePackage, DeviceClass, object, local, environment, event, all, sequence } from "../authoring.js";
+
+// A full-root game with a root class (tet/docs/mini-root-games.md#notifications-in-full-root-games). A player's claim
+// is a stable event of its own history that adds to the `claims` LVar. The referee's operator calls a round with a
+// root event, which reads that LVar: once the players have claimed three times in all, each call counts a round and
+// notifies every board. Each board's reaction to the notice is an operation of its own history. A full game has no
+// requests: they are mini-only.
+export const referee = new DeviceClass("referee", {
+  state: object({
+    claims: environment.GCounter(),
+    rounds: local.number({ min: 0, max: 1000 }, 0),
+  }),
+}, { singleton: true });
+
+export const round = referee.notification("round", { n: event.u32(0, 1000) });
+referee.registerEvent("call", all(referee.state.claims.atLeast(3), referee.state.rounds.atMost(999)),
+  sequence(referee.state.rounds.add(1), round.notify({ n: referee.state.rounds })));
+
+export const player = new DeviceClass("player", {
+  state: object({
+    heard: local.number({ min: 0, max: 1000 }, 0),
+    last: local.number({ min: 0, max: 1000 }, 0),
+  }),
+});
+
+player.registerEvent("claim", referee.state.claims.add(1));
+player.on(round, player.state.heard.atMost(999), sequence(player.state.heard.add(1), player.state.last.set(round.data.n)));
+
+export default definePackage({ classes: [referee, player], root: "full",
+  adapters: { player: { generic: "./player-generic.ts" }, referee: { generic: "./referee-generic.ts" } } });

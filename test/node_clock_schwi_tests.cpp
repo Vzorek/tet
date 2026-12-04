@@ -66,7 +66,7 @@ struct Board {
 
     void boot() {
         node.reset();
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
         if (index == Root)
             // The root replays the class for the players and also plays it itself: two engines.
@@ -77,9 +77,9 @@ struct Board {
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", Router::max_payload_size, index == Root, [this] { return random(); }, tet::RootType::Full,
             std::move(services));
-        node->send = [this](const std::vector<std::uint8_t>& bytes) {
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
-            router->send(packet(bytes));
+            router->send(packet(bytes), ttl);
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");

@@ -1,7 +1,8 @@
-// Publications through Node over the Schwi radio, with the cached `publications` package (native/publications):
-// a neighborhood value seen in reach and forgotten out of reach, a global value crossing hops under loss and
-// reordering, environment values identical on every board in mini-root and full-root sessions, and publications
-// sharing the board's budget with its own history and the relay.
+// Publications through Node over the Schwi radio, with the cached `publications` package (native/publications), a
+// full game: a neighborhood value seen in reach and forgotten out of reach, a global value crossing hops under loss and
+// reordering, environment values identical on every board, and publications sharing the board's budget with its own
+// history and the relay. The same cases are played by its mini port (native/mini-publications), whose state carrier
+// carries what publications carry in a full game: its global fields became neighborhood fields and an LVar.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -26,6 +27,7 @@ using Traffic = bayou::PublicationTraffic;
 using Carried = bayou::HistoryRouter::Carried;
 
 std::vector<std::uint8_t> package;
+std::vector<std::uint8_t> mini_package; ///< The mini port.
 std::filesystem::path archive_root;
 
 // Field codes of the package: class code × 65536 + field code. The build numbers the exported player 1, root 2.
@@ -61,7 +63,7 @@ struct Board {
     Board(std::size_t i, bool full_root, std::filesystem::path directory)
         : index(i), full(full_root), archive(std::move(directory)), random(i + 17),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
 
         if (index == 0 && full)
@@ -72,7 +74,7 @@ struct Board {
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", Router::max_payload_size, index == 0, [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
-        node->send = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, tet::Device::push_ttl); };
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
         router->register_callback(
             [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
@@ -105,7 +107,9 @@ class Field {
   public:
     std::chrono::milliseconds now{0};
 
-    Field(std::size_t count, bool full, const std::vector<std::size_t>& players)
+    /// A full game is played under a full root, a mini game (`game`, the mini port) under a mini root.
+    Field(std::size_t count, bool full, const std::vector<std::size_t>& players,
+          const std::vector<std::uint8_t>& game = package)
         : m_directory(archive_root / std::to_string(m_next_field++)) {
         const auto type = m_sim.add_device_class(
             [this, full, index = std::size_t{0}]() mutable {
@@ -137,14 +141,14 @@ class Field {
 
         tet::Setup setup{.name = "publications",
                          .revision = 1,
-                         .game = tet::decode_package_index(package).name,
+                         .game = tet::decode_package_index(game).name,
                          .entries = {{.mac = mac(0), .class_name = "root"}}};
 
         for (const auto player : players)
             setup.entries.push_back({.mac = mac(player), .class_name = "player"});
 
         for (std::size_t i = 0; i < count; ++i) {
-            node(i).library().put(package);
+            node(i).library().put(game);
             m_setup = node(i).library().put(tet::encode(setup));
         }
 
@@ -215,6 +219,16 @@ class Field {
 
         act(0, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         pass(1000ms);
+    }
+
+    /// A mini game's input, by the name its `generic` adapter knows.
+    void press(std::size_t i, const std::string& name, unsigned times = 1) {
+        for (unsigned e = 0; e < times; ++e) {
+            act(i, [&](tet::test::Node& n, std::uint64_t local) {
+                require(n.input(name, local), "an input is an event");
+            });
+            pass(300ms);
+        }
     }
 
     void play(std::size_t i, std::uint32_t event, unsigned times = 1) {
@@ -457,12 +471,134 @@ void publications_share_the_budget() {
               << published << " publication frames (" << other << " run control and cache)\n";
 }
 
+// The mini port's codes: player fields as above; the root's LVar slots in declaration order.
+enum : std::uint8_t { AlarmSlot, SirenSlot, TrophySlot };
+
+/// What board `i` hears of neighborhood field `code` from the others in reach, the largest.
+std::uint32_t heard(Field& field, std::size_t i, std::uint32_t code) {
+    const auto* run = field.node(i).mini();
+    require(run != nullptr && run->carrier() != nullptr, "a mini run");
+    return run->carrier()->aggregate(bayou::Observation::NeighborhoodMax, code, field.local(i));
+}
+
+/// LVar slot `slot` as device `i` reads it.
+std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
+    const auto* run = field.node(i).mini();
+    require(run != nullptr, "a mini run");
+    return run->root() ? run->root()->lvar(slot) : run->carrier()->lvars().value(slot);
+}
+
+/// The mini port of `neighborhood_seen_in_reach_and_expiring`: the state carrier's beacon instead of publications.
+void mini_neighborhood_seen_in_reach_and_expiring() {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, false, {A, B, C}, mini_package);
+    field.load();
+    field.place(Root, 0);
+    field.place(A, 20);
+    field.place(B, 25);
+    field.place(C, 30);
+    field.pass(std::chrono::milliseconds(tet::mini::Neighborhood::expiry_ms + 2000));
+    field.press(A, "ping", 3);
+    field.pass(6000ms);
+
+    require(heard(field, B, beacon) == 3, "B, in A's reach, hears A's beacon");
+    require(heard(field, C, beacon) == 0, "C, two hops away, does not");
+    field.pass(30'000ms);
+    require(heard(field, B, beacon) == 3, "B keeps it while in reach");
+
+    field.place(B, 300);
+    const auto left = field.local(B);
+    const auto forgot = [&] {
+        for (auto waited = 0ms; waited < 40'000ms; waited += 1000ms) {
+            if (heard(field, B, beacon) == 0)
+                return true;
+
+            field.pass(1000ms);
+        }
+
+        return false;
+    }();
+    require(forgot, "B forgets it out of reach");
+    const auto after = field.local(B) - left;
+    require(after + tet::mini::StateCarrier::beacon_ms >= tet::mini::Neighborhood::expiry_ms,
+            "not before the expiry after the last beacon B heard");
+    std::cout << "mini neighborhood: seen at 5 m, not two hops away, forgotten " << after / 1000 << " s after leaving; "
+              << field.board(A).count(tet::mini::StateFrame::tag) << " state frames from A in about 70 s\n";
+}
+
+/// The mini port of `global_crosses_hops_under_loss_and_reordering`: the trophies are an LVar, the score a neighborhood
+/// field, which does not cross hops.
+void mini_lvars_cross_hops_under_loss_and_reordering() {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, false, {A, B, C}, mini_package);
+    field.load();
+
+    for (std::size_t i = 0; i < Count; ++i)
+        field.place(i, 5.0 * static_cast<double>(i));
+
+    field.set_loss(0.2);
+    field.set_reorder(true);
+
+    for (unsigned round = 0; round < 4; ++round) {
+        field.press(A, "score", 2);
+        field.press(A, "trophy");
+        field.pass(2000ms);
+    }
+
+    field.pass(60'000ms);
+
+    for (std::size_t i = 0; i < Count; ++i)
+        require(lvar(field, i, TrophySlot) == 4, "every device reads A's trophies, C through B");
+
+    require(heard(field, B, score) == 8, "B, in A's reach, hears A's score");
+    require(heard(field, C, score) == 0, "C, two hops from A, does not");
+
+    std::size_t frames = 0;
+
+    for (std::size_t i = 0; i < Count; ++i)
+        frames += field.board(i).count(tet::mini::StateFrame::tag);
+
+    std::cout << "mini LVars, 3 hops, 20 % loss, reordered: " << frames
+              << " state frames from 4 devices in about 80 s\n";
+}
+
+/// The mini port of `environment_identical_on_every_board`: the alarm count's start value and every contribution.
+void mini_environment_identical_on_every_board() {
+    enum : std::size_t { Root, A, B, C, Count };
+    Field field(Count, false, {A, B, C}, mini_package);
+    field.load();
+
+    for (std::size_t i = 0; i < Count; ++i)
+        field.place(i, 5.0 * static_cast<double>(i));
+
+    field.press(A, "alarm", 2);
+    field.press(C, "alarm");
+    field.press(B, "siren");
+    field.pass(60'000ms);
+
+    const auto expected = lvar(field, B, AlarmSlot);
+
+    for (std::size_t i = 0; i < Count; ++i) {
+        require(lvar(field, i, AlarmSlot) == expected, "every device reads the same alarm count");
+        require(lvar(field, i, SirenSlot) == 1, "and the raised siren");
+    }
+
+    const auto session =
+        tet::decode_session(field.node(Root).library().read(field.node(Root).device().state().session));
+    const auto start = std::find_if(session.environment.begin(), session.environment.end(),
+                                    [](const auto& value) { return value.code == alarms; });
+    require(start != session.environment.end() && start->value >= 1, "the session drew the alarm count's start");
+    require(expected == start->value + 3, "the alarm count is the session's start value plus three alarms");
+    std::cout << "mini environment: " << expected << " alarms on every device\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_publication_schwi_tests <runtime package directory>");
     package = tet::test::read_package(argv[1], "publications");
-    require(!package.empty(), "the package is built");
+    mini_package = tet::test::read_package(argv[1], "mini-publications");
+    require(!package.empty() && !mini_package.empty(), "the packages are built");
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-publication-" + std::to_string(::getpid()));
 
     neighborhood_seen_in_reach_and_expiring();
@@ -470,6 +606,9 @@ int main(int argc, char** argv) {
     environment_identical_on_every_board();
     full_root_sessions_publish();
     publications_share_the_budget();
+    mini_neighborhood_seen_in_reach_and_expiring();
+    mini_lvars_cross_hops_under_loss_and_reordering();
+    mini_environment_identical_on_every_board();
     std::filesystem::remove_all(archive_root);
     std::cout << "Node publication tests passed\n";
 }

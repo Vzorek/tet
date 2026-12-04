@@ -47,7 +47,7 @@ struct Board {
 
     Board(std::uint8_t index, bool root)
         : id(index), is_root(root), transport(SchwiAddress{.value = static_cast<std::uint8_t>(index + 1)}),
-          router(transport, Router::Config{.ttl = Device::push_ttl}), random(1000 + index) {
+          router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl}), random(1000 + index) {
         router.register_callback([this](Packet packet) {
             if (device)
                 device->receive(packet.payload, now);
@@ -77,9 +77,9 @@ struct Board {
         airtime = std::make_unique<Airtime>(Router::max_payload_size);
         airtime->attach(device->commands(), Airtime::Priority::Command);
         airtime->attach(device->neighbours(), Airtime::Priority::Register);
-        airtime->send = [this](const std::vector<std::uint8_t>& bytes) {
+        airtime->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++pushed;
-            send(bytes, Device::push_ttl);
+            send(bytes, ttl);
         };
         airtime->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             ++nearby;

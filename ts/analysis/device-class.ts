@@ -278,6 +278,8 @@ export function readDeviceClasses(
       if (call.arguments.length < 3 || call.arguments.length > 4) {
         fail(call, "request requires a name, an event.capture binding, an optional guard and an action.");
       }
+      // Mini-only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
+      miniOnly.push({ node: call, what: "a request type" });
       requestCalls.push(call);
     }
   }
@@ -1196,6 +1198,7 @@ export function readDeviceClasses(
         }
         case "Request.send": {
           if (onRoot(context)) fail(call, "Board events and reactions send requests; the root class does not.");
+          miniOnly.push({ node: call, what: "sending a request" });
           const request = declared(requests, memberOwner(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(call.arguments[0], request.captures, captures, "request data") };
         }

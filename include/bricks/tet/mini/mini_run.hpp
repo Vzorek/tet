@@ -26,6 +26,41 @@
 
 namespace bricks::tet::mini {
 
+/// The package's LVar slots in wire order: its environment fields as a mini-runtime class lists them, one per key value.
+inline std::vector<LvarTable::Slot> lvar_slots(const bayou::SessionGame& game) {
+    std::vector<LvarTable::Slot> out;
+
+    for (std::size_t i = 0; i < game.target_count(); ++i) {
+        const auto lvar = game.lvar_description(i);
+
+        if (lvar.field.scope != bayou::FieldScope::Environment)
+            continue;
+
+        for (std::uint32_t slot = 0; slot < lvar.slots; ++slot)
+            out.push_back({.code = lvar.field.code, .key = lvar.first + slot, .kind = lvar.kind, .max = lvar.max});
+    }
+
+    return out;
+}
+
+/// Every notification's data words, which every class registers: the `0xc4` decoder's layout.
+inline DataWords notification_words(const bayou::SessionGame& game) {
+    DataWords out{};
+    out.fill(undeclared);
+
+    for (std::uint32_t type = 1; type < out.size(); ++type) {
+        if (const auto words = game.data_words(bayou::SessionGame::Entry::Reaction, type); words && *words < undeclared)
+            out[type] = static_cast<std::uint8_t>(*words);
+    }
+
+    return out;
+}
+
+/// Whether a class knows any notification, so that its board catches up on notices.
+inline bool notified(const DataWords& words) {
+    return std::any_of(words.begin(), words.end(), [](std::uint8_t count) { return count != undeclared; });
+}
+
 /**
  * @brief A run of a mini game (package ABI 2): the board's or the root's play, notices and the state carrier.
  *
@@ -73,7 +108,7 @@ class BasicMiniRun final : public Run {
         m_game = bayou::load_class<Game>(*index, code, *class_index,
                                          index->adapter_range(*class_index, m_board.hardware), Game::arena_bytes);
         m_roster.learn(own->class_name, *m_game);
-        m_slots = slots(*m_game);
+        m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_board.random, m_roster, m_slots);
         m_feed = std::make_unique<NoticeFeed>(m_board.random, notification_words(*m_game));
         open(static_cast<std::uint32_t>(control.run), session, *own, *index);
@@ -83,6 +118,9 @@ class BasicMiniRun final : public Run {
     ~BasicMiniRun() override {
         for (auto* source : m_attached)
             m_airtime.detach(*source);
+
+        if (!m_attached.empty())
+            m_airtime.flood().adapt(false);
     }
 
     BasicMiniRun(const BasicMiniRun&) = delete;
@@ -111,8 +149,15 @@ class BasicMiniRun final : public Run {
         }
 
         // A request counts by the owner it names: Flood relays it, so the sender need not be that board.
-        if (bytes[0] == RequestFrame::tag)
-            m_root->receive(bytes);
+        if (bytes[0] != RequestFrame::tag)
+            return;
+
+        // A duplicate is a request sent again because its ack did not arrive: the root's Flood missed.
+        const auto duplicates = m_root->_duplicates;
+        m_root->receive(bytes);
+
+        if (m_root->_duplicates != duplicates)
+            m_airtime.flood().missed(local_ms);
     }
 
     void heard(std::uint64_t, std::uint64_t) override {}
@@ -320,36 +365,6 @@ class BasicMiniRun final : public Run {
         }
     }
 
-    /// The package's LVar slots in wire order: its environment fields as every class lists them, one per key value.
-    static std::vector<LvarTable::Slot> slots(const Game& game) {
-        std::vector<LvarTable::Slot> out;
-
-        for (std::size_t i = 0; i < game.target_count(); ++i) {
-            const auto lvar = game.lvar_description(i);
-
-            if (lvar.field.scope != bayou::FieldScope::Environment)
-                continue;
-
-            for (std::uint32_t slot = 0; slot < lvar.slots; ++slot)
-                out.push_back({.code = lvar.field.code, .key = lvar.first + slot, .kind = lvar.kind, .max = lvar.max});
-        }
-
-        return out;
-    }
-
-    /// Every notification's data words, which every class registers: the `0xc4` decoder's layout.
-    static DataWords notification_words(const Game& game) {
-        DataWords out{};
-        out.fill(undeclared);
-
-        for (std::uint32_t type = 1; type < out.size(); ++type) {
-            if (const auto words = game.data_words(Game::Entry::Reaction, type); words && *words < undeclared)
-                out[type] = static_cast<std::uint8_t>(*words);
-        }
-
-        return out;
-    }
-
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
     void open(std::uint32_t run, const Session& session, const Setup::Entry& own, const PackageIndex& index) {
         std::array<std::uint8_t, 6> mac{};
@@ -376,15 +391,16 @@ class BasicMiniRun final : public Run {
                 m_root->on_notice = [this](const Notice& notice) { m_feed->push(notice.number); };
                 m_root->open(run, owner, context, external);
                 m_feed->open_root(run, *m_root);
-                return;
+            } else {
+                m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
+                m_local->open(run, owner, context, external);
+                m_feed->open_board(run, m_local->notices(), [this](const Notice& notice) {
+                    return m_local->notice(notice.number, notice.type, notice.data, time(m_now)) ==
+                           LocalPlay::Result::Applied;
+                });
             }
 
-            m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
-            m_local->open(run, owner, context, external);
-            m_feed->open_board(run, m_local->notices(), [this](const Notice& notice) {
-                return m_local->notice(notice.number, notice.type, notice.data, time(m_now)) ==
-                       LocalPlay::Result::Applied;
-            });
+            start_values(session);
         } catch (const HardError&) {
             throw;
         } catch (const std::bad_alloc&) {
@@ -393,6 +409,28 @@ class BasicMiniRun final : public Run {
             throw; // Not a mini-runtime class: the package's, not the journal's.
         } catch (const std::exception& error) {
             throw HardError(Error::Journal, std::string("the run's records do not replay: ") + error.what());
+        }
+    }
+
+    /**
+     * Joins the session's environment start values into the LVar table as owner 1, which no setup entry has, as a full
+     * root does: every device holds the session, so each joins them itself and none waits for a frame.
+     */
+    void start_values(const Session& session) {
+        const auto& table = m_carrier->lvars();
+
+        for (const auto& start : session.environment) {
+            const auto slot = table.slot_of(start.code, 0);
+
+            if (!slot)
+                continue;
+
+            // A Flag's or Max's entry names no owner and stays within its range.
+            const auto& kind = table.slot(*slot);
+            const auto counter = kind.kind == bayou::LvarKind::Counter || kind.kind == bayou::LvarKind::Keyed;
+            const auto max = kind.kind == bayou::LvarKind::Flag ? 1u : kind.max;
+            m_carrier->contribute(
+                {.owner = counter ? 1u : 0u, .slot = *slot, .value = counter ? start.value : std::min(start.value, max)});
         }
     }
 
@@ -414,6 +452,10 @@ class BasicMiniRun final : public Run {
 
         if (m_local)
             add(m_feed->fetcher(), Airtime::Priority::Fetch);
+
+        // Only a mini run reports what Flood failed to deliver, so the TTL adapts while one is loaded.
+        m_outbox.report(m_airtime.flood());
+        m_airtime.flood().adapt(true);
     }
 };
 

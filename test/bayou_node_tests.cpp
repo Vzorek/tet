@@ -129,12 +129,12 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     require(root.device().state().seq == 0);
 
     std::uint64_t now = 0;
-    root.send = root.send_nearby = [&](const auto& packet) {
+    wire(root, [&](const auto& packet) {
         red.receive(11, packet, now);
         blue.receive(11, packet, now);
-    };
-    red.send = red.send_nearby = [&](const auto& packet) { root.receive(22, packet, now); };
-    blue.send = blue.send_nearby = [&](const auto& packet) { root.receive(33, packet, now); };
+    });
+    wire(red, [&](const auto& packet) { root.receive(22, packet, now); });
+    wire(blue, [&](const auto& packet) { root.receive(33, packet, now); });
 
     const auto session_id = root.create_session(setup_id, 0);
     const auto session = tet::decode_session(root.library().read(session_id));
@@ -211,14 +211,14 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         player.library().put(tet::encode(setup));
         std::uint64_t now = 0;
         bool partition = false;
-        root.send = root.send_nearby = [&](const auto& packet) {
+        wire(root, [&](const auto& packet) {
             if (!partition)
                 player.receive(11, packet, now);
-        };
-        player.send = player.send_nearby = [&](const auto& packet) {
+        });
+        wire(player, [&](const auto& packet) {
             if (!partition)
                 root.receive(22, packet, now);
-        };
+        });
         const auto run = [&](std::uint64_t until) {
             for (; now < until; now += 100) {
                 root.poll(now);
@@ -298,10 +298,10 @@ struct RootField {
         mini.library().put(bytes);
         session = mini.library().read(mini.create_session(setup_id, 0));
         setup = mini.library().read(setup_id);
-        mini.send = mini.send_nearby = [this](const auto& packet) {
+        wire(mini, [this](const auto& packet) {
             if (!partition && player)
                 player->receive(33, packet, local());
-        };
+        });
         boot(true);
     }
 
@@ -315,10 +315,10 @@ struct RootField {
         booted = now;
         player.reset();
         player = std::make_unique<tet::test::Node>(player_flash.storage(), 44, "generic", 184, false, [] { return 13; });
-        player->send = player->send_nearby = [this](const auto& packet) {
+        wire(*player, [this](const auto& packet) {
             if (!partition)
                 mini.receive(44, packet, now);
-        };
+        });
 
         if (first) {
             player->library().put(bytes);
@@ -475,14 +475,14 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         player.library().put(tet::encode(setup));
         std::uint64_t now = 0;
         bool partition = false;
-        root.send = root.send_nearby = [&](const auto& packet) {
+        wire(root, [&](const auto& packet) {
             if (!partition)
                 player.receive(11, packet, now);
-        };
-        player.send = player.send_nearby = [&](const auto& packet) {
+        });
+        wire(player, [&](const auto& packet) {
             if (!partition)
                 root.receive(22, packet, now);
-        };
+        });
         const auto run = [&](std::uint64_t until) {
             for (; now < until; now += 100) {
                 root.poll(now);
@@ -620,20 +620,20 @@ int main(int argc, char** argv) {
         player.library().put(tet::encode(setup));
         std::uint64_t now = 0;
         bool partition = false;
-        root.send = root.send_nearby = [&](const auto& packet) {
+        wire(root, [&](const auto& packet) {
             require(packet.size() <= 184);
             if (!partition) {
                 player.receive(11, packet, now);
                 player.receive(11, packet, now);
             }
-        };
-        player.send = player.send_nearby = [&](const auto& packet) {
+        });
+        wire(player, [&](const auto& packet) {
             require(packet.size() <= 184);
             if (!partition) {
                 root.receive(22, packet, now);
                 root.receive(22, packet, now);
             }
-        };
+        });
         // Run-control dissemination is Trickle-timed; the root's own command push delivers the register.
         session_id = root.create_session(setup_id, 0);
         player.library().put(root.library().read(session_id));

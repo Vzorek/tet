@@ -1,0 +1,1159 @@
+// The flag-race example (ts/native/flag-race; tet/docs/mini-root-games.md, step 9) through Node over the Schwi radio:
+// a referee on a mini root and red and blue players. `scenarios` plays six boards: two claims at once give one `won`,
+// a board away for ten notifications catches up in order, a root restart applies retried requests once, LVars
+// converge along a four-hop line at 20 % loss, and a pause refuses input but keeps earlier events. `congestion` plays
+// twenty boards in range at 30 % loss while one of them downloads the package, and prints what it measured. `area`
+// plays fifty devices on a grid 11 hops across, once per Flood TTL given or with the adapted one (`adapted`), and
+// prints by hop what arrived and when;
+// `area --ns3` does so on ns-3's ESP-NOW MAC and PHY, with collisions, in a build with SCHWI_WITH_NS3=ON.
+#include "bricks/tet/node.hpp"
+#include "support/recording_hardware.hpp"
+#include "support/runtime_packages.hpp"
+#include "support/schwi_common.hpp"
+
+#ifdef TET_SCHWI_NS3
+#include "bricks/schwi/ns3_radio.hpp"
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace bricks::tet::test;
+namespace tet = bricks::tet;
+namespace mini = tet::mini;
+using Status = Node::Status;
+
+/// The root is device 0; players follow, red first, then blue.
+constexpr std::size_t root = 0;
+
+/// The package's LVar slots: the points of each team.
+enum : std::uint8_t { Red, Blue };
+
+/// Notification types, in name order.
+enum : std::uint8_t { Bonus = 1, Won };
+
+std::vector<std::uint8_t> package;
+
+/// A TTL every board gives Flood instead of the one `Airtime::flood` adapts, as a fixed-TTL firmware would; 0 for the
+/// adapted one.
+std::uint8_t flood_ttl = 0;
+
+/// Schwi's transport, counting what the board puts on the air, Flood's rebroadcasts included.
+class CountingTransport {
+  public:
+    using Address = SchwiAddress;
+    static constexpr std::size_t max_payload_size = SchwiTransport::max_payload_size;
+
+    std::size_t _sent = 0;
+
+    explicit CountingTransport(Address self) : m_radio(self) {}
+
+    static constexpr Address broadcast_address() {
+        return SchwiTransport::broadcast_address();
+    }
+
+    Address my_address() const {
+        return m_radio.my_address();
+    }
+
+    void bind(schwi::Context& ctx) {
+        m_radio.bind(ctx);
+    }
+
+    void send(Packet packet) {
+        ++_sent;
+        m_radio.send(std::move(packet));
+    }
+
+    void register_callback(bricks::disnet::TransportReceiveCallback<Address> callback) {
+        m_radio.register_callback(std::move(callback));
+    }
+
+    void handle_radio_receive(const std::vector<std::byte>& payload) const {
+        m_radio.handle_radio_receive(payload);
+    }
+
+  private:
+    SchwiTransport m_radio;
+};
+
+using Flood = bricks::disnet::Flood<CountingTransport>;
+
+/// Whether fields use ns-3's ESP-NOW MAC and PHY (`area --ns3`) instead of Schwi's 6 m reach.
+bool use_ns3 = false;
+
+/// `area --ns3`'s radio: the firmware's field power (20 dBm, its bench line removed) and a path loss fitted to an estimate that
+/// boards reliably reach 5-15 m: log-distance with exponent 4.7 and Rayleigh fading. Frames of
+/// 150 B then arrive 97 % of the time at 10 m, 91 % at 12 m, 84 % at 15 m, 46 % at 20 m, 7 % at 25 m and never at
+/// 30 m. A fit to one sentence, not a measurement of boards.
+constexpr double ns3_tx_power_dbm = 20.0, ns3_path_loss_exponent = 4.7, ns3_fading_m = 1.0;
+
+/// The grid step of `area --ns3`: devices beside each other hear 91 % of frames, diagonal ones (17 m) about 70 %,
+/// two steps away (24 m) about 10 %.
+constexpr double ns3_spacing = 12.0;
+
+schwi::Config simulation_config() {
+    using namespace std::chrono_literals;
+    schwi::Config config{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
+                                   .reachability_threshold = -36.0,
+                                   .delivery_delay = 2ms}};
+#ifdef TET_SCHWI_NS3
+    if (use_ns3)
+        config.radio_backend_factory = schwi::ns3_radio(
+            {.tx_power_dbm = ns3_tx_power_dbm, .path_loss_exponent = ns3_path_loss_exponent, .fading_m = ns3_fading_m});
+#endif
+    return config;
+}
+
+constexpr std::uint64_t mac(std::size_t index) {
+    return 0x02'00'00'00'00'00ULL + index;
+}
+
+/// Owner ids follow the setup sorted by MAC: the root 2, then the players.
+constexpr std::uint32_t owner(std::size_t index) {
+    return static_cast<std::uint32_t>(index + 2);
+}
+
+struct Act {
+    std::function<void(std::uint64_t local_ms)> run;
+};
+
+struct Board {
+    std::size_t index;
+    std::uint64_t skew;
+    std::chrono::milliseconds booted{0};
+    std::chrono::milliseconds now{0};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
+    std::mt19937_64 random;
+    CountingTransport transport;
+    std::unique_ptr<Flood> router;
+    std::unique_ptr<Node> node;
+    double loss = 0;
+    std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag, as Node sent them; Flood's rebroadcasts not counted.
+    std::size_t frames = 0;                   ///< All frames Node sent.
+    std::vector<std::vector<std::byte>> inbox; ///< Frames received since the last poll, on ns-3's radio.
+
+    explicit Board(std::size_t i)
+        : index(i), skew(1000 + 333'333 * i), random(i),
+          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        boot();
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    std::uint64_t local() const {
+        return static_cast<std::uint64_t>((now - booted).count()) + skew;
+    }
+
+    void boot() {
+        node.reset();
+        router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
+        node = std::make_unique<Node>(
+            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", Flood::max_payload_size, index == root, [this] { return random(); });
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
+            ++sent[bytes[0]];
+            ++frames;
+            router->send(packet(bytes), flood_ttl ? flood_ttl : ttl);
+        };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
+            ++sent[bytes[0]];
+            ++frames;
+            router->send(packet(bytes), 0);
+        };
+        router->register_callback(
+            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+    }
+
+    static Packet packet(const std::vector<std::uint8_t>& bytes) {
+        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
+    }
+};
+
+struct State {
+    std::unique_ptr<Board> board;
+};
+
+/// A mini root and `red + blue` players, everyone in reach of everyone until placed otherwise.
+struct Field {
+    schwi::Simulation sim{simulation_config()};
+    std::vector<schwi::TypedDeviceHandle<State>> nodes;
+    std::chrono::milliseconds now{0};
+    std::size_t count;
+    std::size_t reds;
+    std::uint64_t setup = 0;
+    std::mt19937_64 random{42};
+    std::optional<std::size_t> excluded; ///< A device the every-device checks skip.
+    /// When in each 20 ms period a device polls. On Schwi's radio all at its end, as frames never collide; on ns-3's at
+    /// a random point fixed per device, as boards' loops are not in step and frames sent at one instant collide. There
+    /// a poll first handles the frames received since the last, as the firmware's loop does.
+    std::vector<std::chrono::microseconds> phase;
+
+    /// Every device but those in `blank` holds the package.
+    Field(std::size_t red, std::size_t blue, std::vector<std::size_t> blank = {}) : count(1 + red + blue), reds(red) {
+        const auto type = sim.add_device_class(
+            [index = std::size_t{0}]() mutable { return State{.board = std::make_unique<Board>(index++)}; },
+            schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
+                bind(ctx, *state.board);
+                act.run(state.board->local());
+            }),
+            schwi::on<schwi::PacketReceived>(
+                [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
+                    bind(ctx, *state.board);
+
+                    if (std::uniform_real_distribution<>(0, 1)(random) < state.board->loss)
+                        return;
+
+                    // On ns-3 like the firmware: a frame waits for the board's loop, so neighbours that heard one
+                    // frame do not all rebroadcast it in the same instant.
+                    if (use_ns3)
+                        state.board->inbox.push_back(event.payload);
+                    else
+                        state.board->transport.handle_radio_receive(event.payload);
+                }));
+
+        for (std::size_t i = 0; i < count; ++i) {
+            nodes.push_back(sim.add_device(type));
+            cluster(i);
+            phase.push_back(use_ns3 ? std::chrono::microseconds(1 + random() % 20'000) : 20ms);
+        }
+
+        const auto index = tet::decode_package_index(package);
+        const auto key =
+            std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
+        require(key != index.keys.end(), "flag-race has a team key");
+        tet::Setup plan{.name = "race",
+                        .revision = 1,
+                        .game = index.name,
+                        .entries = {{.mac = mac(root), .class_name = "referee"}}};
+
+        for (std::size_t i = 1; i < count; ++i)
+            plan.entries.push_back(
+                {.mac = mac(i), .class_name = "player", .values = {{.key = key->key, .value = team(i)}}});
+
+        for (std::size_t i = 0; i < count; ++i) {
+            if (std::find(blank.begin(), blank.end(), i) == blank.end())
+                node(i).library().put(package);
+        }
+
+        setup = node(root).library().put(tet::encode(plan));
+    }
+
+    static void bind(schwi::Context& ctx, Board& board) {
+        board.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        board.transport.bind(ctx);
+    }
+
+    std::uint32_t team(std::size_t i) const {
+        return i <= reds ? Red : Blue;
+    }
+
+    Board& board(std::size_t i) {
+        return *sim.state(nodes[i]).board;
+    }
+
+    Node& node(std::size_t i) {
+        return *board(i).node;
+    }
+
+    /// Everyone within 5 m of everyone else: in reach (6 m).
+    void cluster(std::size_t i) {
+        const auto angle = 2 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(count);
+        sim.set_position(nodes[i], {.x = 2.4 * std::cos(angle), .y = 2.4 * std::sin(angle)});
+    }
+
+    void place(std::size_t i, double x, double y = 0.0) {
+        sim.set_position(nodes[i], {.x = x, .y = y});
+    }
+
+    void away(std::size_t i) {
+        place(i, 1000.0 * static_cast<double>(i + 1));
+    }
+
+    void set_loss(double loss) {
+        for (std::size_t i = 0; i < count; ++i)
+            board(i).loss = loss;
+    }
+
+    void act(std::size_t i, std::function<void(Node&, std::uint64_t)> action) {
+        now += 5ms;
+        sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
+        sim.run_until(schwi::Simulation::TimePoint{now});
+    }
+
+    void pass(std::chrono::milliseconds duration) {
+        for (const auto end = now + duration; now < end; now += 20ms) {
+            for (std::size_t i = 0; i < count; ++i)
+                sim.at(schwi::Simulation::TimePoint{now + phase[i]}, nodes[i], Act{.run = [this, i](std::uint64_t local) {
+                           for (const auto& frame : std::exchange(board(i).inbox, {}))
+                               board(i).transport.handle_radio_receive(frame);
+
+                           node(i).poll(local);
+                       }});
+
+            sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
+        }
+    }
+
+    /// Passes time 100 ms at a time until `done`, for at most `limit`; how long it took, or nothing.
+    std::optional<std::chrono::milliseconds> settle(const std::function<bool()>& done,
+                                                    std::chrono::milliseconds limit = 120'000ms) {
+        const auto from = now;
+
+        while (!done()) {
+            if (now - from >= limit)
+                return std::nullopt;
+
+            pass(100ms);
+        }
+
+        return now - from;
+    }
+
+    void create() {
+        act(root, [this](Node& n, std::uint64_t local) { n.create_session(setup, local); });
+        pass(3000ms);
+    }
+
+    void start() {
+        act(root, [](Node& n, std::uint64_t local) { n.start(local); });
+        pass(1000ms);
+    }
+
+    void pause() {
+        act(root, [](Node& n, std::uint64_t local) { n.pause(local); });
+        pass(1000ms);
+    }
+
+    /// A press on the board's hardware; whether it became an event.
+    template <typename Event> bool press(std::size_t i) {
+        const auto before = node(i)._events;
+        act(i, [](Node& n, std::uint64_t) { n.hardware().post<Event>(); });
+        return node(i)._events == before + 1;
+    }
+
+    /// The operator's award button on the root; whether its root event applied.
+    bool award(std::uint8_t team) {
+        bool applied = false;
+        act(root,
+            [&](Node& n, std::uint64_t local) { applied = n.input(team == Red ? "award-red" : "award-blue", local); });
+        return applied;
+    }
+
+    std::optional<std::string> shown(std::size_t i) {
+        act(i, [](Node& n, std::uint64_t local) { n.tick(local); });
+        return node(i).hardware()._shown;
+    }
+
+    const tet::test::Node::MiniRun& run(std::size_t i) {
+        const auto* out = node(i).mini();
+        require(out != nullptr, "a mini run is loaded");
+        return *out;
+    }
+
+    const mini::RootPlay& referee() {
+        return *run(root).root();
+    }
+
+    std::uint32_t notices(std::size_t i) {
+        return i == root ? referee().notices() : run(i).local()->notices();
+    }
+
+    /// LVar slot `slot` as device `i` reads it.
+    std::uint32_t lvar(std::size_t i, std::uint8_t slot) {
+        return i == root ? referee().lvar(slot) : run(i).carrier()->lvars().value(slot);
+    }
+
+    /// Whether every device reads at least `value` in `slot`.
+    bool every_device_reads(std::uint8_t slot, std::uint32_t value) {
+        for (std::size_t i = 0; i < count; ++i) {
+            if (i != excluded && (!node(i).mini() || lvar(i, slot) < value))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// Whether every board has applied at least `number` notices.
+    bool every_board_applied(std::uint32_t number) {
+        for (std::size_t i = 1; i < count; ++i) {
+            if (i != excluded && (!node(i).mini() || notices(i) < number))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// The notice numbers of board `i`'s `N` records, in journal order.
+    std::vector<std::uint32_t> applied(std::size_t i) {
+        std::vector<std::uint32_t> out;
+        std::array<std::uint32_t, 64> words{};
+        node(i).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (bytes[0] == mini::LocalRecords::notice_kind)
+                out.push_back(mini::LocalRecords::notice(bytes, words).number);
+
+            return true;
+        });
+        return out;
+    }
+
+    /// The root's records, in journal order.
+    std::vector<mini::RootRecord> records() {
+        std::vector<mini::RootRecord> out;
+        node(root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (mini::RootRecord::is(bytes))
+                out.push_back(mini::RootRecord::decode(bytes));
+
+            return true;
+        });
+        return out;
+    }
+
+    void restart(std::size_t i) {
+        act(i, [this, i](Node&, std::uint64_t) {
+            board(i).booted = board(i).now;
+            board(i).skew = 0;
+            board(i).boot();
+        });
+    }
+
+    /// Every player picks the flag, waits for the beacons, then scores `scores` times.
+    void pick_and_score(std::size_t scores) {
+        for (std::size_t i = 1; i < count; ++i)
+            require(press<Pick>(i), "a pick is an event");
+
+        pass(6000ms);
+
+        for (std::size_t round = 0; round < scores; ++round) {
+            for (std::size_t i = 1; i < count; ++i)
+                require(press<Score>(i), "a score next to a carrier is an event");
+
+            pass(200ms);
+        }
+    }
+};
+
+/// 1..n.
+std::vector<std::uint32_t> numbers(std::uint32_t n) {
+    std::vector<std::uint32_t> out;
+
+    for (std::uint32_t i = 1; i <= n; ++i)
+        out.push_back(i);
+
+    return out;
+}
+
+/**
+ * Six boards and the root in reach. A red and a blue player claim in the same instant: the first to arrive wins, the
+ * other is applied with a false guard, and every board applies the one `won` once. Then a board away for ten of the
+ * operator's awards catches up on all of them in order.
+ */
+void one_winner_and_catching_up() {
+    Field field(3, 3);
+    field.create();
+    field.start();
+    field.pick_and_score(4);
+    require(field.settle([&] { return field.every_device_reads(Red, 12) && field.every_device_reads(Blue, 12); })
+                .has_value(),
+            "both teams' 12 points reach every device");
+
+    // Two claims at the same instant, by Red player 1 and Blue player 4.
+    const auto events = field.node(1)._events;
+    require(field.node(4)._events == events, "both made the same events so far");
+    field.now += 5ms;
+
+    for (const std::size_t i : {1, 4})
+        field.sim.at(field.now, field.nodes[i],
+                     Act{.run = [&field, i](std::uint64_t) { field.node(i).hardware().post<Claim>(); }});
+
+    field.sim.run_until(schwi::Simulation::TimePoint{field.now});
+    require(field.node(1)._events == events + 1 && field.node(4)._events == events + 1, "both claims are events");
+    require(field.settle([&] { return field.every_board_applied(1); }).has_value(), "every board applies a notice");
+    field.pass(5000ms);
+
+    const auto records = field.records();
+    require(records.size() == 2, "the root journaled both claims");
+    require(records[0].applied && records[0].emitted && records[0].emitted->type == Won, "the first won");
+    require(!records[1].applied && !records[1].emitted, "the second was consumed with a false guard");
+    const auto winner = records[0].emitted->data.at(0);
+    require(records[0].owner == owner(winner == Red ? 1 : 4), "the winner is the team of the claim that came first");
+    require(field.referee().notices() == 1 && field.shown(root) == "open=0 awards=0", "exactly one won");
+
+    for (std::size_t i = 1; i < field.count; ++i) {
+        require(field.applied(i) == numbers(1), "every board applied it once");
+        require(field.shown(i)->starts_with("finished=1 winner=" + std::to_string(winner)), "and reacted");
+        require(field.run(i).outbox().requests().empty(), "nothing is left unacknowledged");
+    }
+
+    // Board 6 walks away; the operator awards ten times.
+    field.away(6);
+    field.pass(1000ms);
+
+    for (std::uint8_t i = 0; i < 10; ++i) {
+        require(field.award(i % 2 == 0 ? Red : Blue), "an award is a root event");
+        field.pass(1000ms);
+    }
+
+    require(field
+                .settle([&] {
+                    for (std::size_t i = 1; i < 6; ++i) {
+                        if (field.notices(i) != 11)
+                            return false;
+                    }
+
+                    return true;
+                })
+                .has_value(),
+            "the boards in reach apply every award");
+    require(field.notices(6) == 1, "board 6, away, applied none");
+
+    field.cluster(6);
+    const auto caught = field.settle([&] { return field.notices(6) == 11; });
+    require(caught.has_value(), "board 6 catches up once back");
+    require(field.applied(6) == numbers(11), "in order, each once");
+    require(field.shown(6) == "finished=1 winner=" + std::to_string(winner) + " bonuses=10 last=10",
+            "its reactions saw every award");
+    require(field.board(6).sent[0xc3] > 0, "by fetching");
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+
+    std::cout << "one winner of two claims at once; board 6 caught up on 10 notifications in "
+              << caught->count() / 1000.0 << " s with " << field.board(6).sent[0xc3] << " fetches\n";
+}
+
+/**
+ * Every board claims twice and the root restarts 20 ms later, before it acknowledges what it has journaled: boards
+ * retry, and the restarted root applies each request once, acknowledging the ones it had already applied.
+ */
+void root_restart_applies_retries_once() {
+    Field field(3, 3);
+    field.create();
+    field.start();
+    field.pick_and_score(4);
+    require(field.settle([&] { return field.every_device_reads(Red, 12) && field.every_device_reads(Blue, 12); })
+                .has_value(),
+            "the points reach every device");
+
+    for (int round = 0; round < 2; ++round) {
+        for (std::size_t i = 1; i < field.count; ++i)
+            require(field.press<Claim>(i), "a claim is an event");
+    }
+
+    // The root journals a request when it receives it and acknowledges at its next poll: restart it in between.
+    const auto acks = field.board(root).sent[0xc2];
+
+    const auto requested = [&] {
+        std::size_t out = 0;
+
+        for (std::size_t i = 1; i < field.count; ++i)
+            out += field.board(i).sent[0xc1];
+
+        return out;
+    };
+
+    for (auto waited = 0ms; requested() == 0 && waited < 5000ms; waited += 20ms)
+        field.pass(20ms);
+
+    // Polls are 20 ms apart and delivery takes 2: step a millisecond at a time to between the two.
+    for (int step = 0; step < 10 && field.records().empty(); ++step) {
+        field.now += 1ms;
+        field.sim.run_until(schwi::Simulation::TimePoint{field.now});
+    }
+
+    const auto before = field.records().size();
+    const auto first_frames = requested();
+    require(before > 0 && field.board(root).sent[0xc2] == acks, "the root journaled requests it has not acknowledged");
+    field.restart(root);
+    field.pass(5000ms);
+    require(field.node(root).status() == Status::Loaded, "the root loads again");
+    require(field.referee().replayed() == before, "from the records it had journaled");
+
+    const auto drained = field.settle([&] {
+        for (std::size_t i = 1; i < field.count; ++i) {
+            if (!field.run(i).outbox().requests().empty())
+                return false;
+        }
+
+        return true;
+    });
+    require(drained.has_value(), "every request is acknowledged in the end");
+
+    std::map<std::uint32_t, std::vector<std::uint32_t>> sequences;
+
+    for (const auto& record : field.records())
+        sequences[record.owner].push_back(record.sequence);
+
+    std::size_t frames = 0;
+
+    for (std::size_t i = 1; i < field.count; ++i) {
+        require(sequences[owner(i)] == std::vector<std::uint32_t>{1, 2}, "each request journaled once, in order");
+        require(field.referee().applied(owner(i)) == 2, "and applied once");
+        frames += field.board(i).sent[0xc1];
+    }
+
+    require(frames > first_frames, "the boards sent their requests again");
+    require(field.referee().notices() == 1, "one won");
+    require(field.settle([&] { return field.every_board_applied(1); }).has_value(), "which every board applies");
+    std::cout << "root restart: " << before << " of 12 requests journaled before it in " << first_frames
+              << " request frames, " << frames << " request frames in all, every request applied once\n";
+}
+
+/**
+ * Root and four players in a line, each hearing only its neighbours, 20 % of frames lost: every point scored reaches
+ * the far end, four hops from the root, and the root.
+ */
+void lvars_along_a_line() {
+    Field field(3, 3);
+
+    for (std::size_t i = 0; i <= 4; ++i)
+        field.place(i, 5.0 * static_cast<double>(i));
+
+    field.away(5);
+    field.away(6);
+    field.set_loss(0.2);
+    field.create();
+    field.start();
+    // The start travels the line by Flood (two hops) and by each board's register Trickle beyond.
+    require(field
+                .settle([&] {
+                    for (std::size_t i = 1; i <= 4; ++i) {
+                        if (!field.node(i).mini() || !field.node(i).device().active())
+                            return false;
+                    }
+
+                    return true;
+                })
+                .has_value(),
+            "the whole line plays");
+
+    for (std::size_t i = 1; i <= 4; ++i)
+        require(field.press<Pick>(i), "a pick");
+
+    field.pass(12'000ms);
+
+    for (int round = 0; round < 3; ++round) {
+        for (std::size_t i = 1; i <= 4; ++i)
+            require(field.press<Score>(i), "a score next to a carrier");
+
+        field.pass(500ms);
+    }
+
+    // Red: players 1–3, three scores each; blue: player 4.
+    const auto line = [&] {
+        for (std::size_t i = 0; i <= 4; ++i) {
+            if (field.lvar(i, Red) != 9 || field.lvar(i, Blue) != 3)
+                return false;
+        }
+
+        return true;
+    };
+    const auto took = field.settle(line, 120'000ms);
+    require(took.has_value(), "every device on the line reads every point");
+    std::cout << "LVars along a 4-hop line at 20 % loss: converged " << took->count() / 1000.0
+              << " s after the last score\n";
+}
+
+/**
+ * A pause refuses input on the boards that heard it and keeps what came before it, including an event a board made
+ * away from the root before it heard of the pause.
+ */
+void pause_keeps_earlier_events() {
+    Field field(3, 3);
+    field.create();
+    field.start();
+    field.pick_and_score(4);
+    require(field.settle([&] { return field.every_device_reads(Red, 12); }).has_value(), "red's points converge");
+
+    field.away(5);
+    field.pass(1000ms);
+    field.pause();
+    require(!field.press<Score>(2) && !field.press<Pick>(2), "a board that heard the pause refuses input");
+    require(field.press<Claim>(5), "board 5, away, has not heard it and claims");
+    const auto sequence = field.run(2).local()->sequence();
+
+    field.cluster(5);
+    require(field.settle([&] { return !field.node(5).device().active(); }).has_value(), "board 5 hears the pause");
+    require(!field.press<Score>(5), "and then refuses input too");
+    require(field.settle([&] { return field.run(5).outbox().requests().empty(); }).has_value(),
+            "its claim from before is sent and acknowledged while paused");
+    require(field.referee().applied(owner(5)) == 1 && field.referee().notices() == 1, "the root applied it: won");
+    require(field.settle([&] { return field.every_board_applied(1); }).has_value(),
+            "and every board applies the notice while paused");
+    require(field.run(2).local()->sequence() == sequence && field.every_device_reads(Red, 12),
+            "earlier events are kept: sequences and points unchanged");
+
+    field.start();
+    require(field.press<Pick>(2), "input again after the start");
+    require(field.shown(2) == "finished=1 winner=1 bonuses=0 last=0", "with the state from before the pause");
+}
+
+/**
+ * Twenty boards and the root in reach, 30 % of frames lost. Nineteen play for three minutes: scores for the first
+ * half, then claims (requests), and an operator award every 10 s. Board 20 arrives after 20 s without the package and
+ * downloads it from the others while they play. Measures frames per device per second, how long notifications and
+ * LVar values take to reach every playing device, and the download.
+ */
+void congestion() {
+    constexpr std::size_t boards = 20;
+    // The package padded to nearly the largest object, so that the download takes as long as a large game's.
+    package = tet::test::package_variant(package, {.name = "flag-race-padded", .revision = 1, .padding = 22'000});
+    Field field(boards / 2, boards / 2, {boards});
+    // Board 20 cannot play until it holds the package: the probes wait only for the others.
+    field.excluded = boards;
+    field.away(boards);
+    field.set_loss(0.3);
+    field.create();
+    field.start();
+    require(field
+                .settle([&] {
+                    for (std::size_t i = 1; i < boards; ++i) {
+                        if (!field.node(i).mini() || !field.node(i).device().active())
+                            return false;
+                    }
+
+                    return true;
+                })
+                .has_value(),
+            "the boards holding the package play");
+
+    for (std::size_t i = 1; i < boards; ++i)
+        require(field.press<Pick>(i), "a pick");
+
+    field.pass(6000ms);
+
+    /// When something happened, and what every device must hold for it to have arrived.
+    struct Probe {
+        std::chrono::milliseconds at;
+        bool notice; ///< A notice number every board must have applied, else an LVar value every device must read.
+        std::uint8_t slot;
+        std::uint32_t value;
+    };
+
+    std::vector<Probe> probes;
+    std::vector<double> notice_ms, lvar_ms;
+    std::vector<std::size_t> frames(field.count, 0);  ///< Frames sent before the second being measured.
+    std::vector<std::size_t> busiest(field.count, 0); ///< Most frames sent in one second, per device.
+    std::optional<std::chrono::milliseconds> arrived, downloaded;
+    std::size_t scores = 0, claims = 0, awards = 0;
+    std::mt19937_64 random{7};
+    std::uniform_int_distribution<std::size_t> anyone(1, boards - 1);
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        frames[i] = field.board(i).frames;
+
+    const auto measured_from = field.now;
+    const auto first_frames = frames;
+
+    for (std::size_t second = 0; second < 180; ++second) {
+        if (second == 20) {
+            field.cluster(boards);
+            arrived = field.now;
+        }
+
+        // Two boards act each second: scores for the first 90 s, then claims, requests the root consumes whether they
+        // win or not. The first claim wins, after which nobody scores.
+        for (int n = 0; n < 2; ++n) {
+            const auto i = anyone(random);
+            const auto slot = static_cast<std::uint8_t>(field.team(i));
+
+            if (second < 90) {
+                require(field.press<Score>(i), "a score next to carriers");
+                ++scores;
+                probes.push_back({.at = field.now, .notice = false, .slot = slot, .value = field.lvar(i, slot)});
+            } else if (field.press<Claim>(i)) {
+                ++claims;
+            }
+        }
+
+        // The operator awards every 10 s: a notification to every board and 5 points from the root's component.
+        if (second % 10 == 5) {
+            const auto slot = static_cast<std::uint8_t>((second / 10) % 2);
+            require(field.award(slot), "an award is a root event");
+            ++awards;
+            probes.push_back({.at = field.now, .notice = true, .slot = 0, .value = field.referee().notices()});
+            probes.push_back({.at = field.now, .notice = false, .slot = slot, .value = field.referee().lvar(slot)});
+        }
+
+        for (int tick = 0; tick < 50; ++tick) {
+            field.pass(20ms);
+            std::erase_if(probes, [&](const Probe& probe) {
+                if (probe.notice ? !field.every_board_applied(probe.value)
+                                 : !field.every_device_reads(probe.slot, probe.value))
+                    return false;
+
+                (probe.notice ? notice_ms : lvar_ms).push_back(static_cast<double>((field.now - probe.at).count()));
+                return true;
+            });
+        }
+
+        if (arrived && !downloaded && field.node(boards).status() == Status::Loaded)
+            downloaded = field.now - *arrived;
+
+        for (std::size_t i = 0; i < field.count; ++i) {
+            busiest[i] = std::max(busiest[i], field.board(i).frames - frames[i]);
+            frames[i] = field.board(i).frames;
+        }
+    }
+
+    const auto seconds = static_cast<double>((field.now - measured_from).count()) / 1000.0;
+    double average = 0; ///< The largest average rate of any device.
+    double total = 0;
+    std::size_t burst = 0;
+    std::map<std::uint8_t, std::size_t> tags;
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        average = std::max(average, static_cast<double>(field.board(i).frames - first_frames[i]) / seconds);
+        total += static_cast<double>(field.board(i).frames - first_frames[i]);
+        burst = std::max(burst, busiest[i]);
+
+        for (const auto& [tag, sent] : field.board(i).sent)
+            tags[tag] += sent;
+    }
+
+    const auto describe = [](std::vector<double> values) {
+        if (values.empty())
+            return std::string("none");
+
+        std::sort(values.begin(), values.end());
+        const auto seconds = [](double ms) {
+            return std::to_string(static_cast<double>(std::lround(ms / 10.0)) / 100.0).substr(0, 4);
+        };
+        return "median " + seconds(values[values.size() / 2]) + " s, 90th percentile " +
+               seconds(values[values.size() * 9 / 10]) + " s, max " + seconds(values.back()) + " s over " +
+               std::to_string(values.size());
+    };
+
+    std::cout << "congestion, " << boards << " boards and the root in reach, 30 % loss, " << seconds << " s: " << scores
+              << " scores, " << claims << " claims, " << awards << " awards\n"
+              << "  frames per device per second: " << total / seconds / static_cast<double>(field.count)
+              << " on average over all devices, at most " << average << " for one device, at most " << burst
+              << " in one second\n"
+              << "  notifications on every playing board: " << describe(notice_ms) << "\n"
+              << "  LVar values on every playing device: " << describe(lvar_ms) << " (" << probes.size()
+              << " still open at the end)\n"
+              << "  download of " << package.size() << " B to board 20 while they play: "
+              << (downloaded ? std::to_string(static_cast<double>(downloaded->count()) / 1000.0) + " s after it arrived"
+                             : std::string("not done"))
+              << "\n  frames by tag:";
+
+    for (const auto& [tag, sent] : tags)
+        std::cout << " 0x" << std::hex << static_cast<int>(tag) << std::dec << "=" << sent;
+
+    std::cout << "\n";
+    require(downloaded.has_value(), "board 20 downloads the package while the others play");
+    require(average <= 4.0, "no device sends more than the budget's 4 frames/s on average");
+    require(burst <= 8, "nor more than its burst and its rate in one second");
+    require(probes.size() <= 4, "every probe but the last few arrived everywhere");
+    require(field.referee().notices() == awards + 1, "the awards and one won");
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+}
+
+/**
+ * Fifty devices on a 10 × 5 grid 5 m apart, each hearing only the devices beside it (not diagonally), 10 % of frames
+ * lost. The root sits in the middle of the left edge, so the far corners are 11 hops away. The root starts the run,
+ * the operator awards four times and every player then claims once. Measures by hops from the root how long the start,
+ * the awards and the acknowledgment of each claim take to arrive, and what the devices put on the air from the start
+ * to 60 s after the last claim, Flood's rebroadcasts included, with Flood's TTL `ttl` on every board, or with the
+ * TTL each board adapts (`Airtime::flood`) from `start` when `ttl` is 0. Requires only what does not depend on the
+ * TTL: the start and every award reach every board, and the root applies no claim twice.
+ *
+ * With `use_ns3` the frames go over ns-3's ESP-NOW MAC and PHY with the `ns3_` path loss and fading, the grid
+ * `ns3_spacing` apart, and the boards poll out of step and handle frames in their loop, as the firmware does; nothing
+ * is lost at random, only to path loss, fading and collisions. There a step on the grid is not a radio hop: diagonal
+ * and longer links work some of the time.
+ */
+void area(std::uint8_t ttl, std::uint8_t start) {
+    constexpr std::size_t columns = 10, rows = 5, middle = rows / 2;
+    constexpr auto limit = 180'000ms, claim_limit = 60'000ms;
+    // Schwi's radio: a 6 m reach and frames lost at random. ns-3's: lost to the PHY and to collisions only.
+    const auto spacing = use_ns3 ? ns3_spacing : 5.0;
+    const auto loss = use_ns3 ? 0.0 : 0.1;
+    flood_ttl = ttl;
+    Field field(24, 25);
+
+    // Before the run loads, which starts the adapting.
+    for (std::size_t i = 0; i < field.count; ++i)
+        field.node(i).airtime().flood().configure({.start = start});
+
+    std::vector<std::size_t> hops(field.count);
+    std::size_t next = 1;
+
+    for (std::size_t column = 0; column < columns; ++column) {
+        for (std::size_t row = 0; row < rows; ++row) {
+            const auto i = column == 0 && row == middle ? root : next++;
+            field.place(i, spacing * static_cast<double>(column), spacing * static_cast<double>(row));
+            hops[i] = column + (row > middle ? row - middle : middle - row);
+        }
+    }
+
+    const auto farthest = *std::max_element(hops.begin(), hops.end());
+    field.set_loss(loss);
+    field.create();
+    field.act(root, [](Node& n, std::uint64_t local) { n.start(local); });
+
+    /// Per board, when something first held, from `from`; nothing if it did not within the limit.
+    using Arrivals = std::vector<std::optional<double>>;
+
+    /// Notes in `out` the boards for which `holds` now holds; whether it holds for every board.
+    const auto note = [&](Arrivals& out, const std::function<bool(std::size_t)>& holds,
+                          std::chrono::milliseconds from) {
+        bool all = true;
+
+        for (std::size_t i = 1; i < field.count; ++i) {
+            if (!out[i] && holds(i))
+                out[i] = static_cast<double>((field.now - from).count()) / 1000.0;
+
+            all = all && out[i].has_value();
+        }
+
+        return all;
+    };
+
+    const auto watch = [&](const std::function<bool(std::size_t)>& holds, std::chrono::milliseconds from,
+                           std::chrono::milliseconds until) {
+        Arrivals out(field.count);
+
+        while (!note(out, holds, from) && field.now < until)
+            field.pass(100ms);
+
+        return out;
+    };
+
+    const auto active = watch(
+        [&](std::size_t i) { return field.node(i).mini() && field.node(i).device().active(); }, field.now,
+        field.now + limit);
+
+    // Measure the air from here: every board plays.
+    std::vector<std::size_t> on_air(field.count), own(field.count);
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        on_air[i] = field.board(i).transport._sent;
+        own[i] = field.board(i).frames;
+    }
+
+    const auto measured_from = field.now;
+    std::vector<Arrivals> awards;
+    std::vector<std::chrono::milliseconds> given;
+
+    for (std::uint32_t k = 1; k <= 4; ++k) {
+        require(field.award(k % 2 == 1 ? Red : Blue), "an award is a root event");
+        const auto at = field.now;
+        given.push_back(at);
+        // Watch each award for 2 s before the next; the last one until every board has applied it.
+        awards.push_back(
+            watch([&](std::size_t i) { return field.node(i).mini() && field.notices(i) >= k; }, at,
+                  k < 4 ? at + 2000ms : at + limit));
+
+        if (k < 4)
+            field.pass(at + 2000ms - field.now);
+    }
+
+    // Awards not yet seen by a board when their 2 s were up: completed while waiting for the last.
+    for (std::uint32_t k = 1; k < 4; ++k) {
+        for (std::size_t i = 1; i < field.count; ++i) {
+            if (!awards[k - 1][i] && awards[3][i])
+                awards[k - 1][i] = *awards[3][i] + static_cast<double>((given[3] - given[k - 1]).count()) / 1000.0;
+        }
+    }
+
+    require(field.settle([&] { return field.every_device_reads(Red, 10) && field.every_device_reads(Blue, 10); },
+                         limit)
+                .has_value(),
+            "both teams' 10 points from the awards reach every device");
+
+    // Every player claims once, one every 200 ms in a random order; a claim is acknowledged when its outbox empties.
+    std::vector<std::size_t> order;
+
+    for (std::size_t i = 1; i < field.count; ++i)
+        order.push_back(i);
+
+    std::shuffle(order.begin(), order.end(), std::mt19937_64{ttl});
+    std::vector<std::optional<std::chrono::milliseconds>> pressed(field.count);
+    Arrivals claimed(field.count);
+
+    const auto acknowledged = [&](std::size_t i) {
+        return pressed[i] && field.run(i).outbox().requests().empty();
+    };
+
+    for (const auto i : order) {
+        require(field.press<Claim>(i), "a claim with 10 points is an event");
+        pressed[i] = field.now;
+
+        for (int step = 0; step < 2; ++step) {
+            field.pass(100ms);
+            note(claimed, acknowledged, 0ms);
+        }
+    }
+
+    // The claims get 60 s after the last, and the air is measured to the end of them whatever the TTL.
+    const auto end = field.now + claim_limit;
+
+    while (field.now < end) {
+        field.pass(100ms);
+        note(claimed, acknowledged, 0ms);
+    }
+
+    const auto seconds = static_cast<double>((field.now - measured_from).count()) / 1000.0;
+
+    for (std::size_t i = 1; i < field.count; ++i) {
+        const auto applied = field.referee().applied(owner(i));
+        require(applied <= 1, "the root applies a claim at most once");
+        require(!claimed[i] || applied == 1, "an acknowledged claim was applied");
+    }
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+
+    const auto describe = [](std::vector<double> values, std::size_t of) {
+        if (values.empty())
+            return std::string("none of ") + std::to_string(of);
+
+        std::sort(values.begin(), values.end());
+        const auto format = [](double s) {
+            char out[16];
+            std::snprintf(out, sizeof out, "%.1f", s);
+            return std::string(out);
+        };
+        return (values.size() == of ? std::string() : std::to_string(values.size()) + "/" + std::to_string(of) + " ") +
+               format(values[values.size() / 2]) + "/" + format(values.back());
+    };
+
+    std::cout << "area, 50 devices on a 10 x 5 grid "
+              << (use_ns3 ? "on ns-3's ESP-NOW radio (" + std::to_string(int(ns3_tx_power_dbm)) +
+                                " dBm, path loss exponent " + std::to_string(ns3_path_loss_exponent).substr(0, 3) +
+                                ", Rayleigh fading, " + std::to_string(int(spacing)) +
+                                " m apart)"
+                          : std::string("on Schwi's radio (10 % loss)"))
+              << ", Flood TTL " << (ttl ? std::to_string(ttl) : "adapted from " + std::to_string(start))
+              << ": by grid steps from the root (radio hops on Schwi's radio), "
+              << "median/max seconds (n/m where only n of m arrived: within " << limit.count() / 1000
+              << " s, claims within " << claim_limit.count() / 1000 << " s of the last)\n"
+              << "  steps boards start        awards       claim acked  on air/s (own)  TTL at the end\n";
+
+    for (std::size_t hop = 1; hop <= farthest; ++hop) {
+        std::vector<double> started, noticed, acked;
+        std::size_t boards = 0;
+        double air = 0, sent = 0;
+        unsigned low = 255, high = 0;
+
+        for (std::size_t i = 1; i < field.count; ++i) {
+            if (hops[i] != hop)
+                continue;
+
+            ++boards;
+            low = std::min<unsigned>(low, field.node(i).airtime().flood().ttl());
+            high = std::max<unsigned>(high, field.node(i).airtime().flood().ttl());
+            air += static_cast<double>(field.board(i).transport._sent - on_air[i]) / seconds;
+            sent += static_cast<double>(field.board(i).frames - own[i]) / seconds;
+
+            if (active[i])
+                started.push_back(*active[i]);
+
+            for (const auto& award : awards) {
+                if (award[i])
+                    noticed.push_back(*award[i]);
+            }
+
+            if (claimed[i])
+                acked.push_back(*claimed[i] - static_cast<double>(pressed[i]->count()) / 1000.0);
+        }
+
+        // With a fixed TTL the adapted one is computed but never used.
+        const auto range = ttl ? std::string("-") : std::to_string(low) + "-" + std::to_string(high);
+        char line[160];
+        std::snprintf(line, sizeof line, "  %5zu %6zu %-12s %-12s %-12s %.2f (%.2f)  %s\n", hop, boards,
+                      describe(started, boards).c_str(), describe(noticed, 4 * boards).c_str(),
+                      describe(acked, boards).c_str(), air / static_cast<double>(boards),
+                      sent / static_cast<double>(boards), range.c_str());
+        std::cout << line;
+    }
+
+    std::size_t acks = 0, all_air = 0, raised = 0, lowered = 0;
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        acks += i != root && claimed[i];
+        all_air += field.board(i).transport._sent - on_air[i];
+        raised += field.node(i).airtime().flood()._raised;
+        lowered += field.node(i).airtime().flood()._lowered;
+    }
+
+    std::cout << "  root on air " << static_cast<double>(field.board(root).transport._sent - on_air[root]) / seconds
+              << "/s; all devices " << static_cast<double>(all_air) / seconds << " frames/s over " << seconds
+              << " s; " << acks << " of " << field.count - 1 << " claims acknowledged";
+
+    if (!ttl)
+        std::cout << "; root TTL " << int{field.node(root).airtime().flood().ttl()} << " at the end; TTLs raised "
+                  << raised << " times, lowered " << lowered;
+
+    std::cout << "\n";
+
+    for (std::size_t i = 1; i < field.count; ++i) {
+        require(active[i].has_value(), "the start reaches every board");
+        require(awards[3][i].has_value(), "every award reaches every board");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc >= 3,
+            "usage: flag_race_schwi_tests <bayou-js-dir> scenarios|congestion|area [--ns3] [ttl|adapted...]");
+    package = read_package(argv[1], "flag-race");
+    const std::string mode = argv[2];
+
+    if (mode == "scenarios") {
+        one_winner_and_catching_up();
+        root_restart_applies_retries_once();
+        lvars_along_a_line();
+        pause_keeps_earlier_events();
+        std::cout << "Flag-race scenarios passed\n";
+    } else if (mode == "area") {
+        int first = 3;
+
+        if (argc > 3 && std::string(argv[3]) == "--ns3") {
+#ifndef TET_SCHWI_NS3
+            require(false, "--ns3 needs a build with SCHWI_WITH_NS3=ON");
+#endif
+            use_ns3 = true;
+            ++first;
+        }
+
+        // A fixed TTL each, or `adapted` (also with none) for the one `Airtime::flood` adapts from 10, or `adapted/N`
+        // for the one it adapts from N.
+        if (argc == first) {
+            area(0, 10);
+        } else {
+            for (int i = first; i < argc; ++i) {
+                const std::string ttl = argv[i];
+
+                if (ttl.starts_with("adapted"))
+                    area(0, ttl.size() > 8 ? static_cast<std::uint8_t>(std::stoi(ttl.substr(8))) : 10);
+                else
+                    area(static_cast<std::uint8_t>(std::stoi(ttl)), 10);
+            }
+        }
+
+        std::cout << "Flag-race area passed\n";
+    } else {
+        require(mode == "congestion", "a mode: scenarios, congestion or area");
+        congestion();
+        std::cout << "Flag-race congestion passed\n";
+    }
+}

@@ -417,6 +417,30 @@ void full_root(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
             "a full root acknowledges nothing, not even duplicates");
 }
 
+/// How many requests one run holds on the firmware's journal partition (576 KiB): 20 boards' claims, round robin.
+void capacity(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(0x90000);
+    Root root(load, flash, true);
+    std::uint32_t applied = 0;
+
+    for (std::uint32_t sequence = 1;; ++sequence) {
+        bool full = false;
+
+        for (std::uint32_t owner = 3; owner < 23 && !full; ++owner) {
+            full = root.play->request(owner, sequence, 1, std::array{0u}) != Result::Applied;
+            applied += !full;
+        }
+
+        root.drain_acks();
+
+        if (full)
+            break;
+    }
+
+    std::cout << "root capacity: " << applied << " requests from 20 boards in one run of a 576 KiB journal\n";
+    require(root.play->full() && applied >= 10'000, "at least 10,000 requests");
+}
+
 void ack_batch() {
     mini::AckBatch acks;
     acks.open(9);
@@ -785,6 +809,7 @@ int main(int argc, char** argv) {
     root_play(load);
     snapshots(load);
     full_root(load);
+    capacity(load);
     recovery(load);
     std::cout << "mini root records, root play, acks, notice feed and register head passed\n";
 }

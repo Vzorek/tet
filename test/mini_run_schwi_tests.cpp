@@ -78,13 +78,13 @@ struct Board {
 
     void boot() {
         node.reset();
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", Router::max_payload_size, index == Root, [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes) {
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++sent[bytes[0]];
-            router->send(packet(bytes));
+            router->send(packet(bytes), ttl);
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");

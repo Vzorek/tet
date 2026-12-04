@@ -315,12 +315,13 @@ void print_status(Node& node, bool is_root) {
     const auto& state = device.state();
 
     printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx boundaries=%u running=%d "
-           "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s sent=",
+           "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u sent=",
            device_mac(), is_root, state.seq, state.session, state.run,
            static_cast<unsigned>(state.timeline._boundaries.size()), state.timeline.running(),
            device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
-           node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none");
+           node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
+           static_cast<unsigned>(node.airtime().flood().ttl()));
 
     for (const auto& [kind, count] : stats.sent)
         printf("%02x:%u,", kind, count);
@@ -502,7 +503,8 @@ class Console {
     init_radio();
 
     auto& transport = Transport::singleton();
-    Router router(transport, Router::Config{.ttl = Device::push_ttl});
+    // Every frame by Flood carries the TTL `Airtime::flood` gives it; the router's own is never used.
+    Router router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl});
     transport.register_callback([](Packet packet) {
         std::lock_guard lock(incoming_mutex);
 
@@ -529,7 +531,7 @@ class Console {
         ++stats.sent[bytes[0]];
         router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
     };
-    node.send = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, Device::push_ttl); };
+    node.send = send;
     node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, 0); };
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);

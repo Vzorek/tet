@@ -103,4 +103,11 @@ class BasicNode : private NodeHardware, public tet::Node<GenericHardware, Log> {
 
 using Node = BasicNode<>;
 
+/// Sends every frame `node` sends, by Flood or to neighbours alike, to `out`: for tests whose links are explicit, where
+/// the TTL plays no part.
+template <typename N, typename Out> void wire(N& node, Out out) {
+    node.send = [out](const std::vector<std::uint8_t>& bytes, std::uint8_t) { out(bytes); };
+    node.send_nearby = out;
+}
+
 } // namespace bricks::tet::test

@@ -98,6 +98,21 @@ class Effects {
 };
 
 /**
+ * @brief A notice that a full game's board class has no reaction to, as an operation of the board's own history.
+ *
+ * A board turns every notice it applies into an operation, so its history holds the largest notice number applied
+ * (`JsGame::notices`). Payload: word 0 is `marker | type`, word 1 the notice number, the rest zero. Event codes never
+ * set b30, and card reports set b31. See tet/docs/mini-root-games.md#notifications-in-full-root-games.
+ */
+struct NoticeMark {
+    static constexpr std::uint32_t marker = 0x4000'0000;
+
+    static bool marks(std::uint32_t first_word) {
+        return (first_word & 0xc000'0000) == marker;
+    }
+};
+
+/**
  * Runtime-loaded game logic, with an optional hardware adapter. Template arguments
  * are firmware capacity limits, never game schemas. Only compiler-generated
  * deterministic handlers may be installed; this is not a verifier for arbitrary
@@ -152,6 +167,10 @@ class JsGame {
             if (CardReport::marks(payload[0]))
                 return CardReport::decode(payload).has_value();
 
+            // A notice without a reaction only raises the number its history holds.
+            if (NoticeMark::marks(payload[0]))
+                return game->valid_notice(payload) && payload[1] > game->notices(state);
+
             if (!game->valid_payload(payload))
                 return false;
 
@@ -174,6 +193,13 @@ class JsGame {
             if (CardReport::marks(payload[0]))
                 return;
 
+            if (NoticeMark::marks(payload[0])) {
+                if (game->valid_notice(payload) && payload[1] > game->notices(state))
+                    state[game->m_field_count] = payload[1];
+
+                return;
+            }
+
             game->run(state, payload, context, reconciliation ? 2 : 1);
         }
     };
@@ -187,6 +213,9 @@ class JsGame {
         std::optional<StableContribution> operator()(const Payload& payload) const {
             if (CardReport::marks(payload[0]))
                 return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
+
+            if (NoticeMark::marks(payload[0]))
+                return game->valid_notice(payload) ? std::optional(StableContribution{}) : std::nullopt;
 
             if (!game->valid_payload(payload))
                 return std::nullopt;
@@ -337,6 +366,47 @@ class JsGame {
                 .max = m_target_definitions[index].field.bounds.max};
     }
 
+    /// Full game: the largest notice number a history's `state` holds, a hidden word after the scalar fields.
+    std::uint32_t notices(const State& state) const {
+        return notified() ? state[m_field_count] : 0;
+    }
+
+    /**
+     * Full game, board: notice `number` of `type` with `data` as an operation of the board's own history. With a
+     * reaction it is the reaction's code, the number, the data and, if the reaction schedules, `game_time`; without
+     * one a `NoticeMark`. Nothing if this class does not know the notification or `data` does not match its layout.
+     */
+    std::optional<Payload> notice(std::uint32_t number, std::uint32_t type, std::span<const std::uint32_t> data,
+                                  std::uint32_t game_time) const {
+        const auto words = message_words(Entry::Reaction, type);
+
+        if (m_abi != bayou_abi || number == 0 || !words || *words != data.size())
+            return std::nullopt;
+
+        Payload out{};
+        const auto index = find(Entry::Reaction, type);
+
+        if (!index) {
+            out[0] = NoticeMark::marker | type;
+            out[1] = number;
+            return out;
+        }
+
+        const auto& event = m_events[*index];
+
+        if (event.input_words != data.size() + 1)
+            return std::nullopt;
+
+        out[0] = static_cast<std::uint32_t>(*index + 1);
+        out[1] = number;
+        std::copy(data.begin(), data.end(), out.begin() + 2);
+
+        if (event.timed)
+            out[event.input_words + 1u] = game_time;
+
+        return valid_payload(out) ? std::optional(out) : std::nullopt;
+    }
+
     App application() {
         return {.initial = {},
                 .check = {.game = this},
@@ -458,8 +528,9 @@ class JsGame {
         for (std::uint32_t i = 0; i < values.length(); ++i)
             payload[i] = word(values.template get<double>(i));
 
-        // Recorded times follow the inputs; an adapter cannot supply them.
-        if (!valid_payload(payload) || (reserved_words(payload) && values.length() > input_end(payload)))
+        // Recorded times follow the inputs; an adapter cannot supply them, nor make a reaction.
+        if (!valid_payload(payload) || m_events[payload[0] - 1].entry != Entry::Event ||
+            (reserved_words(payload) && values.length() > input_end(payload)))
             throw std::runtime_error("invalid adapter event payload");
 
         return record_time(payload, time.game);
@@ -497,7 +568,7 @@ class JsGame {
     void record_creation() {
         for (std::size_t i = 0; i < m_event_count; ++i) {
             const auto& event = m_events[i];
-            if (event.input_words + 2u + event.timed > Words)
+            if (event.entry == Entry::Event && event.input_words + 2u + event.timed > Words)
                 throw std::runtime_error("an event leaves no payload word for its creation time");
         }
 
@@ -907,7 +978,7 @@ class JsGame {
         module.addExport("field", ff.newFunction([this](jac::Array data) {
             registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
-            if (index != m_field_count || index >= Fields || m_component_count)
+            if (index != m_field_count || index >= Fields || m_component_count || m_layout_count)
                 throw std::runtime_error("field capacity or ordering");
 
             m_fields[index] = read_definition(data);
@@ -972,6 +1043,25 @@ class JsGame {
             registration(Phase::Logic);
             add_entry(word(code), Entry::Reaction, word(type));
         }));
+        // Full game: the last event is this class's reaction to notification `type`, an operation of its history whose
+        // first recorded word is the notice number and whose others are the notification's data.
+        module.addExport("reaction", ff.newFunction([this](double event, double type) {
+            registration(Phase::Logic);
+            const auto code = word(type);
+            if (m_abi != bayou_abi || word(event) != m_entry_count || m_entry_count == 0 || code == 0 || code > 0xff ||
+                find(Entry::Reaction, code) || m_field_count + 1 > Fields)
+                throw std::runtime_error("invalid reaction descriptor");
+
+            auto& operation = m_events[m_entry_count - 1];
+            const auto first = captures(operation);
+            if (operation.entry != Entry::Event || operation.stable.authorization != Authorization::None ||
+                operation.due_field != no_due_field || first.empty() || first[0].payload_word != 1 ||
+                first[0].count != 1 || first[0].min == 0)
+                throw std::runtime_error("invalid reaction descriptor");
+
+            operation.entry = Entry::Reaction;
+            operation.type = static_cast<std::uint8_t>(code);
+        }));
         module.addExport("captureDefinition", ff.newFunction([this](double event, double code, double min, double max,
                                                                     double count, double offset) {
             registration(Phase::Logic);
@@ -1020,17 +1110,19 @@ class JsGame {
                                                      .slot = word(slot)};
             ++operation.observed;
         }));
-        // Mini runtime: one data element group of a request this class sends (kind 0) or a notification it emits
-        // (kind 1), in capture-name order: message(kind, type, min, max, count).
+        // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
+        // in capture-name order: message(kind, type, min, max, count). A full game's board class sends no requests and
+        // keeps one hidden word after its scalar fields for its notifications: the notice number its history holds.
         module.addExport("message", ff.newFunction([this](double kind, double type, double min, double max,
                                                           double count) {
             registration(Phase::Logic);
             const auto entry = word(kind) == 0 ? Entry::Request : Entry::Reaction;
             const auto code = word(type);
             const auto words = word(count);
-            if (m_abi != mini_abi || word(kind) > 1 || m_layout_count == Captures || code == 0 || code > 0xff ||
-                word(min) > word(max) || words > record_words ||
-                message_words(entry, code).value_or(0) + words > record_words)
+            const auto bayou = m_abi == bayou_abi;
+            if (word(kind) > 1 || (bayou && entry == Entry::Request) || m_layout_count == Captures || code == 0 ||
+                code > 0xff || word(min) > word(max) || words > record_words ||
+                message_words(entry, code).value_or(0) + words > record_words || m_field_count + bayou > Fields)
                 throw std::runtime_error("invalid message layout");
 
             m_layouts[m_layout_count++] = {.entry = entry,
@@ -1225,12 +1317,27 @@ class JsGame {
         return words;
     }
 
-    /// The entry index a mini-runtime call runs.
+    /// Whether this full-game class knows notifications, so that its state keeps the hidden notice word.
+    bool notified() const {
+        return m_abi == bayou_abi && std::any_of(m_layouts.begin(), m_layouts.begin() + m_layout_count,
+                                                 [](const Layout& layout) { return layout.entry == Entry::Reaction; });
+    }
+
+    /// Whether a `NoticeMark` payload names a notification this class knows, a number, and nothing else.
+    bool valid_notice(const Payload& payload) const {
+        if (!message_words(Entry::Reaction, payload[0] & ~NoticeMark::marker) || payload[1] == 0)
+            return false;
+
+        return std::all_of(payload.begin() + 2, payload.end(), [](std::uint32_t word) { return word == 0; });
+    }
+
+    /// The entry index a call runs: an event by its code, or a rule or reaction by its type.
     std::optional<std::size_t> find(Entry entry, std::uint32_t code) const {
         if (entry == Entry::Event)
             return code == 0 || code > m_event_count ? std::nullopt : std::optional<std::size_t>(code - 1);
 
-        for (std::size_t i = m_event_count; i < m_entry_count; ++i) {
+        // A full game's reactions are events; a mini-runtime class's rules and reactions follow its events.
+        for (std::size_t i = 0; i < m_entry_count; ++i) {
             if (m_events[i].entry == entry && m_events[i].type == code)
                 return i;
         }
@@ -1308,7 +1415,7 @@ class JsGame {
         if (!valid_inputs(event, std::span(payload).subspan(1)))
             return false;
 
-        for (std::size_t i = event.input_words + 1u + event.timed + m_creation; i < Words; ++i) {
+        for (std::size_t i = event.input_words + 1u + event.timed + creates(event); i < Words; ++i) {
             if (payload[i] != 0)
                 return false;
         }
@@ -1321,14 +1428,21 @@ class JsGame {
         return m_events[payload[0] - 1].input_words + 1u;
     }
 
+    /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a notice
+    /// and is not local input, so a pause never skips it.
+    bool creates(const Event& event) const {
+        return m_creation && event.entry == Entry::Event;
+    }
+
     /// Words a valid event's creating board records after its inputs.
     std::size_t reserved_words(const Payload& payload) const {
-        return m_events[payload[0] - 1].timed + m_creation;
+        const auto& event = m_events[payload[0] - 1];
+        return event.timed + creates(event);
     }
 
     /// Index of a valid event's creation time word, in a game that records it; `Words` otherwise.
     std::size_t creation_word(const Payload& payload) const {
-        if (!m_creation || !valid_payload(payload))
+        if (!m_creation || !valid_payload(payload) || !creates(m_events[payload[0] - 1]))
             return Words;
 
         return input_end(payload) + m_events[payload[0] - 1].timed;
@@ -1493,6 +1607,15 @@ class JsGame {
         m_words = std::span(payload).subspan(1);
         m_context = context;
         m_valid = true;
+
+        // A reaction applies notice n once, after n − 1: its history then holds n, whether its guard holds or not.
+        if (m_events[m_entry].entry == Entry::Reaction) {
+            if (payload[1] <= candidate[m_field_count])
+                return false;
+
+            candidate[m_field_count] = payload[1];
+        }
+
         m_machine.resetWatchdog();
         if (phase == 0) {
             ++m_logic_calls;
@@ -1534,12 +1657,16 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    if (game->abi() != static_cast<std::uint32_t>(index.execution))
+    // A full game's root class runs the mini runtime on the root (`mini::RootPlay`): only the singleton may.
+    const auto root_class = index.execution == Package::Execution::BayouJs && index.classes[class_index].singleton &&
+                            game->abi() == static_cast<std::uint32_t>(Package::Execution::Mini);
+
+    if (game->abi() != static_cast<std::uint32_t>(index.execution) && !root_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
     // A pausable game's events record when they were made, so an authority can skip those made while paused. The mini
     // runtime refuses input while paused instead and keeps every event, so its records have no creation word.
-    if (index.allow_pause && index.execution == Package::Execution::BayouJs) {
+    if (index.allow_pause && index.execution == Package::Execution::BayouJs && !root_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 

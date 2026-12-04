@@ -49,7 +49,7 @@ struct Board {
     Board(std::size_t i, bool full_root, std::filesystem::path directory)
         : index(i), full(full_root), archive(std::move(directory)), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::Device::push_ttl});
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
 
         if (index == 0 && full)
@@ -60,7 +60,7 @@ struct Board {
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", Router::max_payload_size, index == 0, [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Mini, std::move(services));
-        node->send = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, tet::Device::push_ttl); };
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
         router->register_callback(
             [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });

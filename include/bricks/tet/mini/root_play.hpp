@@ -57,6 +57,7 @@ class BasicRootPlay final : public NoticeFeed::Store {
 
     /// Each notification once it is durable, for the notice feed and the register's head; never for one replayed.
     std::function<void(const Notice&)> on_notice;
+    std::size_t _duplicates = 0; ///< Requests received again since boot: their acks were lost.
 
     /// @throws std::invalid_argument If the class is not a mini-runtime class.
     BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
@@ -136,6 +137,8 @@ class BasicRootPlay final : public NoticeFeed::Store {
         const auto last = applied(owner);
 
         if (sequence <= last) {
+            ++_duplicates;
+
             if (!m_full)
                 m_acks.add(owner, last);
 

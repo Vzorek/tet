@@ -432,18 +432,18 @@ struct Pair {
             root_flash.storage(), root_mac, "generic", 184, true, [] { return 7; },
             full ? tet::RootType::Full : tet::RootType::Mini, services);
         root->library().put(game);
-        root->send = root->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+        wire(*root, [this](const std::vector<std::uint8_t>& bytes) {
             deliver([&] { player->receive(root_mac, bytes, now); });
-        };
+        });
     }
 
     void boot_player() {
         player.reset();
         player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", 184, false, [] { return 9; });
-        player->send = player->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+        wire(*player, [this](const std::vector<std::uint8_t>& bytes) {
             if (root)
                 root->receive(player_mac, bytes, now);
-        };
+        });
         player_crashed = false;
     }
 

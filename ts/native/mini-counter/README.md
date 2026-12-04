@@ -1,6 +1,11 @@
-# Control-only mini-root regression
+# Smallest mini game
 
-This monotonic counter game is compiled as a runtime JS package. `bayou_node_tests`
-loads it through the cache, checks mini-root run control without an archive provider,
-and plays past the eight-record working window: the board commits its own history
-and sends no history traffic. See [runtime sessions](../../../docs/runtime.md#mini-root-sessions).
+One `player` class whose `discover` button counts in a `local.GCounter`, which in a mini
+game is an ordinary local word with a single writer. The package derives as mini
+(execution ABI 2), so boards play it on the mini runtime (`MiniRun`): each discovery is an
+`E` record in the board's device journal; besides run control and the cache, the board
+sends only the state carrier's `0xc0` frames.
+The C++ suites use it as the plain mini package: `node_loading_tests` and
+`node_loading_schwi_tests` load and play it, and `bayou_node_tests` checks that a mini
+root hosts it. See
+[mini-root games](../../../docs/mini-root-games.md#local-state-and-journal).

@@ -76,11 +76,13 @@ struct Board {
     Airtime airtime{184};
     std::vector<std::uint8_t> sent;
     std::vector<bool> flooded;
+    std::vector<std::uint8_t> ttls; ///< The TTL of each frame sent by Flood.
 
     Board() {
-        airtime.send = [this](const std::vector<std::uint8_t>& bytes) {
+        airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             sent.push_back(bytes.at(0));
             flooded.push_back(true);
+            ttls.push_back(ttl);
         };
         airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             sent.push_back(bytes.at(0));
@@ -122,6 +124,56 @@ void priority_and_routing() {
     board.airtime.poll(0);
     require(board.sent == std::vector<std::uint8_t>{'c', 's', 's', 't'}, "sources are asked in priority order");
     require(board.flooded == std::vector<bool>{true, false, false, false}, "each frame goes the way its source says");
+    require(board.ttls == std::vector<std::uint8_t>{bricks::tet::fixed_flood_ttl},
+            "without a mini run adapting it, Flood gets the fixed TTL");
+}
+
+/// The Flood TTL starts at 10 once adapting, rises by 2 after 3 misses since it last changed up to 16, drops by 1
+/// after 60 s without a change down to 2, and goes back to the fixed TTL when adapting stops.
+void flood_ttl_adapts() {
+    using bricks::tet::FloodTtl;
+    FloodTtl flood;
+    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "fixed until a mini run adapts it");
+    flood.missed(0);
+    flood.missed(0);
+    flood.missed(0);
+    require(flood.ttl() == bricks::tet::fixed_flood_ttl && flood._raised == 0, "misses count only while adapting");
+
+    flood.adapt(true);
+    require(flood.ttl() == 10, "adapting starts at 10");
+    flood.poll(1000);
+    flood.missed(2000);
+    flood.missed(3000);
+    require(flood.ttl() == 10, "two misses are not enough");
+    flood.missed(4000);
+    require(flood.ttl() == 12 && flood._raised == 1, "the third raises it by 2");
+
+    for (int i = 0; i < 9; ++i)
+        flood.missed(5000);
+
+    require(flood.ttl() == 16, "up to 16 and no further");
+    flood.poll(5000 + 59'999);
+    require(flood.ttl() == 16, "held for less than 60 s");
+    flood.poll(5000 + 60'000);
+    require(flood.ttl() == 15 && flood._lowered == 1, "60 s without a change drops it by 1");
+    flood.missed(70'000);
+    flood.missed(70'000);
+    flood.poll(65'000 + 60'000);
+    require(flood.ttl() == 14, "misses below the count do not stop the drop, and the count restarts after it");
+
+    for (std::uint64_t now = 125'000; now <= 125'000 + 20 * 60'000; now += 1000)
+        flood.poll(now);
+
+    require(flood.ttl() == 2, "down to 2 and no further");
+    flood.adapt(false);
+    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "back to the fixed TTL when adapting stops");
+
+    Board board;
+    Queue request('r', 1, false);
+    board.airtime.attach(request, Priority::Requests);
+    board.airtime.flood().adapt(true);
+    board.airtime.poll(0);
+    require(board.ttls == std::vector<std::uint8_t>{10}, "Airtime sends by Flood with the adapting TTL");
 }
 
 void idle_tokens_are_kept() {
@@ -204,5 +256,6 @@ int main() {
     transfer_gets_one_in_four();
     transfer_takes_what_is_left();
     detach_and_slots();
+    flood_ttl_adapts();
     std::cout << "Airtime tests passed\n";
 }

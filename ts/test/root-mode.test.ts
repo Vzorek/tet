@@ -74,6 +74,9 @@ test("runtime packages need the root of their kind; legacy games always need a f
   const examples: Record<string, "mini" | "full"> = {
     "mini-counter": "mini",
     "mini-bench": "mini",
+    "flag-race": "mini",
+    "mini-publications": "mini",
+    publications: "full", // global fields; native/mini-publications is its mini port
     "owner-combat": "full",
     scavenger: "full",
     "scoped-setup": "full",

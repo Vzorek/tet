@@ -76,8 +76,8 @@ class Node {
 
     using RootServices = RootSessionServices;
 
-    /// Broadcasts a packet to the network or to neighbours only; may be empty.
-    std::function<void(const std::vector<std::uint8_t>&)> send;
+    /// Broadcasts a packet by Flood with a TTL (`Airtime::flood`), or to neighbours only; may be empty.
+    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send;
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
     /// Told when a hard error stops a run, with the run and why, e.g. to keep it in the `FailureLog`; may be empty.
@@ -109,9 +109,9 @@ class Node {
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
-        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes) {
+        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             if (send)
-                send(bytes);
+                send(bytes, ttl);
         };
         m_airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             if (send_nearby)
@@ -345,6 +345,11 @@ class Node {
         return m_mini;
     }
 
+    /// The loaded run of a full game, or null: its root class's play and notices, for diagnostics and tests.
+    const FullRun* full() const {
+        return m_full;
+    }
+
     /// Root: reports of card events collected from readers' histories, or nothing without proxied classes.
     const bayou::CardReports* card_reports() const {
         return m_full ? m_full->card_reports() : nullptr;
@@ -485,6 +490,11 @@ class Node {
 
     /// Every frame this board sends, counted per source.
     const Airtime& airtime() const {
+        return m_airtime;
+    }
+
+    /// The same, to configure its Flood TTL (`Airtime::flood`).
+    Airtime& airtime() {
         return m_airtime;
     }
 
@@ -813,6 +823,8 @@ class Node {
      * know the game: in a full-root session it routes for the others, in a mini-root session it plays nothing.
      */
     void open_run(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
+        // The old run goes first: it detaches its sources and resets the Flood TTL, which the new one then sets.
+        unload();
         RunBoard board{.mac = m_mac, .is_root = m_is_root, .hardware = m_hardware, .random = m_random};
         const auto mini = index ? index->execution == Package::Execution::Mini : session.root_type == RootType::Mini;
 

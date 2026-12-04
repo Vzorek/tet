@@ -26,7 +26,6 @@ template <chronicler::Journal Log>
 class BasicDevice {
   public:
     enum class Receive { Accepted, Duplicate, Rejected };
-    static constexpr std::uint8_t push_ttl = 2;
     std::string _error;
 
     /**
@@ -146,7 +145,7 @@ class BasicDevice {
         m_trickle.heard(local_ms);
     }
 
-    /// The root's latest command, pushed once by Flood (`push_ttl`); `Airtime::Priority::Command`.
+    /// The root's latest command, pushed once by Flood (`Airtime::flood`); `Airtime::Priority::Command`.
     Airtime::Source& commands() {
         return m_commands;
     }
