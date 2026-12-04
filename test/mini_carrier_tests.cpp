@@ -15,6 +15,7 @@
 #include <source_location>
 #include <vector>
 
+namespace tet = bricks::tet;
 namespace mini = bricks::tet::mini;
 using bricks::tet::bayou::LvarKind;
 using bricks::tet::bayou::Observation;
@@ -30,7 +31,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
 }
 
 template <class Frame> Bytes encode(const Frame& frame) {
-    Bytes out(mini::frame_bytes);
+    Bytes out(tet::frame_bytes);
     const auto size = frame.write(out);
     require(size.has_value(), "the frame encodes");
     out.resize(*size);
@@ -64,7 +65,7 @@ void state_frames() {
     require(frame.add(mini::StateFrame::Component{.owner = 4, .slot = 1, .value = 9}) &&
                 frame.add(mini::StateFrame::Component{.owner = 0, .slot = 0, .value = 1}),
             "components fit");
-    require(!frame.add(mini::StateFrame::Component{.owner = mini::max_owner + 1, .slot = 0, .value = 1}),
+    require(!frame.add(mini::StateFrame::Component{.owner = tet::max_owner + 1, .slot = 0, .value = 1}),
             "an owner past two varint bytes is refused");
 
     const auto bytes = encode(frame);
@@ -84,14 +85,14 @@ void state_frames() {
     require(!mini::StateFrame::read(padded), "a non-canonical varint is refused");
 
     // The worst case: every header number at its widest, as many widest components as fit.
-    mini::StateFrame worst{.run = 0xffffffffu, .owner = mini::max_owner, .sequence = 0xffffffffu, .digest = 1};
+    mini::StateFrame worst{.run = 0xffffffffu, .owner = tet::max_owner, .sequence = 0xffffffffu, .digest = 1};
     require(worst.bytes() == mini::beacon_fixed_bytes, "the widest header is the build's fixed bytes");
-    const mini::StateFrame::Component widest{.owner = mini::max_owner, .slot = 255, .value = 0xffffffffu};
+    const mini::StateFrame::Component widest{.owner = tet::max_owner, .slot = 255, .value = 0xffffffffu};
 
-    while (worst.bytes() + mini::StateFrame::bytes(widest) <= mini::frame_bytes)
+    while (worst.bytes() + mini::StateFrame::bytes(widest) <= tet::frame_bytes)
         require(worst.add(widest), "a component that fits is taken");
 
-    require(encode(worst).size() <= mini::frame_bytes && mini::StateFrame::read(encode(worst)).has_value(),
+    require(encode(worst).size() <= tet::frame_bytes && mini::StateFrame::read(encode(worst)).has_value(),
             "the fullest frame fits one datagram and decodes");
 }
 
@@ -125,7 +126,7 @@ void message_frames() {
     refuses_cuts(notice_bytes, [&](auto span) { return mini::NoticesFrame::read(span, types); });
 
     // Header worst cases are the build's fixed bytes: a lone request or notice with no data.
-    mini::RequestFrame lone{.run = 0xffffffffu, .owner = mini::max_owner, .first = 0xffffffffu};
+    mini::RequestFrame lone{.run = 0xffffffffu, .owner = tet::max_owner, .first = 0xffffffffu};
     require(lone.requests.add(3, std::span<const std::uint32_t>{}) && lone.bytes() == mini::request_fixed_bytes,
             "a lone request's widest header");
     mini::NoticesFrame lone_notice{.run = 0xffffffffu, .first = 0xffffffffu};
@@ -135,17 +136,17 @@ void message_frames() {
 }
 
 void ack_and_fetch_frames() {
-    mini::AckFrame ack{.run = 0xffffffffu};
+    tet::AckFrame ack{.run = 0xffffffffu};
 
-    for (std::uint32_t i = 0; i < mini::AckFrame::max_owners; ++i)
-        require(ack.add({.owner = mini::max_owner - i, .sequence = 0xffffffffu}), "an ack entry fits");
+    for (std::uint32_t i = 0; i < tet::AckFrame::max_owners; ++i)
+        require(ack.add({.owner = tet::max_owner - i, .sequence = 0xffffffffu}), "an ack entry fits");
 
     require(!ack.add({.owner = 1, .sequence = 1}), "past max_owners an ack entry is refused");
     const auto bytes = encode(ack);
-    require(bytes.size() <= mini::frame_bytes, "the fullest ack fits one datagram");
-    const auto read = mini::AckFrame::read(bytes);
+    require(bytes.size() <= tet::frame_bytes, "the fullest ack fits one datagram");
+    const auto read = tet::AckFrame::read(bytes);
     require(read && std::ranges::equal(read->entries(), ack.entries()), "an ack frame round-trips");
-    refuses_cuts(bytes, [](auto span) { return mini::AckFrame::read(span); });
+    refuses_cuts(bytes, [](auto span) { return tet::AckFrame::read(span); });
 
     const mini::FetchFrame fetch{.run = 0xffffffffu, .first = 0xffffffffu, .count = 255};
     const auto fetch_bytes = encode(fetch);
@@ -153,7 +154,7 @@ void ack_and_fetch_frames() {
     require(mini::FetchFrame::read(fetch_bytes) == fetch, "a fetch frame round-trips");
     refuses_cuts(fetch_bytes, [](auto span) { return mini::FetchFrame::read(span); });
 
-    Bytes none(mini::frame_bytes);
+    Bytes none(tet::frame_bytes);
     require(!mini::FetchFrame{.run = 1, .first = 1, .count = 0}.write(none), "a fetch for nothing is not sent");
     require(!mini::FetchFrame::read(Bytes{mini::FetchFrame::tag, 1, 1, 0}), "a fetch for nothing is refused");
 }
@@ -350,7 +351,7 @@ struct Line {
 
     void run(std::uint64_t from, std::uint64_t until) {
         std::uniform_real_distribution<double> chance(0, 1);
-        Bytes output(mini::frame_bytes);
+        Bytes output(tet::frame_bytes);
 
         for (auto now = from; now < until; now += 10) {
             for (std::size_t i = 0; i < boards.size(); ++i) {
@@ -365,7 +366,7 @@ struct Line {
                 if (!sent)
                     continue;
 
-                require(sent->nearby && sent->bytes <= mini::frame_bytes, "state frames go to neighbours only");
+                require(sent->nearby && sent->bytes <= tet::frame_bytes, "state frames go to neighbours only");
                 ++board.frames;
                 const auto frame = std::span(output).first(sent->bytes);
 
@@ -450,7 +451,7 @@ void carrier_checks() {
             "a beacon with a word that is not a neighborhood field is not taken");
     require(carrier.receive(1, encode(forged), 0) && carrier.neighborhood().size() == 1, "from its owner, it is");
     require(carrier.aggregate(Observation::NeighborhoodMax, 0x10001, 0) == 9, "a heard value, not the minimum");
-    require(!carrier.receive(1, Bytes{mini::AckFrame::tag, 4, 0}, 0), "not a state frame");
+    require(!carrier.receive(1, Bytes{tet::AckFrame::tag, 4, 0}, 0), "not a state frame");
 
     // A differing digest starts the rotation; hearing this board's digest back ends it.
     require(carrier.rotating(), "the sender's digest differed");
@@ -460,7 +461,7 @@ void carrier_checks() {
 
     // A closed carrier sends nothing and forgets the run.
     carrier.close();
-    Bytes output(mini::frame_bytes);
+    Bytes output(tet::frame_bytes);
     require(!carrier.poll(100, output) && carrier.lvars().size() == 0, "closed");
 }
 

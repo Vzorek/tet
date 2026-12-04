@@ -1,0 +1,204 @@
+#pragma once
+
+#include "bricks/tet/airtime.hpp"
+#include "bricks/tet/radio/frames.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+namespace bricks::tet {
+
+/**
+ * @brief A board's events the root has not acknowledged yet, sent to the root until it does: one per board, for
+ * either game type.
+ *
+ * Events are numbered from 1 per run and owner; the root acknowledges cumulatively, the highest sequence it holds.
+ * Stop-and-wait: a `0xc1` frame holds the oldest unacknowledged event and as many following as fit, sent by Flood. It
+ * is sent at once when there is something new, then again after 1 s, doubling to 8 s, until the root acknowledges or
+ * the run changes; there is no giving up within a run. A frame sent again because the last one's timer ran out is a
+ * failed delivery, reported to the board's Flood TTL. While the root is out of reach (`stream`), frames go out every
+ * second and each continues after the last event sent, back to the oldest after the newest, so a relay passing by
+ * collects the whole backlog. What an event is and what an acknowledgment marks are the game type's (`Events`). See
+ * tet/docs/radio.md#uplink.
+ */
+class Uplink final : public Airtime::Source {
+  public:
+    static constexpr std::uint64_t first_retry_ms = 1000;
+    static constexpr std::uint64_t last_retry_ms = 8000;
+
+    /// The game type's side: the events and what an acknowledgment marks.
+    class Events {
+      public:
+        virtual ~Events() = default;
+
+        /// Sequence of the last event made in this run.
+        virtual std::uint32_t made() const = 0;
+
+        /// Writes event `sequence` into `output`; its size, or nothing if it does not fit.
+        virtual std::optional<std::size_t> write(std::uint32_t sequence, std::span<std::uint8_t> output) const = 0;
+
+        /// The root holds every event up to `sequence`.
+        virtual void acknowledged(std::uint32_t sequence) = 0;
+    };
+
+    /// Starts a run for `owner`, whose events up to `acked` the root holds.
+    void open(std::uint32_t run, std::uint32_t owner, Events& events, std::uint32_t acked = 0) {
+        m_run = run;
+        m_owner = owner;
+        m_events = &events;
+        m_acked = acked;
+        m_open = true;
+        sooner();
+    }
+
+    void close() {
+        m_open = false;
+        m_events = nullptr;
+    }
+
+    /// Where to report a frame sent again because the last went unacknowledged.
+    void report(FloodTtl& flood) {
+        m_flood = &flood;
+    }
+
+    /**
+     * @brief Streams the backlog ahead of acknowledgments while on: for relays, while the root is out of reach.
+     *
+     * Frames go out every `first_retry_ms` and are no failed deliveries: without a path, a larger TTL does not help.
+     */
+    void stream(bool on) {
+        if (on == m_streaming)
+            return;
+
+        m_streaming = on;
+        m_cursor = 0;
+        sooner();
+    }
+
+    /// Something new to send: send at the next poll, with the shortest backoff.
+    void sooner() {
+        m_due_ms.reset();
+        m_retry_ms = first_retry_ms;
+    }
+
+    /// Takes the root's acknowledgement of everything up to `sequence`.
+    void acknowledge(std::uint32_t sequence) {
+        if (!m_open || sequence <= m_acked || sequence > m_events->made())
+            return;
+
+        m_acked = sequence;
+        m_events->acknowledged(sequence);
+        sooner();
+    }
+
+    /// Takes an ack frame; false if it is not one.
+    bool receive(std::span<const std::uint8_t> bytes) {
+        if (bytes.empty() || bytes[0] != AckFrame::tag)
+            return false;
+
+        const auto frame = AckFrame::read(bytes);
+
+        if (!m_open || !frame || frame->run != m_run)
+            return true;
+
+        for (const auto& entry : frame->entries()) {
+            if (entry.owner == m_owner)
+                acknowledge(entry.sequence);
+        }
+
+        return true;
+    }
+
+    std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
+        if (!m_open || m_acked >= m_events->made())
+            return std::nullopt;
+
+        if (m_due_ms && now < *m_due_ms)
+            return std::nullopt;
+
+        const auto made = m_events->made();
+        const auto first = m_streaming && m_cursor > m_acked && m_cursor <= made ? m_cursor : m_acked + 1;
+        const auto written = write(output.first(std::min(output.size(), frame_bytes)), first);
+
+        if (!written)
+            return std::nullopt;
+
+        if (m_streaming) {
+            m_cursor = written->last + 1;
+            m_due_ms = now + first_retry_ms;
+            return Airtime::Frame{.bytes = written->bytes, .nearby = false};
+        }
+
+        // A due time means the last frame's retry timer ran out unacknowledged; something new clears it (`sooner`).
+        if (m_due_ms && m_flood)
+            m_flood->missed(now);
+
+        m_due_ms = now + m_retry_ms;
+        m_retry_ms = std::min(2 * m_retry_ms, last_retry_ms);
+        return Airtime::Frame{.bytes = written->bytes, .nearby = false};
+    }
+
+    /// Highest sequence the root has acknowledged.
+    std::uint32_t acked() const {
+        return m_acked;
+    }
+
+    std::uint32_t owner() const {
+        return m_owner;
+    }
+
+  private:
+    bool m_open = false;
+    std::uint32_t m_run = 0;
+    std::uint32_t m_owner = 0;
+    Events* m_events = nullptr;
+    std::uint32_t m_acked = 0;
+    std::optional<std::uint64_t> m_due_ms;
+    std::uint64_t m_retry_ms = first_retry_ms;
+    FloodTtl* m_flood = nullptr;
+    bool m_streaming = false;
+    std::uint32_t m_cursor = 0; ///< While streaming: the event the next frame starts at.
+
+    struct Written {
+        std::size_t bytes;
+        std::uint32_t last; ///< Sequence of the last event in the frame.
+    };
+
+    /// The frame from event `first` on, as many as fit; nothing if not even the first does.
+    std::optional<Written> write(std::span<std::uint8_t> output, std::uint32_t first) const {
+        bayou::detail::PacketWriter writer(output);
+
+        if (m_owner == 0 || m_owner > max_owner || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) ||
+            !writer.number(m_owner) || !writer.number(first) || !writer.byte(0))
+            return std::nullopt;
+
+        const auto count_at = writer.size() - 1;
+        auto at = writer.size();
+        std::uint8_t count = 0;
+
+        for (auto sequence = first; sequence <= m_events->made() && count < UplinkFrame::max_events; ++sequence) {
+            if (at + 2 > output.size())
+                break;
+
+            const auto room = std::min<std::size_t>(output.size() - at - 1, 255);
+            const auto bytes = m_events->write(sequence, output.subspan(at + 1, room));
+
+            if (!bytes || *bytes == 0)
+                break;
+
+            output[at] = static_cast<std::uint8_t>(*bytes);
+            at += 1 + *bytes;
+            ++count;
+        }
+
+        if (!count)
+            return std::nullopt;
+
+        output[count_at] = count;
+        return Written{.bytes = at, .last = first + count - 1u};
+    }
+};
+
+} // namespace bricks::tet

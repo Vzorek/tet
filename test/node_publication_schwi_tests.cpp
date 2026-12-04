@@ -434,7 +434,8 @@ void publications_share_the_budget() {
     field.pass(6000ms);
     field.play(Owner, Score, 20);
     field.pass(30'000ms);
-    require(field.node(Relay).relay().stored() >= 10, "the relay carries a backlog");
+    // The owner's 20 events fit two uplink frames; its history's seals and progress come with them.
+    require(field.node(Relay).relay().stored() >= 2, "the relay carries a backlog");
 
     field.place(Relay, 3);
     auto& relay = field.board(Relay);

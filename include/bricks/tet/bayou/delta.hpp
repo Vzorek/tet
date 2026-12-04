@@ -67,6 +67,58 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
         m_optimistic = on;
     }
 
+    /**
+     * @brief Leaves this origin's own operations to the board's uplink (tet/docs/radio.md#uplink): never offers them.
+     *
+     * Seals, commits, the peer's operations and progress still go through the scheduler.
+     */
+    void uplinked(bool on) {
+        m_uplinked = on;
+    }
+
+    /// The highest operation of `origin` the peer `peer` has acknowledged in its progress.
+    std::uint32_t peer_received(Origin peer, Origin origin) const {
+        for (const auto& slot : m_peers) {
+            if (slot.origin == peer && origin < Members)
+                return slot.progress.received[origin];
+        }
+
+        return 0;
+    }
+
+    /// Encodes operation `id` from `store`; nothing if it is not held or does not fit.
+    template <class Store>
+    std::optional<std::size_t> encode_operation(const Store& store, OperationId id, std::span<std::uint8_t> output) const {
+        const auto* record = store.operation(id);
+        return record ? m_codec.encode(*record, output) : std::nullopt;
+    }
+
+    /// Admits one encoded operation of `peer` into `store`, as the uplink delivers it; nothing if it is not one. The
+    /// peer holds what it sent, which counts as its progress.
+    template <class Store>
+    auto deliver(Store& store, Origin peer, std::uint32_t now, std::span<const std::uint8_t> bytes)
+        -> std::optional<decltype(store.receive(std::declval<const typename Codec::Record&>(), now))> {
+        if (!known(peer) || now < m_last_time)
+            return std::nullopt;
+
+        const auto packet = m_codec.decode(bytes);
+        const auto* record = packet ? std::get_if<typename Codec::Record>(&*packet) : nullptr;
+
+        if (!record || record->id.origin != peer)
+            return std::nullopt;
+
+        m_last_time = now;
+        const auto result = store.receive(*record, now);
+
+        // The peer made the operation, so it holds it: its commit may go back without waiting for the peer's progress.
+        if (result == decltype(result)::Applied || result == decltype(result)::Duplicate) {
+            auto& received = remember(peer).progress.received[peer];
+            received = std::max(received, record->id.sequence);
+        }
+
+        return result;
+    }
+
     /** Feed existing link discovery into the bounded peer table. */
     bool observe(Origin peer) {
         if (!known(peer))
@@ -165,6 +217,7 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
     std::size_t m_next_peer = 0;
     std::array<Peer, PeerSlots> m_peers{};
     bool m_optimistic = false;
+    bool m_uplinked = false;
 
     bool known(Origin peer) const {
         return valid() && peer < Members && peer != m_local;
@@ -260,7 +313,7 @@ template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> cla
                                               std::span<std::uint8_t> output) const {
         for (std::size_t offset = 0; offset < Members; ++offset) {
             const auto origin = (peer.next_operation + offset) % Members;
-            if (peer.progress.received[origin] >= local.received[origin])
+            if (peer.progress.received[origin] >= local.received[origin] || (m_uplinked && origin == m_local))
                 continue;
 
             const auto acknowledged = peer.progress.received[origin];

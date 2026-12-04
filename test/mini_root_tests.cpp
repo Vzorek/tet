@@ -3,7 +3,7 @@
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/mini/ack_batch.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/mini/notice_feed.hpp"
 #include "bricks/tet/mini/root_play.hpp"
 #include "bricks/tet/mini/root_records.hpp"
@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace bayou = bricks::tet::bayou;
+namespace tet = bricks::tet;
 namespace mini = bricks::tet::mini;
 using bricks::tet::Airtime;
 using bricks::tet::DeviceJournal;
@@ -47,7 +48,7 @@ Bytes read_hex(const std::string& path) {
 }
 
 template <class Source> std::optional<Bytes> sent(Source& source, std::uint64_t now, bool* nearby = nullptr) {
-    Bytes out(mini::frame_bytes);
+    Bytes out(tet::frame_bytes);
     const auto frame = source.poll(now, out);
 
     if (!frame)
@@ -62,7 +63,7 @@ template <class Source> std::optional<Bytes> sent(Source& source, std::uint64_t 
 
 void root_records() {
     // A request that emitted, a root event, and a snapshot round-trip.
-    mini::RootRecord request{.owner = mini::max_owner, .sequence = 0xffffffffu, .code = 1, .words = {1},
+    mini::RootRecord request{.owner = tet::max_owner, .sequence = 0xffffffffu, .code = 1, .words = {1},
                              .reads = {{.slot = 2, .value = 12}}, .applied = true, .notices = 40};
     request.emitted = mini::Notice{.number = 40, .type = 2, .data = {7, 300, 1}};
     const auto bytes = *request.encode();
@@ -126,7 +127,7 @@ struct Root {
     Setup setup;
     std::optional<DeviceJournal> journal;
     std::unique_ptr<mini::StateCarrier> carrier;
-    mini::AckBatch acks;
+    tet::AckBatch acks;
     std::unique_ptr<mini::RootPlay> play;
     std::vector<std::uint32_t> notified;
 
@@ -147,16 +148,16 @@ struct Root {
     void hear(std::uint32_t from, std::uint32_t blue) {
         mini::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
         frame.add(mini::StateFrame::Component{.owner = from, .slot = 2, .value = blue});
-        Bytes bytes(mini::frame_bytes);
+        Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         carrier->receive(from, bytes, 0);
     }
 
-    std::vector<mini::AckFrame::Acked> drain_acks() {
-        std::vector<mini::AckFrame::Acked> out;
+    std::vector<tet::AckFrame::Acked> drain_acks() {
+        std::vector<tet::AckFrame::Acked> out;
 
         while (const auto bytes = sent(acks, 0)) {
-            const auto frame = mini::AckFrame::read(*bytes);
+            const auto frame = tet::AckFrame::read(*bytes);
             require(frame.has_value(), "an ack frame");
             out.insert(out.end(), frame->entries().begin(), frame->entries().end());
         }
@@ -172,7 +173,7 @@ struct Root {
     }
 };
 
-using Acks = std::vector<mini::AckFrame::Acked>;
+using Acks = std::vector<tet::AckFrame::Acked>;
 
 void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
@@ -199,7 +200,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
                 "a duplicate is acknowledged again");
         require(play.request(3, 3, 1, std::array{1u}) == Result::Gap && play.applied(3) == 1, "a gap");
         require(play.request(0, 1, 1, std::array{0u}) == Result::Refused &&
-                    play.request(mini::max_owner + 1, 1, 1, std::array{0u}) == Result::Refused && root.acks.empty(),
+                    play.request(tet::max_owner + 1, 1, 1, std::array{0u}) == Result::Refused && root.acks.empty(),
                 "an owner no ack can carry is refused");
         require(play.request(5, 1, 1, std::array{2u}) == Result::Applied && play.applied(5) == 1 && play.notices() == 1,
                 "out-of-range data consume the sequence and do nothing");
@@ -208,11 +209,11 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         mini::RequestFrame frame{.run = 5, .owner = 6, .first = 1};
         frame.requests.add(1, std::array{0u});
         frame.requests.add(1, std::array{1u});
-        Bytes bytes(mini::frame_bytes);
+        Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         require(play.receive(bytes) && play.applied(6) == 2, "a frame's requests in order");
         frame.first = 4;
-        bytes.resize(mini::frame_bytes);
+        bytes.resize(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         require(play.receive(bytes) && play.applied(6) == 2, "a frame after a gap is dropped");
         root.drain_acks();
@@ -337,12 +338,12 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     // of them all lets boot start from it.
     {
         esp_partition_t flash(128 * 4096);
-        constexpr std::uint32_t boards = 256, first = mini::max_owner - boards + 1;
+        constexpr std::uint32_t boards = 256, first = tet::max_owner - boards + 1;
         mini::RootPlay::State state{};
         {
             Root root(load, flash, true);
 
-            for (std::uint32_t owner = first; owner <= mini::max_owner; ++owner)
+            for (std::uint32_t owner = first; owner <= tet::max_owner; ++owner)
                 require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied, "each owner's request");
 
             require(root.play->request(first - 1, 1, 1, std::array{0u}) == Result::Applied, "one owner more is welcome");
@@ -351,7 +352,7 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         }
 
         Root root(load, flash, false);
-        require(root.play->applied(mini::max_owner) == 1 && root.play->applied(first) == 2 &&
+        require(root.play->applied(tet::max_owner) == 1 && root.play->applied(first) == 2 &&
                     root.play->applied(first - 1) == 1 && root.play->state() == state,
                 "every request survives a restart");
         require(root.play->replayed() == 258 - mini::RootPlay::snapshot_records, "from the snapshot of 256 owners");
@@ -442,7 +443,7 @@ void capacity(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
 }
 
 void ack_batch() {
-    mini::AckBatch acks;
+    tet::AckBatch acks;
     acks.open(9);
 
     for (std::uint32_t owner = 1; owner <= 30; ++owner)
@@ -451,15 +452,15 @@ void ack_batch() {
     acks.add(1, 5);
     acks.add(1, 3);
     bool nearby = true;
-    const auto first = mini::AckFrame::read(*sent(acks, 0, &nearby));
-    require(!nearby && first && first->count == mini::AckFrame::max_owners && first->acked[0].sequence == 5,
+    const auto first = tet::AckFrame::read(*sent(acks, 0, &nearby));
+    require(!nearby && first && first->count == tet::AckFrame::max_owners && first->acked[0].sequence == 5,
             "by Flood, 25 owners, the highest sequence each");
-    const auto second = mini::AckFrame::read(*sent(acks, 0));
+    const auto second = tet::AckFrame::read(*sent(acks, 0));
     require(second && second->count == 5 && !sent(acks, 0), "the rest, then nothing");
 
     // An owner no ack frame can carry is not batched, so it cannot stall the batch.
     acks.add(0, 1);
-    acks.add(mini::max_owner + 1, 1);
+    acks.add(tet::max_owner + 1, 1);
     require(acks.empty() && !sent(acks, 0), "invalid owners are ignored");
 }
 
@@ -594,14 +595,14 @@ void notice_feed() {
     for (std::uint32_t n = 1; n <= 200; ++n) {
         mini::NoticesFrame frame{.run = 5, .first = n};
         frame.notices.add(2, std::array{7u, 300'000u, 1u});
-        Bytes bytes(mini::frame_bytes);
+        Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         e.receive(bytes, 0);
     }
 
     const auto fetch_old = [&](std::uint32_t first) {
         const mini::FetchFrame frame{.run = 5, .first = first, .count = 1};
-        Bytes bytes(mini::frame_bytes);
+        Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         e.receive(bytes, 0);
         const auto out = e.answering();
@@ -623,8 +624,8 @@ void head_backstop() {
     const auto random = [&seed] { return seed = seed * 6364136223846793005u + 1442695040888963407u; };
     esp_partition_t root_flash(16 * 4096), board_flash(16 * 4096);
     constexpr std::uint64_t root_mac = 0x100, board_mac = 0x200;
-    Device root(&root_flash, root_mac, mini::frame_bytes, true, random, [](std::uint64_t) {});
-    Device board(&board_flash, board_mac, mini::frame_bytes, false, random, [](std::uint64_t) {});
+    Device root(&root_flash, root_mac, tet::frame_bytes, true, random, [](std::uint64_t) {});
+    Device board(&board_flash, board_mac, tet::frame_bytes, false, random, [](std::uint64_t) {});
     root.poll(0);
     root.load_session(9, 1, 0);
     root.start(10);
@@ -638,7 +639,7 @@ void head_backstop() {
     bool missed = false;
     std::size_t fetches = 0;
     std::optional<std::uint64_t> learned_ms;
-    Bytes buffer(mini::frame_bytes);
+    Bytes buffer(tet::frame_bytes);
     const auto frame = [&](Airtime::Source& source, std::uint64_t now) -> std::optional<Bytes> {
         const auto sent = source.poll(now, buffer);
         return sent ? std::optional(Bytes(buffer.begin(), buffer.begin() + sent->bytes)) : std::nullopt;
@@ -698,8 +699,8 @@ void head_bursts() {
     const auto random = [&seed] { return seed = seed * 6364136223846793005u + 1442695040888963407u; };
     esp_partition_t root_flash(16 * 4096), board_flash(16 * 4096);
     constexpr std::uint64_t root_mac = 0x100, board_mac = 0x200;
-    Device root(&root_flash, root_mac, mini::frame_bytes, true, random, [](std::uint64_t) {});
-    Device board(&board_flash, board_mac, mini::frame_bytes, false, random, [](std::uint64_t) {});
+    Device root(&root_flash, root_mac, tet::frame_bytes, true, random, [](std::uint64_t) {});
+    Device board(&board_flash, board_mac, tet::frame_bytes, false, random, [](std::uint64_t) {});
     root.poll(0);
     root.load_session(9, 1, 0);
     root.start(10);
@@ -712,7 +713,7 @@ void head_bursts() {
 
     std::uint32_t pushed = 0;
     std::size_t registers = 0;
-    Bytes buffer(mini::frame_bytes);
+    Bytes buffer(tet::frame_bytes);
     const auto frame = [&](Airtime::Source& source, std::uint64_t now) -> std::optional<Bytes> {
         const auto sent = source.poll(now, buffer);
         return sent ? std::optional(Bytes(buffer.begin(), buffer.begin() + sent->bytes)) : std::nullopt;

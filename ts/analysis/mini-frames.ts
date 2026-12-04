@@ -14,8 +14,8 @@ export const miniFrames = {
   eventFixedBytes: 2,
   /** Journal record `N`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */
   reactionFixedBytes: 12,
-  /** A request alone in a `0xc1` frame: tag, run, owner, first sequence, u8 count, u8 type. */
-  requestFixedBytes: 15,
+  /** A request alone in a `0xc1` uplink frame: tag, run, owner, first sequence, u8 count, u8 length, u8 type. */
+  requestFixedBytes: 16,
   /** A notice alone in a `0xc4` frame: tag, run, first number, u8 count, u8 type. */
   noticeFixedBytes: 13,
   /** A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, owner, sequence, digest, two counts. */

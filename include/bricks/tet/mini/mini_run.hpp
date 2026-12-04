@@ -3,7 +3,7 @@
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/mini/ack_batch.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/mini/local_play.hpp"
 #include "bricks/tet/mini/notice_feed.hpp"
 #include "bricks/tet/mini/outbox.hpp"

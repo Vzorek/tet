@@ -72,6 +72,34 @@ class OwnerSession {
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
     /// Whether to stream operations ahead of the peer's acknowledgments, for relays to carry; see tet/docs/relays.md.
     virtual void stream(bool) {}
+
+    // The uplink's side of the history (tet/docs/radio.md#uplink): a board's own operations go to the root as uplink
+    // events, numbered by their sequence, instead of through the owner link.
+
+    // The defaults are a history with no uplink side.
+
+    /// Leaves this side's own operations to the uplink.
+    virtual void uplinked(bool) {}
+    /// Sequence of this side's last own operation.
+    virtual std::uint32_t own_operations() const {
+        return 0;
+    }
+    /// Encodes own operation `sequence` as an uplink event; nothing if it is not held or does not fit.
+    virtual std::optional<std::size_t> write_own(std::uint32_t, std::span<std::uint8_t>) const {
+        return std::nullopt;
+    }
+    /// The highest own operation the peer's progress acknowledged.
+    virtual std::uint32_t peer_holds() const {
+        return 0;
+    }
+    /// Root: admits one of the owner's operations from an uplink event; nothing if the bytes are not one.
+    virtual std::optional<Result> deliver(TimePoint, std::span<const std::uint8_t>) {
+        return std::nullopt;
+    }
+    /// The highest operation of the peer this side holds in order, what it acknowledges.
+    virtual std::uint32_t holds() const {
+        return 0;
+    }
     virtual std::optional<std::string> render(bool paused, BoardTime) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
@@ -154,6 +182,31 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     void stream(bool on) override {
         m_link.optimistic(on);
+    }
+
+    void uplinked(bool on) override {
+        m_link.uplinked(on);
+    }
+
+    std::uint32_t own_operations() const override {
+        return m_replica.progress().received[m_replica.local_origin()];
+    }
+
+    std::optional<std::size_t> write_own(std::uint32_t sequence, std::span<std::uint8_t> output) const override {
+        return m_link.encode_operation(m_replica, {.origin = m_replica.local_origin(), .sequence = sequence}, output);
+    }
+
+    std::uint32_t peer_holds() const override {
+        return m_link.peer_received(m_replica.local_origin());
+    }
+
+    std::optional<Result> deliver(TimePoint now, std::span<const std::uint8_t> bytes) override {
+        advance(now);
+        return m_link.deliver(m_replica, m_now, bytes);
+    }
+
+    std::uint32_t holds() const override {
+        return m_replica.progress().received[m_replica.local_origin() == 0 ? 1 : 0];
     }
 
     std::optional<std::string> render(bool paused, BoardTime time) override {

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
-#include "bricks/tet/mini/frames.hpp"
-#include "bricks/tet/mini/per_owner.hpp"
+#include "bricks/tet/radio/frames.hpp"
+#include "bricks/tet/radio/per_owner.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -10,15 +10,15 @@
 #include <optional>
 #include <span>
 
-namespace bricks::tet::mini {
+namespace bricks::tet {
 
 /**
- * @brief The root's acknowledgements waiting to go out, one per owner: the highest request sequence applied.
+ * @brief The root's acknowledgements waiting to go out, one per owner: the highest event sequence it holds.
  *
- * The root adds an owner only after its request record is durable, and again for a duplicate, so a board whose ack
- * was lost hears it again. Up to 25 owners go in one `0xc2` frame, by Flood, so boards two hops away hear it as they
+ * The root adds an owner only after the owner's event is durable, and again for a duplicate, so a board whose ack
+ * was lost hears it again. Both game types use it (tet/docs/radio.md). Up to 25 owners go in one `0xc2` frame, by Flood, so boards two hops away hear it as they
  * heard the request. Pending acks queue in a `std::deque`, whose fixed blocks never move, and each owner's place in it
- * is a `PerOwner` lookup, so there is no board limit and no scan. See tet/docs/mini-root-games.md#requests.
+ * is a `PerOwner` lookup, so there is no board limit and no scan. See tet/docs/radio.md#uplink.
  */
 class AckBatch final : public Airtime::Source {
   public:
@@ -34,7 +34,7 @@ class AckBatch final : public Airtime::Source {
         clear();
     }
 
-    /// Acknowledges `owner`'s requests up to `sequence`; an owner no ack frame can carry is ignored.
+    /// Acknowledges `owner`'s events up to `sequence`; an owner no ack frame can carry is ignored.
     void add(std::uint32_t owner, std::uint32_t sequence) {
         if (owner == 0 || owner > max_owner)
             return;
@@ -93,4 +93,4 @@ class AckBatch final : public Airtime::Source {
     }
 };
 
-} // namespace bricks::tet::mini
+} // namespace bricks::tet

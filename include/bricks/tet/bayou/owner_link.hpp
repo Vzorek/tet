@@ -114,6 +114,26 @@ template <std::size_t Words, std::size_t DatagramBytes = link_datagram_bytes> cl
         m_scheduler.optimistic(on);
     }
 
+    /// Leaves this side's own operations to the uplink; see `DeltaScheduler::uplinked`.
+    void uplinked(bool on) {
+        m_scheduler.uplinked(on);
+    }
+
+    /// The highest operation of `origin` the peer has acknowledged in its progress.
+    std::uint32_t peer_received(Origin origin) const {
+        return m_scheduler.peer_received(m_peer_origin, origin);
+    }
+
+    template <class Store>
+    std::optional<std::size_t> encode_operation(const Store& store, OperationId id, std::span<std::uint8_t> output) const {
+        return m_scheduler.encode_operation(store, id, output);
+    }
+
+    /// Admits one of the peer's operations as the uplink delivers it; nothing if the bytes are not one.
+    template <class Store> auto deliver(Store& store, std::uint32_t now, std::span<const std::uint8_t> bytes) {
+        return m_scheduler.deliver(store, m_peer_origin, now, bytes);
+    }
+
     bool observe(std::uint32_t sender) {
         if (!valid() || sender != m_peer || !m_scheduler.observe(m_peer_origin))
             return false;

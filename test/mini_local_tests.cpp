@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace bayou = bricks::tet::bayou;
+namespace tet = bricks::tet;
 namespace mini = bricks::tet::mini;
 using bricks::tet::DeviceJournal;
 using Bytes = std::vector<std::uint8_t>;
@@ -52,7 +53,7 @@ mini::DataWords request_layout() {
 
 /// The frame an Airtime source wrote, or nothing.
 std::optional<Bytes> sent(mini::Outbox& outbox, std::uint64_t now) {
-    Bytes out(mini::frame_bytes);
+    Bytes out(tet::frame_bytes);
     const auto frame = outbox.poll(now, out);
 
     if (!frame)
@@ -75,9 +76,9 @@ std::vector<std::uint32_t> sequences(const Bytes& bytes) {
 }
 
 Bytes ack(std::uint32_t run, std::uint32_t owner, std::uint32_t sequence) {
-    mini::AckFrame frame{.run = run};
+    tet::AckFrame frame{.run = run};
     frame.add({.owner = owner, .sequence = sequence});
-    Bytes out(mini::frame_bytes);
+    Bytes out(tet::frame_bytes);
     out.resize(*frame.write(out));
     return out;
 }
@@ -247,7 +248,7 @@ struct Board {
         mini::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
         frame.add(mini::StateFrame::Value{.index = Carrying, .value = carrying});
         frame.add(mini::StateFrame::Component{.owner = from, .slot = 2, .value = blue_points});
-        Bytes bytes(mini::frame_bytes);
+        Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         require(carrier->receive(from, bytes, now), "a state frame");
     }
@@ -321,7 +322,7 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
 
 /// The board's next state frame, as a neighbour that hears it from the board's own MAC takes its beacon.
 mini::Neighborhood::Heard beacon(Board& board, mini::Neighborhood& neighbour, std::uint64_t now) {
-    Bytes bytes(mini::frame_bytes);
+    Bytes bytes(tet::frame_bytes);
     const auto sent = board.carrier->poll(now, bytes);
     require(sent.has_value(), "a state frame goes out");
     bytes.resize(sent->bytes);

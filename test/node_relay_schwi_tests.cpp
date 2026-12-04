@@ -279,8 +279,8 @@ void owner_commits_through_a_walking_relay() {
 }
 
 /**
- * A relay that plays itself keeps at least every other packet for its own history while it carries another owner's,
- * and its own events commit.
+ * A relay that plays itself sends its own events first while it carries another owner's: its uplink is a source of
+ * higher priority than the router, whose history frames and traffic classes take turns. Its own events commit.
  */
 void relay_keeps_its_own_history_first() {
     enum : std::size_t { Root, Owner, Relay, Count };
@@ -292,32 +292,30 @@ void relay_keeps_its_own_history_first() {
     field.pass(6000ms);
     field.play(Owner, 20);
     field.pass(30'000ms);
-    require(field.node(Relay).relay().stored() >= 10, "the relay carries a backlog");
+    // The owner's 20 events fit two uplink frames; its history's seals and progress come with them.
+    require(field.node(Relay).relay().stored() >= 2, "the relay carries a backlog");
 
     // Back at the root with a backlog of carried frames, the relay plays as well.
     field.place(Relay, near_root);
     auto& sent = field.board(Relay).sent;
     const auto before = sent.size();
+    const auto carried_before = field.node(Relay).relay()._sent_up;
     field.play(Relay, 10);
     field.pass(20'000ms);
 
-    std::size_t own = 0, carried = 0, longest = 0;
+    // Carried frames are the relay's count; the rest of its uplink and history frames are its own.
+    const auto carried = field.node(Relay).relay()._sent_up - carried_before;
+    std::size_t routed = 0;
 
-    for (std::size_t i = before, run = 0; i < sent.size(); ++i) {
-        const bool is_carried = sent[i] == static_cast<std::uint8_t>(Carried::Up);
-        own += sent[i] == 0xb4;
-        carried += is_carried;
-        run = is_carried ? run + 1 : 0;
-        longest = std::max(longest, run);
-    }
+    for (std::size_t i = before; i < sent.size(); ++i)
+        routed += sent[i] == 0xb4 || sent[i] == 0xc1 || sent[i] == static_cast<std::uint8_t>(Carried::Up);
 
-    // Histories and traffic classes take turns: carried frames get at most every other packet.
+    const auto own = routed - carried;
     require(own + 1 >= carried && carried > 0, "relayed traffic takes at most every other packet");
     require(field.at_root(Owner) > 0, "the relay carries the owner's history meanwhile");
     field.pass(40'000ms);
     require(field.at_root(Relay) == 10 && field.committed_at_root(Relay) == 10, "the relay's own history commits");
-    std::cout << "own history first: " << own << " own and " << carried << " carried frames in 23 s near the root,"
-              << " longest carried run " << longest << '\n';
+    std::cout << "own history first: " << own << " own and " << carried << " carried frames in 23 s near the root\n";
 }
 
 /**
@@ -367,8 +365,7 @@ void several_relays_under_loss() {
 
     for (const auto relay : {Relay1, Relay2, Relay3}) {
         require(field.node(relay).relay().used_bytes() <= bayou::Relay::ring_bytes, "each ring stays within its bytes");
-        carried += field.board(relay).count(static_cast<std::uint8_t>(Carried::Up)) +
-                   field.board(relay).count(static_cast<std::uint8_t>(Carried::Down));
+        carried += field.node(relay).relay()._sent_up + field.node(relay).relay()._sent_down;
     }
 
     std::cout << "three relays, 20 % loss: " << trips << " trips, " << carried << " carried frames\n";

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/codec.hpp"
-#include "bricks/tet/bayou/owner_link.hpp"
+#include "bricks/tet/radio/frames.hpp"
 
 #include <array>
 #include <cstdint>
@@ -9,36 +9,18 @@
 #include <span>
 
 /**
- * The radio frames of mini games (tet/docs/mini-root-games.md): `0xc0` state, `0xc1` requests, `0xc2` acks,
- * `0xc3` fetch and `0xc4` notices. Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
+ * The radio frames of mini games (tet/docs/mini-root-games.md): `0xc0` state, `0xc3` fetch and `0xc4` notices, and
+ * the request events of the shared `0xc1` uplink (tet/docs/radio.md). Each fits one Disnet datagram; numbers are
+ * varints, as in the rest of tet.
  */
 namespace bricks::tet::mini {
-
-/// One Disnet datagram.
-inline constexpr std::size_t frame_bytes = bayou::link_datagram_bytes;
-/// Owner ids travel in at most two varint bytes.
-inline constexpr std::uint32_t max_owner = 16'383;
 
 /// Worst-case fixed bytes of the build's one-frame check (`miniFrames` in tet/ts/analysis/mini-frames.ts).
 inline constexpr std::size_t event_fixed_bytes = 2;     ///< Journal record `E`: u8 kind, u8 event code.
 inline constexpr std::size_t reaction_fixed_bytes = 12; ///< Journal record `N`: kind, number, type, game time.
-inline constexpr std::size_t request_fixed_bytes = 15;  ///< A request alone in a `0xc1` frame.
+inline constexpr std::size_t request_fixed_bytes = 16;  ///< A request alone in a `0xc1` frame.
 inline constexpr std::size_t notice_fixed_bytes = 13;   ///< A notice alone in a `0xc4` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 19;   ///< A `0xc0` frame with a beacon and no LVar entries.
-
-/// Bytes of `value` as a varint.
-constexpr std::size_t varint_bytes(std::uint32_t value) {
-    std::size_t bytes = 1;
-
-    for (; value >= 128; value >>= 7)
-        ++bytes;
-
-    return bytes;
-}
-
-inline constexpr std::size_t run_bytes = 5;      ///< A run id, worst case.
-inline constexpr std::size_t owner_bytes = 2;    ///< An owner id, worst case.
-inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or notice number, worst case.
 
 /**
  * @brief Data words per request or notification type, from the package: 255 for a type it does not declare.
@@ -123,26 +105,30 @@ struct Messages {
         if (!reader.byte(items_count))
             return false;
 
-        std::array<std::uint32_t, max_words> data{};
-
         for (std::size_t i = 0; i < items_count; ++i) {
-            std::uint8_t item_type = 0;
-
-            if (!reader.byte(item_type) || layout[item_type] == undeclared)
-                return false;
-
-            const auto length = layout[item_type];
-
-            for (std::size_t j = 0; j < length; ++j) {
-                if (j == max_words || !reader.number(data[j]))
-                    return false;
-            }
-
-            if (!add(item_type, std::span(data).first(length)))
+            if (!read_one(reader, layout))
                 return false;
         }
 
         return true;
+    }
+
+    /// Reads one item, its type and data words; false on an undeclared type or short bytes.
+    bool read_one(bayou::detail::PacketReader& reader, const DataWords& layout) {
+        std::array<std::uint32_t, max_words> data{};
+        std::uint8_t item_type = 0;
+
+        if (!reader.byte(item_type) || layout[item_type] == undeclared)
+            return false;
+
+        const auto length = layout[item_type];
+
+        for (std::size_t j = 0; j < length; ++j) {
+            if (j == max_words || !reader.number(data[j]))
+                return false;
+        }
+
+        return add(item_type, std::span(data).first(length));
     }
 };
 
@@ -302,112 +288,72 @@ struct StateFrame {
 };
 
 /**
- * @brief `0xc1`: a board's unacknowledged requests from `first` on, by Flood to the root.
+ * @brief A mini game's `0xc1` uplink frame, typed: the requests from `first` on, each one event of its u8 type and
+ * data words (tet/docs/radio.md#uplink).
  */
 struct RequestFrame {
-    static constexpr std::uint8_t tag = 0xc1;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + sequence_bytes + 1;
-    static_assert(header_bytes + 1 == request_fixed_bytes);
+    static constexpr std::uint8_t tag = UplinkFrame::tag;
+    static_assert(UplinkFrame::header_bytes + 2 == request_fixed_bytes);
 
     std::uint32_t run = 0;
     std::uint32_t owner = 0;
     std::uint32_t first = 0; ///< Sequence of the first request; the others follow it.
     Messages requests{};
 
-    std::size_t bytes() const {
-        return 1 + varint_bytes(run) + varint_bytes(owner) + varint_bytes(first) + 1 + requests.bytes();
-    }
+    /// Bytes of request `index` as an event.
+    std::size_t event_bytes(std::size_t index) const {
+        std::size_t out = 1;
 
-    std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
-        bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-
-        if (owner == 0 || owner > max_owner || !writer.byte(tag) || !writer.number(run) || !writer.number(owner) ||
-            !writer.number(first) || !requests.write(writer))
-            return std::nullopt;
-
-        return writer.size();
-    }
-
-    static std::optional<RequestFrame> read(std::span<const std::uint8_t> bytes, const DataWords& layout) {
-        if (bytes.empty() || bytes[0] != tag || bytes.size() > frame_bytes)
-            return std::nullopt;
-
-        bayou::detail::PacketReader reader(bytes.subspan(1));
-        RequestFrame out;
-
-        if (!reader.number(out.run) || !reader.number(out.owner) || out.owner == 0 || out.owner > max_owner ||
-            !reader.number(out.first) || !out.requests.read(reader, layout) || !reader.done())
-            return std::nullopt;
+        for (const auto word : requests.data(index))
+            out += varint_bytes(word);
 
         return out;
     }
-};
 
-/**
- * @brief `0xc2`: the root's acknowledgements, per owner the highest request sequence it has applied.
- */
-struct AckFrame {
-    static constexpr std::uint8_t tag = 0xc2;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + 1;
-    static constexpr std::size_t entry_bytes = owner_bytes + sequence_bytes;
-    static constexpr std::size_t max_owners = (frame_bytes - header_bytes) / entry_bytes;
-    static_assert(header_bytes + max_owners * entry_bytes <= frame_bytes);
+    std::size_t bytes() const {
+        std::size_t out = 1 + varint_bytes(run) + varint_bytes(owner) + varint_bytes(first) + 1;
 
-    struct Acked {
-        std::uint32_t owner = 0;
-        std::uint32_t sequence = 0;
-        bool operator==(const Acked&) const = default;
-    };
+        for (std::size_t i = 0; i < requests.count; ++i)
+            out += 1 + event_bytes(i);
 
-    std::uint32_t run = 0;
-    std::uint8_t count = 0;
-    std::array<Acked, max_owners> acked{};
-
-    std::span<const Acked> entries() const {
-        return std::span(acked).first(count);
-    }
-
-    bool add(Acked entry) {
-        if (count == max_owners || entry.owner == 0 || entry.owner > max_owner)
-            return false;
-
-        acked[count++] = entry;
-        return true;
+        return out;
     }
 
     std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-        bool fits = writer.byte(tag) && writer.number(run) && writer.byte(count);
 
-        for (const auto& entry : entries())
-            fits = fits && writer.number(entry.owner) && writer.number(entry.sequence);
-
-        if (!fits)
+        if (owner == 0 || owner > max_owner || first == 0 || !writer.byte(tag) || !writer.number(run) ||
+            !writer.number(owner) || !writer.number(first) || !writer.byte(requests.count))
             return std::nullopt;
+
+        for (std::size_t i = 0; i < requests.count; ++i) {
+            if (!writer.byte(static_cast<std::uint8_t>(event_bytes(i))) || !writer.byte(requests.type(i)))
+                return std::nullopt;
+
+            for (const auto word : requests.data(i)) {
+                if (!writer.number(word))
+                    return std::nullopt;
+            }
+        }
 
         return writer.size();
     }
 
-    static std::optional<AckFrame> read(std::span<const std::uint8_t> bytes) {
-        if (bytes.empty() || bytes[0] != tag || bytes.size() > frame_bytes)
+    /// Nothing unless every request has a type in `layout` and exactly its data words.
+    static std::optional<RequestFrame> read(std::span<const std::uint8_t> bytes, const DataWords& layout) {
+        const auto frame = UplinkFrame::read(bytes);
+
+        if (!frame)
             return std::nullopt;
 
-        bayou::detail::PacketReader reader(bytes.subspan(1));
-        AckFrame out;
-        std::uint8_t entries = 0;
+        RequestFrame out{.run = frame->run, .owner = frame->owner, .first = frame->first};
 
-        if (!reader.number(out.run) || !reader.byte(entries) || entries > max_owners)
-            return std::nullopt;
+        for (const auto event : frame->entries()) {
+            bayou::detail::PacketReader reader(event);
 
-        for (std::size_t i = 0; i < entries; ++i) {
-            Acked entry;
-
-            if (!reader.number(entry.owner) || !reader.number(entry.sequence) || !out.add(entry))
+            if (!out.requests.read_one(reader, layout) || !reader.done())
                 return std::nullopt;
         }
-
-        if (!reader.done())
-            return std::nullopt;
 
         return out;
     }

@@ -28,7 +28,7 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-proxy-golden.hex)
 
-foreach(native_test airtime_tests mini_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(native_test airtime_tests uplink_tests mini_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
     target_include_directories(${native_test} PRIVATE ../include ../../events/include ../../utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

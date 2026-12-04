@@ -321,9 +321,14 @@ void claims(const std::filesystem::path& directory) {
     field.every_board_applied(2, "after two calls");
     require(field.shown(Ann) == "heard=2 last=2", "the reaction took the notice's data");
 
-    for (std::size_t i = 0; i < Count; ++i)
-        require(!field.board(i).sent.contains(0xc1) && !field.board(i).sent.contains(0xc2),
-                "no request or ack frames in a full game");
+    // A board's events go up in uplink frames, as in a mini game, and only the root acknowledges them.
+    for (std::size_t i = 0; i < Count; ++i) {
+        if (i == Root) {
+            require(!field.board(i).sent.contains(0xc1) && field.board(i).sent.contains(0xc2), "the root acknowledges");
+        } else {
+            require(field.board(i).sent.contains(0xc1) && !field.board(i).sent.contains(0xc2), "boards send uplinks");
+        }
+    }
 
     // Ben misses the push of the next notice and catches up from the register's head and a fetch.
     field.away(Ben);

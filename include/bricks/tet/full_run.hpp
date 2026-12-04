@@ -10,6 +10,8 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/mini/mini_run.hpp"
 #include "bricks/tet/objects.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/radio/uplink.hpp"
 #include "bricks/tet/run.hpp"
 
 #include <algorithm>
@@ -76,6 +78,7 @@ class FullRun final : public Run {
         if (index)
             open_histories(control, session, setup, *index);
 
+        open_uplink(static_cast<std::uint32_t>(control.run));
         attach(m_sender, Airtime::Priority::Session);
 
         if (m_feed)
@@ -88,6 +91,8 @@ class FullRun final : public Run {
     ~FullRun() override {
         for (auto* source : m_attached)
             m_airtime.detach(*source);
+
+        m_airtime.flood().adapt(false);
     }
 
     FullRun(const FullRun&) = delete;
@@ -114,6 +119,10 @@ class FullRun final : public Run {
             m_histories.heard(sender, local_ms);
             return;
         }
+
+        // The root's acks for this board's uplink; the frame still goes on, as a relay may carry it for others.
+        if (m_local && !m_board.is_root)
+            m_uplink.receive(bytes);
 
         m_histories.receive(sender, bytes, local_ms, [&] { return m_device.time(local_ms); });
     }
@@ -146,6 +155,18 @@ class FullRun final : public Run {
         // Only the owner's board submits its scheduled events, and only while the run is running here.
         if (m_device.active())
             m_local->fire(m_device.time(local_ms), m_device.game_time(local_ms));
+
+        if (m_board.is_root)
+            return;
+
+        // The root's progress in the owner link acknowledges too, e.g. what it held before this board restarted.
+        m_uplink.acknowledge(m_local->peer_holds());
+        m_uplink.stream(m_histories.root_silent(local_ms));
+
+        if (m_local->own_operations() > m_uplinked) {
+            m_uplinked = m_local->own_operations();
+            m_uplink.sooner();
+        }
     }
 
     /// The renderer learns whether local input is gated, and the board's time and game time.
@@ -271,6 +292,26 @@ class FullRun final : public Run {
         FullRun& m_run;
     };
 
+    /// A board's own history operations as its uplink's events; the root holding them marks nothing more here, as the
+    /// history retires only what the root committed (tet/docs/radio.md#uplink).
+    class OwnEvents final : public Uplink::Events {
+      public:
+        explicit OwnEvents(FullRun& run) : m_run(run) {}
+
+        std::uint32_t made() const override {
+            return m_run.m_local ? m_run.m_local->own_operations() : 0;
+        }
+
+        std::optional<std::size_t> write(std::uint32_t sequence, std::span<std::uint8_t> output) const override {
+            return m_run.m_local ? m_run.m_local->write_own(sequence, output) : std::nullopt;
+        }
+
+        void acknowledged(std::uint32_t) override {}
+
+      private:
+        FullRun& m_run;
+    };
+
     /// The root class reads no neighborhood values (scope rule), so its carrier knows no owners.
     class NoNeighbours final : public mini::StateCarrier::Directory {
       public:
@@ -299,13 +340,17 @@ class FullRun final : public Run {
     std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what readers reported of cards.
     std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
     bayou::OwnerSession* m_local = nullptr;
+    std::uint32_t m_local_owner = 0;
     Sender m_sender;
+    OwnEvents m_own_events{*this};
+    Uplink m_uplink;
+    std::uint32_t m_uplinked = 0; ///< Own operations the uplink was last told of.
     // The root class and notice catch-up. The carrier holds the root's LVar reads, joined from its histories; it is no
-    // airtime source, and the ack batch sends nothing: a full game has no requests.
+    // airtime source. The ack batch acknowledges the owners' uplinks.
     NoNeighbours m_directory;
     std::vector<mini::LvarTable::Slot> m_slots;
     std::unique_ptr<mini::StateCarrier> m_carrier;
-    mini::AckBatch m_acks;
+    AckBatch m_acks;
     std::unique_ptr<mini::NoticeFeed> m_feed;
     std::unique_ptr<mini::RootPlay> m_root;
     std::vector<bayou::SetupEntry> m_start; ///< Environment start values the root resolved for the session.
@@ -420,20 +465,22 @@ class FullRun final : public Run {
      * owners' classes are unknown.
      */
     void open_routing(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
-        m_histories.open(control.root, true);
-
-        if (!m_board.is_root)
-            m_relay.open(control.root);
-
+        m_histories.open(control.root, true, static_cast<std::uint32_t>(control.run));
         bayou::PublicationTraffic::Run run{.epoch = static_cast<std::uint32_t>(control.run)};
+        std::vector<bayou::Relay::Member> members;
         const auto entries = sorted_entries(setup);
 
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto type = index ? index->find_class(entries[i]->class_name) : std::nullopt;
-            run.roster.push_back({.owner = static_cast<std::uint32_t>(i + 2),
+            const auto owner = static_cast<std::uint32_t>(i + 2);
+            run.roster.push_back({.owner = owner,
                                   .mac = entries[i]->mac,
                                   .class_id = type ? static_cast<std::uint32_t>(*type + 1) : 0});
+            members.push_back({.owner = owner, .mac = entries[i]->mac});
         }
+
+        if (!m_board.is_root)
+            m_relay.open(control.root, std::move(members));
 
         for (const auto& value : session.environment)
             run.environment.push_back({.key = value.code, .value = value.value});
@@ -617,6 +664,7 @@ class FullRun final : public Run {
                 continue;
 
             m_local = &added;
+            m_local_owner = owner_id;
             open_proxy(session, index, class_id - 1, control.run, owner_id);
         }
 
@@ -625,6 +673,33 @@ class FullRun final : public Run {
 
         if (m_local)
             open_notices(static_cast<std::uint32_t>(control.run));
+    }
+
+    /**
+     * Both ends of the uplink (tet/docs/radio.md#uplink): a board sends its own operations through it, and the root
+     * acknowledges what each owner's history holds. Duplicates on the root and retries on a board are failed
+     * deliveries for the board's Flood TTL, which adapts for the run.
+     */
+    void open_uplink(std::uint32_t run) {
+        if (m_board.is_root) {
+            m_acks.open(run);
+            attach(m_acks, Airtime::Priority::Ack);
+            m_histories.on_uplink = [this](std::uint32_t owner, std::uint32_t holds, bool duplicate) {
+                if (holds)
+                    m_acks.add(owner, holds);
+
+                if (duplicate)
+                    m_airtime.flood().missed(m_now);
+            };
+        } else if (m_local) {
+            m_local->uplinked(true);
+            m_uplinked = m_local->own_operations();
+            m_uplink.open(run, m_local_owner, m_own_events, m_local->peer_holds());
+            m_uplink.report(m_airtime.flood());
+            attach(m_uplink, Airtime::Priority::Requests);
+        }
+
+        m_airtime.flood().adapt(true);
     }
 
     /// Setup values a class resolves for the owner of `entry` in run `run`; `row` keeps them.

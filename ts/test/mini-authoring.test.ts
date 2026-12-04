@@ -309,7 +309,7 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(request.found).filter(item => item.code === 1013).map(item => [item.at.split("(")[0], item.text]), [
     ["root.notification", 'Notification "told" in a 0xc4 notices frame may take 188 bytes (13 fixed + 175 for its data); one radio frame holds 184.'],
     ["root.notification", 'Notification "told" in a board\'s journal (N record) may take 187 bytes (12 fixed + 175 for its data); one radio frame holds 184.'],
-    ["root.request", 'Request "ask" in a 0xc1 request frame may take 185 bytes (15 fixed + 170 for its data); one radio frame holds 184.'],
+    ["root.request", 'Request "ask" in a 0xc1 request frame may take 186 bytes (16 fixed + 170 for its data); one radio frame holds 184.'],
   ]);
   // Past 32 names, as long as the frame holds them.
   const names = Array.from({ length: 40 }, (_, i) => `d${i}: event.u32(0, 1)`).join(", ");
@@ -326,16 +326,16 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
     requests: [{ name: "ask", code: 1, captures: data(n), predicates: [], apply: [] }],
     package: { keys: [], environment: [], adapters: [], notifications: [{ name: "tell", code: 1, data: data(n), once: false }] },
   });
-  // The spec's limits: request data ≤ 169 bytes, notice data ≤ 171, a journal N record's data ≤ 177.
+  // The spec's limits: request data ≤ 168 bytes, notice data ≤ 171, a journal N record's data ≤ 177.
   assert.deepEqual(frameProblems([game(33)], "mini").map(item => item.message), []);
   assert.deepEqual(frameProblems([game(34)], "mini").map(item => item.message), [
-    'Request "ask" in a 0xc1 request frame may take 185 bytes (15 fixed + 170 for its data); one radio frame holds 184.',
+    'Request "ask" in a 0xc1 request frame may take 186 bytes (16 fixed + 170 for its data); one radio frame holds 184.',
   ]);
   // The N record carries the board's game time, so its data limit (172) is the notice frame's next neighbour.
   assert.deepEqual(frameProblems([game(35)], "mini").map(item => item.message), [
     'Notification "tell" in a 0xc4 notices frame may take 188 bytes (13 fixed + 175 for its data); one radio frame holds 184.',
     'Notification "tell" in a board\'s journal (N record) may take 187 bytes (12 fixed + 175 for its data); one radio frame holds 184.',
-    'Request "ask" in a 0xc1 request frame may take 190 bytes (15 fixed + 175 for its data); one radio frame holds 184.',
+    'Request "ask" in a 0xc1 request frame may take 191 bytes (16 fixed + 175 for its data); one radio frame holds 184.',
   ]);
   // A full game keeps the notice row, and a reaction must fit the 8-word slot (GAME1005).
   const full = { ...game(7), requests: [] };

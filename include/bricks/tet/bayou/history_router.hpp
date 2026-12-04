@@ -2,6 +2,7 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/radio/frames.hpp"
 
 #include <array>
 #include <cstdint>
@@ -78,6 +79,10 @@ class HistoryRouter {
     std::function<void(const std::vector<std::uint8_t>&)> send;
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
+    /// Root: after each uplink frame for an owner, the owner's operations its history now holds in order, and whether
+    /// the frame repeated any it held already (its ack was lost). See tet/docs/radio.md#uplink.
+    std::function<void(std::uint32_t owner, std::uint32_t holds, bool duplicate)> on_uplink;
+
     /**
      * @param mac This board.
      * @param is_root Whether this board is the root, which talks to every owner; other boards talk to the root.
@@ -90,10 +95,11 @@ class HistoryRouter {
      * @brief Starts a run's routing. Histories are linked when a full root commits them; in a mini-root session each
      * owner commits its own history, so history datagrams are neither sent nor accepted.
      */
-    void open(std::uint64_t root, bool linked) {
+    void open(std::uint64_t root, bool linked, std::uint32_t run = 0) {
         clear();
         m_root = root;
         m_linked = linked;
+        m_run = run;
         m_open = true;
     }
 
@@ -135,6 +141,9 @@ class HistoryRouter {
     template <class Now>
     bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms, Now&& now) {
         heard(sender, local_ms);
+
+        if (m_is_root && m_linked && route_uplink(bytes, now))
+            return true;
 
         if (const auto frame = LinkEnvelope<>::decode(bytes);
             frame && m_linked && route(sender, frame->address, bytes, now))
@@ -211,6 +220,11 @@ class HistoryRouter {
         return std::nullopt;
     }
 
+    /// On a board: whether the root has not been heard for `peer_silence_ms`, so what goes to it streams for relays.
+    bool root_silent(std::uint64_t local_ms) const {
+        return !m_root_heard || local_ms - *m_root_heard > peer_silence_ms;
+    }
+
     /// The history this board may write for `owner`: the root writes to any owner, a board only to its own.
     OwnerSession* writable(std::uint32_t owner) {
         for (auto& entry : m_owners) {
@@ -245,6 +259,7 @@ class HistoryRouter {
     bool m_is_root;
     std::uint32_t m_interval_ms;
     std::uint64_t m_root = 0;
+    std::uint32_t m_run = 0;
     bool m_linked = false;
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard; ///< Local time a frame the root sent itself last arrived.
@@ -276,6 +291,53 @@ class HistoryRouter {
         }
 
         return false;
+    }
+
+    /**
+     * Root: an uplink frame names its owner, so it is taken from any sender, like a carried datagram. Its events are
+     * admitted in sequence order; the first beyond what the history holds plus one, or one it refuses, ends the frame.
+     */
+    template <class Now> bool route_uplink(std::span<const std::uint8_t> bytes, Now&& now) {
+        if (bytes.empty() || bytes[0] != UplinkFrame::tag)
+            return false;
+
+        const auto frame = UplinkFrame::read(bytes);
+
+        if (!frame || frame->run != m_run)
+            return true;
+
+        for (auto& owner : m_owners) {
+            if (owner.id != frame->owner)
+                continue;
+
+            auto& history = *owner.history;
+            bool duplicate = false;
+
+            for (std::size_t i = 0; i < frame->count; ++i) {
+                const auto sequence = frame->first + static_cast<std::uint32_t>(i);
+                const auto holds = history.holds();
+
+                if (sequence <= holds) {
+                    duplicate = true;
+                    continue;
+                }
+
+                if (sequence > holds + 1)
+                    break;
+
+                const auto result = history.deliver(now(), frame->events[i]);
+
+                if (!result || (*result != Result::Applied && *result != Result::Duplicate))
+                    break;
+            }
+
+            if (on_uplink)
+                on_uplink(owner.id, history.holds(), duplicate);
+
+            break;
+        }
+
+        return true;
     }
 
     /// The root takes datagrams carried up, a board those carried down, when addressed to one of its histories.

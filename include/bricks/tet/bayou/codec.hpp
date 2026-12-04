@@ -80,6 +80,10 @@ class PacketReader {
         return m_offset == m_bytes.size();
     }
 
+    std::size_t remaining() const {
+        return m_bytes.size() - m_offset;
+    }
+
   private:
     std::span<const std::uint8_t> m_bytes;
     std::size_t m_offset = 0;

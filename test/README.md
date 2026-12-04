@@ -74,7 +74,11 @@ throwing ([restart and session switch](../docs/runtime.md#restart-and-session-sw
 
 `airtime_tests` checks the board's [airtime](../docs/runtime.md#airtime) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
-and detaching.
+detaching, and the adapted [Flood TTL](../docs/radio.md#flood-ttl).
+
+`uplink_tests` checks the [uplink](../docs/radio.md#uplink) both game types send events
+to the root with: the window, backoff and misses, cumulative acks by run and owner,
+streaming, and the `0xc1` frame's bounds.
 
 For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
 the ESP-IDF fixture and Benchd driver for the generated native game. Its physical

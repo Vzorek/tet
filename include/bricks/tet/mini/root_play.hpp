@@ -2,10 +2,10 @@
 
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
-#include "bricks/tet/mini/ack_batch.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/mini/frames.hpp"
 #include "bricks/tet/mini/notice_feed.hpp"
-#include "bricks/tet/mini/per_owner.hpp"
+#include "bricks/tet/radio/per_owner.hpp"
 #include "bricks/tet/mini/root_records.hpp"
 #include "bricks/tet/mini/state_carrier.hpp"
 
@@ -111,6 +111,7 @@ class BasicRootPlay final : public NoticeFeed::Store {
         if (bytes.empty() || bytes[0] != RequestFrame::tag)
             return false;
 
+        // A request this class has no rule for drops the whole frame, so nothing applies past it.
         const auto frame = RequestFrame::read(bytes, m_requests);
 
         if (!frame || frame->run != m_run)

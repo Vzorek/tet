@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace bricks::tet::bayou {
 
@@ -190,9 +192,10 @@ template <std::size_t Bytes> class RelayRing {
  * @brief Carries other owners' history datagrams between boards that do not hear each other at the same time.
  *
  * A traffic class of `HistoryRouter`, open on every board of a full-root session except the root. It stores an
- * owner's datagram it overhears while the root is out of its reach, and the root's datagram to an owner it carried for
- * while that owner is out of reach, in a `RelayRing`; it sends each on, wrapped as a carried frame, when the
- * destination is in reach again. See tet/docs/relays.md.
+ * owner's datagram or uplink frame it overhears while the root is out of its reach, and the root's datagram or ack
+ * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
+ * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
+ * it names its owners itself. See tet/docs/relays.md.
  */
 class Relay final : public HistoryRouter::Traffic {
   public:
@@ -211,10 +214,20 @@ class Relay final : public HistoryRouter::Traffic {
     Relay() {}
     explicit Relay(Config config) : m_config(config) {}
 
-    /// Starts relaying for a run whose root is `root`.
-    void open(std::uint64_t root) {
+    /// One owner of the run and its board.
+    struct Member {
+        std::uint32_t owner;
+        std::uint64_t mac;
+    };
+
+    /**
+     * Starts relaying for a run whose root is `root`. An uplink frame names only its owner, so `roster` says which board
+     * sends it itself: copies other relays send on are not stored again.
+     */
+    void open(std::uint64_t root, std::vector<Member> roster = {}) {
         close();
         m_root = root;
+        m_roster = std::move(roster);
         m_open = true;
     }
 
@@ -225,31 +238,38 @@ class Relay final : public HistoryRouter::Traffic {
         m_ring.clear();
     }
 
-    /// Stores an overheard history datagram of another board while its destination is out of reach.
+    /// Stores an overheard history datagram, uplink or ack frame of another board while its destination is out of
+    /// reach.
     bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) override {
-        const auto frame = LinkEnvelope<>::decode(bytes);
-
-        if (!m_open || !frame || bytes.size() + HistoryRouter::carried_header_bytes > link_datagram_bytes)
+        if (!m_open)
             return false;
 
-        if (sender == m_root) {
-            auto* client = find(frame->address.owner);
+        if (const auto uplink = UplinkFrame::read(bytes)) {
+            if (board(uplink->owner) == sender)
+                up(uplink->owner, sender, bytes, now);
 
-            if (!client || !client->carried || now - *client->carried > m_config.client_ms ||
-                in_reach(client->heard, now))
-                return false;
-
-            store(Carried::Down, frame->address.owner, bytes, now);
             return false;
         }
 
-        auto& client = remember(frame->address.owner, sender, now);
+        if (const auto acks = AckFrame::read(bytes)) {
+            for (const auto& entry : acks->entries()) {
+                if (sender == m_root && down(entry.owner, bytes, now))
+                    break;
+            }
 
-        if (in_reach(m_root_heard, now))
+            return false;
+        }
+
+        const auto frame = LinkEnvelope<>::decode(bytes);
+
+        if (!frame || bytes.size() + HistoryRouter::carried_header_bytes > link_datagram_bytes)
             return false;
 
-        client.carried = now;
-        store(Carried::Up, frame->address.owner, bytes, now);
+        if (sender == m_root)
+            down(frame->address.owner, bytes, now);
+        else
+            up(frame->address.owner, sender, bytes, now);
+
         return false;
     }
 
@@ -277,19 +297,28 @@ class Relay final : public HistoryRouter::Traffic {
 
         std::optional<Ring::Entry> chosen;
 
+        // The root admits an owner's events in order, so of its uplink frames sent as often the earliest goes first.
         m_ring.each([&](const Ring::Entry& entry) {
-            if ((!chosen || entry.sends < chosen->sends) && reachable(entry, now))
+            if (reachable(entry, now) && (!chosen || entry.sends < chosen->sends ||
+                                          (entry.sends == chosen->sends && earlier(entry, *chosen))))
                 chosen = entry;
         });
 
-        const auto size = chosen ? HistoryRouter::carried_header_bytes + chosen->bytes : 0;
-
-        if (!chosen || output.size() < size)
+        if (!chosen)
             return std::nullopt;
 
-        output[0] = static_cast<std::uint8_t>(chosen->direction);
+        // History datagrams go wrapped, which tells the receiver who they are from; uplink and ack frames name it.
         const auto datagram = m_ring.datagram(*chosen);
-        std::copy(datagram.begin(), datagram.end(), output.begin() + HistoryRouter::carried_header_bytes);
+        const auto header = is_history(datagram) ? HistoryRouter::carried_header_bytes : 0;
+        const auto size = header + chosen->bytes;
+
+        if (output.size() < size)
+            return std::nullopt;
+
+        if (header)
+            output[0] = static_cast<std::uint8_t>(chosen->direction);
+
+        std::copy(datagram.begin(), datagram.end(), output.begin() + header);
         m_ring.sent(*chosen, m_config.sends);
         ++(chosen->direction == Carried::Up ? _sent_up : _sent_down);
         return size;
@@ -323,6 +352,7 @@ class Relay final : public HistoryRouter::Traffic {
 
     Config m_config;
     std::uint64_t m_root = 0;
+    std::vector<Member> m_roster;
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard;
     std::array<Client, max_clients> m_clients{};
@@ -345,11 +375,42 @@ class Relay final : public HistoryRouter::Traffic {
         return client && in_reach(client->heard, now);
     }
 
-    /// A newer acknowledgment from the same board supersedes an older one; anything else is kept.
+    /// An owner's datagram or uplink frame toward the root, stored while the root is out of reach.
+    void up(std::uint32_t owner, std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) {
+        auto& client = remember(owner, sender, now);
+
+        if (in_reach(m_root_heard, now))
+            return;
+
+        client.carried = now;
+        store(Carried::Up, owner, bytes, now);
+    }
+
+    /// The root's datagram or ack frame for an owner this relay carried for, while the owner is out of reach.
+    bool down(std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
+        const auto* client = find(owner);
+
+        if (!client || !client->carried || now - *client->carried > m_config.client_ms || in_reach(client->heard, now))
+            return false;
+
+        store(Carried::Down, owner, bytes, now);
+        return true;
+    }
+
+    /// A newer acknowledgment from the same board supersedes an older one, and a newer uplink frame of an owner every
+    /// stored one whose events it holds. Anything else is kept.
     void store(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         if (is_progress(bytes)) {
             m_ring.erase_if([&](const Ring::Entry& entry) {
                 return entry.direction == direction && entry.owner == owner && is_progress(m_ring.datagram(entry));
+            });
+        }
+
+        if (const auto uplink = UplinkFrame::read(bytes)) {
+            m_ring.erase_if([&](const Ring::Entry& entry) {
+                const auto stored = UplinkFrame::read(m_ring.datagram(entry));
+                return entry.owner == owner && stored && stored->first >= uplink->first &&
+                       stored->first + stored->count <= uplink->first + uplink->count;
             });
         }
 
@@ -359,8 +420,32 @@ class Relay final : public HistoryRouter::Traffic {
 
     /// The inner Bayou record of a history datagram is an acknowledgment (`Progress`, tag 0xb0).
     static bool is_progress(std::span<const std::uint8_t> datagram) {
-        return datagram.size() > LinkEnvelope<>::header_bytes && datagram[LinkEnvelope<>::header_bytes] == 0xb0;
+        return is_history(datagram) && datagram.size() > LinkEnvelope<>::header_bytes &&
+               datagram[LinkEnvelope<>::header_bytes] == 0xb0;
     }
+
+    /// The board of `owner` in the roster, if it has one.
+    std::optional<std::uint64_t> board(std::uint32_t owner) const {
+        for (const auto& member : m_roster) {
+            if (member.owner == owner)
+                return member.mac;
+        }
+
+        return std::nullopt;
+    }
+
+    /// Both are uplink frames of the same owner, and `entry` starts at an earlier event.
+    bool earlier(const Ring::Entry& entry, const Ring::Entry& than) const {
+        const auto a = UplinkFrame::read(m_ring.datagram(entry));
+        const auto b = UplinkFrame::read(m_ring.datagram(than));
+        return a && b && entry.owner == than.owner && a->first < b->first;
+    }
+
+    static bool is_history(std::span<const std::uint8_t> datagram) {
+        return LinkEnvelope<>::decode(datagram).has_value();
+    }
+
+
 
     const Client* find(std::uint32_t owner) const {
         for (const auto& client : m_clients) {

@@ -1,13 +1,13 @@
 #pragma once
 
-#include "bricks/tet/mini/frames.hpp"
+#include "bricks/tet/radio/frames.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 
-namespace bricks::tet::mini {
+namespace bricks::tet {
 
 /**
  * @brief A value per owner id (1 to `max_owner`), in fixed blocks of 64 owners allocated as owners first appear.
@@ -65,4 +65,4 @@ template <class T> class PerOwner {
     std::array<std::unique_ptr<Block>, (max_owner + block_owners) / block_owners> m_blocks{};
 };
 
-} // namespace bricks::tet::mini
+} // namespace bricks::tet

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/flood_ttl.hpp"
+#include "bricks/tet/radio/flood_ttl.hpp"
 
 #include <algorithm>
 #include <array>

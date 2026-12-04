@@ -7,7 +7,7 @@
 
 namespace bricks::tet {
 
-/// The TTL of every frame sent by Flood while no mini run adapts it: full games, and no run.
+/// The TTL of every frame sent by Flood while no run adapts it.
 inline constexpr std::uint8_t fixed_flood_ttl = 2;
 
 /// How `FloodTtl` adapts. It starts at 10, rises on failed deliveries and drops now and then.
@@ -23,10 +23,10 @@ struct FloodTtlConfig {
 /**
  * @brief The TTL a board gives Flood: raised while deliveries keep failing, lowered now and then to try less.
  *
- * Adapts only while a mini run says so (`adapt`), as only mini runs report deliveries: a board each request it sends
- * again, the root each duplicate request, whose ack was lost. Counting misses since the last change rather than in a
- * row keeps a far board's failures from being hidden by near boards' successes at the root. See
- * tet/docs/mini-root-games.md#flood-ttl.
+ * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a board each uplink frame it sends again
+ * because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was lost.
+ * Counting misses since the last change rather than in a row keeps a far board's failures from being hidden by near
+ * boards' successes at the root. See tet/docs/radio.md#flood-ttl.
  */
 class FloodTtl {
   public:
