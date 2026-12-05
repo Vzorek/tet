@@ -4,7 +4,9 @@ The partial-root counterpart of [`publications`](../publications/README.md). Gam
 global scope, so the player's global `score` became a neighborhood field like `beacon`, and
 its global `trophies` an LVar (`environment.GCounter`) on the root class. The root's
 `alarms` (a GCounter whose start value the session draws) and `siren` (a Flag) stay LVars.
-The state carrier (`0xc0`) carries all of them instead of publications (`0xbc`).
+The state carrier (`0xc0`) carries all of them instead of publications (`0xbc`). Its `echo`
+event reads the largest beacon in reach, so players advertise and hear each other; without
+a read, the build would have no class advertise.
 `node_publication_schwi_tests` plays it under a partial root in the same cases as the full-root
 package: a beacon heard in reach and forgotten out of it, LVars crossing three hops under
 loss and reordering, and the same LVar values, start value included, on every device. See

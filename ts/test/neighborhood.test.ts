@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import ts from "typescript";
+import { buildNativeGame } from "../analysis/native-game.js";
+import { formatDiagnostic } from "../analysis/project.js";
+import { partialGoldenSource } from "./partial-golden-source.js";
+
+// tet/docs/neighborhood-interactions.md: the build decides which classes advertise and which keep a neighbor table, and
+// each interaction's timing, and records them in the package.
+
+const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer(function() { return ""; }); })(__mjaculusModules["tet-bayou"]);\n`;
+
+/** The partial golden game with its `definePackage` call replaced by `definition`. */
+function game(definition: string): string {
+  return partialGoldenSource.replace("export default definePackage({ classes: [referee, player] });", definition);
+}
+
+async function build(source: string) {
+  const dir = await mkdtemp(join(tmpdir(), "tet-neighborhood-"));
+  try {
+    await writeFile(join(dir, "package.json"), '{"type":"module"}');
+    await writeFile(join(dir, "game.ts"), source);
+    await writeFile(join(dir, "adapter.js"), adapter);
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+      strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
+    }, include: ["game.ts"] }));
+    const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", runtimePackage: {
+      name: "nbhd", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: join(dir, "adapter.js") }],
+    } });
+    // Messages only, never the diagnostics themselves: their source nodes make a failing assert's diff huge.
+    const messages = (category: ts.DiagnosticCategory) => result.diagnostics.filter(item => item.category === category)
+      .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
+    const bin = result.files.find(file => file.endsWith("package.bin"));
+    return { errors: messages(ts.DiagnosticCategory.Error), warnings: messages(ts.DiagnosticCategory.Warning),
+      report: result.diagnostics.map(item => formatDiagnostic(item)).join(""), bytes: bin ? await readFile(bin) : undefined };
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+/** The class flags and neighborhood sections of class `name`, and the distance thresholds at the package's end. */
+function neighborhoodOf(bytes: Buffer, name: string) {
+  const at = bytes.indexOf(Buffer.concat([Buffer.from([name.length, 0]), Buffer.from(name)]));
+  assert.ok(at > 0, `class ${name} in the package`);
+  let offset = at + 2 + name.length;
+  const flags = bytes[offset++]!;
+  const advertise = flags & 8 ? { periodMs: bytes.readUInt32LE(offset), values: bytes[offset + 4] } : undefined;
+  if (advertise) offset += 5;
+  const listens: { classIndex: number; leaveMs: number }[] = [];
+  if (flags & 16) {
+    const mask = bytes.readUInt32LE(offset);
+    offset += 4;
+    for (let index = 0; index < 32; ++index) {
+      if (!((mask >>> index) & 1)) continue;
+      listens.push({ classIndex: index, leaveMs: bytes.readUInt32LE(offset) });
+      offset += 4;
+    }
+  }
+  return { advertise, listens };
+}
+
+test("by default a class that reads its own neighborhood values advertises every 5 s and hears for 20 s", async () => {
+  const { errors, warnings, bytes } = await build(partialGoldenSource);
+  assert.deepEqual([errors, warnings], [[], []]);
+  // Classes in name order: player 0, referee 1. Only the player reads a neighborhood value, a player's carrying.
+  assert.deepEqual(neighborhoodOf(bytes!, "player"),
+    { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
+  assert.deepEqual(neighborhoodOf(bytes!, "referee"), { advertise: undefined, listens: [] });
+  assert.equal(bytes!.at(-1), 0, "no distance thresholds: the runtime's defaults");
+});
+
+test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
+  const { errors, warnings, bytes } = await build(game(`export default definePackage({ classes: [referee, player],
+  neighborhood: { advertiseEvery: 10_000, pairs: [
+    { listener: player, neighbor: player, advertiseEvery: 2000, leaveAfter: 5000 },
+    { listener: referee, neighbor: player },
+  ], distance: { generic: { touch: -45, near: -65 }, badge: { touch: -40, near: -60 } } } });`));
+  assert.deepEqual(errors, []);
+  assert.equal(warnings.length, 2, warnings.join("\n"));
+  assert.match(warnings[0]!, /^1014 The neighborhood pair referee hearing player has no effect/);
+  assert.match(warnings[1]!, /^1014 player takes a player to have left after 5000 ms, under three of its 2000 ms/);
+  assert.deepEqual(neighborhoodOf(bytes!, "player"),
+    { advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 5000 }] });
+  // Thresholds sorted by device type: badge, then generic; touch and near as signed bytes.
+  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 2 + 1 + 7 + 2));
+  assert.deepEqual([...tail], [2, 5, ...Buffer.from("badge"), 0xd8, 0xc4, 7, ...Buffer.from("generic"), 0xd3, 0xbf]);
+});
+
+test("the neighborhood option is checked", async () => {
+  const refused = async (neighborhood: string) =>
+    (await build(game(`export default definePackage({ classes: [referee, player], neighborhood: ${neighborhood} });`))).errors.join("\n");
+  assert.match(await refused("{ advertiseEvery: 500 }"), /advertiseEvery must be at least 1000 ms/);
+  assert.match(await refused("{ leaveAfter: 0 }"), /leaveAfter must be more than 0 ms/);
+  assert.match(await refused("{ pairs: [{ listener: player, neighbor: player }, { listener: player, neighbor: player }] }"),
+    /pair player hearing player is declared twice/);
+  assert.match(await refused("{ pairs: [{ listener: player, neighbor: 3 }] }"), /not assignable to type .DeviceClass/);
+  assert.match(await refused("{ distance: { generic: { touch: -70, near: -60 } } }"), /touch threshold \(-70 dBm\) must be above near/);
+  assert.match(await refused("{ distance: { generic: { touch: -20, near: -200 } } }"), /near threshold must be a literal integer/);
+});

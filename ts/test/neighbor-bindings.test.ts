@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { buildNativeGame } from "../analysis/native-game.js";
+import { readDeviceClasses } from "../analysis/device-class.js";
+import { neighborhoodPlan } from "../analysis/neighborhood.js";
+import { partialGameSource } from "../analysis/runtime-game.js";
+import { frameProblems } from "../analysis/partial-frames.js";
+import type { NativeGame } from "../analysis/native-model.js";
+
+// tet/docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const authoring = join(here, "../../native/authoring.d.ts");
+const charging = join(here, "../../native/charging");
+
+/** A game of a charger and a player around `body`, which may use `charger`, `player` and every authoring name. */
+function game(body: string, options = ""): string {
+  return `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, neighbor, present,
+  absent, all, sequence, seconds } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+export const charger = new DeviceClass("charger", { state: object({
+  open: neighborhood.number({ min: 0, max: 1 }, 1),
+  level: neighborhood.number({ min: 0, max: 100 }, 10),
+  secret: local.number({ min: 0, max: 5 }, 0),
+}) });
+export const player = new DeviceClass("player", { state: object({
+  charge: local.number({ min: 0, max: 1000 }, 0),
+  seen: local.number({ min: 0, max: 65535 }, 0),
+}) });
+${body}
+export default definePackage({ classes: [charger, player]${options} });
+`;
+}
+
+/** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
+async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+  const dir = await mkdtemp(join(tmpdir(), "tet-bindings-"));
+  try {
+    const file = join(dir, "game.ts");
+    await writeFile(file, source);
+    const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext, skipLibCheck: true });
+    const types = ts.getPreEmitDiagnostics(program).map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    if (types.length) return { errors: types };
+    const diagnostics: ts.Diagnostic[] = [];
+    try {
+      const games = readDeviceClasses(program, [authoring], diagnostics);
+      const errors = diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+        .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
+      return { games, errors };
+    } catch (error) {
+      return { errors: [(error as Error).message] };
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+async function refused(body: string, options = ""): Promise<string> {
+  const { errors } = await read(game(body, options));
+  assert.ok(errors.length, "the build refuses it");
+  return errors.join("\n");
+}
+
+const player = (games: NativeGame[]) => games.find(item => item.classInfo?.name === "player")!;
+const operation = (games: NativeGame[], name: string) => player(games).operations.find(item => item.name === name)!;
+
+test("a binding records its owner, each value read, and a heard time only when a rule tests it", async () => {
+  const { games, errors } = await read(game(`
+const ch = neighbor(charger, { range: "near", where: all(charger.state.open.atLeast(1), charger.state.level.atMost(50)) });
+player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(seconds(3))),
+  sequence(player.state.charge.add(ch.state.level), player.state.seen.set(ch.owner)));
+const any = neighbor(charger);
+player.registerEvent("look", any, absent(any), player.state.seen.set(0));`));
+  assert.deepEqual(errors, []);
+  const draw = operation(games!, "draw");
+  assert.equal(draw.timed, true, "heardWithin reads the event's game time");
+  assert.deepEqual(draw.captures!.map(({ name, code, min, max, payloadWord, observe }) => ({ name, code, min, max, payloadWord, observe })), [
+    { name: "owner", code: 1, min: 0, max: 0xffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
+      where: [{ code: 0x1_0002, min: 1, max: 0xffff_ffff }, { code: 0x1_0001, min: 0, max: 50 }] } },
+    { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 2, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
+    { name: "owner__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 3, observe: { kind: "heard", code: 0, of: 1 } },
+  ]);
+  const look = operation(games!, "look");
+  assert.equal(look.timed, undefined, "no time word without heardWithin");
+  assert.deepEqual(look.captures!.map(item => item.name), ["owner"], "only the owner, since nothing else is read");
+
+  // The generated logic: the binding with its tests, the bound value and the heard time, then the guards.
+  const source = partialGameSource(player(games!), []);
+  assert.match(source, /api\.observe\(1, 1, 0, 65535, 4, 0, 0, 1\);\n {2}api\.where\(1, 65538, 1, 4294967295\);\n {2}api\.where\(1, 65537, 0, 50\);/);
+  assert.match(source, /api\.observe\(1, 2, 0, 100, 5, 65537, 0, 1\);\n {2}api\.observe\(1, 3, 0, 4294967295, 6, 0, 0, 1\);\n {2}api\.recordTime\(1\);/);
+  assert.match(source, /return n\.capture\(1, 0\) >= 1 && n\.eventTime\(\) <= n\.capture\(3, 0\) \+ 3000;/);
+  assert.match(source, /return n\.capture\(1, 0\) === 0;/);
+
+  // Binding a class makes the binder listen to it, and so the bound class advertise.
+  const plan = neighborhoodPlan(games!);
+  assert.deepEqual(plan.classes.map(item => [item.advertise?.values, item.listens.map(listen => listen.classIndex)]),
+    [[2, []], [undefined, [0]]]);
+});
+
+test("an aggregate's heard time is one more word, after the reads", async () => {
+  const { games, errors } = await read(game(`
+const near = event.capture({ best: observe.neighborhood.max(charger.state.level), n: event.u32(0, 3) });
+player.registerEvent("survey", near, all(near.best.atLeast(1), near.best.heardWithin(10_000)), player.state.charge.set(near.best));`));
+  assert.deepEqual(errors, []);
+  const survey = operation(games!, "survey");
+  assert.deepEqual(survey.captures!.map(({ name, payloadWord, observe }) => [name, payloadWord, observe?.kind ?? "input", observe?.of]),
+    [["best", 2, "neighborhoodMax", undefined], ["n", 1, "input", undefined], ["best__heard", 3, "heard", 1]]);
+  assert.equal(survey.timed, true);
+});
+
+test("onEnter and onLeave: bound to the neighbor that came or went, never made by the device adapter", async () => {
+  const { games, errors } = await read(game(`
+const dock = neighbor(charger, { range: "touch" });
+player.onEnter("arrive", dock, player.state.seen.set(dock.owner));
+player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.charge.add(1));`));
+  assert.deepEqual(errors, []);
+  const arrive = operation(games!, "arrive");
+  assert.equal(arrive.encounter, "enter");
+  assert.equal(operation(games!, "depart").encounter, "leave");
+  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.observe!.range], [1, 0], "always bound: owner at least 1");
+  assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
+});
+
+test("the build refuses what a binding cannot mean", async () => {
+  assert.match(await refused(`const ch = neighbor(charger);
+player.registerEvent("draw", ch, player.state.charge.add(ch.state.level));`), /Event "draw" acts on its bound neighbor: its guard must test present\(n\)/);
+  assert.match(await refused(`const ch = neighbor(charger);
+player.registerEvent("draw", ch, present(ch), player.state.charge.add(ch.state.secret));`), /Property 'secret' does not exist on type '\{ readonly open: NeighborhoodValue; readonly level: NeighborhoodValue; \}'/,
+    "a bound neighbor's state holds only what it advertises");
+  assert.match(await refused(`const ch = neighbor(charger, { range: "close" });
+player.registerEvent("draw", ch, present(ch), player.state.charge.add(1));`), /Type '"close"' is not assignable/);
+  assert.match(await refused(`const ch = neighbor(charger, { where: player.state.charge.atLeast(1) });
+player.registerEvent("draw", ch, present(ch), player.state.charge.add(1));`), /where tests neighborhood fields of class "charger"/);
+  assert.match(await refused(`const ch = neighbor(charger);
+const other = neighbor(charger);
+player.registerEvent("draw", ch, present(other), player.state.charge.add(1));`), /present\(\) tests the neighbor binding registered on this event/);
+  assert.match(await refused(`const ch = neighbor(charger);
+player.onEnter("arrive", ch, player.state.charge.add(1));`, `, root: "full"`), /A neighbor binding needs a game with a partial root/);
+  assert.match(await refused(`const ch = event.capture({ n: event.u32(0, 1) });
+player.onEnter("arrive", ch, player.state.charge.add(1));`), /not assignable to parameter of type 'Neighbor<any>'|Give onEnter a neighbor binding/);
+  // A heard time needs a neighborhood read: an LVar or an input has none.
+  assert.match(await refused(`const c = event.capture({ n: event.u32(0, 3) });
+player.registerEvent("x", c, c.n.heardWithin(1000), player.state.charge.add(1));`), /Property 'heardWithin' does not exist/);
+});
+
+test("a guest class has no onLeave, and binds nobody", async () => {
+  const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
+  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
+  const errors = async (body: string) => (await read(guest(body))).errors.join("\n");
+  assert.match(await errors(`card.onLeave("gone", neighbor(charger), card.state.n.set(1));`),
+    /A guest class has no onLeave: the guest is gone when its host notices it leave/);
+  assert.match(await errors(`card.onEnter("came", neighbor(charger), card.state.n.set(1));`), /not built yet/);
+  assert.match(await errors(`const c = neighbor(card);
+player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class cannot be bound/);
+});
+
+test("the frame-size check counts a binding's words", async () => {
+  const { games, errors } = await read(game(`const ch = neighbor(charger);
+player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(1000)), player.state.charge.add(ch.state.level));`));
+  assert.deepEqual(errors, []);
+  // The owner (3 bytes at 0xffff), the level (1 at 100), the heard time (5) and the game time (5), after 2 fixed bytes.
+  assert.deepEqual(frameProblems(games!, "partial"), []);
+  const draw = operation(games!, "draw");
+  const wide = { ...draw.captures![1]!, max: 0xffff_ffff };
+  // 34 more u32 values (5 bytes each) are 184 bytes of words: two over the frame.
+  draw.captures = [...draw.captures!, ...Array.from({ length: 34 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
+  assert.deepEqual(frameProblems(games!, "partial").map(item => item.message),
+    ["Event player.draw in its journal record may take 186 bytes (2 fixed + 184 for inputs, recorded reads and game time); " +
+      "one radio frame holds 184."]);
+});
+
+test("the charging example builds, with its encounter events out of the device adapter's reach", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-charging-"));
+  try {
+    const result = await buildNativeGame(join(charging, "tsconfig.json"), dir, { backend: "runtime" });
+    const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+      .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    assert.deepEqual(errors, []);
+    const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
+    assert.match(adapter, /"events": \{ "draw": \[3, 0\], "survey": \[4, 0\] \}/);
+    assert.doesNotMatch(adapter, /"arrive"|"depart"/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

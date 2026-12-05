@@ -188,6 +188,15 @@ refuse truncated, trailing and non-canonical bytes, and fit one datagram at thei
 2000 entries with no capacity, each found again and passed on once; `Neighborhood`
 orders beacons, expires and evicts; `StateCarrier` converges a 4-resident line at 20 % loss.
 
+`partial_neighbor_tests <charging/package.bin>` checks neighbor bindings
+([neighborhood interactions](../docs/neighborhood-interactions.md#neighbor-bindings)) on
+the charging example's player: `Neighborhood::nearest` with its ties, an aggregate's
+oldest heard time and visit stamps; `onEnter` and `onLeave` by range, `where`, leave time,
+flapping, pause and restart; the recorded owner id, values and heard times; replay from
+the journal with an empty table; `heardWithin` on recorded words. `charging_schwi_tests`
+plays the example over Schwi: players walk up to chargers and away, a charger closes and
+opens, a pause holds entering back until the run resumes.
+
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
 and restart resend; the `E`, `N`, `R` and `P` records round-trip at their worst and a

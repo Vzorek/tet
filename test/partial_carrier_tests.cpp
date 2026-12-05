@@ -270,59 +270,202 @@ void lvar_table() {
     require(passed == 2000 && !grown.has_news(), "each passed on once");
 }
 
-void neighborhood() {
-    partial::Neighborhood heard;
-    constexpr std::uint32_t lit = 0x10001, speed = 0x10002;
-    const std::array one{partial::Neighborhood::Value{lit, 1}, partial::Neighborhood::Value{speed, 40}};
-    const std::array two{partial::Neighborhood::Value{lit, 1}, partial::Neighborhood::Value{speed, 70}};
-    require(heard.hear(1, 5, one, 0) == partial::Neighborhood::Heard::Newer, "first beacon");
-    require(heard.hear(2, 1, two, 100) == partial::Neighborhood::Heard::Newer, "second owner");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 200) == 2 &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 200) == 70,
-            "sum and max over the owners in reach");
-
-    const std::array older{partial::Neighborhood::Value{speed, 99}};
-    require(heard.hear(1, 4, older, 300) == partial::Neighborhood::Heard::Older &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 300) == 70,
-            "an older beacon is ignored");
-
-    // Owner 1 stays near (same sequence), owner 2 falls silent: 20 s later only owner 1 counts.
-    require(heard.hear(1, 5, one, 15'000) == partial::Neighborhood::Heard::Same, "the same beacon refreshes");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'099) == 2, "owner 2 still in reach");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'100) == 1 &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 20'100) == 40,
-            "owner 2 expired 20 s after last heard");
-
-    // A newer beacon replaces the owner's values, dropping fields it no longer sends.
-    const std::array dark{partial::Neighborhood::Value{speed, 10}};
-    require(heard.hear(1, 9, dark, 21'000) == partial::Neighborhood::Heard::Newer &&
-                heard.aggregate(Observation::NeighborhoodSum, lit, 21'000) == 0,
-            "a newer beacon replaces");
-
-    // Nobody in reach: a max reads the field's declared minimum, a sum reads 0.
-    require(heard.aggregate(Observation::NeighborhoodMax, speed, 60'000, 3) == 3 &&
-                heard.aggregate(Observation::NeighborhoodSum, speed, 60'000, 3) == 0,
-            "nobody in reach: the minimum for a max, 0 for a sum");
-    require(heard.aggregate(Observation::NeighborhoodMax, speed, 21'000, 3) == 10, "someone in reach: their max");
-
-    // Full: the value heard longest ago makes room.
-    partial::Neighborhood crowded;
-
-    for (std::uint32_t owner = 1; owner <= partial::Neighborhood::capacity; ++owner)
-        crowded.hear(owner, 1, std::array{partial::Neighborhood::Value{lit, 1}}, owner);
-
-    crowded.hear(100, 1, std::array{partial::Neighborhood::Value{speed, 5}}, 1000);
-    require(crowded.size() == partial::Neighborhood::capacity &&
-                crowded.aggregate(Observation::NeighborhoodSum, lit, 1000) == partial::Neighborhood::capacity - 1 &&
-                crowded.aggregate(Observation::NeighborhoodMax, speed, 1000) == 5,
-            "the oldest heard made room");
+/// A table hearing class index 0 (class code 1) with a 20 s leave time and class index 1 with 8 s.
+partial::Neighborhood::Plan hearing(std::size_t capacity = 8) {
+    return {.capacity = capacity, .width = 2, .leave_ms = {20'000, 8'000}, .thresholds = {.touch = -50, .near = -70}};
 }
 
+void neighborhood() {
+    using Heard = partial::Neighborhood::Heard;
+    using Value = partial::Neighborhood::Value;
+    partial::Neighborhood heard(hearing());
+    constexpr std::uint32_t lit = 0x10001, speed = 0x10002;
+    const std::array one{Value{lit, 1}, Value{speed, 40}};
+    const std::array two{Value{lit, 1}, Value{speed, 70}};
+    require(heard.hear(1, 0, 5, one, std::nullopt, 0) == Heard::Entered, "first advertisement: entered");
+    require(heard.hear(2, 0, 1, two, std::nullopt, 100) == Heard::Entered, "second owner");
+    require(heard.aggregate(Observation::NeighborhoodSum, lit, 200) == 2 &&
+                heard.aggregate(Observation::NeighborhoodMax, speed, 200) == 70,
+            "sum and max over the neighbors present");
+    require(heard.find(1)->class_index == 0 && heard.find(1)->distance == partial::Distance::Far &&
+                !heard.find(1)->measured,
+            "a neighbor heard without a signal strength is anywhere in reach");
+
+    const std::array older{Value{speed, 99}};
+    require(heard.hear(1, 0, 4, older, std::nullopt, 300) == Heard::Older &&
+                heard.aggregate(Observation::NeighborhoodMax, speed, 300) == 70,
+            "an older advertisement is ignored");
+
+    // Owner 1 stays near (same sequence), owner 2 falls silent: after the class's 20 s leave time only owner 1 counts.
+    require(heard.hear(1, 0, 5, one, std::nullopt, 15'000) == Heard::Same, "the same advertisement refreshes");
+    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'099) == 2, "owner 2 still present");
+    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'100) == 1 &&
+                heard.aggregate(Observation::NeighborhoodMax, speed, 20'100) == 40 &&
+                !heard.present(*heard.find(2), 20'100),
+            "owner 2 left 20 s after last heard");
+    require(heard.hear(2, 0, 1, two, std::nullopt, 20'200) == Heard::Entered, "heard again after leaving: entered");
+
+    // A newer advertisement replaces the owner's values, dropping fields it no longer sends.
+    const std::array dark{Value{speed, 10}};
+    require(heard.hear(1, 0, 9, dark, std::nullopt, 21'000) == Heard::Newer &&
+                heard.aggregate(Observation::NeighborhoodSum, lit, 21'000) == 1,
+            "a newer advertisement replaces");
+
+    // Nobody present: a max reads the field's declared minimum, a sum reads 0.
+    require(heard.aggregate(Observation::NeighborhoodMax, speed, 60'000, 3) == 3 &&
+                heard.aggregate(Observation::NeighborhoodSum, speed, 60'000, 3) == 0,
+            "nobody present: the minimum for a max, 0 for a sum");
+    require(heard.aggregate(Observation::NeighborhoodMax, speed, 21'000, 3) == 70, "someone present: their max");
+
+    // The leave time is per class: class index 1 leaves after 8 s; a class not heard is ignored.
+    constexpr std::uint32_t glow = 0x20001;
+    require(heard.hear(7, 1, 1, std::array{Value{glow, 4}}, std::nullopt, 30'000) == Heard::Entered,
+            "a neighbor of the second class");
+    require(heard.aggregate(Observation::NeighborhoodSum, glow, 37'999) == 4 &&
+                heard.aggregate(Observation::NeighborhoodSum, glow, 38'000) == 0,
+            "it leaves after its class's 8 s");
+    require(heard.hear(8, 2, 1, std::array{Value{0x30001, 1}}, std::nullopt, 30'000) == Heard::Ignored &&
+                !heard.find(8),
+            "a class this one does not hear is ignored");
+
+    // Full: the neighbor heard longest ago makes room; when it is heard again it enters again.
+    partial::Neighborhood crowded(hearing(4));
+
+    for (std::uint32_t owner = 1; owner <= 4; ++owner)
+        crowded.hear(owner, 0, 1, std::array{Value{lit, 1}}, std::nullopt, owner);
+
+    require(crowded.hear(100, 0, 1, std::array{Value{speed, 5}}, std::nullopt, 1000) == Heard::Entered,
+            "a fifth neighbor");
+    require(crowded.size() == 4 && !crowded.find(1) &&
+                crowded.aggregate(Observation::NeighborhoodSum, lit, 1000) == 3 &&
+                crowded.aggregate(Observation::NeighborhoodMax, speed, 1000) == 5,
+            "the one heard longest ago made room");
+    require(crowded.hear(1, 0, 1, std::array{Value{lit, 1}}, std::nullopt, 1001) == Heard::Entered && !crowded.find(2),
+            "the dropped neighbor enters again, dropping the next oldest");
+
+    // A class that hears nobody keeps no table.
+    partial::Neighborhood deaf;
+    require(!deaf.listens() && deaf.hear(1, 0, 1, one, std::nullopt, 0) == Heard::Ignored && deaf.size() == 0,
+            "no plan, no table");
+    require(partial::Neighborhood::bytes(204, 2) <= tet::bayou::device_limits::neighborhood_bytes &&
+                partial::Neighborhood::bytes(205, 2) > tet::bayou::device_limits::neighborhood_bytes,
+            "the RAM budget holds 204 neighbors advertising two values");
+}
+
+/// Distance from a smoothed signal strength, with hysteresis at each threshold.
+void distance() {
+    using partial::Distance;
+    using Value = partial::Neighborhood::Value;
+    partial::Neighborhood heard(hearing());
+    const std::array none = std::array<Value, 0>{};
+    const auto at = [&](std::uint32_t owner) { return heard.find(owner)->distance; };
+
+    heard.hear(1, 0, 1, none, std::int8_t{-45}, 0);
+    heard.hear(2, 0, 1, none, std::int8_t{-60}, 0);
+    heard.hear(3, 0, 1, none, std::int8_t{-80}, 0);
+    require(at(1) == Distance::Touch && at(2) == Distance::Near && at(3) == Distance::Far,
+            "the first frame classifies by the thresholds alone");
+    require(heard.find(1)->measured && heard.find(1)->signal == -45 * 16, "and sets the smoothed strength");
+
+    // Owner 2 drifts around the near threshold (-70): one weak frame moves the smoothed value only a quarter of the
+    // way.
+    heard.hear(2, 0, 1, none, std::int8_t{-90}, 100);
+    require(at(2) == Distance::Near && heard.find(2)->signal == -1080,
+            "a single weak frame is smoothed out (-67.5 dBm)");
+
+    // At the threshold, within the 2 dB margin, it stays where it was; only clearly below does it move away.
+    for (int i = 0; i < 3; ++i)
+        heard.hear(2, 0, 1, none, std::int8_t{-71}, 200 + i);
+
+    require(heard.find(2)->signal > -72 * 16 && at(2) == Distance::Near, "within the margin it stays near");
+
+    for (int i = 0; i < 20; ++i)
+        heard.hear(2, 0, 1, none, std::int8_t{-80}, 300 + i);
+
+    require(at(2) == Distance::Far, "well below the threshold it is far");
+
+    // Coming back, it must pass the threshold by the margin before it is near again.
+    for (int i = 0; i < 30; ++i)
+        heard.hear(2, 0, 1, none, std::int8_t{-69}, 400 + i);
+
+    require(at(2) == Distance::Far, "just above the threshold it stays far");
+
+    for (int i = 0; i < 30; ++i)
+        heard.hear(2, 0, 1, none, std::int8_t{-40}, 500 + i);
+
+    require(at(2) == Distance::Touch, "very close it is at touch");
+
+    // Hysteresis in the table's terms.
+    const partial::Neighborhood::Thresholds thresholds{.touch = -50, .near = -70};
+    require(partial::Neighborhood::classify(-51 * 16, Distance::Touch, thresholds) == Distance::Touch &&
+                partial::Neighborhood::classify(-53 * 16, Distance::Touch, thresholds) == Distance::Near &&
+                partial::Neighborhood::classify(-49 * 16, Distance::Near, thresholds) == Distance::Near &&
+                partial::Neighborhood::classify(-48 * 16, Distance::Near, thresholds) == Distance::Touch &&
+                partial::Neighborhood::classify(-95 * 16, Distance::Touch, thresholds) == Distance::Far,
+            "2 dB either side of a threshold");
+
+    // A neighbor that left and comes back starts its strength afresh.
+    heard.hear(3, 0, 2, none, std::int8_t{-40}, 30'000);
+    require(at(3) == Distance::Touch && heard.find(3)->signal == -40 * 16, "re-entering forgets the old strength");
+}
+
+/// The plan from a package and a setup: which classes are heard, their leave times, the table's size and thresholds.
+void plan_from_setup() {
+    tet::PackageIndex index;
+    index.classes = {
+        {.name = "charger",
+         .singleton = false,
+         .owner_scoped = true,
+         .required = {},
+         .logic = {},
+         .advertises = tet::PackageIndex::Advertising{.period_ms = 2000, .values = 1}},
+        {.name = "ghost",
+         .singleton = false,
+         .owner_scoped = true,
+         .required = {},
+         .logic = {},
+         .advertises = tet::PackageIndex::Advertising{.period_ms = 5000, .values = 3}},
+        {.name = "player",
+         .singleton = false,
+         .owner_scoped = true,
+         .required = {},
+         .logic = {},
+         .hears = {{.class_index = 0, .leave_ms = 8000}, {.class_index = 1, .leave_ms = 20'000}}},
+    };
+    index.distances = {{.device_type = "badge", .touch = -45, .near = -65}};
+    tet::Setup setup;
+
+    for (std::uint64_t mac = 1; mac <= 3; ++mac)
+        setup.entries.push_back({.mac = mac, .class_name = "charger"});
+
+    for (std::uint64_t mac = 10; mac <= 11; ++mac)
+        setup.entries.push_back({.mac = mac, .class_name = "ghost"});
+
+    for (std::uint64_t mac = 20; mac <= 24; ++mac)
+        setup.entries.push_back({.mac = mac, .class_name = "player"});
+
+    const auto plan = partial::neighborhood_plan(index, 2, setup, 20, "badge");
+    require(plan.capacity == 5 && plan.width == 3 && plan.leave_ms == std::vector<std::uint32_t>{8000, 20'000, 0},
+            "a player holds every charger and ghost, with room for a ghost's three values");
+    require(plan.thresholds.touch == -45 && plan.thresholds.near == -65, "the device type's thresholds");
+    require(partial::neighborhood_plan(index, 2, setup, 20, "other").thresholds.touch == -50, "or the defaults");
+    require(partial::neighborhood_plan(index, 0, setup, 1, "badge").capacity == 0, "a charger hears nobody");
+    require(partial::fits(plan), "a small table fits the budget");
+
+    for (std::uint64_t mac = 100; mac < 400; ++mac)
+        setup.entries.push_back({.mac = mac, .class_name = "ghost"});
+
+    require(!partial::fits(partial::neighborhood_plan(index, 2, setup, 20, "badge")), "302 neighbors do not");
+}
 /// Residents are their owner ids as MACs; state words 0 and 1 of every class are neighborhood fields of class 1, the
 /// second declaring a minimum of 3.
 struct Setup final : partial::StateCarrier::Directory {
     std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
         return mac >= 1 && mac <= 8 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    }
+
+    std::optional<std::size_t> class_of(std::uint32_t) const override {
+        return 0;
     }
 
     std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
@@ -333,6 +476,11 @@ struct Setup final : partial::StateCarrier::Directory {
         return code == 0x10002u ? 3 : 0;
     }
 };
+
+/// Residents of a class that hears its own class and advertises every 5 s.
+partial::StateCarrier::Plan advertising_and_hearing() {
+    return {.advertise_ms = 5000, .neighbors = hearing()};
+}
 
 struct Resident {
     std::unique_ptr<partial::StateCarrier> carrier;
@@ -350,7 +498,8 @@ struct Line {
     Line(std::size_t count, double lost) : loss(lost) {
         for (std::uint32_t owner = 1; owner <= count; ++owner) {
             auto random = [state = std::uint64_t{owner}]() mutable { return state = state * 6364136223846793005u + 1; };
-            residents.push_back({.carrier = std::make_unique<partial::StateCarrier>(random, setup, slots)});
+            residents.push_back(
+                {.carrier = std::make_unique<partial::StateCarrier>(random, setup, slots, advertising_and_hearing())});
             residents.back().carrier->open(4, owner);
         }
     }
@@ -431,7 +580,7 @@ void carrier_line() {
 void carrier_checks() {
     Setup setup;
     auto random = [] { return std::uint64_t{7}; };
-    partial::StateCarrier carrier(random, setup, slots);
+    partial::StateCarrier carrier(random, setup, slots, advertising_and_hearing());
     carrier.open(4, 2);
 
     // Nobody in reach: a max reads the field's declared minimum from the setup, a sum reads 0.
@@ -471,6 +620,53 @@ void carrier_checks() {
     carrier.close();
     Bytes output(tet::frame_bytes);
     require(!carrier.poll(100, output) && carrier.lvars().size() == 0, "closed");
+
+    // The signal strength of a frame straight from its owner sets the neighbor's distance.
+    carrier.open(4, 2);
+    require(carrier.receive(1, encode(forged), 0, std::int8_t{-40}), "a state frame with a strength");
+    require(carrier.neighborhood().find(1)->distance == partial::Distance::Touch, "at touch");
+}
+
+/// Only a class another hears advertises, at its period; only a class that hears others keeps a table.
+void who_advertises() {
+    Setup setup;
+    auto random = [] { return std::uint64_t{7}; };
+    Bytes output(tet::frame_bytes);
+    const auto frames = [&](partial::StateCarrier& carrier, std::uint64_t until) {
+        std::size_t count = 0;
+        partial::StateFrame last;
+
+        for (std::uint64_t now = 0; now < until; now += 250) {
+            if (const auto sent = carrier.poll(now, output)) {
+                ++count;
+                last = *partial::StateFrame::read(std::span(output).first(sent->bytes));
+            }
+        }
+
+        return std::pair(count, last);
+    };
+
+    // Advertising every 2 s: 30 frames in a minute, each with its values, and a few of the LVar Trickle's.
+    partial::StateCarrier fast(random, setup, slots, {.advertise_ms = 2000, .neighbors = {}});
+    fast.open(4, 2);
+    fast.beacon(1, std::array{partial::StateFrame::Value{.index = 0, .value = 5}});
+    const auto [advertised, carried] = frames(fast, 60'000);
+    require(advertised >= 30 && advertised <= 40 && carried.value_count == 1 && fast.advertise_ms() == 2000,
+            "an advertising class sends its values every period");
+
+    // Not heard by anyone: no periodic frames and no values, only the LVar Trickle's rare frames.
+    partial::StateCarrier quiet(random, setup, slots, {.advertise_ms = 0, .neighbors = {}});
+    quiet.open(4, 2);
+    quiet.beacon(1, std::array{partial::StateFrame::Value{.index = 0, .value = 5}});
+    const auto [sent, plain] = frames(quiet, 60'000);
+    require(sent <= 8 && plain.value_count == 0, "a class nobody hears does not advertise");
+
+    // Hearing nobody: advertisements of others are not kept, while their LVar entries are.
+    partial::StateFrame frame{.run = 4, .owner = 1, .sequence = 3, .digest = 0};
+    frame.add(partial::StateFrame::Value{.index = 0, .value = 9});
+    frame.add(partial::StateFrame::Component{.owner = 1, .slot = 2, .value = 6});
+    require(quiet.receive(1, encode(frame), 0) && quiet.neighborhood().size() == 0 && quiet.lvars().value(2) == 6,
+            "a class that hears nobody keeps no neighbors");
 }
 
 } // namespace
@@ -481,7 +677,10 @@ int main() {
     ack_and_fetch_frames();
     lvar_table();
     neighborhood();
+    distance();
+    plan_from_setup();
     carrier_line();
     carrier_checks();
+    who_advertises();
     std::cout << "partial-root frames, LVar table, neighborhood and state carrier passed\n";
 }

@@ -36,27 +36,42 @@ export type Operand = { value: number; capture?: number; element?: number; value
  * `atMost`: scalar field `code` is at most the operand (single-writer fields only).
  * `capture`: the recorded read with capture code `code` is at least the operand.
  * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; no payload word.
+ * `absent`: the neighbor binding whose owner capture has code `code` bound nobody (recorded 0); `present(n)` is a
+ * `capture` predicate of at least 1 on the same capture.
+ * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  */
 export type Predicate = {
-  name: string; source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "lvar"; code: number; value: number;
+  name: string;
+  source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "lvar" | "absent" | "heard";
+  code: number; value: number;
   valueField?: number;
   capture?: number;
   element?: number;
   slot?: Operand;
 };
-/** What a recorded read takes: an LVar's exact value, or the max or sum over neighbours in reach. */
-export type ObservationKind = "environment" | "neighborhoodMax" | "neighborhoodSum";
+/**
+ * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the owner id a neighbor
+ * binding bound (`neighbor`), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
+ * heard (`heard`).
+ */
+export type ObservationKind = "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard";
+/** A neighbor binding's test of an advertised value: field `code` (owner class × 65536 + field code) in `min`..`max`. */
+export type NeighborCondition = { code: number; min: number; max: number };
 /**
  * `payloadWord`: a recorded word. With `observe`, the creating device writes it with the value it reads of field
  * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the device
- * adapter's.
+ * adapter's. A binding (`neighbor`) has the class index as `code`, its `range` (0 touch, 1 near, 2 far) and its `where`
+ * tests; a bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
+ * capture it times.
  */
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
   /** Declared with `event.list` (request and notification data, whose arguments are then arrays). */
   list?: boolean;
-  observe?: { kind: ObservationKind; code: number; slot?: Operand };
+  observe?: {
+    kind: ObservationKind; code: number; slot?: Operand; range?: number; where?: NeighborCondition[]; of?: number;
+  };
 };
 /**
  * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
@@ -89,6 +104,8 @@ export type Operation = {
   timed?: boolean;
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
   due?: number;
+  /** Made by the runtime when a neighbor enters (`onEnter`) or leaves (`onLeave`) its binding, never by the adapter. */
+  encounter?: "enter" | "leave";
 };
 /** A notification type of the root class. Codes are package-wide, by name. */
 export type RootNotification = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
@@ -115,11 +132,27 @@ export type EnvironmentInitializer =
   | { code: number; kind: "bundle"; key: number };
 /** One device adapter entry file for a (class, device type) pair. */
 export type AdapterDeclaration = { className: string; deviceType: string; path: string; node?: ts.Node };
+/** One interaction's declared timing: `listener` hears neighbors of class `neighbor` (class names). */
+export type NeighborhoodPair = {
+  listener: string; neighbor: string; advertiseEvery?: number; leaveAfter?: number; node?: ts.Node;
+};
+/** Distance thresholds of one device type, in dBm. */
+export type DistanceThreshold = { deviceType: string; touch: number; near: number };
+/** `definePackage({ neighborhood })`, with the game-wide defaults filled in; distances sorted by device type bytes. */
+export interface NeighborhoodDeclaration {
+  advertiseEvery: number;
+  leaveAfter: number;
+  pairs: NeighborhoodPair[];
+  distance: DistanceThreshold[];
+  node?: ts.Node;
+}
 /** Package-wide metadata, shared by every class of one build. */
 export interface PackageMetadata {
   keys: SetupKey[];
   environment: EnvironmentInitializer[];
   adapters: AdapterDeclaration[];
+  /** Neighborhood timing and distances; the defaults when the package declares none. */
+  neighborhood?: NeighborhoodDeclaration;
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";

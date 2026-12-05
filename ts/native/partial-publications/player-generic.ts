@@ -7,6 +7,7 @@ defineAdapter<typeof player>(game => ({
     switch (event) {
       case "ping": return game.events.ping();
       case "score": return game.events.score();
+      case "echo": return game.events.echo();
       case "trophy": return game.events.trophy();
       case "alarm": return game.events.alarm();
       case "siren": return game.events.siren();

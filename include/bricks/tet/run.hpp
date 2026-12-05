@@ -32,16 +32,18 @@ class Run {
     /// A hardware input; whether it became an event. Whether input is taken while paused is the run's to decide.
     virtual bool input(const std::string& hardware_event, std::uint64_t local_ms) = 0;
 
-    /// A frame that is neither run control nor cache traffic. Sender is the original transport sender.
-    virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) = 0;
+    /// A frame that is neither run control nor cache traffic. Sender is the original transport sender; `rssi` its
+    /// signal strength in dBm, if measured on a frame straight from the sender.
+    virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                         std::optional<std::int8_t> rssi) = 0;
 
     /// The original sender of a frame `Node` consumed itself (run control, cache), so the run learns who is in reach.
     virtual void heard(std::uint64_t sender, std::uint64_t local_ms) = 0;
 
     virtual void poll(std::uint64_t local_ms) = 0;
 
-    /// Current hardware output, or nothing if this device plays no part.
-    virtual std::optional<std::string> render(std::uint64_t local_ms) = 0;
+    /// Current hardware output, or nothing if this device plays no part. `guest` is the guest on the reader, if any.
+    virtual std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) = 0;
 
     /// The hard error that stops this run, if any; `problem` says why.
     virtual std::optional<Error> error() const = 0;

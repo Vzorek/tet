@@ -122,6 +122,10 @@ struct Setup final : partial::StateCarrier::Directory {
         return static_cast<std::uint32_t>(mac);
     }
 
+    std::optional<std::size_t> class_of(std::uint32_t) const override {
+        return std::nullopt;
+    }
+
     std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t) const override {
         return std::nullopt;
     }
@@ -144,7 +148,9 @@ struct Root {
         if (fresh)
             require(journal->start_run(Bytes{1}), "a run starts");
 
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{5}; }, setup, slots);
+        // The root advertises, as if a class heard it, so its frames show its sequence.
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{5}; }, setup, slots,
+                                                          partial::StateCarrier::Plan{.advertise_ms = 5000});
         play = std::make_unique<partial::RootPlay>(*game, *journal, *carrier, acks);
         play->on_notice = [this](const partial::Notice& notice) { notified.push_back(notice.number); };
         play->open(5, 1);

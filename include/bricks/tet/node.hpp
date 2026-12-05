@@ -264,8 +264,12 @@ class Node {
         return applied;
     }
 
-    /** Sender is the original transport sender, not the last relay hop. */
-    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+    /**
+     * Sender is the original transport sender, not the last relay hop. `rssi` is the frame's signal strength in dBm
+     * when the radio measured it and the frame came straight from its sender; it tells how far a neighbor is.
+     */
+    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                 std::optional<std::int8_t> rssi = std::nullopt) {
         m_now = local_ms;
         m_device.heard(local_ms);
 
@@ -284,7 +288,7 @@ class Node {
         load();
 
         if (m_run)
-            guard([&] { m_run->receive(sender, bytes, local_ms); });
+            guard([&] { m_run->receive(sender, bytes, local_ms, rssi); });
     }
 
     /// Does what is due, then sends what the airtime budget allows.
@@ -325,7 +329,9 @@ class Node {
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         load();
-        return m_full ? m_full->visit(card, input, local_ms) : bayou::Host::Visit{};
+        auto result = m_full ? m_full->visit(card, input, local_ms) : bayou::Host::Visit{};
+        m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
+        return result;
     }
 
     /**
@@ -415,14 +421,27 @@ class Node {
      * @brief Current hardware output, or nothing if no session runs here.
      *
      * The renderer learns whether local input is gated, so the device adapter decides how a paused game looks,
-     * and the device's time and game time, so it can show clocks and animations.
+     * the device's time and game time, so it can show clocks and animations, and the guest the hardware says is on
+     * its reader: its type, then its card id and why it was refused once the last `visit` read it. See
+     * tet/docs/guests.md#rendering-a-visit.
      */
     std::optional<std::string> render(std::uint64_t local_ms) {
         m_now = local_ms;
+        const auto present = m_hardware.guest();
+
+        // What the last visit read belongs to the guest on the reader; once none is, it is forgotten.
+        if (!present || (m_visited && m_visited->type != *present))
+            m_visited.reset();
+
+        std::optional<Guest> guest;
+
+        if (present)
+            guest = m_visited.value_or(Guest{.type = *present, .id = std::nullopt, .refused = {}});
+
         std::optional<std::string> out;
 
         if (m_run)
-            guard([&] { out = m_run->render(local_ms); });
+            guard([&] { out = m_run->render(local_ms, guest); });
 
         return m_run ? out : std::nullopt;
     }
@@ -516,6 +535,7 @@ class Node {
     std::string m_problem;
     std::optional<Error> m_error; ///< The hard error that stopped the run `m_run_id`.
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
+    std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
     Replicator m_replicator;

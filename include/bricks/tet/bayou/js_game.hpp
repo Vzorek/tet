@@ -4,6 +4,7 @@
 #include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/setup.hpp"
+#include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
 
 #include <jac/machine/functionFactory.h>
@@ -17,6 +18,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace bricks::tet::bayou {
 
@@ -57,6 +61,27 @@ struct ComponentDescription {
     std::uint32_t slot = 0;
 };
 
+/// A test that a neighbor binding's `where` makes of one advertised value: field `code` is within `min` through `max`.
+struct NeighborCondition {
+    std::uint32_t code = 0;
+    std::uint32_t min = 0;
+    std::uint32_t max = 0xffffffffu;
+};
+
+/**
+ * @brief What a neighbor binding asks for: a neighbor of class `class_index` at most `range` away (0 touch, 1 near, 2
+ * far, as `partial::Distance`) whose advertised values pass every test of `where`.
+ *
+ * `binding` tells the class's bindings apart, so that a device can keep the neighbor a binding bound last while it is
+ * among the nearest. See tet/docs/neighborhood-interactions.md#neighbor-bindings.
+ */
+struct NeighborQuery {
+    std::uint32_t binding = 0;
+    std::uint32_t class_index = 0;
+    std::uint8_t range = 2;
+    std::span<const NeighborCondition> where{};
+};
+
 /**
  * @brief Values a partial-root runtime rule reads from outside its class's state.
  *
@@ -74,6 +99,27 @@ class Reads {
 
     /// The max or sum of neighborhood field `code` over the owners in reach, other than this device.
     virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const = 0;
+
+    /// The neighbor `query` binds: its owner id, or 0 if none matches.
+    virtual std::uint32_t neighbor(const NeighborQuery&) const {
+        return 0;
+    }
+
+    /// The value of field `code` that neighbor `owner` advertised last, or `absent` if it advertised none.
+    virtual std::uint32_t neighbor_value(std::uint32_t, std::uint32_t, std::uint32_t absent) const {
+        return absent;
+    }
+
+    /// The game time at which this device last heard neighbor `owner`, if it knows.
+    virtual std::optional<std::uint32_t> heard(std::uint32_t) const {
+        return std::nullopt;
+    }
+
+    /// The game time at which this device last heard the neighbor heard longest ago among those an aggregate of
+    /// neighborhood field `code` covers, or nothing if none is in reach.
+    virtual std::optional<std::uint32_t> heard(Observation, std::uint32_t) const {
+        return std::nullopt;
+    }
 };
 
 /**
@@ -157,6 +203,17 @@ class JsGame {
 
     /// Applied: `state` changed. Refused: an invalid call or a false guard. Failed: the action broke a bound.
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
+
+    /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
+    /// event's neighbor binding (`onEnter`, `onLeave`).
+    enum class Encounter : std::uint8_t { None, Enter, Leave };
+
+    /// An `onEnter` or `onLeave` event of the class: its code, which, and the binding it watches.
+    struct Trigger {
+        std::uint32_t code = 0;
+        Encounter kind = Encounter::Enter;
+        NeighborQuery query{};
+    };
 
     struct Check {
         JsGame* game;
@@ -636,17 +693,27 @@ class JsGame {
 
     /**
      * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now)`. The pause, `now` and the game time are presentation context only;
-     * actions and replay never receive them.
+     * `renderer(paused, now, guestType, guestId, guestRefused)`, the last three undefined while no guest is on the
+     * reader, and `guestId` and `guestRefused` while unknown. The pause, `now`, the guest and the game time are
+     * presentation context only; actions and replay never receive them. The strings are made once per engine, so a
+     * frame allocates nothing in JS.
      */
-    std::string render(const State& state, bool paused, DeviceTime time) {
+    std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {}) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
         m_machine.resetWatchdog();
-        return m_renderer->template call<std::string>(paused, static_cast<double>(time.now));
+        const auto none = jac::Value::undefined(m_machine.context());
+
+        if (!guest)
+            return m_renderer->template call<std::string>(paused, static_cast<double>(time.now), none, none, none);
+
+        const auto id = guest->id ? jac::Value::from(m_machine.context(), static_cast<double>(*guest->id)) : none;
+        const auto refused = guest->refused.empty() ? none : interned(guest->refused);
+        return m_renderer->template call<std::string>(paused, static_cast<double>(time.now), interned(name(guest->type)),
+                                                      id, refused);
     }
 
     /**
@@ -674,7 +741,8 @@ class JsGame {
                 return std::nullopt;
 
             const auto code = word(values.template get<double>(0u));
-            if (code == 0 || code > m_event_count || values.length() - 1 > adapter_words(m_events[code - 1]))
+            if (code == 0 || code > m_event_count || m_events[code - 1].encounter != Encounter::None ||
+                values.length() - 1 > adapter_words(m_events[code - 1]))
                 throw std::runtime_error("invalid event payload from the event translation function");
 
             for (std::uint32_t i = 1; i < values.length(); ++i)
@@ -700,6 +768,36 @@ class JsGame {
             return std::nullopt;
 
         return complete((*payload)[0], state, game_time, reads, out);
+    }
+
+    /// Partial-root runtime: the class's `onEnter` and `onLeave` events, in code order.
+    std::vector<Trigger> triggers() const {
+        std::vector<Trigger> out;
+
+        for (std::size_t i = 0; i < m_event_count; ++i) {
+            if (m_events[i].encounter == Encounter::None)
+                continue;
+
+            const auto* binding = first_binding(m_events[i]);
+            out.push_back(
+                {.code = static_cast<std::uint32_t>(i + 1), .kind = m_events[i].encounter, .query = query(*binding)});
+        }
+
+        return out;
+    }
+
+    /**
+     * Partial-root runtime: the `onEnter` or `onLeave` event `code` for neighbor `owner`, as a complete record in
+     * `out`: its binding is that neighbor, whichever is nearest, and its other reads and game time are recorded as for
+     * any event. Nothing if `code` is no such event or a word is out of its range.
+     */
+    std::optional<Call> encounter(std::uint32_t code, std::uint32_t owner, const State& state, std::uint32_t game_time,
+                                  const Reads& reads, RecordWords out) const {
+        if (code == 0 || code > m_event_count || m_events[code - 1].encounter == Encounter::None)
+            return std::nullopt;
+
+        const Forced forced(reads, owner);
+        return complete(code, state, game_time, forced, out);
     }
 
     /**
@@ -800,6 +898,7 @@ class JsGame {
         std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
         bool reject_on_submit = false;
         bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
+        Encounter encounter = Encounter::None;
         Entry entry = Entry::Event;
         std::uint8_t type = 0; ///< The request or notification type of a rule or reaction.
     };
@@ -813,13 +912,54 @@ class JsGame {
         std::uint16_t component = no_component; ///< State index of this class's component at slot `first`.
     };
 
-    /// A recorded read: the device writes the word of capture `capture` when it creates the event.
+    /**
+     * A recorded read: the device writes the word of capture `capture` when it creates the event. `code` is the field
+     * code read, or for a binding (`Neighbor`) the class index bound. `slot` is a KeyedCounter's key value, a binding's
+     * range, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
+     */
     struct Read {
         std::uint16_t capture = 0; ///< Index into the class's capture definitions.
         Observation kind = Observation::Environment;
         std::uint8_t slot_field = 0; ///< One plus the scalar field holding the slot; 0 for the literal `slot`.
-        std::uint32_t code = 0;      ///< Field code read.
+        std::uint8_t where_count = 0;  ///< A binding's tests of advertised values, from `where_begin`.
+        std::uint16_t where_begin = 0; ///< Index into `m_conditions`.
+        std::uint32_t code = 0;
         std::uint32_t slot = 0;
+    };
+
+    /// Answers a binding with one given neighbor, and everything else as `base` does: what an `onEnter` or `onLeave`
+    /// event reads.
+    class Forced final : public Reads {
+      public:
+        Forced(const Reads& base, std::uint32_t owner) : m_base(base), m_owner(owner) {}
+
+        std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
+            return m_base.lvar(code, slot);
+        }
+
+        std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const override {
+            return m_base.neighborhood(aggregate, code);
+        }
+
+        std::uint32_t neighbor(const NeighborQuery&) const override {
+            return m_owner;
+        }
+
+        std::uint32_t neighbor_value(std::uint32_t owner, std::uint32_t code, std::uint32_t absent) const override {
+            return m_base.neighbor_value(owner, code, absent);
+        }
+
+        std::optional<std::uint32_t> heard(std::uint32_t owner) const override {
+            return m_base.heard(owner);
+        }
+
+        std::optional<std::uint32_t> heard(Observation aggregate, std::uint32_t code) const override {
+            return m_base.heard(aggregate, code);
+        }
+
+      private:
+        const Reads& m_base;
+        std::uint32_t m_owner;
     };
 
     /// One data element group of a request this class sends or a notification it emits, in capture-name order.
@@ -858,6 +998,7 @@ class JsGame {
     std::optional<jac::Function> m_handler;
     std::optional<jac::Function> m_renderer;
     std::optional<jac::Function> m_adapter;
+    std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the renderer is given, made once.
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
     std::array<Lattice, Targets> m_targets{};
@@ -865,6 +1006,7 @@ class JsGame {
     std::array<Event, Events> m_events{};
     std::array<RandomCapture, Captures> m_captures{};
     std::array<Read, Captures> m_observations{};
+    std::array<NeighborCondition, Captures> m_conditions{}; ///< The `where` tests of every binding, by binding.
     std::array<Layout, Captures> m_layouts{};
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
@@ -873,6 +1015,7 @@ class JsGame {
     std::size_t m_entry_count = 0; ///< Events, then request rules and reactions.
     std::size_t m_capture_count = 0;
     std::size_t m_observation_count = 0;
+    std::size_t m_condition_count = 0;
     std::size_t m_layout_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;
@@ -890,6 +1033,17 @@ class JsGame {
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
     std::uint64_t m_logic_calls = 0;
+
+    /// The JS string of `text`, a name with static storage, made the first time it is needed.
+    const jac::Value& interned(std::string_view text) {
+        for (const auto& [known, value] : m_names) {
+            if (known == text)
+                return value;
+        }
+
+        m_names.emplace_back(text, jac::Value::from(m_machine.context(), text));
+        return m_names.back().second;
+    }
 
     static std::uint32_t word(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0xffffffffu || std::floor(value) != value)
@@ -1107,11 +1261,13 @@ class JsGame {
 
             const auto observation = word(kind);
             const auto index = word(slot_field);
+            auto& operation = m_events[m_entry_count - 1];
+
             if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
-                observation > static_cast<std::uint32_t>(Observation::NeighborhoodSum) || index > m_field_count)
+                observation > static_cast<std::uint32_t>(Observation::Heard) || index > m_field_count ||
+                !valid_read(operation, static_cast<Observation>(observation), word(min), word(slot)))
                 throw std::runtime_error("invalid recorded read descriptor");
 
-            auto& operation = m_events[m_entry_count - 1];
             define_capture({.code = word(code),
                             .min = word(min),
                             .max = word(max),
@@ -1120,9 +1276,42 @@ class JsGame {
             m_observations[m_observation_count++] = {.capture = static_cast<std::uint16_t>(m_capture_count - 1),
                                                      .kind = static_cast<Observation>(observation),
                                                      .slot_field = static_cast<std::uint8_t>(index),
+                                                     .where_begin = static_cast<std::uint16_t>(m_condition_count),
                                                      .code = word(field),
                                                      .slot = word(slot)};
             ++operation.observed;
+        }));
+        // Partial-root runtime: a test of the last event's binding, the read registered last, on the bound neighbor's
+        // advertised value of field `field`: where(event, field code, min, max).
+        module.addExport("where", ff.newFunction([this](double event, double field, double min, double max) {
+            registration(Phase::Logic);
+            if (m_abi != partial_abi || word(event) != m_entry_count || m_observation_count == 0 ||
+                m_condition_count == Captures || word(min) > word(max))
+                throw std::runtime_error("invalid binding test");
+
+            auto& binding = m_observations[m_observation_count - 1];
+            if (binding.kind != Observation::Neighbor || binding.capture < m_events[m_entry_count - 1].capture_begin ||
+                binding.where_count == 0xff)
+                throw std::runtime_error("invalid binding test");
+
+            m_conditions[m_condition_count++] = {.code = word(field), .min = word(min), .max = word(max)};
+            ++binding.where_count;
+        }));
+        // Partial-root runtime: the last event is made when a neighbor enters (1) or leaves (2) its first binding,
+        // never by the device adapter: encounter(event, kind).
+        module.addExport("encounter", ff.newFunction([this](double event, double kind) {
+            registration(Phase::Logic);
+            const auto which = word(kind);
+            if (m_abi != partial_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+                m_entry_count == 0 || which < 1 || which > 2)
+                throw std::runtime_error("invalid encounter descriptor");
+
+            auto& operation = m_events[m_entry_count - 1];
+            if (operation.encounter != Encounter::None || operation.due_field != no_due_field ||
+                operation.input_words != operation.observed || !first_binding(operation))
+                throw std::runtime_error("invalid encounter descriptor");
+
+            operation.encounter = static_cast<Encounter>(which);
         }));
         // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
@@ -1169,9 +1358,9 @@ class JsGame {
             auto& operation = m_events[m_entry_count - 1];
             const auto field = word(code);
             if (!operation.timed || operation.input_words != operation.observed ||
-                operation.due_field != no_due_field || operation.entry != Entry::Event || field >= m_field_count ||
-                m_fields[field].readonly || m_fields[field].field.bounds.min != 0 ||
-                m_fields[field].field.bounds.max != 0xffffffffu)
+                operation.due_field != no_due_field || operation.encounter != Encounter::None ||
+                operation.entry != Entry::Event || field >= m_field_count || m_fields[field].readonly ||
+                m_fields[field].field.bounds.min != 0 || m_fields[field].field.bounds.max != 0xffffffffu)
                 throw std::runtime_error("invalid schedule descriptor");
 
             operation.due_field = static_cast<std::uint16_t>(field);
@@ -1401,6 +1590,7 @@ class JsGame {
                                  RecordWords out) const {
         const auto& event = m_events[code - 1];
 
+        // In registration order: a binding before the values it reads, a read before the time it was heard.
         for (std::size_t i = 0; i < m_observation_count; ++i) {
             const auto& observation = m_observations[i];
             const auto& descriptor = m_captures[observation.capture];
@@ -1408,10 +1598,7 @@ class JsGame {
                 observation.capture >= event.capture_begin + event.capture_count)
                 continue;
 
-            const auto slot = observation.slot_field ? state[observation.slot_field - 1u] : observation.slot;
-            out[descriptor.payload_word - 1] = observation.kind == Observation::Environment
-                                                   ? reads.lvar(observation.code, slot)
-                                                   : reads.neighborhood(observation.kind, observation.code);
+            out[descriptor.payload_word - 1] = recorded(event, observation, state, game_time, reads, out);
         }
 
         if (event.timed)
@@ -1422,6 +1609,97 @@ class JsGame {
             return std::nullopt;
 
         return Call{.entry = Entry::Event, .code = code, .words = words};
+    }
+
+    /// The word a device records for one read of `event` as it creates it; `out` holds the words recorded before it.
+    std::uint32_t recorded(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
+                           const Reads& reads, RecordWords out) const {
+        const auto& descriptor = m_captures[observation.capture];
+
+        switch (observation.kind) {
+        case Observation::Environment:
+            return reads.lvar(observation.code,
+                              observation.slot_field ? state[observation.slot_field - 1u] : observation.slot);
+        case Observation::NeighborhoodMax:
+        case Observation::NeighborhoodSum:
+            return reads.neighborhood(observation.kind, observation.code);
+        case Observation::Neighbor:
+            return reads.neighbor(query(observation));
+        case Observation::NeighborValue: {
+            const auto owner = out[word_of(event, observation.slot) - 1];
+            return owner ? reads.neighbor_value(owner, observation.code, descriptor.min) : descriptor.min;
+        }
+        case Observation::Heard:
+            break;
+        }
+
+        // When the value of another read was heard: a binding's neighbor, or the one heard longest ago of those an
+        // aggregate covers. With nobody, and never later than, the event's own game time.
+        const auto& timed = *read_of(event, observation.slot);
+        const auto value = out[word_of(event, observation.slot) - 1];
+        const auto heard = timed.kind == Observation::Neighbor ? (value ? reads.heard(value) : std::nullopt)
+                                                               : reads.heard(timed.kind, timed.code);
+        return std::min(heard.value_or(game_time), game_time);
+    }
+
+    /// The read of `event` whose capture has code `capture`, if any.
+    const Read* read_of(const Event& event, std::uint32_t capture) const {
+        for (std::size_t i = 0; i < m_observation_count; ++i) {
+            const auto& observation = m_observations[i];
+            if (observation.capture >= event.capture_begin &&
+                observation.capture < event.capture_begin + event.capture_count &&
+                m_captures[observation.capture].code == capture)
+                return &observation;
+        }
+
+        return nullptr;
+    }
+
+    /// The recorded word of `event`'s capture with code `capture` (one-based), which a valid read names.
+    std::uint32_t word_of(const Event& event, std::uint32_t capture) const {
+        return m_captures[read_of(event, capture)->capture].payload_word;
+    }
+
+    /// The first neighbor binding of `event`, if it has one.
+    const Read* first_binding(const Event& event) const {
+        for (std::size_t i = 0; i < m_observation_count; ++i) {
+            const auto& observation = m_observations[i];
+            if (observation.kind == Observation::Neighbor && observation.capture >= event.capture_begin &&
+                observation.capture < event.capture_begin + event.capture_count)
+                return &observation;
+        }
+
+        return nullptr;
+    }
+
+    NeighborQuery query(const Read& binding) const {
+        return {.binding = binding.capture,
+                .class_index = binding.code,
+                .range = static_cast<std::uint8_t>(binding.slot),
+                .where = std::span(m_conditions).subspan(binding.where_begin, binding.where_count)};
+    }
+
+    /**
+     * Whether a read of `kind` with capture minimum `min` and `slot` may be the next of `operation`: a binding has a
+     * range of at most far and reads 0 when none is bound (an `onEnter` or `onLeave` binding, always bound, may say at
+     * least 1); a bound value names an earlier binding of the event, and a heard time an earlier binding or aggregate.
+     */
+    bool valid_read(const Event& operation, Observation kind, std::uint32_t min, std::uint32_t slot) const {
+        switch (kind) {
+        case Observation::Neighbor:
+            return slot <= 2 && min <= 1;
+        case Observation::NeighborValue: {
+            const auto* binding = read_of(operation, slot);
+            return binding && binding->kind == Observation::Neighbor;
+        }
+        case Observation::Heard: {
+            const auto* timed = read_of(operation, slot);
+            return timed && (timed->kind == Observation::Neighbor || timed->kind == Observation::NeighborhoodMax ||
+                             timed->kind == Observation::NeighborhoodSum);
+        }
+        default:
+            return true;
+        }
     }
 
     /// Whether a Bayou payload is a valid event; a partial-root runtime class has none, its records being larger.

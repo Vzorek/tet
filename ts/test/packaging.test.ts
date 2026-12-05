@@ -59,12 +59,25 @@ function decodeSetup(bytes: Uint8Array) {
   }));
   assert.equal(hash, fnv1a32(view.subarray(tableStart, at)));
   const environment = Array.from({ length: u(1) }, () => ({ code: u(4), kind: u(1), a: u(4), b: u(4) }));
-  const classes = Array.from({ length: u(2) }, () => ({
-    name: str(2), flags: u(1), required: Array.from({ length: u(1) }, () => u(2)), logic: str(4),
-  }));
+  const classes = Array.from({ length: u(2) }, () => {
+    const name = str(2);
+    const flags = u(1);
+    assert.equal(flags & 4, 0, "no guest layouts here");
+    const advertise = flags & 8 ? { periodMs: u(4), values: u(1) } : undefined;
+    const mask = flags & 16 ? u(4) : 0;
+    const listens = Array.from({ length: 32 }, (_, index) => index).filter(index => (mask >>> index) & 1)
+      .map(classIndex => ({ classIndex, leaveMs: u(4) }));
+    return { name, flags, advertise, listens, required: Array.from({ length: u(1) }, () => u(2)), logic: str(4) };
+  });
   const adapters = Array.from({ length: u(2) }, () => ({ classIndex: u(2), deviceType: str(1), code: str(4) }));
+  const distance = Array.from({ length: u(1) }, () => {
+    const deviceType = str(1);
+    const touch = view.readInt8(at++);
+    const near = view.readInt8(at++);
+    return { deviceType, touch, near };
+  });
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters };
+  return { header, keys, environment, classes, adapters, distance };
 }
 
 const twoClasses = `
@@ -311,7 +324,8 @@ const goldenPackage: RuntimePackage = {
     { code: 0x2_0003, kind: "bundle", key: stableSetupKey("armed") },
   ],
   classes: [
-    { name: "player", singleton: false, ownerScoped: true, requiredKeys: [stableSetupKey("team")], logic: "P" },
+    { name: "player", singleton: false, ownerScoped: true, requiredKeys: [stableSetupKey("team")], logic: "P",
+      advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 8000 }] },
     { name: "root", singleton: true, ownerScoped: true, requiredKeys: [stableSetupKey("armed"), stableSetupKey("team")], logic: "R" },
   ],
   adapters: [
@@ -319,19 +333,23 @@ const goldenPackage: RuntimePackage = {
     { className: "player", deviceType: "generic", code: "g" },
     { className: "player", deviceType: "badge", code: "b" },
   ],
+  distance: [{ deviceType: "badge", touch: -45, near: -65 }],
 };
 
 test("package v4 bytes match the shared golden file", async () => {
   const bytes = Buffer.from(encodeRuntimePackage(goldenPackage));
+  if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
   const decoded = decodeSetup(bytes);
   assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 1, root: 1, abi: 1 });
   // Keys sort by value; required keys are indexes into that order.
   assert.deepEqual(decoded.keys.map(key => key.name), stableSetupKey("armed") < stableSetupKey("team") ? ["armed", "team"] : ["team", "armed"]);
   assert.deepEqual(decoded.classes.map(item => [item.name, item.flags, item.required.map(index => decoded.keys[index].name)]),
-    [["player", 2, ["team"]], ["root", 3, ["armed", "team"].sort((a, b) => stableSetupKey(a) - stableSetupKey(b))]]);
+    [["player", 2 | 8 | 16, ["team"]], ["root", 3, ["armed", "team"].sort((a, b) => stableSetupKey(a) - stableSetupKey(b))]]);
   assert.deepEqual(decoded.adapters.map(item => [item.classIndex, item.deviceType, item.code]),
     [[0, "badge", "b"], [0, "generic", "g"], [1, "generic", "r"]]);
+  assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.distance],
+    [{ periodMs: 2000, values: 1 }, [{ classIndex: 0, leaveMs: 8000 }], [{ deviceType: "badge", touch: -45, near: -65 }]]);
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

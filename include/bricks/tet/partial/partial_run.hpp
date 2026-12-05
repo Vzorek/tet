@@ -70,8 +70,9 @@ inline bool notified(const DataWords& words) {
  * notices through it, and the `StateCarrier`. The root, when the setup gives it the root class: `RootPlay` with its
  * `AckBatch`, a `NoticeFeed` serving from `RootPlay`'s records, and the `StateCarrier`. Anything else plays nothing.
  * Every poll shares the notification head between the register and the feed (`share_head`). Device input is taken only
- * while the run is active; the root's organizer events also while paused. A full journal stops the run with
- * `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
+ * while the run is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
+ * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`). A full journal stops the run
+ * with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
  * tet/docs/partial-root-games.md#class-split.
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
@@ -90,7 +91,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
      */
     BasicPartialRun(RunResident resident, Device& device, Airtime& airtime, const Library& library,
                     const Register& control, const Session& session, const Setup& setup, const PackageIndex* index)
-        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_roster(setup) {
+        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_roster(setup, index) {
         const auto* own = setup.find(m_resident.mac);
 
         if (!index || !own)
@@ -102,15 +103,16 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!class_index)
             throw HardError(Error::Setup, "unknown assigned class");
 
+        const auto plan = carrier_plan(*index, *class_index, setup);
+
         // Before this device's own engine, so that at most one more is loaded at a time.
-        if (!m_resident.is_root)
-            learn_classes(*index, code, setup, own->class_name);
+        learn_classes(*index, code, *class_index);
 
         m_game = bayou::load_class<Game>(*index, code, *class_index,
                                          index->adapter_range(*class_index, m_resident.device_type), Game::arena_bytes);
         m_roster.learn(own->class_name, *m_game);
         m_slots = lvar_slots(*m_game);
-        m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots);
+        m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
         m_feed = std::make_unique<NoticeFeed>(m_resident.random, notification_words(*m_game));
         open(static_cast<std::uint32_t>(control.run), session, *own, *index);
         attach();
@@ -135,13 +137,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_root && m_root->input(hardware_event, time(local_ms)) == RootPlay::Result::Applied;
     }
 
-    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) override {
+    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                 std::optional<std::int8_t> rssi) override {
         m_now = local_ms;
 
         if (!m_game || bytes.empty())
             return;
 
-        if (m_carrier->receive(sender, bytes, local_ms) || m_feed->receive(bytes, local_ms))
+        if (m_carrier->receive(sender, bytes, local_ms, rssi)) {
+            meet(local_ms);
+            return;
+        }
+
+        if (m_feed->receive(bytes, local_ms))
             return;
 
         if (m_local) {
@@ -171,6 +179,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
 
         share_head(m_device, *m_feed, local_ms);
+        meet(local_ms);
 
         if (!m_device.active())
             return;
@@ -181,11 +190,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_root->due(time(local_ms));
     }
 
-    std::optional<std::string> render(std::uint64_t local_ms) override {
+    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) override {
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
-        return m_game->render(m_local ? m_local->state() : m_root->state(), !m_device.active(), time(local_ms));
+        return m_game->render(m_local ? m_local->state() : m_root->state(), !m_device.active(), time(local_ms), guest);
     }
 
     std::optional<Error> error() const override {
@@ -229,7 +238,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// The setup as the state carrier reads it: owners by MAC, and the neighborhood fields of each owner's class.
     class Roster final : public StateCarrier::Directory {
       public:
-        explicit Roster(const Setup& setup) {
+        Roster(const Setup& setup, const PackageIndex* index) {
             std::vector<const Setup::Entry*> entries;
 
             for (const auto& entry : setup.entries)
@@ -241,7 +250,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             for (std::size_t i = 0; i < entries.size(); ++i)
                 m_owners.push_back({.mac = entries[i]->mac,
                                     .owner = static_cast<std::uint32_t>(i + 2),
-                                    .class_name = entries[i]->class_name});
+                                    .class_name = entries[i]->class_name,
+                                    .class_index = index ? index->find_class(entries[i]->class_name) : std::nullopt});
         }
 
         std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
@@ -251,6 +261,13 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             }
 
             return std::nullopt;
+        }
+
+        std::optional<std::size_t> class_of(std::uint32_t owner) const override {
+            if (owner < 2 || owner - 2 >= m_owners.size())
+                return std::nullopt;
+
+            return m_owners[owner - 2].class_index;
         }
 
         std::optional<std::uint32_t> neighborhood_code(std::uint32_t owner, std::uint8_t index) const override {
@@ -311,6 +328,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             std::uint64_t mac;
             std::uint32_t owner;
             std::string class_name;
+            std::optional<std::size_t> class_index;
         };
 
         struct Field {
@@ -340,28 +358,56 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::unique_ptr<RootPlay> m_root;
     std::vector<Airtime::Source*> m_attached;
     std::uint64_t m_now = 0; ///< Local time of the frame being handled: a notice applied from it is stamped with it.
+    bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
 
     bayou::DeviceTime time(std::uint64_t local_ms) const {
         return {.now = local_ms, .game = m_device.game_time(local_ms)};
     }
 
+    /// Neighbors entering and leaving the device's bindings, only while the run is active; see `LocalPlay::meet`.
+    void meet(std::uint64_t local_ms) {
+        if (!m_local)
+            return;
+
+        if (!m_device.active()) {
+            m_paused = true;
+            return;
+        }
+
+        m_local->meet(time(local_ms), std::exchange(m_paused, false));
+    }
+
     /**
-     * Learns the neighborhood fields of every other class in the setup, one engine at a time, so that beacons of
-     * devices playing them can be read.
+     * Learns the neighborhood fields of every other class this device's class hears, one engine at a time, so that
+     * their advertisements can be read. A class it does not hear is never loaded.
      */
-    void learn_classes(const PackageIndex& index, const PackageCode& code, const Setup& setup, const std::string& own) {
-        for (const auto& entry : setup.entries) {
-            if (entry.class_name == own || m_roster.knows(entry.class_name))
+    void learn_classes(const PackageIndex& index, const PackageCode& code, std::size_t own) {
+        for (const auto& heard : index.classes[own].hears) {
+            const auto& name = index.classes[heard.class_index].name;
+
+            if (heard.class_index == own || m_roster.knows(name))
                 continue;
 
-            const auto class_index = index.find_class(entry.class_name);
-
-            if (!class_index)
-                throw HardError(Error::Setup, "unknown assigned class");
-
-            const auto game = bayou::load_class<Game>(index, code, *class_index, std::nullopt, Game::arena_bytes);
-            m_roster.learn(entry.class_name, *game);
+            const auto game = bayou::load_class<Game>(index, code, heard.class_index, std::nullopt, Game::arena_bytes);
+            m_roster.learn(name, *game);
         }
+    }
+
+    /**
+     * What this device's class advertises and hears, from the package, its neighbor table sized from the setup.
+     * @throws HardError With `Error::Setup` if the table outgrows `device_limits::neighborhood_bytes`.
+     */
+    StateCarrier::Plan carrier_plan(const PackageIndex& index, std::size_t own, const Setup& setup) const {
+        const auto& advertises = index.classes[own].advertises;
+        StateCarrier::Plan plan{.advertise_ms = advertises ? advertises->period_ms : 0,
+                                .neighbors =
+                                    neighborhood_plan(index, own, setup, m_resident.mac, m_resident.device_type)};
+
+        if (!fits(plan.neighbors))
+            throw HardError(Error::Setup, "the neighbor table of " + std::to_string(plan.neighbors.capacity) +
+                                              " devices outgrows this device's RAM budget");
+
+        return plan;
     }
 
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
@@ -392,6 +438,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 m_feed->open_root(run, *m_root);
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
+                m_local->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
                 m_local->open(run, owner, context, external);
                 m_feed->open_device(run, m_local->notices(), [this](const Notice& notice) {
                     return m_local->notice(notice.number, notice.type, notice.data, time(m_now)) ==

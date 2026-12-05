@@ -21,8 +21,19 @@ struct OperationId {
 /// How a monotonic field of a partial-root runtime class joins; the first three are `Lattice`'s codes.
 enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
 
-/// What a recorded read takes (`observe`): an LVar's value, or the max or sum over the neighbours in reach.
-enum class Observation : std::uint8_t { Environment = 1, NeighborhoodMax = 2, NeighborhoodSum = 3 };
+/**
+ * What a recorded read takes (`observe`): an LVar's value, the max or sum over the neighbours in reach, the owner id a
+ * neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
+ * time at which another read's value was heard (`Heard`). See tet/docs/neighborhood-interactions.md#neighbor-bindings.
+ */
+enum class Observation : std::uint8_t {
+    Environment = 1,
+    NeighborhoodMax = 2,
+    NeighborhoodSum = 3,
+    Neighbor = 4,
+    NeighborValue = 5,
+    Heard = 6,
+};
 
 enum class Reason : std::uint8_t { None, DependencyCheck, Late };
 struct ExecutionContext {

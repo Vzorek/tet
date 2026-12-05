@@ -5,7 +5,11 @@ defineAdapter<typeof box>(game => ({
   input(event) {
     return event === "serve" ? game.events.serve() : undefined;
   },
-  render() {
-    return String(game.state.served.get());
+  // The served count, then the card on the reader: its id once read, or why it was refused.
+  render(paused, now, guestType, guestId, guestRefused) {
+    const served = String(game.state.served.get());
+    if (!guestType) return served;
+    const shown = guestRefused !== undefined ? guestRefused : guestId !== undefined ? String(guestId) : "reading";
+    return served + " " + guestType + " " + shown;
   },
 }));

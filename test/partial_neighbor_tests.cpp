@@ -1,0 +1,335 @@
+// Neighbor bindings, stale reads, and onEnter and onLeave in games with a partial root, on the charging example: the
+// neighbor table's choice of the nearest, and a player's own play as chargers come and go
+// (tet/docs/neighborhood-interactions.md).
+
+#include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/local_records.hpp"
+#include "bricks/tet/partial/neighborhood.hpp"
+#include "bricks/tet/partial/outbox.hpp"
+#include "bricks/tet/partial/state_carrier.hpp"
+
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <source_location>
+#include <vector>
+
+namespace bayou = bricks::tet::bayou;
+namespace tet = bricks::tet;
+namespace partial = bricks::tet::partial;
+using bricks::tet::DeviceJournal;
+using Bytes = std::vector<std::uint8_t>;
+using Play = partial::LocalPlay;
+using Distance = partial::Distance;
+
+namespace {
+
+void require(bool ok, const char* what, std::source_location where = std::source_location::current()) {
+    if (!ok) {
+        std::cerr << where.file_name() << ':' << where.line() << ": " << what << '\n';
+        std::abort();
+    }
+}
+
+/// The charging example's codes: class indexes base 0, charger 1, player 2; a charger's `level` and `open`; the
+/// player's state words and events, in name order.
+constexpr std::uint32_t level = 131073, open = 131074, arrivals = 65537;
+enum Word : std::size_t { Best, Charge, Docked, Station, Undocked, Arrivals };
+enum Event : std::uint32_t { Arrive = 1, Depart, Draw, Survey };
+
+/// Owners 3 to 5 play chargers; a charger's word 0 is `level` and word 1 `open`.
+struct Setup final : partial::StateCarrier::Directory {
+    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
+        return mac >= 3 && mac <= 5 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    }
+
+    std::optional<std::size_t> class_of(std::uint32_t) const override {
+        return 1;
+    }
+
+    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+        return index == 0 ? std::optional(level) : index == 1 ? std::optional(open) : std::nullopt;
+    }
+};
+
+const std::array slots{partial::LvarTable::Slot{.code = arrivals, .key = 0, .kind = bayou::LvarKind::Counter}};
+
+/// A player hears chargers, which leave after 4 s, as the example declares; touch from −31 dBm and near from −33 here.
+partial::Neighborhood::Plan chargers() {
+    return {.capacity = 3, .width = 2, .leave_ms = {0, 4000, 0}, .thresholds = {.touch = -31, .near = -33}};
+}
+
+/// One player: its class, carrier, outbox and play, over a device journal that outlives restarts.
+struct Resident {
+    std::unique_ptr<bayou::SessionGame> game;
+    Setup setup;
+    std::optional<DeviceJournal> journal;
+    std::unique_ptr<partial::StateCarrier> carrier;
+    partial::Outbox outbox;
+    std::unique_ptr<Play> play;
+    std::array<std::uint32_t, 6> sequences{}; ///< By charger owner: the sequence of its last frame.
+
+    Resident(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh) {
+        game = load();
+        journal.emplace(&flash);
+
+        if (fresh)
+            require(journal->start_run(Bytes{1}), "a run starts");
+
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
+                                                          partial::StateCarrier::Plan{.neighbors = chargers()});
+        play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+    }
+
+    /// A frame of charger `from` at signal strength `rssi`; `changed` gives it a new sequence, as a change of its state
+    /// would, else it repeats its last one, as its periodic advertisement does.
+    void hear(std::uint32_t from, std::uint32_t is_open, std::uint32_t its_level, std::int8_t rssi, std::uint64_t now,
+              bool changed = false) {
+        auto& sequence = sequences.at(from);
+        sequence += changed || sequence == 0;
+        partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
+        frame.add(partial::StateFrame::Value{.index = 0, .value = its_level});
+        frame.add(partial::StateFrame::Value{.index = 1, .value = is_open});
+        Bytes bytes(tet::frame_bytes);
+        bytes.resize(*frame.write(bytes));
+        require(carrier->receive(from, bytes, now, rssi), "a state frame");
+    }
+
+    /// Looks for entering and leaving at `now`, with game time equal to the device clock.
+    void meet(std::uint64_t now, bool resumed = false) {
+        play->meet({.now = now, .game = static_cast<std::uint32_t>(now)}, resumed);
+    }
+
+    std::uint32_t operator[](Word word) const {
+        return play->state()[word];
+    }
+
+    /// The code and words of the newest `E` record.
+    std::pair<std::uint32_t, std::vector<std::uint32_t>> last_event() const {
+        std::pair<std::uint32_t, std::vector<std::uint32_t>> out;
+        std::array<std::uint32_t, partial::LocalRecords::max_record_bytes> words{};
+
+        journal->records(
+            [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+                if (bytes[0] != partial::LocalRecords::event_kind)
+                    return true;
+
+                const auto event = partial::LocalRecords::event(bytes, words);
+                out = {event.code, {event.words.begin(), event.words.end()}};
+                return false;
+            },
+            DeviceJournal::Order::NewestFirst);
+
+        return out;
+    }
+};
+
+/// The nearest present neighbor that matches: by distance, then the one bound last among equals, then the strongest
+/// signal (an unmeasured one weakest), then the smallest owner id.
+void nearest() {
+    partial::Neighborhood table({.capacity = 8, .width = 1, .leave_ms = {0, 1000}, .thresholds = {-31, -33}});
+    const std::array values{partial::Neighborhood::Value{.code = open, .value = 1}};
+    const std::array closed{partial::Neighborhood::Value{.code = open, .value = 0}};
+    const auto any = [](const partial::Neighborhood::Neighbor&) { return true; };
+    const auto owner = [&](auto&& matches, std::uint32_t previous = 0, Distance range = Distance::Far,
+                           std::uint64_t now = 10) {
+        const auto* found = table.nearest(1, range, matches, previous, now);
+        return found ? found->owner : 0u;
+    };
+
+    require(owner(any) == 0, "nobody heard");
+    table.hear(3, 1, 1, values, std::int8_t{-33}, 0);
+    table.hear(4, 1, 1, values, std::int8_t{-32}, 0);
+    table.hear(8, 1, 1, values, std::int8_t{-32}, 0);
+    require(table.find(3)->distance == Distance::Near && table.find(4)->distance == Distance::Near, "both near");
+    require(owner(any) == 4, "the stronger of two near, and of equal strengths the smaller owner id");
+    require(owner(any, 3) == 3, "the one bound last while it is among the nearest");
+    table.hear(5, 1, 1, values, std::int8_t{-30}, 0);
+    require(owner(any, 3) == 5, "a nearer one wins over the one bound last");
+    require(owner(any, 0, Distance::Near) == 5 && owner(any, 0, Distance::Touch) == 5, "touch is within near");
+
+    table.hear(6, 1, 1, values, std::nullopt, 0);
+    table.hear(7, 1, 1, closed, std::int8_t{-50}, 0);
+    const auto far = [](const partial::Neighborhood::Neighbor& n) { return n.owner == 6 || n.owner == 7; };
+    require(table.find(6)->distance == Distance::Far && table.find(7)->distance == Distance::Far, "both far");
+    require(owner(far) == 7, "an unmeasured neighbor is the weakest");
+    require(owner(far, 0, Distance::Near) == 0, "neither is near");
+    const auto opened = [&](const partial::Neighborhood::Neighbor& n) { return table.value(n, open) == 1u; };
+    require(owner(opened, 0, Distance::Far) == 5 && owner(far) == 7, "where filters");
+    require(owner(any, 0, Distance::Far, 1000) == 0, "nobody is present after the leave time");
+    require(!table.nearest(2, Distance::Far, any, 0, 10), "another class");
+
+    // An aggregate's age is its oldest contributor's; one that left counts no more.
+    table.hear(3, 1, 1, values, std::int8_t{-33}, 400);
+    require(table.oldest(open, 500) == 0u && table.oldest(open, 1200) == 400u && !table.oldest(open, 1400),
+            "the oldest present contributor");
+    require(!table.oldest(level, 500), "nobody advertises level");
+
+    // Each entering is a new visit; hearing a present neighbor again is the same one.
+    const auto visit = table.find(3)->visit;
+    table.hear(3, 1, 2, values, std::int8_t{-33}, 800);
+    require(table.find(3)->visit == visit, "still the same visit");
+    table.hear(3, 1, 2, values, std::int8_t{-33}, 1800);
+    require(table.find(3)->visit != visit, "a neighbor heard after leaving enters again");
+}
+
+/// A charger near and open enters the dock binding; it leaves when not heard for the leave time, when it closes or when
+/// it moves off. Flapping within the leave time, and a restart within it, fire nothing.
+void entering_and_leaving(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(32 * 4096);
+    Resident r(load, flash, true);
+
+    r.hear(4, 1, 10, -36, 1000);
+    r.meet(1000);
+    require(r[Docked] == 0, "a far charger does not dock");
+
+    r.hear(3, 1, 10, -32, 1500);
+    r.meet(1500);
+    require(r[Docked] == 1 && r[Station] == 3 && r[Arrivals] == 1, "a near open charger docks, once");
+    require(r.last_event() == std::pair{std::uint32_t{Arrive}, std::vector<std::uint32_t>{3}},
+            "arrive is an E record with the charger's owner id");
+
+    // Heard again, or silent within the leave time, and heard again: nothing.
+    r.hear(3, 1, 10, -32, 3000);
+    r.meet(3000);
+    r.meet(6000);
+    r.hear(3, 1, 10, -32, 6500);
+    r.meet(7000);
+    require(r[Docked] == 1 && r[Undocked] == 0 && r.play->sequence() == 2, "flapping within the leave time");
+
+    // A charger that restarts beacons where it left off, with the same sequence: nothing either.
+    r.hear(3, 1, 10, -32, 9000);
+    r.meet(9000);
+    require(r[Docked] == 1 && r[Undocked] == 0, "a restart within the leave time");
+
+    // Not heard for the leave time: it left.
+    r.meet(12'999);
+    require(r[Undocked] == 0, "present until the leave time passes");
+    r.meet(13'000);
+    require(r[Undocked] == 1 && r.last_event() == std::pair{std::uint32_t{Depart}, std::vector<std::uint32_t>{3}},
+            "left when not heard for 4 s");
+
+    // Back again, then closed: it leaves the binding, and enters it again when it opens.
+    r.hear(3, 1, 10, -32, 14'000);
+    r.meet(14'000);
+    r.hear(3, 0, 10, -32, 14'500, true);
+    r.meet(14'500);
+    require(r[Docked] == 2 && r[Undocked] == 2, "closing leaves the binding");
+    r.hear(3, 1, 10, -32, 15'000, true);
+    r.meet(15'000);
+    require(r[Docked] == 3, "opening enters it again");
+
+    // Moving off: the smoothed strength crosses near's threshold and its hysteresis after a few frames.
+    for (std::uint64_t at = 15'500; at <= 17'000; at += 500) {
+        r.hear(3, 1, 10, -40, at);
+        r.meet(at);
+    }
+
+    require(r[Undocked] == 3 && r[Docked] == 3, "out of range is leaving");
+
+    // Paused: nothing happens; a charger that came and went meanwhile fires nothing at resume, one still there enters.
+    r.hear(4, 1, 10, -32, 18'000);
+    r.hear(5, 1, 10, -32, 18'000);
+    r.hear(5, 1, 10, -32, 21'000);
+    r.meet(23'000, true);
+    require(r[Docked] == 4 && r[Station] == 5, "only the charger still there at resume enters");
+
+    // A charger in the binding that left and came back during a pause is still the same visit at resume.
+    r.meet(24'000);
+    r.hear(5, 1, 10, -32, 26'000);
+    r.meet(29'000, true);
+    require(r[Docked] == 4 && r[Undocked] == 3, "no leave and enter for one there before and after a pause");
+    r.meet(31'000);
+    require(r[Undocked] == 4, "and it leaves like any other");
+
+    // Replay never consults the neighbor table: a restarted player, whose table is empty, comes back the same.
+    const auto before = r.play->state();
+    Resident again(load, flash, false);
+    require(again.play->state() == before && again.carrier->neighborhood().size() == 0,
+            "the same state from the journal");
+    again.meet(31'000);
+    require(again.play->state() == before, "and an empty table makes nothing leave");
+}
+
+/// A button event binds the nearest open charger and records its owner id, its level and when it was heard; the age
+/// guard reads only recorded words.
+void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(32 * 4096);
+    Resident r(load, flash, true);
+    using R = Play::Result;
+
+    require(r.play->input("draw", {.now = 1000, .game = 1000}) == R::Refused, "nobody to draw from");
+    require(r.play->input("survey", {.now = 1000, .game = 1000}) == R::Refused, "nothing to survey");
+
+    r.hear(3, 1, 10, -32, 1000);
+    r.hear(4, 1, 20, -30, 1500);
+    r.hear(5, 0, 90, -30, 1500);
+    require(r.play->input("draw", {.now = 2000, .game = 2000}) == R::Applied && r[Charge] == 20, "the nearest open");
+    require(r.last_event() == std::pair{std::uint32_t{Draw}, std::vector<std::uint32_t>{4, 20, 1500, 2000}},
+            "owner id, level, heard time and game time are recorded");
+
+    // The table's time in game time, with the device's own conversion.
+    r.play->game_time = [](std::uint64_t local_ms) { return static_cast<std::uint32_t>(local_ms / 2); };
+    require(r.play->input("survey", {.now = 2000, .game = 2000}) == R::Applied && r[Best] == 90, "max over all");
+    require(r.last_event().second == std::vector<std::uint32_t>{90, 500, 2000},
+            "a max's heard time is its oldest contributor's, in the device's game time");
+    r.play->game_time = nullptr;
+
+    // Chargers 4 and 5 left; 3, heard again, is the one there.
+    r.hear(3, 1, 10, -32, 5000);
+    require(r.play->input("draw", {.now = 6000, .game = 6000}) == R::Applied && r[Charge] == 30, "the one left");
+    require(r.last_event().second == std::vector<std::uint32_t>{3, 10, 5000, 6000}, "bound to charger 3");
+
+    // Replayed, the age guard is the record's: heard 10 s before the event or less.
+    struct None final : bayou::Effects {
+        void request(std::uint32_t, std::span<const std::uint32_t>) override {}
+        void notify(std::uint32_t, std::span<const std::uint32_t>) override {}
+        void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
+    } none;
+    struct Nothing final : bayou::Reads {
+        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
+            return 0;
+        }
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+            return 0;
+        }
+    } nothing;
+    const auto run = [&](std::array<std::uint32_t, 4> words) {
+        auto state = r.play->state();
+        return r.game->execute(state, {.code = Draw, .words = words}, {}, nothing, none);
+    };
+    using O = bayou::SessionGame::Outcome;
+    require(run({4, 20, 10'000, 20'000}) == O::Applied, "heard 10 s before");
+    require(run({4, 20, 9999, 20'000}) == O::Refused, "heard longer ago");
+    require(run({0, 0, 20'000, 20'000}) == O::Refused, "absent: no draw");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc == 2, "usage: partial_neighbor_tests <charging/package.bin>");
+    nearest();
+
+    std::ifstream input(argv[1], std::ios::binary);
+    const Bytes bytes{std::istreambuf_iterator<char>(input), {}};
+    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
+    tet::Library library(&cache_a, &cache_b);
+    const auto id = library.put(bytes);
+    const auto index = tet::decode_package_index(library.package_source(id));
+    const auto load = [&] {
+        const auto class_index = *index.find_class("player");
+        return bayou::load_class<bayou::SessionGame>(index, library.package_code(id), class_index,
+                                                     index.adapter_range(class_index, "generic"),
+                                                     bayou::SessionGame::arena_bytes);
+    };
+
+    entering_and_leaving(load);
+    bindings(load);
+    std::cout << "neighbor bindings, stale reads, entering and leaving passed\n";
+}

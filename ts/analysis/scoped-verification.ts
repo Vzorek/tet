@@ -331,6 +331,18 @@ function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[
       if (!read) throw new Unsupported("A recorded-read guard on an unknown capture");
       return bin("ge", read, operand(predicate, state, values));
     }
+    if (predicate?.source === "absent") {
+      const owner = values.get(`${predicate.code}:0`);
+      if (!owner) throw new Unsupported("An absent guard on an unknown neighbor binding");
+      return bin("eq", owner, int(0));
+    }
+    if (predicate?.source === "heard") {
+      // Both words are recorded, so the age a guard tests is fixed for the event, like any recorded read.
+      const time = values.get("time");
+      const heard = values.get(`${predicate.code}:0`);
+      if (!time || !heard) throw new Unsupported("A heardWithin guard without a recorded game time or heard time");
+      return bin("le", time, bin("add", heard, int(predicate.value)));
+    }
     if (predicate?.source === "lvar") {
       if (!lvars) throw new Unsupported("An LVar threshold in a reaction or a replayed full-game event");
       const slot = predicate.slot && operand(predicate.slot, state, values);

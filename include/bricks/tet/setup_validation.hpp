@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/setup.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
+#include "bricks/tet/partial/neighborhood.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -31,6 +32,7 @@ struct SetupProblem {
         NoAdapter,          ///< The device was heard with a device type its class has no device adapter for.
         UnseenDeviceType,   ///< Warning: the device was never heard, so its device adapter cannot be checked.
         GuestClass,         ///< The entry assigns a guest class, whose devices visit hosts, to a resident.
+        NeighborTable,      ///< A class hears more devices than a device's neighbor table can hold.
     };
 
     Code code;
@@ -78,6 +80,7 @@ class SetupValidator {
 
         check_singleton();
         check_environment();
+        check_neighbors();
         return std::move(m_problems);
     }
 
@@ -174,6 +177,27 @@ class SetupValidator {
 
         if (!m_index.adapter_range(class_index, seen->second))
             add(Code::NoAdapter, entry.mac, "class " + entry.class_name + " has no device adapter for " + seen->second);
+    }
+
+    /// A device's neighbor table holds every other device of the classes its class hears, within its RAM budget.
+    void check_neighbors() {
+        for (std::size_t i = 0; i < m_index.classes.size(); ++i) {
+            const auto& type = m_index.classes[i];
+            const auto entry = std::find_if(m_setup.entries.begin(), m_setup.entries.end(),
+                                            [&](const auto& item) { return item.class_name == type.name; });
+
+            if (type.hears.empty() || entry == m_setup.entries.end())
+                continue;
+
+            const auto plan = partial::neighborhood_plan(m_index, i, m_setup, entry->mac, {});
+
+            if (!partial::fits(plan))
+                add(Code::NeighborTable, 0,
+                    "class " + type.name + " hears " + std::to_string(plan.capacity) + " devices, a " +
+                        std::to_string(partial::Neighborhood::bytes(plan.capacity, plan.width)) +
+                        " B neighbor table; a device holds at most " +
+                        std::to_string(bayou::device_limits::neighborhood_bytes) + " B");
+        }
     }
 
     void check_singleton() {

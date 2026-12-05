@@ -43,6 +43,7 @@ class RecordingHardware {
     std::optional<Error> _error;       ///< The hard error of the last tick, if it was one.
     std::vector<State> _states;        ///< Every state applied that differed from the one before.
     std::vector<Error> _errors;        ///< Every hard error indicated that differed from the tick before.
+    std::optional<GuestType> _guest;   ///< The guest a test puts on the reader.
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
@@ -64,6 +65,10 @@ class RecordingHardware {
 
         _shown = state;
         _error.reset();
+    }
+
+    std::optional<GuestType> guest() const {
+        return _guest;
     }
 
     void error(Error error) {

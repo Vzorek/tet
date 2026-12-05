@@ -13,6 +13,7 @@ import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
+import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
 
@@ -167,6 +168,11 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
     const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g));
+    // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
+    const neighborhood = neighborhoodPlan(games);
+    diagnostics.push(...neighborhood.warnings.map(warning => warning.node
+      ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
+      : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
     const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
       requiredRoot: requiredRoot(games), ...(partial ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
@@ -174,8 +180,9 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
         requiredKeys: g.requiredKeys ?? [], logic: sources[i],
         ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
+        ...neighborhood.classes[i],
       })),
-      adapters: bundled.adapters,
+      adapters: bundled.adapters, distance: neighborhood.distance,
     };
     const capacity = capacityProblems(runtimePackage);
     if (capacity.length) {

@@ -169,18 +169,22 @@ One loading of a _session_ on the _devices_. Devices that restart during it come
 to the same run.
 
 **Root**:
-The one _device_ of a _run_ that referees it: it controls the run, answers requests
-and keeps what the _game_ must agree on. It implements an implicit root _device
-class_. _Partial root_ and _full root_ are its two kinds.
+The one _device_ of a _run_ that referees it: it controls the run and keeps what the
+_game_ must agree on. It implements an implicit root _device class_. _Partial root_ and
+_full root_ are its two kinds. Both have the same _device state_ and _environmental
+state_; they differ only in what the root adds.
 
 **Partial root**:
-A _root_ that answers each request at once; _devices_ act alone and send it requests.
-It referees a subset of what a _full root_ does. Say "a game with a partial root".
+A _root_ that answers _devices_' requests; devices act alone and send it requests. Only
+a game with a partial root has requests.
+Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
 **Full root**:
-A _root_ that orders and commits every _device_'s history; it can referee anything a
-_partial root_ can.
+A _root_ that orders and commits every _device_'s history. That adds global state with
+unstable (Bayou) semantics: an event's global effects are tentative until the root commits
+them, and may then be dropped. Its local and _neighborhood_ effects are final unless the
+game allows the root to reconcile them. A game with a full root has no requests.
 Say "a game with a full root".
 _Avoid_: full game
 

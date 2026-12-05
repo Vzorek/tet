@@ -275,6 +275,11 @@ class ConsoleHardware {
         fflush(stdout);
     }
 
+    /// The console has no card reader.
+    std::optional<bricks::tet::GuestType> guest() const {
+        return std::nullopt;
+    }
+
     void error(bricks::tet::Error error) {
         if (m_error == error)
             return;
@@ -538,7 +543,8 @@ class Console {
     };
     router.register_callback([&](Packet packet) {
         ++stats.received;
-        node.receive(to_u64(packet.source.data()), packet.payload, now_ms());
+        // The signal strength reaches the node only for a frame heard straight from its sender (Flood).
+        node.receive(to_u64(packet.source.data()), packet.payload, now_ms(), packet.rssi);
     });
 
     Console console(node, *console_hardware, is_root);

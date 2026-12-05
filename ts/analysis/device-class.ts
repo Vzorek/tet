@@ -3,7 +3,8 @@ import ts from "typescript";
 import { expressions } from "./expressions.js";
 import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
-  type Initializer, type NativeGame, type ObservationKind, type Operand, type PackageMetadata, type Predicate,
+  type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
+  type PackageMetadata, type Predicate,
   type RootNotification, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems } from "./partial-frames.js";
@@ -22,8 +23,17 @@ const maxKeyedSlots = 16;
 const maxDataElements = 184;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
 export const minScheduleDelay = 1000;
+/** Game-wide neighborhood timing without `definePackage({ neighborhood })`: the state carrier's former constants. */
+export const defaultAdvertiseEvery = 5000;
+export const defaultLeaveAfter = 20_000;
+/** Shortest advertisement period: a resident's airtime allows about four frames a second in all. */
+export const minAdvertiseEvery = 1000;
 // Package v4 stores key names, labels and device type names as str8.
 const maxShortString = 255;
+/** The largest owner id a binding records: owner ids are a setup's positions by MAC plus two. */
+const maxOwner = 0xffff;
+/** A binding's `range`, by its code in the package (`partial::Distance`). */
+const ranges = ["touch", "near", "far"] as const;
 
 export interface DeviceClassOptions {
   /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
@@ -64,7 +74,8 @@ export function readDeviceClasses(
     const module = file && checker.getSymbolAtLocation(file);
     if (!module) continue;
     for (const symbol of checker.getExportsOfModule(module)) {
-      if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes"].includes(symbol.name)) {
+      if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes", "neighbor",
+        "present", "absent"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
       if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe"].includes(symbol.name)) {
@@ -151,10 +162,12 @@ export function readDeviceClasses(
   let allowPause: boolean | undefined;
   let pausedEvents: "discard" | undefined;
   let adaptersNode: ts.Expression | undefined;
+  let neighborhoodNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
-    const options = properties(wrapper.arguments[0], ["root", "allowPause", "pausedEvents", "classes", "adapters"],
-      "package");
+    const options = properties(wrapper.arguments[0],
+      ["root", "allowPause", "pausedEvents", "classes", "adapters", "neighborhood"], "package");
+    neighborhoodNode = options.get("neighborhood");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "partial";
     if (value !== "partial" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be partial or full.");
@@ -232,7 +245,7 @@ export function readDeviceClasses(
     ["ReadableU32Field.atMost", 1], ["ObservedValue.atLeast", 1], ["LvarThreshold.atLeast", 1],
     ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
-    ["Notification.notify", 1], ["Request.send", 1],
+    ["Notification.notify", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
   ]);
   const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
@@ -296,7 +309,9 @@ export function readDeviceClasses(
       if (kind !== "sequence" && kind !== "all" && node.arguments.some(ts.isSpreadElement)) {
         fail(node, "Only sequences and predicate conjunctions support spread arguments.");
       }
-      if (kind === "DeviceClass.registerEvent") register(node);
+      if (kind === "DeviceClass.registerEvent" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
+        register(node);
+      }
       if (kind === "DeviceClass.notification" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
         declareRootMember(node, kind);
       }
@@ -363,8 +378,8 @@ export function readDeviceClasses(
       } else if (ts.isExportAssignment(statement) && statement === definitions[0]) {
         staticExpression(statement.expression);
       } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
-                 (callKind(statement.expression) === "DeviceClass.registerEvent" ||
-                  callKind(statement.expression) === "DeviceClass.on")) {
+                 ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave"]
+                   .includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
         fail(statement, "Native device classes require top-level const declarations and event registrations.");
@@ -642,9 +657,75 @@ export function readDeviceClasses(
   }
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, adapters: adapterDeclarations(),
+    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(),
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
   };
+
+  // Timing per interaction and distance thresholds per device type; see tet/docs/neighborhood-interactions.md.
+  function neighborhoodDeclaration(): NeighborhoodDeclaration {
+    const declared: NeighborhoodDeclaration = {
+      advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [],
+      ...(neighborhoodNode ? { node: neighborhoodNode } : {}),
+    };
+    if (!neighborhoodNode) return declared;
+    const options = properties(neighborhoodNode, ["advertiseEvery", "leaveAfter", "pairs", "distance"], "neighborhood");
+    const timing = (entries: Map<string, ts.Expression>) => {
+      const every = entries.get("advertiseEvery");
+      const leave = entries.get("leaveAfter");
+      const advertiseEvery = every && milliseconds(every);
+      if (advertiseEvery !== undefined && advertiseEvery < minAdvertiseEvery) {
+        fail(every, `A class advertises at most once a second: advertiseEvery must be at least ${minAdvertiseEvery} ms.`);
+      }
+      const leaveAfter = leave && milliseconds(leave);
+      if (leaveAfter === 0) fail(leave, "leaveAfter must be more than 0 ms.");
+      return { ...(advertiseEvery !== undefined ? { advertiseEvery } : {}), ...(leaveAfter !== undefined ? { leaveAfter } : {}) };
+    };
+    Object.assign(declared, timing(options));
+    const pairsNode = options.get("pairs");
+    const pairs = pairsNode && expr.resolve(pairsNode);
+    if (pairsNode && (!pairs || !ts.isArrayLiteralExpression(pairs))) fail(pairsNode, "Declare neighborhood pairs as a static array.");
+    for (const element of pairs && ts.isArrayLiteralExpression(pairs) ? pairs.elements : []) {
+      const entries = properties(element, ["listener", "neighbor", "advertiseEvery", "leaveAfter"], "neighborhood pair");
+      const classOf = (key: "listener" | "neighbor") => {
+        const node = entries.get(key);
+        const resolved = node && expr.resolve(node);
+        const found = resolved && classes.find(item => item.definition === resolved);
+        if (!found) fail(node ?? element, `A neighborhood pair's ${key} must be a device class of this package.`);
+        if (found.guest) {
+          fail(node, `Guest class "${found.name}" has no radio: it neither advertises nor hears advertisements.`);
+        }
+        return found.name;
+      };
+      const listener = classOf("listener");
+      const neighbor = classOf("neighbor");
+      if (declared.pairs.some(pair => pair.listener === listener && pair.neighbor === neighbor)) {
+        fail(element, `The neighborhood pair ${listener} hearing ${neighbor} is declared twice.`);
+      }
+      declared.pairs.push({ listener, neighbor, ...timing(entries), node: element });
+    }
+    const distanceNode = options.get("distance");
+    const byType = distanceNode && expr.properties(distanceNode);
+    if (distanceNode && !byType) fail(distanceNode, "Declare distance thresholds as a static object of device types.");
+    for (const [deviceType, node] of byType ?? []) {
+      if (!deviceType || Buffer.byteLength(deviceType, "utf8") > maxShortString) {
+        fail(node, `A device type name must have 1 to ${maxShortString} UTF-8 bytes.`);
+      }
+      const entries = properties(node, ["touch", "near"], "distance thresholds");
+      const dbm = (key: "touch" | "near") => {
+        const value = entries.get(key) && expr.literal(entries.get(key)!);
+        if (typeof value !== "number" || !Number.isInteger(value) || value < -128 || value > 127) {
+          fail(entries.get(key) ?? node, `The ${key} threshold must be a literal integer in dBm from -128 through 127.`);
+        }
+        return value;
+      };
+      const touch = dbm("touch");
+      const near = dbm("near");
+      if (touch <= near) fail(node, `Device type "${deviceType}": the touch threshold (${touch} dBm) must be above near (${near} dBm).`);
+      declared.distance.push({ deviceType, touch, near });
+    }
+    declared.distance.sort((a, b) => Buffer.compare(Buffer.from(a.deviceType, "utf8"), Buffer.from(b.deviceType, "utf8")));
+    return declared;
+  }
 
   // A key's allowed values satisfy every field that reads it; values are never clamped.
   function setupKeys(names: readonly string[]): SetupKey[] {
@@ -853,8 +934,129 @@ export function readDeviceClasses(
     }
 
     type CaptureSlot = { descriptor: Capture; list: boolean };
-    /** `matches`: whether an expression is the binding (notification data are `note.data`, not a capture call). */
-    type Binding = { call: ts.CallExpression; slots: Map<string, CaptureSlot>; matches?: (node: ts.Expression) => boolean };
+    /**
+     * `matches`: whether an expression is the binding (notification data are `note.data`, not a capture call).
+     * `resolve`: a neighbor binding's slot for `n.owner` or `n.state.f`, made the first time the event reads it.
+     * `present`: a neighbor binding's guard tests `present(n)`.
+     */
+    type Binding = {
+      call: ts.CallExpression; slots: Map<string, CaptureSlot>; matches?: (node: ts.Expression) => boolean;
+      resolve?: (access: ts.PropertyAccessExpression) => CaptureSlot | undefined;
+      neighbor?: { present: boolean };
+    };
+
+    /** A recorded word the device adds after the binding's others: a bound value or a heard time, once it is read. */
+    function extra(captures: Binding, name: string, descriptor: Omit<Capture, "name" | "code" | "count" | "payloadWord">): CaptureSlot {
+      const known = captures.slots.get(name);
+      if (known) return known;
+      const all = [...captures.slots.values()].map(slot => slot.descriptor);
+      const slot = { list: false, descriptor: {
+        name, code: Math.max(0, ...all.map(item => item.code)) + 1, count: 1,
+        payloadWord: Math.max(0, ...all.map(item => item.payloadWord ? item.payloadWord + item.count - 1 : 0)) + 1,
+        ...descriptor,
+      } };
+      if (all.reduce((sum, item) => sum + item.count, 0) >= maxElements) {
+        fail(captures.call, `At most ${maxElements} capture elements are supported per event.`);
+      }
+      captures.slots.set(name, slot);
+      return slot;
+    }
+
+    /** The game time at which a neighborhood read was heard: one word per aggregate, one per bound neighbor. */
+    function heardSlot(captures: Binding, slot: CaptureSlot, node: ts.Node): CaptureSlot {
+      const kind = slot.descriptor.observe?.kind;
+      if (kind === "neighborValue") {
+        const owner = [...captures.slots.values()].find(item => item.descriptor.code === slot.descriptor.observe!.of)!;
+        return extra(captures, "owner__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
+      }
+      if (kind !== "neighborhoodMax" && kind !== "neighborhoodSum") {
+        fail(node, "Only neighborhood reads (observe.neighborhood and a bound neighbor's state) are heard at a time.");
+      }
+      return extra(captures, `${slot.descriptor.name}__heard`,
+        { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: slot.descriptor.code } });
+    }
+
+    // `charger.state.open.atLeast(1)`, alone or in `all`: tests of the bound class's own neighborhood number fields.
+    function conditions(input: ts.Expression, bound: NativeGame, boundDefinition: ts.Expression): NeighborCondition[] {
+      const tests: ts.CallExpression[] = [];
+      const visit = (expression: ts.Expression) => {
+        const node = expr.resolve(expression);
+        if (ts.isCallExpression(node) && callKind(node) === "all") {
+          for (const child of node.arguments) {
+            if (ts.isSpreadElement(child)) fail(child, "A neighbor's where takes no spreads.");
+            visit(child);
+          }
+          return;
+        }
+        if (!ts.isCallExpression(node)) fail(expression, "A neighbor's where is an atLeast or atMost test, or an all of them.");
+        tests.push(node);
+      };
+      visit(input);
+      return tests.map(test => {
+        const kind = callKind(test);
+        if (kind !== "ReadableU32Field.atLeast" && kind !== "ReadableU32Field.atMost") {
+          fail(test, "A neighbor's where tests its neighborhood fields with atLeast or atMost of a literal.");
+        }
+        const ref = fieldReference(memberOwner(test));
+        const field = ref?.owner === boundDefinition && ref.section === "state"
+          ? bound.fields.find(item => item.name === ref.name && item.section === "state") : undefined;
+        if (!field || field.scope !== "neighborhood") {
+          fail(test, `A neighbor's where tests neighborhood fields of class "${bound.classInfo!.name}", which it advertises.`);
+        }
+        const value = u32(test.arguments[0], "where operand");
+        const code = field.ownerClass! * 0x1_0000 + field.fieldCode!;
+        return kind === "ReadableU32Field.atLeast" ? { code, min: value, max: maxU32 } : { code, min: 0, max: value };
+      });
+    }
+
+    /**
+     * `neighbor(cls, { range, where })`: its owner word first; each value it reads, and its heard time, as the event
+     * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
+     */
+    function neighborBinding(call: ts.CallExpression, encounter: boolean): Binding {
+      partialOnly.push({ node: call, what: "a neighbor binding" });
+      if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot bind a neighbor.");
+      if (definition === rootDefinition) {
+        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      }
+      if (call.arguments.length < 1 || call.arguments.length > 2) fail(call, "neighbor requires a device class and optional options.");
+      const boundDefinition = expr.resolve(call.arguments[0]);
+      const bound = games.find(item => item.definition === boundDefinition)?.game;
+      if (!bound) fail(call.arguments[0], "Bind a device class of this package.");
+      if (bound.guest) fail(call.arguments[0], "Guests publish nothing: a guest class cannot be bound.");
+      if (boundDefinition === rootDefinition) {
+        fail(call.arguments[0], "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      }
+      const options = call.arguments[1] ? properties(call.arguments[1], ["range", "where"], "neighbor options") : new Map();
+      const rangeNode = options.get("range");
+      const range = rangeNode ? ranges.indexOf(expr.literal(rangeNode) as typeof ranges[number]) : ranges.length - 1;
+      if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
+      const where = options.get("where") ? conditions(options.get("where")!, bound, boundDefinition) : [];
+      const owner: CaptureSlot = { list: false, descriptor: {
+        name: "owner", code: 1, min: encounter ? 1 : 0, max: maxOwner, count: 1, payloadWord: 1,
+        observe: { kind: "neighbor", code: bound.classInfo!.code - 1, range, where },
+      } };
+      const captures: Binding = { call, slots: new Map([["owner", owner]]), neighbor: { present: false } };
+      captures.resolve = access => {
+        const target = expr.resolve(access.expression);
+        if (target === call && access.name.text === "owner") return owner;
+        if (!ts.isPropertyAccessExpression(target) || target.questionDotToken || target.name.text !== "state" ||
+            expr.resolve(target.expression) !== call) return;
+        const name = access.name.text;
+        const field = [...bound.fields, ...bound.targets].find(item =>
+          item.name === name && item.section === "state" && item.scope === "neighborhood");
+        if (!field) {
+          fail(access, `"${name}" is no neighborhood field of class "${bound.classInfo!.name}": a neighbor advertises only those.`);
+        }
+        const flag = "kind" in field ? field.kind === "flag" : field.codecKind === "flag";
+        const counter = "kind" in field && field.kind !== "flag";
+        const low = "kind" in field ? 0 : field.min ?? 0;
+        const high = flag ? 1 : counter ? maxU32 : (field as { max?: number }).max ?? maxU32;
+        return extra(captures, `state.${name}`, { min: low, max: high,
+          observe: { kind: "neighborValue", code: field.ownerClass! * 0x1_0000 + field.fieldCode!, of: owner.descriptor.code } });
+      };
+      return captures;
+    }
 
     function bounds(input: ts.Expression | undefined, namespace: "event" | "random"): Pick<Capture, "min" | "max"> {
       const call = frameworkCall(input, `${namespace}.u32`, `Declare this capture with ${namespace}.u32.`);
@@ -903,11 +1105,12 @@ export function readDeviceClasses(
       };
     }
 
-    function binding(input: ts.Expression): Binding {
+    function binding(input: ts.Expression, encounter = false): Binding {
       const call = expr.resolve(input);
       const kind = ts.isCallExpression(call) && callKind(call);
+      if (ts.isCallExpression(call) && kind === "neighbor") return neighborBinding(call, encounter);
       if (!ts.isCallExpression(call) || (kind !== "random.capture" && kind !== "event.capture")) {
-        fail(input, "Register captures with a static random.capture or event.capture binding.");
+        fail(input, "Register captures with a static random.capture, event.capture or neighbor binding.");
       }
       const values = call.arguments[0] && expr.properties(call.arguments[0]);
       if (!values || values.size > maxEntries) {
@@ -952,6 +1155,8 @@ export function readDeviceClasses(
 
     function captureSlot(input: ts.Expression, captures: Binding | undefined): CaptureSlot {
       const access = expr.resolve(input);
+      const bound = ts.isPropertyAccessExpression(access) && captures?.resolve?.(access);
+      if (bound) return bound;
       const owner = ts.isPropertyAccessExpression(access) ? expr.resolve(access.expression) : undefined;
       if (!ts.isPropertyAccessExpression(access) || !captures || !owner ||
           !(captures.matches ? captures.matches(owner) : owner === captures.call)) {
@@ -972,6 +1177,8 @@ export function readDeviceClasses(
         return { value: 0, capture: slot.descriptor.code, element };
       }
       if (ts.isPropertyAccessExpression(node)) {
+        const bound = captures?.resolve?.(node);
+        if (bound) return { value: 0, capture: bound.descriptor.code, element: 0 };
         const code = scalarCode(node);
         if (code !== undefined) return { value: 0, valueField: code };
         if (fieldReference(node)) {
@@ -1052,7 +1259,7 @@ export function readDeviceClasses(
     }
 
     const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
-      "LvarThreshold.atLeast"];
+      "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
 
     function readGuards(dependency: ts.Expression): ts.CallExpression[] {
       const guards: ts.CallExpression[] = [];
@@ -1078,7 +1285,7 @@ export function readDeviceClasses(
           const kind = ts.isCallExpression(node) ? callKind(node) : undefined;
           if (!ts.isCallExpression(node) || !kind || !guardKinds.includes(kind)) {
             fail(node, "An event dependency must be a field atLeast or atMost predicate, a recorded read or LVar " +
-              "threshold, elapsed, due, or an all conjunction.");
+              "threshold, heardWithin, present, absent, elapsed, due, or an all conjunction.");
           }
           guards.push(node);
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
@@ -1120,6 +1327,20 @@ export function readDeviceClasses(
           const slot = captureSlot(memberOwner(guard), captures);
           if (!slot.descriptor.observe) fail(guard, "Only recorded reads support atLeast.");
           return push({ source: "capture", code: slot.descriptor.code, ...operand(guard.arguments[0], captures) });
+        }
+        if (kind === "present" || kind === "absent") {
+          if (!captures?.neighbor || expr.resolve(guard.arguments[0]) !== captures.call) {
+            fail(guard, `${kind}() tests the neighbor binding registered on this event.`);
+          }
+          const owner = captures.slots.get("owner")!.descriptor.code;
+          if (kind === "absent") return push({ source: "absent", code: owner, value: 0 });
+          captures.neighbor.present = true;
+          return push({ source: "capture", code: owner, value: 1 });
+        }
+        if (kind === "Stale.heardWithin") {
+          const slot = captureSlot(memberOwner(guard), captures);
+          const time = heardSlot(captures!, slot, guard);
+          return push({ source: "heard", code: time.descriptor.code, value: milliseconds(guard.arguments[0]) });
         }
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a notification's replay records no read.");
@@ -1223,11 +1444,27 @@ export function readDeviceClasses(
     const isBinding = (input: ts.Expression) => {
       const node = expr.resolve(input);
       const kind = ts.isCallExpression(node) ? callKind(node) : undefined;
-      return kind === "random.capture" || kind === "event.capture";
+      return kind === "random.capture" || kind === "event.capture" || kind === "neighbor";
     };
     // registerEvent(name, [captures], [guard], action, [merge]): the merge, when present, makes the package full.
-    function shape(event: ts.CallExpression) {
+    // onEnter and onLeave(name, binding, [guard], action): a neighbor causes them.
+    function shape(event: ts.CallExpression): {
+      captures?: ts.Expression; dependency?: ts.Expression; action: ts.Expression; merge?: ts.Expression;
+      encounter?: "enter" | "leave";
+    } {
       const args = event.arguments.slice(1);
+      const kind = callKind(event);
+      if (kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
+        const encounter = kind === "DeviceClass.onEnter" ? "enter" : "leave";
+        const method = encounter === "enter" ? "onEnter" : "onLeave";
+        if (args.length < 2 || args.length > 3) fail(event, `${method} requires a name, a neighbor binding, an optional guard and an action.`);
+        const bound = expr.resolve(args[0]);
+        if (!ts.isCallExpression(bound) || callKind(bound) !== "neighbor") {
+          fail(args[0], `Give ${method} a neighbor binding: neighbor(cls, options).`);
+        }
+        return args.length === 2 ? { captures: args[0], action: args[1], encounter }
+          : { captures: args[0], dependency: args[1], action: args[2], encounter };
+      }
       switch (args.length) {
         case 1: return { action: args[0] };
         case 2: return isBinding(args[0]) ? { captures: args[0], action: args[1] } : { dependency: args[0], action: args[1] };
@@ -1282,7 +1519,12 @@ export function readDeviceClasses(
     const eventContext: Context = definition === rootDefinition ? "root" : "event";
     for (const name of names) {
       const event = events.get(name)!;
-      const { captures: capturesNode, dependency, action, merge } = shapes.get(name)!;
+      const { captures: capturesNode, dependency, action, merge, encounter } = shapes.get(name)!;
+      if (encounter && game.guest) {
+        fail(event, encounter === "leave"
+          ? "A guest class has no onLeave: the guest is gone when its host notices it leave."
+          : "A guest's onEnter is a visit entering, which is not built yet (neighborhood-interactions.md, visits).");
+      }
       if (!capturesNode && !dependency && !merge) {
         const stable = stableContribution(action);
         if (stable) {
@@ -1296,9 +1538,10 @@ export function readDeviceClasses(
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
       } else partialOnly.push({ node: event, what: `event "${name}" without a merge action` });
-      const captures = capturesNode && binding(capturesNode);
+      const captures = capturesNode && binding(capturesNode, !!encounter);
       const { guards } = dependencies.get(name) ?? { guards: [] };
       const due = dueFields.get(name);
+      if (encounter && due !== undefined) fail(dependency, `Event "${name}" is made when a neighbor enters or leaves; it cannot be scheduled.`);
       // Every recorded word, reads included; the device adapter supplies all but the reads.
       const inputWords = [...captures?.slots.values() ?? []]
         .reduce((words, slot) => words + (slot.descriptor.payloadWord ? slot.descriptor.count : 0), 0);
@@ -1315,11 +1558,20 @@ export function readDeviceClasses(
         fail(action, `Event "${name}" emits at most one notification.`);
       }
       const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...authored];
+      // A bound neighbor's values and owner are 0 or minimums when none is bound: an action using them must not run then.
+      if (captures?.neighbor && !encounter && !captures.neighbor.present) {
+        const bound = new Set([...captures.slots.values()].map(slot => slot.descriptor)
+          .filter(item => item.observe?.kind === "neighbor" || item.observe?.kind === "neighborValue").map(item => item.code));
+        const uses = (item: Operand | undefined) => item?.capture !== undefined && bound.has(item.capture);
+        if (authored.some(item => uses(item) || uses(item.slot) || item.args?.some(uses))) {
+          fail(action, `Event "${name}" acts on its bound neighbor: its guard must test present(n).`);
+        }
+      }
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
       // its merge, so the event's own action stands in for it.
       const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : authored;
       // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs.
-      const timed = guards.some(guard => callKind(guard) === "elapsed" || callKind(guard) === "due") ||
+      const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(callKind(guard)!)) ||
         [...apply, ...reconcile].some(item => item.kind === "schedule");
       const node = dependency ?? event;
       // An owner-link operation of a game with a full root carries at most 24 recorded words, the game time included.
@@ -1334,6 +1586,7 @@ export function readDeviceClasses(
         rejectOnSubmit: true,
         ...(timed ? { timed } : {}),
         ...(due !== undefined ? { due } : {}),
+        ...(encounter ? { encounter } : {}),
       });
     }
 

@@ -72,6 +72,7 @@ constexpr std::string_view golden_hex = R"(
     0200
       0000 06 627574746f6e 01000000 41
       0000 06 73637265656e 02000000 4242
+    00
 )";
 
 PackageSpec golden_spec() {
@@ -106,7 +107,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 174, "the golden package is 174 bytes");
+    require(bytes.size() == 175, "the golden package is 175 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -203,12 +204,46 @@ void malformed_packages() {
         rejects([](auto& s) { s.environment[1].code = 131074; }, "package environment codes are duplicate or unsorted"),
         "an environment code twice");
 
+    // Neighborhood: a class is heard only if it advertises; periods, leave times and thresholds are checked.
+    const PackageIndex::Advertising advertises{.period_ms = 2000, .values = 1};
+    require(rejects([](auto& s) { s.classes[0].hears = {{.class_index = 1, .leave_ms = 8000}}; },
+                    "package class hears a class that does not advertise"),
+            "hearing a class that does not advertise");
+    require(rejects(
+                [&](auto& s) {
+                    s.classes[1].advertises = advertises;
+                    s.classes[0].hears = {{.class_index = 1, .leave_ms = 0}};
+                },
+                "invalid package leave time"),
+            "a leave time of 0");
+    require(rejects([](auto& s) { s.classes[0].advertises = PackageIndex::Advertising{.period_ms = 0, .values = 1}; },
+                    "invalid package advertisement period"),
+            "an advertisement period of 0");
+    require(rejects([](auto& s) { s.distances = {{.device_type = "badge", .touch = -70, .near = -70}}; },
+                    "invalid package distance thresholds"),
+            "touch not above near");
+    require(rejects(
+                [](auto& s) {
+                    s.distances = {{.device_type = "watch", .touch = -40, .near = -60},
+                                   {.device_type = "badge", .touch = -40, .near = -60}};
+                },
+                "package distance thresholds are duplicate or unsorted"),
+            "unsorted distances");
+    auto heard = golden_spec();
+    heard.classes[1].advertises = advertises;
+    heard.classes[0].hears = {{.class_index = 1, .leave_ms = 8000}};
+    heard.distances = {{.device_type = "badge", .touch = -45, .near = -65}};
+    const auto heard_index = decode_package_index(test::encode_package(heard));
+    require(heard_index.classes[1].advertises == advertises && heard_index.classes[0].hears == heard.classes[0].hears &&
+                heard_index.distance("badge").touch == -45 && heard_index.distance("watch").near == -70,
+            "who advertises, who hears, and thresholds with their defaults");
+
     auto abi = bytes;
     abi[16] = 0;
     require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
 
     auto flags = bytes;
-    flags[116] = 8;
+    flags[116] = 32;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -252,6 +287,12 @@ void shared_golden_package(const std::string& path) {
                 text(bytes, *index.adapter_range(0, "generic")) == "g" &&
                 text(bytes, *index.adapter_range(1, "generic")) == "r",
             "device adapters");
+    require(index.classes[0].advertises == PackageIndex::Advertising{.period_ms = 2000, .values = 1} &&
+                index.classes[0].hears == std::vector<PackageIndex::Hearing>{{.class_index = 0, .leave_ms = 8000}} &&
+                !index.classes[1].advertises && index.classes[1].hears.empty(),
+            "players advertise every 2 s and hear each other for 8 s");
+    require(index.distances == std::vector<PackageIndex::Distance>{{.device_type = "badge", .touch = -45, .near = -65}},
+            "distance thresholds per device type");
 
     // The key table runs from its count, right after the hash, to the environment count.
     const auto table = std::span(bytes).subspan(15 + index.name.size());

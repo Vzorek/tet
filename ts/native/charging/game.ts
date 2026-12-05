@@ -1,0 +1,54 @@
+import {
+  definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, neighbor, present, all, sequence,
+  seconds,
+} from "../authoring.js";
+
+// Neighbor bindings, stale reads, and entering and leaving (tet/docs/neighborhood-interactions.md), after the original GhostBuster's chargers.
+// A charger advertises whether it is open and how much charge a draw gives. A player docks when an
+// open charger comes near (`arrive`, counted on the base's `arrivals` LVar too) and undocks when it leaves (`depart`).
+// Its button draws charge from the nearest open charger heard in the last 10 s; another button notes the best level in
+// reach, if every charger it counts was heard in the last 10 s.
+export const base = new DeviceClass("base", {
+  state: object({ arrivals: environment.GCounter() }),
+}, { singleton: true });
+
+export const charger = new DeviceClass("charger", {
+  state: object({
+    open: neighborhood.number({ min: 0, max: 1 }, 1),
+    level: neighborhood.number({ min: 0, max: 100 }, 10), // charge one draw gives
+  }),
+});
+charger.registerEvent("close", charger.state.open.atLeast(1), charger.state.open.set(0));
+charger.registerEvent("open", charger.state.open.atMost(0), charger.state.open.set(1));
+charger.registerEvent("boost", charger.state.level.atMost(90), charger.state.level.add(10));
+
+export const player = new DeviceClass("player", {
+  state: object({
+    charge: local.number({ min: 0, max: 1000 }, 0),
+    docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
+    undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one
+    station: local.number({ min: 0, max: 65535 }, 0), // owner id of the charger last docked at
+    best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
+  }),
+});
+
+const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
+player.onEnter("arrive", dock, player.state.docked.atMost(999),
+  sequence(player.state.docked.add(1), player.state.station.set(dock.owner), base.state.arrivals.add(1)));
+player.onLeave("depart", dock, player.state.undocked.atMost(999), player.state.undocked.add(1));
+
+const plug = neighbor(charger, { where: charger.state.open.atLeast(1) });
+player.registerEvent("draw", plug,
+  all(present(plug), plug.state.level.heardWithin(seconds(10)), player.state.charge.atMost(900)),
+  player.state.charge.add(plug.state.level));
+
+const around = event.capture({ level: observe.neighborhood.max(charger.state.level) });
+player.registerEvent("survey", around, all(around.level.atLeast(1), around.level.heardWithin(seconds(10))),
+  player.state.best.set(around.level));
+
+export default definePackage({ classes: [base, charger, player], root: "partial",
+  neighborhood: {
+    advertiseEvery: seconds(1), leaveAfter: seconds(4),
+    distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in charging_schwi_tests' field
+  },
+  adapters: { charger: { generic: "./charger-generic.ts" }, player: { generic: "./player-generic.ts" } } });

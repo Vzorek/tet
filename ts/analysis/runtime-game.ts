@@ -137,9 +137,12 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     }
     const reads = captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!);
     for (const capture of reads) {
-      const { kind, code, slot } = capture.observe!;
+      const { kind, code, slot, range, where, of } = capture.observe!;
+      // A binding's range, or the capture a bound value or heard time belongs to, takes the literal slot's place.
+      const literal = kind === "neighbor" ? range! : of ?? (slot && !slot.valueField ? slot.value : 0);
       lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, ${
-        slot?.valueField ?? 0}, ${slot && !slot.valueField ? slot.value : 0});`);
+        slot?.valueField ?? 0}, ${literal});`);
+      for (const test of where ?? []) lines.push(`  api.where(${entry}, ${test.code}, ${test.min}, ${test.max});`);
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
@@ -149,6 +152,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
     define(entry, operation.captures ?? [], !!operation.timed);
     if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
+    if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2});`);
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
@@ -201,7 +205,7 @@ export function messageLayouts(game: NativeGame, requests: readonly RootRequest[
   ];
 }
 
-const observations = { environment: 1, neighborhoodMax: 2, neighborhoodSum: 3 } as const;
+const observations = { environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6 } as const;
 
 function slotOperand(slot: Operand | undefined): string {
   return slot ? operand(slot) : "0";
@@ -211,6 +215,9 @@ function partialGuard(predicate: Predicate): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
     case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
+    case "absent": return `n.capture(${predicate.code}, 0) === 0`;
+    // Heard within `value` ms of the event's recorded game time; the device never records a heard time after it.
+    case "heard": return `n.eventTime() <= n.capture(${predicate.code}, 0) + ${predicate.value}`;
     // A threshold on a growing value stays true; a replaying device answers it with the largest value.
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");

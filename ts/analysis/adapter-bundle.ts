@@ -46,6 +46,8 @@ export interface BundledAdapter {
 export function adapterTables(game: NativeGame): AdapterTables {
   const tables: AdapterTables = { className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {} };
   for (const [index, operation] of game.operations.entries()) {
+    // The runtime makes onEnter and onLeave events when neighbors come and go; the device adapter cannot.
+    if (operation.encounter) continue;
     // The device records reads (observe) itself, after the inputs the device adapter supplies.
     const inputs = (operation.captures ?? []).reduce((words, capture) =>
       words + (capture.payloadWord && !capture.observe ? capture.count : 0), 0);
@@ -90,7 +92,9 @@ export function defineAdapter(factory) {
   if (!adapter || typeof adapter.input !== "function" || typeof adapter.render !== "function")
     throw new Error("defineAdapter must return input and render functions");
   api.adapter(function (name, now, host) { var words = adapter.input(name, now, host); return words === undefined ? [] : words; });
-  api.renderer(function (paused, now) { return String(adapter.render(paused, now)); });
+  api.renderer(function (paused, now, guestType, guestId, guestRefused) {
+    return String(adapter.render(paused, now, guestType, guestId, guestRefused));
+  });
 }
 `;
 

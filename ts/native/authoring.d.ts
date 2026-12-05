@@ -43,6 +43,8 @@ declare const fieldBrand: unique symbol;
 declare const conditionBrand: unique symbol;
 declare const setupValueBrand: unique symbol;
 declare const observedBrand: unique symbol;
+declare const neighborhoodReadBrand: unique symbol;
+declare const neighborBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
 declare const notificationBrand: unique symbol;
 declare const requestBrand: unique symbol;
@@ -66,7 +68,9 @@ export type EventCaptureMap = Readonly<Record<string, RandomSpec<unknown> | Even
 type CaptureSpec<T> = RandomSpec<T> | EventSpec<T>;
 export interface CaptureBinding { readonly [capturesBrand]: true }
 export type Captures<M extends EventCaptureMap> = CaptureBinding & {
-  readonly [K in keyof M]: M[K] extends RecordedRead
+  readonly [K in keyof M]: M[K] extends NeighborhoodRead
+    ? NeighborhoodValue
+    : M[K] extends RecordedRead
     ? ObservedValue
     : M[K] extends CaptureSpec<readonly (infer T)[]>
     ? CapturedList<T>
@@ -100,10 +104,26 @@ export declare namespace event {
  * in the field's declared range.
  */
 export interface RecordedRead extends EventSpec<number> { readonly [observedBrand]: true }
+/** A recorded read of the neighbors in reach, whose age a rule may test. */
+export interface NeighborhoodRead extends RecordedRead { readonly [neighborhoodReadBrand]: true }
+/**
+ * A neighborhood read, which may be old: besides its value, the game time at which this device heard it. For an
+ * aggregate that is when the neighbor heard longest ago among those it covers was heard; with nobody in reach, the
+ * event's own game time. The time is recorded with the event, one more word, only when a rule tests it.
+ */
+export interface Stale {
+  /**
+   * Holds when the value was heard at most `ms` of game time before the event was made: its recorded game time less
+   * the read's recorded time. `ms` is a build-time constant; `seconds(n)` and `minutes(n)` spell it in larger units.
+   */
+  heardWithin(ms: number): Predicate;
+}
 /** A recorded read: an operand, and testable with `atLeast` only (an upper bound on a growing value would not last). */
 export interface ObservedValue extends Captured<number> {
   atLeast(value: U32PredicateOperand): Predicate;
 }
+/** A recorded neighborhood read (`observe.neighborhood.max|sum`, a bound neighbor's `state`). */
+export interface NeighborhoodValue extends ObservedValue, Stale {}
 /** A state field of `S` scope, of any device class. */
 export type ScopedField<S extends FieldScope> =
   | (ReadableField<number> & Scoped<S>)
@@ -117,11 +137,50 @@ export declare namespace observe {
   /** Over the other owners of the field's class in radio reach of the creating device. */
   namespace neighborhood {
     /** The largest value; the field's declared minimum when none is in reach. */
-    function max(field: ScopedField<"neighborhood">): RecordedRead;
+    function max(field: ScopedField<"neighborhood">): NeighborhoodRead;
     /** The sum of the values, saturating at u32 (for a Flag: how many raised it); 0 when none is in reach. */
-    function sum(field: ScopedField<"neighborhood">): RecordedRead;
+    function sum(field: ScopedField<"neighborhood">): NeighborhoodRead;
   }
 }
+
+/** How far a neighbor is, by signal strength: `touch` is within `near`, and `near` within `far` (anywhere in reach). */
+export type Range = "touch" | "near" | "far";
+/** A bound neighbor's advertised neighborhood fields, as recorded reads. */
+export type NeighborState<C> = C extends { readonly state: infer H } ? {
+  readonly [K in keyof H as H[K] extends Scoped<"neighborhood"> ? K : never]: NeighborhoodValue;
+} : never;
+/**
+ * One neighbor of class `C` in an event, a capture binding (`neighbor`). In an `onEnter` or `onLeave` event it is the
+ * neighbor that entered or left; in any other event the nearest that matches when the event is made. The event records
+ * its owner id (0 when none matched) and each advertised value it reads; replay reads them from the record.
+ */
+export interface Neighbor<C> extends CaptureBinding {
+  readonly [neighborBrand]: C;
+  /** Its advertised neighborhood fields; with none bound, each field's declared minimum. */
+  readonly state: NeighborState<C>;
+  /** Its owner id, or 0 when none is bound. */
+  readonly owner: Captured<number>;
+}
+export interface NeighborOptions {
+  /** At most this far; omitted, anywhere in reach. */
+  readonly range?: Range;
+  /**
+   * Tests of its advertised values, `atLeast` and `atMost` of literals on the class's neighborhood fields, alone or in
+   * `all`: written on the class itself, as `charger.state.open.atLeast(1)`.
+   */
+  readonly where?: Predicate;
+}
+/**
+ * A neighbor binding (games with a partial root): a neighbor of class `cls`, at most `range` away, whose advertised
+ * values pass `where`. Pass it where an event takes its captures. Among the matching neighbors an event binds the nearest
+ * by distance, then the strongest signal, keeping the one it bound last while it is among the nearest. Binding a class
+ * makes this class listen to it.
+ */
+export declare function neighbor<C extends DeviceClass<any, any>>(cls: C, options?: NeighborOptions): Neighbor<C>;
+/** Holds when the event bound a neighbor. An action that uses a binding's values or owner needs it in its guard. */
+export declare function present(binding: Neighbor<any>): Predicate;
+/** Holds when the event bound no neighbor. */
+export declare function absent(binding: Neighbor<any>): Predicate;
 
 export interface SetupValue<T> { readonly [setupValueBrand]: T }
 export declare namespace setup {
@@ -318,6 +377,35 @@ export type PausedEvents = "discard";
  * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
  */
 export type AdapterPaths = Readonly<Record<string, Readonly<Record<string, string>>>>;
+/** How often a class advertises itself and how long its listeners wait before taking it to have left, in ms. */
+export interface NeighborhoodTiming {
+  /** A neighbor class's advertisement period; at least `seconds(1)`. */
+  readonly advertiseEvery?: number;
+  /** How long a listener keeps a neighbor it no longer hears. */
+  readonly leaveAfter?: number;
+}
+/** The timing of one interaction: `listener` reads or binds neighbors of class `neighbor`. */
+export interface NeighborhoodPair extends NeighborhoodTiming {
+  readonly listener: DeviceClass<any, any>;
+  readonly neighbor: DeviceClass<any, any>;
+}
+/**
+ * Signal strengths in dBm that separate a neighbor's distances on one device type, as its receiver measures them: at or
+ * above `touch` it is at touch, at or above `near` near, anywhere else in reach far. `touch` must be above `near`.
+ */
+export interface DistanceThresholds {
+  readonly touch: number;
+  readonly near: number;
+}
+/**
+ * Neighborhood timing and distances. The game-wide `advertiseEvery` and `leaveAfter` (default `seconds(5)` and
+ * `seconds(20)`) apply to every interaction no pair names; a class advertises at the shortest period of the pairs it is
+ * the neighbor in. `distance` gives thresholds per device type; a device type without them uses −50 and −70 dBm.
+ */
+export interface NeighborhoodOptions extends NeighborhoodTiming {
+  readonly pairs?: readonly NeighborhoodPair[];
+  readonly distance?: Readonly<Record<string, DistanceThresholds>>;
+}
 /**
  * `allowPause` (default false): whether the root may pause a run of this game. A pausable game must also declare
  * `pausedEvents: "discard"` and cannot have stable (Flag, GCounter) events.
@@ -328,9 +416,10 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly pausedEvents?: PausedEvents;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
+  readonly neighborhood?: NeighborhoodOptions;
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
-  readonly classes: C; readonly adapters?: AdapterPaths;
+  readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
@@ -373,9 +462,22 @@ export interface Adapter {
    * class, the device adapter runs on the host during a visit and `host` is the host's owner id.
    */
   input(event: string, now: number, host?: number): AdapterInput | undefined;
-  /** Presentation only; `paused` is the run's pause status and `now` the device's local clock in ms. */
-  render(paused: boolean, now: number): string;
+  /**
+   * Presentation only; `paused` is the run's pause status and `now` the device's local clock in ms. On a host,
+   * `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id once the host has
+   * read the card, and `guestRefused` why the host refused it. Game rules never see them.
+   */
+  render(paused: boolean, now: number, guestType?: GuestType, guestId?: number, guestRefused?: GuestRefusal): string;
 }
+/** A kind of guest on a host's reader; each new kind adds a member. */
+export type GuestType = "card";
+/**
+ * Why a host refused the guest on its reader: the card checks of a visit (`CardStore::Status` in C++), or `NotHosted`,
+ * a card of a class this host does not run.
+ */
+export type GuestRefusal =
+  | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "Blank" | "WrongLayout" | "WrongRun" | "WrongCard"
+  | "NoState" | "Conflict" | "Corrupt" | "NotHosted";
 /**
  * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
  * Import the class with `import type`; device adapters cannot run game declarations.
@@ -469,6 +571,21 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * itself, which makes a periodic flow. `delay` is a build-time constant of at least one second.
    */
   schedule(event: string, delay: number): Action;
+  /**
+   * An event the runtime makes when a neighbor matching `binding` enters this device's neighborhood: is first heard, or
+   * heard again after leaving, and is within the binding's range with values that pass its `where` (or later comes within
+   * them). Its binding is that neighbor. Like any event it is journaled with what it reads and refused while the run is
+   * paused; a neighbor still there when the run resumes enters then. Games with a partial root only.
+   */
+  onEnter(event: string, binding: Neighbor<any>, action: Action): void;
+  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
+  /**
+   * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
+   * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, with the values it advertised
+   * last. A guest class has none: the guest is gone when its host notices.
+   */
+  onLeave(event: string, binding: Neighbor<any>, action: Action): void;
+  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
 }

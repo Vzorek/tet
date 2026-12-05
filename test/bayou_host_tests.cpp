@@ -583,6 +583,42 @@ void refusals(Field& field) {
     require(field.visit(field.b(), card, "load").outcome == Outcome::Committed);
 }
 
+/**
+ * The renderer learns of the card on the reader as plain arguments: the type while the hardware reports one, the card id
+ * once a visit read it, or why the visit refused it; nothing once the card is gone. The box's renderer shows them.
+ */
+void rendering_a_visit(Field& field) {
+    auto& host = field.a();
+    auto& reader = host.hardware();
+    const auto shown = [&] { return host.render(field._now).value_or("none"); };
+    const auto served = shown();
+    require(served.find(' ') == std::string::npos);
+
+    reader._guest = tet::GuestType::Card;
+    require(shown() == served + " card reading");
+
+    FakeCard card;
+    Commit commit;
+    require(host.provision_card(card, "truck", 31, commit) == Status::Ok);
+    require(field.visit(host, card, "load").outcome == Outcome::Committed);
+    require(shown() == served + " card 31");
+
+    FakeCard blank(0x02);
+    require(field.visit(host, blank, "load").outcome == Outcome::Rejected);
+    require(shown() == served + " card Blank");
+
+    // The card leaves: the renderer hears of no guest, and the next card starts unread.
+    reader._guest.reset();
+    require(shown() == served);
+    reader._guest = tet::GuestType::Card;
+    require(shown() == served + " card reading");
+    reader._guest.reset();
+
+    // The tick hands the same text to the hardware.
+    host.tick(field._now);
+    require(reader._shown == served);
+}
+
 /// What a host holds for guest classes besides its own session, measured on the build machine.
 void host_memory(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
@@ -619,6 +655,7 @@ int main(int argc, char** argv) {
         host_dies_before_its_report(field, packages);
         ring_fills_until_confirmed(field);
         refusals(field);
+        rendering_a_visit(field);
     }
 
     std::filesystem::remove_all(directory);

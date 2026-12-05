@@ -330,6 +330,14 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/partial-publications/game.ts ../ts/native/partial-publications/player-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/charging/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/charging/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/charging
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/charging/game.ts ../ts/native/charging/player-generic.ts
+            ../ts/native/charging/charger-generic.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/flag-race/tsconfig.json
@@ -344,7 +352,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
-        ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin)
+        ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
+        ${BAYOU_JS_DIR}/charging/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
@@ -365,6 +374,15 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_local_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_local_tests COMMAND partial_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+
+    # Neighbor bindings, stale reads, and onEnter and onLeave on a device's own play, on the charging example.
+    add_executable(partial_neighbor_tests partial_neighbor_tests.cpp)
+    add_dependencies(partial_neighbor_tests bayou_js_packages)
+    target_link_libraries(partial_neighbor_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(partial_neighbor_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME partial_neighbor_tests COMMAND partial_neighbor_tests ${BAYOU_JS_DIR}/charging/package.bin)
 
     # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
     add_executable(partial_root_tests partial_root_tests.cpp)
@@ -441,6 +459,18 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME partial_run_schwi_tests COMMAND partial_run_schwi_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
     set_tests_properties(partial_run_schwi_tests PROPERTIES TIMEOUT 300)
+
+    # The charging example through Node over Schwi: players walk up to chargers and away, entering and leaving.
+    add_executable(charging_schwi_tests charging_schwi_tests.cpp)
+    add_dependencies(charging_schwi_tests bayou_js_packages)
+    target_include_directories(charging_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(charging_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(charging_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME charging_schwi_tests COMMAND charging_schwi_tests ${BAYOU_JS_DIR}/charging/package.bin)
+    set_tests_properties(charging_schwi_tests PROPERTIES TIMEOUT 300)
 
     # A game with a full root and a root class through Node: root events read LVars, notices become history operations (full-claims).
     add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)

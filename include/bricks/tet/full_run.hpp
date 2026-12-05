@@ -113,7 +113,9 @@ class FullRun final : public Run {
         return m_local->input(hardware_event, time, device_time(local_ms));
     }
 
-    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) override {
+    /// Publications do not yet use the signal strength: distance is built for games with a partial root only.
+    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                 std::optional<std::int8_t>) override {
         m_now = local_ms;
 
         if (m_feed && m_feed->receive(bytes, local_ms)) {
@@ -171,14 +173,14 @@ class FullRun final : public Run {
         }
     }
 
-    /// The renderer learns whether local input is gated, and the device's time and game time.
-    std::optional<std::string> render(std::uint64_t local_ms) override {
+    /// The renderer learns whether local input is gated, the device's time and game time, and the guest on its reader.
+    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) override {
         if (m_root)
-            return m_game->has_renderer()
-                       ? std::optional(m_game->render(m_root->state(), !m_device.active(), device_time(local_ms)))
-                       : std::nullopt;
+            return m_game->has_renderer() ? std::optional(m_game->render(m_root->state(), !m_device.active(),
+                                                                         device_time(local_ms), guest))
+                                          : std::nullopt;
 
-        return m_local ? m_local->render(!m_device.active(), device_time(local_ms)) : std::nullopt;
+        return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest) : std::nullopt;
     }
 
     /// The root class's journal full, or its snapshot too large for one record, stops the run.
@@ -314,10 +316,15 @@ class FullRun final : public Run {
         FullRun& m_run;
     };
 
-    /// The root class reads no neighborhood values (scope rule), so its carrier knows no owners.
+    /// The root class reads no neighborhood values and has none (scope rule), so its carrier knows no owners, hears
+    /// no class and advertises nothing.
     class NoNeighbours final : public partial::StateCarrier::Directory {
       public:
         std::optional<std::uint32_t> owner(std::uint64_t) const override {
+            return std::nullopt;
+        }
+
+        std::optional<std::size_t> class_of(std::uint32_t) const override {
             return std::nullopt;
         }
 
@@ -732,7 +739,8 @@ class FullRun final : public Run {
         const auto setup = context(**own, run, row);
 
         m_slots = partial::lvar_slots(*m_game);
-        m_carrier = std::make_unique<partial::StateCarrier>(m_resident.random, m_directory, m_slots);
+        m_carrier = std::make_unique<partial::StateCarrier>(m_resident.random, m_directory, m_slots,
+                                                            partial::StateCarrier::Plan{});
         m_feed = std::make_unique<partial::NoticeFeed>(m_resident.random, partial::notification_words(*m_game));
         m_root = std::make_unique<partial::RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
         m_root->on_notice = [this](const partial::Notice& notice) { m_feed->push(notice.number); };

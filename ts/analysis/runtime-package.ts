@@ -1,5 +1,5 @@
 import type { CardLayout } from "./card-layout.js";
-import type { EnvironmentInitializer, SetupKey } from "./native-model.js";
+import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./native-model.js";
 import { fnv1a32 } from "./setup-keys.js";
 
 /** The cache's largest object (`Library::max_object_size`). */
@@ -58,8 +58,14 @@ export interface RuntimePackage {
     logic: string;
     /** Set for a guest class: its card layout (class flag b2). */
     guest?: CardLayout;
+    /** Set when another class hears this one: its advertisement period and advertised values (class flag b3). */
+    advertise?: { periodMs: number; values: number };
+    /** The classes this one hears, by class index, ascending, with their leave times (class flag b4). */
+    listens?: readonly { classIndex: number; leaveMs: number }[];
   }[];
   adapters: readonly { className: string; deviceType: string; code: string }[];
+  /** Distance thresholds per device type, sorted by device type bytes; others use the runtime's defaults. */
+  distance?: readonly DistanceThreshold[];
 }
 
 class Writer {
@@ -69,6 +75,13 @@ class Writer {
     if (value < 0n || value >= 1n << 64n) throw Error(`Package ${label} ${value} does not fit in 64 bits`);
     const buffer = Buffer.alloc(8);
     buffer.writeBigUInt64LE(value);
+    this.chunks.push(buffer);
+  }
+
+  signed(value: number, label: string): void {
+    if (!Number.isInteger(value) || value < -128 || value > 127) throw Error(`Package ${label} ${value} does not fit in 8 bits`);
+    const buffer = Buffer.alloc(1);
+    buffer.writeInt8(value);
     this.chunks.push(buffer);
   }
 
@@ -147,7 +160,9 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(game.classes.length, 2, "class count");
   for (const device of game.classes) {
     out.string(device.name, 2, "class name");
-    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2, 1, "class flags");
+    const listens = device.listens ?? [];
+    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2 |
+      Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4, 1, "class flags");
     if (device.guest) {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
@@ -156,6 +171,15 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
         out.integer(value, 1, `guest ${label}`);
       }
       out.u64(guest.recorded, "guest recorded events");
+    }
+    if (device.advertise) {
+      out.integer(device.advertise.periodMs, 4, "advertisement period");
+      out.integer(device.advertise.values, 1, "advertised values");
+    }
+    if (listens.length) {
+      const sorted = [...listens].sort((a, b) => a.classIndex - b.classIndex);
+      out.integer(sorted.reduce((mask, item) => (mask | 1 << item.classIndex) >>> 0, 0), 4, "heard classes");
+      for (const item of sorted) out.integer(item.leaveMs, 4, "leave time");
     }
     out.integer(device.requiredKeys.length, 1, "required key count");
     for (const key of device.requiredKeys) {
@@ -182,6 +206,14 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.integer(adapter.position, 2, "device adapter class");
     out.string(adapter.deviceType, 1, "device type");
     out.string(adapter.code, 4, "device adapter code");
+  }
+
+  const distance = [...game.distance ?? []].sort((a, b) => compareBytes(a.deviceType, b.deviceType));
+  out.integer(distance.length, 1, "distance count");
+  for (const item of distance) {
+    out.string(item.deviceType, 1, "distance device type");
+    out.signed(item.touch, "touch threshold");
+    out.signed(item.near, "near threshold");
   }
 
   const result = out.bytes();

@@ -211,11 +211,15 @@ struct PackageSource {
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
- * u16 classes x {str16 name, u8 flags, [guest], u8 required x u16 key index, str32 logic},
- * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter.
- * Class flags: b0 singleton, b1 owner scoped, b2 guest. A guest class has its card layout after the flags:
- * u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry payload words,
- * u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout.
+ * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], u8 required x u16 key index, str32 logic},
+ * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
+ * u8 distances x {str8 device_type, i8 touch dBm, i8 near dBm}.
+ * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears. A guest class has its card layout
+ * after the flags: u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry
+ * payload words, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another
+ * class hears (b3) then has u32 advertisement period ms, u8 advertised values; a class that hears others (b4) u32 class
+ * mask, then u32 leave ms per class in the mask, ascending. Distances are sorted by device type bytes, unique, touch
+ * above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
  * table, from its count to its last label byte; it is for diagnostics and not checked. See
@@ -315,13 +319,49 @@ struct PackageIndex {
         bool operator==(const Guest&) const = default;
     };
 
+    /**
+     * @brief How a class another class hears advertises itself. See tet/docs/neighborhood-interactions.md.
+     */
+    struct Advertising {
+        std::uint32_t period_ms; ///< The shortest period any class hearing it asks for.
+        std::uint8_t values;     ///< Neighborhood values it advertises.
+
+        bool operator==(const Advertising&) const = default;
+    };
+
+    /**
+     * @brief One class a class hears, and how long it keeps a neighbor of that class it no longer hears.
+     */
+    struct Hearing {
+        std::uint16_t class_index;
+        std::uint32_t leave_ms;
+
+        bool operator==(const Hearing&) const = default;
+    };
+
+    /**
+     * @brief Signal strengths in dBm separating a neighbor's distances on one device type.
+     */
+    struct Distance {
+        static constexpr std::int8_t default_touch = -50; ///< For a device type the package gives no thresholds.
+        static constexpr std::int8_t default_near = -70;
+
+        std::string device_type;
+        std::int8_t touch = default_touch;
+        std::int8_t near = default_near;
+
+        bool operator==(const Distance&) const = default;
+    };
+
     struct Class {
         std::string name;
         bool singleton;
         bool owner_scoped;
         std::vector<std::uint16_t> required; ///< Indexes into `keys`.
         Range logic;
-        std::optional<Guest> guest{}; ///< Set for a guest class, which cards carry instead of residents.
+        std::optional<Guest> guest{};            ///< Set for a guest class, which cards carry instead of residents.
+        std::optional<Advertising> advertises{}; ///< Set when another class hears this one.
+        std::vector<Hearing> hears{};            ///< The classes it hears, ascending; empty: it keeps no neighbors.
 
         bool operator==(const Class&) const = default;
     };
@@ -348,6 +388,17 @@ struct PackageIndex {
     std::vector<Environment> environment;
     std::vector<Class> classes; ///< A class's code is its index plus one.
     std::vector<Adapter> adapters;
+    std::vector<Distance> distances; ///< Only the device types the game gives thresholds for.
+
+    /// The distance thresholds of `device_type`: the package's, or the defaults.
+    Distance distance(std::string_view device_type) const {
+        for (const auto& item : distances) {
+            if (item.device_type == device_type)
+                return item;
+        }
+
+        return {.device_type = std::string(device_type)};
+    }
 
     std::optional<std::size_t> find_class(std::string_view class_name) const {
         for (std::size_t i = 0; i < classes.size(); ++i) {
@@ -585,6 +636,29 @@ inline PackageIndex::Guest read_guest(RangedReader& in) {
     return guest;
 }
 
+/// The classes one class hears: a class mask, then each one's leave time.
+inline std::vector<PackageIndex::Hearing> read_hearing(RangedReader& in) {
+    const auto mask = static_cast<std::uint32_t>(in.get(4));
+    std::vector<PackageIndex::Hearing> out;
+
+    if (!mask)
+        throw std::runtime_error("invalid package hearing mask");
+
+    for (std::uint16_t index = 0; index < 32; ++index) {
+        if (!((mask >> index) & 1))
+            continue;
+
+        const auto leave = static_cast<std::uint32_t>(in.get(4));
+
+        if (!leave)
+            throw std::runtime_error("invalid package leave time");
+
+        out.push_back({.class_index = index, .leave_ms = leave});
+    }
+
+    return out;
+}
+
 inline void read_classes(RangedReader& in, PackageIndex& out) {
     const auto count = in.get(2);
 
@@ -596,8 +670,9 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
         const auto flags = in.get(1);
 
-        // A guest class runs on no resident of its own, so it cannot be the singleton.
-        if (flags > 7 || (flags & 5) == 5)
+        // A guest class runs on no resident of its own, so it cannot be the singleton, and has no radio to advertise
+        // or hear with.
+        if (flags > 31 || (flags & 5) == 5 || ((flags & 4) && (flags & 24)))
             throw std::runtime_error("invalid package class flags");
 
         type.singleton = (flags & 1) != 0;
@@ -605,6 +680,17 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
 
         if (flags & 4)
             type.guest = read_guest(in);
+
+        if (flags & 8) {
+            type.advertises = PackageIndex::Advertising{.period_ms = static_cast<std::uint32_t>(in.get(4)),
+                                                        .values = static_cast<std::uint8_t>(in.get(1))};
+
+            if (!type.advertises->period_ms)
+                throw std::runtime_error("invalid package advertisement period");
+        }
+
+        if (flags & 16)
+            type.hears = read_hearing(in);
 
         const auto required = in.get(1);
 
@@ -631,6 +717,14 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             throw std::runtime_error("package has more than one singleton class");
 
         out.classes.push_back(std::move(type));
+    }
+
+    // A class is heard only if it advertises.
+    for (const auto& type : out.classes) {
+        for (const auto& heard : type.hears) {
+            if (heard.class_index >= out.classes.size() || !out.classes[heard.class_index].advertises)
+                throw std::runtime_error("package class hears a class that does not advertise");
+        }
     }
 
     // A card runs on hosts that play a class of their own, never on another guest class's cards.
@@ -675,6 +769,25 @@ inline void read_adapters(RangedReader& in, PackageIndex& out) {
         }
 
         out.adapters.push_back(std::move(adapter));
+    }
+}
+
+inline void read_distances(RangedReader& in, PackageIndex& out) {
+    const auto count = in.get(1);
+
+    for (std::uint64_t i = 0; i < count; ++i) {
+        PackageIndex::Distance distance{.device_type = in.get_string(1),
+                                        .touch = static_cast<std::int8_t>(in.get(1)),
+                                        .near = static_cast<std::int8_t>(in.get(1))};
+
+        if (distance.device_type.empty() || distance.touch <= distance.near)
+            throw std::runtime_error("invalid package distance thresholds");
+
+        // Unique and in order, so that a device type has one pair of thresholds.
+        if (!out.distances.empty() && !(out.distances.back().device_type < distance.device_type))
+            throw std::runtime_error("package distance thresholds are duplicate or unsorted");
+
+        out.distances.push_back(std::move(distance));
     }
 }
 
@@ -731,6 +844,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     detail::read_environment(in, out);
     detail::read_classes(in, out);
     detail::read_adapters(in, out);
+    detail::read_distances(in, out);
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in Tet package");

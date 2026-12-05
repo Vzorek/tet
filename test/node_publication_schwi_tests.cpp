@@ -498,13 +498,15 @@ std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
 /// publications.
 void partial_neighborhood_seen_in_reach_and_expiring() {
     enum : std::size_t { Root, A, B, C, Count };
+    constexpr std::uint64_t advertise_ms = 5000, leave_ms = 20'000; // the build's defaults: players read each other
+
     Field field(Count, false, {A, B, C}, partial_package);
     field.load();
     field.place(Root, 0);
     field.place(A, 20);
     field.place(B, 25);
     field.place(C, 30);
-    field.pass(std::chrono::milliseconds(tet::partial::Neighborhood::expiry_ms + 2000));
+    field.pass(std::chrono::milliseconds(leave_ms + 2000));
     field.press(A, "ping", 3);
     field.pass(6000ms);
 
@@ -527,8 +529,7 @@ void partial_neighborhood_seen_in_reach_and_expiring() {
     }();
     require(forgot, "B forgets it out of reach");
     const auto after = field.local(B) - left;
-    require(after + tet::partial::StateCarrier::beacon_ms >= tet::partial::Neighborhood::expiry_ms,
-            "not before the expiry after the last beacon B heard");
+    require(after + advertise_ms >= leave_ms, "not before the leave time after the last beacon B heard");
     std::cout << "partial-root neighborhood: seen at 5 m, not two hops away, forgotten " << after / 1000
               << " s after leaving; " << field.resident(A).count(tet::partial::StateFrame::tag)
               << " state frames from A in about 70 s\n";

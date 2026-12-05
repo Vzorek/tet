@@ -23,6 +23,8 @@ struct PackageSpec {
         std::vector<std::uint16_t> required{};
         std::string logic{};
         std::optional<PackageIndex::Guest> guest{};
+        std::optional<PackageIndex::Advertising> advertises{};
+        std::vector<PackageIndex::Hearing> hears{};
     };
 
     struct Adapter {
@@ -41,6 +43,7 @@ struct PackageSpec {
     std::vector<PackageIndex::Environment> environment{};
     std::vector<Class> classes{};
     std::vector<Adapter> adapters{}; ///< Sorted when encoded.
+    std::vector<PackageIndex::Distance> distances{};
 };
 
 /// Version 4 bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
@@ -82,7 +85,10 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
     for (const auto& type : spec.classes) {
         detail::put_string(out, type.name, 2);
-        detail::put(out, (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0), 1);
+        detail::put(out,
+                    (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0) |
+                        (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16),
+                    1);
 
         if (const auto& guest = type.guest) {
             detail::put(out, guest->hosts, 4);
@@ -92,6 +98,23 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
                 detail::put(out, byte, 1);
 
             detail::put(out, guest->recorded, 8);
+        }
+
+        if (const auto& advertises = type.advertises) {
+            detail::put(out, advertises->period_ms, 4);
+            detail::put(out, advertises->values, 1);
+        }
+
+        if (!type.hears.empty()) {
+            std::uint32_t mask = 0;
+
+            for (const auto& heard : type.hears)
+                mask |= 1u << heard.class_index;
+
+            detail::put(out, mask, 4);
+
+            for (const auto& heard : type.hears)
+                detail::put(out, heard.leave_ms, 4);
         }
 
         detail::put(out, type.required.size(), 1);
@@ -114,6 +137,14 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put_string(out, adapter.code, 4);
     }
 
+    detail::put(out, spec.distances.size(), 1);
+
+    for (const auto& distance : spec.distances) {
+        detail::put_string(out, distance.device_type, 1);
+        detail::put(out, static_cast<std::uint8_t>(distance.touch), 1);
+        detail::put(out, static_cast<std::uint8_t>(distance.near), 1);
+    }
+
     return out;
 }
 
@@ -130,7 +161,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .execution = index.execution,
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
-                    .environment = index.environment};
+                    .environment = index.environment,
+                    .distances = index.distances};
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,
@@ -138,7 +170,9 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                                .owner_scoped = type.owner_scoped,
                                .required = type.required,
                                .logic = text(type.logic),
-                               .guest = type.guest});
+                               .guest = type.guest,
+                               .advertises = type.advertises,
+                               .hears = type.hears});
 
     for (const auto& adapter : index.adapters)
         out.adapters.push_back(

@@ -8,6 +8,8 @@
 #include "support/recording_hardware.hpp"
 #include "support/schwi_common.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -19,6 +21,14 @@
 #include <vector>
 
 namespace {
+
+/// Schwi's signal strength as the radio would report it: whole dBm, none if the backend gave none.
+std::optional<std::int8_t> dbm(double rssi) {
+    if (std::isnan(rssi))
+        return std::nullopt;
+
+    return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
+}
 
 using namespace bricks::tet::test;
 namespace tet = bricks::tet;
@@ -91,8 +101,9 @@ struct Resident {
             ++sent[bytes[0]];
             router->send(packet(bytes), 0);
         };
-        router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+        router->register_callback([this](Packet received) {
+            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
+        });
     }
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
@@ -126,7 +137,7 @@ struct Field {
             }),
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
                 bind(ctx, *state.resident);
-                state.resident->transport.handle_radio_receive(event.payload);
+                state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
             }));
 
         for (std::size_t i = 0; i < Count; ++i) {

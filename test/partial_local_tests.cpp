@@ -215,10 +215,19 @@ struct Setup final : partial::StateCarrier::Directory {
         return mac >= 1 && mac <= 8 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
     }
 
+    std::optional<std::size_t> class_of(std::uint32_t) const override {
+        return 0;
+    }
+
     std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
         return index == Carrying ? std::optional<std::uint32_t>(65538) : std::nullopt;
     }
 };
+
+/// A player hears players, which advertise every 5 s and leave after 20 s, as the defaults are.
+partial::Neighborhood::Plan players(std::size_t capacity = 8) {
+    return {.capacity = capacity, .width = 1, .leave_ms = {20'000}};
+}
 
 /// One resident: its class, carrier, outbox and play, over a device journal that outlives restarts.
 struct Resident {
@@ -237,7 +246,9 @@ struct Resident {
         else
             journal.emplace(&flash);
 
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots);
+        carrier = std::make_unique<partial::StateCarrier>(
+            [] { return std::uint64_t{3}; }, setup, slots,
+            partial::StateCarrier::Plan{.advertise_ms = 5000, .neighbors = players()});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
         play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row});
@@ -335,17 +346,17 @@ partial::Neighborhood::Heard beacon(Resident& resident, partial::Neighborhood& n
     for (const auto& value : frame->beacon())
         values.push_back({.code = *resident.setup.neighborhood_code(frame->owner, value.index), .value = value.value});
 
-    return neighbour.hear(frame->owner, frame->sequence, values, now);
+    return neighbour.hear(frame->owner, 0, frame->sequence, values, std::nullopt, now);
 }
 
 void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(32 * 4096);
     using R = Play::Result;
     using Heard = partial::Neighborhood::Heard;
-    partial::Neighborhood neighbour;
+    partial::Neighborhood neighbour(players());
     {
         Resident resident(load, flash, true);
-        require(beacon(resident, neighbour, 0) == Heard::Newer, "the first beacon");
+        require(beacon(resident, neighbour, 0) == Heard::Entered, "the first beacon");
         require(beacon(resident, neighbour, 5000) == Heard::Same, "nothing changed: still near");
 
         // A reaction changes the state as an event does, so neighbours must take the beacon after it as news.

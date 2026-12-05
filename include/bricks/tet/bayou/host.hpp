@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bricks::tet::bayou {
@@ -50,6 +51,22 @@ class Host {
         std::size_t confirmed = 0;   ///< Ring entries cleared because the root committed their reports.
         std::size_t re_reported = 0; ///< Pending ring entries this host reported for another host.
         CardImage::Slot slot{};      ///< The state the card holds after the visit.
+
+        /// Why the card was refused, for its renderer (`Guest::refused`): the card's status, "NotHosted", or empty.
+        std::string_view refused() const {
+            if (outcome == Outcome::Rejected)
+                return name(card);
+
+            return outcome == Outcome::NotHosted ? "NotHosted" : "";
+        }
+
+        /// The card id, once its header was read.
+        std::optional<std::uint32_t> id() const {
+            if (outcome == Outcome::Rejected || outcome == Outcome::NotHosted)
+                return std::nullopt;
+
+            return card_id;
+        }
     };
 
     /// Appends a report to this host's own history; returns its sequence once durable.

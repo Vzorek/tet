@@ -183,7 +183,7 @@ class FakeHistory final : public bayou::OwnerSession {
         streaming = on;
     }
 
-    std::optional<std::string> render(bool, bayou::DeviceTime) override {
+    std::optional<std::string> render(bool, bayou::DeviceTime, const std::optional<bricks::tet::Guest>&) override {
         return std::nullopt;
     }
 

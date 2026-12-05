@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -27,7 +28,9 @@ namespace bricks::tet::partial {
  * records. After a restart the newest snapshot and the records after it are replayed through the same class, never the
  * device adapter; LVar thresholds then read as held, since a threshold that held stays true. The beacon's sequence
  * counts events and notices, so neighbours take a reaction's change as news. No `Replica`, window, seals or commits.
- * See tet/docs/partial-root-games.md#local-state-and-journal.
+ * A neighbor binding binds the nearest matching neighbor of the carrier's table when an event is made, and `meet` makes
+ * the class's `onEnter` and `onLeave` events. See tet/docs/partial-root-games.md#local-state-and-journal and
+ * tet/docs/neighborhood-interactions.md#neighbor-bindings.
  */
 template <chronicler::Journal Log> class BasicLocalPlay {
   public:
@@ -44,8 +47,16 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// A `P` snapshot follows this many game records.
     static constexpr std::size_t snapshot_records = 256;
 
+    /**
+     * The game time at device clock `local_ms`, a moment already past: when a neighbor was last heard
+     * (`Device::game_time_at`). Without it, that is the event's game time less how long ago it was heard, which counts
+     * a pause in between as play.
+     */
+    std::function<std::uint32_t(std::uint64_t local_ms)> game_time;
+
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
-        : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox) {
+        : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_triggers(game.triggers()),
+          m_members(m_triggers.size()) {
         if (game.abi() != 2 || game.field_count() + game.component_count() > LocalRecords::state_words)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -67,13 +78,18 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_since = 0;
         m_replayed = 0;
         m_full = false;
+        m_bound.fill(0);
+
+        for (auto& members : m_members)
+            members.clear();
+
         recover();
         publish();
     }
 
     /// Hardware input through the class's device adapter.
     Result input(const std::string& event, bayou::DeviceTime time) {
-        Live reads(*this, time.now);
+        Live reads(*this, time);
         std::optional<Game::Call> call;
 
         try {
@@ -90,7 +106,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /// The scheduled event due at this game time, if any.
     Result due(bayou::DeviceTime time) {
-        Live reads(*this, time.now);
+        Live reads(*this, time);
         const auto call = m_game.due(m_state, time.game, reads, m_words);
 
         if (!call)
@@ -109,7 +125,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return Result::Full;
 
         auto candidate = m_state;
-        Live reads(*this, time.now);
+        Live reads(*this, time);
         react(candidate, type, data, time.game, reads);
 
         // A reaction whose requests find the outbox full waits with its notice, so replay meets the same outcome.
@@ -125,6 +141,57 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         ++m_notices;
         commit(candidate);
         return Result::Applied;
+    }
+
+    /**
+     * Makes the `onEnter` and `onLeave` events of the neighbors that entered or left a binding of one since the last
+     * call: a neighbor is in a binding while it is present, at most the binding's range away and its advertised values
+     * pass the binding's `where`. Each change is its event, made for that neighbor, in the order found; an event whose
+     * guard is false, or that finds the journal full, is not tried again for the same change. Call it only while the
+     * run is active: a change during a pause is found at the first call after it, so a neighbor still there is entered
+     * then and nothing fires late. `resumed` says the run was paused since the last call: a neighbor in a binding that
+     * left and came back meanwhile is then the same visit, not a leave and an enter.
+     */
+    void meet(bayou::DeviceTime time, bool resumed = false) {
+        const auto& table = m_carrier.neighborhood();
+
+        for (std::size_t t = 0; t < m_triggers.size(); ++t) {
+            const auto& trigger = m_triggers[t];
+            auto& members = m_members[t];
+            std::vector<std::uint32_t> left;
+
+            // Leaving: no longer in the binding, or entered again since (the table dropped it, or it left unnoticed).
+            std::erase_if(members, [&](Member& member) {
+                const auto* neighbor = table.find(member.owner);
+                const auto in = neighbor && matches(*neighbor, trigger.query, time.now);
+
+                if (in && (neighbor->visit == member.visit || resumed)) {
+                    member.visit = neighbor->visit;
+                    return false;
+                }
+
+                left.push_back(member.owner);
+                return true;
+            });
+
+            for (const auto owner : left) {
+                if (trigger.kind == Game::Encounter::Leave)
+                    encounter(trigger.code, owner, time);
+            }
+
+            for (const auto& neighbor : table.neighbors()) {
+                const auto known = std::any_of(members.begin(), members.end(),
+                                               [&](const Member& member) { return member.owner == neighbor.owner; });
+
+                if (known || !matches(neighbor, trigger.query, time.now))
+                    continue;
+
+                members.push_back({.owner = neighbor.owner, .visit = neighbor.visit});
+
+                if (trigger.kind == Game::Encounter::Enter)
+                    encounter(trigger.code, neighbor.owner, time);
+            }
+        }
     }
 
     const State& state() const {
@@ -179,12 +246,13 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
     };
 
-    /// What a device answers while it creates an event: what it has heard.
+    /// What a device answers while it creates an event: what it has heard. A binding keeps the neighbor it bound last
+    /// among the nearest.
     struct Live final : bayou::Reads {
-        const BasicLocalPlay& play;
-        std::uint64_t now;
+        BasicLocalPlay& play;
+        bayou::DeviceTime time;
 
-        Live(const BasicLocalPlay& owner, std::uint64_t local_ms) : play(owner), now(local_ms) {}
+        Live(BasicLocalPlay& owner, bayou::DeviceTime device_time) : play(owner), time(device_time) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             const auto& table = play.m_carrier.lvars();
@@ -193,8 +261,58 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         }
 
         std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code) const override {
-            return play.m_carrier.aggregate(aggregate, code, now);
+            return play.m_carrier.aggregate(aggregate, code, time.now);
         }
+
+        std::uint32_t neighbor(const bayou::NeighborQuery& query) const override {
+            const auto& table = play.m_carrier.neighborhood();
+            auto& bound = play.m_bound.at(query.binding);
+            const auto matches = [&](const Neighborhood::Neighbor& neighbor) { return passes(table, neighbor, query); };
+            const auto* found =
+                table.nearest(query.class_index, static_cast<Distance>(query.range), matches, bound, time.now);
+
+            bound = found ? found->owner : 0;
+            return bound;
+        }
+
+        std::uint32_t neighbor_value(std::uint32_t owner, std::uint32_t code, std::uint32_t absent) const override {
+            const auto& table = play.m_carrier.neighborhood();
+            const auto* neighbor = table.find(owner);
+            return neighbor ? table.value(*neighbor, code).value_or(absent) : absent;
+        }
+
+        std::optional<std::uint32_t> heard(std::uint32_t owner) const override {
+            const auto* neighbor = play.m_carrier.neighborhood().find(owner);
+
+            if (!neighbor)
+                return std::nullopt;
+
+            return game_time(neighbor->heard_ms);
+        }
+
+        std::optional<std::uint32_t> heard(bayou::Observation, std::uint32_t code) const override {
+            const auto oldest = play.m_carrier.neighborhood().oldest(code, time.now);
+
+            if (!oldest)
+                return std::nullopt;
+
+            return game_time(*oldest);
+        }
+
+        /// Device clock `local_ms`, not after now, in game time.
+        std::uint32_t game_time(std::uint64_t local_ms) const {
+            if (play.game_time)
+                return std::min(play.game_time(local_ms), time.game);
+
+            return time.game - static_cast<std::uint32_t>(
+                                   std::min<std::uint64_t>(time.now - std::min(local_ms, time.now), time.game));
+        }
+    };
+
+    /// A neighbor in an `onEnter` or `onLeave` binding, and which time it entered.
+    struct Member {
+        std::uint32_t owner = 0;
+        std::uint16_t visit = 0;
     };
 
     /// What a replaying device answers: a threshold that held stays true; recorded reads come from the record.
@@ -230,6 +348,35 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     bool m_full = false;
     std::array<std::uint32_t, Game::record_words> m_words{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
+    std::vector<typename Game::Trigger> m_triggers; ///< The class's `onEnter` and `onLeave` events.
+    std::vector<std::vector<Member>> m_members;     ///< By trigger: the neighbors in its binding.
+    std::array<std::uint32_t, bayou::device_limits::captures> m_bound{}; ///< By binding: the neighbor it bound last.
+
+    /// Whether `neighbor` passes the `where` tests of `query`.
+    static bool passes(const Neighborhood& table, const Neighborhood::Neighbor& neighbor,
+                       const bayou::NeighborQuery& query) {
+        return std::all_of(query.where.begin(), query.where.end(), [&](const bayou::NeighborCondition& test) {
+            const auto value = table.value(neighbor, test.code);
+            return value && *value >= test.min && *value <= test.max;
+        });
+    }
+
+    /// Whether `neighbor` is in the binding `query` at `now`: of its class, present, close enough and passing `where`.
+    bool matches(const Neighborhood::Neighbor& neighbor, const bayou::NeighborQuery& query, std::uint64_t now) const {
+        const auto& table = m_carrier.neighborhood();
+
+        return neighbor.class_index == query.class_index && neighbor.distance <= static_cast<Distance>(query.range) &&
+               table.present(neighbor, now) && passes(table, neighbor, query);
+    }
+
+    /// Makes `onEnter` or `onLeave` event `code` for neighbor `owner`.
+    void encounter(std::uint32_t code, std::uint32_t owner, bayou::DeviceTime time) {
+        Live reads(*this, time);
+        const auto call = m_game.encounter(code, owner, m_state, time.game, reads, m_words);
+
+        if (call)
+            play(*call, reads);
+    }
 
     std::size_t words() const {
         return m_game.field_count() + m_game.component_count();

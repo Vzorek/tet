@@ -203,6 +203,17 @@ class BasicDevice {
     }
 
     /**
+     * @brief Game time at `local_ms`, a moment already past, such as when a neighbor was last heard.
+     *
+     * Unlike `game_time`, it is not raised to the time of the latest event, so it says how long ago that moment was in
+     * game time: a pause in between does not count.
+     */
+    std::uint32_t game_time_at(std::uint64_t local_ms) const {
+        return static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(m_register.timeline.elapsed(m_clock.now(local_ms)), UINT32_MAX));
+    }
+
+    /**
      * @brief Note the latest time in a recovered history.
      *
      * Recovered records were written before this boot: a new run starts an empty session of the journal, and a run

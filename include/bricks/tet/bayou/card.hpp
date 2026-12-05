@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <span>
+#include <string_view>
 
 namespace bricks::tet::bayou {
 
@@ -436,5 +437,41 @@ class CardStore {
         return plain_checksum(content, {header.run, header.card});
     }
 };
+
+/// A status's name, as a renderer learns why a card was refused (`Guest::refused`); "Ok" for `Ok`.
+constexpr std::string_view name(CardStore::Status status) {
+    using Status = CardStore::Status;
+
+    switch (status) {
+    case Status::Ok:
+        return "Ok";
+    case Status::Unsupported:
+        return "Unsupported";
+    case Status::Undersized:
+        return "Undersized";
+    case Status::Locked:
+        return "Locked";
+    case Status::Unreadable:
+        return "Unreadable";
+    case Status::Blank:
+        return "Blank";
+    case Status::WrongLayout:
+        return "WrongLayout";
+    case Status::WrongRun:
+        return "WrongRun";
+    case Status::WrongCard:
+        return "WrongCard";
+    case Status::NoState:
+        return "NoState";
+    case Status::Conflict:
+        return "Conflict";
+    case Status::Corrupt:
+        return "Corrupt";
+    case Status::Provisioned:
+        break;
+    }
+
+    return "Provisioned";
+}
 
 } // namespace bricks::tet::bayou

@@ -31,6 +31,14 @@
 
 namespace {
 
+/// Schwi's signal strength as the radio would report it: whole dBm, none if the backend gave none.
+std::optional<std::int8_t> dbm(double rssi) {
+    if (std::isnan(rssi))
+        return std::nullopt;
+
+    return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
+}
+
 using namespace bricks::tet::test;
 namespace tet = bricks::tet;
 namespace partial = tet::partial;
@@ -82,8 +90,8 @@ class CountingTransport {
         m_radio.register_callback(std::move(callback));
     }
 
-    void handle_radio_receive(const std::vector<std::byte>& payload) const {
-        m_radio.handle_radio_receive(payload);
+    void handle_radio_receive(const std::vector<std::byte>& payload, std::optional<std::int8_t> rssi) const {
+        m_radio.handle_radio_receive(payload, rssi);
     }
 
   private:
@@ -144,7 +152,8 @@ struct Resident {
     double loss = 0;
     std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag, as Node sent them; Flood's rebroadcasts not counted.
     std::size_t frames = 0;                   ///< All frames Node sent.
-    std::vector<std::vector<std::byte>> inbox; ///< Frames received since the last poll, on ns-3's radio.
+    /// Frames received since the last poll, on ns-3's radio, with their signal strength.
+    std::vector<std::pair<std::vector<std::byte>, std::optional<std::int8_t>>> inbox;
 
     explicit Resident(std::size_t i)
         : index(i), skew(1000 + 333'333 * i), random(i),
@@ -175,8 +184,9 @@ struct Resident {
             ++frames;
             router->send(packet(bytes), 0);
         };
-        router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+        router->register_callback([this](Packet received) {
+            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
+        });
     }
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
@@ -221,9 +231,9 @@ struct Field {
                     // On ns-3 like the firmware: a frame waits for the resident's loop, so neighbours that heard one
                     // frame do not all rebroadcast it in the same instant.
                     if (use_ns3)
-                        state.resident->inbox.push_back(event.payload);
+                        state.resident->inbox.emplace_back(event.payload, dbm(event.rssi));
                     else
-                        state.resident->transport.handle_radio_receive(event.payload);
+                        state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
                 }));
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -300,8 +310,8 @@ struct Field {
             for (std::size_t i = 0; i < count; ++i)
                 sim.at(schwi::Simulation::TimePoint{now + phase[i]}, nodes[i],
                        Act{.run = [this, i](std::uint64_t local) {
-                           for (const auto& frame : std::exchange(resident(i).inbox, {}))
-                               resident(i).transport.handle_radio_receive(frame);
+                           for (const auto& [frame, rssi] : std::exchange(resident(i).inbox, {}))
+                               resident(i).transport.handle_radio_receive(frame, rssi);
 
                            node(i).poll(local);
                        }});

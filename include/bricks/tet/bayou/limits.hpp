@@ -47,4 +47,10 @@ inline constexpr std::size_t card_payload_words = 5;
 /// Guest classes one host can run.
 inline constexpr std::size_t hosted_classes = 4;
 
+/// RAM of one device's neighbor table (`partial::Neighborhood::bytes`), sized from the setup when a run loads: a setup
+/// that needs more is refused. 8 KiB is 5 % of the ~160 KiB a board has free after loading a game; it holds 204
+/// neighbors that advertise two values (40 B each), or 113 that advertise six (72 B). See
+/// tet/docs/neighborhood-interactions.md#limits.
+inline constexpr std::size_t neighborhood_bytes = 8192;
+
 } // namespace bricks::tet::bayou::device_limits

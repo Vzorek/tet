@@ -3,7 +3,9 @@
 #include "bricks/events/concepts.hpp"
 #include "bricks/utility/typelist.hpp"
 
+#include <concepts>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -61,6 +63,28 @@ class HardError : public std::runtime_error {
     Error m_code;
 };
 
+/**
+ * @brief A kind of guest, a device without its own radio that visits a host. A union: each new kind adds a member.
+ */
+enum class GuestType : std::uint8_t {
+    Card, ///< An NFC card held to the host's reader.
+};
+
+constexpr std::string_view name(GuestType) {
+    return "card";
+}
+
+/**
+ * @brief A guest on this device's reader, as its renderer learns of it: plain arguments after `paused` and `now`.
+ *
+ * Presentation only; game rules never see it. See tet/docs/guests.md#rendering-a-visit.
+ */
+struct Guest {
+    GuestType type = GuestType::Card;
+    std::optional<std::uint32_t> id; ///< The card id from its header, once the host has read it.
+    std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
+};
+
 namespace detail {
 
 template <typename Event>
@@ -74,16 +98,18 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
  *
  * `Events` lists the hardware's event types, each named for the device adapter (`static constexpr std::string_view
  * name`); the hardware is their source (`on<Event>(handler)`). `apply` takes the renderer's result each render tick,
- * `error` takes the hard error instead while one lasts. See tet/docs/runtime.md#hardware.
+ * `error` takes the hard error instead while one lasts. `guest` says which kind of guest is on the device's reader, if
+ * any; hardware without a reader always says none. See tet/docs/runtime.md#hardware.
  */
 template <class H>
-concept Hardware = requires(H& hardware, typename H::State state, Error error) {
+concept Hardware = requires(H& hardware, const H& reader, typename H::State state, Error error) {
     typename H::Events;
     typename H::State;
     requires utility::type_list::all<typename H::Events, detail::named_event>;
     requires events::GeneratesEvents<H, typename H::Events>;
     hardware.apply(state);
     hardware.error(error);
+    { reader.guest() } -> std::same_as<std::optional<GuestType>>;
 };
 
 } // namespace bricks::tet
