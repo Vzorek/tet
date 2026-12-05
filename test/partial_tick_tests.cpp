@@ -127,7 +127,7 @@ struct Resident {
     /// The code and words of every `E` record, oldest first.
     std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> events() const {
         std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> out;
-        std::array<std::uint32_t, partial::LocalRecords::max_record_bytes> words{};
+        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] == partial::LocalRecords::event_kind) {
@@ -164,7 +164,7 @@ struct Resident {
     std::vector<Run> runs() const {
         std::vector<Run> out;
         std::array<partial::LocalRecords::Firing, 8> firings{};
-        std::array<std::uint32_t, partial::LocalRecords::max_record_bytes> words{};
+        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] != partial::LocalRecords::run_kind)
@@ -185,7 +185,7 @@ struct Resident {
     /// The words of the newest `N` record.
     std::vector<std::uint32_t> last_notice() const {
         std::vector<std::uint32_t> out;
-        std::array<std::uint32_t, partial::LocalRecords::max_record_bytes> words{};
+        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records(
             [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {

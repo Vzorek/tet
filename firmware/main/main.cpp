@@ -53,6 +53,8 @@ void on_allocation_failed(std::size_t, std::uint32_t, const char*) {
 
 using Transport = bricks::disnet::esp_now::EspNow;
 using Router = bricks::disnet::Flood<Transport>;
+// ESP-NOW v2 (ESP-IDF 6.1 sends up to 1470 bytes per frame without configuration): every tet frame fits one datagram.
+static_assert(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes);
 using Packet = bricks::disnet::TransportPacket<Transport::Address>;
 using bricks::tet::Device;
 
@@ -128,6 +130,16 @@ void init_radio() {
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(radio_power));
 
     ESP_ERROR_CHECK(esp_now_init());
+
+    // Tet frames are up to 1447 bytes: v1's 250 would cut them.
+    std::uint32_t version = 0;
+    ESP_ERROR_CHECK(esp_now_get_version(&version));
+
+    if (version < 2) {
+        std::printf("TET FAIL ESP-NOW v%u; tet needs v2\n", static_cast<unsigned>(version));
+        std::abort();
+    }
+
     esp_now_peer_info_t peer{};
     std::memset(peer.peer_addr, 0xFF, sizeof(peer.peer_addr));
     peer.channel = radio_channel;

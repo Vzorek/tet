@@ -166,11 +166,11 @@ player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(100
   assert.deepEqual(frameProblems(games!, "partial"), []);
   const draw = operation(games!, "draw");
   const wide = { ...draw.captures![1]!, max: 0xffff_ffff };
-  // 34 more u32 values (5 bytes each) are 184 bytes of words: two over the frame.
-  draw.captures = [...draw.captures!, ...Array.from({ length: 34 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
+  // 287 more u32 values (5 bytes each) are 1,449 bytes of words: four over the frame.
+  draw.captures = [...draw.captures!, ...Array.from({ length: 287 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
   assert.deepEqual(frameProblems(games!, "partial").map(item => item.message),
-    ["Event player.draw in its journal record may take 186 bytes (2 fixed + 184 for inputs, recorded reads and game time); " +
-      "one radio frame holds 184."]);
+    ["Event player.draw in its journal record may take 1451 bytes (2 fixed + 1449 for inputs, recorded reads and game time); " +
+      "one radio frame holds 1447."]);
 });
 
 test("the charging example builds, with its encounter events out of the device adapter's reach", async () => {

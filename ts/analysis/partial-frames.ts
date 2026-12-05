@@ -8,8 +8,11 @@ import type { Capture, NativeGame } from "./native-model.js";
  * constants are; `partial-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`partial/frames.hpp`).
  */
 export const partialFrames = {
-  /** One Disnet datagram: a 192-byte frame less 8 bytes of transport header. */
-  datagramBytes: 184,
+  /**
+   * One datagram: ESP-NOW v2's 1470 bytes less disnet's 16-byte EspNow and 7-byte Flood headers (`max_datagram_bytes`
+   * in tet/include/bricks/tet/bayou/codec.hpp).
+   */
+  datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u8 event code. */
   eventFixedBytes: 2,
   /** Journal record `N`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */

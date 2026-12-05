@@ -76,7 +76,8 @@ Bytes ack(std::uint32_t run, std::uint32_t owner, std::uint32_t sequence) {
 /// The oldest unacknowledged event and as many following as fit, sent at once, then after 1 s doubling to 8 s; each
 /// timed-out resend is a miss for the Flood TTL, something new is not.
 void window_backoff_and_misses() {
-    Events events(40);
+    // 300-byte events take two length bytes each: four fit one datagram, five would not.
+    Events events(300);
     tet::Uplink uplink;
     tet::FloodTtl flood;
     flood.adapt(true);
@@ -89,7 +90,7 @@ void window_backoff_and_misses() {
     uplink.sooner();
     const auto first = sent(uplink, 0, out);
     require(first && first->run == 7 && first->owner == 3 && first->first == 1, "from the oldest event");
-    require(first->count == 4 && first->events[3].size() == 40 && first->events[3][0] == 4, "four of 40 bytes fit");
+    require(first->count == 4 && first->events[3].size() == 300 && first->events[3][0] == 4, "four of 300 bytes fit");
 
     require(!sent(uplink, 999, out), "the first retry waits 1 s");
     require(sent(uplink, 1000, out) && flood._raised == 0, "a timed-out resend is one miss");
@@ -126,7 +127,7 @@ void cumulative_acks() {
 /// While streaming, each frame continues after the last, back to the oldest after the newest, every second, with no
 /// misses.
 void streaming() {
-    Events events(60);
+    Events events(600);
     tet::Uplink uplink;
     tet::FloodTtl flood;
     flood.adapt(true);

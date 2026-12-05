@@ -48,7 +48,7 @@ constexpr auto device_ram =
     sizeof(Replica) + sizeof(DeviceJournal) + sizeof(Chronicler) + sizeof(Link) + Link::max_packet_bytes;
 static_assert(root_ram < 60 * 1024 && device_ram < 60 * 1024);
 static_assert(Link::max_packet_bytes <= Router::max_payload_size);
-static_assert(Link::max_packet_bytes + radio_headers <= 192);
+static_assert(Link::max_packet_bytes <= bayou::link_datagram_bytes);
 
 bool resolve_setup(std::span<std::uint32_t, player::setup_word_count> words) {
     constexpr std::array<bayou::SetupEntry, 1> root_row{{{.key = 1, .value = 2026}}};

@@ -90,7 +90,8 @@ class Node {
      * @param hardware The device's hardware: its events are bound here, and it is handed every render tick's result.
      * @param mac Identity of this device.
      * @param device_type Device type, which selects the device adapter.
-     * @param limit Largest packet the transport can carry; the same on all residents.
+     * @param limit Largest packet the transport can carry, at least `bayou::link_datagram_bytes`; the same on all
+     * residents.
      * @param random Source of random numbers.
      * @param root_capability Local hardware capability; affects only root commands, never peer admission.
      */
@@ -104,8 +105,8 @@ class Node {
           m_device(storage.journal, mac, limit, is_root, m_random,
                    [this](std::uint64_t session) { authorize_root_session(session); }),
           m_airtime(limit) {
-        if (limit < bayou::SessionLink::max_packet_bytes)
-            throw std::runtime_error("transport cannot fit one Bayou record");
+        if (limit < bayou::link_datagram_bytes)
+            throw std::runtime_error("transport cannot carry one tet datagram");
 
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");

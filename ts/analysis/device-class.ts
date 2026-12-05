@@ -7,20 +7,21 @@ import {
   type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RootNotification, type SetupKey, type Target,
 } from "./native-model.js";
-import { frameProblems } from "./partial-frames.js";
+import { frameProblems, partialFrames } from "./partial-frames.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
 
 const maxEntries = 32;
 const maxElements = 64;
-// In a 192-byte frame, 8 bytes of Disnet framing, 9 bytes of link envelope
-// and 48 bytes of fixed worst-case codec overhead leave 25 u32 words, including the opcode.
-// Games with a full root only: in a game with a partial root, the limit is the one-frame size check (GAME1013).
+// Games with a full root only: the owner link's bound on one operation's recorded words, set when its datagram held
+// 184 bytes (9 of link envelope and 48 of worst-case codec overhead left 25 u32 words with the opcode). The runtime's
+// 8-word slot (`deviceLimits.payloadWords`) is lower still. In a game with a partial root, the limit is the one-frame size
+// check (GAME1013).
 const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
 /** A KeyedCounter has one slot per value of its setup key's range. */
 const maxKeyedSlots = 16;
 /** Request or notification data: no element fits a frame past one byte each. */
-const maxDataElements = 184;
+const maxDataElements = partialFrames.datagramBytes;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
 export const minScheduleDelay = 1000;
 /** Game-wide neighborhood timing without `definePackage({ neighborhood })`: the state carrier's former constants. */

@@ -1,6 +1,7 @@
 // Airtime: one token bucket for every frame a resident sends, asked in fixed priority, with a guaranteed share for the
 // object transfer.
 #include "bricks/tet/airtime.hpp"
+#include "bricks/tet/bayou/owner_link.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -72,8 +73,22 @@ class Beacon final : public Airtime::Source {
     std::uint64_t m_next_ms = 0;
 };
 
+/// Frames of `bytes` each, without end.
+class Wide final : public Airtime::Source {
+  public:
+    explicit Wide(std::size_t bytes) : m_bytes(bytes) {}
+
+    std::optional<Airtime::Frame> poll(std::uint64_t, std::span<std::uint8_t> output) override {
+        std::fill_n(output.begin(), m_bytes, std::uint8_t{'w'});
+        return Airtime::Frame{.bytes = m_bytes};
+    }
+
+  private:
+    std::size_t m_bytes;
+};
+
 struct Resident {
-    Airtime airtime{184};
+    Airtime airtime{bricks::tet::bayou::link_datagram_bytes};
     std::vector<std::uint8_t> sent;
     std::vector<bool> flooded;
     std::vector<std::uint8_t> ttls; ///< The TTL of each frame sent by Flood.
@@ -178,6 +193,37 @@ void flood_ttl_adapts() {
     require(resident.ttls == std::vector<std::uint8_t>{10}, "Airtime sends by Flood with the adapting TTL");
 }
 
+/// A token pays for 250 bytes: a full datagram costs six, so such frames go out at 4/6 a second, the bucket going
+/// into debt for each and paying it back before the next.
+void large_frames_cost_tokens() {
+    Resident resident;
+    require(resident.airtime.tokens(1) == 1 && resident.airtime.tokens(250) == 1 && resident.airtime.tokens(251) == 2 &&
+                resident.airtime.tokens(bricks::tet::bayou::link_datagram_bytes) == 6,
+            "a frame costs a token per 250 bytes, at least one");
+
+    Wide wide(bricks::tet::bayou::link_datagram_bytes);
+    resident.airtime.attach(wide, Priority::Session);
+    resident.airtime.poll(0);
+    require(resident.sent.size() == 1, "a full bucket sends one datagram and goes into debt");
+
+    resident.run(20, 60'000);
+    const auto sent = resident.sent.size();
+    require(sent >= 40 && sent <= 42, "then two datagrams every three seconds");
+    require(resident.airtime.bytes(wide) == sent * bricks::tet::bayou::link_datagram_bytes &&
+                resident.airtime.total_bytes() == resident.airtime.bytes(wide),
+            "bytes are counted per source");
+
+    // A small frame waits for the debt like any other: the budget is airtime, not frames.
+    Resident mixed;
+    Wide large(bricks::tet::bayou::link_datagram_bytes);
+    Queue small('s', 4);
+    mixed.airtime.attach(large, Priority::Command);
+    mixed.airtime.attach(small, Priority::Session);
+    mixed.airtime.poll(0);
+    mixed.airtime.poll(20);
+    require(mixed.sent.size() == 1 && mixed.sent[0] == 'w', "after a large frame nothing goes out until the debt is paid");
+}
+
 void idle_tokens_are_kept() {
     Resident resident;
     Queue later('l', 0);
@@ -253,6 +299,7 @@ void detach_and_slots() {
 
 int main() {
     burst_then_rate();
+    large_frames_cost_tokens();
     priority_and_routing();
     idle_tokens_are_kept();
     transfer_gets_one_in_four();

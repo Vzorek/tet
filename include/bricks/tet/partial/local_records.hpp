@@ -4,6 +4,7 @@
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/transactions.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -40,11 +41,16 @@ struct LocalRecords {
     static constexpr std::uint8_t close_kind = 'F';
     static constexpr std::uint8_t snapshot_version = 3;
     static constexpr std::size_t state_words = 64;
+    /// A record holds what one datagram carries; Chronicler's records may be larger (about 4 KiB on 4 KiB sectors).
     static constexpr std::size_t max_record_bytes = frame_bytes;
+    /// Words one record decodes to after its fixed fields; `device_limits::record_words`, which the build checks.
+    static constexpr std::size_t max_record_words = bayou::device_limits::record_words;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + 5 + 1 + Outbox::max_data_bytes;
     /// Kind, version, five counters, the clock, a count and 64 state words; without transaction tables.
     static constexpr std::size_t max_snapshot_bytes = 2 + 6 * 5 + 1 + state_words * 5;
+    /// One record's bytes: the largest of a frame's and a snapshot's.
+    static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
 
     struct Event {
         std::uint8_t code = 0;
@@ -108,7 +114,7 @@ struct LocalRecords {
         std::vector<Transactions::Resolved> resolved{};
     };
 
-    using Bytes = std::array<std::uint8_t, max_snapshot_bytes>;
+    using Bytes = std::array<std::uint8_t, buffer_bytes>;
 
     /// An event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
     static std::span<const std::uint8_t> encode(const Event& event, Bytes& out) {
@@ -188,8 +194,8 @@ struct LocalRecords {
         bayou::detail::PacketWriter writer(out);
         bool fits = writer.byte(request_kind) && writer.number(request.sequence) && writer.byte(request.type);
 
-        for (std::size_t i = 0; i < request.bytes; ++i)
-            fits = fits && writer.byte(request.data[i]);
+        for (const auto byte : request.data)
+            fits = fits && writer.byte(byte);
 
         return done(fits, out, writer.size());
     }
@@ -342,7 +348,7 @@ struct LocalRecords {
         bayou::detail::PacketReader reader(body(bytes, request_kind));
         std::uint32_t sequence = 0;
         std::uint8_t type = 0;
-        std::array<std::uint32_t, max_record_bytes> words{};
+        std::array<std::uint32_t, max_record_words> words{};
 
         if (!reader.number(sequence) || !reader.byte(type))
             throw std::runtime_error("malformed request record");

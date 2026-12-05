@@ -107,7 +107,7 @@ void message_frames() {
     const auto bytes = encode(request);
     require(bytes.size() == request.bytes(), "bytes() is the encoded size");
     const auto read = partial::RequestFrame::read(bytes, types);
-    require(read && read->owner == 9 && read->first == 5 && read->requests.count == 3, "a request frame round-trips");
+    require(read && read->owner == 9 && read->first == 5 && read->requests.count() == 3, "a request frame round-trips");
     require(read->requests.type(1) == 2 && std::ranges::equal(read->requests.data(1), std::array{7u, 300u, 1'000'000u}),
             "request data round-trip");
     refuses_cuts(bytes, [&](auto span) { return partial::RequestFrame::read(span, types); });
@@ -120,7 +120,7 @@ void message_frames() {
     require(notices.notices.add(2, std::array{1u, 2u, 3u}) && notices.notices.add(1, std::array{0u}), "notices fit");
     const auto notice_bytes = encode(notices);
     const auto notices_read = partial::NoticesFrame::read(notice_bytes, types);
-    require(notices_read && notices_read->first == 11 && notices_read->notices.count == 2 &&
+    require(notices_read && notices_read->first == 11 && notices_read->notices.count() == 2 &&
                 std::ranges::equal(notices_read->notices.data(0), std::array{1u, 2u, 3u}),
             "a notices frame round-trips");
     refuses_cuts(notice_bytes, [&](auto span) { return partial::NoticesFrame::read(span, types); });

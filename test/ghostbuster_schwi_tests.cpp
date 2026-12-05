@@ -59,6 +59,8 @@ struct Resident {
     SchwiTransport transport;
     std::unique_ptr<Router> router;
     std::unique_ptr<Node> node;
+    std::size_t frames = 0, bytes = 0; ///< Frames this resident sent and their bytes, Flood's rebroadcasts not included.
+    double air = 0;                    ///< Their airtime in µs (`air_us`).
 
     explicit Resident(std::size_t i)
         : index(i), skew(1000 + 333'333 * i), random(i),
@@ -68,9 +70,13 @@ struct Resident {
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", Router::max_payload_size, index == Root, [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+            count(bytes);
             router->send(packet(bytes), ttl);
         };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 0); };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            count(bytes);
+            router->send(packet(bytes), 0);
+        };
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });
@@ -83,6 +89,12 @@ struct Resident {
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
         return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
+    }
+
+    void count(const std::vector<std::uint8_t>& sent) {
+        ++frames;
+        bytes += sent.size();
+        air += air_us(sent.size());
     }
 };
 
@@ -235,6 +247,16 @@ void play() {
         require(field.node(i).status() == Status::Loaded && field.node(i).partial(), "every device plays");
 
     require(field.pack(Pat, "charge") == 60, "nothing drains before the run starts");
+
+    // The air is measured from the start, after the download.
+    const auto started = field.now;
+    std::vector<std::array<double, 3>> before;
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        const auto& resident = field.resident(i);
+        before.push_back({static_cast<double>(resident.frames), static_cast<double>(resident.bytes), resident.air});
+    }
+
     field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
     field.pass(10'000ms);
     require(about(field.pack(Pat, "charge"), 50) && about(field.pack(Quin, "charge"), 50), "one a second drained");
@@ -280,6 +302,20 @@ void play() {
 
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");
+
+    // What each device sent in the whole scenario, per minute; Flood's rebroadcasts not included.
+    const auto minutes = static_cast<double>((field.now - started).count()) / 60'000.0;
+    std::cout << "play, per device per minute over " << (field.now - started).count() / 1000
+              << " s from the start (frames, bytes, airtime ms):";
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        const auto& resident = field.resident(i);
+        std::cout << " " << i << "=" << static_cast<int>((resident.frames - before[i][0]) / minutes) << "/"
+                  << static_cast<int>((resident.bytes - before[i][1]) / minutes) << "/"
+                  << static_cast<int>((resident.air - before[i][2]) / minutes / 1000);
+    }
+
+    std::cout << "\n";
 }
 
 /// A device's state word `word`, as its own play holds it.

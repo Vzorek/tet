@@ -467,8 +467,11 @@ void publications_share_the_budget() {
         previous = time;
     }
 
+    std::cout << "shared budget: " << own << " own, " << carried << " carried, " << published << " publication frames\n";
     require(carried > 0 && published > 0, "relaying and publications both get turns");
-    require(own + 1 >= carried + published, "histories keep at least every other packet");
+    // The owner's ten events and their seals take fewer frames than they did in 184-byte datagrams, so its history
+    // runs out of packets before the others do (12 own, 6 carried and 5 publication frames then; 10, 6 and 6 now).
+    require(own + 2 >= carried + published, "histories keep about every other packet");
     field.pass(40'000ms);
     require(field.node(Root).owner(field.owner(Relaying))->progress().committed == 10,
             "the relaying resident's own events commit");

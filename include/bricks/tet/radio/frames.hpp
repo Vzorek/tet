@@ -37,16 +37,19 @@ inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or notice numbe
 /**
  * @brief `0xc1`: an owner's unacknowledged events from `first` on, by Flood to the root.
  *
- * Each event is a length byte and its bytes, which only the game type reads: a request of a game with a partial root, a
- * Bayou operation. Reading keeps views into the frame's bytes.
+ * Each event is its length as a varint and its bytes, which only the game type reads: a request of a game with a
+ * partial root, a Bayou operation. Reading keeps views into the frame's bytes.
  */
 struct UplinkFrame {
     static constexpr std::uint8_t tag = 0xc1;
     /// Tag, run, owner, first sequence and the event count, worst case.
     static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + sequence_bytes + 1;
-    /// The most bytes one event has: alone in a frame.
-    static constexpr std::size_t max_event_bytes = frame_bytes - header_bytes - 1;
-    static constexpr std::size_t max_events = (frame_bytes - header_bytes) / 2;
+    /// The most bytes one event has: alone in a frame, after its length's two bytes.
+    static constexpr std::size_t max_event_bytes = frame_bytes - header_bytes - 2;
+    /// Events of one frame: a frame of more is refused, and a sender stops there. Far above the 8 requests an outbox
+    /// holds, and it keeps the views of a read frame at 1 KiB (2 KiB on a 64-bit host).
+    static constexpr std::size_t max_events = 128;
+    static_assert(max_event_bytes < 16'384, "an event's length takes at most two varint bytes");
 
     std::uint32_t run = 0;
     std::uint32_t owner = 0;
@@ -69,17 +72,18 @@ struct UplinkFrame {
             !reader.number(out.first) || out.first == 0 || !reader.byte(out.count) || out.count > max_events)
             return std::nullopt;
 
-        auto rest = bytes.subspan(bytes.size() - reader.remaining());
-
         for (std::size_t i = 0; i < out.count; ++i) {
-            if (rest.empty() || rest[0] == 0 || rest[0] >= rest.size())
+            std::uint32_t length = 0;
+
+            if (!reader.number(length) || length == 0 || length > reader.remaining())
                 return std::nullopt;
 
-            out.events[i] = rest.subspan(1, rest[0]);
-            rest = rest.subspan(1 + rest[0]);
+            const auto at = bytes.size() - reader.remaining();
+            out.events[i] = bytes.subspan(at, length);
+            reader = bayou::detail::PacketReader(bytes.subspan(at + length));
         }
 
-        if (!rest.empty())
+        if (!reader.done())
             return std::nullopt;
 
         return out;

@@ -35,9 +35,11 @@ constexpr Application<unsigned, Payload> app{
     .reconcile = nullptr,
 };
 
-static_assert(link_datagram_bytes == 184);
-static_assert(OwnerLink<25>::max_packet_bytes + link_transport_header_bytes <= link_frame_bytes);
-static_assert(Envelope::header_bytes + PacketCodec<2, 26>::max_packet_bytes > link_datagram_bytes);
+static_assert(link_datagram_bytes == max_datagram_bytes);
+static_assert(OwnerLink<25>::max_packet_bytes <= link_datagram_bytes);
+// With the link envelope, 278 words of two members' operations fill the datagram exactly; one more would not fit.
+static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_packet_bytes == link_datagram_bytes);
+static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_operation_bytes + 5 > link_datagram_bytes);
 
 std::span<const std::uint8_t> frame(Scratch& scratch, const Store::OperationType& operation, LinkAddress address,
                                     std::uint32_t epoch = alpha_epoch.epoch) {

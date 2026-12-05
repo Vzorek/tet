@@ -4,11 +4,9 @@
 
 namespace bricks::tet::bayou {
 
-// The frame budget includes the router header. Transports with more
-// framing overhead can supply a smaller DatagramBytes to the link.
-inline constexpr std::size_t link_frame_bytes = 192;
-inline constexpr std::size_t link_transport_header_bytes = 8;
-inline constexpr std::size_t link_datagram_bytes = link_frame_bytes - link_transport_header_bytes;
+/// Every tet frame fits one datagram; transports with more framing overhead can supply a smaller DatagramBytes to the
+/// link.
+inline constexpr std::size_t link_datagram_bytes = max_datagram_bytes;
 
 struct LinkAddress {
     std::uint32_t owner;

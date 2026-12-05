@@ -1,5 +1,5 @@
 import type ts from "typescript";
-import type { NativeGame, RootRequest } from "./native-model.js";
+import type { Capture, NativeGame, RootRequest } from "./native-model.js";
 import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
 
 /**
@@ -16,8 +16,11 @@ export const deviceLimits = {
   payloadWords: 8,
   /** Capture definitions over all events of one class. */
   captures: 64,
-  /** Partial-root runtime: words of one record after its code (inputs, reads, game time); the frame check keeps within it. */
-  recordWords: 182,
+  /**
+   * Partial-root runtime: words of one record after its code (inputs, reads, game time; a reaction's or request's data).
+   * Checked besides the frame's bytes: a datagram's one-byte varints would decode to 1,445 words.
+   */
+  recordWords: 255,
   /** Partial-root runtime: slots of one KeyedCounter. */
   keyedSlots: 16,
 } as const;
@@ -77,8 +80,8 @@ export function deviceLimitProblems(
 }
 
 /**
- * The partial-root runtime's per-class limits. A record's size is the one-frame check's (GAME1013), which also keeps it
- * within `recordWords`; instead the class's own LVar component words share the state with its scalar fields, and
+ * The partial-root runtime's per-class limits. A record's bytes are the one-frame check's (GAME1013) and its words are
+ * checked here against `recordWords`; the class's own LVar component words share the state with its scalar fields, and
  * request rules and reactions are handler entries with captures, like events.
  */
 function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]): DeviceLimitProblem[] {
@@ -102,5 +105,20 @@ function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]
     parts.reduce((sum, part) => sum + part.captures.length, 0);
   over(captures, deviceLimits.captures, "captures in all events, request rules, reactions and transaction rules");
   over(messageLayouts(game, requests).length, deviceLimits.captures, "data groups in the requests it sends and notifications it emits");
+  // A record decodes into `recordWords` words, whatever bytes they take: the frame check bounds bytes only.
+  const words = (captures: readonly Capture[]) => captures.reduce((sum, item) => sum + (item.payloadWord ? item.count : 0), 0);
+  const record = (count: number, what: string, node?: ts.Node) => {
+    if (count > deviceLimits.recordWords) {
+      problems.push({ node, message: `${what} records ${count} words; a device's record holds at most ${deviceLimits.recordWords}` });
+    }
+  };
+  for (const operation of game.operations) {
+    record(words(operation.captures ?? []) + (operation.timed ? 1 : 0), `Event ${name}.${operation.name}`, operation.sourceNode);
+  }
+  for (const reaction of reactions) {
+    const note = notifications.find(item => item.code === reaction.notification)!;
+    record(words([...note.data, ...reaction.physical ?? []]), `The reaction of ${name} to "${note.name}"`, reaction.sourceNode);
+  }
+  for (const rule of rules) record(words(rule.captures), `Request "${rule.name}"`, rule.sourceNode);
   return problems;
 }

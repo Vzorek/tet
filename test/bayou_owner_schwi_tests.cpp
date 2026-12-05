@@ -73,9 +73,8 @@ struct Shot {
 constexpr auto application = player::bootstrap_application();
 
 static_assert(Link::max_packet_bytes <= Router::max_payload_size);
-static_assert(bayou::link_transport_header_bytes >= SchwiTransport::max_payload_size - Router::max_payload_size);
-static_assert(Shot::bytes + radio_headers <= bayou::link_frame_bytes);
-static_assert(Link::max_packet_bytes + radio_headers <= 192);
+static_assert(Shot::bytes <= bayou::link_datagram_bytes);
+static_assert(Link::max_packet_bytes <= bayou::link_datagram_bytes);
 
 struct History {
     bayou::Epoch<2> epoch;
@@ -204,7 +203,7 @@ struct Resident {
     }
 
     void send(std::uint32_t target, std::span<const std::uint8_t> bytes) {
-        require(bytes.size() + radio_headers <= 192 && (!last_send || now - *last_send >= interval),
+        require(bytes.size() <= bayou::link_datagram_bytes && (!last_send || now - *last_send >= interval),
                 "all traffic shares the resident send limit and fits one frame");
         last_send = now;
         peak = std::max(peak, bytes.size() + radio_headers);

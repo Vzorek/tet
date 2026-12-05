@@ -131,7 +131,7 @@ struct Resident {
     std::vector<std::vector<std::uint8_t>> nearby;
 
     explicit Resident(std::uint64_t mac, std::string device_type = "generic") {
-        node = std::make_unique<Node>(flash.storage(), mac, std::move(device_type), 184, false, [] { return 5; });
+        node = std::make_unique<Node>(flash.storage(), mac, std::move(device_type), tet::bayou::link_datagram_bytes, false, [] { return 5; });
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { nearby.push_back(bytes); };
     }
 
@@ -326,7 +326,7 @@ void superseded_packages_must_be_rebuilt(const Packages& packages) {
     require(resident.node->status() == Status::Failed && resident.node->problem() == rebuild, "a resident refuses it");
 
     Flash flash;
-    Node root(flash.storage(), root_mac, "generic", 184, true, [] { return 7; });
+    Node root(flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; });
     root.library().put(old);
     const auto root_setup =
         root.library().put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
@@ -369,7 +369,7 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
 
 void the_root_validates_setups(const Packages& packages) {
     Flash flash;
-    Node root(flash.storage(), root_mac, "generic", 184, true, [] { return 7; });
+    Node root(flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; });
     const auto game = root.library().put(packages.partial);
     const auto items = root.library().items().size();
     const auto ghost =
@@ -435,7 +435,7 @@ struct Pair {
                                                            .total_arena_bytes = bayou::SessionGame::arena_bytes});
 
         root = std::make_unique<Node>(
-            root_flash.storage(), root_mac, "generic", 184, true, [] { return 7; },
+            root_flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; },
             full ? tet::RootType::Full : tet::RootType::Partial, services);
         root->library().put(game);
         wire(*root, [this](const std::vector<std::uint8_t>& bytes) {
@@ -445,7 +445,7 @@ struct Pair {
 
     void boot_player() {
         player.reset();
-        player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", 184, false, [] { return 9; });
+        player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         wire(*player, [this](const std::vector<std::uint8_t>& bytes) {
             if (root)
                 root->receive(player_mac, bytes, now);
@@ -629,7 +629,7 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
         std::copy(control.bytes.begin(), control.bytes.end(), flash.journal.bytes.begin());
     }
 
-    const auto boot = [&] { Node(flash.storage(), player_mac, "generic", 184, false, [] { return 1; }); };
+    const auto boot = [&] { Node(flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 1; }); };
     require(refusal(boot) == "unsupported run-control journal; clear legacy storage explicitly",
             "legacy storage is refused, not wiped");
 
@@ -651,7 +651,7 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     flash.journal.readonly = false;
     Node::clear_legacy_run_control(flash.storage(), false);
     {
-        Node node(flash.storage(), player_mac, "generic", 184, false, [] { return 1; });
+        Node node(flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 1; });
         require(node.device().state().seq == 0 && node.status() == Status::Idle, "cleared storage boots blank");
         require(node.library().contains(game), "the library is kept");
         node.receive(root_mac, command(4, 99, 4), 0);

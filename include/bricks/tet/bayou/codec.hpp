@@ -12,6 +12,9 @@ namespace bricks::tet::bayou {
 
 template <std::size_t Words> using WordPayload = std::array<std::uint32_t, Words>;
 
+/// One datagram: ESP-NOW v2's 1470-byte payload (`ESP_NOW_MAX_DATA_LEN_V2`) less disnet's `EspNow` header (source,
+/// target, sequence: 16) and `Flood` header (TTL, origin: 7), `Flood<EspNow>::max_payload_size` on the firmware. Every
+/// tet frame fits it (tet/docs/radio.md#the-datagram).
 inline constexpr std::size_t max_datagram_bytes = 1447;
 
 namespace detail {

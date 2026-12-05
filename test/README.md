@@ -264,7 +264,7 @@ built on demand), and a full journal that acks nothing and reports it; recovery 
 256th record (a request or a root event) triggers the snapshot, no notices pushed again on
 replay, 257 owners with the highest ids kept with no device limit and restored from the
 snapshot, a snapshot that outgrows one journal record (at 1,536 owners) stopping the root
-with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 25 owners per frame; `NoticeFeed`'s push,
+with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 205 owners per frame; `NoticeFeed`'s push,
 in-order apply, gap fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the
 register head's encoding, including a packet without it.
 

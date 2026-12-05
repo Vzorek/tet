@@ -121,14 +121,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
             return false;
 
         // A request this class has no rule for drops the whole frame, so nothing applies past it.
-        const auto frame = RequestFrame::read(bytes, m_requests);
+        auto& frame = m_frame;
 
-        if (!frame || frame->run != m_run)
+        if (!RequestFrame::read(bytes, m_requests, frame) || frame.run != m_run)
             return true;
 
-        for (std::size_t i = 0; i < frame->requests.count; ++i) {
-            const auto result = request(frame->owner, frame->first + static_cast<std::uint32_t>(i),
-                                        frame->requests.type(i), frame->requests.data(i));
+        for (std::size_t i = 0; i < frame.requests.count(); ++i) {
+            const auto result = request(frame.owner, frame.first + static_cast<std::uint32_t>(i),
+                                        frame.requests.type(i), frame.requests.data(i));
 
             if (result == Result::Gap || result == Result::Full)
                 break;
@@ -381,6 +381,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     mutable std::optional<std::uint32_t> m_unindexed;
     std::array<std::uint32_t, Game::record_words> m_words{};
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
+    RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
     /// One journal record: what is appended, and what a notice lookup reads back.
     mutable std::vector<std::uint8_t> m_buffer;

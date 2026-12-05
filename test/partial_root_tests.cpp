@@ -462,7 +462,9 @@ void ack_batch() {
     tet::AckBatch acks;
     acks.open(9);
 
-    for (std::uint32_t owner = 1; owner <= 30; ++owner)
+    static_assert(tet::AckFrame::max_owners == 205);
+
+    for (std::uint32_t owner = 1; owner <= tet::AckFrame::max_owners + 5; ++owner)
         acks.add(owner, owner);
 
     acks.add(1, 5);
@@ -470,7 +472,7 @@ void ack_batch() {
     bool nearby = true;
     const auto first = tet::AckFrame::read(*sent(acks, 0, &nearby));
     require(!nearby && first && first->count == tet::AckFrame::max_owners && first->acked[0].sequence == 5,
-            "by Flood, 25 owners, the highest sequence each");
+            "by Flood, 205 owners, the highest sequence each");
     const auto second = tet::AckFrame::read(*sent(acks, 0));
     require(second && second->count == 5 && !sent(acks, 0), "the rest, then nothing");
 

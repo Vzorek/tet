@@ -277,39 +277,34 @@ export default definePackage({ classes: [root, p] });\n`);
   }
 });
 
-test("frame sizes are checked from declared ranges, with exact bytes (GAME1013)", async () => {
+test("frame sizes are checked from declared ranges, with exact bytes (GAME1013), and record words (GAME1005)", async () => {
   assert.deepEqual([0, 127, 128, 16_383, 16_384, 2 ** 21 - 1, 2 ** 21, 2 ** 28 - 1, 2 ** 28, 0xffff_ffff].map(varintBytes),
     [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
-  // 37 u32 inputs: 185 bytes plus the 2-byte record header.
-  const event = await build(`${player}const big = event.capture({ words: event.list(37, event.u32(0, 4294967295)) });
-player.registerEvent("big", big, player.state.health.set(1));
-export default definePackage({ classes: [player] });\n`);
-  const [tooBig] = errors(event.found);
-  assert.equal(tooBig.code, 1013);
-  assert.equal(tooBig.text, "Event player.big in its journal record may take 187 bytes (2 fixed + 185 for inputs, recorded " +
-    "reads and game time); one radio frame holds 184.");
-  assert.match(event.formatted, /error GAME1013/);
-  // 36 inputs fit: 182 bytes.
-  const fits = await build(`${player}const big = event.capture({ words: event.list(36, event.u32(0, 4294967295)) });
-player.registerEvent("big", big, player.state.health.set(1));
-export default definePackage({ classes: [player] });\n`);
-  assert.deepEqual(errors(fits.found).filter(item => item.code === 1013), []);
-  // A class's beacon: an index byte and a worst-case value per neighborhood field.
-  const fields = Array.from({ length: 28 }, (_, i) => `n${i}: neighborhood.number(0)`).join(", ");
+  // A request of 255 u32 words takes 1,275 bytes, within the frame, and as many words as a record holds.
+  const asking = (words: number) => build(`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
+export const ask = root.request("ask", event.capture({ big: event.list(${words}, event.u32(0, 4294967295)) }), root.state.open.set(0));
+${player}export default definePackage({ classes: [root, player] });\n`);
+  assert.deepEqual(errors((await asking(255)).found).map(item => item.text), []);
+  // One more is a word too many, though the bytes would fit.
+  const [tooMany] = errors((await asking(256)).found);
+  assert.equal(tooMany.code, 1005);
+  assert.equal(tooMany.text, "Request \"ask\" records 256 words; a device's record holds at most 255");
+  // A class's beacon: an index byte and a worst-case value per neighborhood field. A class has at most 32 scalar
+  // fields, 19 + 32 × 6 = 211 bytes, so a beacon always fits the datagram.
+  const fields = Array.from({ length: 32 }, (_, i) => `n${i}: neighborhood.number(0)`).join(", ");
   const beacon = await build(`const crowd = new DeviceClass("crowd", { state: object({ ${fields} }) });
 export default definePackage({ classes: [crowd] });\n`);
-  assert.deepEqual(errors(beacon.found).map(item => item.text), ["The beacon of class crowd in a 0xc0 state frame may take " +
-    "187 bytes (19 fixed + 168 for a field index and value per neighborhood field); one radio frame holds 184."]);
+  assert.deepEqual(errors(beacon.found).map(item => item.text), []);
 
   // Request and notification data are event inputs, lists included, limited only by the frame.
   const request = await build(`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
-export const told = root.notification("told", { big: event.list(35, event.u32(0, 4294967295)) });
-export const ask = root.request("ask", event.capture({ big: event.list(34, event.u32(0, 4294967295)) }), root.state.open.set(0));
+export const told = root.notification("told", { big: event.list(290, event.u32(0, 4294967295)) });
+export const ask = root.request("ask", event.capture({ big: event.list(290, event.u32(0, 4294967295)) }), root.state.open.set(0));
 ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(request.found).filter(item => item.code === 1013).map(item => [item.at.split("(")[0], item.text]), [
-    ["root.notification", 'Notification "told" in a 0xc4 notices frame may take 188 bytes (13 fixed + 175 for its data); one radio frame holds 184.'],
-    ["root.notification", 'Notification "told" in a device\'s journal (N record) may take 187 bytes (12 fixed + 175 for its data); one radio frame holds 184.'],
-    ["root.request", 'Request "ask" in a 0xc1 request frame may take 186 bytes (16 fixed + 170 for its data); one radio frame holds 184.'],
+    ["root.notification", 'Notification "told" in a 0xc4 notices frame may take 1463 bytes (13 fixed + 1450 for its data); one radio frame holds 1447.'],
+    ["root.notification", 'Notification "told" in a device\'s journal (N record) may take 1462 bytes (12 fixed + 1450 for its data); one radio frame holds 1447.'],
+    ["root.request", 'Request "ask" in a 0xc1 request frame may take 1466 bytes (16 fixed + 1450 for its data); one radio frame holds 1447.'],
   ]);
   // Past 32 names, as long as the frame holds them.
   const names = Array.from({ length: 40 }, (_, i) => `d${i}: event.u32(0, 1)`).join(", ");
@@ -326,16 +321,17 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
     requests: [{ name: "ask", code: 1, captures: data(n), predicates: [], apply: [] }],
     package: { keys: [], environment: [], adapters: [], notifications: [{ name: "tell", code: 1, data: data(n), once: false }] },
   });
-  // The spec's limits: request data ≤ 168 bytes, notice data ≤ 171, a journal N record's data ≤ 177.
-  assert.deepEqual(frameProblems([game(33)], "partial").map(item => item.message), []);
-  assert.deepEqual(frameProblems([game(34)], "partial").map(item => item.message), [
-    'Request "ask" in a 0xc1 request frame may take 186 bytes (16 fixed + 170 for its data); one radio frame holds 184.',
+  // Request data ≤ 1,431 bytes, notice data ≤ 1,434, a journal N record's data ≤ 1,435.
+  assert.deepEqual(frameProblems([game(286)], "partial").map(item => item.message), []);
+  assert.deepEqual(frameProblems([game(287)], "partial").map(item => item.message), [
+    'Notification "tell" in a 0xc4 notices frame may take 1448 bytes (13 fixed + 1435 for its data); one radio frame holds 1447.',
+    'Request "ask" in a 0xc1 request frame may take 1451 bytes (16 fixed + 1435 for its data); one radio frame holds 1447.',
   ]);
-  // The N record carries the device's game time, so its data limit (172) is the notice frame's next neighbour.
-  assert.deepEqual(frameProblems([game(35)], "partial").map(item => item.message), [
-    'Notification "tell" in a 0xc4 notices frame may take 188 bytes (13 fixed + 175 for its data); one radio frame holds 184.',
-    'Notification "tell" in a device\'s journal (N record) may take 187 bytes (12 fixed + 175 for its data); one radio frame holds 184.',
-    'Request "ask" in a 0xc1 request frame may take 191 bytes (16 fixed + 175 for its data); one radio frame holds 184.',
+  // The N record carries the device's game time, so its data limit is one byte above the notice frame's.
+  assert.deepEqual(frameProblems([game(288)], "partial").map(item => item.message), [
+    'Notification "tell" in a 0xc4 notices frame may take 1453 bytes (13 fixed + 1440 for its data); one radio frame holds 1447.',
+    'Notification "tell" in a device\'s journal (N record) may take 1452 bytes (12 fixed + 1440 for its data); one radio frame holds 1447.',
+    'Request "ask" in a 0xc1 request frame may take 1456 bytes (16 fixed + 1440 for its data); one radio frame holds 1447.',
   ]);
   // A game with a full root keeps the notice row, and a reaction must fit the 8-word slot (GAME1005).
   const full = { ...game(7), requests: [] };
@@ -353,11 +349,13 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
 });
 
 test("the frame budget is the firmware's datagram", async () => {
-  const header = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/bayou/owner_link.hpp", import.meta.url)), "utf8");
-  const frame = Number(/link_frame_bytes = (\d+);/.exec(header)?.[1]);
-  const transport = Number(/link_transport_header_bytes = (\d+);/.exec(header)?.[1]);
-  assert.match(header, /link_datagram_bytes = link_frame_bytes - link_transport_header_bytes;/);
-  assert.equal(frame - transport, partialFrames.datagramBytes);
+  const read = (path: string) => readFile(fileURLToPath(new URL(`../../../${path}`, import.meta.url)), "utf8");
+  const codec = await read("include/bricks/tet/bayou/codec.hpp");
+  assert.equal(Number(/max_datagram_bytes = (\d+);/.exec(codec)?.[1]), partialFrames.datagramBytes);
+  assert.match(await read("include/bricks/tet/bayou/owner_link.hpp"), /link_datagram_bytes = max_datagram_bytes;/);
+  // The firmware asserts that its Flood over ESP-NOW carries exactly this.
+  assert.match(await read("firmware/main/main.cpp"),
+    /static_assert\(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes\);/);
   // The fixed bytes per frame are the C++ frames' (each also a static_assert there).
   const frames = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/partial/frames.hpp", import.meta.url)), "utf8");
   const constant = (name: string) => Number(new RegExp(`${name} = (\\d+);`).exec(frames)?.[1]);

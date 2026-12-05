@@ -69,7 +69,7 @@ std::vector<std::uint32_t> sequences(const Bytes& bytes) {
     require(frame.has_value(), "a request frame decodes");
     std::vector<std::uint32_t> out;
 
-    for (std::size_t i = 0; i < frame->requests.count; ++i)
+    for (std::size_t i = 0; i < frame->requests.count(); ++i)
         out.push_back(frame->first + static_cast<std::uint32_t>(i));
 
     return out;
@@ -135,7 +135,7 @@ DeviceJournal& started(std::optional<DeviceJournal>& journal, esp_partition_t& f
 void local_records() {
     using Records = partial::LocalRecords;
     Records::Bytes bytes;
-    std::array<std::uint32_t, Records::max_record_bytes> words{};
+    std::array<std::uint32_t, Records::max_record_words> words{};
 
     // Each record round-trips; words run to the record's end.
     const std::array data{5u, 70'000u, 1u};
@@ -149,14 +149,13 @@ void local_records() {
     auto request = *partial::Outbox::Request::make(1, data);
     request.sequence = 0xffffffffu;
     const auto back = Records::request(Records::encode(request, bytes));
-    require(back.sequence == request.sequence && back.type == 1 && back.words == 3 && back.bytes == request.bytes &&
+    require(back.sequence == request.sequence && back.type == 1 && back.words == 3 &&
                 back.data == request.data,
             "a request");
 
     // The worst cases: a request with the most data a frame carries, a snapshot of 64 words at their widest.
     partial::Outbox::Request largest{
-        .sequence = 0xffffffffu, .type = 255, .words = 33, .bytes = partial::Outbox::max_data_bytes};
-    largest.data.fill(0x7f);
+        .sequence = 0xffffffffu, .type = 255, .words = partial::Outbox::max_data_bytes, .data = Bytes(partial::Outbox::max_data_bytes, 0x7f)};
     require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
     Records::Snapshot worst{
         .next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu, .state_count = Records::state_words};

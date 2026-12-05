@@ -16,7 +16,7 @@ namespace bricks::tet {
  * @brief The root's acknowledgements waiting to go out, one per owner: the highest event sequence it holds.
  *
  * The root adds an owner only after the owner's event is durable, and again for a duplicate, so a resident whose ack
- * was lost hears it again. Both game types use it (tet/docs/radio.md). Up to 25 owners go in one `0xc2` frame, by
+ * was lost hears it again. Both game types use it (tet/docs/radio.md). Up to 205 owners go in one `0xc2` frame, by
  * Flood, so residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose
  * fixed blocks never move, and each owner's place in it is a `PerOwner` lookup, so there is no resident limit and no
  * scan. See tet/docs/radio.md#uplink.

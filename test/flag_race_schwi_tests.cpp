@@ -66,6 +66,8 @@ class CountingTransport {
     static constexpr std::size_t max_payload_size = SchwiTransport::max_payload_size;
 
     std::size_t _sent = 0;
+    std::size_t _bytes = 0; ///< Tet bytes of what it sent, without Flood's header.
+    double _air = 0;        ///< Airtime of what it sent, in µs (`air_us`).
 
     explicit CountingTransport(Address self) : m_radio(self) {}
 
@@ -82,7 +84,10 @@ class CountingTransport {
     }
 
     void send(Packet packet) {
+        const auto bytes = packet.payload.size() - (1 + sizeof(Address));
         ++_sent;
+        _bytes += bytes;
+        _air += air_us(bytes);
         m_radio.send(std::move(packet));
     }
 
@@ -952,10 +957,13 @@ void area(std::uint8_t ttl, std::uint8_t start) {
                               field.now, field.now + limit);
 
     // Measure the air from here: every resident plays.
-    std::vector<std::size_t> on_air(field.count), own(field.count);
+    std::vector<std::size_t> on_air(field.count), own(field.count), bytes_on_air(field.count);
+    std::vector<double> air_on_air(field.count);
 
     for (std::size_t i = 0; i < field.count; ++i) {
         on_air[i] = field.resident(i).transport._sent;
+        bytes_on_air[i] = field.resident(i).transport._bytes;
+        air_on_air[i] = field.resident(i).transport._air;
         own[i] = field.resident(i).frames;
     }
 
@@ -1095,18 +1103,24 @@ void area(std::uint8_t ttl, std::uint8_t start) {
         std::cout << line;
     }
 
-    std::size_t acks = 0, all_air = 0, raised = 0, lowered = 0;
+    std::size_t acks = 0, all_air = 0, raised = 0, lowered = 0, all_bytes = 0;
+    double all_us = 0;
 
     for (std::size_t i = 0; i < field.count; ++i) {
         acks += i != root && claimed[i];
         all_air += field.resident(i).transport._sent - on_air[i];
+        all_bytes += field.resident(i).transport._bytes - bytes_on_air[i];
+        all_us += field.resident(i).transport._air - air_on_air[i];
         raised += field.node(i).airtime().flood()._raised;
         lowered += field.node(i).airtime().flood()._lowered;
     }
 
     std::cout << "  root on air " << static_cast<double>(field.resident(root).transport._sent - on_air[root]) / seconds
               << "/s; all devices " << static_cast<double>(all_air) / seconds << " frames/s over " << seconds << " s; "
-              << acks << " of " << field.count - 1 << " claims acknowledged";
+              << acks << " of " << field.count - 1 << " claims acknowledged; per device per minute "
+              << static_cast<int>(static_cast<double>(all_air) / field.count / seconds * 60) << " frames, "
+              << static_cast<int>(static_cast<double>(all_bytes) / field.count / seconds * 60) << " B, "
+              << static_cast<int>(all_us / field.count / seconds * 60 / 1000) << " ms on air";
 
     if (!ttl)
         std::cout << "; root TTL " << int{field.node(root).airtime().flood().ttl()} << " at the end; TTLs raised "

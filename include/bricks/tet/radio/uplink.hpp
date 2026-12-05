@@ -4,6 +4,7 @@
 #include "bricks/tet/radio/frames.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -179,18 +180,23 @@ class Uplink final : public Airtime::Source {
         auto at = writer.size();
         std::uint8_t count = 0;
 
+        // Each event is written after two bytes kept for its length, then moved up if one byte holds it.
         for (auto sequence = first; sequence <= m_events->made() && count < UplinkFrame::max_events; ++sequence) {
-            if (at + 2 > output.size())
+            if (at + 3 > output.size())
                 break;
 
-            const auto room = std::min<std::size_t>(output.size() - at - 1, 255);
-            const auto bytes = m_events->write(sequence, output.subspan(at + 1, room));
+            const auto bytes = m_events->write(sequence, output.subspan(at + 2));
 
             if (!bytes || *bytes == 0)
                 break;
 
-            output[at] = static_cast<std::uint8_t>(*bytes);
-            at += 1 + *bytes;
+            const auto length = varint_bytes(static_cast<std::uint32_t>(*bytes));
+
+            if (length == 1)
+                std::memmove(output.data() + at + 1, output.data() + at + 2, *bytes);
+
+            bayou::detail::PacketWriter(output.subspan(at, length)).number(static_cast<std::uint32_t>(*bytes));
+            at += length + *bytes;
             ++count;
         }
 

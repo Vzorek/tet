@@ -111,11 +111,11 @@ int main(int argc, char** argv) {
                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
     Flash root_flash;
     std::array<Flash, 4> flash;
-    tet::test::Node root(root_flash.storage(), 11, "laptop", 184, true, [] { return 7; }, tet::RootType::Full, services);
+    tet::test::Node root(root_flash.storage(), 11, "laptop", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
     std::array<std::unique_ptr<tet::test::Node>, 4> routers;
 
     for (std::size_t i = 0; i < routers.size(); ++i)
-        routers[i] = std::make_unique<tet::test::Node>(flash[i].storage(), 21 + i, "generic", 184, false, [i] { return i; });
+        routers[i] = std::make_unique<tet::test::Node>(flash[i].storage(), 21 + i, "generic", tet::bayou::link_datagram_bytes, false, [i] { return i; });
 
     auto& [a, b, c, d] = routers;
     const auto owner = [](std::size_t router) { return static_cast<std::uint32_t>(2 + router); };

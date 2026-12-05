@@ -113,7 +113,7 @@ struct Resident {
     /// The code and words of the newest `E` record.
     std::pair<std::uint32_t, std::vector<std::uint32_t>> last_event() const {
         std::pair<std::uint32_t, std::vector<std::uint32_t>> out;
-        std::array<std::uint32_t, partial::LocalRecords::max_record_bytes> words{};
+        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records(
             [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {

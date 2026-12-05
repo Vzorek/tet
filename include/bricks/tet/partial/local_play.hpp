@@ -1495,7 +1495,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::size_t reserve = 0;
 
         for (std::size_t i = 0; i < m_staged.count; ++i)
-            reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].bytes + 3;
+            reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].data.size() + 3;
 
         close(now);
         return !m_full && append(bytes, std::min(reserve, m_journal.max_record_size()));
@@ -1652,7 +1652,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
         const auto after = from ? *from + 1 : 0;
         const auto start = std::min(after, boot.first_unsynced.value_or(after));
-        std::array<std::uint32_t, LocalRecords::max_record_bytes> words{};
+        std::array<std::uint32_t, LocalRecords::max_record_words> words{};
         std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(m_ticks.size(), 1));
 
         m_journal.records(

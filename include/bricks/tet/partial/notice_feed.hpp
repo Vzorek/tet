@@ -169,7 +169,7 @@ class NoticeFeed final : public Airtime::Source {
             frame = candidate;
         }
 
-        if (frame.notices.count == 0)
+        if (frame.notices.count() == 0)
             return std::nullopt;
 
         const auto written = frame.write(output);
@@ -246,15 +246,15 @@ class NoticeFeed final : public Airtime::Source {
         if (m_answer && m_answer->first == frame.first)
             m_answer.reset();
 
-        const auto last = frame.first + frame.notices.count - 1;
+        const auto last = frame.first + frame.notices.count() - 1;
 
-        if (frame.notices.count && last > m_head)
+        if (frame.notices.count() && last > m_head)
             m_head = last;
 
         if (!m_apply)
             return;
 
-        for (std::size_t i = 0; i < frame.notices.count; ++i) {
+        for (std::size_t i = 0; i < frame.notices.count(); ++i) {
             const Notice notice{.number = frame.first + static_cast<std::uint32_t>(i),
                                 .type = frame.notices.type(i),
                                 .data = {frame.notices.data(i).begin(), frame.notices.data(i).end()}};

@@ -262,7 +262,7 @@ class Field {
         auto services = bayou::file_root_services(_directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                                .total_arena_bytes = bayou::SessionGame::arena_bytes});
         _root = std::make_unique<tet::test::Node>(
-            _root_flash.storage(), root_mac, "laptop", 184, true, [this] { return ++_nonce; }, tet::RootType::Full,
+            _root_flash.storage(), root_mac, "laptop", tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; }, tet::RootType::Full,
             services);
         wire(*_root, [this](const auto& packet) {
             if (_a_linked)
@@ -274,7 +274,7 @@ class Field {
     }
 
     void boot(std::unique_ptr<tet::test::Node>& host, Flash& flash, std::uint64_t mac) {
-        host = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", 184, false, [mac] { return mac; });
+        host = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", tet::bayou::link_datagram_bytes, false, [mac] { return mac; });
         wire(*host, [this, mac](const auto& packet) {
             if (mac == a_mac ? _a_linked : _b_linked)
                 _root->receive(mac, packet, _now);

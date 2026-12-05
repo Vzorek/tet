@@ -15,11 +15,14 @@
 namespace bricks::tet {
 
 /// The budget of `Airtime`; the defaults: 4 frames/s per resident, a burst of 4, a transfer share of 1
-/// in 4.
+/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take.
 struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
     std::uint32_t burst = 4;
     std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
+    /// Bytes one token pays for: an ESP-NOW v1 frame, larger than every frame of the budget's time. A frame costs
+    /// ⌈bytes / token_bytes⌉ tokens, at least one (tet/docs/runtime.md#airtime).
+    std::size_t token_bytes = 250;
     FloodTtlConfig flood{};
 };
 
@@ -27,7 +30,8 @@ struct AirtimeConfig {
  * @brief The resident's only radio scheduler: one token bucket for every frame the resident sends.
  *
  * Tokens accrue at `Config::frames_per_second` up to `Config::burst`. While a token is free, sources are asked in
- * fixed priority for one frame each; the first that writes one spends the token. The object transfer is the last
+ * fixed priority for one frame each; the first that writes one spends a token per `Config::token_bytes` it has, at least
+ * one, and the bucket may go into debt for a large frame, which the following tokens pay back. The object transfer is the last
  * source and takes every token the others leave; while it has data it is also asked first at every
  * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
  * counted per source. Frames not sent to neighbours only go by Flood with the TTL of `flood()`. See
@@ -76,8 +80,8 @@ class Airtime {
      * @param limit Largest frame the transport carries.
      */
     explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_flood(config.flood), m_frame(limit) {
-        if (!config.frames_per_second || !config.burst || !config.transfer_share)
-            throw std::runtime_error("airtime needs a rate, a burst and a transfer share");
+        if (!config.frames_per_second || !config.burst || !config.transfer_share || !config.token_bytes)
+            throw std::runtime_error("airtime needs a rate, a burst, a transfer share and a token size");
     }
 
     Airtime(const Airtime&) = delete;
@@ -112,8 +116,14 @@ class Airtime {
         m_flood.poll(local_ms);
         refill(local_ms);
 
-        while (m_credit_ms >= period_ms() && next(local_ms, highest))
-            m_credit_ms -= period_ms();
+        while (m_credit_ms >= static_cast<std::int64_t>(period_ms())) {
+            const auto tokens = next(local_ms, highest);
+
+            if (!tokens)
+                break;
+
+            m_credit_ms -= static_cast<std::int64_t>(tokens * period_ms());
+        }
     }
 
     /// Frames a source has sent since it was attached; 0 for one never attached.
@@ -126,9 +136,29 @@ class Airtime {
         return 0;
     }
 
+    /// Bytes a source has sent since it was attached; 0 for one never attached.
+    std::size_t bytes(const Source& source) const {
+        for (std::size_t i = 0; i < m_count; ++i) {
+            if (m_entries[i].source == &source)
+                return m_entries[i].bytes;
+        }
+
+        return 0;
+    }
+
     /// Frames sent since construction, by every source.
     std::size_t total() const {
         return m_total;
+    }
+
+    /// Bytes sent since construction, by every source.
+    std::size_t total_bytes() const {
+        return m_total_bytes;
+    }
+
+    /// Tokens a frame of `bytes` costs.
+    std::size_t tokens(std::size_t bytes) const {
+        return std::max<std::size_t>(1, (bytes + m_config.token_bytes - 1) / m_config.token_bytes);
     }
 
     /// The TTL of frames sent by Flood.
@@ -145,6 +175,7 @@ class Airtime {
         Source* source = nullptr;
         Priority priority = Priority::Transfer;
         std::size_t sent = 0;
+        std::size_t bytes = 0;
     };
 
     Config m_config;
@@ -153,9 +184,10 @@ class Airtime {
     std::size_t m_count = 0;
     std::vector<std::uint8_t> m_frame;
     std::optional<std::uint64_t> m_refilled_ms; ///< Empty until the first poll, which starts with a full bucket.
-    std::uint64_t m_credit_ms = 0;              ///< Airtime saved, in milliseconds of the token period.
-    std::uint32_t m_since_transfer = 0;         ///< Tokens spent on other sources since the transfer last sent.
+    std::int64_t m_credit_ms = 0;               ///< Airtime saved, in milliseconds of the token period; below 0 in debt.
+    std::uint32_t m_since_transfer = 0;         ///< Frames sent by other sources since the transfer last sent.
     std::size_t m_total = 0;
+    std::size_t m_total_bytes = 0;
 
     std::uint64_t period_ms() const {
         return 1000 / m_config.frames_per_second;
@@ -165,9 +197,10 @@ class Airtime {
         const auto full = period_ms() * m_config.burst;
 
         if (m_refilled_ms && local_ms >= *m_refilled_ms)
-            m_credit_ms = std::min<std::uint64_t>(full, m_credit_ms + (local_ms - *m_refilled_ms));
+            m_credit_ms = std::min<std::int64_t>(static_cast<std::int64_t>(full),
+                                                 m_credit_ms + static_cast<std::int64_t>(local_ms - *m_refilled_ms));
         else if (!m_refilled_ms)
-            m_credit_ms = full;
+            m_credit_ms = static_cast<std::int64_t>(full);
 
         m_refilled_ms = local_ms;
     }
@@ -177,35 +210,42 @@ class Airtime {
         return last && last->priority == Priority::Transfer ? last : nullptr;
     }
 
-    /// Spends one token on the first source with a frame; false if none had one.
-    bool next(std::uint64_t local_ms, Priority highest) {
+    /// Sends the first source's frame; the tokens it costs, 0 if no source had one.
+    std::size_t next(std::uint64_t local_ms, Priority highest) {
         // The transfer's share comes first: otherwise steady session traffic could take every token.
         auto* share = transfer();
 
         if (share && (m_since_transfer + 1 < m_config.transfer_share || highest < Priority::Transfer))
             share = nullptr;
 
-        if (share && ask(*share, local_ms))
-            return true;
-
-        for (std::size_t i = 0; i < m_count && m_entries[i].priority <= highest; ++i) {
-            if (&m_entries[i] != share && ask(m_entries[i], local_ms))
-                return true;
+        if (share) {
+            if (const auto tokens = ask(*share, local_ms))
+                return tokens;
         }
 
-        return false;
+        for (std::size_t i = 0; i < m_count && m_entries[i].priority <= highest; ++i) {
+            if (&m_entries[i] == share)
+                continue;
+
+            if (const auto tokens = ask(m_entries[i], local_ms))
+                return tokens;
+        }
+
+        return 0;
     }
 
-    bool ask(Entry& entry, std::uint64_t local_ms) {
+    std::size_t ask(Entry& entry, std::uint64_t local_ms) {
         const auto frame = entry.source->poll(local_ms, m_frame);
         if (!frame)
-            return false;
+            return 0;
 
         if (frame->bytes > m_frame.size())
             throw std::runtime_error("an airtime source wrote past the frame");
 
         ++entry.sent;
         ++m_total;
+        entry.bytes += frame->bytes;
+        m_total_bytes += frame->bytes;
         m_since_transfer =
             entry.priority == Priority::Transfer ? 0 : std::min(m_since_transfer + 1, m_config.transfer_share);
 
@@ -217,7 +257,7 @@ class Airtime {
         else if (!frame->nearby && send)
             send(bytes, m_flood.ttl());
 
-        return true;
+        return tokens(frame->bytes);
     }
 };
 

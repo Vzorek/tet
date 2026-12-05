@@ -278,10 +278,10 @@ test("the offer and the responder's A record must fit one frame", () => {
   });
   assert.equal(partialFrames.offerFixedBytes + 4 * partialFrames.transactionWordBytes, 43, "four data words always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 20 fixed bytes and 5 a word: 32 words fit 184 bytes (180), 33 do not (185).
-  assert.deepEqual(frameProblems([side("responder", 4, 28)], "partial"), []);
-  const [problem] = frameProblems([side("responder", 4, 29)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 185 bytes \(20 fixed \+ 165/);
+  // 20 fixed bytes and 5 a word: 285 words fit 1,447 bytes (1,445), 286 do not (1,450).
+  assert.deepEqual(frameProblems([side("responder", 4, 281)], "partial"), []);
+  const [problem] = frameProblems([side("responder", 4, 282)], "partial");
+  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1450 bytes \(20 fixed \+ 1430/);
 });
 
 test("a responder hears its initiators, so they advertise", async () => {

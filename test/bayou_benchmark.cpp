@@ -338,7 +338,7 @@ constexpr auto operation_descriptor = app.resolve_stable(actions.back()).value()
 constexpr auto report_target = operation_descriptor.target;
 static_assert(operation_descriptor.authorization == bayou::Authorization::Unconditional &&
               operation_descriptor.value == 1 && player::targets[report_target] == bayou::Lattice::Counter);
-static_assert(RadioLink::max_packet_bytes + bayou::link_transport_header_bytes <= bayou::link_frame_bytes);
+static_assert(RadioLink::max_packet_bytes <= bayou::link_datagram_bytes);
 
 struct Wire {
     bayou::LinkAddress address;
@@ -357,8 +357,8 @@ struct Wire {
         const auto decoded = codec.decode(frame->payload);
         require(decoded && std::get_if<Value>(&*decoded) && std::get<Value>(*decoded) == value,
                 "whole frame round-trip is lossless");
-        const auto on_air = datagram.size() + bayou::link_transport_header_bytes;
-        require(on_air <= bayou::link_frame_bytes, "whole frame fits radio without fragmentation");
+        const auto on_air = datagram.size();
+        require(on_air <= bayou::link_datagram_bytes, "whole frame fits radio without fragmentation");
         maximum_frame = std::max(maximum_frame, on_air);
         ++frame_count;
         return std::get<Value>(*decoded);
@@ -606,7 +606,7 @@ void game_benchmark(unsigned devices, std::uint32_t events, std::size_t boundary
               << ",\"largest_late_replay\":" << metrics.largest_late_replay << ",\"frames\":" << metrics.frames
               << ",\"max_workload_frame_bytes\":" << metrics.maximum_frame
               << ",\"max_probe_frame_bytes\":" << boundary_frame
-              << ",\"codec_bound_frame_bytes\":" << RadioLink::max_packet_bytes + bayou::link_transport_header_bytes
+              << ",\"codec_bound_frame_bytes\":" << RadioLink::max_packet_bytes
               << ",\"fragmented_frames\":0,\"replica_bytes\":" << sizeof(Replica)
               << ",\"journal_bytes\":" << sizeof(Journal) << ",\"link_bytes\":" << sizeof(RadioLink)
               << ",\"estimated_scratch_bytes\":" << scratch_bytes

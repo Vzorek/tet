@@ -1,12 +1,14 @@
 #pragma once
 
 #include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/radio/frames.hpp"
 
 #include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 /**
  * The radio frames of games with a partial root (tet/docs/partial-root-games.md): `0xc0` state, `0xc3` fetch, `0xc4`
@@ -34,30 +36,41 @@ inline constexpr std::uint8_t undeclared = 255;
 
 /**
  * @brief Typed items of a `0xc1` or `0xc4` frame: each a u8 type and its data words.
+ *
+ * The lists grow as items are added and keep their capacity when cleared, so a reader that reuses one allocates only
+ * while its frames grow.
  */
 struct Messages {
-    static constexpr std::size_t max_items = frame_bytes - (request_fixed_bytes - 1);
-    static constexpr std::size_t max_words = max_items;
+    /// Items of one frame: as many events as an uplink frame holds.
+    static constexpr std::size_t max_items = UplinkFrame::max_events;
 
     struct Item {
         std::uint8_t type = 0;
-        std::uint8_t begin = 0;
-        std::uint8_t count = 0;
+        std::uint16_t begin = 0;
+        std::uint16_t count = 0;
     };
 
-    std::uint8_t count = 0;
-    std::uint8_t used = 0; ///< Data words taken.
-    std::array<Item, max_items> items{};
-    std::array<std::uint32_t, max_words> words{};
+    std::vector<Item> items;
+    std::vector<std::uint32_t> words; ///< Every item's data words, in order.
 
-    /// Adds an item; false if the arrays are full.
+    std::size_t count() const {
+        return items.size();
+    }
+
+    void clear() {
+        items.clear();
+        words.clear();
+    }
+
+    /// Adds an item; false if the frame holds as many as it can.
     bool add(std::uint8_t type, std::span<const std::uint32_t> data) {
-        if (count == max_items || data.size() > max_words - used)
+        if (items.size() == max_items || words.size() + data.size() > frame_bytes)
             return false;
 
-        items[count++] = {.type = type, .begin = used, .count = static_cast<std::uint8_t>(data.size())};
-        std::copy(data.begin(), data.end(), words.begin() + used);
-        used = static_cast<std::uint8_t>(used + data.size());
+        items.push_back({.type = type,
+                         .begin = static_cast<std::uint16_t>(words.size()),
+                         .count = static_cast<std::uint16_t>(data.size())});
+        words.insert(words.end(), data.begin(), data.end());
         return true;
     }
 
@@ -73,7 +86,7 @@ struct Messages {
     std::size_t bytes() const {
         std::size_t out = 0;
 
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < count(); ++i) {
             out += 1;
 
             for (const auto word : data(i))
@@ -84,10 +97,10 @@ struct Messages {
     }
 
     bool write(bayou::detail::PacketWriter& writer) const {
-        if (!writer.byte(count))
+        if (!writer.byte(static_cast<std::uint8_t>(count())))
             return false;
 
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < count(); ++i) {
             if (!writer.byte(items[i].type))
                 return false;
 
@@ -117,20 +130,27 @@ struct Messages {
 
     /// Reads one item, its type and data words; false on an undeclared type or short bytes.
     bool read_one(bayou::detail::PacketReader& reader, const DataWords& layout) {
-        std::array<std::uint32_t, max_words> data{};
         std::uint8_t item_type = 0;
 
-        if (!reader.byte(item_type) || layout[item_type] == undeclared)
+        if (!reader.byte(item_type) || layout[item_type] == undeclared || items.size() == max_items)
             return false;
 
         const auto length = layout[item_type];
+        const auto begin = words.size();
 
         for (std::size_t j = 0; j < length; ++j) {
-            if (j == max_words || !reader.number(data[j]))
+            std::uint32_t word = 0;
+
+            if (!reader.number(word))
                 return false;
+
+            words.push_back(word);
         }
 
-        return add(item_type, std::span(data).first(length));
+        items.push_back({.type = item_type,
+                         .begin = static_cast<std::uint16_t>(begin),
+                         .count = static_cast<std::uint16_t>(length)});
+        return true;
     }
 };
 
@@ -142,8 +162,10 @@ struct StateFrame {
     static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + sequence_bytes + 4 + 1 + 1;
     static constexpr std::size_t value_bytes = 1 + 5;
     static constexpr std::size_t component_bytes = owner_bytes + 1 + 5;
-    static constexpr std::size_t max_values = (frame_bytes - header_bytes) / 2;
-    static constexpr std::size_t max_components = (frame_bytes - header_bytes) / 3;
+    /// Neighborhood values of one beacon: one per state word of a class.
+    static constexpr std::size_t max_values = bayou::device_limits::fields;
+    /// LVar entries of one frame, as many as its count byte says; a carrier stops there.
+    static constexpr std::size_t max_components = 255;
     static_assert(header_bytes == beacon_fixed_bytes);
 
     /// One neighborhood value: the state word index in the sender's class, and its value.
@@ -315,8 +337,8 @@ struct RequestFrame {
     std::size_t bytes() const {
         std::size_t out = 1 + varint_bytes(run) + varint_bytes(owner) + varint_bytes(first) + 1;
 
-        for (std::size_t i = 0; i < requests.count; ++i)
-            out += 1 + event_bytes(i);
+        for (std::size_t i = 0; i < requests.count(); ++i)
+            out += varint_bytes(static_cast<std::uint32_t>(event_bytes(i))) + event_bytes(i);
 
         return out;
     }
@@ -325,11 +347,11 @@ struct RequestFrame {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
 
         if (owner == 0 || owner > max_owner || first == 0 || !writer.byte(tag) || !writer.number(run) ||
-            !writer.number(owner) || !writer.number(first) || !writer.byte(requests.count))
+            !writer.number(owner) || !writer.number(first) || !writer.byte(static_cast<std::uint8_t>(requests.count())))
             return std::nullopt;
 
-        for (std::size_t i = 0; i < requests.count; ++i) {
-            if (!writer.byte(static_cast<std::uint8_t>(event_bytes(i))) || !writer.byte(requests.type(i)))
+        for (std::size_t i = 0; i < requests.count(); ++i) {
+            if (!writer.number(static_cast<std::uint32_t>(event_bytes(i))) || !writer.byte(requests.type(i)))
                 return std::nullopt;
 
             for (const auto word : requests.data(i)) {
@@ -343,21 +365,30 @@ struct RequestFrame {
 
     /// Nothing unless every request has a type in `layout` and exactly its data words.
     static std::optional<RequestFrame> read(std::span<const std::uint8_t> bytes, const DataWords& layout) {
+        RequestFrame out;
+        return read(bytes, layout, out) ? std::optional(std::move(out)) : std::nullopt;
+    }
+
+    /// Reads into `out`, reusing its lists; false unless every request has a type in `layout` and exactly its words.
+    static bool read(std::span<const std::uint8_t> bytes, const DataWords& layout, RequestFrame& out) {
         const auto frame = UplinkFrame::read(bytes);
+        out.requests.clear();
 
         if (!frame)
-            return std::nullopt;
+            return false;
 
-        RequestFrame out{.run = frame->run, .owner = frame->owner, .first = frame->first};
+        out.run = frame->run;
+        out.owner = frame->owner;
+        out.first = frame->first;
 
         for (const auto event : frame->entries()) {
             bayou::detail::PacketReader reader(event);
 
             if (!out.requests.read_one(reader, layout) || !reader.done())
-                return std::nullopt;
+                return false;
         }
 
-        return out;
+        return true;
     }
 };
 
@@ -569,7 +600,8 @@ struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc6;
     static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + 1;
     static constexpr std::size_t answer_bytes = owner_bytes + sequence_bytes + 1;
-    static constexpr std::size_t max_answers = (frame_bytes - header_bytes) / 3;
+    /// Answers of one frame: more than a device's transaction tables ever owe at once.
+    static constexpr std::size_t max_answers = 64;
 
     /**
      * Accept: the responder credited the initiator's legs and holds its own in escrow. Refuse: it refused, for good.

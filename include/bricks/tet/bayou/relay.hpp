@@ -29,14 +29,14 @@ template <std::size_t Bytes> class RelayRing {
         std::uint32_t hash;   ///< FNV-1a of the datagram, for deduplication.
         std::uint32_t stored; ///< Local time it was stored, modulo 2^32.
         std::uint8_t sends;   ///< How often it was sent on.
-        std::uint8_t bytes;   ///< Datagram size.
+        std::uint16_t bytes;  ///< Datagram size.
         std::size_t position; ///< Offset of its header in the ring, valid until the next change.
     };
 
     enum class Push : std::uint8_t { Stored, Duplicate, TooLarge };
 
     static constexpr std::size_t header_bytes = 16;
-    static constexpr std::size_t max_datagram_bytes = 255;
+    static constexpr std::size_t max_datagram_bytes = link_datagram_bytes;
 
     static std::uint32_t hash(std::span<const std::uint8_t> bytes) {
         std::uint32_t value = 0x811c9dc5u;
@@ -73,7 +73,7 @@ template <std::size_t Bytes> class RelayRing {
                       .hash = digest,
                       .stored = static_cast<std::uint32_t>(local_ms),
                       .sends = 0,
-                      .bytes = static_cast<std::uint8_t>(datagram.size()),
+                      .bytes = static_cast<std::uint16_t>(datagram.size()),
                       .position = m_used});
         std::memcpy(m_bytes.data() + m_used + header_bytes, datagram.data(), datagram.size());
         m_used += header_bytes + datagram.size();
@@ -143,13 +143,13 @@ template <std::size_t Bytes> class RelayRing {
     std::size_t m_used = 0;
     std::size_t m_count = 0;
 
-    // Header: direction, datagram size, sends, padding, owner, hash, stored (little-endian u32 each).
+    // Header: direction, datagram size's low byte, sends, its high byte, owner, hash, stored (little-endian u32 each).
     void write_header(const Entry& entry) {
         auto* out = m_bytes.data() + entry.position;
         out[0] = static_cast<std::uint8_t>(entry.direction);
-        out[1] = entry.bytes;
+        out[1] = static_cast<std::uint8_t>(entry.bytes);
         out[2] = entry.sends;
-        out[3] = 0;
+        out[3] = static_cast<std::uint8_t>(entry.bytes >> 8);
         write_u32(out + 4, entry.owner);
         write_u32(out + 8, entry.hash);
         write_u32(out + 12, entry.stored);
@@ -162,12 +162,12 @@ template <std::size_t Bytes> class RelayRing {
                 .hash = read_u32(in + 8),
                 .stored = read_u32(in + 12),
                 .sends = in[2],
-                .bytes = in[1],
+                .bytes = static_cast<std::uint16_t>(in[1] | in[3] << 8),
                 .position = position};
     }
 
     void erase(std::size_t position) {
-        const auto size = header_bytes + m_bytes[position + 1];
+        const auto size = header_bytes + (m_bytes[position + 1] | m_bytes[position + 3] << 8);
         std::memmove(m_bytes.data() + position, m_bytes.data() + position + size, m_used - position - size);
         m_used -= size;
         --m_count;

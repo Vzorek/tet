@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
+#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/radio/uplink.hpp"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace bricks::tet::partial {
 
@@ -32,17 +34,17 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
     struct Request {
         std::uint32_t sequence = 0;
         std::uint8_t type = 0;
-        std::uint8_t words = 0;
-        std::uint8_t bytes = 0;
-        std::array<std::uint8_t, max_data_bytes> data{};
+        std::uint16_t words = 0;
+        std::vector<std::uint8_t> data{}; ///< Only what the data takes: a lone request may take most of a frame.
         std::optional<typename BasicDeviceJournal<Log>::Handle> handle{}; ///< Its `R` record, if journaled.
 
-        /// A request with `data`, not numbered yet; nothing if the data cannot fit one frame.
+        /// A request with `data`, not numbered yet; nothing if the data cannot fit one frame or one record's words.
         static std::optional<Request> make(std::uint8_t type, std::span<const std::uint32_t> data) {
-            if (data.size() > Messages::max_words)
+            if (data.size() > bayou::device_limits::record_words)
                 return std::nullopt;
 
-            Request out{.type = type, .words = static_cast<std::uint8_t>(data.size())};
+            Request out{.type = type, .words = static_cast<std::uint16_t>(data.size())};
+            out.data.resize(max_data_bytes);
             bayou::detail::PacketWriter writer(out.data);
 
             for (const auto word : data) {
@@ -50,13 +52,14 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
                     return std::nullopt;
             }
 
-            out.bytes = static_cast<std::uint8_t>(writer.size());
+            out.data.resize(writer.size());
+            out.data.shrink_to_fit();
             return out;
         }
 
         /// The data words, into `out`.
         std::span<const std::uint32_t> decode(std::span<std::uint32_t> out) const {
-            bayou::detail::PacketReader reader{std::span<const std::uint8_t>(data).first(bytes)};
+            bayou::detail::PacketReader reader{std::span<const std::uint8_t>(data)};
 
             for (std::size_t i = 0; i < words; ++i)
                 reader.number(out[i]);
@@ -173,12 +176,12 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
 
         const auto& request = m_requests[sequence - m_requests[0].sequence];
 
-        if (output.size() < 1u + request.bytes)
+        if (output.size() < 1u + request.data.size())
             return std::nullopt;
 
         output[0] = request.type;
-        std::copy_n(request.data.begin(), request.bytes, output.begin() + 1);
-        return 1u + request.bytes;
+        std::copy(request.data.begin(), request.data.end(), output.begin() + 1);
+        return 1u + request.data.size();
     }
 
     void acknowledged(std::uint32_t sequence) override {
