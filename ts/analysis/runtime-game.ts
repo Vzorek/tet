@@ -2,13 +2,13 @@ import { operationPredicates, type NativeGame, type Action, type Capture, type O
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
- * device class's reactions are events of its history after its own: their first recorded word is the notice number,
- * the notification's data follow, and their guard sits inside the action, so a notice is applied once whatever the
- * guard (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root). A game with a full root sends no requests.
+ * device class's reactions are events of its history after its own: their first recorded word is the timeline event number,
+ * the timeline event's data follow, and their guard sits inside the action, so a timeline event is applied once whatever the
+ * guard (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root). A game with a full root sends no requests.
  */
 export function runtimeGameSource(game: NativeGame): string {
   const reactions = game.reactions ?? [];
-  const notifications = game.package?.notifications ?? [];
+  const timelineEvents = game.package?.timelineEvents ?? [];
   const clamps = addsClamped([...game.operations.flatMap(operation => [...operation.apply, ...operation.reconcile]),
     ...reactions.flatMap(reaction => reaction.apply)]);
   const lines = [
@@ -40,14 +40,14 @@ export function runtimeGameSource(game: NativeGame): string {
   }
   for (const [index, reaction] of reactions.entries()) {
     const entry = game.operations.length + index + 1;
-    const data = notifications.find(item => item.code === reaction.notification)!.data;
+    const data = timelineEvents.find(item => item.code === reaction.timelineEvent)!.data;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
-    lines.push(`  api.captureDefinition(${entry}, ${noticeCapture}, 1, ${0xffff_ffff}, 1, 1);`);
+    lines.push(`  api.captureDefinition(${entry}, ${eventNumberCapture}, 1, ${0xffff_ffff}, 1, 1);`);
     for (const capture of data) {
       lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord! + 1});`);
     }
     if (reaction.timed) lines.push(`  api.recordTime(${entry});`);
-    lines.push(`  api.reaction(${entry}, ${reaction.notification});`);
+    lines.push(`  api.reaction(${entry}, ${reaction.timelineEvent});`);
   }
   for (const { kind, type, min, max, count } of messageLayouts(game, [])) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
@@ -76,8 +76,8 @@ export function runtimeGameSource(game: NativeGame): string {
   return lines.join('\n');
 }
 
-/** Capture code of the notice number of a reaction in a game with a full root; notification data captures are numbered from 1. */
-const noticeCapture = 0xffff;
+/** Capture code of the timeline event number of a reaction in a game with a full root; timeline event data captures are numbered from 1. */
+const eventNumberCapture = 0xffff;
 
 /** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
 function bayouGuard(predicate: Predicate): string {
@@ -125,12 +125,12 @@ export function targetSlots(target: Target): number {
 /**
  * Executable logic of a partial-root runtime class (package ABI 2): its events, and as further handler entries the root
  * class's request rules or a device class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
- * `request` and `notify` from rules, and registers `rule`, `on`, `observe` and `message`; see
+ * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
  * declares and any class may send.
  */
 export function partialGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
-  const notifications = game.package?.notifications ?? [];
+  const timelineEvents = game.package?.timelineEvents ?? [];
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
   const timed = game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed);
@@ -142,7 +142,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
-      clamps ? ", addClamped: api.addClamped" : ""}${timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, notify: api.notify${
+      clamps ? ", addClamped: api.addClamped" : ""}${timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, pushTimelineEvent: api.pushTimelineEvent${
       starts ? ", start: api.start" : ""} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
   ];
@@ -203,8 +203,8 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   }
   for (const reaction of reactions) {
     const entry = entries.length + 1;
-    lines.push(`  api.on(${entry}, ${reaction.notification});`);
-    define(entry, [...notifications.find(item => item.code === reaction.notification)!.data, ...reaction.physical ?? []],
+    lines.push(`  api.on(${entry}, ${reaction.timelineEvent});`);
+    define(entry, [...timelineEvents.find(item => item.code === reaction.timelineEvent)!.data, ...reaction.physical ?? []],
       !!reaction.timed);
     entries.push({ guards: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply });
   }
@@ -236,20 +236,20 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
 
 /**
  * The data layouts that `api.message` registers, by type, each one's data captures in capture-name order: the requests
- * a class sends (kind 0), and every notification of the package (kind 1), since a device decodes notices of every type
+ * a class sends (kind 0), and every timeline event of the package (kind 1), since a device decodes timeline events of every type
  * from the `0xc4` frames, which carry no data counts. A type without data registers one group of count 0.
  */
 export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
   const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
-  const notifications = game.package?.notifications ?? [];
+  const timelineEvents = game.package?.timelineEvents ?? [];
   const sent = [...new Set(actions.filter(item => item.kind === "send").map(item => item.code))];
   const groups = (kind: 0 | 1, type: number, data: readonly Capture[]) => data.length
     ? data.map(({ min, max, count }) => ({ kind, type, min, max, count }))
     : [{ kind, type, min: 0, max: 0, count: 0 }];
   return [
     ...sent.sort((a, b) => a - b).flatMap(type => groups(0, type, requests.find(item => item.code === type)!.captures)),
-    ...[...notifications].sort((a, b) => a.code - b.code).flatMap(note => groups(1, note.code, note.data)),
+    ...[...timelineEvents].sort((a, b) => a.code - b.code).flatMap(note => groups(1, note.code, note.data)),
   ];
 }
 
@@ -281,7 +281,7 @@ function partialStatement(action: Action): string {
   switch (action.kind) {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
     case "send": return `n.request(${action.code}, ${data()});`;
-    case "notify": return `n.notify(${action.code}, ${data()});`;
+    case "push": return `n.pushTimelineEvent(${action.code}, ${data()});`;
     default: return statement(action);
   }
 }

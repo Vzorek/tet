@@ -11,23 +11,21 @@
 #include <vector>
 
 /**
- * The radio frames of games with a partial root (tet/docs/partial-root-games.md): `0xc0` state, `0xc3` fetch, `0xc4`
- * notices, `0xc5` transaction offers and `0xc6` their answers, and the request events of the shared `0xc1` uplink
- * (tet/docs/radio.md). Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
+ * The radio frames of games with a partial root (tet/docs/partial-root-games.md): `0xc0` state, `0xc5` transaction
+ * offers and `0xc6` their answers, and the request events of the shared `0xc1` uplink (tet/docs/radio.md). Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
  */
 namespace bricks::tet::partial {
 
 /// Worst-case fixed bytes of the build's one-frame check (`partialFrames` in tet/ts/analysis/partial-frames.ts).
 inline constexpr std::size_t event_fixed_bytes = 2;     ///< Journal record `E`: u8 kind, u8 event code.
-inline constexpr std::size_t reaction_fixed_bytes = 12; ///< Journal record `N`: kind, number, type, game time.
+inline constexpr std::size_t reaction_fixed_bytes = 12; ///< Journal record `L`: kind, number, type, game time.
 inline constexpr std::size_t request_fixed_bytes = 16;  ///< A request alone in a `0xc1` frame.
-inline constexpr std::size_t notice_fixed_bytes = 13;   ///< A notice alone in a `0xc4` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 19;   ///< A `0xc0` frame with a beacon and no LVar entries.
 inline constexpr std::size_t offer_fixed_bytes = 23;    ///< A `0xc5` frame with one offer and no data.
 inline constexpr std::size_t answer_fixed_bytes = 20;   ///< Journal record `A` without its words.
 
 /**
- * @brief Data words per request or notification type, from the package: 255 for a type it does not declare.
+ * @brief Data words per request or timeline event type, from the package: 255 for a type it does not declare.
  *
  * Frames carry no data counts, so a decoder needs these.
  */
@@ -35,7 +33,7 @@ using DataWords = std::array<std::uint8_t, 256>;
 inline constexpr std::uint8_t undeclared = 255;
 
 /**
- * @brief Typed items of a `0xc1` or `0xc4` frame: each a u8 type and its data words.
+ * @brief Typed items of a `0xc1` frame: each a u8 type and its data words.
  *
  * The lists grow as items are added and keep their capacity when cleared, so a reader that reuses one allocates only
  * while its frames grow.
@@ -389,85 +387,6 @@ struct RequestFrame {
         }
 
         return true;
-    }
-};
-
-/**
- * @brief `0xc3`: a resident behind on notices asks its neighbours for `count` of them from `first` on.
- */
-struct FetchFrame {
-    static constexpr std::uint8_t tag = 0xc3;
-    static constexpr std::size_t max_bytes = 1 + run_bytes + sequence_bytes + 1;
-    static_assert(max_bytes == 12);
-
-    std::uint32_t run = 0;
-    std::uint32_t first = 0;
-    std::uint8_t count = 0;
-
-    bool operator==(const FetchFrame&) const = default;
-
-    std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
-        bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-
-        if (first == 0 || count == 0 || !writer.byte(tag) || !writer.number(run) || !writer.number(first) ||
-            !writer.byte(count))
-            return std::nullopt;
-
-        return writer.size();
-    }
-
-    static std::optional<FetchFrame> read(std::span<const std::uint8_t> bytes) {
-        if (bytes.empty() || bytes[0] != tag)
-            return std::nullopt;
-
-        bayou::detail::PacketReader reader(bytes.subspan(1));
-        FetchFrame out;
-
-        if (!reader.number(out.run) || !reader.number(out.first) || out.first == 0 || !reader.byte(out.count) ||
-            out.count == 0 || !reader.done())
-            return std::nullopt;
-
-        return out;
-    }
-};
-
-/**
- * @brief `0xc4`: notices numbered from `first` on, pushed by the root or sent in answer to a fetch.
- */
-struct NoticesFrame {
-    static constexpr std::uint8_t tag = 0xc4;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + sequence_bytes + 1;
-    static_assert(header_bytes + 1 == notice_fixed_bytes);
-
-    std::uint32_t run = 0;
-    std::uint32_t first = 0; ///< Number of the first notice, counting from 1.
-    Messages notices{};
-
-    std::size_t bytes() const {
-        return 1 + varint_bytes(run) + varint_bytes(first) + 1 + notices.bytes();
-    }
-
-    std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
-        bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-
-        if (first == 0 || !writer.byte(tag) || !writer.number(run) || !writer.number(first) || !notices.write(writer))
-            return std::nullopt;
-
-        return writer.size();
-    }
-
-    static std::optional<NoticesFrame> read(std::span<const std::uint8_t> bytes, const DataWords& layout) {
-        if (bytes.empty() || bytes[0] != tag || bytes.size() > frame_bytes)
-            return std::nullopt;
-
-        bayou::detail::PacketReader reader(bytes.subspan(1));
-        NoticesFrame out;
-
-        if (!reader.number(out.run) || !reader.number(out.first) || out.first == 0 ||
-            !out.notices.read(reader, layout) || !reader.done())
-            return std::nullopt;
-
-        return out;
     }
 };
 

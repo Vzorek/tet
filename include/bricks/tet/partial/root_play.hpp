@@ -4,7 +4,6 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/partial/frames.hpp"
-#include "bricks/tet/partial/notice_feed.hpp"
 #include "bricks/tet/radio/per_owner.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
@@ -30,18 +29,21 @@ namespace bricks::tet::partial {
  * next is applied, a gap drops the rest of the frame. Applying runs the class's rule over root state, the request's
  * data and the LVar values, which are the joined table floored by the largest value any journaled record read, so reads
  * never decrease across a restart. The `Q` or `E` record is journaled in the device journal, a false guard included,
- * before the state changes, the notification goes out or the ack is batched; the owner's sequence or the root event
+ * before the state changes, the timeline event goes out or the ack is batched; the owner's sequence or the root event
  * count is committed with the state, so a `P` snapshot right after holds it. Boot reads newest first to the newest
- * snapshot and replays forward from it; replay commits the same way but hands out no notification. When the journal
- * refuses a record, or a record exceeds its bound, the root stops acknowledging. Its per-owner state grows in blocks as
+ * snapshot and replays forward from it; replay commits the same way but hands out no timeline event. When the journal
+ * refuses a record, or a record exceeds its bound, the root stops acknowledging. A timeline event the run's timeline
+ * cannot take (`fits`) is refused alone: the record is journaled with it marked refused, the rule's effects apply and
+ * the game goes on (`refused`). Its per-owner state grows in blocks as
  * owners first send (`PerOwner`), with no device limit; once a snapshot outgrows one journal record the root stops with
  * `Error::StorageFull` (`oversized`).
- * A request reuses one record and one buffer, so applying it allocates nothing unless it notifies. A request of type 0
- * is a device's report of how its side of a transaction ended: journaled as a `Q` record like any request, it runs no
- * rule; the root keeps the newest in RAM (`reports`) for the organizer's view, and every one in its journal. See
- * tet/docs/partial-root-games.md#4-root-runtime and tet/docs/neighborhood-interactions.md#reports-to-the-root.
+ * A request reuses one record and one buffer, so applying it allocates nothing unless it pushes a timeline event (its
+ * data). A request of type 0 is a device's report of how its side of a transaction ended: journaled as a `Q` record
+ * like any request, it runs no rule; the root keeps the newest in RAM (`reports`) for the organizer's view, and every
+ * one in its journal. See tet/docs/partial-root-games.md#4-root-runtime and
+ * tet/docs/neighborhood-interactions.md#reports-to-the-root.
  */
-template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed::Store {
+template <chronicler::Journal Log> class BasicRootPlay final {
   public:
     using DeviceJournal = BasicDeviceJournal<Log>;
 
@@ -57,11 +59,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     static constexpr std::size_t snapshot_records = 256;
     /// Transaction reports kept in RAM, the newest.
     static constexpr std::size_t kept_reports = 64;
-    /// The notice index keeps the record of every 16th notification.
-    static constexpr std::size_t notice_stride = 16;
+    /// The timeline event index keeps the record of every 16th timeline event.
+    static constexpr std::size_t event_stride = 16;
 
-    /// Each notification once it is durable, for the notice feed and the register's head; never for one replayed.
-    std::function<void(const Notice&)> on_notice;
+    /// Each timeline event once it is durable, to push into the run's timeline; never for one replayed.
+    std::function<void(const TimelineEvent&)> on_timeline_event;
+    /// Whether a timeline event fits the run's timeline; asked before its record is journaled. Unset: all fit. One that
+    /// does not is refused: journaled as refused, never numbered or pushed.
+    std::function<bool(const TimelineEvent&)> fits;
     std::size_t _duplicates = 0; ///< Requests received again since boot: their acks were lost.
 
     /// @throws std::invalid_argument If the class is not a partial-root runtime class.
@@ -96,9 +101,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         m_record.words.reserve(Game::record_words);
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
-        m_notices = 0;
+        m_timeline_events = 0;
         m_events = 0;
         m_full = false;
+        m_refused = 0;
         m_oversized = false;
         m_since = 0;
         m_replayed = 0;
@@ -213,20 +219,20 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         return m_state;
     }
 
-    std::uint32_t notices() const {
-        return m_notices;
+    std::uint32_t timeline_events() const {
+        return m_timeline_events;
     }
 
-    std::uint32_t count() const override {
-        return m_notices;
+    std::uint32_t count() const {
+        return m_timeline_events;
     }
 
-    /// Notification `number`, read back from the record that emitted it.
-    std::optional<Notice> notice(std::uint32_t number) const override {
-        if (number == 0 || number > m_notices)
+    /// Timeline event `number`, read back from the record that emitted it.
+    std::optional<TimelineEvent> timeline_event(std::uint32_t number) const {
+        if (number == 0 || number > m_timeline_events)
             return std::nullopt;
 
-        const auto slot = (number - 1) / notice_stride;
+        const auto slot = (number - 1) / event_stride;
 
         if (!m_index.contains(slot))
             scan();
@@ -246,10 +252,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
             const auto record = RootRecord::decode(bytes);
 
-            if (record.emitted && record.notices == number)
+            if (record.pushed() && record.timeline_events == number)
                 return record.emitted;
 
-            if (record.notices > number)
+            if (record.timeline_events > number)
                 break;
         }
 
@@ -259,6 +265,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     /// LVar slot `slot` as the root's rules read it: the joined table, floored by what journaled records read.
     std::uint32_t lvar(std::uint8_t slot) const {
         return std::max(m_carrier.lvars().value(slot), m_floors[slot]);
+    }
+
+    /// Timeline events of this run the timeline refused, replayed ones included; the organizer is told
+    /// (`Run::warning`).
+    std::uint32_t refused() const {
+        return m_refused;
     }
 
     /// Whether the journal is full, so the root acknowledges nothing more until a new run; for `Node::problem()`.
@@ -287,11 +299,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     }
 
   private:
-    /// The values a rule reads, into a reused list, and the notification it emits.
+    /// The values a rule reads, into a reused list, and the timeline event it emits.
     struct Recorder final : bayou::Effects {
         const StateCarrier& carrier;
         std::vector<LvarRead>& reads;
-        std::optional<Notice> emitted;
+        std::optional<TimelineEvent> emitted;
         bool twice = false;
 
         Recorder(const StateCarrier& source, std::vector<LvarRead>& out) : carrier(source), reads(out) {
@@ -300,9 +312,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
         void request(std::uint32_t, std::span<const std::uint32_t>) override {}
 
-        void notify(std::uint32_t type, std::span<const std::uint32_t> data) override {
+        void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) override {
             twice = twice || emitted.has_value();
-            emitted = Notice{.type = static_cast<std::uint8_t>(type), .data = {data.begin(), data.end()}};
+            emitted = TimelineEvent{.type = static_cast<std::uint8_t>(type), .data = {data.begin(), data.end()}};
         }
 
         /// Each slot once: a rule reads the same value every time, and a record holds at most 255 reads.
@@ -368,13 +380,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     /// Per owner, the last request sequence applied (0: none yet).
     PerOwner<std::uint32_t> m_last;
     std::array<std::uint32_t, LvarTable::max_slots> m_floors{};
-    std::uint32_t m_notices = 0;
+    std::uint32_t m_timeline_events = 0;
     std::uint32_t m_events = 0;
+    std::uint32_t m_refused = 0; ///< Timeline events the timeline refused.
     bool m_full = false;
     bool m_oversized = false;
     std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Records the last open replayed.
-    /// Entry id of the record of notification 1, 17, 33, …, by (number − 1) / 16. Ids, not indices: an index shifts
+    /// Entry id of the record of timeline event 1, 17, 33, …, by (number − 1) / 16. Ids, not indices: an index shifts
     /// if a sector of the run holding only superseded control records is reused.
     mutable std::map<std::uint32_t, std::uint32_t> m_index;
     /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
@@ -383,7 +396,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
-    /// One journal record: what is appended, and what a notice lookup reads back.
+    /// One journal record: what is appended, and what a timeline event lookup reads back.
     mutable std::vector<std::uint8_t> m_buffer;
     std::vector<TransactionReport> m_reports; ///< The newest transaction reports, oldest first.
     std::uint32_t m_report_count = 0;
@@ -405,7 +418,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     }
 
     /**
-     * Runs a request rule or root event, journals it, commits, snapshots, then hands out its notification. A root
+     * Runs a request rule or root event, journals it, commits, snapshots, then hands out its timeline event. A root
      * event that does not apply is not journaled: unlike a request, it has no sequence to account for. A request is
      * journaled whatever its outcome (a false guard, or data out of range): it consumed the sequence, and the device's
      * outbox moves on once it is acknowledged.
@@ -427,13 +440,19 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
         record.words.assign(call.words.begin(), call.words.end());
         record.applied = applied;
-        record.notices = m_notices + (applied && recorder.emitted ? 1 : 0);
         record.emitted.reset();
+        record.refused = false;
 
+        // Before the record: a timeline event the timeline cannot take is refused, and the record says so.
         if (applied && recorder.emitted) {
             record.emitted = std::move(recorder.emitted);
-            record.emitted->number = record.notices;
+            record.refused = fits && !fits(*record.emitted);
         }
+
+        record.timeline_events = m_timeline_events + (record.pushed() ? 1 : 0);
+
+        if (record.emitted)
+            record.emitted->number = record.pushed() ? record.timeline_events : 0;
 
         const auto bytes = record.encode(std::span(m_buffer).first(m_journal.max_record_size()));
         const auto handle = bytes ? m_journal.append(*bytes) : std::nullopt;
@@ -443,31 +462,32 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
             return Result::Full;
         }
 
-        // Everything a snapshot holds is committed before it, this record included; the notification goes out last,
-        // so a throwing `on_notice` leaves the root consistent.
+        // Everything a snapshot holds is committed before it, this record included; the timeline event goes out last,
+        // so a throwing `on_timeline_event` leaves the root consistent.
         commit(record, applied ? &candidate : nullptr);
-        index_notice(record, handle->entry_id);
+        index_timeline_event(record, handle->entry_id);
         ++m_since;
         snapshot();
 
-        if (record.emitted && on_notice)
-            on_notice(*record.emitted);
+        if (record.pushed() && on_timeline_event)
+            on_timeline_event(*record.emitted);
 
         return Result::Applied;
     }
 
     /**
      * Journals a transaction report as a `Q` record that runs no rule, then keeps it: it changes no root state and
-     * notifies nobody. One whose data is not a report's layout is journaled and dropped, as a request whose guard is
-     * false.
+     * pushes no timeline event. One whose data is not a report's layout is journaled and dropped, as a request whose
+     * guard is false.
      */
     Result keep(std::span<const std::uint32_t> data) {
         auto& record = m_record;
         record.words.assign(data.begin(), data.end());
         record.reads.clear();
         record.applied = TransactionReport::decode(data).has_value();
-        record.notices = m_notices;
+        record.timeline_events = m_timeline_events;
         record.emitted.reset();
+        record.refused = false;
         const auto bytes = record.encode(std::span(m_buffer).first(m_journal.max_record_size()));
 
         if (!bytes || !m_journal.append(*bytes)) {
@@ -496,7 +516,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     }
 
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
-    /// event count, root state and the notification count.
+    /// event count, root state and the timeline event count.
     void commit(const RootRecord& record, const State* candidate) {
         for (const auto& read : record.reads)
             m_floors[read.slot] = std::max(m_floors[read.slot], read.value);
@@ -514,8 +534,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
             publish();
         }
 
-        if (record.emitted)
-            m_notices = record.notices;
+        if (record.pushed())
+            m_timeline_events = record.timeline_events;
+
+        if (record.refused)
+            ++m_refused;
     }
 
     /**
@@ -528,7 +551,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         if (m_since < snapshot_records)
             return;
 
-        RootSnapshot snapshot{.notices = m_notices, .events = m_events};
+        RootSnapshot snapshot{.timeline_events = m_timeline_events, .events = m_events, .refused = m_refused};
         const auto words = m_game.field_count() + m_game.component_count();
         snapshot.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(words));
         m_last.each(
@@ -577,7 +600,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
                 const auto record = RootRecord::decode(bytes);
                 replay(record);
-                index_notice(record, entry.handle.entry_id);
+                index_timeline_event(record, entry.handle.entry_id);
                 ++m_replayed;
                 return true;
             });
@@ -602,14 +625,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         for (const auto& floor : snapshot.floors)
             m_floors[floor.slot] = floor.value;
 
-        m_notices = snapshot.notices;
+        m_timeline_events = snapshot.timeline_events;
         m_events = snapshot.events;
+        m_refused = snapshot.refused;
     }
 
-    /// Keeps the entry id of a record that emitted notification 1, 17, 33, …
-    void index_notice(const RootRecord& record, std::uint32_t entry_id) const {
-        if (record.emitted && (record.notices - 1) % notice_stride == 0)
-            m_index.emplace((record.notices - 1) / notice_stride, entry_id);
+    /// Keeps the entry id of a record that emitted timeline event 1, 17, 33, …
+    void index_timeline_event(const RootRecord& record, std::uint32_t entry_id) const {
+        if (record.pushed() && (record.timeline_events - 1) % event_stride == 0)
+            m_index.emplace((record.timeline_events - 1) / event_stride, entry_id);
     }
 
     /// Indexes the records before the snapshot boot started from, once, on the first fetch that needs them.
@@ -622,7 +646,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
                 return false;
 
             if (RootRecord::is(bytes))
-                index_notice(RootRecord::decode(bytes), entry.handle.entry_id);
+                index_timeline_event(RootRecord::decode(bytes), entry.handle.entry_id);
 
             return true;
         });
@@ -669,15 +693,16 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         const auto applied = outcome == Game::Outcome::Applied && !recorder.twice;
         auto emitted = applied ? recorder.emitted : std::nullopt;
 
+        // The record says whether the timeline refused it; replay does not ask the timeline again.
         if (emitted)
-            emitted->number = m_notices + 1;
+            emitted->number = record.refused ? 0 : m_timeline_events + 1;
 
         // A root event is journaled only once it applied; any record applies again as it did, emitting exactly what it
-        // emitted, numbered next.
-        const auto notices = m_notices + (emitted ? 1 : 0);
+        // emitted, numbered next unless refused.
+        const auto timeline_events = m_timeline_events + (emitted && !record.refused ? 1 : 0);
 
         if ((!request && !record.applied) || applied != record.applied || emitted != record.emitted ||
-            notices != record.notices)
+            timeline_events != record.timeline_events)
             throw std::runtime_error("a journaled root record no longer replays the same");
 
         commit(record, applied ? &candidate : nullptr);
@@ -704,5 +729,27 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 };
 
 using RootPlay = BasicRootPlay<chronicler::Chronicler>;
+
+/// The organizer's warning once the timeline refused `refused` timeline events of the run; the game goes on.
+inline std::string timeline_warning(std::uint32_t refused) {
+    return "the timeline is full: " + std::to_string(refused) + " timeline event" + (refused == 1 ? "" : "s") +
+           " refused; the game goes on";
+}
+
+/**
+ * @brief Root: pushes into the register's timeline the timeline events `root`'s records hold and the timeline lacks, in
+ * order: the newest at once, and after a restart those whose push the register missed (a crash between a record and
+ * its push). Each was admitted by `RootPlay::fits` before its record, so only the timeline's capacity can refuse it
+ * (`Device::push`); one that is refused stays owed and is tried at the next call.
+ */
+template <class Device, class Log>
+void push_timeline(Device& device, const BasicRootPlay<Log>& root, std::uint64_t local_ms) {
+    while (device.state().timeline.game_events() < root.count()) {
+        const auto timeline_event = root.timeline_event(device.state().timeline.game_events() + 1);
+
+        if (!timeline_event || !device.push(timeline_event->type, timeline_event->data, local_ms))
+            return;
+    }
+}
 
 } // namespace bricks::tet::partial

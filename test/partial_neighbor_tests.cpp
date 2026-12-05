@@ -289,7 +289,7 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     // Replayed, the age guard is the record's: heard 10 s before the event or less.
     struct None final : bayou::Effects {
         void request(std::uint32_t, std::span<const std::uint32_t>) override {}
-        void notify(std::uint32_t, std::span<const std::uint32_t>) override {}
+        void push_timeline_event(std::uint32_t, std::span<const std::uint32_t>) override {}
         void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
     } none;
     struct Nothing final : bayou::Reads {

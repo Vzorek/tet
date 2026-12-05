@@ -15,14 +15,14 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A device's records in the device journal: `E` events, `C` merged runs of tick firings, `N` notices applied,
- * `A` a responder's answer to a transaction's offer, `O` an initiator's outcome of one, `F` a responder's close of one,
- * `R` requests and `P` snapshots.
+ * @brief A device's records in the device journal: `E` events, `C` merged runs of tick firings, `L` timeline events
+ * applied, `A` a responder's answer to a transaction's offer, `O` an initiator's outcome of one, `F` a responder's
+ * close of one, `R` requests and `P` snapshots.
  *
- * An `E` holds an event's code and recorded words, an `N` a notice's number, type, the device's game time when it
- * applied it, and its data; neither carries a word count, their words run to the record's end. A `C` holds the session
- * clock when it closed (it is a clock save), the periods it merged and one period's firings, each a code, a word count
- * and its recorded words. An `A` holds the offer (initiator, sequence, type, give-up time), the verdict, the
+ * An `E` holds an event's code and recorded words, an `L` a timeline event's number, type, the device's game time when
+ * it applied it, and its data; neither carries a word count, their words run to the record's end. A `C` holds the
+ * session clock when it closed (it is a clock save), the periods it merged and one period's firings, each a code, a
+ * word count and its recorded words. An `A` holds the offer (initiator, sequence, type, give-up time), the verdict, the
  * responder's own give-up time and the rule's words (the data, then the physical values it read); an `O` the
  * initiator's sequence and its `Ending`; an `F` the transaction and its `Ending`. An `R` holds one request (sequence,
  * type, data) and is the only record pushed with `should_sync`. A `P` holds the device's own play (counters, the newest
@@ -32,7 +32,7 @@ namespace bricks::tet::partial {
  */
 struct LocalRecords {
     static constexpr std::uint8_t event_kind = 'E';
-    static constexpr std::uint8_t notice_kind = 'N';
+    static constexpr std::uint8_t timeline_event_kind = 'L';
     static constexpr std::uint8_t request_kind = 'R';
     static constexpr std::uint8_t snapshot_kind = 'P';
     static constexpr std::uint8_t run_kind = 'C';
@@ -57,7 +57,7 @@ struct LocalRecords {
         std::span<const std::uint32_t> words{};
     };
 
-    struct Notice {
+    struct TimelineEvent {
         std::uint32_t number = 0;
         std::uint8_t type = 0;
         std::uint32_t game_time = 0;
@@ -103,7 +103,7 @@ struct LocalRecords {
 
     struct Snapshot {
         std::uint32_t next_sequence = 1; ///< The next local event's sequence.
-        std::uint32_t notices = 0;       ///< Notices applied.
+        std::uint32_t timeline_events = 0; ///< Timeline events applied.
         std::uint32_t made = 0;          ///< Requests made.
         std::uint32_t clock = 0;         ///< The newest `C` record's clock before it, 0 if none.
         std::uint32_t exchanges = 0;     ///< `A`, `O` and `F` records applied.
@@ -177,13 +177,13 @@ struct LocalRecords {
         return done(fits, out, writer.size());
     }
 
-    /// A notice's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
-    static std::span<const std::uint8_t> encode(const Notice& notice, Bytes& out) {
+    /// A timeline event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
+    static std::span<const std::uint8_t> encode(const TimelineEvent& timeline_event, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(notice_kind) && writer.number(notice.number) && writer.byte(notice.type) &&
-                    writer.number(notice.game_time);
+        bool fits = writer.byte(timeline_event_kind) && writer.number(timeline_event.number) &&
+                    writer.byte(timeline_event.type) && writer.number(timeline_event.game_time);
 
-        for (const auto word : notice.data)
+        for (const auto word : timeline_event.data)
             fits = fits && writer.number(word);
 
         return done(fits, out, writer.size());
@@ -206,8 +206,9 @@ struct LocalRecords {
         bool fits = snapshot.escrows.size() <= Transactions::escrow_capacity &&
                     snapshot.closed.size() <= Transactions::closed_capacity && writer.byte(snapshot_kind) &&
                     writer.byte(snapshot_version) && writer.number(snapshot.next_sequence) &&
-                    writer.number(snapshot.notices) && writer.number(snapshot.made) && writer.number(snapshot.clock) &&
-                    writer.number(snapshot.exchanges) && writer.byte(snapshot.state_count);
+                    writer.number(snapshot.timeline_events) && writer.number(snapshot.made) &&
+                    writer.number(snapshot.clock) && writer.number(snapshot.exchanges) &&
+                    writer.byte(snapshot.state_count);
 
         for (std::size_t i = 0; i < snapshot.state_count; ++i)
             fits = fits && writer.number(snapshot.state[i]);
@@ -330,13 +331,13 @@ struct LocalRecords {
         return out;
     }
 
-    /// An `N` record's notice; its data go into `words`. @throws std::runtime_error If malformed.
-    static Notice notice(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words) {
-        bayou::detail::PacketReader reader(body(bytes, notice_kind));
-        Notice out;
+    /// An `L` record's timeline event; its data go into `words`. @throws std::runtime_error If malformed.
+    static TimelineEvent timeline_event(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words) {
+        bayou::detail::PacketReader reader(body(bytes, timeline_event_kind));
+        TimelineEvent out;
 
         if (!reader.number(out.number) || !reader.byte(out.type) || !reader.number(out.game_time))
-            throw std::runtime_error("malformed notice record");
+            throw std::runtime_error("malformed timeline event record");
 
         out.data = rest(reader, words);
         return out;
@@ -368,7 +369,7 @@ struct LocalRecords {
         Snapshot out;
         std::uint8_t version = 0;
         bool ok = reader.byte(version) && version == snapshot_version && reader.number(out.next_sequence) &&
-                  reader.number(out.notices) && reader.number(out.made) && reader.number(out.clock) &&
+                  reader.number(out.timeline_events) && reader.number(out.made) && reader.number(out.clock) &&
                   reader.number(out.exchanges) && reader.byte(out.state_count) && out.state_count <= state_words;
 
         for (std::size_t i = 0; ok && i < out.state_count; ++i)

@@ -30,13 +30,13 @@ test("partial-bench builds as a partial-root ABI 2 package with console device a
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
     // Classes in name order: panel 1, referee 2, sensor 3. A tap contributes to the LVar and sends its request; the
-    // referee's rule counts it and notifies; the panel's reaction counts the notice.
+    // referee's rule counts it and pushes a timeline event; the panel's reaction counts the timeline event.
     const panel = await readFile(join(dir, "class-1.js"), "utf8");
     const referee = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(panel, /n\.add\(3, 1\);\n\s*n\.contribute\(0, 0, 1\);\n\s*n\.request\(1, \[n\.read\(3\)\]\);/);
     assert.match(panel, /api\.on\(4, 1\);/);
     assert.match(referee, /api\.rule\(1, 1\);/);
-    assert.match(referee, /n\.add\(0, 1\);\n\s*n\.notify\(1, \[n\.capture\(1, 0\)\]\);/);
+    assert.match(referee, /n\.add\(0, 1\);\n\s*n\.pushTimelineEvent\(1, \[n\.capture\(1, 0\)\]\);/);
 
     // The console's two inputs, and JSON output that the bench script reads.
     const adapter = await readFile(join(dir, "adapter-panel-c3-console.js"), "utf8");

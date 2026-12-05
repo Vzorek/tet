@@ -1,8 +1,8 @@
 // Games with a partial root through Node over the Schwi radio (tet/docs/partial-root-games.md, step 7): the golden
 // package's referee on the root and three player devices. Neighborhood reads and LVars on the state carrier, a claim to
-// the root and its one notification, organizer events while paused, restarts, and a full journal as a hard error. Built
-// twice: on Chronicler, and as partial_run_journal_tests on a ForwardingJournal (TET_FORWARDING_JOURNAL), a second
-// `chronicler::Journal` that offers nothing beyond the concept.
+// the root and its one timeline event, organizer events while paused, restarts, and a full journal as a hard error.
+// Built twice: on Chronicler, and as partial_run_journal_tests on a ForwardingJournal (TET_FORWARDING_JOURNAL), a
+// second `chronicler::Journal` that offers nothing beyond the concept.
 #include "bricks/tet/node.hpp"
 #include "support/forwarding_journal.hpp"
 #include "support/recording_hardware.hpp"
@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -226,10 +227,28 @@ struct Field {
         return node(i).hardware()._shown;
     }
 
-    std::uint32_t notices(std::size_t i) {
+    std::uint32_t timeline_events(std::size_t i) {
         const auto* run = node(i).partial();
         require(run != nullptr, "a partial-root run is loaded");
-        return i == Root ? run->root()->notices() : run->local()->notices();
+        return i == Root ? run->root()->timeline_events() : run->local()->timeline_events();
+    }
+
+    /// The organizer pauses and resumes until a timeline event of one small argument no longer fits beside the
+    /// reserves; it ends running. How many starts and pauses it took.
+    std::size_t fill_timeline() {
+        std::size_t toggles = 0;
+
+        for (; node(Root).device().fits(1, std::array{0u}); ++toggles) {
+            act(Root, [](Node& n, std::uint64_t local) {
+                n.device().state().timeline.running() ? n.pause(local) : n.start(local);
+            });
+        }
+
+        if (!node(Root).device().state().timeline.running())
+            start();
+
+        pass(3000ms);
+        return toggles;
     }
 
     void restart(std::size_t i) {
@@ -257,7 +276,7 @@ void score_red(Field& field) {
     field.pass(20'000ms);
 }
 
-/// The whole round: LVars converge, a claim is acknowledged and notifies once, every device reacts once.
+/// The whole round: LVars converge, a claim is acknowledged and pushes one timeline event, every device reacts once.
 void claim_round_trip() {
     Field field;
     field.create();
@@ -279,36 +298,37 @@ void claim_round_trip() {
     field.pass(10'000ms);
 
     require(field.shown(Root) == "open 0", "the root's rule closed the game");
-    require(root.notices() == 1, "one notification");
+    require(root.timeline_events() == 1, "one timeline event");
 
     for (const auto player : {Red, Rose, Blue}) {
-        require(field.notices(player) == 1, "every device applied it once");
+        require(field.timeline_events(player) == 1, "every device applied it once");
         require(field.node(player).partial()->outbox().requests().empty(), "and holds no unacknowledged request");
     }
 
     require(field.shown(Red) == "finished 1" && field.shown(Blue) == "finished 1", "each reacted and celebrated");
 
-    // A second claim is applied (its sequence is consumed) but its guard is false: no notification.
+    // A second claim is applied (its sequence is consumed) but its guard is false: no timeline event.
     require(field.press<Claim>(Rose) == 1, "rose claims too");
     field.pass(10'000ms);
-    require(root.notices() == 1 && field.notices(Rose) == 1, "first to arrive wins: still one notification");
+    require(root.timeline_events() == 1 && field.timeline_events(Rose) == 1,
+            "first to arrive wins: still one timeline event");
 
-    // Paused: residents take no input, the organizer's buttons still work and their notification still reaches
+    // Paused: residents take no input, the organizer's buttons still work and their timeline event still reaches
     // residents.
     field.pause();
     require(field.press<Pick>(Rose) == 0, "a paused resident refuses input");
     require(field.input(Root, "award-blue"), "the organizer awards blue while paused");
     field.pass(10'000ms);
-    require(root.notices() == 2, "the organizer's event notified");
+    require(root.timeline_events() == 2, "the organizer's event pushed");
 
     for (const auto player : {Red, Rose, Blue})
-        require(field.notices(player) == 2, "every device applied the bonus while paused");
+        require(field.timeline_events(player) == 2, "every device applied the bonus while paused");
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).error() == std::nullopt && field.node(i).problem().empty(), "nobody failed");
 
     std::cout << "claim round trip: " << field.resident(Red).sent[0xc1] << " request frames, "
-              << field.resident(Root).sent[0xc2] << " acks, " << field.resident(Root).sent[0xc4] << " notices frames\n";
+              << field.resident(Root).sent[0xc2] << " acks, " << field.resident(Root).sent['R'] << " register frames\n";
 }
 
 /// A restarted resident and root come back from their journals, in the same run.
@@ -327,11 +347,95 @@ void restarts() {
     field.start();
     field.pass(5000ms);
 
-    require(field.node(Red).status() == Status::Loaded && field.notices(Red) == 1, "red's notice came back from flash");
+    require(field.node(Red).status() == Status::Loaded && field.timeline_events(Red) == 1,
+            "red's timeline event came back from flash");
     require(field.shown(Red) == "finished 1", "and its state");
-    require(field.notices(Root) == 1 && field.shown(Root) == "open 0", "the root replayed its records");
+    require(field.timeline_events(Root) == 1 && field.shown(Root) == "open 0", "the root replayed its records");
     require(field.node(Root).partial()->root()->replayed() > 0, "by replay, not from scratch");
     require(field.press<Pick>(Red) == 1, "red plays on");
+}
+
+/// A full timeline refuses the root's push and the game goes on: the organizer's award applies, the organizer is told,
+/// nobody fails, residents play on, and the organizer can still pause and resume. A restarted root replays the refused
+/// push the same.
+void full_timeline() {
+    Field field;
+    field.create();
+    field.start();
+    const auto toggles = field.fill_timeline();
+    const auto& register_ = field.node(Root).device().state();
+    const auto& root = *field.node(Root).partial()->root();
+    require(field.input(Root, "award-blue"), "the organizer's award applies");
+    field.pass(3000ms);
+    require(root.timeline_events() == 0 && root.refused() == 1 && register_.timeline.game_events() == 0,
+            "its timeline event is refused, nothing pushed");
+    require(field.node(Root).error() == std::nullopt && field.node(Root).problem().empty() &&
+                field.node(Root).warning() == "the timeline is full: 1 timeline event refused; the game goes on",
+            "not a hard error: the organizer is warned");
+    require(field.shown(Root) == "open 1", "the root renders as before");
+
+    for (const auto player : {Red, Rose, Blue}) {
+        require(field.press<Pick>(player) == 1 && field.timeline_events(player) == 0,
+                "residents play on, nothing applied");
+        require(field.node(player).warning().empty(), "only the root warns");
+    }
+
+    // The reserve still holds an organizer pause and resume.
+    field.pause();
+    field.start();
+    require(register_.timeline.running(), "the organizer paused and resumed");
+
+    field.restart(Root);
+    field.pass(5000ms);
+    field.start();
+    const auto& again = *field.node(Root).partial()->root();
+    require(again.timeline_events() == 0 && again.refused() == 1 && again.replayed() > 0 &&
+                field.node(Root).warning() == "the timeline is full: 1 timeline event refused; the game goes on",
+            "a restarted root replays the refused push the same");
+    require(field.input(Root, "award-red") && again.refused() == 2 && field.node(Root).error() == std::nullopt,
+            "and goes on refusing");
+    std::cout << "full timeline after " << toggles << " organizer starts and pauses: "
+              << field.node(Root).device().state().timeline.bytes() << " B of " << tet::Timeline::capacity << "\n";
+}
+
+/// Power is cut on the root after the record of the organizer's award and before the register that pushes its timeline
+/// event: the restarted root replays the record and pushes the event at its next poll, so every device applies it.
+void crash_before_push() {
+    Field field;
+    field.create();
+    field.start();
+    auto& flash = field.resident(Root).journal;
+    bool recorded = false;
+
+    // A record's data is one write starting with its kind; its two-byte header and its CRC are writes of their own.
+    flash.cut_before = [&](std::span<const std::uint8_t> bytes) {
+        if (bytes.size() > 2 && bytes[0] == 'E')
+            recorded = true;
+        else if (recorded && bytes.size() > 2)
+            return true;
+
+        return false;
+    };
+    field.input(Root, "award-blue");
+    require(recorded && flash.cut && field.node(Root).device().state().timeline.game_events() == 0,
+            "the record is durable, the push is not");
+
+    flash.cut_before = {};
+    flash.cut = false;
+    field.restart(Root);
+    field.pass(5000ms);
+    const auto& root = *field.node(Root).partial()->root();
+    require(root.timeline_events() == 1 && root.replayed() == 1, "the restarted root replays the award");
+    require(field.node(Root).device().state().timeline.game_events() == 1, "and pushes its timeline event");
+
+    for (const auto player : {Red, Rose, Blue})
+        require(field.timeline_events(player) == 1, "every device applies it");
+
+    field.start();
+    require(field.input(Root, "award-red"), "the organizer goes on");
+    field.pass(5000ms);
+    require(root.timeline_events() == 2 && field.timeline_events(Red) == 2, "numbered next");
+    std::cout << "crash before push: the restarted root pushed the replayed timeline event\n";
 }
 
 /// A full journal is a hard error: the device stops, each render tick indicates it, and a new run clears it.
@@ -368,6 +472,8 @@ int main(int argc, char** argv) {
     require(argc == 2, "usage: partial_run_schwi_tests <package-v4-partial-golden.hex>");
     package = read_hex(argv[1]);
     claim_round_trip();
+    full_timeline();
+    crash_before_push();
     restarts();
     full_journal();
     std::cout << "Partial-root runs through Node passed\n";

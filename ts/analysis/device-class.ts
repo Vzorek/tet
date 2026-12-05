@@ -5,7 +5,7 @@ import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RootNotification, type SetupKey, type Target,
+  type RootTimelineEvent, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
@@ -20,7 +20,7 @@ const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
 /** A KeyedCounter has one slot per value of its setup key's range. */
 const maxKeyedSlots = 16;
-/** Request or notification data: no element fits a frame past one byte each. */
+/** Request or timeline event data: no element fits a frame past one byte each. */
 const maxDataElements = partialFrames.datagramBytes;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
 export const minScheduleDelay = 1000;
@@ -62,7 +62,7 @@ export interface DeviceClassOptions {
 export const derivedRootCode = 1010;
 /** Error: a construct that a game with a partial root cannot have, or a read or write of another class's fields. */
 export const scopeRuleCode = 1011;
-/** Error: an event, request, notification or beacon that may not fit one radio frame. */
+/** Error: an event, request, timeline event or beacon that may not fit one radio frame. */
 export const frameSizeCode = 1013;
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
@@ -261,13 +261,13 @@ export function readDeviceClasses(
     ["ReadableU32Field.atMost", 1], ["ObservedValue.atLeast", 1], ["LvarThreshold.atLeast", 1],
     ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
-    ["Notification.notify", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
+    ["TimelineEvent.push", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
   ]);
   const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
   // Root-class declarations and reactions, in source order; codes are given by name once all are known.
-  const notificationCalls: ts.CallExpression[] = [];
+  const timelineEventCalls: ts.CallExpression[] = [];
   const requestCalls: ts.CallExpression[] = [];
   const reactionCalls: ts.CallExpression[] = [];
   // Transactions and their top-level `move`, `respond`, `onSettled` and `onFailed` statements, in source order.
@@ -288,7 +288,7 @@ export function readDeviceClasses(
     if (events.size > maxEntries) fail(call, `At most ${maxEntries} events are supported.`);
   }
 
-  // `const won = root.notification(...)`, `const claim = root.request(...)`, and `player.on(won, ...)` statements.
+  // `const won = root.timelineEvent(...)`, `const claim = root.request(...)`, and `player.on(won, ...)` statements.
   function declareRootMember(call: ts.CallExpression, kind: string): void {
     const owner = memberOwner(call);
     if (!isDeviceConstructor(owner) || !eventsByClass.has(owner)) fail(call, "Declare it on an exported device class.");
@@ -296,18 +296,18 @@ export function readDeviceClasses(
       if (!ts.isExpressionStatement(call.parent) || !ts.isSourceFile(call.parent.parent)) {
         fail(call, "Declare reactions in top-level expression statements.");
       }
-      if (call.arguments.length < 2 || call.arguments.length > 3) fail(call, "on requires a notification, an optional guard and an action.");
+      if (call.arguments.length < 2 || call.arguments.length > 3) fail(call, "on requires a timeline event, an optional guard and an action.");
       reactionCalls.push(call);
       return;
     }
     const declaration = call.parent;
     if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== call ||
         !ts.isSourceFile(declaration.parent.parent.parent)) {
-      fail(call, "Declare requests and notifications as top-level const declarations.");
+      fail(call, "Declare requests and timeline events as top-level const declarations.");
     }
-    if (kind === "DeviceClass.notification") {
-      if (call.arguments.length < 2 || call.arguments.length > 3) fail(call, "notification requires a name, data and optional options.");
-      notificationCalls.push(call);
+    if (kind === "DeviceClass.timelineEvent") {
+      if (call.arguments.length < 2 || call.arguments.length > 3) fail(call, "timelineEvent requires a name, data and optional options.");
+      timelineEventCalls.push(call);
     } else {
       if (call.arguments.length < 3 || call.arguments.length > 4) {
         fail(call, "request requires a name, an event.capture binding, an optional guard and an action.");
@@ -334,7 +334,7 @@ export function readDeviceClasses(
           kind === "DeviceClass.tick") {
         register(node);
       }
-      if (kind === "DeviceClass.notification" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
+      if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
         declareRootMember(node, kind);
       }
       if (kind === "transaction") {
@@ -567,14 +567,14 @@ export function readDeviceClasses(
       singletonClass = definition;
     }
   }
-  // A singleton that declares a request or a notification is the root class: the root plays it. Its state has one
+  // A singleton that declares a request or a timeline event is the root class: the root plays it. Its state has one
   // writer, the root: its own events (organizer inputs through its device adapter) and its request rules change it.
-  for (const call of [...notificationCalls, ...requestCalls]) {
+  for (const call of [...timelineEventCalls, ...requestCalls]) {
     if (memberOwner(call) !== singletonClass) {
-      fail(call, "Declare requests and notifications on the singleton class, which the root plays.");
+      fail(call, "Declare requests and timeline events on the singleton class, which the root plays.");
     }
   }
-  const rootDefinition = notificationCalls.length || requestCalls.length ? singletonClass : undefined;
+  const rootDefinition = timelineEventCalls.length || requestCalls.length ? singletonClass : undefined;
   for (const call of reactionCalls) {
     if (memberOwner(call) === rootDefinition) fail(call, "Reactions belong to non-root classes; the root class acts in its request rules.");
   }
@@ -861,7 +861,7 @@ export function readDeviceClasses(
     return result;
   }
 
-  // Notification and request data are event inputs (`event.u32`, `event.list`), in name order with list elements
+  // Timeline event and request data are event inputs (`event.u32`, `event.list`), in name order with list elements
   // contiguous. Their only limit is the one-frame size check, so no name or element cap applies.
   function dataCaptures(input: ts.Expression | undefined, label: string): Capture[] {
     const values = input && expr.properties(input);
@@ -882,26 +882,26 @@ export function readDeviceClasses(
     });
   }
 
-  // Notification and request types are package-wide, coded by name from 1.
-  const notifications = notificationCalls.map(call => {
-    const name = nameOf(call.arguments[0], "notification name");
-    const captures = dataCaptures(call.arguments[1], "notification data");
+  // Timeline event and request types are package-wide, coded by name from 1.
+  const timelineEvents = timelineEventCalls.map(call => {
+    const name = nameOf(call.arguments[0], "timeline event name");
+    const captures = dataCaptures(call.arguments[1], "timeline event data");
     let once = false;
     if (call.arguments[2]) {
-      const value = properties(call.arguments[2], ["once"], "notification options").get("once");
+      const value = properties(call.arguments[2], ["once"], "timeline event options").get("once");
       const literal = value && expr.literal(value);
       if (value && typeof literal !== "boolean") fail(value, "Use a literal boolean once option.");
       once = literal === true;
     }
-    return { call, notification: { name, code: 0, data: captures, once, sourceNode: call } as RootNotification };
-  }).sort((a, b) => a.notification.name < b.notification.name ? -1 : 1);
-  notifications.forEach((item, index) => {
-    if (index && notifications[index - 1].notification.name === item.notification.name) {
-      fail(item.call, `Duplicate notification "${item.notification.name}".`);
+    return { call, timelineEvent: { name, code: 0, data: captures, once, sourceNode: call } as RootTimelineEvent };
+  }).sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
+  timelineEvents.forEach((item, index) => {
+    if (index && timelineEvents[index - 1].timelineEvent.name === item.timelineEvent.name) {
+      fail(item.call, `Duplicate timeline event "${item.timelineEvent.name}".`);
     }
-    item.notification.code = index + 1;
+    item.timelineEvent.code = index + 1;
   });
-  metadata.notifications = notifications.map(item => item.notification);
+  metadata.timelineEvents = timelineEvents.map(item => item.timelineEvent);
 
   const requests = requestCalls.map(call => {
     const name = nameOf(call.arguments[0], "request name");
@@ -1018,7 +1018,7 @@ export function readDeviceClasses(
 
   /**
    * Where a rule runs: a device event, the root class's own event (an organizer input; one writer, journaled on the
-   * root), a device's reaction to a notification, or the root's rule for a device's request.
+   * root), a device's reaction to a timeline event, or the root's rule for a device's request.
    */
   type Context = "event" | "root" | "reaction" | "rule" | "transaction";
   /** The root runs it: root state has one writer and its LVar reads are recorded on the root, in either kind of game. */
@@ -1093,7 +1093,7 @@ export function readDeviceClasses(
 
     type CaptureSlot = { descriptor: Capture; list: boolean };
     /**
-     * `matches`: whether an expression is the binding (notification data are `note.data`, not a capture call).
+     * `matches`: whether an expression is the binding (timeline event data are `note.data`, not a capture call).
      * `resolve`: a neighbor binding's slot for `n.owner` or `n.state.f`, made the first time the event reads it.
      * `present`: a neighbor binding's guard tests `present(n)`.
      */
@@ -1512,7 +1512,7 @@ export function readDeviceClasses(
           return push({ source: "heard", code: time.descriptor.code, value: milliseconds(guard.arguments[0]) });
         }
         if (kind === "LvarThreshold.atLeast") {
-          if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a notification's replay records no read.");
+          if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a timeline event's replay records no read.");
           if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
           if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard" });
           const { code, slot } = lvarThreshold(guard, captures, context);
@@ -1537,7 +1537,7 @@ export function readDeviceClasses(
       });
     }
 
-    // `{ name: operand }` naming every capture of a request or notification, in capture-name order.
+    // `{ name: operand }` naming every capture of a request or timeline event, in capture-name order.
     function argumentsOf(input: ts.Expression | undefined, names: readonly Capture[], captures: Binding | undefined, label: string): Operand[] {
       const values = input && expr.properties(input);
       if (!values) fail(input, `Give the ${label} as a static object.`);
@@ -1571,7 +1571,7 @@ export function readDeviceClasses(
       };
       switch (kind) {
         case "DeviceClass.schedule": case "DeviceClass.cancel": {
-          // A reaction schedules from the game time its device records in the N record.
+          // A reaction schedules from the game time its device records in the L record.
           if (context === "rule") fail(call, "Request rules do not schedule events.");
           if (context === "transaction") fail(call, "A transaction's rules do not schedule or cancel events.");
           if (memberOwner(call) !== definition) fail(call, "Schedule events of this device class.");
@@ -1622,10 +1622,10 @@ export function readDeviceClasses(
           const args = tx.data.length || call.arguments[1] ? argumentsOf(call.arguments[1], tx.data, captures, "transaction data") : [];
           return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
         }
-        case "Notification.notify": {
-          if (!onRoot(context)) fail(call, "Only the root class's events and request rules emit notifications.");
-          const note = declared(notifications, memberOwner(call), "notification").notification;
-          return { code: note.code, kind: "notify", value: 0, args: argumentsOf(call.arguments[0], note.data, captures, "notification data") };
+        case "TimelineEvent.push": {
+          if (!onRoot(context)) fail(call, "Only the root class's events and request rules push timeline events.");
+          const note = declared(timelineEvents, memberOwner(call), "timeline event").timelineEvent;
+          return { code: note.code, kind: "push", value: 0, args: argumentsOf(call.arguments[0], note.data, captures, "timeline event data") };
         }
       }
       const code = updateCode(call);
@@ -1789,8 +1789,8 @@ export function readDeviceClasses(
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
       const authored = flatten(action, call => readAction(call, captures, eventContext), maxElements);
-      if (authored.filter(item => item.kind === "notify").length > 1) {
-        fail(action, `Event "${name}" emits at most one notification.`);
+      if (authored.filter(item => item.kind === "push").length > 1) {
+        fail(action, `Event "${name}" pushes at most one timeline event.`);
       }
       // A transaction's start is native: its legs are reserved after the action, so it is no update of the action.
       const starts = authored.filter(item => item.kind === "start");
@@ -1842,32 +1842,32 @@ export function readDeviceClasses(
       const guards = fourth ? readGuards(third) : [];
       const predicateCodes = predicates(guards, captures, "rule", `${request.name}Request`);
       const apply = flatten(fourth ?? third, call => readAction(call, captures, "rule"), maxElements);
-      const notices = apply.filter(item => item.kind === "notify");
-      if (notices.length > 1) fail(fourth ?? third, `Request "${request.name}" emits at most one notification per rule.`);
+      const pushes = apply.filter(item => item.kind === "push");
+      if (pushes.length > 1) fail(fourth ?? third, `Request "${request.name}" pushes at most one timeline event per rule.`);
       (game.requests ??= []).push({
         name: request.name, code: request.code, captures: request.captures, predicates: predicateCodes, apply,
         sourceNode: request.call,
       });
     }
 
-    // This device class's reactions, one per notification.
+    // This device class's reactions, one per timeline event.
     for (const call of reactionCalls.filter(item => memberOwner(item) === definition)) {
-      const { call: noteCall, notification } = declared(notifications, call.arguments[0], "notification");
-      if (game.reactions?.some(item => item.notification === notification.code)) {
-        fail(call, `Class "${game.classInfo!.name}" already reacts to "${notification.name}".`);
+      const { call: noteCall, timelineEvent } = declared(timelineEvents, call.arguments[0], "timeline event");
+      if (game.reactions?.some(item => item.timelineEvent === timelineEvent.code)) {
+        fail(call, `Class "${game.classInfo!.name}" already reacts to "${timelineEvent.name}".`);
       }
       const captures: Binding = {
-        call: noteCall, slots: new Map(notification.data.map(item => [item.name, { list: !!item.list, descriptor: item }])),
+        call: noteCall, slots: new Map(timelineEvent.data.map(item => [item.name, { list: !!item.list, descriptor: item }])),
         matches: node => ts.isPropertyAccessExpression(node) && node.name.text === "data" &&
           expr.resolve(node.expression) === noteCall,
       };
       const [, second, third] = call.arguments;
       const guards = third ? readGuards(second) : [];
-      const predicateCodes = predicates(guards, captures, "reaction", `${notification.name}Reaction`);
+      const predicateCodes = predicates(guards, captures, "reaction", `${timelineEvent.name}Reaction`);
       const apply = flatten(third ?? second, item => readAction(item, captures, "reaction"), maxElements);
       const timed = apply.some(item => item.kind === "schedule");
       const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
-      (game.reactions ??= []).push({ notification: notification.code, predicates: predicateCodes, apply, sourceNode: call,
+      (game.reactions ??= []).push({ timelineEvent: timelineEvent.code, predicates: predicateCodes, apply, sourceNode: call,
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
     }
 

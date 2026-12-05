@@ -9,7 +9,7 @@ import { buildNativeGame, type NativeBuildResult } from "../analysis/native-game
 import type { NativeGame } from "../analysis/native-model.js";
 import { verifyScopedPackage, type ScopedOperationVerification } from "../analysis/scoped-verification.js";
 
-// Step 3 of tet/docs/partial-root-games.md: recorded reads, LVar thresholds, `once` notifications and root field reports
+// Step 3 of tet/docs/partial-root-games.md: recorded reads, LVar thresholds, `once` timeline events and root field reports
 // (tet/docs/scoped-verification.md#games-with-a-partial-root-and-the-root-class). Every adversarial game below must come out
 // disproven or unknown, never proven.
 const imports = `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, setup,
@@ -33,7 +33,7 @@ async function build(source: string): Promise<Built> {
     return { ...result, errors, byName };
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
-const once = (built: Built, name: string) => built.rootVerification!.notifications.find(item => item.notification === name)!.once;
+const once = (built: Built, name: string) => built.rootVerification!.timelineEvents.find(item => item.timelineEvent === name)!.once;
 const notProven = (status: string, label: string) => assert.notEqual(status, "proven", label);
 
 /** The spec's flag-race (tet/docs/partial-root-games.md#1-authoring-api), with room for one more root rule or event. */
@@ -44,11 +44,11 @@ export const referee = new DeviceClass("referee", {
     points: environment.KeyedCounter("team", teams),
   }),
 }, { singleton: true });
-export const won = referee.notification("won", { team: event.u32(0, 1) }, { once: true });
+export const won = referee.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
 const claimed = event.capture({ team: event.u32(0, 1) });
 export const claim = referee.request("claim", claimed,
   all(referee.state.open.atLeast(1), referee.state.points.at(claimed.team).atLeast(10)),
-  sequence(referee.state.open.set(0), won.notify({ team: claimed.team })));
+  sequence(referee.state.open.set(0), won.push({ team: claimed.team })));
 export const player = new DeviceClass("player", {
   info: object({ team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", teams)) }),
   state: object({
@@ -70,7 +70,7 @@ export default definePackage({ classes: [referee, player] });
 test("flag-race: won is proven once by open; open is written once and decreases; stability is against other devices", async () => {
   const built = await build(flagRace());
   assert.deepEqual(built.errors.filter(item => item.code !== 1003), []);
-  assert.deepEqual(built.rootVerification!.notifications.map(item => [item.notification, item.emitters, item.once.status]),
+  assert.deepEqual(built.rootVerification!.timelineEvents.map(item => [item.timelineEvent, item.emitters, item.once.status]),
     [["won", ["claim"], "proven"]]);
   assert.deepEqual(built.rootVerification!.fields.map(item => [item.field, item.neverDecreases.status, item.writtenOnce.status]),
     [["open", "disproven", "proven"]]);
@@ -113,7 +113,7 @@ referee.registerEvent("reset", sequence(...resets));`],
 export const reopen = referee.request("reopen", restore, referee.state.open.set(restore.value));`],
     ["an LVar threshold", `referee.registerEvent("overtime", referee.state.points.at(0).atLeast(20), referee.state.open.set(1));`],
     ["a second emitter", `const late = event.capture({ team: event.u32(0, 1) });
-export const steal = referee.request("steal", late, referee.state.points.at(late.team).atLeast(30), won.notify({ team: late.team }));`],
+export const steal = referee.request("steal", late, referee.state.points.at(late.team).atLeast(30), won.push({ team: late.team }));`],
   ];
   for (const [label, extra] of reopeners) {
     const built = await build(flagRace(extra));
@@ -121,8 +121,8 @@ export const steal = referee.request("steal", late, referee.state.points.at(late
     assert.equal(result.status, "disproven", label);
     const [error] = built.errors.filter(item => item.code === 1012);
     assert.ok(error, label);
-    assert.equal(error.at, 'referee.notification("won", { team: event.u32(0, 1) }, { once: true })');
-    assert.match(error.text, /Notification "won" is declared once, but it is disproven/);
+    assert.equal(error.at, 'referee.timelineEvent("won", { team: event.u32(0, 1) }, { once: true })');
+    assert.match(error.text, /Timeline event "won" is declared once, but it is disproven/);
     // Every other field report stays honest too: open is no longer written once.
     if (label !== "a second emitter") {
       assert.notEqual(built.rootVerification!.fields.find(item => item.field === "open")!.writtenOnce.status, "proven", label);
@@ -134,10 +134,10 @@ test("once: the next emission's data are fresh, and a threshold the rule raises 
   // Same team twice cannot pass (step leaves it), but the other team's request can: x == team, then x + 1.
   const dataTrap = await build(`export const root = new DeviceClass("root", { state: object({
   step: local.number({ min: 0, max: 2 }, 0) }) }, { singleton: true });
-export const done = root.notification("done", {}, { once: true });
+export const done = root.timelineEvent("done", {}, { once: true });
 const ask = event.capture({ team: event.u32(0, 1) });
 export const finish = root.request("finish", ask, all(root.state.step.atLeast(ask.team), root.state.step.atMost(ask.team)),
-  sequence(root.state.step.add(1), done.notify({})));
+  sequence(root.state.step.add(1), done.push({})));
 const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 1 }, 0) }) });
 export default definePackage({ classes: [root, player] });
 `);
@@ -146,8 +146,8 @@ export default definePackage({ classes: [root, player] });
   // Raising the bar by one does not hold while the LVar keeps growing between root inputs.
   const growthTrap = await build(`export const root = new DeviceClass("root", { state: object({
   bar: local.number({ min: 0, max: 1000 }, 5), alarms: environment.GCounter() }) }, { singleton: true });
-export const done = root.notification("done", {}, { once: true });
-root.registerEvent("check", root.state.alarms.atLeast(root.state.bar), sequence(root.state.bar.add(1), done.notify({})));
+export const done = root.timelineEvent("done", {}, { once: true });
+root.registerEvent("check", root.state.alarms.atLeast(root.state.bar), sequence(root.state.bar.add(1), done.push({})));
 const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 1 }, 0) }) });
 player.registerEvent("alarm", root.state.alarms.add(1));
 export default definePackage({ classes: [root, player] });
@@ -186,9 +186,9 @@ test("a Max or a request read over its declared range only while every sender is
   const game = (amount: string, team: string) => `const teams = { values: { red: 0, blue: 1 } } as const;
 const root = new DeviceClass("root", { state: object({
   limit: local.number({ min: 1, max: 1 }, 1), best: environment.Max({ min: 0, max: 300 }) }) }, { singleton: true });
-export const seen = root.notification("seen", { team: event.u32(0, 1) });
+export const seen = root.timelineEvent("seen", { team: event.u32(0, 1) });
 const ask = event.capture({ team: event.u32(0, 1) });
-export const report = root.request("report", ask, root.state.limit.atLeast(ask.team), seen.notify({ team: ask.team }));
+export const report = root.request("report", ask, root.state.limit.atLeast(ask.team), seen.push({ team: ask.team }));
 const p = new DeviceClass("p", {
   info: object({ cap: local.number({ min: 300, max: 300 }, 300) }),
   state: object({ n: local.number({ min: 0, max: 600 }, 0) }),
@@ -212,7 +212,7 @@ export default definePackage({ classes: [root, p] });
   assert.equal(bad.byName.get("p.tell")!.outputBounds.status, "disproven");
   notProven(bad.byName.get("p.capped")!.predicateAlwaysTrue.status, "Max read");
   notProven(bad.byName.get("root.report")!.predicateAlwaysTrue.status, "request data");
-  // The root's notification data stay in range, so the reaction's data keep theirs.
+  // The root's timeline event data stay in range, so the reaction's data keep theirs.
   assert.equal(bad.byName.get("p.on seen")!.predicateAlwaysTrue.status, "proven");
 });
 
@@ -220,7 +220,7 @@ test("LVars are compared only with atLeast: upper bounds and reaction reads are 
   const header = `const teams = { values: { red: 0, blue: 1 } } as const;
 const root = new DeviceClass("root", { state: object({ open: local.number({ min: 0, max: 1 }, 1),
   alarms: environment.GCounter(), points: environment.KeyedCounter("team", teams) }) }, { singleton: true });
-export const done = root.notification("done", {}, { once: true });
+export const done = root.timelineEvent("done", {}, { once: true });
 const p = new DeviceClass("p", { info: object({ team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", teams)) }),
   state: object({ n: local.number({ min: 0, max: 9 }, 0) }) });
 `;
@@ -234,7 +234,7 @@ const p = new DeviceClass("p", { info: object({ team: local.number({ min: 0, max
   }
 
   // Past the build, an LVar read in a reaction's guard is unsupported, never modeled as a value.
-  const games = await modelOf(`${header}root.registerEvent("end", root.state.open.atLeast(1), sequence(root.state.open.set(0), done.notify({})));
+  const games = await modelOf(`${header}root.registerEvent("end", root.state.open.atLeast(1), sequence(root.state.open.set(0), done.push({})));
 p.on(done, p.state.n.set(1));
 export default definePackage({ classes: [root, p] });
 `);
@@ -245,14 +245,14 @@ export default definePackage({ classes: [root, p] });
   const reaction = classes[games.indexOf(player)].find(item => item.role === "reaction")!;
   assert.equal(reaction.invariantPreservation.status, "unknown");
   assert.equal(reaction.predicateAlwaysTrue.status, "unknown");
-  assert.equal(root!.notifications[0].once.status, "proven");
+  assert.equal(root!.timelineEvents[0].once.status, "proven");
 });
 
 test("a device event of a game with a full root is unstable when a reaction may change what its guard reads", async () => {
   const source = (reaction: string) => `const root = new DeviceClass("root", { state: object({ open: local.number({ min: 0, max: 1 }, 1) }) },
   { singleton: true });
-export const done = root.notification("done", {});
-root.registerEvent("end", root.state.open.atLeast(1), sequence(root.state.open.set(0), done.notify({})));
+export const done = root.timelineEvent("done", {});
+root.registerEvent("end", root.state.open.atLeast(1), sequence(root.state.open.set(0), done.push({})));
 const p = new DeviceClass("p", { state: object({ hp: local.number({ min: 0, max: 9 }, 9), x: local.number({ min: 0, max: 9 }, 0) }) });
 p.registerEvent("hit", p.state.hp.atLeast(1), p.state.x.set(1), p.state.x.set(1));
 ${reaction}

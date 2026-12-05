@@ -41,15 +41,13 @@ class Airtime {
   public:
     /// Fixed priorities, highest first, as in tet/docs/partial-root-games.md#5-radio.
     enum class Priority : std::uint8_t {
-        Command = 1,  ///< The root's register push, by Flood.
-        Ack = 2,      ///< The root's acknowledgements of requests (games with a partial root).
-        Notices = 3,  ///< Notifications pushed by the root and answers to fetches (games with a partial root).
-        Register = 4, ///< Run control passed on between neighbours.
-        Requests = 5,     ///< A resident's requests to the root (games with a partial root).
-        Transactions = 6, ///< Offers and answers of transactions between neighbours (games with a partial root).
-        Session = 7,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
-        Fetch = 8,        ///< A resident's fetches of notifications it missed (games with a partial root).
-        Transfer = 9,     ///< Object adverts, wants and chunks; takes what the others leave.
+        Command = 1,      ///< The root's register push, by Flood: a start, a pause, a run, a timeline event.
+        Ack = 2,          ///< The root's acknowledgements of uplink events.
+        Register = 3,     ///< Run control passed on between neighbours.
+        Requests = 4,     ///< A resident's uplink events to the root.
+        Transactions = 5, ///< Offers and answers of transactions between neighbours (games with a partial root).
+        Session = 6,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
+        Transfer = 7,     ///< Object adverts, wants and chunks; takes what the others leave.
     };
 
     using Config = AirtimeConfig;

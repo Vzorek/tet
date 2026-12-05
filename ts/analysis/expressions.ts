@@ -12,6 +12,10 @@ export function expressions(
   { rejectDuplicateProperties = false } = {},
 ) {
   const written = new Set<ts.Expression>();
+  function mutableArray(node: ts.Expression): boolean {
+    const type = checker.getTypeAtLocation(node);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || checker.isArrayLikeType(type);
+  }
   function symbol(node: ts.Node): ts.Symbol | undefined {
     const direct = checker.getSymbolAtLocation(node);
     return direct && (direct.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(direct) : direct;
@@ -199,7 +203,8 @@ export function expressions(
       markAssignment(node.expression);
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { expression: owner, name } = node.expression;
-      if (arrayMutators.has(name.text)) markWrite(owner);
+      // Only an array's mutators write: a timeline event's `push` (authoring API) leaves its handle as declared.
+      if (arrayMutators.has(name.text) && mutableArray(owner)) markWrite(owner);
       if (ts.isIdentifier(owner) && node.arguments[0] &&
           ((owner.text === "Object" && objectMutators.has(name.text)) ||
            (owner.text === "Reflect" && reflectMutators.has(name.text)))) {

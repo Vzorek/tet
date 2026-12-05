@@ -70,7 +70,7 @@ def everyone_hears_everyone():
 
 
 def partial(board):
-    """The newest `TET PARTIAL` counters a board printed: made, acked, notices."""
+    """The newest `TET PARTIAL` counters a board printed: made, acked, events (timeline events)."""
     for _, line in reversed(board.stamped):
         if line.startswith('TET PARTIAL '):
             values = dict(part.split('=') for part in line.split()[3:])
@@ -122,7 +122,7 @@ def frames_per_second(seconds, during=None):
 
 
 def tap_and_time(board, others):
-    """One tap: seconds until the board's request is acked, the root counts it, and every panel shows its notice."""
+    """One tap: seconds until the board's request is acked, the root counts it, and every panel shows its timeline event."""
     before = shown(board)
     root_before = shown(root)
     expected = {b.name: shown(b)['heard'] + 1 for b in others}
@@ -140,14 +140,14 @@ def tap_and_time(board, others):
                       int(line.split('acked=')[1].split()[0]) >= int(line.split('made=')[1].split()[0]) and
                       'made=0 ' not in line)
     counted = first_after(root, began, output_with(rings=root_before['rings'] + 1))
-    noticed = {b.name: first_after(b, began, output_with(heard=expected[b.name])) for b in others}
+    applied = {b.name: first_after(b, began, output_with(heard=expected[b.name])) for b in others}
     own = first_after(board, began, output_with(taps=made))
 
     def since(stamp):
         return round(stamp - began, 3) if stamp else None
 
     return {'became': became, 'finished': bool(finished), 'own output': since(own), 'ack': since(ack),
-            'root applied': since(counted), 'notice': {k: since(v) for k, v in noticed.items()}}
+            'root applied': since(counted), 'timeline event': {k: since(v) for k, v in applied.items()}}
 
 
 def restart_and_compare(board, text):
@@ -274,14 +274,14 @@ def run():
         log(f'tap {i}: {taps[-1]}')
         wait(.5)
     check('every tap became an event', all(t['became'] == 1 for t in taps), taps)
-    check('every tap was acked, counted and noticed everywhere', all(t['finished'] for t in taps), taps)
+    check('every tap was acked, counted and applied everywhere', all(t['finished'] for t in taps), taps)
     for key in ('own output', 'ack', 'root applied'):
         values = [t[key] for t in taps if t[key] is not None]
         measure(f'seconds from tap to {key} (median, max)',
                 (round(statistics.median(values), 3), max(values)) if values else None)
-    notices = [v for t in taps for v in t['notice'].values() if v is not None]
-    measure('seconds from tap to the notice on both panels (median, max)',
-            (round(statistics.median(notices), 3), max(notices)) if notices else None)
+    applied = [v for t in taps for v in t['timeline event'].values() if v is not None]
+    measure('seconds from tap to the timeline event on both panels (median, max)',
+            (round(statistics.median(applied), 3), max(applied)) if applied else None)
     check('the root counted ten', shows(root, rings=10), shown(root))
     check('each panel heard ten', all_show(panels, heard=10)(), [shown(b) for b in panels])
 
@@ -319,7 +319,7 @@ def run():
     check('busy within the budget', all(v['total'] <= 4.2 for v in busy.values()), busy)
     total = 10 + tapping['i']
     check('every busy tap is counted', wait(until=lambda: shows(root, rings=total), limit=30), shown(root))
-    check('and noticed on both panels', wait(until=all_show(panels, heard=total), limit=30), [shown(b) for b in panels])
+    check('and applied on both panels', wait(until=all_show(panels, heard=total), limit=30), [shown(b) for b in panels])
     measure('longest loop in ms', {n: round(s['loop_us'] / 1000) for n, s in after.items()})
     measure('free heap after play', {n: s['heap'] for n, s in after.items()})
     measure('largest free block after play', {n: s['block'] for n, s in after.items()})
@@ -364,7 +364,7 @@ def run():
     check('it plays on', command(left, 'in tap') == 1)
     total += 1
     check('counted once', wait(until=lambda: shows(root, rings=total), limit=15), shown(root))
-    check('noticed everywhere', wait(until=all_show(panels, heard=total), limit=15), [shown(b) for b in panels])
+    check('applied everywhere', wait(until=all_show(panels, heard=total), limit=15), [shown(b) for b in panels])
 
     # 7. A hard error and the failure log: right is assigned a class the console has no device adapter for, which the root
     # accepts only because it has not heard right since its restart.

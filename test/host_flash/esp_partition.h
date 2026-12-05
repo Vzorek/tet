@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <span>
 #include <vector>
 using esp_partition_type_t = int;
 using esp_partition_subtype_t = int;
@@ -19,6 +21,10 @@ struct esp_partition_t {
     std::vector<std::uint8_t> bytes;
     int writes_until_failure = -1;
     int erases_until_failure = -1;
+    std::size_t bytes_written = 0; ///< Bytes every successful write passed, to measure flash wear.
+    /// A power cut: once it returns true for a write's bytes, that write and every later one fail.
+    std::function<bool(std::span<const std::uint8_t>)> cut_before;
+    bool cut = false;
     explicit esp_partition_t(std::size_t capacity = 64 * 4096) : size(capacity), bytes(capacity, 0xFF) {}
 };
 inline esp_err_t esp_partition_read(const esp_partition_t* p, std::size_t offset, void* out, std::size_t size) {
@@ -35,10 +41,17 @@ inline esp_err_t esp_partition_write(const esp_partition_t* partition, std::size
     if (p->readonly || offset > p->size || size > p->size - offset || p->writes_until_failure == 0)
         return ESP_FAIL;
 
+    const auto* bytes = static_cast<const std::uint8_t*>(input);
+
+    if (p->cut || (p->cut_before && p->cut_before({bytes, size}))) {
+        p->cut = true;
+        return ESP_FAIL;
+    }
+
     if (p->writes_until_failure > 0)
         --p->writes_until_failure;
 
-    const auto* bytes = static_cast<const std::uint8_t*>(input);
+    p->bytes_written += size;
     for (std::size_t i = 0; i < size; ++i)
         p->bytes[offset + i] &= bytes[i];
 

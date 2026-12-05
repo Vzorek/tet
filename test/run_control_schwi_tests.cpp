@@ -436,14 +436,15 @@ Latency newcomer_latency(double loss) {
     return out;
 }
 
-/// Organizer starts and pauses stop at `Timeline::organizer_boundaries`; a root restart still pauses a running run; the
-/// register with a full timeline fits one frame.
+/// The timeline's room: organizer starts and pauses stop while a root restart's pause, the start after it and one more
+/// restart's pause still fit; a root restart still pauses a running run; a full timeline is one datagram.
 void timeline_cap() {
     using bricks::tet::RegisterPacket;
     using bricks::tet::Timeline;
+    constexpr std::uint64_t step_ms = 2'000'000; // Three varint bytes: every start or pause takes four.
 
     struct Root {
-        esp_partition_t journal{8 * 4096};
+        esp_partition_t journal{128 * 4096};
         std::mt19937_64 random{7};
         std::unique_ptr<Device> device;
         std::uint64_t now = 0;
@@ -466,7 +467,7 @@ void timeline_cap() {
         }
 
         void toggle() {
-            now += 100;
+            now += step_ms;
 
             if (device->active())
                 device->pause(now);
@@ -489,66 +490,51 @@ void timeline_cap() {
         }
 
         std::size_t boundaries() const {
-            return device->state().timeline._boundaries.size();
+            return device->state().timeline.boundaries();
+        }
+
+        std::size_t left() const {
+            return Timeline::capacity - device->state().timeline.bytes();
         }
     };
 
+    const std::string full_message = "the timeline is full: too many pauses in one run";
     Root ordinary;
     ordinary.boot();
     ordinary.device->load_session(session, 1, ordinary.now);
-    ordinary.operate(Timeline::organizer_boundaries);
-    require(!ordinary.device->active(), "the organizer's pause on the 30th boundary is allowed");
-    require(ordinary.refusal() == "too many pauses in one run", "an ordinary start from 30 is refused");
 
+    while (ordinary.refusal().empty())
+        ;
+
+    const auto most = ordinary.boundaries();
+    require(ordinary.left() >= Timeline::restart_reserve && ordinary.left() < Timeline::restart_reserve + 4,
+            "the organizer stops while a restart's three boundaries still fit");
+    require(ordinary.refusal() == full_message, "and stays refused");
+
+    // A run the organizer left running at its last start.
     Root restarted;
     restarted.boot();
     restarted.device->load_session(session, 1, restarted.now);
-    restarted.operate(Timeline::organizer_boundaries - 1);
-    require(restarted.device->active(), "the organizer's start on the 29th boundary is allowed");
+    const auto last_start = most % 2 == 1 ? most : most - 1;
+    restarted.operate(last_start);
+    require(restarted.device->active(), "running after the organizer's last start");
 
     restarted.boot();
-    require(restarted.boundaries() == Timeline::organizer_boundaries && !restarted.device->active(),
-            "a root restart pauses the run on a kept boundary");
+    require(restarted.boundaries() == last_start + 1 && !restarted.device->active(),
+            "a root restart pauses the run in the kept room");
 
     // The flag is stored with the register, so another restart while paused keeps it.
     restarted.boot();
-    require(restarted.refusal().empty() && restarted.device->active() &&
-                restarted.boundaries() == Timeline::organizer_boundaries + 1,
-            "the organizer's start after a restart pause takes the second kept boundary");
-    require(restarted.refusal() == "too many pauses in one run", "an ordinary pause from 30 is refused");
+    require(restarted.refusal().empty() && restarted.device->active(),
+            "the organizer's start after a restart pause takes the kept room");
+    require(restarted.refusal() == full_message, "an organizer's pause then is refused");
 
     restarted.boot();
-    require(restarted.boundaries() == Timeline::max_boundaries && !restarted.device->active(),
-            "another restart pauses on the last boundary");
-    require(restarted.refusal() == "too many pauses in one run", "after which the run needs a new run");
+    require(!restarted.device->active(), "another restart still pauses");
+    require(restarted.refusal() == full_message, "after which the run needs a new run");
 
-    std::string refusal;
-
-    bricks::tet::Register full{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
-
-    for (std::size_t i = 0; i < Timeline::max_boundaries; ++i)
-        full.timeline._boundaries.push_back(1 + i * std::uint64_t{UINT32_MAX});
-
-    // The widest packet: a full timeline and the widest notification head (games with a partial root).
-    const auto bytes = bricks::tet::encode(RegisterPacket{.state = full, .time = 1, .head = UINT32_MAX});
-    require(bytes.size() == RegisterPacket::max_bytes && bytes.size() <= Router::max_payload_size,
-            "a register with a full timeline fits one frame");
-    require(bricks::tet::decode_register_packet(bytes).state == full &&
-                bricks::tet::decode_register_packet(bytes).head == UINT32_MAX,
-            "and round-trips");
-
-    full.timeline._boundaries.push_back(full.timeline._boundaries.back() + 1);
-    refusal.clear();
-
-    try {
-        bricks::tet::decode_register_packet(bricks::tet::encode(RegisterPacket{.state = full, .time = 1}));
-    } catch (const std::exception& error) {
-        refusal = error.what();
-    }
-
-    require(!refusal.empty(), "a longer timeline is refused");
-    std::cout << "timeline cap: " << Timeline::organizer_boundaries << " organizer boundaries, register "
-              << bytes.size() << " B at " << Timeline::max_boundaries << "\n";
+    std::cout << "timeline cap: " << most << " organizer starts and pauses at " << step_ms
+              << " ms apart, then a restart's three; " << restarted.left() << " B left\n";
 }
 
 /// Run control and the clock save share the device journal: a restarted root resumes its register and dates its
@@ -581,10 +567,10 @@ void control_and_clock_survive_restart() {
     const auto& after = device->state();
     require(after.session == before.session && after.run == before.run && after.seq == before.seq + 1,
             "the restarted root resumes its run and pauses it");
-    require(after.timeline._boundaries.back() == saved + 10'000,
+    require(after.timeline.last_boundary() == saved + 10'000,
             "the pause is dated 10 s after the last clock save, not after the register's own record");
 
-    std::cout << "control and clock survive a restart: pause dated at " << after.timeline._boundaries.back() << "\n";
+    std::cout << "control and clock survive a restart: pause dated at " << after.timeline.last_boundary() << "\n";
 }
 
 /// A journal that refuses run control or the clock save stops input and says so, without throwing; the next run

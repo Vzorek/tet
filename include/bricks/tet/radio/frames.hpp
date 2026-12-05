@@ -32,7 +32,7 @@ constexpr std::size_t varint_bytes(std::uint32_t value) {
 
 inline constexpr std::size_t run_bytes = 5;      ///< A run id, worst case.
 inline constexpr std::size_t owner_bytes = 2;    ///< An owner id, worst case.
-inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or notice number, worst case.
+inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or timeline event number, worst case.
 
 /**
  * @brief `0xc1`: an owner's unacknowledged events from `first` on, by Flood to the root.

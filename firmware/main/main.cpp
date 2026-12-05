@@ -358,11 +358,11 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx boundaries=%u running=%d "
+    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx timeline=%u/%uB running=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u sent=",
            device_mac(), is_root, state.seq, state.session, state.run,
-           static_cast<unsigned>(state.timeline._boundaries.size()), state.timeline.running(),
-           device.clock()._synchronized, device.clock().now(now_ms()),
+           static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
+           state.timeline.running(), device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
            static_cast<unsigned>(node.airtime().flood().ttl()));
@@ -370,18 +370,20 @@ void print_status(Node& node, bool is_root) {
     for (const auto& [kind, count] : stats.sent)
         printf("%02x:%u,", kind, count);
 
-    printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" output=%s\n",
+    printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
+           "output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
-           static_cast<int>(esp_reset_reason()), node.problem().c_str(),
+           static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.warning().c_str(),
            node.render(now_ms()).value_or("null").c_str());
     fflush(stdout);
     stats.longest_loop_us = 0;
 }
 
-/// BENCH ONLY: prints `TET PARTIAL made=… acked=… notices=…` whenever a partial-root run's requests made, requests the
-/// root acknowledged, or notices (applied on a device, emitted on the root) change, so a bench script can time them.
+/// BENCH ONLY: prints `TET PARTIAL made=… acked=… events=…` whenever a partial-root run's requests made, requests the
+/// root acknowledged, or timeline events (applied on a device, emitted on the root) change, so a bench script can time
+/// them.
 class PartialWatch {
   public:
     void poll(const Node& node) {
@@ -390,14 +392,16 @@ class PartialWatch {
         if (!run)
             return;
 
-        const auto notices = run->root() ? run->root()->notices() : run->local() ? run->local()->notices() : 0;
-        const std::array<std::uint32_t, 3> now{run->outbox().made(), run->outbox().acked(), notices};
+        const auto timeline_events = run->root()    ? run->root()->timeline_events()
+                                     : run->local() ? run->local()->timeline_events()
+                                                    : 0;
+        const std::array<std::uint32_t, 3> now{run->outbox().made(), run->outbox().acked(), timeline_events};
 
         if (now == m_shown)
             return;
 
         m_shown = now;
-        printf("TET PARTIAL %llu made=%lu acked=%lu notices=%lu\n", now_ms(), static_cast<unsigned long>(now[0]),
+        printf("TET PARTIAL %llu made=%lu acked=%lu events=%lu\n", now_ms(), static_cast<unsigned long>(now[0]),
                static_cast<unsigned long>(now[1]), static_cast<unsigned long>(now[2]));
         fflush(stdout);
     }

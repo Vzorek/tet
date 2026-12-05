@@ -17,15 +17,15 @@ export const referee = new DeviceClass("referee", {
     best: environment.Max({ min: 0, max: 300 }),
   }),
 }, { singleton: true });
-export const won = referee.notification("won", { team: event.u32(0, 1), tally: event.list(2, event.u32(0, 1000)) });
-export const bonus = referee.notification("bonus", { team: event.u32(0, 1) });
+export const won = referee.timelineEvent("won", { team: event.u32(0, 1), tally: event.list(2, event.u32(0, 1000)) });
+export const bonus = referee.timelineEvent("bonus", { team: event.u32(0, 1) });
 const claimed = event.capture({ team: event.u32(0, 1) });
 export const claim = referee.request("claim", claimed,
   all(referee.state.open.atLeast(1), referee.state.points.at(claimed.team).atLeast(10)),
-  sequence(referee.state.open.set(0), won.notify({ team: claimed.team, tally: [7, 300] })));
+  sequence(referee.state.open.set(0), won.push({ team: claimed.team, tally: [7, 300] })));
 const award = event.capture({ team: event.u32(0, 1) });
 referee.registerEvent("award", award, referee.state.open.atMost(1),
-  sequence(referee.state.points.add(award.team, 5), bonus.notify({ team: award.team })));
+  sequence(referee.state.points.add(award.team, 5), bonus.push({ team: award.team })));
 export const player = new DeviceClass("player", {
   info: object({ team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", teams)) }),
   state: object({

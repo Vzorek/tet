@@ -302,7 +302,7 @@ void restarted_root_resumes_its_clock() {
     require(field.clock(Root) < before + 10'000, "a neighbour answered, so the clock did not skip ahead");
     const auto& timeline = field.state(North).timeline;
     require(!timeline.running() && field.state(North).run == run, "the root restart pauses the same run");
-    require(timeline._boundaries.back() + 250 >= before && timeline._boundaries.back() <= before + 250,
+    require(timeline.last_boundary() + 250 >= before && timeline.last_boundary() <= before + 250,
             "the pause is dated to the root's boot");
     require(!field.input(North) && !field.input(Root), "the pause gates local input");
     require(field.node(North).render(0)->starts_with("paused "), "the device adapter shows the pause");
@@ -340,8 +340,8 @@ void lonely_root_defines_a_new_clock() {
     field.pass(5000ms);
     const auto& timeline = field.state(North).timeline;
     require(!timeline.running(), "the restart pauses the game everywhere");
-    require(timeline._boundaries.back() + save_period_ms >= before &&
-                timeline._boundaries.back() <= before + save_period_ms,
+    require(timeline.last_boundary() + save_period_ms >= before &&
+                timeline.last_boundary() <= before + save_period_ms,
             "the pause is dated ten seconds after the last saved time");
     require(field.distance(Root, North) <= 250, "the field follows the root's new clock");
     require(!field.input(North), "the pause gates local input");
@@ -411,7 +411,7 @@ void repeated_restarts() {
 
     field.converge(North, events);
     const auto view = field.node(Root).owner(owner(North))->view();
-    const auto boundaries = field.state(Root).timeline._boundaries.size();
+    const auto boundaries = field.state(Root).timeline.boundaries();
     const auto before = field.clock(Root);
     for (std::size_t i = 0; i < Count; ++i)
         field.restart(i);
@@ -420,7 +420,7 @@ void repeated_restarts() {
     for (std::size_t i = 0; i < Count; ++i)
         require(field.state(i).run == run && field.state(i) == field.state(Root), "everything restarted, same run");
 
-    require(!field.state(Root).timeline.running() && field.state(Root).timeline._boundaries.size() == boundaries + 1,
+    require(!field.state(Root).timeline.running() && field.state(Root).timeline.boundaries() == boundaries + 1,
             "restarting everything pauses the game once");
     require(field.clock(Root) >= before + lost_clock_ms - save_period_ms, "nobody knew the time");
     require(field.node(North).owner(owner(North))->view() == view &&

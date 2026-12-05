@@ -42,11 +42,12 @@ struct RootSessionServices {
  * card reports.
  *
  * Opened by `Node` once the register's session (and, on an assigned device, its game) is stored; it opens the run's
- * routing and its histories. A game with a root class (a singleton with notifications, built for the partial-root
- * runtime) runs it on the root in a `partial::RootPlay` instead of a history, and its notices reach devices through a
- * `partial::NoticeFeed`, where each becomes an operation of the device's own history. Requests are partial-root only. A
+ * routing and its histories. A game with a root class (a singleton with timeline events, built for the partial-root
+ * runtime) runs it on the root in a `partial::RootPlay` instead of a history, which pushes its timeline events into the
+ * register's timeline; devices apply them in order (`partial::TimelineEvents`), each becoming an operation of the
+ * device's own history. Requests are partial-root only. A
  * game with a partial root plays as a `partial::PartialRun` instead. See tet/docs/runtime.md#class-split and
- * tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root.
+ * tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root.
  */
 class FullRun final : public Run {
   public:
@@ -81,12 +82,6 @@ class FullRun final : public Run {
 
         open_uplink(static_cast<std::uint32_t>(control.run));
         attach(m_sender, Airtime::Priority::Session);
-
-        if (m_feed)
-            attach(*m_feed, Airtime::Priority::Notices);
-
-        if (m_feed && m_local)
-            attach(m_feed->fetcher(), Airtime::Priority::Fetch);
     }
 
     ~FullRun() override {
@@ -118,11 +113,6 @@ class FullRun final : public Run {
                  std::optional<std::int8_t>) override {
         m_now = local_ms;
 
-        if (m_feed && m_feed->receive(bytes, local_ms)) {
-            m_histories.heard(sender, local_ms);
-            return;
-        }
-
         // The root's acks for this device's uplink; the frame still goes on, as another resident may carry it for
         // others.
         if (m_local && !m_resident.is_root)
@@ -142,8 +132,8 @@ class FullRun final : public Run {
         // Before the histories commit and compact what arrived since the last poll.
         collect_card_reports();
 
-        if (m_feed)
-            partial::share_head(m_device, *m_feed, local_ms);
+        push_timeline(local_ms);
+        m_timeline.poll(m_device.state().timeline);
 
         if (m_root && m_device.active()) {
             refresh_lvars();
@@ -199,19 +189,23 @@ class FullRun final : public Run {
                        : std::string{};
     }
 
+    std::string warning() const override {
+        return m_root && m_root->refused() ? partial::timeline_warning(m_root->refused()) : std::string{};
+    }
+
     /// The root class's play on the root, or null.
     const partial::RootPlay* root() const {
         return m_root.get();
     }
 
-    /// Notice catch-up, or null in a game without notifications.
-    const partial::NoticeFeed* feed() const {
-        return m_feed.get();
+    /// A device's timeline events applied so far.
+    const partial::TimelineEvents& timeline() const {
+        return m_timeline;
     }
 
-    /// The largest notice number this device's own history holds.
-    std::uint32_t notices() const {
-        return m_local ? m_game->notices(m_local->replica().view()) : 0;
+    /// The largest timeline event number this device's own history holds.
+    std::uint32_t timeline_events() const {
+        return m_local ? m_game->timeline_events(m_local->replica().view()) : 0;
     }
 
     /// See `Node::visit`.
@@ -354,17 +348,18 @@ class FullRun final : public Run {
     OwnEvents m_own_events{*this};
     Uplink m_uplink;
     std::uint32_t m_uplinked = 0; ///< Own operations the uplink was last told of.
-    // The root class and notice catch-up. The carrier holds the root's LVar reads, joined from its histories; it is no
-    // airtime source. The ack batch acknowledges the owners' uplinks.
+    // The root class and timeline event catch-up. The carrier holds the root's LVar reads, joined from its histories;
+    // it is no airtime source. The ack batch acknowledges the owners' uplinks.
     NoNeighbours m_directory;
     std::vector<partial::LvarTable::Slot> m_slots;
     std::unique_ptr<partial::StateCarrier> m_carrier;
     AckBatch m_acks;
-    std::unique_ptr<partial::NoticeFeed> m_feed;
+    partial::TimelineEvents m_timeline;
     std::unique_ptr<partial::RootPlay> m_root;
     std::vector<bayou::SetupEntry> m_start; ///< Environment start values the root resolved for the session.
     std::vector<Airtime::Source*> m_attached;
-    std::uint64_t m_now = 0; ///< Local time of the poll or frame being handled: a notice applied then is stamped with it.
+    std::uint64_t m_now =
+        0; ///< Local time of the poll or frame being handled: a timeline event applied then is stamped with it.
 
     void attach(Airtime::Source& source, Airtime::Priority priority) {
         m_airtime.attach(source, priority);
@@ -416,25 +411,26 @@ class FullRun final : public Run {
     }
 
     /**
-     * Device: notice n becomes an operation of this device's own history, only when the history holds n − 1; the
-     * notice is applied once the history takes it. A notice the history already holds counts as applied.
+     * Device: timeline event n becomes an operation of this device's own history, only when the history holds n − 1;
+     * the timeline event is applied once the history takes it. A timeline event the history already holds counts as
+     * applied.
      */
-    bool apply_notice(const partial::Notice& notice) {
-        const auto held = m_game->notices(m_local->replica().view());
+    bool apply_timeline_event(const partial::TimelineEvent& timeline_event, std::uint32_t game_time) {
+        const auto held = m_game->timeline_events(m_local->replica().view());
 
-        if (notice.number <= held)
+        if (timeline_event.number <= held)
             return true;
 
-        if (notice.number != held + 1)
+        if (timeline_event.number != held + 1)
             return false;
 
-        const auto time = device_time(m_now);
-        const auto payload = m_game->notice(notice.number, notice.type, notice.data, time.game);
+        const auto payload =
+            m_game->timeline_event(timeline_event.number, timeline_event.type, timeline_event.data, game_time);
 
         if (!payload)
-            throw HardError(Error::Package, "a notice this class cannot apply");
+            throw HardError(Error::Package, "a timeline event this class cannot apply");
 
-        return m_local->submit(*payload, m_device.time(m_now), time.game) == bayou::Result::Applied;
+        return m_local->submit(*payload, m_device.time(m_now), game_time) == bayou::Result::Applied;
     }
 
     /**
@@ -683,7 +679,7 @@ class FullRun final : public Run {
             open_card_reports(index);
 
         if (m_local)
-            open_notices(static_cast<std::uint32_t>(control.run));
+            open_timeline_events();
     }
 
     /**
@@ -729,7 +725,7 @@ class FullRun final : public Run {
         return {.mac = mac, .run_seed = run, .row = row};
     }
 
-    /// Root: the root class's play, replayed from the device journal, and the notices it serves.
+    /// Root: the root class's play, replayed from the device journal, and the timeline events it serves.
     void open_root_class(std::uint32_t run, const std::vector<const Setup::Entry*>& entries,
                          std::span<const bayou::SetupEntry> external) {
         const auto own = std::find_if(entries.begin(), entries.end(),
@@ -741,9 +737,11 @@ class FullRun final : public Run {
         m_slots = partial::lvar_slots(*m_game);
         m_carrier = std::make_unique<partial::StateCarrier>(m_resident.random, m_directory, m_slots,
                                                             partial::StateCarrier::Plan{});
-        m_feed = std::make_unique<partial::NoticeFeed>(m_resident.random, partial::notification_words(*m_game));
         m_root = std::make_unique<partial::RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
-        m_root->on_notice = [this](const partial::Notice& notice) { m_feed->push(notice.number); };
+        m_root->fits = [this](const partial::TimelineEvent& timeline_event) {
+            return m_device.fits(timeline_event.type, timeline_event.data);
+        };
+        m_root->on_timeline_event = [this](const partial::TimelineEvent&) { push_timeline(m_now); };
 
         try {
             m_root->open(run, owner, setup, external);
@@ -754,19 +752,25 @@ class FullRun final : public Run {
         } catch (const std::exception& error) {
             throw HardError(Error::Journal, std::string("the root class's records do not replay: ") + error.what());
         }
-
-        m_feed->open_root(run, *m_root);
     }
 
-    /// Device: notices this device has not applied, from where its own history stands.
-    void open_notices(std::uint32_t run) {
-        const auto words = partial::notification_words(*m_game);
+    /// Root: the timeline events its records hold and the register's timeline lacks (`partial::push_timeline`).
+    void push_timeline(std::uint64_t local_ms) {
+        if (m_root)
+            partial::push_timeline(m_device, *m_root, local_ms);
+    }
 
-        if (!partial::notified(words))
+    /// Device: timeline events this device has not applied, from where its own history stands.
+    void open_timeline_events() {
+        const auto words = partial::timeline_event_words(*m_game);
+
+        if (!partial::has_timeline_events(words))
             return;
 
-        m_feed = std::make_unique<partial::NoticeFeed>(m_resident.random, words);
-        m_feed->open_device(run, notices(), [this](const partial::Notice& notice) { return apply_notice(notice); });
+        m_timeline.open(timeline_events(), words,
+                        [this](const partial::TimelineEvent& timeline_event, std::uint32_t game_time) {
+                            return apply_timeline_event(timeline_event, game_time);
+                        });
     }
 
     /// Guest classes this device's own class may host, with their device adapters for this device's device type.

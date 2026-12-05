@@ -1,37 +1,201 @@
 #pragma once
 
+#include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
 namespace bricks::tet {
 
+namespace detail {
+
+/// Bytes of `value` as a varint.
+constexpr std::size_t varint_size(std::uint64_t value) {
+    std::size_t out = 1;
+
+    for (; value >= 128; value >>= 7)
+        ++out;
+
+    return out;
+}
+
+inline void put_varint(std::vector<std::uint8_t>& out, std::uint64_t value) {
+    for (; value >= 128; value >>= 7)
+        out.push_back(static_cast<std::uint8_t>((value & 127u) | 128u));
+
+    out.push_back(static_cast<std::uint8_t>(value));
+}
+
+/// A canonical varint of at most `max_bits`.
+inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
+    std::uint64_t out = 0;
+
+    for (unsigned shift = 0;; shift += 7) {
+        const auto byte = in.get(1);
+
+        if (shift >= max_bits || (shift > 0 && byte == 0) || (shift + 7 > max_bits && (byte & 127u) >> (max_bits - shift)))
+            throw std::runtime_error("invalid varint");
+
+        out |= (byte & 127u) << shift;
+
+        if (byte < 128)
+            return out;
+    }
+}
+
+} // namespace detail
+
 /**
- * @brief When a run was running, as alternating start and pause times.
+ * @brief One entry of a run's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
  *
- * A run loads paused, so even indices are starts and odd indices are pauses.
+ * `time` is the game clock time the root pushed it at. Starts and pauses carry no arguments. See
+ * tet/docs/distribution.md#the-timeline.
+ */
+struct TimelineEntry {
+    static constexpr std::uint8_t start = 0xfe; ///< The run runs from here: its first start, or a resume.
+    static constexpr std::uint8_t pause = 0xff;
+    /// Game types are 1 to this; the build numbers them by name from 1.
+    static constexpr std::uint8_t last_game_type = 0xfd;
+    /// Arguments of one game event: one byte counts them.
+    static constexpr std::size_t max_args = 255;
+
+    std::uint8_t type = 0;
+    std::uint64_t time = 0;
+    std::vector<std::uint32_t> args{};
+
+    /// Whether a start or a pause, which decide when the run was running.
+    bool boundary() const {
+        return type == start || type == pause;
+    }
+
+    /// Encoded bytes after an entry at `previous`, or as the first entry when there is none.
+    std::size_t bytes(std::optional<std::uint64_t> previous) const {
+        std::size_t out = 1 + detail::varint_size(previous ? time - *previous : time);
+
+        if (boundary())
+            return out;
+
+        out += 1;
+
+        for (const auto arg : args)
+            out += detail::varint_size(arg);
+
+        return out;
+    }
+
+    bool operator==(const TimelineEntry&) const = default;
+};
+
+/**
+ * @brief The ordered list of what the root pushed in one run: its starts and pauses, and the game's own events.
+ *
+ * A run loads paused; starts and pauses alternate, the first a start. Times never decrease, a start or pause comes
+ * strictly after the start or pause before it, and no entry comes more than a u32 of milliseconds after the one before.
+ * The list lives in the run-control register, so one datagram bounds it in bytes (`capacity`). Order is position:
+ * a device applies the entries in order, so whether a game event came before or after a pause is the same everywhere.
  */
 struct Timeline {
-    static constexpr std::size_t max_boundaries = 32; ///< Keeps the register in one frame.
-    /// Organizer starts and pauses stop here, keeping two boundaries for a root restart's pause and the start after it.
-    static constexpr std::size_t organizer_boundaries = max_boundaries - 2;
+    /// Entry bytes the register leaves in one datagram: 1,447 less the header, four identities, the count and the
+    /// packet's clock (44).
+    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (2 + 4 * 8 + 2 + 8);
+    /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
+    static constexpr std::size_t boundary_bytes = 1 + 5;
+    /// Room an organizer's start or pause leaves: a root restart's pause, the start after it and one more restart's
+    /// pause, which only the root's own run control pushes.
+    static constexpr std::size_t restart_reserve = 3 * boundary_bytes;
+    /// Room a game event leaves besides: one more organizer pause and resume.
+    static constexpr std::size_t organizer_reserve = 2 * boundary_bytes;
+    /// Bytes of a game event's type, time difference and argument count at their widest, before its arguments.
+    static constexpr std::size_t event_fixed_bytes = 1 + 5 + 1;
 
-    std::vector<std::uint64_t> _boundaries; ///< Strictly ascending game clock times, nonzero.
+    std::vector<TimelineEntry> _entries{};
+
+    /// The entries' encoded bytes, after the count.
+    std::size_t bytes() const {
+        std::size_t out = 0;
+        std::optional<std::uint64_t> previous;
+
+        for (const auto& event : _entries) {
+            out += event.bytes(previous);
+            previous = event.time;
+        }
+
+        return out;
+    }
+
+    /// Bytes `event` would add as the next entry.
+    std::size_t bytes(const TimelineEntry& event) const {
+        return event.bytes(_entries.empty() ? std::nullopt : std::optional(_entries.back().time));
+    }
 
     bool valid() const {
-        return _boundaries.size() <= max_boundaries && (_boundaries.empty() || _boundaries.front() != 0) &&
-               std::adjacent_find(_boundaries.begin(), _boundaries.end(), std::greater_equal<>{}) == _boundaries.end();
+        std::size_t boundaries = 0;
+        std::optional<std::uint64_t> previous;
+        std::uint64_t last_boundary = 0;
+
+        for (const auto& event : _entries) {
+            const bool game = event.type >= 1 && event.type <= TimelineEntry::last_game_type;
+
+            if (!game && !event.boundary())
+                return false;
+
+            if ((event.boundary() && !event.args.empty()) || event.args.size() > TimelineEntry::max_args)
+                return false;
+
+            if (previous && (event.time < *previous || event.time - *previous > std::numeric_limits<std::uint32_t>::max()))
+                return false;
+
+            if (event.boundary()) {
+                const auto expected = boundaries % 2 == 0 ? TimelineEntry::start : TimelineEntry::pause;
+
+                if (event.type != expected || event.time == 0 || (boundaries && event.time <= last_boundary))
+                    return false;
+
+                last_boundary = event.time;
+                ++boundaries;
+            }
+
+            previous = event.time;
+        }
+
+        return bytes() <= capacity;
+    }
+
+    /// Starts and pauses.
+    std::size_t boundaries() const {
+        return static_cast<std::size_t>(
+            std::ranges::count_if(_entries, [](const auto& event) { return event.boundary(); }));
+    }
+
+    /// The game's own events.
+    std::uint32_t game_events() const {
+        return static_cast<std::uint32_t>(_entries.size() - boundaries());
     }
 
     bool running() const {
-        return _boundaries.size() % 2 == 1;
+        return boundaries() % 2 == 1;
+    }
+
+    /// The last start's or pause's time; 0 before the first start.
+    std::uint64_t last_boundary() const {
+        for (auto event = _entries.rbegin(); event != _entries.rend(); ++event) {
+            if (event->boundary())
+                return event->time;
+        }
+
+        return 0;
+    }
+
+    /// The last entry's time; 0 while there is none.
+    std::uint64_t last_time() const {
+        return _entries.empty() ? 0 : _entries.back().time;
     }
 
     /**
@@ -41,7 +205,13 @@ struct Timeline {
         if (time == 0)
             return true;
 
-        const auto passed = std::upper_bound(_boundaries.begin(), _boundaries.end(), time) - _boundaries.begin();
+        std::size_t passed = 0;
+
+        for (const auto& event : _entries) {
+            if (event.boundary() && event.time <= time)
+                ++passed;
+        }
+
         return passed % 2 == 1;
     }
 
@@ -50,29 +220,50 @@ struct Timeline {
      */
     std::uint64_t elapsed(std::uint64_t time) const {
         std::uint64_t out = 0;
+        std::optional<std::uint64_t> started;
 
-        for (std::size_t i = 0; i < _boundaries.size() && _boundaries[i] < time; i += 2) {
-            const bool ended = i + 1 < _boundaries.size() && _boundaries[i + 1] < time;
-            out += (ended ? _boundaries[i + 1] : time) - _boundaries[i];
+        for (const auto& event : _entries) {
+            if (!event.boundary())
+                continue;
+
+            if (event.time >= time)
+                break;
+
+            if (event.type == TimelineEntry::start)
+                started = event.time;
+            else {
+                out += event.time - *started;
+                started.reset();
+            }
         }
 
-        return out;
+        return started ? out + (time - *started) : out;
     }
 
     /**
-     * @brief Start or pause, depending on the current phase.
-     * @throws std::runtime_error If the run has been paused too often.
+     * @brief Whether `event` fits as the next entry with `reserve` bytes left after it.
      */
-    void toggle(std::uint64_t time) {
-        if (_boundaries.size() == max_boundaries)
-            throw std::runtime_error("too many pauses in one run");
+    bool fits(const TimelineEntry& event, std::size_t reserve) const {
+        return bytes() + bytes(event) + reserve <= capacity;
+    }
 
-        const auto earliest = _boundaries.empty() ? 1 : _boundaries.back() + 1;
+    /**
+     * @brief Appends a start or a pause, whichever comes next, at `time` or just after the last one.
+     * @throws std::runtime_error If it does not fit with `reserve` bytes left, or the run lasted too long.
+     */
+    void toggle(std::uint64_t time, std::size_t reserve = 0) {
+        const auto last = last_boundary();
+        const auto earliest = std::max(last + 1, last_time());
+        TimelineEntry next{.type = running() ? TimelineEntry::pause : TimelineEntry::start,
+                           .time = std::max(time, earliest)};
 
-        if (!_boundaries.empty() && time > earliest + std::numeric_limits<std::uint32_t>::max() - 1)
+        if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("run lasted too long");
 
-        _boundaries.push_back(std::max(time, earliest));
+        if (!fits(next, reserve))
+            throw std::runtime_error("the timeline is full: too many pauses in one run");
+
+        _entries.push_back(std::move(next));
     }
 
     bool operator==(const Timeline&) const = default;
@@ -81,42 +272,77 @@ struct Timeline {
 /**
  * @brief What the network plays. Written only by the root; the highest `seq` wins.
  *
- * Wire format, little endian: 'R', u8 version, u64 seq, u64 session, u64 run, u64 root,
- * u8 boundaries, the first as u64 and the others as u32 differences.
+ * Wire format, little endian: 'R', u8 version 3, u64 seq, u64 session, u64 run, u64 root, a varint count of timeline
+ * entries, then each: u8 type, the time as a varint (the first absolute, the others the difference from the one
+ * before), and for a game event a u8 argument count and the arguments as varints.
  */
 struct Register {
     std::uint64_t seq = 0; ///< Zero before the first command.
     std::uint64_t session = 0;
     std::uint64_t run = 0;  ///< One loading of the session.
     std::uint64_t root = 0; ///< The root the session is bound to, the only one that may command it.
-    Timeline timeline;
+    Timeline timeline{};
 
     bool operator==(const Register&) const = default;
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock and, in games with a partial root, its
- * notification head.
+ * @brief A register as sent to other devices, with the sender's clock.
  *
- * Wire format: the register, then u64 time, little endian, 0 if unknown; then the head as a varint, the highest
- * notification number the sender knows of in this run (tet/docs/partial-root-games.md#notification-catch-up). A packet
- * that ends after the time has head 0.
+ * Wire format: the register, then u64 time, little endian, 0 if unknown.
  */
 struct RegisterPacket {
-    /// Bytes at `Timeline::max_boundaries` (180): header, seq, session, run and root, the count, the first boundary
-    /// and the others as u32 differences, the time, then the head at its widest.
-    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 1 + 8 + (Timeline::max_boundaries - 1) * 4 + 8 + 5;
-    static_assert(max_bytes == 180);
+    /// Bytes of a packet whose timeline is full: one datagram.
+    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 2 + Timeline::capacity + 8;
+    static_assert(max_bytes == bayou::max_datagram_bytes);
 
-    Register state;
+    Register state{};
     std::uint64_t time = 0;
-    std::uint32_t head = 0;
 };
 
 namespace detail {
 
 constexpr std::uint8_t register_magic = 'R';
-constexpr std::uint8_t register_version = 2;
+constexpr std::uint8_t register_version = 3;
+
+/**
+ * Timeline entries as the register encodes them, without their count: each a u8 type, its time as a varint (the
+ * difference from `previous`, absolute when there is none) and for a game event a u8 argument count and the arguments.
+ */
+inline void put_entries(std::vector<std::uint8_t>& out, std::span<const TimelineEntry> events,
+                        std::optional<std::uint64_t> previous) {
+    for (const auto& event : events) {
+        out.push_back(event.type);
+        put_varint(out, previous ? event.time - *previous : event.time);
+        previous = event.time;
+
+        if (event.boundary())
+            continue;
+
+        out.push_back(static_cast<std::uint8_t>(event.args.size()));
+
+        for (const auto arg : event.args)
+            put_varint(out, arg);
+    }
+}
+
+/// Appends `count` entries to `events`, the first's time after the last one there, or absolute if there is none.
+inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEntry>& events) {
+    for (std::uint64_t i = 0; i < count; ++i) {
+        TimelineEntry event{.type = static_cast<std::uint8_t>(in.get(1))};
+        const auto time = get_varint(in, events.empty() ? 61 : 32);
+        event.time = events.empty() ? time : events.back().time + time;
+
+        if (!event.boundary()) {
+            event.args.resize(in.get(1));
+
+            for (auto& arg : event.args)
+                arg = static_cast<std::uint32_t>(get_varint(in, 32));
+        }
+
+        events.push_back(std::move(event));
+    }
+}
 
 } // namespace detail
 
@@ -126,17 +352,8 @@ inline std::vector<std::uint8_t> encode(const Register& state) {
     detail::put(out, state.session, 8);
     detail::put(out, state.run, 8);
     detail::put(out, state.root, 8);
-
-    const auto& boundaries = state.timeline._boundaries;
-    detail::put(out, boundaries.size(), 1);
-
-    for (std::size_t i = 0; i < boundaries.size(); ++i) {
-        if (i == 0)
-            detail::put(out, boundaries[0], 8);
-        else
-            detail::put(out, boundaries[i] - boundaries[i - 1], 4);
-    }
-
+    detail::put_varint(out, state.timeline._entries.size());
+    detail::put_entries(out, state.timeline._entries, std::nullopt);
     return out;
 }
 
@@ -144,7 +361,6 @@ inline std::vector<std::uint8_t> encode(const Register& state) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Register decode_register(detail::Reader& in) {
-
     if (in.get(1) != detail::register_magic || in.get(1) != detail::register_version)
         throw std::runtime_error("unknown register format");
 
@@ -154,12 +370,7 @@ inline Register decode_register(detail::Reader& in) {
     out.run = in.get(8);
     out.root = in.get(8);
 
-    const auto count = in.get(1);
-
-    for (std::uint64_t i = 0; i < count; ++i) {
-        auto& boundaries = out.timeline._boundaries;
-        boundaries.push_back(i == 0 ? in.get(8) : boundaries.back() + in.get(4));
-    }
+    detail::get_entries(in, detail::get_varint(in, 14), out.timeline._entries);
 
     if (out.seq == 0 || out.root == 0 || !out.timeline.valid())
         throw std::runtime_error("invalid register");
@@ -183,14 +394,6 @@ inline Register decode_register(std::span<const std::uint8_t> bytes) {
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
     auto out = encode(packet.state);
     detail::put(out, packet.time, 8);
-
-    for (auto head = packet.head; ; head >>= 7) {
-        out.push_back(static_cast<std::uint8_t>((head & 127u) | (head >= 128 ? 128u : 0u)));
-
-        if (head < 128)
-            break;
-    }
-
     return out;
 }
 
@@ -202,27 +405,7 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
     RegisterPacket out{.state = decode_register(in)};
     out.time = in.get(8);
 
-    // The head, a canonical varint of at most five bytes, when the sender has one.
-    for (unsigned shift = 0; in.remaining() != 0; shift += 7) {
-        const auto byte = static_cast<std::uint32_t>(in.get(1));
-
-        if (shift > 28 || (shift == 28 && byte > 15) || (shift > 0 && byte == 0))
-            throw std::runtime_error("invalid register packet head");
-
-        out.head |= (byte & 127u) << shift;
-
-        if (byte < 128) {
-            if (in.remaining() != 0)
-                throw std::runtime_error("invalid register packet");
-
-            break;
-        }
-
-        if (in.remaining() == 0)
-            throw std::runtime_error("invalid register packet head");
-    }
-
-    if (out.time > std::uint64_t{1} << 60)
+    if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)
         throw std::runtime_error("invalid register packet");
 
     return out;

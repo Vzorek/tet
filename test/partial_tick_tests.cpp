@@ -40,8 +40,8 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The ghostbuster example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's `shots`;
-/// the pack's state words and events, in name order; its `storm` notification.
+/// The ghostbuster example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
+/// `shots`; the pack's state words and events, in name order; its `storm` timeline event.
 constexpr std::uint32_t open = 131073, shots = 65537;
 constexpr std::uint8_t storm = 1;
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
@@ -182,18 +182,18 @@ struct Resident {
         return out;
     }
 
-    /// The words of the newest `N` record.
-    std::vector<std::uint32_t> last_notice() const {
+    /// The words of the newest `L` record.
+    std::vector<std::uint32_t> last_timeline_event() const {
         std::vector<std::uint32_t> out;
         std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records(
             [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
-                if (bytes[0] != partial::LocalRecords::notice_kind)
+                if (bytes[0] != partial::LocalRecords::timeline_event_kind)
                     return true;
 
-                const auto notice = partial::LocalRecords::notice(bytes, words);
-                out.assign(notice.data.begin(), notice.data.end());
+                const auto timeline_event = partial::LocalRecords::timeline_event(bytes, words);
+                out.assign(timeline_event.data.begin(), timeline_event.data.end());
                 return false;
             },
             DeviceJournal::Order::NewestFirst);
@@ -307,12 +307,14 @@ void polling(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
         require(r.play->input("check", {.now = 7100, .game = 7100}) == Play::Result::Applied, "check");
         require(r[Cell] == 0 && r.play->_polls == 3, "clamped to the field's minimum, polled once since the update");
 
-        // The storm warning: its reaction reads the battery, recorded after the notification's data.
+        // The storm warning: its reaction reads the battery, recorded after the timeline event's data.
         sensors.set("battery", 30);
         const std::array level{std::uint32_t{4}};
-        require(r.play->notice(1, storm, level, {.now = 7500, .game = 7500}) == Play::Result::Applied, "a notice");
+        require(r.play->timeline_event(1, storm, level, {.now = 7500, .game = 7500}) == Play::Result::Applied,
+                "a timeline event");
         require(r[Shielded] == 1 && r.play->_polls == 4, "shielded at 30 %");
-        require((r.last_notice() == std::vector<std::uint32_t>{4, 30}), "the N record holds data, then the battery");
+        require((r.last_timeline_event() == std::vector<std::uint32_t>{4, 30}),
+                "the L record holds data, then the battery");
     }
 
     // Replay with no hardware at all: polling would fail, so the state shows that nothing polled.
@@ -380,7 +382,7 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(first.count == 10 && (first.codes == std::vector<std::uint32_t>{Drain, Idle}), "ten periods of two ticks");
     require(first.clock == 11'007 + 500'000, "the C record carries the session clock");
 
-    // Any other record closes the run first: the check's E follows the run's C, and a notice's N likewise.
+    // Any other record closes the run first: the check's E follows the run's C, and a timeline event's L likewise.
     r.tick(12'000);
     r.tick(13'000);
     require(r.play->input("check", {.now = 13'507, .game = 13'500}) == Play::Result::Applied, "check applies");
@@ -388,32 +390,33 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     r.tick(14'000);
     r.tick(15'000);
     const std::array level{std::uint32_t{1}};
-    require(r.play->notice(1, storm, level, {.now = 15'507, .game = 15'500}) == Play::Result::Applied, "a notice");
-    require(r.kinds() == "CCECN", "the run, then the notice");
+    require(r.play->timeline_event(1, storm, level, {.now = 15'507, .game = 15'500}) == Play::Result::Applied,
+            "a timeline event");
+    require(r.kinds() == "CCECL", "the run, then the timeline event");
 
     // The clock save closes the run and is its C; a run of one period is journaled as its E records, which carry no
     // clock, so the save is then a T. A pause closes the run.
     r.tick(16'000);
     r.tick(17'000);
-    require(r.play->save(17'507) && r.kinds() == "CCECNC", "the clock save is the run's C");
+    require(r.play->save(17'507) && r.kinds() == "CCECLC", "the clock save is the run's C");
     require(r.play->saved_clock() == 17'507 + 500'000, "and its clock");
     r.tick(18'000);
-    require(!r.play->save(18'507) && r.kinds() == "CCECNCEE", "one period: two E records and no clock");
+    require(!r.play->save(18'507) && r.kinds() == "CCECLCEE", "one period: two E records and no clock");
     r.tick(19'000);
     r.tick(20'000);
     r.play->control(20'507);
-    require(r.kinds() == "CCECNCEEC" && r.play->merged() == 0, "a pause closes the run");
+    require(r.kinds() == "CCECLCEEC" && r.play->merged() == 0, "a pause closes the run");
 
     // The trigger held: fire adds to the base's shots, an outward effect, so its period is journaled as events. The
     // first idle after the release turns the advertised beam off: alone too. The next period merges again.
     sensors.set("button", 1);
     r.tick(21'000);
-    require(r.kinds() == "CCECNCEECEE" && r[Beam] == 1 && r[Shots] == 1, "drain and fire as events");
+    require(r.kinds() == "CCECLCEECEE" && r[Beam] == 1 && r[Shots] == 1, "drain and fire as events");
     sensors.set("button", 0);
     r.tick(22'000);
-    require(r.kinds() == "CCECNCEECEEEE" && r[Beam] == 0, "the beam turned off as events");
+    require(r.kinds() == "CCECLCEECEEEE" && r[Beam] == 0, "the beam turned off as events");
     r.tick(23'000);
-    require(r.kinds() == "CCECNCEECEEEE" && r.play->merged() == 2, "unchanged since: merged");
+    require(r.kinds() == "CCECLCEECEEEE" && r.play->merged() == 2, "unchanged since: merged");
 
     // A firing that stops applying closes the run: once the charge is gone the drain's guard fails, the period's
     // firings differ, and the idle alone opens a new run.
@@ -456,7 +459,7 @@ void power_cut(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
 
 /// The same random play with and without merging: the states agree at every step, a boot replays the same state from
 /// either journal, and the merged journal holds fewer records. Presses and releases, a charger coming and going,
-/// checks, notices, clock saves and pauses close and open runs, mixed ones (drain, idle, recharge) included.
+/// checks, timeline events, clock saves and pauses close and open runs, mixed ones (drain, idle, recharge) included.
 void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     std::size_t merged_records = 0, plain_records = 0;
 
@@ -469,7 +472,7 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
         {
             Resident merged(load, a, true, &one, true), plain(load, b, true, &two, false);
             std::uint64_t at = 0;
-            std::uint32_t notices = 0, heard = 0;
+            std::uint32_t timeline_events = 0, heard = 0;
             bool near = false;
 
             for (int step = 0; step < 400; ++step) {
@@ -502,9 +505,9 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
                     plain.play->input("check", {.now = now, .game = game});
                 } else if (action == 3) {
                     const std::array level{static_cast<std::uint32_t>(random() % 11)};
-                    ++notices;
-                    merged.play->notice(notices, storm, level, {.now = now, .game = game});
-                    plain.play->notice(notices, storm, level, {.now = now, .game = game});
+                    ++timeline_events;
+                    merged.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
+                    plain.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
                 } else if (action == 4) {
                     merged.play->save(now);
                 } else if (action == 5) {

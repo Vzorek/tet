@@ -15,18 +15,18 @@ export const referee = new DeviceClass("referee", {
   }),
 }, { singleton: true });
 
-export const won = referee.notification("won", { team: event.u32(0, 1) }, { once: true });
-export const bonus = referee.notification("bonus", { team: event.u32(0, 1), n: event.u32(0, 1000) });
+export const won = referee.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
+export const bonus = referee.timelineEvent("bonus", { team: event.u32(0, 1), n: event.u32(0, 1000) });
 const claimed = event.capture({ team: event.u32(0, 1) });
 export const claim = referee.request("claim", claimed,
   all(referee.state.open.atLeast(1), referee.state.points.at(claimed.team).atLeast(10)),
-  sequence(referee.state.open.set(0), won.notify({ team: claimed.team })));
+  sequence(referee.state.open.set(0), won.push({ team: claimed.team })));
 
 // The organizer's button on the root; it works while paused too.
 const awarded = event.capture({ team: event.u32(0, 1) });
 referee.registerEvent("award", awarded, referee.state.awards.atMost(999),
   sequence(referee.state.awards.add(1), referee.state.points.add(awarded.team, 5),
-    bonus.notify({ team: awarded.team, n: referee.state.awards })));
+    bonus.push({ team: awarded.team, n: referee.state.awards })));
 
 export const player = new DeviceClass("player", {
   info: object({ team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", teams)) }),
@@ -34,7 +34,7 @@ export const player = new DeviceClass("player", {
     carrying: neighborhood.number({ min: 0, max: 1 }, 0),
     finished: local.number({ min: 0, max: 1 }, 0),
     winner: local.number({ min: 0, max: 1 }, 0),
-    bonuses: local.number({ min: 0, max: 1000 }, 0),      // bonus notices applied
+    bonuses: local.number({ min: 0, max: 1000 }, 0),      // bonus timeline events applied
     last: local.number({ min: 0, max: 1000 }, 0),         // the number of the last bonus applied
   }),
 });

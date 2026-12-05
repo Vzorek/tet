@@ -69,7 +69,7 @@ export type NeighborCondition = { code: number; min: number; max: number };
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
-  /** Declared with `event.list` (request and notification data, whose arguments are then arrays). */
+  /** Declared with `event.list` (request and timeline event data, whose arguments are then arrays). */
   list?: boolean;
   observe?: {
     kind: ObservationKind; code: number; slot?: Operand; range?: number; where?: NeighborCondition[]; of?: number;
@@ -80,11 +80,11 @@ export type Capture = {
  * capture-name order; the build moves it out of `apply` into `Operation.start` (tet/docs/neighborhood-interactions.md).
  * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
- * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `notify`: emit notification `code`.
+ * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
  */
 export type Action = {
   code: number;
-  kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "notify" | "start";
+  kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "push" | "start";
   value: number;
   capture?: number;
   element?: number;
@@ -138,17 +138,17 @@ export type TransactionRole = {
 };
 /** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */
 export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: number; max: number };
-/** A notification type of the root class. Codes are package-wide, by name. */
-export type RootNotification = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
+/** A timeline event type of the root class. Codes are package-wide, by name. */
+export type RootTimelineEvent = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
 /** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
 export type RootRequest = {
   name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; sourceNode?: ts.Node;
 };
-/** A device class's reaction to notification `notification` (its code); `captures` are the notification's data. */
-/** `timed`: the action schedules an event, from the game time the device recorded when it applied the notice. */
-/** `physical`: the physical values it reads, recorded after the notification's data. */
+/** A device class's reaction to timeline event `timelineEvent` (its code); `captures` are the timeline event's data. */
+/** `timed`: the action schedules an event, from the game time the device recorded when it applied the timeline event. */
+/** `physical`: the physical values it reads, recorded after the timeline event's data. */
 export type Reaction = {
-  notification: number; predicates: number[]; apply: Action[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
+  timelineEvent: number; predicates: number[]; apply: Action[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
 };
 /** A setup row key, shared by every field initialized from it. */
 export type SetupKey = {
@@ -196,8 +196,8 @@ export interface PackageMetadata {
    * still follows `NativeGame.requiredRoot`.
    */
   kind?: "partial" | "full";
-  /** Notification types of the root class, by code. */
-  notifications?: RootNotification[];
+  /** Timeline event types of the root class, by code. */
+  timelineEvents?: RootTimelineEvent[];
 }
 /** A class of guests, run by hosts of its host classes during a visit. */
 export interface GuestClass {
@@ -225,7 +225,7 @@ export interface NativeGame {
   operations: Operation[];
   /** The root class's request types, by code (only on the root class). */
   requests?: RootRequest[];
-  /** This device class's reactions to notifications. */
+  /** This device class's reactions to timeline events. */
   reactions?: Reaction[];
   /** Its parts in transactions, by transaction code (games with a partial root). */
   transactions?: TransactionRole[];

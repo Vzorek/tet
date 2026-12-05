@@ -116,26 +116,13 @@ void message_frames() {
     undeclared[2] = partial::undeclared;
     require(!partial::RequestFrame::read(bytes, undeclared), "a type the package does not declare is refused");
 
-    partial::NoticesFrame notices{.run = 2, .first = 11};
-    require(notices.notices.add(2, std::array{1u, 2u, 3u}) && notices.notices.add(1, std::array{0u}), "notices fit");
-    const auto notice_bytes = encode(notices);
-    const auto notices_read = partial::NoticesFrame::read(notice_bytes, types);
-    require(notices_read && notices_read->first == 11 && notices_read->notices.count() == 2 &&
-                std::ranges::equal(notices_read->notices.data(0), std::array{1u, 2u, 3u}),
-            "a notices frame round-trips");
-    refuses_cuts(notice_bytes, [&](auto span) { return partial::NoticesFrame::read(span, types); });
-
-    // Header worst cases are the build's fixed bytes: a lone request or notice with no data.
+    // Header worst cases are the build's fixed bytes: a lone request with no data.
     partial::RequestFrame lone{.run = 0xffffffffu, .owner = tet::max_owner, .first = 0xffffffffu};
     require(lone.requests.add(3, std::span<const std::uint32_t>{}) && lone.bytes() == partial::request_fixed_bytes,
             "a lone request's widest header");
-    partial::NoticesFrame lone_notice{.run = 0xffffffffu, .first = 0xffffffffu};
-    require(lone_notice.notices.add(3, std::span<const std::uint32_t>{}) &&
-                lone_notice.bytes() == partial::notice_fixed_bytes,
-            "a lone notice's widest header");
 }
 
-void ack_and_fetch_frames() {
+void ack_frames() {
     tet::AckFrame ack{.run = 0xffffffffu};
 
     for (std::uint32_t i = 0; i < tet::AckFrame::max_owners; ++i)
@@ -147,16 +134,6 @@ void ack_and_fetch_frames() {
     const auto read = tet::AckFrame::read(bytes);
     require(read && std::ranges::equal(read->entries(), ack.entries()), "an ack frame round-trips");
     refuses_cuts(bytes, [](auto span) { return tet::AckFrame::read(span); });
-
-    const partial::FetchFrame fetch{.run = 0xffffffffu, .first = 0xffffffffu, .count = 255};
-    const auto fetch_bytes = encode(fetch);
-    require(fetch_bytes.size() == partial::FetchFrame::max_bytes, "the widest fetch is 12 bytes");
-    require(partial::FetchFrame::read(fetch_bytes) == fetch, "a fetch frame round-trips");
-    refuses_cuts(fetch_bytes, [](auto span) { return partial::FetchFrame::read(span); });
-
-    Bytes none(tet::frame_bytes);
-    require(!partial::FetchFrame{.run = 1, .first = 1, .count = 0}.write(none), "a fetch for nothing is not sent");
-    require(!partial::FetchFrame::read(Bytes{partial::FetchFrame::tag, 1, 1, 0}), "a fetch for nothing is refused");
 }
 
 // Slots: a Flag, a Max to 300, a counter, and a KeyedCounter with keys 0 and 1.
@@ -674,7 +651,7 @@ void who_advertises() {
 int main() {
     state_frames();
     message_frames();
-    ack_and_fetch_frames();
+    ack_frames();
     lvar_table();
     neighborhood();
     distance();

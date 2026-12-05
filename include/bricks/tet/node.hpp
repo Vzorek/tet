@@ -221,8 +221,8 @@ class Node {
 
     /**
      * @brief Root: start the run.
-     * @throws std::runtime_error If no session is loaded, this device does not command it, or the run has used
-     * `Timeline::organizer_boundaries` starts and pauses.
+     * @throws std::runtime_error If no session is loaded, this device does not command it, or the timeline has no
+     * room for it beside a root restart's (tet/docs/distribution.md#the-timeline).
      */
     void start(std::uint64_t local_ms) {
         m_device.start(local_ms);
@@ -232,8 +232,8 @@ class Node {
     /**
      * @brief Root: pause the run.
      * @throws std::runtime_error If no session is loaded, this device does not command it, its game does not allow
-     * pausing (`allowPause`, see tet/docs/runtime.md#paused-events), or the run has used
-     * `Timeline::organizer_boundaries` starts and pauses.
+     * pausing (`allowPause`, see tet/docs/runtime.md#paused-events), or the timeline has no
+     * room for it beside a root restart's (tet/docs/distribution.md#the-timeline).
      */
     void pause(std::uint64_t local_ms) {
         const auto& control = m_device.state();
@@ -349,14 +349,14 @@ class Node {
         return m_full->provision_card(card, class_name, card_id, result);
     }
 
-    /// The loaded run of a game with a partial root, or null: its plays, notices and carrier, for diagnostics and
-    /// tests.
+    /// The loaded run of a game with a partial root, or null: its plays, timeline events and carrier, for diagnostics
+    /// and tests.
     const PartialRun* partial() const {
         return m_partial;
     }
 
-    /// The loaded run of a game with a full root, or null: its root class's play and notices, for diagnostics and
-    /// tests.
+    /// The loaded run of a game with a full root, or null: its root class's play and timeline events, for diagnostics
+    /// and tests.
     const FullRun* full() const {
         return m_full;
     }
@@ -487,6 +487,14 @@ class Node {
             return m_problem;
 
         return m_run ? m_run->problem() : std::string{};
+    }
+
+    /**
+     * @brief What the organizer should know while the game goes on, or empty: not a hard error, the run renders and
+     * takes input as before. Today only the root's refused timeline events (tet/docs/distribution.md#the-timeline).
+     */
+    std::string warning() const {
+        return m_run ? m_run->warning() : std::string{};
     }
 
     /// Use when offering games on this root. Peers may still cache and play games with a full root. Superseded package

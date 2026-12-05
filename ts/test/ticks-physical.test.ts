@@ -117,18 +117,18 @@ pack.tick("t", seconds(1), c, pack.state.charge.atLeast(1), pack.state.charge.ad
   assert.match(guest.errors.join("\n"), /declares no physical state/);
   const root = await read(game(`export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) },
   { singleton: true });
-export const ping = base.notification("ping", { n: event.u32(0, 1) });
+export const ping = base.timelineEvent("ping", { n: event.u32(0, 1) });
 base.tick("t", seconds(1), base.state.n.atMost(8), base.state.n.add(1));`)
     .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
   assert.match(root.errors.join("\n"), /Ticks on the root class are not built/);
 });
 
-test("a reaction records the physical values it reads after the notification's data", async () => {
+test("a reaction records the physical values it reads after the timeline event's data", async () => {
   const { games, errors } = await read(game(`
 export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
-export const storm = base.notification("storm", { level: event.u32(0, 10) });
+export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
 const warning = event.capture({ level: event.u32(0, 10) });
-export const warn = base.request("warn", warning, base.state.n.atMost(8), sequence(base.state.n.add(1), storm.notify({ level: warning.level })));
+export const warn = base.request("warn", warning, base.state.n.atMost(8), sequence(base.state.n.add(1), storm.push({ level: warning.level })));
 pack.on(storm, pack.physical.battery.atLeast(20), pack.state.cell.set(pack.physical.battery));`)
     .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
   assert.deepEqual(errors, []);

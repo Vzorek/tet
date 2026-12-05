@@ -171,6 +171,105 @@ void game_policy_compacts() {
     require(again.started() && *again.control() == Bytes{1}, "also after a reopen");
 }
 
+/// Increments: each `I` is a change after the newest `S` or `K`; boot hands them back in order, and the copy-forward
+/// writes the whole state as one `K` once per lap, so they never fill the ring. Here the state is a list of bytes and a
+/// change appends one.
+void increments() {
+    esp_partition_t flash(8 * 4096);
+    Bytes state{1};
+    {
+        DeviceJournal journal(&flash);
+        journal.compact_with([&] { return state; });
+        require(journal.start_run(state), "start");
+
+        for (int i = 0; i < 100; ++i) {
+            state.push_back(static_cast<std::uint8_t>(i));
+            require(journal.store_increment(Bytes{static_cast<std::uint8_t>(i)}), "an increment");
+        }
+    }
+
+    const auto rebuild = [](DeviceJournal& journal) {
+        auto out = *journal.control();
+
+        for (const auto& change : journal.take_increments())
+            out.insert(out.end(), change.begin(), change.end());
+
+        return out;
+    };
+    {
+        DeviceJournal journal(&flash);
+        require(rebuild(journal) == state && *journal.control() == Bytes{1}, "boot rebuilds the state from S and I");
+        require(journal.take_increments().empty(), "taken once");
+    }
+
+    // Many laps of the ring: compaction keeps them from filling it. The state stays below one record.
+    {
+        DeviceJournal journal(&flash);
+        auto base = rebuild(journal);
+        state = base;
+        journal.compact_with([&] { return state; });
+
+        for (int i = 0; i < 20'000; ++i) {
+            if (state.size() > 1000)
+                state.resize(1);
+
+            state.push_back(static_cast<std::uint8_t>(i));
+
+            if (state.size() == 2)
+                require(journal.store_control(state), "a whole state now and then");
+            else
+                require(journal.store_increment(Bytes{static_cast<std::uint8_t>(i)}), "never full");
+        }
+    }
+
+    DeviceJournal again(&flash);
+    require(rebuild(again) == state, "after many laps, the same state");
+
+    // A power cut while the next run starts keeps the previous run's increments with its newest control.
+    int kept = 0, started = 0;
+
+    for (int cut = 0; cut < 12; ++cut) {
+        esp_partition_t copy = flash;
+        {
+            DeviceJournal journal(&copy);
+            journal.take_increments();
+            journal.compact_with([&] { return state; });
+            copy.writes_until_failure = cut;
+
+            try {
+                journal.start_run(Bytes{2});
+            } catch (const std::exception&) {
+            }
+
+            copy.writes_until_failure = -1;
+        }
+
+        DeviceJournal after(&copy);
+        const auto found = rebuild(after);
+
+        if (found == state)
+            ++kept;
+        else
+            require(found == Bytes{2} && ++started, "the old state with its increments, or the new run");
+    }
+
+    require(kept > 0 && started > 0, "both outcomes occur across the cuts");
+
+    // Without a compaction an increment cannot be carried forward.
+    esp_partition_t bare(8 * 4096);
+    DeviceJournal journal(&bare);
+    require(journal.start_run(Bytes{1}), "start");
+    bool thrown = false;
+
+    try {
+        journal.store_increment(Bytes{1});
+    } catch (const std::logic_error&) {
+        thrown = true;
+    }
+
+    require(thrown, "an increment needs compact_with");
+}
+
 void synced_requests() {
     esp_partition_t flash(8 * 4096);
     DeviceJournal journal(&flash);
@@ -205,5 +304,6 @@ int main() {
     power_cut_before_new_start();
     game_policy_compacts();
     synced_requests();
+    increments();
     std::cout << "device journal passed\n";
 }

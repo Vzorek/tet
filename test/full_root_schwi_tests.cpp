@@ -1,10 +1,10 @@
 // A game with a full root and a root class through Node over the Schwi radio
-// (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root): the full-claims example, its referee on a
+// (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root): the full-claims example, its referee on a
 // full root and three player devices. A claim is a stable event of the player's history that adds to the claims LVar;
-// the organizer's call is a root event that reads it and notifies every resident, and each resident's reaction is an
-// operation of its own history. Covers the root event's LVar threshold, reactions committed once, a resident that
-// missed the push and catches up, and a root restart replaying to the same state. A game with a full root has no
-// requests.
+// the organizer's call is a root event that reads it and pushes a timeline event for every resident, and each
+// resident's reaction is an operation of its own history. Covers the root event's LVar threshold, reactions committed
+// once, a resident that missed the push and catches up, and a root restart replaying to the same state. A game with a
+// full root has no requests.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -33,8 +33,8 @@ using Status = tet::test::Node::Status;
 /// Everyone in reach of everyone, unless moved away.
 enum : std::size_t { Root, Ann, Ben, Cat, Count };
 
-/// The player class's state words: its fields, then the hidden notice number.
-enum : std::size_t { Heard, Last, Notices };
+/// The player class's state words: its fields, then the hidden timeline event number.
+enum : std::size_t { Heard, Last, TimelineEvents };
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive_root;
@@ -271,21 +271,22 @@ struct Field {
         return true;
     }
 
-    /// Every player's history holds `notices` notices and the root committed them, each reaction once.
-    void every_device_applied(std::uint32_t notices, const std::string& what) {
+    /// Every player's history holds `timeline_events` timeline events and the root committed them, each reaction once.
+    void every_device_applied(std::uint32_t timeline_events, const std::string& what) {
         const auto committed_all = [&] {
             return std::ranges::all_of(std::array{Ann, Ben, Cat}, [&](std::size_t i) {
-                return committed(i)[Notices] == notices && node(Root).owner(owner(i))->view() == committed(i);
+                return committed(i)[TimelineEvents] == timeline_events &&
+                       node(Root).owner(owner(i))->view() == committed(i);
             });
         };
         require(settle(committed_all), (what + ": the root committed every resident's reactions").c_str());
 
         for (const auto i : {Ann, Ben, Cat}) {
-            require(run(i).notices() == notices && run(i).feed()->applied() == notices,
-                    (what + ": the resident's history holds every notice").c_str());
-            require(shown(i)->find("heard=" + std::to_string(notices) + " ") != std::string::npos,
-                    (what + ": its reaction ran once per notice").c_str());
-            require(committed(i)[Heard] == notices, (what + ": the root committed each reaction once").c_str());
+            require(run(i).timeline_events() == timeline_events && run(i).timeline().applied() == timeline_events,
+                    (what + ": the resident's history holds every timeline event").c_str());
+            require(shown(i)->find("heard=" + std::to_string(timeline_events) + " ") != std::string::npos,
+                    (what + ": its reaction ran once per timeline event").c_str());
+            require(committed(i)[Heard] == timeline_events, (what + ": the root committed each reaction once").c_str());
         }
     }
 };
@@ -314,14 +315,14 @@ void claims(const std::filesystem::path& directory) {
     require(field.claim(Ann) && field.claim(Ben), "claims are events");
     field.pass(10'000ms);
     require(field.root().lvar(0) == 2, "the root read both claims");
-    require(!field.call() && field.root().notices() == 0, "two claims do not open a round");
+    require(!field.call() && field.root().timeline_events() == 0, "two claims do not open a round");
     require(field.claim(Cat), "Cat claims");
     require(field.settle([&] { return field.call(); }, 30'000ms), "the third claim opens one");
     require(field.call(), "and every call after it");
-    require(field.root().notices() == 2 && field.shown(Root) == "rounds=2", "each call notified once");
+    require(field.root().timeline_events() == 2 && field.shown(Root) == "rounds=2", "each call pushed once");
     require_calls(field.records(), 2);
     field.every_device_applied(2, "after two calls");
-    require(field.shown(Ann) == "heard=2 last=2", "the reaction took the notice's data");
+    require(field.shown(Ann) == "heard=2 last=2", "the reaction took the timeline event's data");
 
     // A resident's events go up in uplink frames, as in a game with a partial root, and only the root acknowledges
     // them.
@@ -335,35 +336,79 @@ void claims(const std::filesystem::path& directory) {
         }
     }
 
-    // Ben misses the push of the next notice and catches up from the register's head and a fetch.
+    // Ben misses the push of the next timeline event and catches up from the register a neighbour passes on.
     field.away(Ben);
     field.pass(1000ms);
     require(field.call(), "the organizer calls a third round");
     field.pass(10'000ms);
-    require(field.root().notices() == 3 && field.run(Ben).notices() == 2, "Ben, away, missed notice 3");
+    require(field.root().timeline_events() == 3 && field.run(Ben).timeline_events() == 2,
+            "Ben, away, missed timeline event 3");
     field.near(Ben);
     field.pass(30'000ms);
     field.every_device_applied(3, "after Ben came back");
-    require(field.resident(Ben).sent[0xc3] > 0, "Ben fetched it");
 
     // A restarted root replays its records to the same state and goes on.
     const auto before = field.shown(Root);
     field.restart(Root);
     field.pass(5000ms);
     require(field.node(Root).status() == Status::Loaded, "the root loads again");
-    require(field.shown(Root) == before && field.root().notices() == 3, "replayed to the same state");
+    require(field.shown(Root) == before && field.root().timeline_events() == 3, "replayed to the same state");
     require(field.root().replayed() == 3, "from its three records");
     field.start();
     require(field.call(), "the organizer calls after the restart");
-    require(field.root().notices() == 4 && field.shown(Root) == "rounds=4", "the root goes on");
+    require(field.root().timeline_events() == 4 && field.shown(Root) == "rounds=4", "the root goes on");
     require_calls(field.records(), 4);
     field.every_device_applied(4, "after the root's restart");
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).error() == std::nullopt && field.node(i).problem().empty(), "nobody failed");
 
-    std::cout << "full-root claims: " << field.resident(Root).sent[0xc4] << " notices frames from the root, "
-              << field.resident(Ben).sent[0xc3] << " fetches from Ben\n";
+    std::cout << "full-root claims: " << field.resident(Root).sent['R'] << " register frames from the root, "
+              << field.resident(Ben).sent['R'] << " from Ben\n";
+}
+
+/// A full timeline refuses the root class's push and the game goes on, as in a game with a partial root: the call counts
+/// its round, the organizer is warned, nobody fails, and a restarted root replays the refused push the same.
+void full_timeline(const std::filesystem::path& directory) {
+    Field field(directory);
+    field.create();
+    field.start();
+    std::size_t toggles = 0;
+
+    // The game is not pausable, so run control fills it as many root restarts would: a pause and a start each.
+    for (; field.node(Root).device().fits(1, std::array{0u}); ++toggles) {
+        field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+            n.device().state().timeline.running() ? n.device().pause(local) : n.device().start(local);
+        });
+    }
+
+    if (!field.node(Root).device().state().timeline.running())
+        field.start();
+
+    field.pass(3000ms);
+
+    require(field.claim(Ann) && field.claim(Ben) && field.claim(Cat), "three claims");
+    require(field.settle([&] { return field.call(); }, 30'000ms), "a call opens a round");
+    field.pass(3000ms);
+    require(field.root().timeline_events() == 0 && field.root().refused() == 1 && field.shown(Root) == "rounds=1",
+            "the round counts; its timeline event is refused");
+    require(field.node(Root).device().state().timeline.game_events() == 0, "nothing pushed");
+    require(field.node(Root).warning() == "the timeline is full: 1 timeline event refused; the game goes on",
+            "the organizer is warned");
+
+    for (std::size_t i = 0; i < Count; ++i)
+        require(field.node(i).error() == std::nullopt && field.node(i).problem().empty(), "nobody failed");
+
+    require(field.claim(Ann), "residents play on");
+
+    field.restart(Root);
+    field.pass(5000ms);
+    require(field.node(Root).status() == Status::Loaded && field.root().refused() == 1 &&
+                field.root().timeline_events() == 0 && field.shown(Root) == "rounds=1",
+            "a restarted root replays the refused push the same");
+    field.start();
+    require(field.call() && field.root().refused() == 2 && field.shown(Root) == "rounds=2", "and goes on");
+    std::cout << "full-root full timeline after " << toggles << " organizer starts and pauses\n";
 }
 
 } // namespace
@@ -376,6 +421,7 @@ int main(int argc, char** argv) {
     require(directory != nullptr, "a temporary archive directory");
     archive_root = directory;
     claims(archive_root / "claims");
+    full_timeline(archive_root / "full-timeline");
     std::filesystem::remove_all(archive_root);
     std::cout << "Games with a full root with a root class passed\n";
 }

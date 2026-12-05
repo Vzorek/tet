@@ -1,6 +1,6 @@
 // The flag-race example (ts/native/flag-race; tet/docs/partial-root-games.md, step 9) through Node over the Schwi
 // radio: a referee on a partial root and red and blue player devices. `scenarios` plays six residents: two claims at
-// once give one `won`, a resident away for ten notifications catches up in order, a root restart applies retried
+// once give one `won`, a resident away for ten timeline events catches up in order, a root restart applies retried
 // requests once, LVars converge along a four-hop line at 20 % loss, and a pause refuses input but keeps earlier events.
 // `congestion` plays twenty residents in range at 30 % loss while one of them downloads the package, and prints what it
 // measured. `area` plays fifty devices on a grid 11 hops across, once per Flood TTL given or with the adapted one
@@ -50,7 +50,7 @@ constexpr std::size_t root = 0;
 /// The package's LVar slots: the points of each team.
 enum : std::uint8_t { Red, Blue };
 
-/// Notification types, in name order.
+/// Timeline event types, in name order.
 enum : std::uint8_t { Bonus = 1, Won };
 
 std::vector<std::uint8_t> package;
@@ -385,8 +385,8 @@ struct Field {
         return *run(root).root();
     }
 
-    std::uint32_t notices(std::size_t i) {
-        return i == root ? referee().notices() : run(i).local()->notices();
+    std::uint32_t timeline_events(std::size_t i) {
+        return i == root ? referee().timeline_events() : run(i).local()->timeline_events();
     }
 
     /// LVar slot `slot` as device `i` reads it.
@@ -404,23 +404,23 @@ struct Field {
         return true;
     }
 
-    /// Whether every device has applied at least `number` notices.
+    /// Whether every device has applied at least `number` timeline events.
     bool every_device_applied(std::uint32_t number) {
         for (std::size_t i = 1; i < count; ++i) {
-            if (i != excluded && (!node(i).partial() || notices(i) < number))
+            if (i != excluded && (!node(i).partial() || timeline_events(i) < number))
                 return false;
         }
 
         return true;
     }
 
-    /// The notice numbers of resident `i`'s `N` records, in journal order.
+    /// The timeline event numbers of resident `i`'s `L` records, in journal order.
     std::vector<std::uint32_t> applied(std::size_t i) {
         std::vector<std::uint32_t> out;
         std::array<std::uint32_t, 64> words{};
         node(i).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
-            if (bytes[0] == partial::LocalRecords::notice_kind)
-                out.push_back(partial::LocalRecords::notice(bytes, words).number);
+            if (bytes[0] == partial::LocalRecords::timeline_event_kind)
+                out.push_back(partial::LocalRecords::timeline_event(bytes, words).number);
 
             return true;
         });
@@ -498,7 +498,8 @@ void one_winner_and_catching_up() {
 
     field.sim.run_until(schwi::Simulation::TimePoint{field.now});
     require(field.node(1)._events == events + 1 && field.node(4)._events == events + 1, "both claims are events");
-    require(field.settle([&] { return field.every_device_applied(1); }).has_value(), "every device applies a notice");
+    require(field.settle([&] { return field.every_device_applied(1); }).has_value(),
+            "every device applies a timeline event");
     field.pass(5000ms);
 
     const auto records = field.records();
@@ -507,7 +508,7 @@ void one_winner_and_catching_up() {
     require(!records[1].applied && !records[1].emitted, "the second was consumed with a false guard");
     const auto winner = records[0].emitted->data.at(0);
     require(records[0].owner == owner(winner == Red ? 1 : 4), "the winner is the team of the claim that came first");
-    require(field.referee().notices() == 1 && field.shown(root) == "open=0 awards=0", "exactly one won");
+    require(field.referee().timeline_events() == 1 && field.shown(root) == "open=0 awards=0", "exactly one won");
 
     for (std::size_t i = 1; i < field.count; ++i) {
         require(field.applied(i) == numbers(1), "every device applied it once");
@@ -527,7 +528,7 @@ void one_winner_and_catching_up() {
     require(field
                 .settle([&] {
                     for (std::size_t i = 1; i < 6; ++i) {
-                        if (field.notices(i) != 11)
+                        if (field.timeline_events(i) != 11)
                             return false;
                     }
 
@@ -535,21 +536,20 @@ void one_winner_and_catching_up() {
                 })
                 .has_value(),
             "the residents in reach apply every award");
-    require(field.notices(6) == 1, "resident 6, away, applied none");
+    require(field.timeline_events(6) == 1, "resident 6, away, applied none");
 
     field.cluster(6);
-    const auto caught = field.settle([&] { return field.notices(6) == 11; });
+    const auto caught = field.settle([&] { return field.timeline_events(6) == 11; });
     require(caught.has_value(), "resident 6 catches up once back");
     require(field.applied(6) == numbers(11), "in order, each once");
     require(field.shown(6) == "finished=1 winner=" + std::to_string(winner) + " bonuses=10 last=10",
             "its reactions saw every award");
-    require(field.resident(6).sent[0xc3] > 0, "by fetching");
 
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");
 
-    std::cout << "one winner of two claims at once; resident 6 caught up on 10 notifications in "
-              << caught->count() / 1000.0 << " s with " << field.resident(6).sent[0xc3] << " fetches\n";
+    std::cout << "one winner of two claims at once; resident 6 caught up on 10 timeline events in "
+              << caught->count() / 1000.0 << " s from the register's timeline\n";
 }
 
 /**
@@ -624,7 +624,7 @@ void root_restart_applies_retries_once() {
     }
 
     require(frames > first_frames, "the residents sent their requests again");
-    require(field.referee().notices() == 1, "one won");
+    require(field.referee().timeline_events() == 1, "one won");
     require(field.settle([&] { return field.every_device_applied(1); }).has_value(), "which every device applies");
     std::cout << "root restart: " << before << " of 12 requests journaled before it in " << first_frames
               << " request frames, " << frames << " request frames in all, every request applied once\n";
@@ -708,9 +708,10 @@ void pause_keeps_earlier_events() {
     require(!field.press<Score>(5), "and then refuses input too");
     require(field.settle([&] { return field.run(5).outbox().requests().empty(); }).has_value(),
             "its claim from before is sent and acknowledged while paused");
-    require(field.referee().applied(owner(5)) == 1 && field.referee().notices() == 1, "the root applied it: won");
+    require(field.referee().applied(owner(5)) == 1 && field.referee().timeline_events() == 1,
+            "the root applied it: won");
     require(field.settle([&] { return field.every_device_applied(1); }).has_value(),
-            "and every device applies the notice while paused");
+            "and every device applies the timeline event while paused");
     require(field.run(2).local()->sequence() == sequence && field.every_device_reads(Red, 12),
             "earlier events are kept: sequences and points unchanged");
 
@@ -722,7 +723,7 @@ void pause_keeps_earlier_events() {
 /**
  * Twenty residents and the root in reach, 30 % of frames lost. Nineteen play for three minutes: scores for the first
  * half, then claims (requests), and an organizer award every 10 s. Resident 20 arrives after 20 s without the package
- * and downloads it from the others while they play. Measures frames per device per second, how long notifications and
+ * and downloads it from the others while they play. Measures frames per device per second, how long timeline events and
  * LVar values take to reach every playing device, and the download.
  */
 void congestion() {
@@ -756,13 +757,14 @@ void congestion() {
     /// When something happened, and what every device must hold for it to have arrived.
     struct Probe {
         std::chrono::milliseconds at;
-        bool notice; ///< A notice number every device must have applied, else an LVar value every device must read.
+        bool timeline_event; ///< A timeline event number every device must have applied, else an LVar value every
+                             ///< device must read.
         std::uint8_t slot;
         std::uint32_t value;
     };
 
     std::vector<Probe> probes;
-    std::vector<double> notice_ms, lvar_ms;
+    std::vector<double> event_ms, lvar_ms;
     std::vector<std::size_t> frames(field.count, 0);  ///< Frames sent before the second being measured.
     std::vector<std::size_t> busiest(field.count, 0); ///< Most frames sent in one second, per device.
     std::optional<std::chrono::milliseconds> arrived, downloaded;
@@ -791,29 +793,33 @@ void congestion() {
             if (second < 90) {
                 require(field.press<Score>(i), "a score next to carriers");
                 ++scores;
-                probes.push_back({.at = field.now, .notice = false, .slot = slot, .value = field.lvar(i, slot)});
+                probes.push_back(
+                    {.at = field.now, .timeline_event = false, .slot = slot, .value = field.lvar(i, slot)});
             } else if (field.press<Claim>(i)) {
                 ++claims;
             }
         }
 
-        // The organizer awards every 10 s: a notification to every resident and 5 points from the root's component.
+        // The organizer awards every 10 s: a timeline event to every resident and 5 points from the root's component.
         if (second % 10 == 5) {
             const auto slot = static_cast<std::uint8_t>((second / 10) % 2);
             require(field.award(slot), "an award is a root event");
             ++awards;
-            probes.push_back({.at = field.now, .notice = true, .slot = 0, .value = field.referee().notices()});
-            probes.push_back({.at = field.now, .notice = false, .slot = slot, .value = field.referee().lvar(slot)});
+            probes.push_back(
+                {.at = field.now, .timeline_event = true, .slot = 0, .value = field.referee().timeline_events()});
+            probes.push_back(
+                {.at = field.now, .timeline_event = false, .slot = slot, .value = field.referee().lvar(slot)});
         }
 
         for (int tick = 0; tick < 50; ++tick) {
             field.pass(20ms);
             std::erase_if(probes, [&](const Probe& probe) {
-                if (probe.notice ? !field.every_device_applied(probe.value)
-                                 : !field.every_device_reads(probe.slot, probe.value))
+                if (probe.timeline_event ? !field.every_device_applied(probe.value)
+                                         : !field.every_device_reads(probe.slot, probe.value))
                     return false;
 
-                (probe.notice ? notice_ms : lvar_ms).push_back(static_cast<double>((field.now - probe.at).count()));
+                (probe.timeline_event ? event_ms : lvar_ms)
+                    .push_back(static_cast<double>((field.now - probe.at).count()));
                 return true;
             });
         }
@@ -860,7 +866,7 @@ void congestion() {
               << "  frames per device per second: " << total / seconds / static_cast<double>(field.count)
               << " on average over all devices, at most " << average << " for one device, at most " << burst
               << " in one second\n"
-              << "  notifications on every playing resident: " << describe(notice_ms) << "\n"
+              << "  timeline events on every playing resident: " << describe(event_ms) << "\n"
               << "  LVar values on every playing device: " << describe(lvar_ms) << " (" << probes.size()
               << " still open at the end)\n"
               << "  download of " << package.size() << " B to resident 20 while they play: "
@@ -876,7 +882,7 @@ void congestion() {
     require(average <= 4.0, "no device sends more than the budget's 4 frames/s on average");
     require(burst <= 8, "nor more than its burst and its rate in one second");
     require(probes.size() <= 4, "every probe but the last few arrived everywhere");
-    require(field.referee().notices() == awards + 1, "the awards and one won");
+    require(field.referee().timeline_events() == awards + 1, "the awards and one won");
 
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");
@@ -976,8 +982,8 @@ void area(std::uint8_t ttl, std::uint8_t start) {
         const auto at = field.now;
         given.push_back(at);
         // Watch each award for 2 s before the next; the last one until every resident has applied it.
-        awards.push_back(watch([&](std::size_t i) { return field.node(i).partial() && field.notices(i) >= k; }, at,
-                               k < 4 ? at + 2000ms : at + limit));
+        awards.push_back(watch([&](std::size_t i) { return field.node(i).partial() && field.timeline_events(i) >= k; },
+                               at, k < 4 ? at + 2000ms : at + limit));
 
         if (k < 4)
             field.pass(at + 2000ms - field.now);

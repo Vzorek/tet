@@ -239,7 +239,7 @@ pack.registerEvent("buy", other, present(other), sale.start(other));`, `onPart: 
       /neighbor binding registered on this event/],
     [sale(`pack.registerEvent("buy", shop, present(shop), sequence(sale.start(shop), sale.start(shop)));`, `onPart: "loss"`),
       /starts at most one transaction/],
-    [sale(`pack.on(base.notification("n", {}), sale.start(shop));`, `onPart: "loss"`), /Declare requests and notifications|Only events/],
+    [sale(`pack.on(base.timelineEvent("n", {}), sale.start(shop));`, `onPart: "loss"`), /Declare requests and timeline events|Only events/],
     [sale(`sale.onSettled(sale.start(shop));`, `onPart: "loss"`), /Only events of a transaction's initiator class start it/],
     // The rules: own fields, physical state (responder only) and data; no requests, schedules or LVar thresholds.
     [sale(`sale.respond(pack.state.points.atLeast(1));`, `onPart: "loss"`), /not this class's/],
@@ -303,7 +303,7 @@ sale.onFailed(pack.state.fails.add(1));
 ${buy}`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
-  assert.ok(initiator.some(line => line.includes(", notify: api.notify, start: api.start };")));
+  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start };")));
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
   assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 1);", 4), [
     "  api.transaction(1, 1, 0, 30000, 1);",

@@ -12,7 +12,7 @@ import { partialGoldenSource } from "./partial-golden-source.js";
 
 // Step 4 of tet/docs/partial-root-games.md: a partial-root package that uses the partial-root runtime's constructs is emitted for it, with
 // execution ABI 2 and the generated exports `rule`, `on`, `observe`, `message`, `contribute`, `lvar`, `request` and
-// `notify`. The golden package is shared with the C++ tests (`package_tests`, `partial_js_tests`), which decode it and run
+// `pushTimelineEvent`. The golden package is shared with the C++ tests (`package_tests`, `partial_js_tests`), which decode it and run
 // its classes.
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-v4-partial-golden.hex", import.meta.url));
 /**
@@ -99,7 +99,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   // The reaction to won: its data in capture-name order (tally, then team), then the game time its schedule uses.
   has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 3);",
     "api.recordTime(5);");
-  // The claim it sends, then every notification of the package, which it decodes from 0xc4 frames.
+  // The claim it sends, then every timeline event of the package, whose timeline events it applies.
   has(player, "api.message(0, 1, 0, 1, 1);", "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);",
     "api.message(1, 2, 0, 1, 1);");
   // claim: an LVar threshold in the guard (no payload word), then the request.
@@ -112,7 +112,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
     "api.rule(2, 1);", "api.captureDefinition(2, 1, 0, 1, 1, 1);");
   has(referee, "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);", "api.message(1, 2, 0, 1, 1);");
   assert.ok(referee.includes("return n.read(0) >= 1 && n.lvar(1, n.capture(1, 0)) >= 10;"));
-  assert.ok(referee.includes("n.notify(2, [7, 300, n.capture(1, 0)]);"));
+  assert.ok(referee.includes("n.pushTimelineEvent(2, [7, 300, n.capture(1, 0)]);"));
   assert.ok(referee.includes("return n.read(0) <= 1;"));
 });
 

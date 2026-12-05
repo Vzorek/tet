@@ -50,6 +50,11 @@ class Run {
 
     /// Why the run cannot proceed, or empty.
     virtual std::string problem() const = 0;
+
+    /// What the organizer should know while the run goes on, such as timeline events the timeline refused; or empty.
+    virtual std::string warning() const {
+        return {};
+    }
 };
 
 } // namespace bricks::tet

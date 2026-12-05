@@ -73,7 +73,7 @@ class RecordingHardware {
     }
 
     /// A physical reading changes, as a sensor would report it; `update` says so unless `quiet`, as hardware that
-    /// failed to notice would.
+    /// failed to timeline event would.
     void set(const std::string& name, std::int32_t value, bool quiet = false) {
         m_readings[name] = value;
 

@@ -135,7 +135,7 @@ class Reads {
  * @brief Receives what a partial-root runtime rule emits while it runs.
  *
  * Calls arrive during `JsGame::execute`. Unless that returns `Applied`, the receiver drops the requests and
- * notifications it got from that call. LVar reads are reported whatever the outcome, since a root records them with
+ * timeline events it got from that call. LVar reads are reported whatever the outcome, since a root records them with
  * every request it consumes, a false guard included.
  */
 class Effects {
@@ -145,8 +145,8 @@ class Effects {
     /// A device's request of `type` to the root, its data in capture-name order.
     virtual void request(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
 
-    /// The root's notification of `type`, its data in capture-name order.
-    virtual void notify(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
+    /// The root's timeline event of `type`, its data in capture-name order.
+    virtual void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
 
     /// A read of LVar `code` at `slot` that the rule made through `Reads`.
     virtual void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) = 0;
@@ -157,14 +157,15 @@ class Effects {
 };
 
 /**
- * @brief A notice that a device class of a game with a full root has no reaction to, as an operation of the device's
- * own history.
+ * @brief A timeline event that a device class of a game with a full root has no reaction to, as an operation of the
+ * device's own history.
  *
- * A device turns every notice it applies into an operation, so its history holds the largest notice number applied
- * (`JsGame::notices`). Payload: word 0 is `marker | type`, word 1 the notice number, the rest zero. Event codes never
- * set b30, and card reports set b31. See tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root.
+ * A device turns every timeline event it applies into an operation, so its history holds the largest timeline event
+ * number applied (`JsGame::timeline_events`). Payload: word 0 is `marker | type`, word 1 the timeline event number, the
+ * rest zero. Event codes never set b30, and card reports set b31. See
+ * tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root.
  */
-struct NoticeMark {
+struct TimelineEventMark {
     static constexpr std::uint32_t marker = 0x4000'0000;
 
     static bool marks(std::uint32_t first_word) {
@@ -198,11 +199,12 @@ class JsGame {
     using RecordWords = std::span<std::uint32_t, record_words>;
 
     /// What a partial-root runtime record runs: a class event, the root's rule for a request, a reaction to a
-    /// notification, or by transaction type the responder's rule and the initiator's actions when it settled or failed.
+    /// timeline event, or by transaction type the responder's rule and the initiator's actions when it settled or
+    /// failed.
     enum class Entry : std::uint8_t { Event, Request, Reaction, Respond, Settled, Failed };
 
     /**
-     * @brief One partial-root runtime input: an event code, a request type or a notification type, and the record's
+     * @brief One partial-root runtime input: an event code, a request type or a timeline event type, and the record's
      * words.
      *
      * `words` are what follows the code in the record: recorded inputs, recorded reads and, for a timed entry, the
@@ -259,9 +261,9 @@ class JsGame {
             if (CardReport::marks(payload[0]))
                 return CardReport::decode(payload).has_value();
 
-            // A notice without a reaction only raises the number its history holds.
-            if (NoticeMark::marks(payload[0]))
-                return game->valid_notice(payload) && payload[1] > game->notices(state);
+            // A timeline event without a reaction only raises the number its history holds.
+            if (TimelineEventMark::marks(payload[0]))
+                return game->valid_timeline_event(payload) && payload[1] > game->timeline_events(state);
 
             if (!game->valid_payload(payload))
                 return false;
@@ -285,8 +287,8 @@ class JsGame {
             if (CardReport::marks(payload[0]))
                 return;
 
-            if (NoticeMark::marks(payload[0])) {
-                if (game->valid_notice(payload) && payload[1] > game->notices(state))
+            if (TimelineEventMark::marks(payload[0])) {
+                if (game->valid_timeline_event(payload) && payload[1] > game->timeline_events(state))
                     state[game->m_field_count] = payload[1];
 
                 return;
@@ -306,8 +308,8 @@ class JsGame {
             if (CardReport::marks(payload[0]))
                 return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
 
-            if (NoticeMark::marks(payload[0]))
-                return game->valid_notice(payload) ? std::optional(StableContribution{}) : std::nullopt;
+            if (TimelineEventMark::marks(payload[0]))
+                return game->valid_timeline_event(payload) ? std::optional(StableContribution{}) : std::nullopt;
 
             if (!game->valid_payload(payload))
                 return std::nullopt;
@@ -412,7 +414,7 @@ class JsGame {
         throw std::out_of_range("no such LVar component");
     }
 
-    /// Whether this class has a reaction to notification `type` (partial-root runtime).
+    /// Whether this class has a reaction to timeline event `type` (partial-root runtime).
     bool reacts(std::uint32_t type) const {
         return find(Entry::Reaction, type).has_value();
     }
@@ -423,9 +425,10 @@ class JsGame {
     }
 
     /**
-     * Data words of request `type` (`Entry::Request`) or notification `type` (`Entry::Reaction`), or nothing if the
+     * Data words of request `type` (`Entry::Request`) or timeline event `type` (`Entry::Reaction`), or nothing if the
      * class does not know the type: the root class's rule gives a request's, a sender's layout otherwise; every class
-     * registers every notification's (partial-root runtime). What frame decoders need, as frames carry no data counts.
+     * registers every timeline event's (partial-root runtime). What frame decoders need, as frames carry no data
+     * counts.
      */
     std::optional<std::size_t> data_words(Entry entry, std::uint32_t type) const {
         if (entry == Entry::Request) {
@@ -459,20 +462,20 @@ class JsGame {
                 .max = m_target_definitions[index].field.bounds.max};
     }
 
-    /// Game with a full root: the largest notice number a history's `state` holds, a hidden word after the scalar
-    /// fields.
-    std::uint32_t notices(const State& state) const {
-        return notified() ? state[m_field_count] : 0;
+    /// Game with a full root: the largest timeline event number a history's `state` holds, a hidden word after the
+    /// scalar fields.
+    std::uint32_t timeline_events(const State& state) const {
+        return has_timeline_events() ? state[m_field_count] : 0;
     }
 
     /**
-     * Game with a full root, device: notice `number` of `type` with `data` as an operation of the device's own history.
-     * With a reaction it is the reaction's code, the number, the data and, if the reaction schedules, `game_time`;
-     * without one a `NoticeMark`. Nothing if this class does not know the notification or `data` does not match its
-     * layout.
+     * Game with a full root, device: timeline event `number` of `type` with `data` as an operation of the device's own
+     * history. With a reaction it is the reaction's code, the number, the data and, if the reaction schedules,
+     * `game_time`; without one a `TimelineEventMark`. Nothing if this class does not know the timeline event or `data`
+     * does not match its layout.
      */
-    std::optional<Payload> notice(std::uint32_t number, std::uint32_t type, std::span<const std::uint32_t> data,
-                                  std::uint32_t game_time) const {
+    std::optional<Payload> timeline_event(std::uint32_t number, std::uint32_t type, std::span<const std::uint32_t> data,
+                                          std::uint32_t game_time) const {
         const auto words = message_words(Entry::Reaction, type);
 
         if (m_abi != bayou_abi || number == 0 || !words || *words != data.size())
@@ -482,7 +485,7 @@ class JsGame {
         const auto index = find(Entry::Reaction, type);
 
         if (!index) {
-            out[0] = NoticeMark::marker | type;
+            out[0] = TimelineEventMark::marker | type;
             out[1] = number;
             return out;
         }
@@ -911,11 +914,11 @@ class JsGame {
     }
 
     /**
-     * Partial-root runtime: the reaction to notice `type`, as the record its device replays, or nothing if this class
-     * does not react to it. `words` are the notification's data, then the physical values the reaction reads: a device
-     * applying the notice gives the data alone and `reads`, which supply the physical values; a replaying one gives
-     * both, as its `N` record holds them. A reaction that schedules records the device's game time when it applied the
-     * notice.
+     * Partial-root runtime: the reaction to timeline event `type`, as the record its device replays, or nothing if this
+     * class does not react to it. `words` are the timeline event's data, then the physical values the reaction reads: a
+     * device applying the timeline event gives the data alone and `reads`, which supply the physical values; a
+     * replaying one gives both, as its `L` record holds them. A reaction that schedules records the device's game time
+     * when it applied the timeline event.
      */
     std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> words, std::uint32_t game_time,
                                  RecordWords out, const Reads* reads = nullptr) const {
@@ -1003,7 +1006,7 @@ class JsGame {
      * the state.
      *
      * Random captures draw from `context` as in Bayou (owner identity and local sequence). LVar thresholds read
-     * `reads`; requests, notifications and LVar reads go to `effects` while the call runs (see `Effects`). A
+     * `reads`; requests, timeline events and LVar reads go to `effects` while the call runs (see `Effects`). A
      * contribution changes the class's own component words in `state`, so it is journaled with the record.
      * @throws std::runtime_error If this is not a partial-root runtime class, or the logic throws or times out; `state`
      * is then unchanged.
@@ -1086,7 +1089,7 @@ class JsGame {
         bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
         Encounter encounter = Encounter::None;
         Entry entry = Entry::Event;
-        std::uint8_t type = 0;   ///< The request or notification type of a rule or reaction.
+        std::uint8_t type = 0;    ///< The request or timeline event type of a rule or reaction.
         std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
         std::uint32_t max_merge = 0; ///< A tick: the longest game time one merged run of it may span.
         bool mergeable = false;      ///< The verifier allows merging its consecutive firings into one record.
@@ -1155,9 +1158,9 @@ class JsGame {
         std::uint32_t m_owner;
     };
 
-    /// One data element group of a request this class sends or a notification it emits, in capture-name order.
+    /// One data element group of a request this class sends or a timeline event it emits, in capture-name order.
     struct Layout {
-        Entry entry = Entry::Request; ///< Request, or Reaction for a notification.
+        Entry entry = Entry::Request; ///< Request, or Reaction for a timeline event.
         std::uint8_t type = 0;
         std::uint16_t count = 0;
         std::uint32_t min = 0;
@@ -1408,13 +1411,15 @@ class JsGame {
             registration(Phase::Logic);
             add_entry(word(code), Entry::Request, word(type));
         }));
-        // Partial-root runtime: the next entry is this class's reaction to notification `type`; captures are its data.
+        // Partial-root runtime: the next entry is this class's reaction to timeline event `type`; captures are its
+        // data.
         module.addExport("on", ff.newFunction([this](double code, double type) {
             registration(Phase::Logic);
             add_entry(word(code), Entry::Reaction, word(type));
         }));
-        // Game with a full root: the last event is this class's reaction to notification `type`, an operation of its
-        // history whose first recorded word is the notice number and whose others are the notification's data.
+        // Game with a full root: the last event is this class's reaction to timeline event `type`, an operation of its
+        // history whose first recorded word is the timeline event number and whose others are the timeline event's
+        // data.
         module.addExport("reaction", ff.newFunction([this](double event, double type) {
             registration(Phase::Logic);
             const auto code = word(type);
@@ -1616,10 +1621,10 @@ class JsGame {
             registration(Phase::Logic);
             transaction_entry(word(code), Entry::Failed, word(type), TransactionRole::Initiator);
         }));
-        // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
+        // One data element group of a request this class sends (kind 0) or of a timeline event of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
-        // no requests and keeps one hidden word after its scalar fields for its notifications: the notice number its
-        // history holds.
+        // no requests and keeps one hidden word after its scalar fields for its timeline events: the timeline event
+        // number its history holds.
         module.addExport("message", ff.newFunction([this](double kind, double type, double min, double max,
                                                           double count) {
             registration(Phase::Logic);
@@ -1766,11 +1771,11 @@ class JsGame {
         module.addExport("lvar", ff.newFunction([this](double target, double slot) {
             return static_cast<double>(lvar_value(word(target), word(slot)));
         }));
-        // Partial-root runtime: a device's action sends request `type`; the root's emits notification `type`.
+        // Partial-root runtime: a device's action sends request `type`; the root's emits timeline event `type`.
         module.addExport("request", ff.newFunction([this](double type, jac::Array data) {
             emit(Entry::Request, word(type), data);
         }));
-        module.addExport("notify", ff.newFunction([this](double type, jac::Array data) {
+        module.addExport("pushTimelineEvent", ff.newFunction([this](double type, jac::Array data) {
             emit(Entry::Reaction, word(type), data);
         }));
         // Partial-root runtime: a device's event starts transaction `type` with the neighbor `owner` it bound.
@@ -1880,7 +1885,7 @@ class JsGame {
             operation.input_words += capture.count;
     }
 
-    /// Data words of request (`Entry::Request`) or notification (`Entry::Reaction`) `type` as this class registered
+    /// Data words of request (`Entry::Request`) or timeline event (`Entry::Reaction`) `type` as this class registered
     /// it, or nothing if it registered no layout for it.
     std::optional<std::size_t> message_words(Entry entry, std::uint32_t type) const {
         std::optional<std::size_t> words;
@@ -1893,15 +1898,15 @@ class JsGame {
         return words;
     }
 
-    /// Whether this full-game class knows notifications, so that its state keeps the hidden notice word.
-    bool notified() const {
+    /// Whether this full-game class knows timeline events, so that its state keeps the hidden timeline event word.
+    bool has_timeline_events() const {
         return m_abi == bayou_abi && std::any_of(m_layouts.begin(), m_layouts.begin() + m_layout_count,
                                                  [](const Layout& layout) { return layout.entry == Entry::Reaction; });
     }
 
-    /// Whether a `NoticeMark` payload names a notification this class knows, a number, and nothing else.
-    bool valid_notice(const Payload& payload) const {
-        if (!message_words(Entry::Reaction, payload[0] & ~NoticeMark::marker) || payload[1] == 0)
+    /// Whether a `TimelineEventMark` payload names a timeline event this class knows, a number, and nothing else.
+    bool valid_timeline_event(const Payload& payload) const {
+        if (!message_words(Entry::Reaction, payload[0] & ~TimelineEventMark::marker) || payload[1] == 0)
             return false;
 
         return std::all_of(payload.begin() + 2, payload.end(), [](std::uint32_t word) { return word == 0; });
@@ -2100,8 +2105,8 @@ class JsGame {
         return m_events[payload[0] - 1].input_words + 1u;
     }
 
-    /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a notice
-    /// and is not local input, so a pause never skips it.
+    /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a
+    /// timeline event and is not local input, so a pause never skips it.
     bool creates(const Event& event) const {
         return m_creation && event.entry == Entry::Event;
     }
@@ -2242,7 +2247,7 @@ class JsGame {
                                                   : component + value;
     }
 
-    /// A request (`Entry::Request`) or notification (`Entry::Reaction`) from a partial-root runtime action, in its
+    /// A request (`Entry::Request`) or timeline event (`Entry::Reaction`) from a partial-root runtime action, in its
     /// layout.
     void emit(Entry entry, std::uint32_t type, jac::Array data) {
         if (!m_mutable || !m_effects)
@@ -2274,7 +2279,7 @@ class JsGame {
         if (entry == Entry::Request)
             m_effects->request(type, std::span(buffer).first(words));
         else
-            m_effects->notify(type, std::span(buffer).first(words));
+            m_effects->push_timeline_event(type, std::span(buffer).first(words));
     }
 
     bool run(State& state, const Payload& payload, const ExecutionContext& context, unsigned phase) {
@@ -2291,7 +2296,8 @@ class JsGame {
         m_context = context;
         m_valid = true;
 
-        // A reaction applies notice n once, after n − 1: its history then holds n, whether its guard holds or not.
+        // A reaction applies timeline event n once, after n − 1: its history then holds n, whether its guard holds or
+        // not.
         if (m_events[m_entry].entry == Entry::Reaction) {
             if (payload[1] <= candidate[m_field_count])
                 return false;

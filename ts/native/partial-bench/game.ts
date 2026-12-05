@@ -2,7 +2,7 @@ import { definePackage, DeviceClass, object, local, neighborhood, environment, e
 
 // The board run's game (tet/docs/partial-root-games.md, step 10): every partial-root runtime path the bench console can drive
 // with its two buttons. A tap is a local event that contributes to an LVar and sends a request; the root's rule
-// counts it and notifies every device, whose reaction counts the notice. A light toggles a neighborhood field and
+// counts it and pushes a timeline event for every device, whose reaction counts the timeline event. A light toggles a neighborhood field and
 // records what the device hears of its neighbours'.
 export const referee = new DeviceClass("referee", {
   state: object({
@@ -11,10 +11,10 @@ export const referee = new DeviceClass("referee", {
   }),
 }, { singleton: true });
 
-export const rang = referee.notification("rang", { n: event.u32(0, 100000) });
+export const rang = referee.timelineEvent("rang", { n: event.u32(0, 100000) });
 const rung = event.capture({ n: event.u32(0, 100000) });
 export const ring = referee.request("ring", rung, referee.state.rings.atMost(99999),
-  sequence(referee.state.rings.add(1), rang.notify({ n: rung.n })));
+  sequence(referee.state.rings.add(1), rang.push({ n: rung.n })));
 
 export const panel = new DeviceClass("panel", {
   state: object({

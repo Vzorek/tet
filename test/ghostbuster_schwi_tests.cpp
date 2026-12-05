@@ -294,7 +294,8 @@ void play() {
     require(about(field.pack(Quin, "charge"), paused - 3), "ticks go on from the resume, nothing made up");
     require(field.pack(Pat, "shots") == shots, "no shot without the trigger");
 
-    // Quin warns of a storm: the base notifies every pack, and a pack shields itself only if its battery holds.
+    // Quin warns of a storm: the base pushes a timeline event for every pack, and a pack shields itself only if its
+    // battery holds.
     require(field.input(Quin, "alarm"), "Quin warns");
     field.pass(5000ms);
     require(field.pack(Pat, "shielded") == 1, "Pat's battery holds");

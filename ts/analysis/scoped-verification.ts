@@ -3,12 +3,12 @@ import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptio
 import { verify } from "../verification/verifier.js";
 import {
   operationPredicates, type Action, type Capture, type NativeGame, type Operand, type Operation, type Predicate,
-  type RootNotification, type RootRequest, type Target,
+  type RootTimelineEvent, type RootRequest, type Target,
 } from "./native-model.js";
 
 /**
  * What runs an operation: a device event, the root class's own event (an organizer input), a root request rule, or a
- * device class's reaction to a notification (tet/docs/partial-root-games.md#what-the-verifier-proves).
+ * device class's reaction to a timeline event (tet/docs/partial-root-games.md#what-the-verifier-proves).
  */
 export type ScopedRole = "event" | "root-event" | "request" | "reaction";
 
@@ -36,7 +36,7 @@ export interface ScopedOperationVerification {
   predicateTrueForAllU32Inputs: VerificationResult;
   /**
    * Whether what the operation sends stays in its declared ranges: `Max.max(v)` within the Max's range, request and
-   * notification data within their declared inputs. Where this is not proven for every sender, readers of that value
+   * timeline event data within their declared inputs. Where this is not proven for every sender, readers of that value
    * (recorded reads and root reads of the Max, the request rule, the reactions) take it over the whole u32 range.
    */
   outputBounds: VerificationResult;
@@ -44,15 +44,20 @@ export interface ScopedOperationVerification {
   /**
    * Whether a device may store consecutive firings of this event as one run-length record (tick merging,
    * tet/docs/neighborhood-interactions.md#which-events-may-be-merged): an event of a game with a partial root whose
-   * stability and commutativity are proven and that has no outward effect (no contribution, request, notification or
+   * stability and commutativity are proven and that has no outward effect (no contribution, request, timeline event or
    * transaction start).
    */
   mergeable: boolean;
 }
 
-/** A `once` notification: the root emits it at most once in a run. */
-export interface ScopedNotificationVerification {
-  notification: string;
+/**
+ * Whether the root emits a timeline event at most once in a run: required of one declared `once`, and the timeline
+ * budget's bound for every other (tet/docs/distribution.md#the-timeline).
+ */
+export interface ScopedTimelineEventVerification {
+  timelineEvent: string;
+  /** Declared `once`: unproven is an error (GAME1012), otherwise a timeline warning (GAME1015). */
+  declaredOnce: boolean;
   /** The root events and request rules that emit it. */
   emitters: string[];
   once: VerificationResult;
@@ -69,7 +74,7 @@ export interface ScopedRootFieldReport {
 
 export interface ScopedRootVerification {
   deviceClass: string;
-  notifications: ScopedNotificationVerification[];
+  timelineEvents: ScopedTimelineEventVerification[];
   fields: ScopedRootFieldReport[];
 }
 
@@ -79,7 +84,7 @@ export interface ScopedPackageVerification {
   root?: ScopedRootVerification;
 }
 
-/** A `once` notification the verifier did not prove. */
+/** A `once` timeline event the verifier did not prove. */
 export const onceCode = 1012;
 
 const wordMax = 0xffff_ffff;
@@ -150,11 +155,11 @@ function withinBudget(expressions: readonly Expr[]): void {
 
 /**
  * What a package declares across its classes, and which senders' outputs are not proven within their declared ranges.
- * `widened` keys: `max:<id>` for a Max LVar, `request:<code>`, `notify:<code>`; "all" before those proofs exist.
+ * `widened` keys: `max:<id>` for a Max LVar, `request:<code>`, `push:<code>`; "all" before those proofs exist.
  */
 interface Catalog {
   requests: Map<number, RootRequest>;
-  notifications: Map<number, RootNotification>;
+  timelineEvents: Map<number, RootTimelineEvent>;
   widened: Set<string> | "all";
 }
 const isWidened = (catalog: Catalog, key: string) => catalog.widened === "all" || catalog.widened.has(key);
@@ -171,13 +176,13 @@ interface Input {
   reconcile?: readonly Action[];
   captures: readonly Capture[];
   timed: boolean;
-  /** The sender key whose proof bounds these captures: request data or notification data. */
+  /** The sender key whose proof bounds these captures: request data or timeline event data. */
   consumes?: string;
   operation?: Operation;
 }
 
 function isRootClass(game: NativeGame): boolean {
-  return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.notifications?.length);
+  return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.timelineEvents?.length);
 }
 
 function inputsOf(game: NativeGame, catalog: Catalog): Input[] {
@@ -192,12 +197,12 @@ function inputsOf(game: NativeGame, catalog: Catalog): Input[] {
       apply: request.apply, captures: request.captures, timed: false, consumes: `request:${request.code}`,
     })),
     ...(game.reactions ?? []).map((reaction): Input => {
-      const note = catalog.notifications.get(reaction.notification);
+      const note = catalog.timelineEvents.get(reaction.timelineEvent);
       return {
-        role: "reaction", name: `on ${note?.name ?? reaction.notification}`,
+        role: "reaction", name: `on ${note?.name ?? reaction.timelineEvent}`,
         predicates: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply,
         captures: [...note?.data ?? [], ...reaction.physical ?? []], timed: !!reaction.timed,
-        consumes: `notify:${reaction.notification}`,
+        consumes: `push:${reaction.timelineEvent}`,
       };
     }),
   ];
@@ -414,7 +419,7 @@ type Output = { key: string; holds: Expr };
 
 /**
  * Sequential actions over `initial`: per-step overflow and final declared bounds make `valid` (all or nothing).
- * Contributions, requests and notifications change no modeled field; what they send is collected in `outputs`.
+ * Contributions, requests and timeline events change no modeled field; what they send is collected in `outputs`.
  */
 function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
   reserve: Reserve = { out: [], in: [] }) {
@@ -423,7 +428,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   const outputs: Output[] = [];
   const data = (key: string, captures: readonly Capture[], args: readonly Operand[] | undefined) => {
     const ranges = captures.flatMap(item => Array.from({ length: item.count }, () => [item.min, item.max] as const));
-    if (!args || args.length !== ranges.length) throw new Unsupported("Request or notification arguments do not match its data");
+    if (!args || args.length !== ranges.length) throw new Unsupported("Request or timeline event arguments do not match its data");
     outputs.push({ key, holds: and(...args.map((arg, index) => bounded(operand(arg, state, values), ...ranges[index]))) });
   };
   for (const item of items) {
@@ -444,10 +449,10 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
       data(`request:${item.code}`, request.captures, item.args);
       continue;
     }
-    if (item.kind === "notify") {
-      const note = catalog.notifications.get(item.code);
-      if (!note) throw new Unsupported("A notification this package does not declare");
-      data(`notify:${item.code}`, note.data, item.args);
+    if (item.kind === "push") {
+      const note = catalog.timelineEvents.get(item.code);
+      if (!note) throw new Unsupported("A timeline event this package does not declare");
+      data(`push:${item.code}`, note.data, item.args);
       continue;
     }
     const index = item.code - 1;
@@ -499,15 +504,15 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   return { state, valid: and(...valid), outputs };
 }
 
-/** Whether an action list reaches beyond the device's own fields: an LVar contribution, a request or a notification. */
+/** Whether an action list reaches beyond the device's own fields: an LVar contribution, a request or a timeline event. */
 const outwardEffect = (items: readonly Action[]) =>
-  items.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "notify");
+  items.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push");
 
 /** The keys an action list sends to, read without modeling it. */
 function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
   return [...new Set(items.flatMap(item => {
     if (item.kind === "send") return [`request:${item.code}`];
-    if (item.kind === "notify") return [`notify:${item.code}`];
+    if (item.kind === "push") return [`push:${item.code}`];
     const target = item.kind === "contribute" ? game.targets[item.code - 1] : undefined;
     return target?.scope === "environment" && target.kind === "max" ? [maxKey(target)] : [];
   }))];
@@ -576,8 +581,8 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
   // In a game with a full root, reactions are operations of the same histories, so the concurrent choice includes them. A reaction
   // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
   const reactions = (game.reactions ?? []).map((reaction): Operation => ({
-    name: `on ${reaction.notification}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
-    captures: [...catalog.notifications.get(reaction.notification)?.data ?? [], ...reaction.physical ?? []],
+    name: `on ${reaction.timelineEvent}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
+    captures: [...catalog.timelineEvents.get(reaction.timelineEvent)?.data ?? [], ...reaction.physical ?? []],
     timed: !!reaction.timed,
   }));
   const concurrentOperations = [...game.operations, ...reactions];
@@ -634,9 +639,9 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
 
 function catalogOf(classes: readonly NativeGame[], widened: Catalog["widened"] = "all"): Catalog {
   const requests = new Map(classes.flatMap(game => game.requests ?? []).map(request => [request.code, request]));
-  const notifications = new Map((classes.find(game => game.package?.notifications)?.package?.notifications ?? [])
+  const timelineEvents = new Map((classes.find(game => game.package?.timelineEvents)?.package?.timelineEvents ?? [])
     .map(note => [note.code, note]));
-  return { requests, notifications, widened };
+  return { requests, timelineEvents, widened };
 }
 
 function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedOperationVerification {
@@ -688,7 +693,7 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   const space = new Space();
   const state = stateVars(game, space);
   const reserve = reserveVars(game, space, state);
-  // A reaction's guard reads no LVar: a notice's replay records no read, so one is unsupported.
+  // A reaction's guard reads no LVar: a timeline event's replay records no read, so one is unsupported.
   const lvars = input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
   const values = captureVars(game, input, space, "a", catalog);
   const guard = guardOf(game, input.predicates, values, state, lvars);
@@ -764,7 +769,7 @@ async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, 
 /**
  * Verify every class of one package. First, in rounds, what each input sends is proven within its declared ranges
  * (reading every value whose senders are not yet proven over u32); then each input is verified with the proven
- * values narrowed to their ranges. Then the root class's `once` notifications and field reports.
+ * values narrowed to their ranges. Then the root class's `once` timeline events and field reports.
  */
 export async function verifyScopedPackage(classes: readonly NativeGame[], options: VerificationOptions = {}): Promise<ScopedPackageVerification> {
   options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
@@ -815,7 +820,7 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
         } else {
           await verifySingleWriter(game, input, result, catalog, options);
           if (replayed) {
-            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
+            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
           }
         }
         result.mergeable = !replayed && input.role === "event" && result.preconditionStability.status === "proven" &&
@@ -842,7 +847,7 @@ export async function verifyScopedGame(game: NativeGame, options: VerificationOp
   return (await verifyScopedPackage([game], options)).classes[0];
 }
 
-/** Whether input `index` fires a property's event (emits a notification, changes a field) given its lowering. */
+/** Whether input `index` fires a property's event (emits a timeline event, changes a field) given its lowering. */
 type Fires = (index: number, lowered: { guard: Expr; valid: Expr; state: readonly Expr[] }, before: readonly Expr[]) => Expr;
 
 /**
@@ -897,17 +902,18 @@ async function atMostOnce(game: NativeGame, inputs: readonly Input[], candidates
   return combine(results);
 }
 
-/** The root class's `once` notifications and per-field reports, over its events and request rules. */
+/** Whether each timeline event is emitted at most once, and per-field reports, over the root's events and request rules. */
 async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Catalog, options: VerificationOptions): Promise<ScopedRootVerification> {
   const inputs = all.filter(input => input.role === "root-event" || input.role === "request");
   const random = usesRandom(inputs);
-  const notifications: ScopedNotificationVerification[] = [];
-  for (const note of [...catalog.notifications.values()].filter(item => item.once)) {
+  const timelineEvents: ScopedTimelineEventVerification[] = [];
+  for (const note of catalog.timelineEvents.values()) {
     const emitters = inputs.flatMap((input, index) =>
-      input.apply.some(item => item.kind === "notify" && item.code === note.code) ? [index] : []);
+      input.apply.some(item => item.kind === "push" && item.code === note.code) ? [index] : []);
     const once = emitters.length === 0 ? proven : await atMostOnce(game, inputs, emitters,
       (_, lowered) => and(lowered.guard, lowered.valid), catalog, options, `emit "${note.name}"`);
-    notifications.push({ notification: note.name, emitters: emitters.map(index => inputs[index].name), once: seedSafe(once, random) });
+    timelineEvents.push({ timelineEvent: note.name, declaredOnce: note.once, emitters: emitters.map(index => inputs[index].name),
+      once: seedSafe(once, random) });
   }
   const fields: ScopedRootFieldReport[] = [];
   for (const [code, item] of game.fields.entries()) {
@@ -935,7 +941,7 @@ async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Cata
       catalog, options, `change ${item.name}`);
     fields.push({ field: item.name, neverDecreases: seedSafe(neverDecreases, random), writtenOnce: seedSafe(writtenOnce, random) });
   }
-  return { deviceClass: game.classInfo?.name ?? "game", notifications, fields };
+  return { deviceClass: game.classInfo?.name ?? "game", timelineEvents, fields };
 }
 
 /** Only eliminate a universally true predicate. Never promote authorization or scalar effects to a ledger contribution. */
@@ -968,18 +974,18 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
   }
 }
 
-/** A `once` notification the verifier did not prove is an error at its declaration (GAME1012). */
+/** A `once` timeline event the verifier did not prove is an error at its declaration (GAME1012). */
 export function applyRootVerification(game: NativeGame, root: ScopedRootVerification | undefined, diagnostics: ts.Diagnostic[]): void {
-  for (const result of root?.notifications ?? []) {
-    if (result.once.status === "proven") continue;
-    const node = game.package?.notifications?.find(item => item.name === result.notification)?.sourceNode;
+  for (const result of root?.timelineEvents ?? []) {
+    if (!result.declaredOnce || result.once.status === "proven") continue;
+    const node = game.package?.timelineEvents?.find(item => item.name === result.timelineEvent)?.sourceNode;
     const detail = result.once.status === "disproven"
       ? `it is disproven: ${result.once.counterexample.check}. Counterexample: ${JSON.stringify(result.once.counterexample.states)}`
       : `it is unverified: ${result.once.reason}`;
     diagnostics.push({
       file: node?.getSourceFile(), start: node?.getStart(), length: node?.getWidth(), source: "GAME",
       category: ts.DiagnosticCategory.Error, code: onceCode,
-      messageText: `Notification "${result.notification}" is declared once, but ${detail}`,
+      messageText: `Timeline event "${result.timelineEvent}" is declared once, but ${detail}`,
     });
   }
 }

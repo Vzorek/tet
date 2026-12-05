@@ -25,20 +25,20 @@ namespace bricks::tet::partial {
  *
  * An input goes device adapter → record → guard and action on a copy → `E` record (durable) → state, each request as an
  * `R` record pushed to be synced and then to the `Outbox`, its own LVar components and beacon to the `StateCarrier`. A
- * notice applied in order is an `N` record, then the class's reaction, if any. A small `P` snapshot follows every 256
- * records. After a restart the newest snapshot and the records after it are replayed through the same class, never the
- * device adapter; LVar thresholds then read as held, since a threshold that held stays true. The beacon's sequence
- * counts events and notices, so neighbours take a reaction's change as news. No `Replica`, window, seals or commits.
- * A neighbor binding binds the nearest matching neighbor of the carrier's table when an event is made, and `meet` makes
- * the class's `onEnter` and `onLeave` events. `tick` makes its ticks at their exact periods of game time. An event that
- * reads physical state polls the device adapter's poll function first, unless the hardware's version says nothing
- * changed since the last poll, and records what it read. Consecutive periods whose tick firings the verifier allows to
- * merge, with the same recorded words and no outward effect, are applied in RAM and journaled as one `C` record when
- * the run closes: before any other record, at the clock save (`save`), at a pause, at the ticks' merge bound, or when
- * a period differs. An event that starts a transaction reserves its legs in its own `E` record; offers and
- * answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the run is paused, each step journaled
- * (`A`, `O`, `F`) before the frame that depends on it, and each side's ending is reported to the root as a request of
- * type 0 once its record is durable. See tet/docs/partial-root-games.md#local-state-and-journal and
+ * timeline event applied in order is an `L` record, then the class's reaction, if any. A small `P` snapshot follows
+ * every 256 records. After a restart the newest snapshot and the records after it are replayed through the same class,
+ * never the device adapter; LVar thresholds then read as held, since a threshold that held stays true. The beacon's
+ * sequence counts events and timeline events, so neighbours take a reaction's change as news. No `Replica`, window,
+ * seals or commits. A neighbor binding binds the nearest matching neighbor of the carrier's table when an event is
+ * made, and `meet` makes the class's `onEnter` and `onLeave` events. `tick` makes its ticks at their exact periods of
+ * game time. An event that reads physical state polls the device adapter's poll function first, unless the hardware's
+ * version says nothing changed since the last poll, and records what it read. Consecutive periods whose tick firings
+ * the verifier allows to merge, with the same recorded words and no outward effect, are applied in RAM and journaled as
+ * one `C` record when the run closes: before any other record, at the clock save (`save`), at a pause, at the ticks'
+ * merge bound, or when a period differs. An event that starts a transaction reserves its legs in its own `E` record;
+ * offers and answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the run is paused, each step
+ * journaled (`A`, `O`, `F`) before the frame that depends on it, and each side's ending is reported to the root as a
+ * request of type 0 once its record is durable. See tet/docs/partial-root-games.md#local-state-and-journal and
  * tet/docs/neighborhood-interactions.md.
  */
 template <chronicler::Journal Log> class BasicLocalPlay {
@@ -62,7 +62,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     };
 
     /// Applied: journaled and applied. Refused: the guard or the record is invalid. Full: the journal or outbox is full
-    /// (`full()` tells the journal), try later. Ignored: a notice out of order, or no event due.
+    /// (`full()` tells the journal), try later. Ignored: a timeline event out of order, or no event due.
     enum class Result : std::uint8_t { Applied, Refused, Full, Ignored };
 
     /// A `P` snapshot follows this many game records.
@@ -105,7 +105,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /**
      * Starts this device's play in `run` as `owner`, from the journal's current run (whose `S` is durable): replays its
      * records, or starts from the class's initial state. Opens the carrier and the outbox, which then holds the run's
-     * unsynced requests. It may run again, as `RootPlay::open` and `NoticeFeed`'s do: everything is rebuilt from the
+     * unsynced requests. It may run again, as `RootPlay::open` does: everything is rebuilt from the
      * journal's current run, the same run (the same play) or a new one after a session switch (a fresh play).
      */
     void open(std::uint32_t run, std::uint32_t owner, const bayou::SetupContext& setup = {},
@@ -116,7 +116,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_state = m_game.initial(setup, external);
         m_reserved = {};
         m_sequence = 1;
-        m_notices = 0;
+        m_timeline_events = 0;
         m_since = 0;
         m_replayed = 0;
         m_full = false;
@@ -209,10 +209,10 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return applied;
     }
 
-    /// Notice `number` with its type and data, applied at the device's game time; only the next one is taken.
-    Result notice(std::uint32_t number, std::uint8_t type, std::span<const std::uint32_t> data,
-                  bayou::DeviceTime time) {
-        if (number != m_notices + 1)
+    /// Timeline event `number` with its type and data, applied at the device's game time; only the next one is taken.
+    Result timeline_event(std::uint32_t number, std::uint8_t type, std::span<const std::uint32_t> data,
+                          bayou::DeviceTime time) {
+        if (number != m_timeline_events + 1)
             return Result::Ignored;
 
         if (m_full)
@@ -222,17 +222,18 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         Live reads(*this, time);
         const auto words = react(candidate, type, data, time.game, &reads);
 
-        // A reaction whose requests find the outbox full waits with its notice, so replay meets the same outcome.
+        // A reaction whose requests find the outbox full waits with its timeline event, so replay meets the same
+        // outcome.
         if (!room(m_staged.count))
             return Result::Full;
 
         LocalRecords::Bytes bytes;
-        const LocalRecords::Notice record{.number = number, .type = type, .game_time = time.game, .data = words};
+        const LocalRecords::TimelineEvent record{.number = number, .type = type, .game_time = time.game, .data = words};
 
         if (!journal(LocalRecords::encode(record, bytes), time.now))
             return Result::Full;
 
-        ++m_notices;
+        ++m_timeline_events;
         commit(candidate);
         return Result::Applied;
     }
@@ -308,9 +309,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_sequence;
     }
 
-    /// Notices applied.
-    std::uint32_t notices() const {
-        return m_notices;
+    /// Timeline events applied.
+    std::uint32_t timeline_events() const {
+        return m_timeline_events;
     }
 
     /// Whether the journal refused a record: the device takes no input until a new run; for `Node::problem()`.
@@ -318,7 +319,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_full;
     }
 
-    /// Events and notices the last `open` replayed through the class.
+    /// Events and timeline events the last `open` replayed through the class.
     std::size_t replayed() const {
         return m_replayed;
     }
@@ -344,7 +345,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_carrier.neighbor_version(class_index, now);
     }
 
-    /// The own-state version: it grows with every record applied, an event's or a notice's, replayed ones included.
+    /// The own-state version: it grows with every record applied, an event's or a timeline event's, replayed ones
+    /// included.
     std::uint32_t state_version() const {
         return m_state_version;
     }
@@ -665,7 +667,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             requests[count++] = *made;
         }
 
-        void notify(std::uint32_t, std::span<const std::uint32_t>) override {}
+        void push_timeline_event(std::uint32_t, std::span<const std::uint32_t>) override {}
 
         void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
 
@@ -806,9 +808,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     State m_state{};
     Reserve m_reserved; ///< What its open escrows reserve (`reservations`), kept as each record applies.
     std::uint32_t m_sequence = 1;
-    std::uint32_t m_notices = 0;
+    std::uint32_t m_timeline_events = 0;
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
-    std::size_t m_replayed = 0; ///< Events and notices the last open replayed.
+    std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
     bool m_full = false;
     std::array<std::uint32_t, Game::record_words> m_words{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
@@ -902,10 +904,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /**
-     * Runs the class's reaction to a notice, if any, on `candidate`; what it sends is in `m_staged`. Applying one
-     * (`live` reads), `words` are the notice's data and the reaction polls for the physical values it reads; replaying
-     * one, `words` are the `N` record's, data then those values. Returns the words the `N` record holds: the data alone
-     * when the class does not react or its poll failed (the reaction is then skipped, on replay too).
+     * Runs the class's reaction to a timeline event, if any, on `candidate`; what it sends is in `m_staged`. Applying
+     * one (`live` reads), `words` are the timeline event's data and the reaction polls for the physical values it
+     * reads; replaying one, `words` are the `L` record's, data then those values. Returns the words the `L` record
+     * holds: the data alone when the class does not react or its poll failed (the reaction is then skipped, on replay
+     * too).
      */
     std::span<const std::uint32_t> react(State& candidate, std::uint8_t type, std::span<const std::uint32_t> words,
                                          std::uint32_t game_time, const bayou::Reads* live) {
@@ -1487,7 +1490,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /**
-     * Journals an `E` or `N` record durably at device clock `now`, after the open run, which closes first so that the
+     * Journals an `E` or `L` record durably at device clock `now`, after the open run, which closes first so that the
      * journal holds what happened in order. It reserves room in the next sector for its requests' `R` records, so a
      * record whose requests would not fit is refused whole. A refusal leaves flash unchanged and the device full.
      */
@@ -1554,7 +1557,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return;
 
         LocalRecords::Snapshot snapshot{.next_sequence = m_sequence,
-                                        .notices = m_notices,
+                                        .timeline_events = m_timeline_events,
                                         .made = m_outbox.made(),
                                         .clock = m_saved_clock,
                                         .exchanges = m_exchanges,
@@ -1604,12 +1607,12 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /**
-     * The beacon's sequence: events, notices and transaction records applied, so it grows with every change, a
+     * The beacon's sequence: events, timeline events and transaction records applied, so it grows with every change, a
      * reaction's and a transaction's included. The counts come back from the journal, so a restarted device beacons
      * where it left off, never lower.
      */
     std::uint32_t beacon_sequence() const {
-        return m_sequence + m_notices + m_exchanges;
+        return m_sequence + m_timeline_events + m_exchanges;
     }
 
     /// Whether state word `index` is a neighborhood field or a neighborhood LVar's own component.
@@ -1629,9 +1632,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /**
      * Rebuilds the device from its run: newest first to the newest `P`, then forward from it, replaying events and
-     * notices through the class. The outbox gets the `R` records from the oldest unsynced one on (acks are cumulative
-     * and marked in order); a request replay makes whose `R` record is missing (power cut right after its event) is
-     * journaled again.
+     * timeline events through the class. The outbox gets the `R` records from the oldest unsynced one on (acks are
+     * cumulative and marked in order); a request replay makes whose `R` record is missing (power cut right after its
+     * event) is journaled again.
      */
     void recover() {
         Boot boot{.first_unsynced = m_journal.log().get_unsynced()};
@@ -1690,8 +1693,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
                 if (bytes[0] == LocalRecords::event_kind)
                     replay(LocalRecords::event(bytes, words), boot);
-                else if (bytes[0] == LocalRecords::notice_kind)
-                    replay(LocalRecords::notice(bytes, words), boot);
+                else if (bytes[0] == LocalRecords::timeline_event_kind)
+                    replay(LocalRecords::timeline_event(bytes, words), boot);
                 else if (bytes[0] == LocalRecords::run_kind)
                     replay(LocalRecords::run(bytes, firings, words));
                 else if (bytes[0] == LocalRecords::answer_kind)
@@ -1736,7 +1739,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_state = {};
         std::copy(snapshot.state.begin(), snapshot.state.begin() + words(), m_state.begin());
         m_sequence = snapshot.next_sequence;
-        m_notices = snapshot.notices;
+        m_timeline_events = snapshot.timeline_events;
         m_saved_clock = snapshot.clock;
         m_exchanges = snapshot.exchanges;
         m_book.restore(snapshot.escrows, snapshot.closed, snapshot.resolved);
@@ -1845,14 +1848,14 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             TransactionReport::of(side(escrow), ending, escrow.initiator, escrow.sequence, escrow.counterpart));
     }
 
-    void replay(const LocalRecords::Notice& notice, Boot& boot) {
-        if (notice.number != m_notices + 1)
-            throw std::runtime_error("a journaled notice is out of order");
+    void replay(const LocalRecords::TimelineEvent& timeline_event, Boot& boot) {
+        if (timeline_event.number != m_timeline_events + 1)
+            throw std::runtime_error("a journaled timeline event is out of order");
 
         auto candidate = m_state;
-        react(candidate, notice.type, notice.data, notice.game_time, nullptr);
+        react(candidate, timeline_event.type, timeline_event.data, timeline_event.game_time, nullptr);
         m_state = candidate;
-        m_notices = notice.number;
+        m_timeline_events = timeline_event.number;
         ++m_state_version;
         made(boot);
     }

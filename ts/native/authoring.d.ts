@@ -46,7 +46,7 @@ declare const observedBrand: unique symbol;
 declare const neighborhoodReadBrand: unique symbol;
 declare const neighborBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
-declare const notificationBrand: unique symbol;
+declare const timelineEventBrand: unique symbol;
 declare const requestBrand: unique symbol;
 
 export interface Action { readonly [actionBrand]: true }
@@ -604,23 +604,30 @@ export interface DeviceClassOptions {
   readonly singleton?: boolean;
   readonly guest?: GuestOptions;
 }
-/** A notification's data: named event inputs (`event.u32`, `event.list`), limited only by the radio frame. */
-export type NotificationDataMap = Readonly<Record<string, EventSpec<unknown>>>;
+/**
+ * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the run's timeline,
+ * 1,363 bytes for the game's events (tet/docs/distribution.md#the-timeline).
+ */
+export type TimelineEventDataMap = Readonly<Record<string, EventSpec<unknown>>>;
 /** One argument per datum: an operand, or for a list an array of operands or a captured list of its length. */
 export type DataArgument<T> = T extends readonly number[] ? readonly U32Operand[] | CapturedList<number> : U32Operand;
-export interface NotificationOptions {
-  /** Ask the verifier to prove that the root emits this notification at most once in a run. */
+export interface TimelineEventOptions {
+  /** Ask the verifier to prove that the root emits this timeline event at most once in a run. */
   readonly once?: boolean;
 }
-export interface NotificationHandle { readonly [notificationBrand]: true }
-/** A notification type of the root class; every device receives every notification, in the root's order. */
-export interface Notification<D extends NotificationDataMap> extends NotificationHandle {
+export interface TimelineEventHandle { readonly [timelineEventBrand]: true }
+/**
+ * A timeline event type of the root class: the root pushes each into the run's timeline, so every device receives every
+ * timeline event, in the root's order and in order with its pauses. The build reports how many fit and warns of a type
+ * the root may push without a proven bound (GAME1015).
+ */
+export interface TimelineEvent<D extends TimelineEventDataMap> extends TimelineEventHandle {
   /** The data as captures, for reactions (`on`). */
   readonly data: Captures<D>;
   /** Emit it from a root class event or request rule, at most one per event or rule. */
-  notify(args: { readonly [K in keyof D]: D[K] extends EventSpec<infer T> ? DataArgument<T> : never }): Action;
+  push(args: { readonly [K in keyof D]: D[K] extends EventSpec<infer T> ? DataArgument<T> : never }): Action;
 }
-/** The arguments of a request: one per capture name, as for notification data. */
+/** The arguments of a request: one per capture name, as for timeline event data. */
 export type RequestArgs<C> = {
   readonly [K in keyof C as K extends string ? K : never]: C[K] extends CapturedList<number> ? DataArgument<number[]> : U32Operand;
 };
@@ -650,7 +657,7 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * A stable event (one Flag raise or GCounter add of a literal), or, in a game with a partial root, any unguarded event. Games with a partial root
    * take no merge argument (a refused input is refused at once); games with a full root keep it. The root class's events are
    * its organizer inputs: they run on the root against its own state, take no merge in either kind of game, may read
-   * LVar thresholds, contribute to LVars and emit at most one notification.
+   * LVar thresholds, contribute to LVars and emit at most one timeline event.
    */
   registerEvent(event: string, action: Action): void;
   registerEvent(event: string, dependency: Predicate, action: Action): void;
@@ -659,24 +666,24 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   registerEvent(event: string, dependency: Predicate, action: Action, merge: Action): void;
   registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: Action, merge: Action): void;
   /**
-   * Declare a notification type on the singleton, which makes it the root class: its `local` fields are the root's
+   * Declare a timeline event type on the singleton, which makes it the root class: its `local` fields are the root's
    * state, changed only by its own events and its request rules. Data are event inputs.
    */
-  notification<const D extends NotificationDataMap>(name: string, data: D, options?: NotificationOptions): Notification<D>;
+  timelineEvent<const D extends TimelineEventDataMap>(name: string, data: D, options?: TimelineEventOptions): TimelineEvent<D>;
   /**
    * Declare a request type on the singleton (the root class) and the rule the root runs for each request, in arrival
    * order. The rule reads root state, the request data and LVar thresholds; its action updates root state,
-   * contributes to LVars and emits at most one notification. A request has no reply.
+   * contributes to LVars and emits at most one timeline event. A request has no reply.
    */
   request<C extends CaptureBinding>(name: string, captures: C, action: Action): Request<C>;
   request<C extends CaptureBinding>(name: string, captures: C, dependency: Predicate, action: Action): Request<C>;
   /**
-   * React to a notification on a device class, at most once per notification. The guard tests only this class's fields
-   * and `notification.data` (no LVars, no timers); the action may update this class's state, contribute to LVars and
-   * send requests, and schedule this class's events from the game time the device records with the notice.
+   * React to a timeline event on a device class, at most once per timeline event. The guard tests only this class's fields
+   * and `timelineEvent.data` (no LVars, no timers); the action may update this class's state, contribute to LVars and
+   * send requests, and schedule this class's events from the game time the device records with the timeline event.
    */
-  on(notification: NotificationHandle, action: Action): void;
-  on(notification: NotificationHandle, dependency: Predicate, action: Action): void;
+  on(timelineEvent: TimelineEventHandle, action: Action): void;
+  on(timelineEvent: TimelineEventHandle, dependency: Predicate, action: Action): void;
   /**
    * Schedule this class's event `event` (whose guard uses `due()`) at this event's recorded game time plus
    * `delay` ms. One time is pending per scheduled event: scheduling again replaces it. An event may schedule

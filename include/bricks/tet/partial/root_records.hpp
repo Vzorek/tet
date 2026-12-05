@@ -11,12 +11,12 @@
 
 namespace bricks::tet::partial {
 
-/// A notification of the root: its number in the run, type and data.
-struct Notice {
+/// A timeline event of the root: its number in the run, type and data.
+struct TimelineEvent {
     std::uint32_t number = 0;
     std::uint8_t type = 0;
     std::vector<std::uint32_t> data{};
-    bool operator==(const Notice&) const = default;
+    bool operator==(const TimelineEvent&) const = default;
 };
 
 /// An LVar value a root rule read: the package's LVar slot and the value.
@@ -109,9 +109,10 @@ class RootReader {
 /**
  * @brief A root's `Q` (a device request it consumed) or `E` (a root event) record in the device journal.
  *
- * Each holds the LVar values its rule read, whether it applied, the notification count after it and the notification
- * it emitted, if any, so the notification list is part of the journal. See
- * tet/docs/partial-root-games.md#4-root-runtime.
+ * Each holds the LVar values its rule read, whether it applied, the timeline event count after it and the timeline
+ * event it emitted, if any, so the timeline event list is part of the journal. A timeline event the run's timeline
+ * could not take is kept, marked `refused`: it has no number and does not count, and replay refuses it again from the
+ * mark. See tet/docs/partial-root-games.md#4-root-runtime and tet/docs/distribution.md#the-timeline.
  */
 struct RootRecord {
     static constexpr std::uint8_t request_kind = 'Q';
@@ -125,8 +126,14 @@ struct RootRecord {
     std::vector<std::uint32_t> words{};
     std::vector<LvarRead> reads{};
     bool applied = false;            ///< Whether its rule applied; a root event's always did.
-    std::uint32_t notices = 0;       ///< Notifications emitted so far, this record's included.
-    std::optional<Notice> emitted{}; ///< Its number is `notices`.
+    std::uint32_t timeline_events = 0;      ///< Timeline events pushed so far, this record's included.
+    std::optional<TimelineEvent> emitted{}; ///< Its number is `timeline_events`, unless refused.
+    bool refused = false;            ///< `emitted` did not fit the timeline: never pushed, number 0.
+
+    /// Whether it emitted a timeline event that went into the timeline, numbered `timeline_events`.
+    bool pushed() const {
+        return emitted && !refused;
+    }
 
     static bool is(std::span<const std::uint8_t> bytes) {
         return !bytes.empty() && (bytes[0] == request_kind || bytes[0] == event_kind);
@@ -158,8 +165,8 @@ struct RootRecord {
             out.number(read.value);
         }
 
-        out.number(notices);
-        out.byte((applied ? applied_flag : 0) | (emitted ? emitted_flag : 0));
+        out.number(timeline_events);
+        out.byte((applied ? applied_flag : 0) | (emitted ? emitted_flag : 0) | (emitted && refused ? refused_flag : 0));
 
         if (emitted) {
             out.byte(emitted->type);
@@ -191,15 +198,19 @@ struct RootRecord {
             read.value = in.number();
         }
 
-        out.notices = in.number();
+        out.timeline_events = in.number();
         const auto flags = in.byte();
         out.applied = flags & applied_flag;
 
-        if (flags & ~(applied_flag | emitted_flag))
+        const auto known = applied_flag | emitted_flag | refused_flag;
+
+        if ((flags & ~known) || ((flags & refused_flag) && !(flags & emitted_flag)))
             throw std::runtime_error("malformed root journal record");
 
+        out.refused = flags & refused_flag;
+
         if (flags & emitted_flag) {
-            out.emitted = Notice{.number = out.notices, .type = in.byte()};
+            out.emitted = TimelineEvent{.number = out.refused ? 0 : out.timeline_events, .type = in.byte()};
             out.emitted->data = in.words();
         }
 
@@ -210,6 +221,7 @@ struct RootRecord {
   private:
     static constexpr std::uint8_t applied_flag = 1;
     static constexpr std::uint8_t emitted_flag = 2;
+    static constexpr std::uint8_t refused_flag = 4;
 };
 
 /**
@@ -223,8 +235,9 @@ struct RootSnapshot {
     std::vector<std::uint32_t> state{};
     std::vector<std::pair<std::uint32_t, std::uint32_t>> owners{}; ///< Per owner, the last request sequence applied.
     std::vector<LvarRead> floors{};                                ///< Per LVar slot, the largest value read.
-    std::uint32_t notices = 0;
-    std::uint32_t events = 0; ///< Root events applied; seeds their random captures.
+    std::uint32_t timeline_events = 0;
+    std::uint32_t events = 0;  ///< Root events applied; seeds their random captures.
+    std::uint32_t refused = 0; ///< Timeline events the timeline refused, for the organizer.
 
     /// The bytes, or nothing if they exceed `RootRecord::max_bytes`.
     std::optional<std::vector<std::uint8_t>> encode() const {
@@ -252,8 +265,9 @@ struct RootSnapshot {
             out.number(floor.value);
         }
 
-        out.number(notices);
+        out.number(timeline_events);
         out.number(events);
+        out.number(refused);
         return out.done();
     }
 
@@ -282,8 +296,9 @@ struct RootSnapshot {
             out.floors.push_back({slot, in.number()});
         }
 
-        out.notices = in.number();
+        out.timeline_events = in.number();
         out.events = in.number();
+        out.refused = in.number();
         in.finish();
         return out;
     }

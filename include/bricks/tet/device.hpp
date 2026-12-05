@@ -8,9 +8,13 @@
 #include "bricks/tet/run_control.hpp"
 #include "bricks/tet/trickle.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bricks::tet {
 
@@ -19,8 +23,9 @@ namespace bricks::tet {
  * and owner histories are owned by Node.
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
- * timer (RFC 6206), which goes quiet while they agree. See distribution.md, run control. Frames go out through the
- * resident's `Airtime`, from two sources: `commands` and `neighbours`.
+ * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new run, or a timeline event the
+ * game's root pushes (`push`): all are entries of the register's timeline. See distribution.md, run control and the
+ * timeline. Frames go out through the resident's `Airtime`, from two sources: `commands` and `neighbours`.
  */
 template <chronicler::Journal Log>
 class BasicDevice {
@@ -55,7 +60,12 @@ class BasicDevice {
 
             if (in.remaining() != 0)
                 throw std::runtime_error("trailing bytes in run control");
+
+            for (const auto& increment : m_journal.take_increments())
+                apply_increment(increment);
         }
+
+        m_journal.compact_with([this] { return control_record(m_register, m_restart_paused); });
 
         m_restarted = commands_session();
         m_clock.passed(earliest_time(), 0);
@@ -134,9 +144,6 @@ class BasicDevice {
         if (m_register.seq == 0)
             return;
 
-        if (m_head_pending && now - *m_head_reset >= s_head_reset_ms)
-            head_news(now);
-
         // The latest turn decides; a frame not sent by then gives way to it.
         if (const auto turn = m_trickle.turn(now))
             m_register_due = *turn;
@@ -166,20 +173,49 @@ class BasicDevice {
         return m_register;
     }
 
-    /// The highest notification number this device knows of in its run (games with a partial root), as its packets
-    /// carry it.
-    std::uint32_t head() const {
-        return m_head;
+    /**
+     * @brief Whether a game timeline event of `type` with `args` fits the timeline now, leaving room for one more
+     * organizer pause and resume and a root restart's; its time difference taken at its widest. The root asks before it
+     * journals the record that pushes it; one that does not fit is refused and the game goes on.
+     */
+    bool fits(std::uint8_t type, std::span<const std::uint32_t> args) const {
+        std::size_t bytes = Timeline::event_fixed_bytes;
+
+        for (const auto arg : args)
+            bytes += detail::varint_size(arg);
+
+        const auto& timeline = m_register.timeline;
+        return type >= 1 && type <= TimelineEntry::last_game_type && args.size() <= TimelineEntry::max_args &&
+               timeline.bytes() + bytes + Timeline::restart_reserve + Timeline::organizer_reserve <= Timeline::capacity;
     }
 
-    /// Something new to tell: a larger head, which this device's register packets carry from now on. The root sets
-    /// its notification count; a device the head it learned otherwise, such as from a notices frame.
-    void learn_head(std::uint32_t head, std::uint64_t local_ms) {
-        if (head <= m_head)
-            return;
+    /**
+     * @brief The root pushes a game timeline event into the register: a command, numbered and spread like a pause.
+     *
+     * Its record was journaled once `fits` admitted it, so the event is owed: only the timeline's capacity refuses it,
+     * not the reserves, which a root restart's pause may have used since (tet/docs/distribution.md#the-timeline).
+     * @return False if it is not a game event, exceeds the capacity or the journal refused it; nothing changed.
+     */
+    bool push(std::uint8_t type, std::span<const std::uint32_t> args, std::uint64_t local_ms) {
+        require_binding();
 
-        m_head = head;
-        head_news(local_ms);
+        if (m_register.seq == 0 || type < 1 || type > TimelineEntry::last_game_type ||
+            args.size() > TimelineEntry::max_args)
+            return false;
+
+        auto next = m_register;
+        auto& timeline = next.timeline;
+        const auto time = std::max(m_clock.now(local_ms), timeline.last_time());
+        TimelineEntry event{.type = type, .time = time, .args = {args.begin(), args.end()}};
+
+        if (!timeline._entries.empty() && time - timeline.last_time() > std::numeric_limits<std::uint32_t>::max())
+            return false;
+
+        if (!timeline.fits(event, 0))
+            return false;
+
+        timeline._entries.push_back(std::move(event));
+        return command(std::move(next), local_ms);
     }
 
     const GameClock& clock() const {
@@ -275,14 +311,10 @@ class BasicDevice {
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
-    /// A notification head difference resets the Trickle at most once per this (proposed): Flood pushes every
-    /// notice, so the register only backs pushes up, and resetting on every notice kept it at its fastest under input.
-    static constexpr std::uint64_t s_head_reset_ms = 5000;
-    static constexpr std::uint32_t control_format = 0x33435942;
+    static constexpr std::uint32_t control_format = 0x34435942;
     std::function<void(std::uint64_t)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
-    std::uint32_t m_head = 0; ///< Highest notification number known in this run; not stored, learned again.
     GameClock m_clock;
     std::uint64_t m_writer;
     std::size_t m_limit;
@@ -295,8 +327,6 @@ class BasicDevice {
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
     Trickle m_trickle;
-    std::optional<std::uint64_t> m_head_reset; ///< When a head difference last reset the Trickle, in this run.
-    bool m_head_pending = false;               ///< A head difference since then, to reset for once the period ends.
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
     bool m_full = false;           ///< The journal refused a control or clock record in this run.
     bool m_push_due = false;       ///< A command not pushed yet.
@@ -355,15 +385,12 @@ class BasicDevice {
             throw std::runtime_error(_error);
     }
 
-    /// An organizer's start or pause. The last two boundaries are kept for a root restart's pause and the start
-    /// after it, so a start right after a restart pause may use them; see tet/docs/runtime.md#paused-events.
+    /// An organizer's start or pause. It leaves room for a root restart's pause, the start after it and one more
+    /// restart's pause; a start right after a restart pause leaves room for the last of these only. See
+    /// tet/docs/distribution.md#the-timeline.
     void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
         const bool after_restart = m_restart_paused && !timeline.running();
-
-        if (timeline._boundaries.size() >= Timeline::organizer_boundaries && !after_restart)
-            throw std::runtime_error("too many pauses in one run");
-
-        timeline.toggle(m_clock.now(local_ms));
+        timeline.toggle(m_clock.now(local_ms), after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve);
     }
 
     /// A restarted root first asks its neighbours, so that it resumes the clock it defined before.
@@ -435,8 +462,7 @@ class BasicDevice {
 
     /// The latest time this device knows to have passed.
     std::uint64_t earliest_time() const {
-        const auto& boundaries = m_register.timeline._boundaries;
-        const auto last = std::max(boundaries.empty() ? 0 : boundaries.back(), m_saved_time);
+        const auto last = std::max(m_register.timeline.last_time(), m_saved_time);
 
         return std::max(last, m_event_floor);
     }
@@ -445,7 +471,7 @@ class BasicDevice {
     /// clock that start is all there is: the event counts, and times measured from it run early.
     std::uint64_t event_time(std::uint64_t local_ms) const {
         const auto time = m_clock.stamp(local_ms);
-        return std::max(time, m_register.timeline._boundaries.back());
+        return std::max(time, m_register.timeline.last_boundary());
     }
 
     /**
@@ -490,8 +516,8 @@ class BasicDevice {
 
             m_trickle.reset(local_ms);
 
-            if (!m_register.timeline._boundaries.empty())
-                m_clock.passed(m_register.timeline._boundaries.back(), local_ms);
+            if (!m_register.timeline._entries.empty())
+                m_clock.passed(m_register.timeline.last_time(), local_ms);
         }
 
         // A new command brings the time along; otherwise a clock is only replaced if there is none.
@@ -516,7 +542,7 @@ class BasicDevice {
             return std::nullopt;
 
         m_push_due = false;
-        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .head = m_head}),
+        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}),
                      output, false);
     }
 
@@ -529,24 +555,12 @@ class BasicDevice {
             return std::nullopt;
 
         m_register_due = false;
-        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .head = m_head}),
+        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}),
                      output, true);
     }
 
     /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
     /// neighbour with an older register or without a clock is answered at once. A newer one is adopted first.
-    /// A head difference: news for neighbours, reset for at once unless one did within `s_head_reset_ms`.
-    void head_news(std::uint64_t local_ms) {
-        if (m_head_reset && local_ms - *m_head_reset < s_head_reset_ms) {
-            m_head_pending = true;
-            return;
-        }
-
-        m_head_reset = local_ms;
-        m_head_pending = false;
-        m_trickle.reset(local_ms);
-    }
-
     void judge(const RegisterPacket& packet, std::uint64_t local_ms) {
         const auto& received = packet.state;
 
@@ -561,21 +575,46 @@ class BasicDevice {
             return;
         }
 
-        // A larger notification head is news to pass on; a smaller one is a neighbour behind, answered at once.
-        if (packet.head > m_head) {
-            learn_head(packet.head, local_ms);
-            return;
-        }
-
-        if (packet.head < m_head) {
-            head_news(local_ms);
-            return;
-        }
-
         if (packet.time == 0 && m_clock._synchronized)
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);
+    }
+
+    /**
+     * A change of the register within its run, an `I` record's payload, if `next` only adds timeline entries to the
+     * stored register: the new seq as a varint, whether its last pause was a root restart's, a varint count of the new
+     * entries and the entries as the register encodes them, the first's time after the stored last. Nothing if `next`
+     * changes anything else, which a `K` of the whole state then stores.
+     */
+    std::optional<std::vector<std::uint8_t>> increment_record(const Register& next, bool restart_paused) const {
+        const auto& before = m_register.timeline._entries;
+        const auto& after = next.timeline._entries;
+
+        if (next.session != m_register.session || next.root != m_register.root || next.seq <= m_register.seq ||
+            after.size() < before.size() || !std::equal(before.begin(), before.end(), after.begin()))
+            return std::nullopt;
+
+        std::vector<std::uint8_t> bytes;
+        detail::put_varint(bytes, next.seq);
+        detail::put(bytes, restart_paused, 1);
+        detail::put_varint(bytes, after.size() - before.size());
+        detail::put_entries(bytes, std::span(after).subspan(before.size()),
+                            before.empty() ? std::nullopt : std::optional(before.back().time));
+        return bytes;
+    }
+
+    /// Boot: applies an `I` record to the register its `S` or `K` and the `I` records before it built.
+    void apply_increment(std::span<const std::uint8_t> bytes) {
+        detail::Reader in{.bytes = bytes};
+        const auto seq = detail::get_varint(in, 64);
+        m_restart_paused = in.get(1) != 0;
+        detail::get_entries(in, detail::get_varint(in, 14), m_register.timeline._entries);
+
+        if (in.remaining() != 0 || seq <= m_register.seq || !m_register.timeline.valid())
+            throw std::runtime_error("invalid run-control increment");
+
+        m_register.seq = seq;
     }
 
     /**
@@ -623,24 +662,43 @@ class BasicDevice {
     /**
      * Stored before it takes effect, so a restart never falls back to the previous command. A register of another
      * run starts a new session of the journal, whose start record holds it; the previous run's records are released
-     * only once that record is durable, so a crash before keeps the previous run in force with its records.
+     * only once that record is durable, so a crash before keeps the previous run in force with its records. Within a
+     * run, a register that only adds timeline entries is stored as an `I` of the new entries, anything else as a `K` of
+     * the whole state, so a run's timeline is written about once, not once per command.
      * @return False if the journal refused it; nothing changed.
      */
     bool adopt(Register next, bool restart_pause = false) {
         if (next.run == 0 || next.run > UINT32_MAX ||
-            encode(RegisterPacket{.state = next, .time = m_saved_time, .head = UINT32_MAX}).size() > m_limit)
+            encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
             throw std::runtime_error("run register exceeds packet or identity limit");
 
         const bool switched = next.run != m_register.run;
-        const auto record = control_record(next, restart_pause);
+        const auto increment = switched ? std::nullopt : increment_record(next, restart_pause);
 
-        if (!(switched ? m_journal.start_run(record) : m_journal.store_control(record))) {
+        // In force while it is stored, so a copy-forward the write sets off compacts the new state, not the old.
+        auto previous = std::exchange(m_register, next);
+        const auto previous_restart = std::exchange(m_restart_paused, restart_pause);
+        const auto restore = [&] {
+            m_register = std::move(previous);
+            m_restart_paused = previous_restart;
+        };
+        bool stored = false;
+
+        try {
+            stored = switched    ? m_journal.start_run(control_record(next, restart_pause))
+                     : increment ? m_journal.store_increment(*increment)
+                                 : m_journal.store_control(control_record(next, restart_pause));
+        } catch (...) {
+            restore();
+            throw;
+        }
+
+        if (!stored) {
+            restore();
             refused("run control");
             return false;
         }
 
-        m_restart_paused = restart_pause;
-        m_register = std::move(next);
         m_now = 0;
 
         if (m_register.root != m_writer)
@@ -650,9 +708,6 @@ class BasicDevice {
             _error.clear();
             m_full = false;
             m_event_floor = 0;
-            m_head = 0;
-            m_head_reset.reset();
-            m_head_pending = false;
         }
 
         return true;

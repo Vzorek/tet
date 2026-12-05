@@ -421,7 +421,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin)
 
-    # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
+    # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, the timeline's events).
     add_executable(partial_root_tests partial_root_tests.cpp)
     target_link_libraries(partial_root_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -521,7 +521,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin)
     set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # A game with a full root and a root class through Node: root events read LVars, notices become history operations (full-claims).
+    # A game with a full root and a root class through Node: root events read LVars, timeline events become history operations (full-claims).
     add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)
     add_dependencies(full_root_schwi_tests bayou_js_packages)
     target_include_directories(full_root_schwi_tests PRIVATE

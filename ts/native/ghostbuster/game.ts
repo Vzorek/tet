@@ -22,10 +22,10 @@ export const base = new DeviceClass("base", {
   }),
 }, { singleton: true });
 
-export const storm = base.notification("storm", { level: event.u32(0, 10) });
+export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
 const warning = event.capture({ level: event.u32(0, 10) });
 export const warn = base.request("warn", warning, base.state.storms.atMost(999),
-  sequence(base.state.storms.add(1), storm.notify({ level: warning.level })));
+  sequence(base.state.storms.add(1), storm.push({ level: warning.level })));
 
 export const charger = new DeviceClass("charger", {
   state: object({

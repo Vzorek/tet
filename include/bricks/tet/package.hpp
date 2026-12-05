@@ -383,7 +383,7 @@ struct PackageIndex {
     bool allow_pause = false;
     RootType required_root = RootType::Partial;
     /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
-    /// notifications, reactions, LVars), which firmware before ABI 2 does not have. See
+    /// timeline events, reactions, LVars), which firmware before ABI 2 does not have. See
     /// tet/docs/game-build.md#partial-or-full.
     Package::Execution execution = Package::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.

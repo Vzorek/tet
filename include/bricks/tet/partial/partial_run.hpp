@@ -5,7 +5,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/partial/local_play.hpp"
-#include "bricks/tet/partial/notice_feed.hpp"
+#include "bricks/tet/partial/timeline_events.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
@@ -44,8 +44,8 @@ inline std::vector<LvarTable::Slot> lvar_slots(const bayou::SessionGame& game) {
     return out;
 }
 
-/// Every notification's data words, which every class registers: the `0xc4` decoder's layout.
-inline DataWords notification_words(const bayou::SessionGame& game) {
+/// Every timeline event's data words, which every class registers: what a timeline event of each type carries.
+inline DataWords timeline_event_words(const bayou::SessionGame& game) {
     DataWords out{};
     out.fill(undeclared);
 
@@ -57,27 +57,30 @@ inline DataWords notification_words(const bayou::SessionGame& game) {
     return out;
 }
 
-/// Whether a class knows any notification, so that its device catches up on notices.
-inline bool notified(const DataWords& words) {
+/// Whether a class knows any timeline event, so that its device applies the timeline's events.
+inline bool has_timeline_events(const DataWords& words) {
     return std::any_of(words.begin(), words.end(), [](std::uint8_t count) { return count != undeclared; });
 }
 
 /**
- * @brief A run of a game with a partial root (package ABI 2): the device's or the root's play, notices and the state
- * carrier.
+ * @brief A run of a game with a partial root (package ABI 2): the device's or the root's play, timeline events and the
+ * state carrier.
  *
- * The plan picks components by role. A device with a part: `LocalPlay` with its `Outbox`, a `NoticeFeed` that applies
- * notices through it, and the `StateCarrier`. The root, when the setup gives it the root class: `RootPlay` with its
- * `AckBatch`, a `NoticeFeed` serving from `RootPlay`'s records, and the `StateCarrier`. Anything else plays nothing.
- * Every poll shares the notification head between the register and the feed (`share_head`). Device input is taken only
+ * The plan picks components by role. A device with a part: `LocalPlay` with its `Outbox`, `TimelineEvents` that apply
+ * the register's timeline events through it in order, and the `StateCarrier`. The root, when the setup gives it the
+ * root class: `RootPlay` with its `AckBatch`, which pushes each timeline event into the register's timeline
+ * (`Device::push`), and the `StateCarrier`. Anything else plays nothing. A timeline event the timeline cannot take is
+ * refused and the game goes on (`warning`); after a restart, the root pushes those its records hold and the register
+ * lacks.
+ * Device input is taken only
  * while the run is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
- * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before them,
- * before any input and before a notice is applied (`LocalPlay::tick`). Merged tick firings close at a pause and at the
- * device's clock save, which their `C` record then is (`Device::carry_clock`). An event that reads physical state polls
- * the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers (`0xc5`, `0xc6`) go
- * to `LocalPlay` from the resident whose MAC the setup gives the sender, also while paused, and its frames go out as
- * their own airtime source; every poll gives up the transactions past their time and reports endings. A full journal
- * stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
+ * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before
+ * them, before any input and before a timeline event is applied (`LocalPlay::tick`). Merged tick firings close at a
+ * pause and at the device's clock save, which their `C` record then is (`Device::carry_clock`). An event that reads
+ * physical state polls the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers
+ * (`0xc5`, `0xc6`) go to `LocalPlay` from the resident whose MAC the setup gives the sender, also while paused, and its
+ * frames go out as their own airtime source; every poll gives up the transactions past their time and reports endings.
+ * A full journal stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
  * tet/docs/partial-root-games.md#class-split and tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
@@ -121,7 +124,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_roster.learn(own->class_name, *m_game);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
-        m_feed = std::make_unique<NoticeFeed>(m_resident.random, notification_words(*m_game));
         open(static_cast<std::uint32_t>(control.run), session, setup, *own, *index);
         attach();
 
@@ -169,9 +171,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
         }
 
-        if (m_feed->receive(bytes, local_ms))
-            return;
-
         if (bytes[0] == OfferFrame::tag || bytes[0] == AnswerFrame::tag) {
             exchanged(sender, bytes, local_ms);
             return;
@@ -196,15 +195,17 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     void heard(std::uint64_t, std::uint64_t) override {}
 
-    /// Shares the notification head, then fires the ticks and a scheduled event that are due while the run is active.
+    /// Pushes or applies the timeline's events, then fires the ticks and a scheduled event that are due while the run is
+    /// active.
     void poll(std::uint64_t local_ms) override {
         m_now = local_ms;
 
         if (!m_game)
             return;
 
-        share_head(m_device, *m_feed, local_ms);
+        push_timeline(local_ms);
         meet(local_ms);
+        m_timeline.poll(m_device.state().timeline);
 
         // Transactions go on while paused, so a pause strands nothing; game time stands still then.
         if (m_local) {
@@ -243,6 +244,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                        : std::string{};
     }
 
+    std::string warning() const override {
+        return m_root && m_root->refused() ? timeline_warning(m_root->refused()) : std::string{};
+    }
+
     /// The device's own play, or null on the root and on a device without a part.
     const LocalPlay* local() const {
         return m_local.get();
@@ -257,8 +262,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_carrier.get();
     }
 
-    const NoticeFeed* feed() const {
-        return m_feed.get();
+    /// A device's timeline events applied so far.
+    const TimelineEvents& timeline() const {
+        return m_timeline;
     }
 
     const Outbox& outbox() const {
@@ -399,14 +405,21 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::unique_ptr<StateCarrier> m_carrier;
     Outbox m_outbox;
     AckBatch m_acks;
-    std::unique_ptr<NoticeFeed> m_feed;
+    TimelineEvents m_timeline;
     std::unique_ptr<LocalPlay> m_local;
     std::unique_ptr<RootPlay> m_root;
     Exchange m_exchange{m_local};
     std::uint32_t m_run = 0;
     std::vector<Airtime::Source*> m_attached;
-    std::uint64_t m_now = 0; ///< Local time of the frame being handled: a notice applied from it is stamped with it.
+    std::uint64_t m_now =
+        0; ///< Local time of the frame being handled: a timeline event applied from it is stamped with it.
     bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
+
+    /// Root: the timeline events its records hold and the register's timeline lacks (`partial::push_timeline`).
+    void push_timeline(std::uint64_t local_ms) {
+        if (m_root)
+            partial::push_timeline(m_device, *m_root, local_ms);
+    }
 
     bayou::DeviceTime time(std::uint64_t local_ms) const {
         return {.now = local_ms, .game = m_device.game_time(local_ms)};
@@ -537,9 +550,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         try {
             if (m_resident.is_root) {
                 m_root = std::make_unique<RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
-                m_root->on_notice = [this](const Notice& notice) { m_feed->push(notice.number); };
+                m_root->fits = [this](const TimelineEvent& timeline_event) {
+                    return m_device.fits(timeline_event.type, timeline_event.data);
+                };
+                m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
                 m_root->open(run, owner, context, external);
-                m_feed->open_root(run, *m_root);
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
                 m_local->initiators = initiators(index, *index.find_class(own.class_name), setup);
@@ -552,14 +567,17 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 if (m_local->saved_clock() != 0)
                     m_device.recovered_time(m_local->saved_clock());
 
-                // Ticks whose period came before the notice go first, so the journal holds what happened in order.
-                m_feed->open_device(run, m_local->notices(), [this](const Notice& notice) {
-                    if (m_device.active())
-                        m_local->tick(time(m_now));
+                // Ticks whose period came before the event go first, so the journal holds what happened in order. The
+                // reaction runs at the game time of the event's place in the timeline, the same on every device.
+                m_timeline.open(m_local->timeline_events(), timeline_event_words(*m_game),
+                                [this](const TimelineEvent& timeline_event, std::uint32_t game_time) {
+                                    if (m_device.active())
+                                        m_local->tick(time(m_now));
 
-                    return m_local->notice(notice.number, notice.type, notice.data, time(m_now)) ==
-                           LocalPlay::Result::Applied;
-                });
+                                    return m_local->timeline_event(
+                                               timeline_event.number, timeline_event.type, timeline_event.data,
+                                               {.now = m_now, .game = game_time}) == LocalPlay::Result::Applied;
+                                });
             }
 
             start_values(session);
@@ -606,17 +624,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_root)
             add(m_acks, Airtime::Priority::Ack);
 
-        add(*m_feed, Airtime::Priority::Notices);
-
         if (m_local) {
             add(m_outbox, Airtime::Priority::Requests);
             add(m_exchange, Airtime::Priority::Transactions);
         }
 
         add(*m_carrier, Airtime::Priority::Session);
-
-        if (m_local)
-            add(m_feed->fetcher(), Airtime::Priority::Fetch);
 
         // Only a partial-root run reports what Flood failed to deliver, so the TTL adapts while one is loaded.
         m_outbox.report(m_airtime.flood());

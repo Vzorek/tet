@@ -44,22 +44,22 @@ export function deviceLimitProblems(
   const over = (count: number, limit: number, what: string) => {
     if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a device accepts at most ${limit}` });
   };
-  // In a game with a full root, a device class that knows notifications keeps one hidden state word, the notice number its history
-  // holds (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root).
+  // In a game with a full root, a device class that knows timeline events keeps one hidden state word, the timeline event number its history
+  // holds (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
   const layouts = partial ? [] : messageLayouts(game, []);
   over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
-    layouts.length ? "scalar fields (one more state word holds the notice number)" : "scalar fields");
+    layouts.length ? "scalar fields (one more state word holds the timeline event number)" : "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
   if (partial) return [...problems, ...partialLimitProblems(game, partial.requests)];
 
-  // In a game with a full root, reactions are events of the class, each recording the notice number before the notification's data.
-  const notifications = game.package?.notifications ?? [];
+  // In a game with a full root, reactions are events of the class, each recording the timeline event number before the timeline event's data.
+  const timelineEvents = game.package?.timelineEvents ?? [];
   const reactions = game.reactions ?? [];
   over(game.operations.length + reactions.length, deviceLimits.events, reactions.length ? "events and reactions" : "events");
   over(game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
-    reactions.reduce((sum, reaction) => sum + 1 + notifications.find(item => item.code === reaction.notification)!.data.length, 0),
+    reactions.reduce((sum, reaction) => sum + 1 + timelineEvents.find(item => item.code === reaction.timelineEvent)!.data.length, 0),
   deviceLimits.captures, reactions.length ? "captures in all events and reactions" : "captures in all events");
-  over(layouts.length, deviceLimits.captures, "data groups in the notifications it knows");
+  over(layouts.length, deviceLimits.captures, "data groups in the timeline events it knows");
 
   const maxInputWords = deviceLimits.payloadWords - 1;
   for (const operation of game.operations) {
@@ -98,13 +98,13 @@ function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]
   const parts = transactionRules(game);
   over(game.operations.length + rules.length + reactions.length + parts.length, deviceLimits.events,
     "events, request rules, reactions and transaction rules");
-  const notifications = game.package?.notifications ?? [];
+  const timelineEvents = game.package?.timelineEvents ?? [];
   const captures = game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
     rules.reduce((sum, rule) => sum + rule.captures.length, 0) +
-    reactions.reduce((sum, reaction) => sum + notifications.find(item => item.code === reaction.notification)!.data.length, 0) +
+    reactions.reduce((sum, reaction) => sum + timelineEvents.find(item => item.code === reaction.timelineEvent)!.data.length, 0) +
     parts.reduce((sum, part) => sum + part.captures.length, 0);
   over(captures, deviceLimits.captures, "captures in all events, request rules, reactions and transaction rules");
-  over(messageLayouts(game, requests).length, deviceLimits.captures, "data groups in the requests it sends and notifications it emits");
+  over(messageLayouts(game, requests).length, deviceLimits.captures, "data groups in the requests it sends and timeline events it emits");
   // A record decodes into `recordWords` words, whatever bytes they take: the frame check bounds bytes only.
   const words = (captures: readonly Capture[]) => captures.reduce((sum, item) => sum + (item.payloadWord ? item.count : 0), 0);
   const record = (count: number, what: string, node?: ts.Node) => {
@@ -116,7 +116,7 @@ function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]
     record(words(operation.captures ?? []) + (operation.timed ? 1 : 0), `Event ${name}.${operation.name}`, operation.sourceNode);
   }
   for (const reaction of reactions) {
-    const note = notifications.find(item => item.code === reaction.notification)!;
+    const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
     record(words([...note.data, ...reaction.physical ?? []]), `The reaction of ${name} to "${note.name}"`, reaction.sourceNode);
   }
   for (const rule of rules) record(words(rule.captures), `Request "${rule.name}"`, rule.sourceNode);

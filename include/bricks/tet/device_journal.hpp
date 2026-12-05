@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace bricks::tet {
@@ -18,9 +20,11 @@ namespace bricks::tet {
  * (`chronicler::Chronicler` on flash; see tet/docs/runtime.md#journal).
  *
  * Each run is a Chronicler session. Control records follow "the newest wins": an `S` (run start) or `K` (control)
- * supersedes every older `S` and `K`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
- * control never fills the ring. Game records are any other kind byte; whether they may be overwritten is the game's
- * `Records` policy (games with a partial root: never within a run; games with a full root: Bayou compaction). A record
+ * supersedes every older `S`, `K` and `I`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
+ * control never fills the ring. An `I` (increment) is a change of the control state since the record before it: boot
+ * applies the `I` records after the newest `S` or `K` in order, so a change is stored without the whole state, and
+ * once per lap of the ring the copy-forward writes the whole state again as one `K` (`compact_with`). Game records
+ * are any other kind byte; whether they may be overwritten is the game's `Records` policy (games with a partial root: never within a run; games with a full root: Bayou compaction). A record
  * of an earlier run may always be overwritten once this run's `S` is durable. Every append is `push_preserving` with
  * that one rule, so a full journal refuses the record and leaves flash unchanged. See
  * tet/docs/partial-root-games.md#storage-one-journal-per-device.
@@ -31,6 +35,7 @@ class BasicDeviceJournal {
     static constexpr std::uint8_t start_kind = 'S';
     static constexpr std::uint8_t control_kind = 'K';
     static constexpr std::uint8_t clock_kind = 'T';
+    static constexpr std::uint8_t increment_kind = 'I';
 
     using Entry = typename Log::IterationEntry;
     using Handle = typename Log::EntryHandle;
@@ -80,6 +85,17 @@ class BasicDeviceJournal {
         return m_control;
     }
 
+    /// The payloads of the `I` records after `control()`, oldest first, as boot found them; moved out once.
+    std::vector<std::vector<std::uint8_t>> take_increments() {
+        return std::exchange(m_increments, {});
+    }
+
+    /// How to write the whole current control state, which the copy-forward stores as a `K` in place of the live `S`
+    /// or `K` and the `I` records after it. Needed before `store_increment`.
+    void compact_with(std::function<std::vector<std::uint8_t>()> compact) {
+        m_compact = std::move(compact);
+    }
+
     /// The newest clock save of this run.
     std::optional<std::uint64_t> clock() const {
         return m_clock;
@@ -107,6 +123,8 @@ class BasicDeviceJournal {
         m_records = nullptr;
         m_started = false;
         m_newest_control.reset();
+        m_oldest_increment.reset();
+        m_increments.clear();
         m_newest_clock.reset();
         m_clock.reset();
 
@@ -119,6 +137,7 @@ class BasicDeviceJournal {
             m_records = records;
             m_control.reset();
             scan();
+            m_increments.clear(); // The device's state in RAM already holds them.
             return false;
         }
 
@@ -128,9 +147,30 @@ class BasicDeviceJournal {
         return true;
     }
 
-    /// Stores the whole control state; supersedes every older `S` and `K`. False if the ring has no room.
+    /// Stores the whole control state; supersedes every older `S`, `K` and `I`. False if the ring has no room.
     bool store_control(std::span<const std::uint8_t> control) {
         return push_control(control_kind, control);
+    }
+
+    /**
+     * Stores a change of the control state as an `I`, applied after the newest `S` or `K` and every `I` before it at
+     * boot. False if the ring has no room.
+     * @throws std::logic_error Without `compact_with`: the copy-forward could not carry it.
+     */
+    bool store_increment(std::span<const std::uint8_t> change) {
+        if (!m_compact)
+            throw std::logic_error("control increments need a compaction");
+
+        const auto handle = push(increment_kind, change, false, 0);
+
+        if (!handle)
+            return false;
+
+        if (!m_oldest_increment)
+            m_oldest_increment = *handle;
+
+        refresh(*handle);
+        return true;
     }
 
     /// Stores the clock; supersedes every older `T`. False if the ring has no room.
@@ -218,6 +258,9 @@ class BasicDeviceJournal {
     std::optional<std::uint64_t> m_clock;
     std::size_t m_sectors;                       ///< Data sectors in the ring.
     std::optional<Handle> m_newest_control;      ///< This run's newest `S` or `K`.
+    std::optional<Handle> m_oldest_increment;    ///< This run's oldest `I` after it.
+    std::vector<std::vector<std::uint8_t>> m_increments; ///< What boot found of them, until taken.
+    std::function<std::vector<std::uint8_t>()> m_compact;
     std::optional<Handle> m_newest_clock;        ///< This run's newest `T`.
     bool m_refreshing = false;
 
@@ -230,10 +273,10 @@ class BasicDeviceJournal {
     Kept m_previous{};
 
     static bool control(std::uint8_t kind) {
-        return kind == start_kind || kind == control_kind || kind == clock_kind;
+        return kind == start_kind || kind == control_kind || kind == clock_kind || kind == increment_kind;
     }
 
-    /// Finds this run's newest control and clock records, and the newest control of any run if this one has none.
+    /// Finds this run's newest control and clock records, and the `I` records after that control, oldest first.
     void scan() {
         m_log->iterate(
             [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
@@ -241,6 +284,12 @@ class BasicDeviceJournal {
 
                 if (bytes.empty())
                     return true;
+
+                // Newest first: an `I` before the newest `S` or `K` is found is after it.
+                if (bytes[0] == increment_kind && !self.m_newest_control) {
+                    self.m_oldest_increment = entry.handle;
+                    self.m_increments.emplace_back(bytes.begin() + 1, bytes.end());
+                }
 
                 // A run's control records come after its `S`, which a newer one may have superseded.
                 if ((bytes[0] == start_kind || bytes[0] == control_kind) && !self.m_newest_control) {
@@ -262,6 +311,8 @@ class BasicDeviceJournal {
                 return true;
             },
             this, Log::IterationScope::CurrentSession, Order::NewestFirst);
+
+        std::reverse(m_increments.begin(), m_increments.end());
     }
 
     bool push_control(std::uint8_t kind, std::span<const std::uint8_t> control) {
@@ -271,6 +322,7 @@ class BasicDeviceJournal {
             return false;
 
         m_newest_control = *handle;
+        m_oldest_increment.reset();
         m_control.emplace(control.begin(), control.end());
         refresh(*handle);
         return true;
@@ -279,7 +331,8 @@ class BasicDeviceJournal {
     /**
      * Copy-forward: the ring reuses whole sectors in order, so a live control or clock record in one of the next two
      * sectors to be reused would block it. It is written again at the head while there is room; the old one is then
-     * superseded. At most two small records, once per lap of the ring.
+     * superseded. The live `S` or `K` and the `I` records after it go forward as one `K` of the whole state
+     * (`compact_with`). At most two records, once per lap of the ring.
      */
     void refresh(const Handle& head) {
         if (m_refreshing || m_sectors < 3)
@@ -292,8 +345,8 @@ class BasicDeviceJournal {
         m_refreshing = true;
 
         // A copy: push_control replaces m_control, which the span would still point into.
-        if (soon(m_newest_control) && m_control) {
-            const auto control = *m_control;
+        if ((soon(m_newest_control) || soon(m_oldest_increment)) && m_control) {
+            const auto control = m_compact ? m_compact() : *m_control;
             push_control(control_kind, control);
         }
 
@@ -316,16 +369,22 @@ class BasicDeviceJournal {
     static bool discard(const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
         const auto& self = *static_cast<const BasicDeviceJournal*>(raw);
 
-        // An earlier run's records go once this run started; until then all but its newest control record, so a
-        // full journal can still start a new run and a power cut before the new `S` keeps the old control state.
-        if (entry.session_id != self.m_session)
-            return self.m_started || entry.session_id != self.m_previous.session ||
-                   entry.handle.entry_id != self.m_previous.entry_id;
+        // An earlier run's records go once this run started; until then all but its newest control record and the
+        // `I` records after it, so a full journal can still start a new run and a power cut before the new `S` keeps
+        // the old control state.
+        if (entry.session_id != self.m_session) {
+            if (self.m_started || entry.session_id != self.m_previous.session)
+                return true;
+
+            const auto& kept = self.m_previous.entry_id;
+            const bool after = kept && !bytes.empty() && bytes[0] == increment_kind && entry.handle.entry_id > *kept;
+            return entry.handle.entry_id != kept && !after;
+        }
 
         if (bytes.empty())
             return false;
 
-        if (bytes[0] == start_kind || bytes[0] == control_kind)
+        if (bytes[0] == start_kind || bytes[0] == control_kind || bytes[0] == increment_kind)
             return self.m_newest_control && entry.handle.entry_id < self.m_newest_control->entry_id;
 
         if (bytes[0] == clock_kind)

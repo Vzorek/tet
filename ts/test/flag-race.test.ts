@@ -12,7 +12,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 // device adapters for the bench.
 const project = fileURLToPath(new URL("../../native/flag-race/tsconfig.json", import.meta.url));
 
-test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both notices", async () => {
+test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-flag-race-"));
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
@@ -30,7 +30,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     const header = 2 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
-    // Classes in name order: player 1, referee 2; notifications bonus 1, won 2. The player's claim reads its team's
+    // Classes in name order: player 1, referee 2; timeline events bonus 1, won 2. The player's claim reads its team's
     // points as a threshold and sends the request; a score records what it heard of the carriers and adds a point.
     const player = await readFile(join(dir, "class-1.js"), "utf8");
     const referee = await readFile(join(dir, "class-2.js"), "utf8");
@@ -41,10 +41,10 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     assert.match(player, /api\.on\(5, 1\);/);
 
     // The claim rule: first to arrive while open with 10 points wins, once. The organizer's award is a root event that
-    // contributes to the LVar and notifies the award's number.
+    // contributes to the LVar and pushes a timeline event the award's number.
     assert.match(referee, /api\.rule\(2, 1\);/);
-    assert.match(referee, /return n\.read\(1\) >= 1 && n\.lvar\(0, n\.capture\(1, 0\)\) >= 10;\n\s*n\.set\(1, 0\);\n\s*n\.notify\(2, \[n\.capture\(1, 0\)\]\);/);
-    assert.match(referee, /n\.add\(0, 1\);\n\s*n\.contribute\(0, n\.capture\(1, 0\), 5\);\n\s*n\.notify\(1, \[n\.read\(0\), n\.capture\(1, 0\)\]\);/);
+    assert.match(referee, /return n\.read\(1\) >= 1 && n\.lvar\(0, n\.capture\(1, 0\)\) >= 10;\n\s*n\.set\(1, 0\);\n\s*n\.pushTimelineEvent\(2, \[n\.capture\(1, 0\)\]\);/);
+    assert.match(referee, /n\.add\(0, 1\);\n\s*n\.contribute\(0, n\.capture\(1, 0\), 5\);\n\s*n\.pushTimelineEvent\(1, \[n\.read\(0\), n\.capture\(1, 0\)\]\);/);
 
     // The console's two inputs on both classes, with JSON output for bench scripts.
     for (const adapter of ["adapter-player-c3-console.js", "adapter-referee-c3-console.js"]) {

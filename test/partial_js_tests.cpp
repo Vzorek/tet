@@ -70,7 +70,7 @@ enum PlayerWord : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, B
 enum RefereeWord : std::size_t { Open, RefereeRed, RefereeBlue };
 
 // Event codes in name order, as the event translation function (the `adapter` export) returns them; request and
-// notification types in declaration order.
+// timeline event types in declaration order.
 constexpr std::uint32_t celebrate = 1, claim = 2, pick = 3, score = 4, award = 1;
 constexpr std::uint32_t claim_request = 1, bonus = 1, won = 2;
 
@@ -98,15 +98,15 @@ struct Emitted final : bayou::Effects {
     };
 
     std::vector<Message> requests;
-    std::vector<Message> notifications;
+    std::vector<Message> timeline_events;
     std::vector<std::array<std::uint32_t, 3>> reads;
 
     void request(std::uint32_t type, std::span<const std::uint32_t> data) override {
         requests.push_back({type, words(data)});
     }
 
-    void notify(std::uint32_t type, std::span<const std::uint32_t> data) override {
-        notifications.push_back({type, words(data)});
+    void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) override {
+        timeline_events.push_back({type, words(data)});
     }
 
     void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) override {
@@ -154,7 +154,7 @@ void layout(const Golden& golden) {
     require(player->reacts(won) && !player->reacts(bonus) && !referee->reacts(won));
     require(referee->rules(claim_request) && !player->rules(claim_request) && !referee->rules(2));
 
-    // Data words for frame decoders: every class knows every notification; the rule or the sender knows a request.
+    // Data words for frame decoders: every class knows every timeline event; the rule or the sender knows a request.
     require(player->data_words(Entry::Reaction, bonus) == 1u && player->data_words(Entry::Reaction, won) == 3u &&
             referee->data_words(Entry::Reaction, won) == 3u && !player->data_words(Entry::Reaction, 3));
     require(player->data_words(Entry::Request, claim_request) == 1u &&
@@ -267,7 +267,7 @@ void reactions_and_schedules(const Golden& golden) {
     require(game.execute(state, *due, {}, heard, emitted) == Outcome::Applied);
     require(state[Cheer] == 1 && state[CelebrateDue] == 0 && !game.due(state, 7000, heard, out));
 
-    // A notice outside its declared data is refused when run.
+    // A timeline event outside its declared data is refused when run.
     auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
     const std::array wrong{7u, 2000u, 1u};
     const auto refused = game.reaction(won, wrong, 5000, out);
@@ -288,14 +288,14 @@ void referee_rules(const Golden& golden) {
     require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .words = blue}, {}, heard, emitted) ==
             Outcome::Applied);
     require(state[Open] == 0);
-    require(emitted.notifications == std::vector{Emitted::Message{won, {7, 300, 1}}});
+    require(emitted.timeline_events == std::vector{Emitted::Message{won, {7, 300, 1}}});
     require(emitted.reads == std::vector{std::array{points, 1u, 12u}});
 
     // A second claim finds the game closed: refused, nothing emitted, and its guard never read the LVar.
     emitted = {};
     require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .words = blue}, {}, heard, emitted) ==
             Outcome::Refused);
-    require(emitted.notifications.empty() && emitted.reads.empty());
+    require(emitted.timeline_events.empty() && emitted.reads.empty());
 
     // A request type without a rule, or data out of its range, is refused.
     require(game.execute(state, {.entry = Entry::Request, .code = 2, .words = blue}, {}, heard, emitted) ==
@@ -305,13 +305,14 @@ void referee_rules(const Golden& golden) {
     require(game.execute(open, {.entry = Entry::Request, .code = claim_request, .words = third}, {}, heard, emitted) ==
             Outcome::Refused);
 
-    // The organizer's award (an ordinary root event) contributes to the root's own component and notifies bonus.
+    // The organizer's award (an ordinary root event) contributes to the root's own component and pushes a bonus
+    // timeline event.
     const std::array red{0u};
     emitted = {};
     require(game.execute(state, {.entry = Entry::Event, .code = award, .words = red}, {}, heard, emitted) ==
             Outcome::Applied);
     require(state[RefereeRed] == 5 && state[RefereeBlue] == 0);
-    require(emitted.notifications == std::vector{Emitted::Message{bonus, {0}}});
+    require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
 /// A pausable partial-root package keeps its records free of a creation word; logic and package must agree on the ABI.

@@ -67,8 +67,8 @@ receiver-side loss, sending through an `Airtime` budget as `Node` does. It measu
 register packets per second in agreeing neighbourhoods and how long commands, rejoins,
 restarts and newcomers take, and bounds them against the previous fixed 2 s broadcast.
 See [register dissemination](../docs/distribution.md#register-dissemination). It also
-checks the 32-boundary timeline cap and the register's size at it
-([paused events](../docs/runtime.md#paused-events)), that run control and the clock save
+checks the organizer's starts and pauses stopping at the timeline's restart reserve, and a
+root restart's pauses using it ([paused events](../docs/runtime.md#paused-events)), that run control and the clock save
 survive a restart in the device journal, and that a full journal stops input without
 throwing ([restart and session switch](../docs/runtime.md#restart-and-session-switch)).
 
@@ -203,17 +203,17 @@ ghostbuster example's pack: a drain at exactly each period over 30 s asked every
 gap that fires once at its latest period, a boot that makes up nothing, a false guard not
 journaled; the poll function polled only after the hardware's `update()`, once for two
 ticks of a period, values clamped to their ranges and recorded, a reaction's battery after
-its notice's data, replay with no hardware at all; a recharge tick bound to the nearest
+its timeline event's data, replay with no hardware at all; a recharge tick bound to the nearest
 near charger; the physical, neighbor, own-state and run-control versions. These run with
 merging off, one `E` per firing. With it on ([tick
 merging](../docs/neighborhood-interactions.md#tick-merging)): a released pack's drain and
 idle merged in RAM and closed as one `C` record at the 10 s bound, before a check's `E` and
-a notice's `N`, at the clock save (whose clock the `C` carries; a run of one period is its
+a timeline event's `L`, at the clock save (whose clock the `C` carries; a run of one period is its
 `E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
 idle that turns the advertised beam off journaled as events; a drain whose guard stops
 holding closing its run; a power cut that loses the firings since the last `C` and hands
 their sequences out again; and 12 seeds of 400 random steps (presses, a charger coming
-and going, checks, notices, clock saves, pauses) whose states and sequences equal those
+and going, checks, timeline events, clock saves, pauses) whose states and sequences equal those
 of the same play unmerged at every step, and whose journals replay the same state.
 `ghostbuster_schwi_tests` plays the example over Schwi: packs drain, recharge at a
 charger, fire while a test holds the trigger, read a clamped battery, stop ticking for a
@@ -245,38 +245,41 @@ once: loss never doubles, doubling never loses.
 
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
-and restart resend; the `E`, `N`, `R` and `P` records round-trip at their worst and a
+and restart resend; the `E`, `L`, `R` and `P` records round-trip at their worst and a
 record torn at every write position is dropped whole; `LocalPlay` on the golden package
-(recorded reads, LVar thresholds, requests, notices in order, a reaction's schedule),
+(recorded reads, LVar thresholds, requests, timeline events in order, a reaction's schedule),
 a restart that replays to the same state and resends exactly its unsynced requests, an
 ack that marks them synced so the next restart resends none, the 8-unacked bound across
 a restart, a snapshot that shortens replay to the same state, a power cut at every write
 of a claim (the request is journaled again at boot when the cut fell after its event),
-and a full journal that refuses input and notices and reports it, also after a restart.
+and a full journal that refuses input and timeline events and reports it, also after a restart.
 
 `partial_root_tests` covers the root's side on the golden package's referee: `Q`, `E` and
 `P` records round-trip and a record over its bound does not encode; `RootPlay` applying
 requests in order (two claims, one win), duplicates acked again, gaps dropped, out-of-range
 data consumed, organizer input through the referee's device adapter, the same root after a restart
 without a snapshot and after one (event count, owners' sequences, LVar floors, duplicates
-from both sides of it, every notice fetchable by number, the index before the snapshot
+from both sides of it, every timeline event found by number, the index before the snapshot
 built on demand), and a full journal that acks nothing and reports it; recovery when the
-256th record (a request or a root event) triggers the snapshot, no notices pushed again on
+256th record (a request or a root event) triggers the snapshot, no timeline events pushed again on
 replay, 257 owners with the highest ids kept with no device limit and restored from the
 snapshot, a snapshot that outgrows one journal record (at 1,536 owners) stopping the root
-with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 205 owners per frame; `NoticeFeed`'s push,
-in-order apply, gap fetch, answer suppression, 1–8 s fetch backoff and 1 KiB ring; the
-register head's encoding, including a packet without it.
+with nothing more acknowledged, and a record that replays with another outcome refused; `AckBatch`'s 205 owners per frame; the
+timeline in the register (`register_timeline`: round trip, sizes for 0, 10 and 50 events, a
+full timeline exactly one datagram, malformed timelines refused), its spread between two
+`Device`s with a lost push and its order with a pause, replayed the same
+(`timeline_flood`), and its budget: game events refused before the organizer's and a
+restart's reserve, then one more pause and resume (`timeline_budget`).
 
 `partial_js_tests` loads the golden partial-root runtime package (`fixtures/package-v4-partial-golden.hex`,
 ABI 2, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
 partial-root entry points: recorded reads, LVar thresholds and contributions, requests, the
-root's rule and notifications, a reaction's schedule, refusals and failures; see
+root's rule and timeline events, a reaction's schedule, refusals and failures; see
 [partial-root runtime exports](../docs/bayou-runtime.md#partial-root-runtime-exports).
 
 `partial_run_schwi_tests` plays the golden partial-root package through `Node` and `PartialRun` over
 Schwi: a referee root and three player devices on `RecordingHardware`. Neighborhood reads and
-LVars converge, a claim is acknowledged and notifies once, a second does not, paused devices
+LVars converge, a claim is acknowledged and pushes a timeline event once, a second does not, paused devices
 refuse their buttons while the organizer's still work; a device and the root restart from
 their journals; and a device filling an 8-sector journal stops with `Error::StorageFull`,
 indicated on every tick, until a new run clears it. Every host test runs `Node` as

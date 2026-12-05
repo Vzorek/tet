@@ -14,6 +14,7 @@ import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
+import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
 
@@ -48,7 +49,7 @@ export interface NativeBuildResult {
   diagnostics: readonly ts.Diagnostic[];
   files: readonly string[];
   verification?: readonly ScopedOperationVerification[];
-  /** The root class's `once` notifications and field reports, when the package has a root class. */
+  /** The root class's `once` timeline events and field reports, when the package has a root class. */
   rootVerification?: ScopedRootVerification;
 }
 
@@ -110,6 +111,9 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   for (const [index, scoped] of (classes ?? []).entries()) applyScopedVerification(scoped, scopedPackage.classes[index], diagnostics);
   const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
   if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
+  // The timeline's budget, from the declared ranges and the bounds the verifier proved (GAME1015; GAME1013 for a type
+  // of which not even one fits).
+  if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
   const rootVerification = scopedPackage.root;
   // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (tet/docs/partial-root-games.md step 7). A full package
   // runs its root class on the partial-root runtime and its device classes' reactions in their histories (step 8); requests are
@@ -231,17 +235,17 @@ function responds(game: Game): number {
 }
 
 /**
- * Whether a class of a full package is its root class: the singleton, when the package has notifications (a game with a full root
+ * Whether a class of a full package is its root class: the singleton, when the package has timeline events (a game with a full root
  * has no requests). The root runs it on the partial-root runtime (ABI 2 logic in an ABI 1 package), not in a history
- * (tet/docs/partial-root-games.md#notifications-in-games-with-a-full-root).
+ * (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
  */
 export function isRootClass(game: Game): boolean {
-  return !!game.classInfo?.singleton && (game.package?.notifications?.length ?? 0) > 0;
+  return !!game.classInfo?.singleton && (game.package?.timelineEvents?.length ?? 0) > 0;
 }
 
 /**
  * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a game with a full root runs
- * notifications, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
+ * timeline events, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
  * histories. Requests are partial-root only, refused with the other partial-root-only constructs by
  * `readDeviceClasses`. Its histories still cannot hold Max or KeyedCounter fields, recorded reads, LVar thresholds or
  * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
@@ -278,8 +282,8 @@ function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | un
 function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const later = "the partial-root runtime";
-  const note = game.package?.notifications?.[0];
-  if (note) return { node: note.sourceNode, message: `Notification "${note.name}" needs ${later}.` };
+  const note = game.package?.timelineEvents?.[0];
+  if (note) return { node: note.sourceNode, message: `Timeline event "${note.name}" needs ${later}.` };
   const request = game.requests?.[0];
   if (request) return { node: request.sourceNode, message: `Request "${request.name}" needs ${later}.` };
   const reaction = game.reactions?.[0];
@@ -290,7 +294,7 @@ function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string 
     const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
       : operationPredicates(game, operation).some(item => item.source === "atMost") ? "an atMost guard"
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
-      : operation.apply.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "notify")
+      : operation.apply.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push")
         ? "a contribution or request inside its action" : undefined;
     if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs ${later}.` };
   }

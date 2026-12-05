@@ -171,6 +171,19 @@ One playthrough of a _setup_.
 One loading of a _session_ on the _devices_. Devices that restart during it come back
 to the same run.
 
+**Timeline**:
+The one ordered list of what the _root_ pushed in a _run_: its starts and pauses and the
+_game_'s own _timeline events_. Every _device_ holds it and applies it in order.
+_Avoid_: notification list, notice feed
+
+**Timeline entry**:
+One entry of the _timeline_: a start, a pause or a _timeline event_.
+
+**Timeline event**:
+What the _game_'s _root_ pushes into the _timeline_ for every _device_ to react to, with
+its arguments. A full _timeline_ refuses it and the _game_ goes on.
+_Avoid_: notification, notice
+
 **Root**:
 The one _device_ of a _run_ that referees it: it controls the run and keeps what the
 _game_ must agree on. It implements an implicit root _device class_. _Partial root_ and

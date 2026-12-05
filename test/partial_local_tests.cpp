@@ -141,10 +141,11 @@ void local_records() {
     const std::array data{5u, 70'000u, 1u};
     const auto event = Records::event(Records::encode(Records::Event{.code = 4, .words = data}, bytes), words);
     require(event.code == 4 && std::ranges::equal(event.words, data), "an event");
-    const auto notice = Records::notice(
-        Records::encode(Records::Notice{.number = 3, .type = 2, .game_time = 9000, .data = data}, bytes), words);
-    require(notice.number == 3 && notice.type == 2 && notice.game_time == 9000 && std::ranges::equal(notice.data, data),
-            "a notice");
+    const auto timeline_event = Records::timeline_event(
+        Records::encode(Records::TimelineEvent{.number = 3, .type = 2, .game_time = 9000, .data = data}, bytes), words);
+    require(timeline_event.number == 3 && timeline_event.type == 2 && timeline_event.game_time == 9000 &&
+                std::ranges::equal(timeline_event.data, data),
+            "a timeline event");
 
     auto request = *partial::Outbox::Request::make(1, data);
     request.sequence = 0xffffffffu;
@@ -157,8 +158,10 @@ void local_records() {
     partial::Outbox::Request largest{
         .sequence = 0xffffffffu, .type = 255, .words = partial::Outbox::max_data_bytes, .data = Bytes(partial::Outbox::max_data_bytes, 0x7f)};
     require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
-    Records::Snapshot worst{
-        .next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu, .state_count = Records::state_words};
+    Records::Snapshot worst{.next_sequence = 0xffffffffu,
+                            .timeline_events = 0xffffffffu,
+                            .made = 0xffffffffu,
+                            .state_count = Records::state_words};
     worst.state.fill(0xffffffffu);
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
     require(encoded && encoded->size() <= Records::max_snapshot_bytes && Records::snapshot(*encoded).state == worst.state,
@@ -292,13 +295,17 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
         require(play.input("claim", {.now = 50, .game = 50}) == R::Applied, "claimed");
         require(resident.outbox.requests().size() == 1 && resident.outbox.made() == 1, "a request waits for its ack");
 
-        // Notices apply in order only; won's reaction finishes and schedules the celebration from its game time.
+        // Timeline events apply in order only; won's reaction finishes and schedules the celebration from its game
+        // time.
         const std::array won{7u, 300u, 1u};
-        require(play.notice(2, 2, won, {.now = 60, .game = 5000}) == R::Ignored, "notice 2 before notice 1");
-        require(play.notice(1, 1, std::array{0u}, {.now = 60, .game = 5000}) == R::Applied, "bonus: no reaction");
-        require(play.notice(2, 2, won, {.now = 70, .game = 5000}) == R::Applied, "won");
-        require(play.notice(2, 2, won, {.now = 80, .game = 5000}) == R::Ignored, "won again");
-        require(play.state()[Finished] == 1 && play.state()[CelebrateDue] == 6000 && play.notices() == 2, "finished");
+        require(play.timeline_event(2, 2, won, {.now = 60, .game = 5000}) == R::Ignored,
+                "timeline event 2 before timeline event 1");
+        require(play.timeline_event(1, 1, std::array{0u}, {.now = 60, .game = 5000}) == R::Applied,
+                "bonus: no reaction");
+        require(play.timeline_event(2, 2, won, {.now = 70, .game = 5000}) == R::Applied, "won");
+        require(play.timeline_event(2, 2, won, {.now = 80, .game = 5000}) == R::Ignored, "won again");
+        require(play.state()[Finished] == 1 && play.state()[CelebrateDue] == 6000 && play.timeline_events() == 2,
+                "finished");
         require(play.due({.now = 90, .game = 5999}) == R::Ignored, "not due yet");
         require(play.due({.now = 100, .game = 6000}) == R::Applied && play.state()[Cheer] == 1, "celebrated");
 
@@ -312,8 +319,8 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
     {
         Resident resident(load, flash, false);
         require(resident.play->state() == before_restart && resident.play->sequence() == 5 &&
-                    resident.play->notices() == 2,
-                "the same state, sequence and notices after a restart");
+                    resident.play->timeline_events() == 2,
+                "the same state, sequence and timeline events after a restart");
         require(resident.outbox.requests().size() == 1 && resident.outbox.requests()[0].sequence == 1,
                 "the unacknowledged claim waits again");
         require(sequences(*sent(resident.outbox, 1000)) == std::vector<std::uint32_t>{1}, "and is resent");
@@ -359,8 +366,10 @@ void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>&
         require(beacon(resident, neighbour, 5000) == Heard::Same, "nothing changed: still near");
 
         // A reaction changes the state as an event does, so neighbours must take the beacon after it as news.
-        require(resident.play->notice(1, 1, std::array{0u}, {.now = 6000, .game = 6000}) == R::Applied, "bonus");
-        require(resident.play->notice(2, 2, std::array{7u, 300u, 1u}, {.now = 6000, .game = 6000}) == R::Applied,
+        require(resident.play->timeline_event(1, 1, std::array{0u}, {.now = 6000, .game = 6000}) == R::Applied,
+                "bonus");
+        require(resident.play->timeline_event(2, 2, std::array{7u, 300u, 1u}, {.now = 6000, .game = 6000}) ==
+                    R::Applied,
                 "won");
         require(beacon(resident, neighbour, 10'000) == Heard::Newer, "the beacon after a reaction is news");
     }
@@ -503,9 +512,9 @@ void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& lo
         state = resident.play->state();
         require(applied > 100 && resident.play->full(), "the journal fills and the resident says so");
         require(resident.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full &&
-                    resident.play->notice(1, 1, std::array{0u}, {.now = 0, .game = 0}) == Play::Result::Full &&
+                    resident.play->timeline_event(1, 1, std::array{0u}, {.now = 0, .game = 0}) == Play::Result::Full &&
                     resident.play->state() == state,
-                "no more input or notices");
+                "no more input or timeline events");
     }
 
     Resident again(load, flash, false);
@@ -515,7 +524,7 @@ void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& lo
 }
 
 void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
-    // Opening again in the same run rebuilds the same play from the journal, as RootPlay and NoticeFeed do.
+    // Opening again in the same run rebuilds the same play from the journal, as RootPlay does.
     esp_partition_t flash(32 * 4096);
     Resident resident(load, flash, true);
     auto& play = *resident.play;
@@ -524,12 +533,12 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     resident.hear(3, 1, 10, 0);
     require(play.input("pick", {.now = 1, .game = 1}) == Play::Result::Applied &&
                 play.input("claim", {.now = 2, .game = 2}) == Play::Result::Applied &&
-                play.notice(1, 1, std::array{0u}, {.now = 3, .game = 3}) == Play::Result::Applied,
-            "a pick, a claim and a notice");
+                play.timeline_event(1, 1, std::array{0u}, {.now = 3, .game = 3}) == Play::Result::Applied,
+            "a pick, a claim and a timeline event");
     const auto state = play.state();
 
     play.open(5, 2, setup, row);
-    require(play.state() == state && play.sequence() == 3 && play.notices() == 1 && play.replayed() == 3,
+    require(play.state() == state && play.sequence() == 3 && play.timeline_events() == 1 && play.replayed() == 3,
             "the same play after opening again");
     std::size_t journaled = 0;
     resident.journal->records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
@@ -544,7 +553,7 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.
     require(resident.journal->start_run(Bytes{2}), "a new run starts");
     play.open(6, 2, setup, row);
-    require(play.sequence() == 1 && play.notices() == 0 && play.replayed() == 0 && play.state()[Picks] == 0 &&
+    require(play.sequence() == 1 && play.timeline_events() == 0 && play.replayed() == 0 && play.state()[Picks] == 0 &&
                 play.state()[Team] == 1,
             "a fresh play in the new run");
     require(resident.outbox.requests().empty() && resident.outbox.made() == 0 && !sent(resident.outbox, 0),

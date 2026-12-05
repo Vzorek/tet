@@ -1,8 +1,8 @@
 import type ts from "typescript";
-import type { Capture, NativeGame } from "./native-model.js";
+import type { Capture, NativeGame, RootTimelineEvent } from "./native-model.js";
 
 /**
- * The one-frame size check: an event, request, notification or beacon must fit one radio frame, without
+ * The one-frame size check: an event, request, reaction or beacon must fit one radio frame, without
  * fragmentation. Sizes are worst cases computed from declared ranges; headers take their worst case
  * (run 5 bytes, owner 2, sequences 5). See tet/docs/partial-root-games.md#one-frame-size-check, whose table these
  * constants are; `partial-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`partial/frames.hpp`).
@@ -15,12 +15,10 @@ export const partialFrames = {
   datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u8 event code. */
   eventFixedBytes: 2,
-  /** Journal record `N`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */
+  /** Journal record `L`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */
   reactionFixedBytes: 12,
   /** A request alone in a `0xc1` uplink frame: tag, run, owner, first sequence, u8 count, u8 length, u8 type. */
   requestFixedBytes: 16,
-  /** A notice alone in a `0xc4` frame: tag, run, first number, u8 count, u8 type. */
-  noticeFixedBytes: 13,
   /** A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, owner, sequence, digest, two counts. */
   beaconFixedBytes: 19,
   /**
@@ -37,7 +35,7 @@ export const partialFrames = {
   transactionWordBytes: 5,
   /** A recorded game time is any u32. */
   gameTimeBytes: 5,
-  /** Games with a full root: a reaction is a Bayou operation in the 8-word slot (reaction code, notification number, data). */
+  /** Games with a full root: a reaction is a Bayou operation in the 8-word slot (reaction code, timeline event number, data). */
   slotWords: 8,
 } as const;
 
@@ -49,6 +47,35 @@ export function varintBytes(max: number): number {
 /** Worst-case bytes of recorded words: each element of each capture with a payload word, at its declared maximum. */
 function capturedBytes(captures: readonly Capture[]): number {
   return captures.reduce((sum, capture) => sum + (capture.payloadWord ? capture.count * varintBytes(capture.max) : 0), 0);
+}
+
+/**
+ * The run's timeline lives in the run-control register, one datagram, so its game events share a byte budget with the
+ * organizer's pauses (tet/docs/distribution.md#the-timeline). These constants are `Timeline`'s in
+ * tet/include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
+ */
+export const timelineBudget = {
+  /** Entry bytes: the datagram less the register's header, four u64 identities, the count and the packet's clock. */
+  capacity: partialFrames.datagramBytes - (2 + 4 * 8 + 2 + 8),
+  /** The first start at its widest: the type and an absolute time of up to 2^60. */
+  firstStartBytes: 1 + 9,
+  /** Kept for a root restart's pause, the start after it and one more restart's pause. */
+  restartReserve: 3 * 6,
+  /** Kept by game events for one more organizer pause and resume. */
+  organizerReserve: 2 * 6,
+  /** A game event's type, time difference and argument count at their widest. */
+  eventFixedBytes: 1 + 5 + 1,
+  /** Below this many worst-case events guaranteed to fit, the build warns. */
+  fewEvents: 16,
+} as const;
+
+/** Bytes game events may take when the organizer has not paused: what is left after the first start and the reserves. */
+export const timelineShare = timelineBudget.capacity - timelineBudget.firstStartBytes - timelineBudget.restartReserve -
+  timelineBudget.organizerReserve;
+
+/** A timeline event's bytes at its widest. */
+export function timelineEventBytes(note: RootTimelineEvent): number {
+  return timelineBudget.eventFixedBytes + capturedBytes(note.data);
 }
 
 export interface FrameProblem {
@@ -67,25 +94,30 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
     problems.push({ node, message: `${what} may take ${fixed + variable} bytes (${fixed} fixed + ${variable} for ${of}); ` +
       `one radio frame holds ${datagramBytes}.` });
   };
-  const notifications = games[0]?.package?.notifications ?? [];
-  for (const note of notifications) {
-    const bytes = capturedBytes(note.data);
-    check(note.sourceNode, `Notification "${note.name}" in a 0xc4 notices frame`, partialFrames.noticeFixedBytes, bytes, "its data");
+  const timelineEvents = games[0]?.package?.timelineEvents ?? [];
+  for (const note of timelineEvents) {
+    // One must fit the timeline's room for game events (`timelineDiagnostics` checks how many do).
+    const timed = timelineEventBytes(note);
+    if (timed > timelineShare) {
+      problems.push({ node: note.sourceNode, message: `Timeline event "${note.name}" in the timeline may take ${timed} bytes ` +
+        `(${timelineBudget.eventFixedBytes} fixed + ${timed - timelineBudget.eventFixedBytes} for its data); the timeline holds ` +
+        `${timelineShare} for game events.` });
+    }
     if (kind === "partial") {
-      check(note.sourceNode, `Notification "${note.name}" in a device's journal (N record)`, partialFrames.reactionFixedBytes,
-        bytes, "its data");
+      check(note.sourceNode, `Timeline event "${note.name}" in a device's journal (L record)`, partialFrames.reactionFixedBytes,
+        capturedBytes(note.data), "its data");
     }
   }
   if (kind === "full") {
     for (const game of games) {
       for (const reaction of game.reactions ?? []) {
-        const note = notifications.find(item => item.code === reaction.notification)!;
+        const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
         const dataWords = note.data.reduce((sum, item) => sum + item.count, 0);
         // A reaction that schedules also records its game time, one more word.
         const words = 2 + dataWords + (reaction.timed ? 1 : 0);
         if (words > partialFrames.slotWords) {
           problems.push({ node: reaction.sourceNode, code: 1005, message: `The reaction of ${game.classInfo?.name} to ` +
-            `"${note.name}" is a history operation of ${words} words (its code, the notification number and ` +
+            `"${note.name}" is a history operation of ${words} words (its code, the timeline event number and ` +
             `${dataWords} data words${reaction.timed ? ", one its recorded game time" : ""}); in a game with a full root a slot holds ${partialFrames.slotWords}.` });
         }
       }
@@ -99,10 +131,10 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
       check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`, partialFrames.eventFixedBytes, bytes,
         "inputs, recorded reads and game time");
     }
-    // A reaction that reads physical state records those values in its N record, after the notification's data.
+    // A reaction that reads physical state records those values in its L record, after the timeline event's data.
     for (const reaction of (game.reactions ?? []).filter(item => item.physical?.length)) {
-      const note = notifications.find(item => item.code === reaction.notification)!;
-      check(reaction.sourceNode, `The reaction of ${name} to "${note.name}" in its journal record (N record)`,
+      const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
+      check(reaction.sourceNode, `The reaction of ${name} to "${note.name}" in its journal record (L record)`,
         partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values");
     }
     // An initiator's offer carries the data; the responder's A record the data and the physical values its rule reads.
