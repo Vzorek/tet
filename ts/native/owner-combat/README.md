@@ -4,6 +4,13 @@
 not declare a health field for each participant. Only the test deployment has
 a fixed four-device roster: root, A, B and C.
 
+The game declares `remoteReconciliation: "always"`: the root sends an operation
+(`storm`) down into a player's history and its merge actions write local fields,
+both of which only that setting allows. It keeps the root's whole-event replay
+covered ([remote reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation)).
+Under the default, `"never"`, the storm would be a timeline event and a reaction of
+each player.
+
 Root records and commits an environmental death in A's history while A is
 partitioned. A can still fire using its local state. The fire records its target;
 the receiving device records the attacker, damage and source event sequence.

@@ -106,7 +106,7 @@ const ping = root.timelineEvent("ping", { n: event.u32(0, 9) });
 const player = new DeviceClass("player", { state: object({ score: local.number({ min: 0, max: 9 }, 0) }) });
 player.registerEvent("press", player.state.score.atMost(8), player.state.score.add(1), player.state.score.add(1));
 ${line}
-export default definePackage({ root: "full", classes: [root, player] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
 `);
       await writeFile(join(dir, "tsconfig.json"), tsconfig);
       const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime" });

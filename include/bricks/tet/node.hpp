@@ -366,12 +366,13 @@ class Node {
         return m_full ? m_full->card_reports() : nullptr;
     }
 
+    /// An event into `owner`'s history; whether the run must be active is `FullRun::submit`'s rule.
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
         load();
-        if (!m_device.active())
-            return bayou::Result::Waiting;
+        if (!m_full)
+            return m_device.active() ? bayou::Result::Invalid : bayou::Result::Waiting;
 
-        return m_full ? m_full->submit(owner, payload, local_ms) : bayou::Result::Invalid;
+        return m_full->submit(owner, payload, local_ms);
     }
 
     const bayou::SessionReplica* owner(std::uint32_t id) const {
@@ -390,14 +391,6 @@ class Node {
     }
 
     using Published = FullRun::Published;
-
-    /**
-     * @brief `owner`'s neighborhood field `code` (owner class × 65536 + field code) while that owner is in reach:
-     * this device's own value, or the latest advertisement heard within `PublicationTraffic::expiry_ms`.
-     */
-    std::optional<Published> neighborhood(std::uint32_t owner, std::uint32_t code, std::uint64_t local_ms) const {
-        return m_full ? m_full->neighborhood(owner, code, local_ms) : std::nullopt;
-    }
 
     /// The latest value of `owner`'s global field `code` this device has learnt, from any number of hops away.
     std::optional<Published> global(std::uint32_t owner, std::uint32_t code) const {
@@ -876,7 +869,7 @@ class Node {
 
         if constexpr (std::same_as<Log, chronicler::Chronicler>) {
             auto run = std::make_unique<FullRun>(std::move(resident), m_device, m_airtime, m_library, m_services,
-                                                 control, session, setup, index);
+                                                 control, session, setup, index, m_sensors);
             m_full = run.get();
             m_run = std::move(run);
         } else {

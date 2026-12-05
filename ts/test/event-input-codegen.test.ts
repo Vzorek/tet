@@ -23,7 +23,7 @@ async function withProject(run: (build: (source: string, name: string) => Return
         import { definePackage, DeviceClass, event, random, object, local } from ${JSON.stringify(authoring)};
         const player = new DeviceClass("player", { state: object({ health: local.number(100) }) });
         ${source}
-        export default definePackage({ root: "full", classes: [player] });
+        export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
       return buildNativeGame(config, join(temp, name));
     });

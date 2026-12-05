@@ -1,5 +1,6 @@
 // Publications through Node over the Schwi radio, with the cached `publications` package (native/publications), a
-// game with a full root: a neighborhood value seen in reach and forgotten out of reach, a global value crossing hops
+// game with a full root: a neighborhood value seen in reach and forgotten out of reach (on the advertisement, not a
+// publication, under either kind of root), a global value crossing hops
 // under loss and reordering, environment values identical on every device, and publications sharing a resident's budget
 // with its own history and relaying. The same cases are played by its partial-root port (native/partial-publications),
 // whose state carrier carries what publications carry in a game with a full root: its global fields became neighborhood
@@ -35,7 +36,7 @@ std::filesystem::path archive_root;
 constexpr std::uint32_t beacon = 65537, score = 65538, trophies = 65539;
 constexpr std::uint32_t alarms = 131073, siren = 131074;
 // Event codes, in name order.
-enum : std::uint32_t { Alarm = 1, Ping, Score, Siren, Trophy };
+enum : std::uint32_t { Alarm = 1, Echo, Ping, Score, Siren, Trophy };
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -284,52 +285,20 @@ class Field {
     }
 };
 
+/// What resident `i` hears of neighborhood field `code` from the others in reach, the largest.
+std::uint32_t heard(Field& field, std::size_t i, std::uint32_t code) {
+    const auto* partial = field.node(i).partial();
+    const auto* full = field.node(i).full();
+    const auto* carrier = partial ? partial->carrier() : full ? full->neighbors() : nullptr;
+    require(carrier != nullptr, "a run with a neighbor table");
+    return carrier->aggregate(bayou::Observation::NeighborhoodMax, code, field.local(i));
+}
+
 /// A player device's own view of one of its fields.
 std::uint32_t own_value(Field& field, std::size_t player, std::uint32_t code) {
     const auto value = field.node(player).global(field.owner(player), code);
     require(value.has_value(), "a resident reads its own global value");
     return value->value;
-}
-
-/**
- * A pings while B stands next to it and C two hops away. B reads A's beacon; C, out of A's reach,
- * never does, as nobody passes a neighborhood on. Once B walks away, it forgets the beacon within the expiry.
- */
-void neighborhood_seen_in_reach_and_expiring() {
-    enum : std::size_t { Root, A, B, C, Count };
-    Field field(Count, true, {A, B, C});
-    field.load();
-    field.place(Root, 0);
-    field.place(A, 20);
-    field.place(B, 25);
-    field.place(C, 30);
-    // C heard A's beacon while every resident stood close to load; wait until it has forgotten it.
-    field.pass(std::chrono::milliseconds(Traffic::expiry_ms + 2000));
-    require(!field.node(C).neighborhood(field.owner(A), beacon, field.local(C)), "C forgets the beacon of loading");
-    field.play(A, Ping, 3);
-    field.pass(6000ms);
-
-    const auto seen = field.node(B).neighborhood(field.owner(A), beacon, field.local(B));
-    require(seen && seen->value == 3, "B, in A's reach, reads A's beacon");
-    require(!field.node(C).neighborhood(field.owner(A), beacon, field.local(C)), "C, two hops away, does not");
-    require(field.node(A).neighborhood(field.owner(A), beacon, field.local(A))->value == 3, "A reads its own");
-
-    // An advertisement repeats while nothing changes, so B keeps it in reach.
-    field.pass(30'000ms);
-    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B)).has_value(), "B keeps it in reach");
-
-    field.place(B, 300);
-    const auto left = field.local(B);
-    // The last advertisement B heard may be up to one advertising period older than its leaving.
-    field.pass(std::chrono::milliseconds(Traffic::expiry_ms - Traffic::advertise_ms - 2000));
-    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B)).has_value(),
-            "B still remembers it within the expiry");
-    field.pass(std::chrono::milliseconds(Traffic::advertise_ms + 4000));
-    require(!field.node(B).neighborhood(field.owner(A), beacon, field.local(B)),
-            "B forgets the beacon once out of reach for longer than the expiry");
-    std::cout << "neighborhood: seen at 5 m, not two hops away, forgotten " << (field.local(B) - left) / 1000
-              << " s after leaving; " << field.resident(A).count(bayou::PublicationFrame::tag)
-              << " publication frames from A in about 70 s\n";
 }
 
 /**
@@ -418,7 +387,8 @@ void full_root_sessions_publish() {
 
     require(field.node(B).global(field.owner(A), score)->value == 3, "B reads A's score");
     require(field.node(Root).global(field.owner(A), score)->value == 3, "the root reads it too");
-    require(field.node(B).neighborhood(field.owner(A), beacon, field.local(B))->value == 1, "B reads A's beacon");
+    require(heard(field, B, beacon) == 1, "B hears A's beacon on its advertisement");
+    require(field.resident(A).count(bayou::PublicationFrame::tag) > 0, "A publishes its score");
     std::cout << "full-root publications: " << field.resident(A).count(bayou::PublicationFrame::tag)
               << " publication frames from A\n";
 }
@@ -483,13 +453,6 @@ void publications_share_the_budget() {
 // The partial-root port's codes: player fields as above; the root's LVar slots in declaration order.
 enum : std::uint8_t { AlarmSlot, SirenSlot, TrophySlot };
 
-/// What resident `i` hears of neighborhood field `code` from the others in reach, the largest.
-std::uint32_t heard(Field& field, std::size_t i, std::uint32_t code) {
-    const auto* run = field.node(i).partial();
-    require(run != nullptr && run->carrier() != nullptr, "a partial-root run");
-    return run->carrier()->aggregate(bayou::Observation::NeighborhoodMax, code, field.local(i));
-}
-
 /// LVar slot `slot` as device `i` reads it.
 std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
     const auto* run = field.node(i).partial();
@@ -497,13 +460,16 @@ std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
     return run->root() ? run->root()->lvar(slot) : run->carrier()->lvars().value(slot);
 }
 
-/// The partial-root port of `neighborhood_seen_in_reach_and_expiring`: the state carrier's beacon instead of
-/// publications.
-void partial_neighborhood_seen_in_reach_and_expiring() {
+/**
+ * A pings while B stands next to it and C two hops away. B hears A's beacon; C, out of A's reach, never does, as nobody
+ * passes an advertisement on. Once B walks away, it forgets the beacon after the leave time. The same under either kind
+ * of root: neighborhood values travel on the advertisement (tet/docs/neighborhood-interactions.md#both-kinds-of-root).
+ */
+void neighborhood_seen_in_reach_and_expiring(bool full) {
     enum : std::size_t { Root, A, B, C, Count };
     constexpr std::uint64_t advertise_ms = 5000, leave_ms = 20'000; // the build's defaults: players read each other
 
-    Field field(Count, false, {A, B, C}, partial_package);
+    Field field = full ? Field(Count, true, {A, B, C}) : Field(Count, false, {A, B, C}, partial_package);
     field.load();
     field.place(Root, 0);
     field.place(A, 20);
@@ -533,7 +499,8 @@ void partial_neighborhood_seen_in_reach_and_expiring() {
     require(forgot, "B forgets it out of reach");
     const auto after = field.local(B) - left;
     require(after + advertise_ms >= leave_ms, "not before the leave time after the last beacon B heard");
-    std::cout << "partial-root neighborhood: seen at 5 m, not two hops away, forgotten " << after / 1000
+    std::cout << (full ? "full" : "partial") << "-root neighborhood: seen at 5 m, not two hops away, forgotten "
+              << after / 1000
               << " s after leaving; " << field.resident(A).count(tet::partial::StateFrame::tag)
               << " state frames from A in about 70 s\n";
 }
@@ -614,12 +581,12 @@ int main(int argc, char** argv) {
     require(!package.empty() && !partial_package.empty(), "the packages are built");
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-publication-" + std::to_string(::getpid()));
 
-    neighborhood_seen_in_reach_and_expiring();
+    neighborhood_seen_in_reach_and_expiring(true);
     global_crosses_hops_under_loss_and_reordering();
     environment_identical_on_every_device();
     full_root_sessions_publish();
     publications_share_the_budget();
-    partial_neighborhood_seen_in_reach_and_expiring();
+    neighborhood_seen_in_reach_and_expiring(false);
     partial_lvars_cross_hops_under_loss_and_reordering();
     partial_environment_identical_on_every_device();
     std::filesystem::remove_all(archive_root);

@@ -26,4 +26,5 @@ player.registerEvent("tick", all(due(), player.state.left.atLeast(1)), tick, tic
 const stop = player.cancel("tick");
 player.registerEvent("stop", player.state.left.atLeast(0), stop, stop);
 
-export default definePackage({ classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });
+// Its merge actions handle a late reschedule, and its pausable build skips events made during a pause whole.
+export default definePackage({ remoteReconciliation: "always", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

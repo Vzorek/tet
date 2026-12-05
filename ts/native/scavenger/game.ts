@@ -33,4 +33,4 @@ player.registerEvent("storm", player.state.health.atLeast(0), storm, storm);
 // Each player device's discovery count grows monotonically and is visible globally.
 player.registerEvent("discover", player.state.discoveries.add(1));
 
-export default definePackage({ root: "full", classes: [player] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });

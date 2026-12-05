@@ -495,4 +495,4 @@ station.registerEvent("fileReferral", station.state.referrals.add(1));
 station.registerEvent("enableRelay", station.state.relayActive.raise());
 station.registerEvent("recordSupplies", root.state.suppliesDelivered.add(1));
 
-export default definePackage({ root: "full", classes: [root, player, station] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });

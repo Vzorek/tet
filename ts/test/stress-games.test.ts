@@ -131,7 +131,7 @@ function fullClass(fields: number, events: number, targets = 32): string {
     const debit = owner.state.stock0.subtract(1);
     const debt = owner.state.stock0.subtractClamped(1);
     ${registrations.join("\n")}
-    export default definePackage({ root: "full", classes: [owner] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
   `;
 }
 
@@ -147,7 +147,7 @@ const captureScenario = (members: string, actions = "owner.state.stock.add(1)") 
   const captured = event.capture({ ${members} });
   const action = sequence(${actions});
   owner.registerEvent("spend", captured, owner.state.stock.atLeast(1), action, action);
-  export default definePackage({ root: "full", classes: [owner] });
+  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
 `;
 
 test("accepts 24 recorded words, 32 capture names, 64 elements, and 64 updates together", async () => {
@@ -193,7 +193,7 @@ const errors = [
       const owner = new DeviceClass("owner", { state: object({ stock: local.number(1) }) });
       const action = owner.state.stock.add(1);
       owner.registerEvent("spend", root.state.storm.atLeast(5), action, action);
-      export default definePackage({ root: "full", classes: [root, owner] });
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
     `,
     expected: /error GAME1011: A class reads another class.s fields only through observe or an LVar threshold/,
   },
@@ -205,7 +205,7 @@ const errors = [
       });
       const action = owner.state.ore.subtract(1);
       owner.registerEvent("spend", owner.state.ore.atLeast(1) && owner.state.energy.atLeast(1), action, action);
-      export default definePackage({ root: "full", classes: [owner] });
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
     `,
     expected: /support only static expressions/,
   },
@@ -217,9 +217,9 @@ const errors = [
       }, { singleton: true });
       const owner = new DeviceClass("owner", { state: object({ stock: local.number(1) }) });
       owner.registerEvent("deliver", sequence(root.state.shipments.add(1), root.state.railOpen.raise()));
-      export default definePackage({ root: "full", classes: [root, owner] });
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
     `,
-    expected: /without a merge action needs a game with a partial root; this package declares root: "full"/,
+    expected: /without a merge action needs remoteReconciliation: "never" or a game with a partial root/,
   },
 ];
 

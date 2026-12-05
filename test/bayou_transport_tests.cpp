@@ -37,6 +37,9 @@ void codec_frames() {
     round_trip(codec,
                Progress<3>{.received = {max_u32, 127, 16384}, .committed = max_u32, .sealed = {0, 257, max_u32}});
     round_trip(codec, Commit{.position = max_u32 - 1, .id = {.origin = 2, .sequence = max_u32}});
+    // The authority's verdicts ride in the origin byte: skipped, and tentative part dropped.
+    round_trip(codec, Commit{.position = 3, .id = {.origin = 2, .sequence = 4}, .discarded = true});
+    round_trip(codec, Commit{.position = 3, .id = {.origin = 1, .sequence = 4}, .dropped = true});
     round_trip(codec, Watermark{.origin = 2, .sequence = max_u32, .timestamp = max_u32});
     const Codec::Record record{
         .id = {.origin = 1, .sequence = max_u32},

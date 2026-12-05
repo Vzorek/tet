@@ -72,7 +72,7 @@ async function build(source: string) {
 
 const box = `export const box = new DeviceClass("box", { state: object({ served: local.number(0) }) });\n`;
 
-function truck(fields: string, events: string, options = `{ hosts: ["box"] }`, root = `"full"`) {
+function truck(fields: string, events: string, options = `{ hosts: ["box"] }`, root = `"full", remoteReconciliation: "always"`) {
   return box + `export const truck = new DeviceClass("truck", { state: object({ ${fields} }) }, { guest: ${options} });\n` +
     events + `\nexport default definePackage({ root: ${root}, classes: [box, truck] });\n`;
 }

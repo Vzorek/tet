@@ -63,6 +63,7 @@ struct Package {
     std::string name;                        ///< Stable across versions.
     std::uint32_t revision = 0;              ///< Increases per version of the same name.
     bool allow_pause = false;                ///< Not read by any runtime; versions 1 to 3 cannot be played.
+    Reconciliation reconciliation = Reconciliation::Never; ///< Not read by any runtime.
     RootType required_root = RootType::Partial; ///< Version 1 packages default to partial.
     Execution execution = Execution::Legacy; ///< Version 3: select the native runtime binding ABI.
     std::string schema;                      ///< State definition, as passed to `defineState`.
@@ -115,10 +116,12 @@ inline Package decode_package(std::span<const std::uint8_t> bytes) {
 
     const auto pause = in.get(1);
 
-    if (pause > 1)
+    // b0 pausable, b1–b2 remote reconciliation.
+    if (pause > 5)
         throw std::runtime_error("invalid package pause flag");
 
-    out.allow_pause = pause == 1;
+    out.allow_pause = (pause & 1) != 0;
+    out.reconciliation = static_cast<Reconciliation>(pause >> 1);
     if (version >= 2) {
         const auto root = in.get(1);
         if (root > static_cast<std::uint8_t>(RootType::Full))
@@ -381,6 +384,9 @@ struct PackageIndex {
     std::uint32_t revision = 0;
     /// Whether the root may pause a run. A pausable game discards events made during a pause; see runtime.md.
     bool allow_pause = false;
+    /// Whether the full root may reconcile local state; a game with a partial root has only `Never`. See
+    /// tet/docs/neighborhood-interactions.md#remote-reconciliation.
+    Reconciliation reconciliation = Reconciliation::Never;
     RootType required_root = RootType::Partial;
     /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
     /// timeline events, reactions, LVars), which firmware before ABI 2 does not have. See
@@ -838,10 +844,12 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto pause = in.get(1);
 
-    if (pause > 1)
+    // b0 pausable, b1–b2 remote reconciliation, which only a game with a full root may relax.
+    if (pause > 5)
         throw std::runtime_error("invalid package pause flag");
 
-    out.allow_pause = pause == 1;
+    out.allow_pause = (pause & 1) != 0;
+    out.reconciliation = static_cast<Reconciliation>(pause >> 1);
 
     const auto root = in.get(1);
 
@@ -857,6 +865,9 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
         throw std::runtime_error("unsupported package execution ABI");
 
     out.execution = static_cast<Package::Execution>(execution);
+
+    if (out.execution == Package::Execution::Partial && out.reconciliation != Reconciliation::Never)
+        throw std::runtime_error("a game with a partial root reconciles nothing");
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
     detail::read_keys(in, out);

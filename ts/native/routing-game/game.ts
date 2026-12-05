@@ -170,6 +170,8 @@ export default definePackage({
   root: "full",
   allowPause: true,
   pausedEvents: "discard",
+  // Visits after the round's end are skipped whole, as the original game refuses them: the root reconciles them.
+  remoteReconciliation: "always",
   classes: [router],
   adapters: { router: { generic: "./router-generic.ts" } },
 });

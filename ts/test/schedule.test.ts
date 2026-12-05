@@ -29,7 +29,7 @@ const header = `import { DeviceClass, object, local, event, due, all, sequence, 
 const player = new DeviceClass("player", { state: object({ rings: local.number({ min: 0, max: 9 }, 0) }) });
 const ring = player.state.rings.add(1);
 `;
-const footer = `export default definePackage({ root: "full", classes: [player] });\n`;
+const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
 
 async function buildErrors(body: string, options: Parameters<typeof buildNativeGame>[2] = {}): Promise<string> {
   return scratch(`${header}${body}${footer}`, async (project, dir) =>
@@ -162,13 +162,14 @@ ${footer}`, async (project, dir) => {
 
 test("a pausable package records each event's creation time, refuses stable events and says so in its package byte", async () => {
   const game = scheduled([], [{ name: "full", predicate: 0, timed: true, apply: [], reconcile: [],
-    captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 6, payloadWord: 1 }] }]);
+    captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 21, payloadWord: 1 }] }]);
   assert.deepEqual(deviceLimitProblems(game), []);
   assert.match(deviceLimitProblems(game, true)[0].message,
-    /records 6 input words; a device accepts at most 5 \(8 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
+    /records 21 input words; a device accepts at most 20 \(23 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
 
-  const counted = `import { DeviceClass, object, local, definePackage } from AUTHORING;
-const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
+  // The counter is global: a merge action writes global state only (remoteReconciliation "never").
+  const counted = `import { DeviceClass, object, local, global, definePackage } from AUTHORING;
+const player = new DeviceClass("player", { state: object({ n: global.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
 const add = player.state.n.add(1);
 player.registerEvent("add", player.state.n.atLeast(0), add, add);
 `;

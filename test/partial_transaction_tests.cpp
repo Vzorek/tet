@@ -193,7 +193,7 @@ struct Device {
                                                                                       .neighbors = plan});
         outbox = std::make_unique<partial::Outbox>();
         play = std::make_unique<Play>(*game, *journal, *carrier, *outbox);
-        play->sensors = &sensors;
+        play->interactions().sensors = &sensors;
         play->initiators = initiators ? initiators : directory.initiators(type);
         play->open(run, owner,
                    {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(owner)}, .run_seed = 9});

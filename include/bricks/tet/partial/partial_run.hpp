@@ -5,6 +5,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/roster.hpp"
 #include "bricks/tet/partial/timeline_events.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/root_play.hpp"
@@ -114,10 +115,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!class_index)
             throw HardError(Error::Setup, "unknown assigned class");
 
-        const auto plan = carrier_plan(*index, *class_index, setup);
+        const auto plan = carrier_plan(*index, *class_index, setup, m_resident.mac, m_resident.device_type);
 
         // Before this device's own engine, so that at most one more is loaded at a time.
-        learn_classes(*index, code, *class_index);
+        m_roster.learn_heard(*index, code, *class_index);
 
         m_game = bayou::load_class<Game>(*index, code, *class_index,
                                          index->adapter_range(*class_index, m_resident.device_type), Game::arena_bytes);
@@ -286,114 +287,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const std::unique_ptr<LocalPlay>& m_play;
     };
 
-    /// The setup as the state carrier reads it: owners by MAC, and the neighborhood fields of each owner's class.
-    class Roster final : public StateCarrier::Directory {
-      public:
-        Roster(const Setup& setup, const PackageIndex* index) {
-            std::vector<const Setup::Entry*> entries;
-
-            for (const auto& entry : setup.entries)
-                entries.push_back(&entry);
-
-            std::sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->mac < b->mac; });
-
-            // Owner ids are positions by MAC plus two, as in games with a full root.
-            for (std::size_t i = 0; i < entries.size(); ++i)
-                m_owners.push_back({.mac = entries[i]->mac,
-                                    .owner = static_cast<std::uint32_t>(i + 2),
-                                    .class_name = entries[i]->class_name,
-                                    .class_index = index ? index->find_class(entries[i]->class_name) : std::nullopt});
-        }
-
-        std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-            for (const auto& entry : m_owners) {
-                if (entry.mac == mac)
-                    return entry.owner;
-            }
-
-            return std::nullopt;
-        }
-
-        std::optional<std::size_t> class_of(std::uint32_t owner) const override {
-            if (owner < 2 || owner - 2 >= m_owners.size())
-                return std::nullopt;
-
-            return m_owners[owner - 2].class_index;
-        }
-
-        std::optional<std::uint32_t> neighborhood_code(std::uint32_t owner, std::uint8_t index) const override {
-            if (owner < 2 || owner - 2 >= m_owners.size())
-                return std::nullopt;
-
-            const auto& name = m_owners[owner - 2].class_name;
-
-            for (const auto& field : m_fields) {
-                if (field.class_name == name && field.index == index)
-                    return field.code;
-            }
-
-            return std::nullopt;
-        }
-
-        std::uint32_t neighborhood_min(std::uint32_t code) const override {
-            for (const auto& field : m_fields) {
-                if (field.code == code)
-                    return field.min;
-            }
-
-            return 0;
-        }
-
-        bool knows(const std::string& class_name) const {
-            return std::any_of(m_learned.begin(), m_learned.end(),
-                               [&](const std::string& name) { return name == class_name; });
-        }
-
-        /// Records which state words of `class_name` are neighborhood values, as `LocalPlay` beacons them.
-        void learn(const std::string& class_name, const Game& game) {
-            if (knows(class_name))
-                return;
-
-            m_learned.push_back(class_name);
-
-            for (std::size_t i = 0; i < game.field_count(); ++i) {
-                const auto field = game.field(i);
-
-                if (field.scope == bayou::FieldScope::Neighborhood)
-                    m_fields.push_back({.class_name = class_name, .index = i, .code = field.code, .min = field.min});
-            }
-
-            for (std::size_t i = 0; i < game.component_count(); ++i) {
-                const auto code = game.component(i).code;
-
-                for (std::size_t t = 0; t < game.target_count(); ++t) {
-                    if (game.target(t).code == code && game.target(t).scope == bayou::FieldScope::Neighborhood)
-                        m_fields.push_back(
-                            {.class_name = class_name, .index = game.field_count() + i, .code = code, .min = 0});
-                }
-            }
-        }
-
-      private:
-        struct Owner {
-            std::uint64_t mac;
-            std::uint32_t owner;
-            std::string class_name;
-            std::optional<std::size_t> class_index;
-        };
-
-        struct Field {
-            std::string class_name;
-            std::size_t index;
-            std::uint32_t code;
-            std::uint32_t min;
-        };
-
-        std::vector<Owner> m_owners;
-        std::vector<Field> m_fields;
-        std::vector<std::string> m_learned;
-    };
-
     RunResident m_resident;
     Device& m_device;
     Airtime& m_airtime;
@@ -491,39 +384,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return count;
     }
 
-    /**
-     * Learns the neighborhood fields of every other class this device's class hears, one engine at a time, so that
-     * their advertisements can be read. A class it does not hear is never loaded.
-     */
-    void learn_classes(const PackageIndex& index, const PackageCode& code, std::size_t own) {
-        for (const auto& heard : index.classes[own].hears) {
-            const auto& name = index.classes[heard.class_index].name;
-
-            if (heard.class_index == own || m_roster.knows(name))
-                continue;
-
-            const auto game = bayou::load_class<Game>(index, code, heard.class_index, std::nullopt, Game::arena_bytes);
-            m_roster.learn(name, *game);
-        }
-    }
-
-    /**
-     * What this device's class advertises and hears, from the package, its neighbor table sized from the setup.
-     * @throws HardError With `Error::Setup` if the table outgrows `device_limits::neighborhood_bytes`.
-     */
-    StateCarrier::Plan carrier_plan(const PackageIndex& index, std::size_t own, const Setup& setup) const {
-        const auto& advertises = index.classes[own].advertises;
-        StateCarrier::Plan plan{.advertise_ms = advertises ? advertises->period_ms : 0,
-                                .neighbors =
-                                    neighborhood_plan(index, own, setup, m_resident.mac, m_resident.device_type)};
-
-        if (!fits(plan.neighbors))
-            throw HardError(Error::Setup, "the neighbor table of " + std::to_string(plan.neighbors.capacity) +
-                                              " devices outgrows this device's RAM budget");
-
-        return plan;
-    }
-
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
     void open(std::uint32_t run, const Session& session, const Setup& setup, const Setup::Entry& own,
               const PackageIndex& index) {
@@ -558,9 +418,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
                 m_local->initiators = initiators(index, *index.find_class(own.class_name), setup);
-                m_local->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
+                m_local->interactions().game_time = [this](std::uint64_t local_ms) {
+                    return m_device.game_time_at(local_ms);
+                };
                 m_local->clock = [this](std::uint64_t local_ms) { return m_device.carried(local_ms); };
-                m_local->sensors = &m_sensors;
+                m_local->interactions().sensors = &m_sensors;
                 m_local->open(run, owner, context, external);
 
                 // The newest `C` may be the newest clock save.

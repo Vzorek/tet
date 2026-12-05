@@ -64,6 +64,10 @@ template <class Game = JsGame<>, std::size_t Classes = 32> class LoadedGames {
         return *m_classes[class_id - 1];
     }
 
+    bool contains(std::uint32_t class_id) const {
+        return class_id != 0 && class_id <= Classes && m_classes[class_id - 1];
+    }
+
     /// Loaded classes.
     std::size_t size() const {
         return m_size;

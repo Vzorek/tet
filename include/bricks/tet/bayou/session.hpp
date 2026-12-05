@@ -23,6 +23,11 @@ inline constexpr std::size_t session_window = device_limits::window;
 inline constexpr std::size_t session_worst_case_operations =
     DeviceJournal::worst_case_operations(device_limits::fields, device_limits::targets, device_limits::seals);
 static_assert(session_worst_case_operations >= 16, "device limits leave too few worst-case operations");
+static_assert(NativeJournal<device_limits::members, device_limits::payload_words + 1, device_limits::checkpoint_bytes,
+                            SessionGame::setup_words>::worst_case_operations(device_limits::fields,
+                                                                             device_limits::targets,
+                                                                             device_limits::seals) < 16,
+              "payload_words is the largest payload that leaves 16 worst-case operations");
 static_assert(session_window >= session_worst_case_operations, "the slots must hold every worst-case operation");
 
 using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, device_limits::members, session_window,
@@ -55,6 +60,13 @@ struct OwnerSessionConfig {
      * time `now`; empty while run control does not yet cover `created`. Unset: nothing is skipped.
      */
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
+    /**
+     * Authority of a class whose local effects are final: the committed values its events' global reads take when
+     * they are judged at commit (`JsGame::judge`). Null: no event reads another owner's global value.
+     */
+    const Reads* committed = nullptr;
+    /// The device's own history: the global values it heard published, which its events' global reads record.
+    const Reads* heard = nullptr;
 };
 
 /** One owner history. Root implementations supply archival storage; other devices use the device journal. */
@@ -101,6 +113,8 @@ class OwnerSession {
     virtual std::uint32_t holds() const {
         return 0;
     }
+    /// While `on`, the peer's new operations wait unacknowledged (`Replica::hold_peers`).
+    virtual void hold_peers(bool) {}
     virtual std::optional<std::string> render(bool paused, DeviceTime, const std::optional<Guest>& guest) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
@@ -116,9 +130,13 @@ template <class Journal> class JournalSession : public OwnerSession {
           m_replica(config.epoch, config.local, game.application(), game.targets(), config.commitment, Journal::persist,
                     &m_journal),
           m_link(config.epoch, config.local, config.class_id, config.timing), m_can_forget(config.can_forget),
-          m_eviction_context(config.eviction_context), m_discard_paused(config.discard_paused) {
+          m_eviction_context(config.eviction_context), m_discard_paused(config.discard_paused),
+          m_committed(config.committed), m_heard(config.heard) {
         if (m_game.records_creation() && m_discard_paused)
             m_replica.bind_discard(discard, this);
+
+        if (m_game.splits() && config.local == config.epoch.authority)
+            m_replica.bind_judge(judge, this);
 
         m_replica.bind_room(Journal::room);
 
@@ -131,7 +149,7 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 
     bool input(const std::string& event, TimePoint now, DeviceTime time) override {
-        const auto payload = m_game.input(event, m_replica.view(), time);
+        const auto payload = m_game.input(event, m_replica.view(), time, std::nullopt, m_heard);
         return payload && append(m_game.record(*payload, time.game, now), now) == Result::Applied;
     }
 
@@ -144,7 +162,15 @@ template <class Journal> class JournalSession : public OwnerSession {
         if (!m_replica.current())
             return std::nullopt;
 
-        const auto payload = m_game.due(m_replica.view(), game_time);
+        std::optional<SessionGame::Payload> payload;
+
+        // Its reads are this device's: a due event that reads nothing it heard is refused, as is a failed poll.
+        try {
+            payload = m_game.due(m_replica.view(), game_time, m_heard);
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+
         if (!payload)
             return std::nullopt;
 
@@ -183,6 +209,10 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     void stream(bool on) override {
         m_link.optimistic(on);
+    }
+
+    void hold_peers(bool on) override {
+        m_replica.hold_peers(on);
     }
 
     void uplinked(bool on) override {
@@ -248,9 +278,24 @@ template <class Journal> class JournalSession : public OwnerSession {
     void* m_eviction_context;
     std::function<std::optional<bool>(TimePoint, TimePoint)> m_discard_paused;
     std::optional<Refusal> m_refused;
+    const Reads* m_committed;
+    const Reads* m_heard;
+
+    static bool judge(void* context, const SessionGame::State& state, const SessionReplica::OperationType& operation,
+                      const ExecutionContext& execution) {
+        auto& session = *static_cast<JournalSession*>(context);
+        return session.m_game.judge(state, operation.payload, execution, session.m_committed);
+    }
 
     static std::optional<bool> discard(void* context, const SessionReplica::OperationType& operation, TimePoint now) {
         auto& session = *static_cast<JournalSession*>(context);
+
+        // The root's own operations in a device's history are made only while paused, under remoteReconciliation
+        // "duringPause" (tet/docs/neighborhood-interactions.md#remote-reconciliation): a pause does not skip them.
+        if (operation.id.origin == session.m_replica.local_origin() &&
+            session.m_game.reconciliation() == Reconciliation::DuringPause)
+            return false;
+
         const auto created = session.m_game.created(operation.payload);
         return created ? session.m_discard_paused(*created, now) : std::optional(false);
     }

@@ -1,9 +1,12 @@
 #include "bricks/tet/bayou/replica.hpp"
+#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/owner_link.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <source_location>
+#include <vector>
 
 namespace {
 using namespace bricks::tet::bayou;
@@ -37,9 +40,9 @@ constexpr Application<unsigned, Payload> app{
 
 static_assert(link_datagram_bytes == max_datagram_bytes);
 static_assert(OwnerLink<25>::max_packet_bytes <= link_datagram_bytes);
-// With the link envelope, 278 words of two members' operations fill the datagram exactly; one more would not fit.
-static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_packet_bytes == link_datagram_bytes);
-static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_operation_bytes + 5 > link_datagram_bytes);
+// With the link envelope, two members' operations of 277 words (and their word count) fit the datagram; 278 would not.
+static_assert(Envelope::header_bytes + PacketCodec<2, 277>::max_packet_bytes <= link_datagram_bytes);
+static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_operation_bytes > link_datagram_bytes);
 
 std::span<const std::uint8_t> frame(Scratch& scratch, const Store::OperationType& operation, LinkAddress address,
                                     std::uint32_t epoch = alpha_epoch.epoch) {
@@ -178,7 +181,58 @@ void reject_unusable_poll_inputs() {
 }
 } // namespace
 
+/**
+ * A full-root event's payload, 23 words, travels as its word count and its words up to the last that is not zero: it
+ * round-trips whole or short, and a frame whose last carried word is zero, or that carries more words than the payload
+ * holds, is refused.
+ */
+void payloads_travel_trimmed() {
+    using Codec = PacketCodec<2, device_limits::payload_words>;
+    using Record = Codec::Record;
+    const Codec codec(alpha_epoch.epoch);
+    Scratch scratch{};
+
+    const auto round_trip = [&](const Record& record) {
+        const auto size = codec.encode(record, scratch);
+        require(size.has_value(), "the operation encodes");
+        const auto decoded = codec.decode(std::span(scratch).first(*size));
+        require(decoded && std::get<Record>(*decoded).payload == record.payload, "and decodes to the same payload");
+        return *size;
+    };
+
+    Record record{};
+    record.id = {.origin = 1, .sequence = 1};
+    record.timestamp = 10;
+    record.payload[0] = 5;
+    const auto small = round_trip(record);
+
+    for (std::size_t i = 0; i < device_limits::payload_words; ++i)
+        record.payload[i] = 0xffffffffu - static_cast<std::uint32_t>(i);
+
+    const auto full = round_trip(record);
+    require(full == small + 5 * device_limits::payload_words - 1, "every further word costs its own bytes");
+
+    // A last carried word of zero, or a word count past the payload, is no operation.
+    record.payload = {};
+    record.payload[0] = 5;
+    record.payload[1] = 0x55;
+    const auto size = *codec.encode(record, scratch);
+    std::vector<std::uint8_t> bytes(scratch.begin(), scratch.begin() + size);
+    const std::array<std::uint8_t, 3> carried{2, 5, 0x55};
+    const auto at = std::search(bytes.begin(), bytes.end(), carried.begin(), carried.end()) - bytes.begin();
+    require(at < static_cast<std::ptrdiff_t>(size), "the count, then the carried words");
+    require(codec.decode(bytes).has_value(), "as encoded it decodes");
+    bytes[at + 2] = 0;
+    require(!codec.decode(bytes), "a trailing zero word is refused");
+    bytes[at + 2] = 0x55;
+    bytes[at] = device_limits::payload_words + 1;
+    require(!codec.decode(bytes), "more words than the payload holds are refused");
+    std::cout << "payload " << device_limits::payload_words << " words: " << small << " B with one word, " << full
+              << " B whole\n";
+}
+
 int main() {
+    payloads_travel_trimmed();
     reject_mismatched_address_before_replay();
     share_airtime_across_independent_links();
     reject_unusable_poll_inputs();

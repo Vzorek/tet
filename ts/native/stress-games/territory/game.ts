@@ -401,4 +401,4 @@ station.registerEvent("recordProduction", station.state.productionRuns.add(1));
 station.registerEvent("reportShipment", root.state.shipmentsDelivered.add(1));
 station.registerEvent("readyRailDepot", station.state.railDepotReady.raise());
 
-export default definePackage({ root: "full", classes: [root, player, station] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });

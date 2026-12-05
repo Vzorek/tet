@@ -160,7 +160,7 @@ export default definePackage({ classes: [player] });\n`);
 
   const full = await build(`const other = new DeviceClass("other", { state: object({ score: global.number(0) }) });
 ${player}player.registerEvent("hit", player.state.health.atLeast(1), player.state.health.subtract(1), player.state.health.subtract(1));
-export default definePackage({ classes: [other, player] });\n`);
+export default definePackage({ remoteReconciliation: "always", classes: [other, player] });\n`);
   const [derived] = full.found.filter(item => item.code === 1010);
   assert.match(derived.text, /a game with a full root: it has global field "score"/);
   assert.equal(derived.at, "global.number(0)");
@@ -169,16 +169,16 @@ export default definePackage({ classes: [other, player] });\n`);
   // Partial-root-only constructs in a game derived to need a full root are errors, naming what made it full.
   const mixed = await build(`${player}player.registerEvent("hit", player.state.health.atLeast(1), player.state.health.subtract(1), player.state.health.subtract(1));
 player.registerEvent("heal", player.state.health.add(1));
-export default definePackage({ classes: [player] });\n`);
+export default definePackage({ remoteReconciliation: "always", classes: [player] });\n`);
   assert.deepEqual(errors(mixed.found).map(item => [item.at, item.text]), [[
     'player.registerEvent("heal", player.state.health.add(1))',
-    'Event "heal" without a merge action needs a game with a partial root, but the merge action of event "hit" makes this package full-root.',
+    'Event "heal" without a merge action needs remoteReconciliation: "never" or a game with a partial root: under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.',
   ]]);
 
   // Declared roots print no derivation.
   for (const root of ["partial", "full"]) {
     const declared = await build(`${player}player.registerEvent("hit", player.state.health.atLeast(1), player.state.health.subtract(1), player.state.health.subtract(1));
-export default definePackage({ root: "full", classes: [player] });\n`.replace('"full"', `"${root}"`));
+export default definePackage({ root: "${root}"${root === "full" ? ', remoteReconciliation: "always"' : ""}, classes: [player] });\n`);
     assert.equal(declared.found.filter(item => item.code === 1010).length, 0, root);
   }
 });
@@ -231,12 +231,12 @@ test("reads and writes of another class's fields are refused in any game (GAME10
 test("atMost and LVar thresholds stay where one writer or growth makes them last", async () => {
   // atMost: a device's own field, in games with a partial or a full root alike; a game with a full root runs it since step 8.
   const full = await build(`${player}player.registerEvent("low", player.state.health.atMost(5), player.state.health.add(1), player.state.health.add(1));
-export default definePackage({ root: "full", classes: [player] });\n`);
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`);
   assert.deepEqual(errors(full.found).map(item => item.text), []);
   // An LVar threshold in a device event of a game with a full root stays partial-root only.
   const threshold = await build(`const root = new DeviceClass("root", { state: object({ alarms: environment.GCounter() }) }, { singleton: true });
 ${player}player.registerEvent("alarmed", root.state.alarms.atLeast(3), player.state.health.set(1), player.state.health.set(1));
-export default definePackage({ root: "full", classes: [root, player] });\n`);
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });\n`);
   assert.match(errors(threshold.found).map(item => item.text).join("\n"),
     /An LVar threshold guard needs a game with a partial root; this package declares root: "full"/);
   // LVar reads are atLeast only: the type has no atMost.

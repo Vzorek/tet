@@ -182,7 +182,7 @@ const randomClass = (captures: string, value = "rolls.damage", registration = "r
   ${extra}
   const hit = sequence(player.state.health.subtractClamped(${value}), player.state.gold.add(rolls.loot.at(0)));
   player.registerEvent("hit", ${registration}, player.state.health.atLeast(1), hit, hit);
-  export default definePackage({ root: "full", classes: [player] });
+  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
 `;
 const randomMap = '{ damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }';
 
@@ -216,7 +216,7 @@ test("addClamped lowers to the reference backend's AddClamped update, numeric co
   const player = new DeviceClass("player", object({ health: local.number({ min: 0, max: 100 }, 50) }));
   player.registerEvent("heal", player.state.health.atLeast(1), player.state.health.addClamped(30),
     player.state.health.addClamped(30));
-  export default definePackage({ root: "full", classes: [player] });`);
+  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
     assert.equal(result.files.length, 2, diagnostics(result));
     const header = await readFile(join(generated, "game.hpp"), "utf8");
     assert.match(header, /\.update = Update::AddClamped, \.value = 30u/);
@@ -256,18 +256,18 @@ test("device class rejects forged stable actions and dynamic registrations", asy
     for (const source of [
       `const p = new DeviceClass("p", object({health: local.number(100)}));
        p.registerEvent("bad", p.state.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
-       export default definePackage({ root: "full", classes: [p] });`,
+       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
       `const p = new DeviceClass("p", object({flag: global.Flag()}));
-       if (true) p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", classes: [p] });`,
+       if (true) p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
       `const p = new DeviceClass("p", object({flag: global.Flag()}));
-       p.registerEvent("bad", p.state.flag.raise()); p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", classes: [p] });`,
+       p.registerEvent("bad", p.state.flag.raise()); p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
     ]) {
       const output = await build(source);
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
     const stable = await build(`const p = new DeviceClass("p", object({visits: global.GCounter()}));
-      p.registerEvent("visit", p.state.visits.add(1)); export default definePackage({ root: "full", classes: [p] });`);
+      p.registerEvent("visit", p.state.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
     assert.equal(stable.result.files.length, 2, diagnostics(stable.result));
     assert.match(await readFile(join(stable.generated, "game.hpp"), "utf8"), /Authorization::Unconditional/);
   });
@@ -283,7 +283,7 @@ test("capture constants stay distinct for underscore-containing event and captur
       p.registerEvent("a_b", x, p.state.value.atLeast(0), p.state.value.add(x.c), sequence());
       p.registerEvent("a", y, p.state.value.atLeast(0), p.state.value.add(y.b_c), sequence());
       p.registerEvent("a_", p.state.value.atLeast(0), sequence(), sequence());
-      export default definePackage({ root: "full", classes: [p] });
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });
     `);
     assert.equal(output.result.files.length, 2, diagnostics(output.result));
     const header = await readFile(join(output.generated, "game.hpp"), "utf8");

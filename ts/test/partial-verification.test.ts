@@ -256,7 +256,7 @@ root.registerEvent("end", root.state.open.atLeast(1), sequence(root.state.open.s
 const p = new DeviceClass("p", { state: object({ hp: local.number({ min: 0, max: 9 }, 9), x: local.number({ min: 0, max: 9 }, 0) }) });
 p.registerEvent("hit", p.state.hp.atLeast(1), p.state.x.set(1), p.state.x.set(1));
 ${reaction}
-export default definePackage({ root: "full", classes: [root, p] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, p] });
 `;
   const quiet = await build(source("p.on(done, p.state.x.set(2));"));
   assert.equal(quiet.byName.get("p.hit")!.preconditionStability.status, "proven");

@@ -215,8 +215,8 @@ void small_events_fill_the_checkpoint() {
     const auto admitted = fill(device, [](std::size_t) { return small_payload(); });
     const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
     require(admitted == predicted(device, admitted, 1), "admit exactly what the checkpoint holds");
-    require(admitted == 89, "small events: 89 operations");
-    require(small.record == 22 && small.reserve == 15, "a small event costs its 22-byte record and 15-byte commit");
+    require(admitted == 103, "small events: 103 operations");
+    require(small.record == 17 && small.reserve == 15, "a small event costs its 17-byte record and 15-byte commit");
     require(device.replica().retained_operations() == admitted, "every admitted operation is retained");
     require(device.charged() <= limits::checkpoint_bytes &&
                 device.charged() + small.record + small.reserve > limits::checkpoint_bytes,
@@ -248,7 +248,7 @@ void mixed_events_are_counted_at_their_size() {
     const auto large = cost_of(*device.replica().operation({.origin = 1, .sequence = 3}));
     require(large.record > small.record + 30, "large events are larger");
     require(admitted == predicted(device, admitted, 3), "admit exactly what the checkpoint holds of mixed sizes");
-    require(admitted == 69, "mixed events: 69 operations");
+    require(admitted == 47, "mixed events: 47 operations");
 
     commit_from_root(device, static_cast<std::uint32_t>(admitted));
     require(device.journal().compact(device.replica(), device.replica().progress().committed,

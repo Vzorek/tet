@@ -107,10 +107,19 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
     using Packet = std::variant<Progress<Members>, Record, Commit, Watermark>;
     using StableResolver = std::optional<StableContribution> (*)(const WordPayload<Words>&);
 
+    /// Bytes of the varint of `value`.
+    static constexpr std::size_t number_bytes(std::size_t value) {
+        std::size_t bytes = 1;
+        for (; value >= 128; value >>= 7)
+            ++bytes;
+
+        return bytes;
+    }
+
     // Each number is at most five bytes. Include the most expensive stable
-    // authorization, the sparse dependencies' mask and the epoch header.
+    // authorization, the sparse dependencies' mask, the payload's word count and the epoch header.
     static constexpr std::size_t max_operation_bytes =
-        6 + 6 + 5 + 1 + 5 * Members + 5 * Words + 1 + 1 + 1 + 5 + 1 + 5 + 5 + 1;
+        6 + 6 + 5 + 1 + 5 * Members + number_bytes(Words) + 5 * Words + 1 + 1 + 1 + 5 + 1 + 5 + 5 + 1;
     static constexpr std::size_t max_watermark_bytes = 1 + 5 + 1 + 5 + 5;
     static constexpr std::size_t max_commit_bytes = 1 + 5 + 5 + 1 + 5;
     static constexpr std::size_t max_progress_bytes = 6 + 5 + 10 * Members;
@@ -283,8 +292,16 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
             if (dependency != 0 && !writer.number(dependency))
                 return false;
 
-        for (const auto word : value.payload)
-            if (!writer.number(word))
+        // The payload as long as its content: its words up to the last that is not zero.
+        std::size_t words = value.payload.size();
+        while (words > 0 && value.payload[words - 1] == 0)
+            --words;
+
+        if (!writer.number(static_cast<std::uint32_t>(words)))
+            return false;
+
+        for (std::size_t i = 0; i < words; ++i)
+            if (!writer.number(value.payload[i]))
                 return false;
 
         if (m_resolve_stable) {
@@ -313,9 +330,17 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
             if ((mask & (1u << i)) != 0 && (!reader.number(value.dependencies[i]) || value.dependencies[i] == 0))
                 return false;
 
-        for (auto& word : value.payload)
-            if (!reader.number(word))
+        // The words after those it carries are zero; a last word of zero is not the shortest encoding.
+        std::uint32_t words = 0;
+        if (!reader.number(words) || words > Words)
+            return false;
+
+        for (std::size_t i = 0; i < words; ++i)
+            if (!reader.number(value.payload[i]))
                 return false;
+
+        if (words > 0 && value.payload[words - 1] == 0)
+            return false;
 
         std::uint8_t mode = 0;
         if (!reader.byte(mode))
@@ -352,12 +377,15 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
         return stable && *stable == value.stable;
     }
 
-    /// A discarded commit sets the origin byte's top bit, so it costs no byte more than a kept one.
+    /// A discarded commit sets the origin byte's top bit, a dropped one the next, so neither costs a byte more than a
+    /// kept one.
     static constexpr std::uint8_t discarded_bit = 0x80;
-    static_assert(Members < discarded_bit);
+    static constexpr std::uint8_t dropped_bit = 0x40;
+    static_assert(Members < dropped_bit);
 
     static bool write(detail::PacketWriter& writer, const Commit& value) {
-        const auto origin = static_cast<std::uint8_t>(value.id.origin | (value.discarded ? discarded_bit : 0));
+        const auto origin = static_cast<std::uint8_t>(value.id.origin | (value.discarded ? discarded_bit : 0) |
+                                                      (value.dropped ? dropped_bit : 0));
         return value.position < std::numeric_limits<std::uint32_t>::max() && writer.number(value.position) &&
                value.id.origin < Members && value.id.sequence != 0 && writer.byte(origin) &&
                writer.number(value.id.sequence);
@@ -370,7 +398,8 @@ template <std::size_t Members, std::size_t Words> class PacketCodec {
             return false;
 
         value.discarded = (origin & discarded_bit) != 0;
-        value.id.origin = static_cast<Origin>(origin & ~discarded_bit);
+        value.dropped = (origin & dropped_bit) != 0;
+        value.id.origin = static_cast<Origin>(origin & ~(discarded_bit | dropped_bit));
         return value.id.origin < Members && reader.number(value.id.sequence) && value.id.sequence != 0;
     }
 

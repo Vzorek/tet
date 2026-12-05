@@ -15,9 +15,12 @@ inline constexpr std::size_t fields = 64;
 inline constexpr std::size_t targets = 8;
 /// Events of one class.
 inline constexpr std::size_t events = 64;
-/// Words of one event payload: the event code plus up to seven recorded input words. Every window slot stores this
-/// many words; variable-size storage would change only this constant and the RAM of a window slot.
-inline constexpr std::size_t payload_words = 8;
+/// Words of one event payload of a game with a full root: the event code plus up to 22 recorded words (inputs, reads,
+/// times). Sized from the journal record: one compact checkpoint, a single Chronicler record of `checkpoint_bytes`,
+/// must still hold 16 operations whose every word takes five bytes (`session.hpp` asserts it); 24 words would leave
+/// 15. A datagram would allow about 275. Frames and records carry a payload only as far as its last word that is not
+/// zero, but every window slot stores this many words. See tet/docs/runtime.md#device-limits.
+inline constexpr std::size_t payload_words = 23;
 /// Capture definitions of one class over all its events.
 inline constexpr std::size_t captures = 64;
 /// Words of one partial-root runtime record after its code: recorded inputs, reads and game time, a reaction's data or

@@ -27,4 +27,6 @@ const incoming = event.capture({
 const hit = player.state.health.subtractClamped(incoming.damage);
 player.registerEvent("hit", incoming, player.state.health.atLeast(1), hit, hit);
 
-export default definePackage({ root: "full", classes: [root, player] });
+// The game that keeps today's whole-event replay covered: the root sends `storm` down into a player's history, which
+// only remoteReconciliation: "always" allows, and its merge actions write local fields.
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });

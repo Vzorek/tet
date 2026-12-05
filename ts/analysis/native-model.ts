@@ -56,7 +56,7 @@ export type Predicate = {
  * heard (`heard`), or a physical value the device's poll function reported (`physical`).
  */
 export type ObservationKind =
-  | "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard" | "physical";
+  | "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard" | "physical" | "global";
 /** A neighbor binding's test of an advertised value: field `code` (owner class × 65536 + field code) in `min`..`max`. */
 export type NeighborCondition = { code: number; min: number; max: number };
 /**
@@ -191,6 +191,11 @@ export interface PackageMetadata {
   allowPause?: boolean;
   pausedEvents?: "discard";
   /**
+   * Whether the root may reconcile local state (games with a full root; tet/docs/neighborhood-interactions.md#remote-reconciliation).
+   * Absent means `"never"`, the only setting of a game with a partial root.
+   */
+  remoteReconciliation?: RemoteReconciliation;
+  /**
    * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
    * (tet/docs/partial-root-games.md#1-authoring-api). Until the partial-root runtime replaces solo mode, the package's root byte
    * still follows `NativeGame.requiredRoot`.
@@ -207,6 +212,7 @@ export interface GuestClass {
   stateOnly: string[];
   node: ts.Node;
 }
+export type RemoteReconciliation = "never" | "duringPause" | "always";
 export interface NativeGame {
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;

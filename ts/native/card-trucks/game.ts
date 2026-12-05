@@ -35,6 +35,8 @@ truck.registerEvent("inspect", truck.state.inspections.atLeast(0), inspected, in
 
 export default definePackage({
   root: "full",
+  // Card visits reach the root as reports in the host's history, which replays whole events.
+  remoteReconciliation: "always",
   classes: [box, truck],
   adapters: { box: { reader: "./box-reader.ts" }, truck: { reader: "./truck-reader.ts" } },
 });

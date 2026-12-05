@@ -128,3 +128,12 @@ Compiler tests check numeric lowering, capture-map reordering, type/capture scop
 limits and rejection of dynamic code, duplicate registration and casts that
 attempt to claim stable effects. Native code does not infer a permanent effect
 merely because its random operands are deterministic.
+
+## Remote reconciliation
+
+The game keeps `remoteReconciliation: "always"` because it is built by the native
+reference backend (`bayou_capture_game_tests` includes the generated C++ tables), which
+replays each event whole and builds only `"always"` packages: its generated
+application has no final and tentative parts, no commit verdict and no judge on the
+root. Its events would read the same under `"never"` without their merge actions
+(every write is to the player's own fields). See [remote reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation).

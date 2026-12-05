@@ -30,6 +30,9 @@ enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 }
  * neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
  * time at which another read's value was heard (`Heard`), or a physical value the device's poll function reported
  * (`Physical`). See tet/docs/neighborhood-interactions.md#neighbor-bindings and #physical-state.
+ * A game with a full root also records a global field of a singleton class as this device heard it published
+ * (`Global`), with the owner's game time at publishing as its heard time; see
+ * tet/docs/neighborhood-interactions.md#global-reads.
  */
 enum class Observation : std::uint8_t {
     Environment = 1,
@@ -39,6 +42,7 @@ enum class Observation : std::uint8_t {
     NeighborValue = 5,
     Heard = 6,
     Physical = 7,
+    Global = 8,
 };
 
 /// Which side of a transaction a class takes: the initiator starts it, the responder answers.
@@ -97,6 +101,10 @@ struct ExecutionContext {
     std::uint32_t timestamp = 0;
     bool late = false;
     Reason reason = Reason::None;
+    /// Committed with the authority's verdict that its tentative part failed (`Commit::dropped`).
+    bool dropped = false;
+    /// Committed as skipped (`Commit::discarded`), executed only by an application that keeps final parts.
+    bool discarded = false;
     std::uint32_t epoch = 0;
     std::uint32_t origin_identity = 0;
     std::uint32_t owner_identity = 0;
@@ -144,6 +152,8 @@ template <class State, class Payload> struct Application {
     bool requires_initialization = false;
     // The final roster member identifies a one-owner or root/owner link.
     bool owner_scoped = false;
+    /// A skipped operation still applies its final part: it executes with `ExecutionContext::discarded`.
+    bool keeps_final = false;
 };
 
 template <class Payload, std::size_t Members> struct Operation {
@@ -165,8 +175,14 @@ template <std::size_t Members> struct Progress {
 struct Commit {
     std::uint32_t position = 0; // zero-based
     OperationId id{};
-    /// The authority skipped the operation: it keeps its position and identity but never executes.
+    /// The authority skipped the operation: it keeps its position and identity but never executes, or, for an
+    /// application that keeps final parts, executes only its final part.
     bool discarded = false;
+    /**
+     * The authority judged the operation's tentative part failed against the committed state: every replica applies
+     * only its final part and runs its merge action. See tet/docs/neighborhood-interactions.md#local-effects-are-final.
+     */
+    bool dropped = false;
     bool operator==(const Commit&) const = default;
 };
 

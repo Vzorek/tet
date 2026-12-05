@@ -417,4 +417,4 @@ station.registerEvent("logInspection", station.state.inspections.add(1));
 station.registerEvent("installBeacon", station.state.beaconInstalled.raise());
 station.registerEvent("fileCertification", root.state.sheltersCertified.add(1));
 
-export default definePackage({ root: "full", classes: [root, player, station] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });

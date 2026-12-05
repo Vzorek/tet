@@ -109,7 +109,7 @@ struct Resident {
         carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
                                                           partial::StateCarrier::Plan{.neighbors = chargers});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
-        play->sensors = sensors;
+        play->interactions().sensors = sensors;
         play->merging = merging;
         play->clock = [](std::uint64_t now) { return static_cast<std::uint32_t>(now + 500'000); };
         play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
@@ -273,31 +273,31 @@ void polling(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
 
     {
         Resident r(load, flash, true, &sensors);
-        require(r.tick(0) == 0 && r.play->_polls == 0, "nothing polled at open");
+        require(r.tick(0) == 0 && r.play->interactions()._polls == 0, "nothing polled at open");
 
         // `check` reads the battery: one poll, clamped to 100 and recorded.
         require(r.play->input("check", {.now = 100, .game = 100}) == Play::Result::Applied, "check applies");
-        require(r[Cell] == 100 && r.play->_polls == 1, "clamped to the field's maximum");
+        require(r[Cell] == 100 && r.play->interactions()._polls == 1, "clamped to the field's maximum");
         require(r.events().back().second.front() == 100, "the clamped value is recorded");
 
         // The fire and idle ticks read the trigger each second; nothing updated, so nothing is polled again.
         for (std::uint64_t at = 1000; at <= 3000; at += 1000)
             r.tick(at);
 
-        require(r.play->_polls == 1, "no poll without an update");
+        require(r.play->interactions()._polls == 1, "no poll without an update");
         require(r[Shots] == 0 && r[Charge] == 57, "only drains while the trigger is up");
 
         // A press the hardware does not report through update() is not seen.
         sensors.set("button", 1, true);
         r.tick(4000);
-        require(r.play->_polls == 1 && r[Shots] == 0, "a quiet change is not polled");
+        require(r.play->interactions()._polls == 1 && r[Shots] == 0, "a quiet change is not polled");
 
         // Updated: the next firing polls, and the pack fires.
         sensors.set("button", 1);
-        require(r.tick(5000) == 2 && r.play->_polls == 2, "one poll for both ticks of the period");
+        require(r.tick(5000) == 2 && r.play->interactions()._polls == 2, "one poll for both ticks of the period");
         require(r[Shots] == 1 && r[Beam] == 1 && r[Charge] == 56 - 1 - 5, "fire at 5 s");
         r.tick(6000);
-        require(r.play->_polls == 2 && r[Shots] == 2, "held: fires again without polling");
+        require(r.play->interactions()._polls == 2 && r[Shots] == 2, "held: fires again without polling");
 
         // Released, below the range: the battery clamps to 0.
         sensors.set("button", 0);
@@ -305,21 +305,22 @@ void polling(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
         r.tick(7000);
         require(r[Beam] == 0 && r[Shots] == 2, "idle when released");
         require(r.play->input("check", {.now = 7100, .game = 7100}) == Play::Result::Applied, "check");
-        require(r[Cell] == 0 && r.play->_polls == 3, "clamped to the field's minimum, polled once since the update");
+        require(r[Cell] == 0 && r.play->interactions()._polls == 3,
+                "clamped to the field's minimum, polled once since the update");
 
         // The storm warning: its reaction reads the battery, recorded after the timeline event's data.
         sensors.set("battery", 30);
         const std::array level{std::uint32_t{4}};
         require(r.play->timeline_event(1, storm, level, {.now = 7500, .game = 7500}) == Play::Result::Applied,
                 "a timeline event");
-        require(r[Shielded] == 1 && r.play->_polls == 4, "shielded at 30 %");
+        require(r[Shielded] == 1 && r.play->interactions()._polls == 4, "shielded at 30 %");
         require((r.last_timeline_event() == std::vector<std::uint32_t>{4, 30}),
                 "the L record holds data, then the battery");
     }
 
     // Replay with no hardware at all: polling would fail, so the state shows that nothing polled.
     Resident again(load, flash, false, nullptr);
-    require(again.play->_polls == 0, "replay never polls");
+    require(again.play->interactions()._polls == 0, "replay never polls");
     require(again[Cell] == 0 && again[Shots] == 2 && again[Shielded] == 1, "replay uses the recorded values");
 }
 

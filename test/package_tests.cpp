@@ -147,11 +147,21 @@ void malformed_packages() {
     require(refusal([&] { decode_package_index(old); }) == "rebuild this game: package version 3 is no longer playable",
             "superseded versions must be rebuilt");
 
-    // The pause byte follows the name and revision: 1 is pausable, other values are invalid.
+    // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 1 during a
+    // pause, 2 always); other values are invalid.
     auto pausable = bytes;
     pausable[2 + 2 + 6 + 4] = 1;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
-    pausable[2 + 2 + 6 + 4] = 2;
+    require(decode_package_index(pausable).reconciliation == Reconciliation::Never, "never by default");
+    pausable[2 + 2 + 6 + 4] = 3;
+    require(decode_package_index(pausable).allow_pause &&
+                decode_package_index(pausable).reconciliation == Reconciliation::DuringPause,
+            "reconciled during a pause");
+    pausable[2 + 2 + 6 + 4] = 4;
+    require(!decode_package_index(pausable).allow_pause &&
+                decode_package_index(pausable).reconciliation == Reconciliation::Always,
+            "always reconciled");
+    pausable[2 + 2 + 6 + 4] = 6;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "pause byte");
 
     const auto rejects = [&](const std::function<void(PackageSpec&)>& change, const std::string& message) {
@@ -159,6 +169,11 @@ void malformed_packages() {
         change(spec);
         return refusal([&] { decode_package_index(test::encode_package(spec)); }) == message;
     };
+    require(rejects([](PackageSpec& spec) {
+                spec.execution = Package::Execution::Partial;
+                spec.reconciliation = Reconciliation::Always;
+            }, "a game with a partial root reconciles nothing"),
+            "only a game with a full root may relax remote reconciliation");
 
     require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
             "a device adapter for a class index past the classes");

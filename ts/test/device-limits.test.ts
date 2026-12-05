@@ -56,7 +56,7 @@ test("a class at every device limit fits, one more of each is refused", () => {
   assert.deepEqual(messages({ events: deviceLimits.events + 1 }), ["Class player has 65 events; a device accepts at most 64"]);
   assert.deepEqual(messages({ captures: deviceLimits.captures }), ["Class player has 65 captures in all events; a device accepts at most 64"]);
   assert.deepEqual(messages({ words: deviceLimits.payloadWords }), [
-    "Event player.e0 records 8 input words; a device accepts at most 7 (8 payload words, one of them the event code)",
+    "Event player.e0 records 23 input words; a device accepts at most 22 (23 payload words, one of them the event code)",
   ]);
 });
 
@@ -68,8 +68,8 @@ test("a timed event leaves one payload word for its recorded game time", () => {
   };
   assert.deepEqual(timed(deviceLimits.payloadWords - 2), []);
   assert.deepEqual(timed(deviceLimits.payloadWords - 1), [
-    "Event player.e0 records 7 input words; a device accepts at most 6 " +
-      "(8 payload words, one of them the event code, one its recorded game time)",
+    "Event player.e0 records 22 input words; a device accepts at most 21 " +
+      "(23 payload words, one of them the event code, one its recorded game time)",
   ]);
 });
 
@@ -89,7 +89,7 @@ test("the runtime build reports an event that records too many input words at th
         const inputs = event.capture({ values: event.list(${count}, event.u32(0, 9)) });
         const set = player.state.health.set(inputs.values.at(0));
         player.registerEvent("set", inputs, player.state.health.atLeast(0), set, set);
-        export default definePackage({ root: "full", classes: [player] });
+        export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
       const result = await buildNativeGame(config, join(temp, `out-${count}`), { backend: "runtime", timeoutMs: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
@@ -100,7 +100,7 @@ test("the runtime build reports an event that records too many input words at th
     const refused = await build(deviceLimits.payloadWords);
     assert.deepEqual(refused.result.files, []);
     assert.match(refused.report,
-      /game\.ts\(\d+,\d+\): error GAME1005: Event player\.set records 8 input words; a device accepts at most 7/);
+      /game\.ts\(\d+,\d+\): error GAME1005: Event player\.set records 23 input words; a device accepts at most 22/);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

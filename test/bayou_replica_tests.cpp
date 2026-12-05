@@ -576,10 +576,44 @@ void incremental_view_matches_full_replay() {
 
 } // namespace
 
+/// An application whose events keep a final part (`apply` always runs) and whose tentative part the authority judges:
+/// a dropped one runs `reconcile` instead, as a JsGame class with final local effects does.
+bool judged_check(const State&, const char&, const bayou::ExecutionContext& context) {
+    return !context.dropped;
+}
+
+void judged_commits() {
+    constexpr bayou::Application<State, char> judged{
+        .initial = {}, .check = judged_check, .apply = apply, .reconcile = reconcile};
+    const bayou::CommitPolicy policy{.select = bayou::CommitPolicy::watermark_then_timeout, .timeout = 1};
+    Replica a(epoch, 0, judged, targets, policy), c(epoch, 2, judged, targets);
+    // The authority drops `g` (its tentative part fails on the committed state) and keeps everything else.
+    a.bind_judge(
+        [](void*, const State&, const Operation& operation, const bayou::ExecutionContext&) {
+            return operation.payload == 'g';
+        },
+        nullptr);
+
+    const auto k = submit(a, 'k', 0);
+    const auto g = submit(a, 'g', 0);
+    bayou::Commit first, second;
+    require(a.commit(10, &first) == Result::Applied && first.id == k.id && !first.dropped);
+    require(a.commit(10, &second) == Result::Applied && second.id == g.id && second.dropped && !second.discarded);
+    require(text(a.committed_view(), "k?g"));
+    require(a.view() == a.committed_view());
+
+    // Another replica executes the commit with the verdict, so both reach the same committed state.
+    require(c.receive(k, 0) == Result::Applied && c.receive(g, 0) == Result::Applied);
+    require(text(c.view(), "kg"));
+    require(c.receive(first, 0) == Result::Applied && c.receive(second, 0) == Result::Applied);
+    require(c.committed_view() == a.committed_view() && c.view() == a.view());
+}
+
 int main() {
     convergence_and_transactional_ingress();
     seals_and_commitment();
     timeout_late_and_stable();
     bounded_journal_and_resolver();
     incremental_view_matches_full_replay();
+    judged_commits();
 }

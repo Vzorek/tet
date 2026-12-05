@@ -1,0 +1,90 @@
+import {
+  definePackage, DeviceClass, object, local, neighborhood, physical, event, observe, neighbor, present,
+  all, sequence, seconds,
+} from "../authoring.js";
+
+// The charging and GhostBuster neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
+// kinds-of-root): the same neighbor table, bindings, stale reads, entering and leaving, ticks and physical state as
+// under a partial root. Neighborhood values travel on the advertisement; each event a device makes is an operation of
+// its own history, with what it read recorded in it. remoteReconciliation is "never": nothing but the device's own
+// events writes its state, so its local and neighborhood parts are final.
+//
+// A charger advertises whether it is open and how much charge a draw gives. A pack docks when an open charger comes
+// near (`arrive`) and undocks when it leaves (`depart`). It drains one charge a
+// second and recharges ten a second while an open charger is near; holding its trigger (physical) fires the beam each
+// second it has charge, releasing it turns the beam off. `draw` takes charge from the nearest open charger heard in the
+// last 10 s, `survey` notes the best level in reach if every charger it counts was heard in the last 10 s, `check`
+// copies the battery (physical) into the state. The organizer's `warn` pushes a storm, and every pack whose battery holds
+// at least 20 % shields itself.
+export const base = new DeviceClass("base", {
+  state: object({
+    storms: local.number({ min: 0, max: 1000 }, 0),
+  }),
+}, { singleton: true });
+
+export const storm = base.timelineEvent("storm", { n: event.u32(0, 1000) });
+base.registerEvent("warn", base.state.storms.atMost(999),
+  sequence(base.state.storms.add(1), storm.push({ n: base.state.storms })));
+
+export const charger = new DeviceClass("charger", {
+  state: object({
+    open: neighborhood.number({ min: 0, max: 1 }, 1),
+    level: neighborhood.number({ min: 0, max: 100 }, 10), // charge one draw gives
+  }),
+});
+charger.registerEvent("close", charger.state.open.atLeast(1), charger.state.open.set(0));
+charger.registerEvent("open", charger.state.open.atMost(0), charger.state.open.set(1));
+charger.registerEvent("boost", charger.state.level.atMost(90), charger.state.level.add(10));
+
+export const pack = new DeviceClass("pack", {
+  physical: object({
+    trigger: physical.Flag(),
+    battery: physical.number({ min: 0, max: 100 }), // percent
+  }),
+  state: object({
+    charge: local.number({ min: 0, max: 1000 }, 60),
+    beam: neighborhood.number({ min: 0, max: 1 }, 0), // advertised
+    shots: local.number({ min: 0, max: 100_000 }, 0),
+    docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
+    undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one
+    station: local.number({ min: 0, max: 65535 }, 0), // owner id of the charger last docked at
+    best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
+    cell: local.number({ min: 0, max: 100 }, 0),      // the battery when last checked
+    shielded: local.number({ min: 0, max: 1 }, 0),
+  }),
+});
+
+const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
+pack.onEnter("arrive", dock, pack.state.docked.atMost(999),
+  sequence(pack.state.docked.add(1), pack.state.station.set(dock.owner)));
+pack.onLeave("depart", dock, pack.state.undocked.atMost(999), pack.state.undocked.add(1));
+
+pack.tick("drain", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));
+const near = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
+pack.tick("recharge", seconds(1), near, all(present(near), pack.state.charge.atMost(990)),
+  pack.state.charge.addClamped(10));
+pack.tick("fire", seconds(1), all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)),
+  sequence(pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1)));
+pack.tick("idle", seconds(1), all(pack.physical.trigger.atMost(0), pack.state.beam.atLeast(1)), pack.state.beam.set(0));
+
+const plug = neighbor(charger, { where: charger.state.open.atLeast(1) });
+pack.registerEvent("draw", plug,
+  all(present(plug), plug.state.level.heardWithin(seconds(10)), pack.state.charge.atMost(900)),
+  pack.state.charge.add(plug.state.level));
+
+const around = event.capture({ level: observe.neighborhood.max(charger.state.level) });
+pack.registerEvent("survey", around, all(around.level.atLeast(1), around.level.heardWithin(seconds(10))),
+  pack.state.best.set(around.level));
+
+pack.registerEvent("check", pack.state.cell.atMost(100), pack.state.cell.set(pack.physical.battery));
+pack.on(storm, all(pack.physical.battery.atLeast(20), pack.state.shielded.atMost(0)), pack.state.shielded.set(1));
+
+export default definePackage({ classes: [base, charger, pack], root: "full", allowPause: true, pausedEvents: "discard",
+  neighborhood: {
+    advertiseEvery: seconds(1), leaveAfter: seconds(4),
+    distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in full_neighbor_schwi_tests' field
+  },
+  adapters: {
+    base: { generic: "./base-generic.ts" }, charger: { generic: "../charging/charger-generic.ts" },
+    pack: { generic: "./pack-generic.ts" },
+  } });

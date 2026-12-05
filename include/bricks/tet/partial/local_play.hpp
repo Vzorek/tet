@@ -2,6 +2,7 @@
 
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/partial/interactions.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
@@ -69,17 +70,6 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     static constexpr std::size_t snapshot_records = 256;
 
     /**
-     * The game time at device clock `local_ms`, a moment already past: when a neighbor was last heard
-     * (`Device::game_time_at`). Without it, that is the event's game time less how long ago it was heard, which counts
-     * a pause in between as play.
-     */
-    std::function<std::uint32_t(std::uint64_t local_ms)> game_time;
-
-    /// The hardware the poll function reads, and whose version says when to poll again; null without one, when an
-    /// event that reads physical state is refused.
-    const Sensors* sensors = nullptr;
-
-    /**
      * The session clock a `C` record carries when it closes at device clock `local_ms`, which counts as the clock save
      * (`Device::carried`); 0 if unknown. Without it a `C` carries 0.
      */
@@ -92,12 +82,10 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// responds to. Set before `open`.
     std::size_t initiators = 0;
 
-    std::size_t _polls = 0;     ///< Calls of the poll function, for tests.
     std::size_t _oversized = 0; ///< Snapshots skipped because they outgrew one record, for tests.
 
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
-        : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_triggers(game.triggers()),
-          m_members(m_triggers.size()), m_ticks(game.ticks()), m_next(m_ticks.size()) {
+        : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_interactions(game, carrier) {
         if (game.abi() != 2 || game.field_count() + game.component_count() > LocalRecords::state_words)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -120,26 +108,20 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_since = 0;
         m_replayed = 0;
         m_full = false;
-        m_bound.fill(0);
-        m_polled.reset();
+        m_interactions.reset();
         m_merge.reset();
         m_saved_clock = 0;
         m_exchanges = 0;
         m_book.open(initiators);
         m_reports.clear();
-        std::fill(m_next.begin(), m_next.end(), 0);
         ++m_control_version;
-
-        for (auto& members : m_members)
-            members.clear();
-
         recover();
         publish();
     }
 
     /// Hardware input through the class's device adapter.
     Result input(const std::string& event, bayou::DeviceTime time) {
-        Live reads(*this, time);
+        Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
@@ -156,7 +138,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /// The scheduled event due at this game time, if any.
     Result due(bayou::DeviceTime time) {
-        Live reads(*this, time);
+        Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
@@ -180,23 +162,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * (`merge`); otherwise each is its own event. Call it only while the run is active. Returns the firings applied.
      */
     std::size_t tick(bayou::DeviceTime time) {
-        std::vector<std::pair<std::uint64_t, std::size_t>> due;
-
-        for (std::size_t i = 0; i < m_ticks.size(); ++i) {
-            const auto period = std::uint64_t{m_ticks[i].period};
-            const auto at = time.game / period * period;
-
-            if (m_next[i] == 0)
-                m_next[i] = at + period;
-
-            if (m_next[i] > time.game)
-                continue;
-
-            due.emplace_back(at, i);
-            m_next[i] = at + period;
-        }
-
-        std::sort(due.begin(), due.end());
+        const auto due = m_interactions.due(time.game);
         std::size_t applied = 0;
 
         for (std::size_t first = 0, last = 0; first < due.size(); first = last) {
@@ -219,7 +185,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return Result::Full;
 
         auto candidate = m_state;
-        Live reads(*this, time);
+        Live reads(m_interactions, time);
         const auto words = react(candidate, type, data, time.game, &reads);
 
         // A reaction whose requests find the outbox full waits with its timeline event, so replay meets the same
@@ -248,45 +214,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * left and came back meanwhile is then the same visit, not a leave and an enter.
      */
     void meet(bayou::DeviceTime time, bool resumed = false) {
-        const auto& table = m_carrier.neighborhood();
-
-        for (std::size_t t = 0; t < m_triggers.size(); ++t) {
-            const auto& trigger = m_triggers[t];
-            auto& members = m_members[t];
-            std::vector<std::uint32_t> left;
-
-            // Leaving: no longer in the binding, or entered again since (the table dropped it, or it left unnoticed).
-            std::erase_if(members, [&](Member& member) {
-                const auto* neighbor = table.find(member.owner);
-                const auto in = neighbor && matches(*neighbor, trigger.query, time.now);
-
-                if (in && (neighbor->visit == member.visit || resumed)) {
-                    member.visit = neighbor->visit;
-                    return false;
-                }
-
-                left.push_back(member.owner);
-                return true;
-            });
-
-            for (const auto owner : left) {
-                if (trigger.kind == Game::Encounter::Leave)
-                    encounter(trigger.code, owner, time);
-            }
-
-            for (const auto& neighbor : table.neighbors()) {
-                const auto known = std::any_of(members.begin(), members.end(),
-                                               [&](const Member& member) { return member.owner == neighbor.owner; });
-
-                if (known || !matches(neighbor, trigger.query, time.now))
-                    continue;
-
-                members.push_back({.owner = neighbor.owner, .visit = neighbor.visit});
-
-                if (trigger.kind == Game::Encounter::Enter)
-                    encounter(trigger.code, neighbor.owner, time);
-            }
-        }
+        for (const auto& change : m_interactions.meet(time.now, resumed))
+            encounter(change.code, change.owner, time);
     }
 
     const State& state() const {
@@ -326,18 +255,18 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /// The game time of tick `code`'s next period, or 0 before the first `tick` call or for no tick.
     std::uint64_t next_tick(std::uint32_t code) const {
-        for (std::size_t i = 0; i < m_ticks.size(); ++i) {
-            if (m_ticks[i].code == code)
-                return m_next[i];
-        }
-
-        return 0;
+        return m_interactions.next_tick(code);
     }
 
     /// The physical version: the hardware's count of `update()` calls, 0 without hardware. Tick merging (not built)
     /// compares it; see tet/docs/neighborhood-interactions.md#what-a-firing-depends-on-and-its-versions.
     std::uint32_t physical_version() const {
-        return sensors ? sensors->version() : 0;
+        return m_interactions.physical_version();
+    }
+
+    /// The device's bindings, ticks and physical reads: set its `game_time` and `sensors` there.
+    Interactions& interactions() {
+        return m_interactions;
     }
 
     /// The neighbor table's version for neighbors of class `class_index` at `now` (`Neighborhood::version`).
@@ -417,7 +346,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         auto verdict = Verdict::Late;
 
         if (offer.give_up > time.game) {
-            Live reads(*this, time);
+            Live reads(m_interactions, time);
             std::optional<Game::Call> call;
 
             try {
@@ -687,72 +616,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         }
     };
 
-    /// What a device answers while it creates an event: what it has heard. A binding keeps the neighbor it bound last
-    /// among the nearest.
-    struct Live final : bayou::Reads {
-        BasicLocalPlay& play;
-        bayou::DeviceTime time;
-
-        Live(BasicLocalPlay& owner, bayou::DeviceTime device_time) : play(owner), time(device_time) {}
-
-        std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
-            const auto& table = play.m_carrier.lvars();
-            const auto index = table.slot_of(code, slot);
-            return index ? table.value(*index) : 0;
-        }
-
-        std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code) const override {
-            return play.m_carrier.aggregate(aggregate, code, time.now);
-        }
-
-        std::uint32_t neighbor(const bayou::NeighborQuery& query) const override {
-            const auto& table = play.m_carrier.neighborhood();
-            auto& bound = play.m_bound.at(query.binding);
-            const auto matches = [&](const Neighborhood::Neighbor& neighbor) { return passes(table, neighbor, query); };
-            const auto* found =
-                table.nearest(query.class_index, static_cast<Distance>(query.range), matches, bound, time.now);
-
-            bound = found ? found->owner : 0;
-            return bound;
-        }
-
-        std::uint32_t neighbor_value(std::uint32_t owner, std::uint32_t code, std::uint32_t absent) const override {
-            const auto& table = play.m_carrier.neighborhood();
-            const auto* neighbor = table.find(owner);
-            return neighbor ? table.value(*neighbor, code).value_or(absent) : absent;
-        }
-
-        std::optional<std::uint32_t> heard(std::uint32_t owner) const override {
-            const auto* neighbor = play.m_carrier.neighborhood().find(owner);
-
-            if (!neighbor)
-                return std::nullopt;
-
-            return game_time(neighbor->heard_ms);
-        }
-
-        std::optional<std::uint32_t> heard(bayou::Observation, std::uint32_t code) const override {
-            const auto oldest = play.m_carrier.neighborhood().oldest(code, time.now);
-
-            if (!oldest)
-                return std::nullopt;
-
-            return game_time(*oldest);
-        }
-
-        std::uint32_t physical(std::uint32_t index) const override {
-            return play.polled(index, time.now);
-        }
-
-        /// Device clock `local_ms`, not after now, in game time.
-        std::uint32_t game_time(std::uint64_t local_ms) const {
-            if (play.game_time)
-                return std::min(play.game_time(local_ms), time.game);
-
-            return time.game - static_cast<std::uint32_t>(
-                                   std::min<std::uint64_t>(time.now - std::min(local_ms, time.now), time.game));
-        }
-    };
+    using Live = Interactions::Live;
 
     /// One firing of an open run: its tick's code and recorded words.
     struct Firing {
@@ -771,12 +635,6 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::uint32_t state_version = 0;
         std::uint32_t control_version = 0;
         std::vector<Firing> firings{}; ///< One period's firings, in order.
-    };
-
-    /// A neighbor in an `onEnter` or `onLeave` binding, and which time it entered.
-    struct Member {
-        std::uint32_t owner = 0;
-        std::uint16_t visit = 0;
     };
 
     /// What a replaying device answers: a threshold that held stays true; recorded reads come from the record.
@@ -814,13 +672,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     bool m_full = false;
     std::array<std::uint32_t, Game::record_words> m_words{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
-    std::vector<typename Game::Trigger> m_triggers; ///< The class's `onEnter` and `onLeave` events.
-    std::vector<std::vector<Member>> m_members;     ///< By trigger: the neighbors in its binding.
-    std::array<std::uint32_t, bayou::device_limits::captures> m_bound{}; ///< By binding: the neighbor it bound last.
-    std::vector<typename Game::Tick> m_ticks;                            ///< The class's ticks.
-    std::vector<std::uint64_t> m_next;                    ///< By tick: its next period's game time, 0 until known.
-    std::array<std::uint32_t, bayou::device_limits::fields> m_physical{}; ///< The physical values last polled.
-    std::optional<std::uint32_t> m_polled;                ///< The hardware's version at the last poll, if any.
+    Interactions m_interactions;
     std::uint32_t m_state_version = 0; ///< Records applied, not counting the firings of a run.
     std::uint32_t m_control_version = 0;
     std::optional<Merge> m_merge;     ///< The open run of merged tick firings, if any.
@@ -829,44 +681,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     std::uint32_t m_exchanges = 0;    ///< `A`, `O` and `F` records applied: the beacon counts them.
     std::vector<TransactionReport> m_reports; ///< Endings to report, waiting for room in the outbox.
 
-    /// Physical field `index` for an event made at `now`: polled first unless the hardware's version is the one of the
-    /// last poll. @throws std::runtime_error If there is no hardware or the poll function fails.
-    std::uint32_t polled(std::uint32_t index, std::uint64_t now) {
-        if (!sensors)
-            throw std::runtime_error("no hardware to poll");
-
-        const auto version = sensors->version();
-
-        if (m_polled != version) {
-            m_polled.reset();
-            m_game.poll(now, *sensors, m_physical);
-            m_polled = version;
-            ++_polls;
-        }
-
-        return m_physical.at(index);
-    }
-
-    /// Whether `neighbor` passes the `where` tests of `query`.
-    static bool passes(const Neighborhood& table, const Neighborhood::Neighbor& neighbor,
-                       const bayou::NeighborQuery& query) {
-        return std::all_of(query.where.begin(), query.where.end(), [&](const bayou::NeighborCondition& test) {
-            const auto value = table.value(neighbor, test.code);
-            return value && *value >= test.min && *value <= test.max;
-        });
-    }
-
-    /// Whether `neighbor` is in the binding `query` at `now`: of its class, present, close enough and passing `where`.
-    bool matches(const Neighborhood::Neighbor& neighbor, const bayou::NeighborQuery& query, std::uint64_t now) const {
-        const auto& table = m_carrier.neighborhood();
-
-        return neighbor.class_index == query.class_index && neighbor.distance <= static_cast<Distance>(query.range) &&
-               table.present(neighbor, now) && passes(table, neighbor, query);
-    }
-
     /// Makes `onEnter` or `onLeave` event `code` for neighbor `owner`.
     void encounter(std::uint32_t code, std::uint32_t owner, bayou::DeviceTime time) {
-        Live reads(*this, time);
+        Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
@@ -1325,11 +1142,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::size_t applied = 0;
 
         for (const auto& [at, i] : group) {
-            Live reads(*this, time);
+            Live reads(m_interactions, time);
             std::optional<Game::Call> call;
 
             try {
-                call = m_game.tick(m_ticks[i].code, m_state, time.game, reads, m_words);
+                call = m_game.tick(m_interactions.ticks()[i].code, m_state, time.game, reads, m_words);
             } catch (const std::runtime_error&) {
                 continue;
             }
@@ -1357,8 +1174,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::uint32_t span = UINT32_MAX;
 
         for (const auto& [at, i] : group) {
-            const auto& tick = m_ticks[i];
-            Live reads(*this, time);
+            const auto& tick = m_interactions.ticks()[i];
+            Live reads(m_interactions, time);
             std::optional<Game::Call> call;
 
             try {
@@ -1656,7 +1473,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         const auto after = from ? *from + 1 : 0;
         const auto start = std::min(after, boot.first_unsynced.value_or(after));
         std::array<std::uint32_t, LocalRecords::max_record_words> words{};
-        std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(m_ticks.size(), 1));
+        std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(m_interactions.ticks().size(), 1));
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {

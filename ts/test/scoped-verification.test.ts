@@ -102,7 +102,7 @@ test("scoped build elides only proven tautologies directly in generated C++ and 
     await writeFile(join(dir, "game.mts"), `import { DeviceClass, object, local, definePackage } from ${JSON.stringify(authoring)};
 const player = new DeviceClass("player", { state: object({ value: local.number({ min: 0, max: 10 }, 0) }) });
 player.registerEvent("safe", player.state.value.atLeast(0), player.state.value.set(1), player.state.value.set(0));
-export default definePackage({root: "full", classes: [player]});`);
+export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const proven = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "proven"));
     assert.equal(proven.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length, 0, proven.diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
@@ -128,7 +128,7 @@ test("a proven seeded-capture tautology retains its operand validation in genera
 const player = new DeviceClass("player", { state: object({ value: local.number({ min: 0, max: 10 }, 0) }) });
 const captures = random.capture({ zero: random.u32(0, 0) });
 player.registerEvent("safe", captures, player.state.value.atLeast(captures.zero), player.state.value.set(1), player.state.value.set(0));
-export default definePackage({root: "full", classes: [player]});`);
+export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "generated"));
     assert.equal(result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length, 0);
@@ -150,7 +150,7 @@ test("bounds-relative tautologies retain guards for direct callers with repairab
     await writeFile(join(dir, "game.mts"), `import { DeviceClass, object, local, definePackage } from ${JSON.stringify(authoring)};
 const player = new DeviceClass("player", { state: object({ value: local.number({ min: 2, max: 10 }, 2) }) });
 player.registerEvent("repair", player.state.value.atLeast(2), player.state.value.set(2), player.state.value.set(2));
-export default definePackage({root: "full", classes: [player]});`);
+export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "generated"));
     assert.equal(result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length, 0);

@@ -28,15 +28,23 @@ export function runtimeGameSource(game: NativeGame): string {
   for (const [index, target] of game.targets.entries()) {
     lines.push(`  api.target(${JSON.stringify(definition(game, target, index))}, ${target.kind === "flag" ? 0 : 2});`);
   }
+  // Physical fields by index, with their ranges, as in a partial-root runtime class.
+  for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
   for (const [index, operation] of game.operations.entries()) {
     const threshold = operationPredicates(game, operation).find(p => p.source === "target");
     const stable = operation.contribution;
     lines.push(`  api.event(${index + 1}, ${!!operation.rejectOnSubmit}, ${stable ? threshold ? 2 : 1 : 0}, ${stable ? stable.code - 1 : 255}, ${stable?.value ?? 0}, ${threshold ? threshold.code - 1 : 255}, ${threshold?.value ?? 0});`);
-    for (const capture of operation.captures ?? []) {
+    for (const capture of (operation.captures ?? []).filter(item => !item.observe)) {
       lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
     }
+    // The device's reads after the inputs, as under a partial root: neighbors, their values and when they were heard,
+    // physical values and global values (neighborhood-interactions.md#both-kinds-of-root).
+    observe(index + 1, operation.captures ?? []);
     if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
+    if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2});`);
+    if (operation.tick) lines.push(`  api.tick(${index + 1}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
+    if (operation.mergeable) lines.push(`  api.mergeable(${index + 1});`);
   }
   for (const [index, reaction] of reactions.entries()) {
     const entry = game.operations.length + index + 1;
@@ -46,6 +54,8 @@ export function runtimeGameSource(game: NativeGame): string {
     for (const capture of data) {
       lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord! + 1});`);
     }
+    // The physical values it reads follow the timeline event's data.
+    observe(entry, reaction.physical ?? []);
     if (reaction.timed) lines.push(`  api.recordTime(${entry});`);
     lines.push(`  api.reaction(${entry}, ${reaction.timelineEvent});`);
   }
@@ -74,6 +84,16 @@ export function runtimeGameSource(game: NativeGame): string {
   }
   lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
+
+  /** An entry's recorded reads in word order, with a binding's tests of advertised values. */
+  function observe(entry: number, captures: readonly Capture[]): void {
+    for (const capture of captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!)) {
+      const { kind, code, range, where, of } = capture.observe!;
+      lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, 0, ${
+        kind === "neighbor" ? range! : of ?? 0});`);
+      for (const test of where ?? []) lines.push(`  api.where(${entry}, ${test.code}, ${test.min}, ${test.max});`);
+    }
+  }
 }
 
 /** Capture code of the timeline event number of a reaction in a game with a full root; timeline event data captures are numbered from 1. */
@@ -81,7 +101,8 @@ const eventNumberCapture = 0xffff;
 
 /** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
 function bayouGuard(predicate: Predicate): string {
-  return predicate.source === "atMost" || predicate.source === "capture" ? partialGuard(predicate) : guard(predicate);
+  return predicate.source === "atMost" || predicate.source === "capture" || predicate.source === "captureAtMost" ||
+    predicate.source === "absent" || predicate.source === "heard" ? partialGuard(predicate) : guard(predicate);
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -254,7 +275,7 @@ export function messageLayouts(game: NativeGame, requests: readonly RootRequest[
 }
 
 const observations = {
-  environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6, physical: 7,
+  environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6, physical: 7, global: 8,
 } as const;
 
 function slotOperand(slot: Operand | undefined): string {

@@ -19,6 +19,8 @@ const score = player.state.score.add(points.amount);
 player.registerEvent("score", points, all(elapsed(minutes(1)), player.state.opened.atLeast(1)), score, sequence());
 
 export default definePackage({
+  // remoteReconciliation "never", the default: every field is global, so the root judges each event's writes again at
+  // commit and, if the guard fails there, drops them and runs its (empty) merge action.
   root: "full",
   classes: [player],
   adapters: { player: { generic: "./player-generic.ts" } },

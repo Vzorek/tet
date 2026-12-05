@@ -12,8 +12,8 @@ export const deviceLimits = {
   fields: 64,
   targets: 8,
   events: 64,
-  /** The event code plus the recorded input words of one event. */
-  payloadWords: 8,
+  /** A game with a full root: the event code plus the recorded words of one event (inputs, reads, times). */
+  payloadWords: 23,
   /** Capture definitions over all events of one class. */
   captures: 64,
   /**
@@ -34,7 +34,7 @@ export interface DeviceLimitProblem {
 /**
  * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
  * records its creation time on the session clock, one more payload word. A partial-root runtime class (package ABI 2) has
- * the limits of `partialLimitProblems` instead of the 8-word payload.
+ * the limits of `partialLimitProblems` instead of the 23-word payload.
  */
 export function deviceLimitProblems(
   game: NativeGame, pausable = false, partial?: { requests: readonly RootRequest[] },

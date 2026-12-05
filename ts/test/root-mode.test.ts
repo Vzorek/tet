@@ -38,7 +38,7 @@ test("scoped packages default to partial and preserve explicit full requirement 
     assert.match(out.header, /required_root = bricks::tet::RootType::Partial/);
     assert.match(out.js, /"requiredRoot":0/);
   }
-  const full = await build('export default definePackage({root:"full",classes:[player]});');
+  const full = await build('export default definePackage({root: "full", remoteReconciliation: "always",classes:[player]});');
   assert.equal(full.result.files.length, 2, full.diagnostics);
   assert.match(full.header, /required_root = bricks::tet::RootType::Full/);
   assert.match(full.header, /supports_root\(capability, required_root\)/);
@@ -54,7 +54,7 @@ test("a merge action makes a package full: a game with a partial root refuses an
 
   const merged = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtract(1), player.state.health.subtractClamped(1));
-    export default definePackage({classes:[player]});`);
+    export default definePackage({remoteReconciliation: "always", classes:[player]});`);
   assert.equal(merged.result.files.length, 2, merged.diagnostics);
   assert.match(merged.header, /required_root = bricks::tet::RootType::Full/);
 });
@@ -104,7 +104,7 @@ test("requiredRoot follows the kind of device classes and is full for legacy gam
 
 test("malformed package roots and class lists fail without emitting code", async () => {
   for (const declaration of ['{root:"normal",classes:[player]}', '{root:2,classes:[player]}',
-    '{classes:[]}', '{root:"full",classes:[player,player]}']) {
+    '{classes:[]}', '{root: "full", remoteReconciliation: "always",classes:[player,player]}']) {
     const out = await build(`export default definePackage(${declaration});`);
     assert.deepEqual(out.result.files, []);
     assert.match(out.diagnostics, /error/);

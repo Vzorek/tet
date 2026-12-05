@@ -36,6 +36,26 @@ reconciliation, loss, duplicates, commitment and offline journal recovery.
 The game is rebuilt from its public TypeScript definition during normal CMake
 builds, and this regression runs in CTest, including with runtime tests disabled.
 
+`full_final_schwi_tests` runs `ts/native/full-ghosts` through `Node` over Schwi: a bust
+read with `observe.global` keeps its local ectoplasm while the root drops its global score
+at commit and runs its merge action, and the root writes a player's history only as
+`remoteReconciliation` allows (`"never"`: not at all; `"duringPause"`, with
+`full-ghosts-paused`: only while paused, and a player out of reach during that pause
+takes the root's reset only at the next pause it knows of, never mid-play). See [local
+effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
+
+`full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
+charging and GhostBuster walks under a full root. Packs dock and undock by signal
+strength, draw from the nearest open charger heard lately, survey the best level in
+reach, drain, recharge and fire by ticks, read the trigger and battery through the poll
+function, and shield against a storm by the battery; the root commits each pack's
+history as the pack played it, and no publication carries a neighborhood value. Its
+merging cases compare the pack's ticks merged and unmerged: equal after every step of 20
+random seeds, replayed equal by the root, and measured for operations, window use, flash
+written and how long the pack plays out of the root's reach. See
+[both kinds of root](../docs/neighborhood-interactions.md#both-kinds-of-root) and [tick
+merging under a full root](../docs/neighborhood-interactions.md#under-a-full-root).
+
 `bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).
 Unlike the older shared-history fixture, each player device stores only its own state
 and root replays separate owner journals. Five schedules test partitioned hits,
@@ -310,7 +330,9 @@ repeated player-device, root and whole-field restarts without losing committed e
 that u32 session-clock exhaustion stops the run with the hard error `Error::Clock`,
 indicated on the next render tick, without admitting an event. The
 renderer's pause argument is checked along the way. `bayou_js_tests` additionally
-proves that rendering in either phase cannot alter replay or admission.
+proves that rendering in either phase cannot alter replay or admission, and that events of
+all 23 payload words, each at its five-byte worst case, replay equal on the root, after
+the trimmed wire, and after recovery from the journal.
 
 `bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/relays.md):
 the relay ring's byte capacity, eviction order and dedupe, carried routing and the

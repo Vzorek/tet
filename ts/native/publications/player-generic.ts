@@ -10,6 +10,7 @@ defineAdapter<typeof player>(game => ({
       case "trophy": return game.events.trophy();
       case "alarm": return game.events.alarm();
       case "siren": return game.events.siren();
+      case "echo": return game.events.echo();
       default: return undefined;
     }
   },

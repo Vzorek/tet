@@ -117,7 +117,7 @@ test("timer durations are build-time constants, take one payload word and need t
 const player = new DeviceClass("player", { state: object({ door: local.number({ min: 0, max: 1 }, 0) }) });
 const open = player.state.door.set(1);
 `;
-  const footer = `export default definePackage({ root: "full", classes: [player] });\n`;
+  const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
   await scratch(`${header}player.registerEvent("open", all(elapsed(minutes(2)), elapsed(seconds(3))), open, open);\n${footer}`,
     async (project, dir) => {
       const runtime = await buildNativeGame(project, join(dir, "runtime"), { backend: "runtime" });

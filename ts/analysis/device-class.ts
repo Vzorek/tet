@@ -5,7 +5,7 @@ import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RootTimelineEvent, type SetupKey, type Target,
+  type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
@@ -64,6 +64,13 @@ export const derivedRootCode = 1010;
 export const scopeRuleCode = 1011;
 /** Error: an event, request, timeline event or beacon that may not fit one radio frame. */
 export const frameSizeCode = 1013;
+
+/**
+ * Error: a construct its game's `remoteReconciliation` does not allow, such as a merge action writing a local field
+ * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
+ */
+export const reconciliationCode = 1016;
+const reconciliations: readonly RemoteReconciliation[] = ["never", "duringPause", "always"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
 type Construct = { node: ts.Node; what: string; why?: string };
@@ -177,12 +184,14 @@ export function readDeviceClasses(
   let declaredRoot: "partial" | "full" | undefined;
   let allowPause: boolean | undefined;
   let pausedEvents: "discard" | undefined;
+  let reconciliation: RemoteReconciliation | undefined;
+  let reconciliationNode: ts.Expression | undefined;
   let adaptersNode: ts.Expression | undefined;
   let neighborhoodNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
     const options = properties(wrapper.arguments[0],
-      ["root", "allowPause", "pausedEvents", "classes", "adapters", "neighborhood"], "package");
+      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood"], "package");
     neighborhoodNode = options.get("neighborhood");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "partial";
@@ -196,10 +205,21 @@ export function readDeviceClasses(
     const policy = paused && expr.literal(paused);
     if (paused && policy !== "discard") throw new InvalidDefinition(paused, "Package pausedEvents must be discard.");
     pausedEvents = policy as "discard" | undefined;
+    reconciliationNode = options.get("remoteReconciliation");
+    const remote = reconciliationNode && expr.literal(reconciliationNode);
+    if (reconciliationNode && !reconciliations.includes(remote as RemoteReconciliation)) {
+      throw new InvalidDefinition(reconciliationNode, 'Package remoteReconciliation must be "never", "duringPause" or "always".');
+    }
+    reconciliation = remote as RemoteReconciliation | undefined;
     adaptersNode = options.get("adapters");
     const why = "every game with a partial root may be paused, and pausing drops nothing";
     if (pausable) fullOnly.push({ node: pausable, what: "allowPause", why });
     if (paused) fullOnly.push({ node: paused, what: "pausedEvents", why });
+    // Nothing reconciles in a game with a partial root: it has no global state and no history.
+    if (reconciliationNode && reconciliation !== "never") {
+      fullOnly.push({ node: reconciliationNode, what: `remoteReconciliation: "${reconciliation}"`,
+        why: "nothing reconciles in a game with a partial root: it has no global state, so only \"never\" applies" });
+    }
   }
   if (readOptions.allowPause) {
     fullOnly.push({ node: definitions[0], what: "the build option --allow-pause", why: "every game with a partial root may be paused" });
@@ -259,7 +279,7 @@ export function readDeviceClasses(
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ObservedValue.atLeast", 1], ["LvarThreshold.atLeast", 1],
-    ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1],
+    ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1], ["observe.global", 1],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.push", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
@@ -692,7 +712,6 @@ export function readDeviceClasses(
     if (definition === rootDefinition) {
       fail(input, `The root class declares no physical state: polling on the root is not built.`);
     }
-    partialOnly.push({ node: input, what: `physical state of class "${name}"` });
     return [...codecs.keys()].sort().map(field => {
       const node = codecs.get(field)!;
       identifier(node, field, "physical field name");
@@ -725,6 +744,7 @@ export function readDeviceClasses(
   const metadata: PackageMetadata = {
     keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(),
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
+    ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
   };
 
   // Timing per interaction and distance thresholds per device type; see tet/docs/neighborhood-interactions.md.
@@ -1127,8 +1147,8 @@ export function readDeviceClasses(
         const owner = [...captures.slots.values()].find(item => item.descriptor.code === slot.descriptor.observe!.of)!;
         return extra(captures, "owner__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
       }
-      if (kind !== "neighborhoodMax" && kind !== "neighborhoodSum") {
-        fail(node, "Only neighborhood reads (observe.neighborhood and a bound neighbor's state) are heard at a time.");
+      if (kind !== "neighborhoodMax" && kind !== "neighborhoodSum" && kind !== "global") {
+        fail(node, "Only neighborhood and global reads (observe.neighborhood, a bound neighbor's state, observe.global) are heard at a time.");
       }
       return extra(captures, `${slot.descriptor.name}__heard`,
         { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: slot.descriptor.code } });
@@ -1186,7 +1206,6 @@ export function readDeviceClasses(
      * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
      */
     function neighborBinding(call: ts.CallExpression, encounter: boolean): Binding {
-      partialOnly.push({ node: call, what: "a neighbor binding" });
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot bind a neighbor.");
       if (definition === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
@@ -1220,6 +1239,8 @@ export function readDeviceClasses(
         if (!field) {
           fail(access, `"${name}" is no neighborhood field of class "${bound.classInfo!.name}": a neighbor advertises only those.`);
         }
+        // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
+        if ("kind" in field) partialOnly.push({ node: access, what: `a bound neighbor's monotonic field "${name}"` });
         const flag = "kind" in field ? field.kind === "flag" : field.codecKind === "flag";
         const counter = "kind" in field && field.kind !== "flag";
         const low = "kind" in field ? 0 : field.min ?? 0;
@@ -1242,12 +1263,17 @@ export function readDeviceClasses(
       "observe.environment": { kind: "environment", scope: "environment" },
       "observe.neighborhood.max": { kind: "neighborhoodMax", scope: "neighborhood" },
       "observe.neighborhood.sum": { kind: "neighborhoodSum", scope: "neighborhood" },
+      "observe.global": { kind: "global", scope: "global" },
     };
 
     function observation(call: ts.CallExpression, name: string, code: number): Capture {
       const kindName = callKind(call)!;
       const { kind, scope } = observations[kindName];
-      partialOnly.push({ node: call, what: `${kindName} in event.capture` });
+      if (kind === "global") {
+        fullOnly.push({ node: call, what: "observe.global", why: "a game with a partial root has no global state" });
+      } else if (kind === "environment") {
+        partialOnly.push({ node: call, what: `${kindName} in event.capture` });
+      }
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
       const ref = fieldReference(call.arguments[0]);
       const owner = ref && games.find(item => item.definition === ref.owner)?.game;
@@ -1258,7 +1284,15 @@ export function readDeviceClasses(
         fail(call.arguments[0], `${kindName} reads a ${scope} field; "${ref!.name}" is ${field.scope ?? "local"}.`);
       }
       if (owner.guest) fail(call.arguments[0], "Guests publish nothing: a guest class's fields cannot be read.");
+      if (kind === "global") {
+        // One owner publishes it, so a read names one value; the root class's state is the root's own play, not published.
+        if (!owner.classInfo!.singleton) fail(call.arguments[0], "observe.global reads a global field of the singleton class.");
+        if (owner === game) fail(call.arguments[0], "A class reads its own global fields from its state, not through observe.global.");
+        globalReads.push(call);
+      }
       const target = "kind" in field ? field : undefined;
+      // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
+      if (target && kind !== "environment") partialOnly.push({ node: call, what: `${kindName} of monotonic field "${ref!.name}"` });
       if (kind === "environment") {
         if (call.arguments.length !== (target?.kind === "keyed" ? 2 : 1)) {
           fail(call, target?.kind === "keyed" ? "Read a KeyedCounter at a slot: observe.environment(field, slot)."
@@ -1703,7 +1737,6 @@ export function readDeviceClasses(
      * period and `defaultMaxMerge`, which is the default. A tick is the class's own: no guest or root class has one.
      */
     function tickTiming(name: string, event: ts.CallExpression, input: { period: ts.Expression; options?: ts.Expression }) {
-      partialOnly.push({ node: event, what: `tick "${name}"` });
       if (game.guest) fail(event, "A guest class has no ticks: it runs only during a visit, on its host.");
       if (definition === rootDefinition) fail(event, "Ticks on the root class are not built.");
       const period = milliseconds(input.period);
@@ -1767,7 +1800,7 @@ export function readDeviceClasses(
         if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
-      } else partialOnly.push({ node: event, what: `event "${name}" without a merge action` });
+      } else unmerged.push({ node: event, name, game });
       // Without captures an event still gets a binding of its own, which holds the physical values it reads.
       const captures: Binding = capturesNode ? binding(capturesNode, !!encounter) : { call: event, slots: new Map() };
       const { guards } = dependencies.get(name) ?? { guards: [] };
@@ -1809,6 +1842,7 @@ export function readDeviceClasses(
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
       // its merge, so the event's own action stands in for it.
       const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : updates;
+      if (merge) merges.push({ node: merge, name, actions: reconcile, fields: game.fields, targets: game.targets });
       // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs; a start
       // counts its give-up time from it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(callKind(guard)!)) ||
@@ -1910,6 +1944,11 @@ export function readDeviceClasses(
   }
 
   const ownerLinkWords: { node: ts.Node; words: number; timed: boolean }[] = [];
+  // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
+  const merges: { node: ts.Node; name: string; actions: Action[]; fields: NativeGame["fields"]; targets: Target[] }[] = [];
+
+  const unmerged: { node: ts.Node; name: string; game: NativeGame }[] = [];
+  const globalReads: ts.CallExpression[] = [];
   const lowered = games.map(({ definition, game }) => {
     game.bundleKeys = bundleKeys;
     game.package = metadata;
@@ -1930,6 +1969,7 @@ export function readDeviceClasses(
   // for a full root (tet/docs/partial-root-games.md step 7).
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
+  if (metadata.kind === "full") reconciliationRules();
   if (metadata.kind === "full") {
     for (const { node, words, timed } of ownerLinkWords) {
       if (words > maxInputWords) fail(node, `At most ${maxInputWords} recorded input words fit in one owner-link operation.`);
@@ -1942,6 +1982,53 @@ export function readDeviceClasses(
     report(problem.node ?? definitions[0], problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   return lowered;
+
+  /**
+   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` and
+   * `"duringPause"` an event's local part is final and the root judges only its global writes, so a merge action, which
+   * runs when the root drops them, writes global fields only, and an event needs none. Under `"always"` the root replays
+   * whole events, local writes included, so every guarded event keeps its merge action, as before.
+   */
+  function reconciliationRules(): void {
+    const error = ts.DiagnosticCategory.Error;
+    const setting = reconciliation ?? "never";
+    if (setting === "duringPause" && !(allowPause ?? readOptions.allowPause)) {
+      report(reconciliationNode ?? definitions[0], reconciliationCode,
+        'remoteReconciliation: "duringPause" needs a pausable game (allowPause: true): devices take the root\'s corrections only while paused.', error);
+    }
+    if (globalReads.length && (metadata.timelineEvents?.length ?? 0) > 0) {
+      report(globalReads[0], reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
+        "its root class, whose state is the root's own play and is not published.", error);
+    }
+    // A card's visits reach the root as reports replayed whole in its host's history; nothing splits them yet.
+    const guest = lowered.find(game => game.guest);
+    if (guest && setting !== "always") {
+      report(reconciliationNode ?? definitions[0], reconciliationCode, `Guest class "${guest.classInfo?.name}" needs ` +
+        'remoteReconciliation: "always" in a game with a full root: the root replays its visits whole in the host\'s history.', error);
+    }
+    if (setting === "always") {
+      for (const { node, name } of unmerged) {
+        report(node, 1003, `Event "${name}" without a merge action needs remoteReconciliation: "never" or a game with a partial root: ` +
+          'under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.', error);
+      }
+      return;
+    }
+    // Without a merge action nothing runs when the root drops the event's global writes.
+    for (const { name, game } of unmerged) {
+      const operation = game.operations.find(item => item.name === name);
+      if (operation) operation.reconcile = [];
+    }
+    for (const { node, name, actions, fields, targets } of merges) {
+      const local = actions.find(item => {
+        const field = item.kind === "contribute" ? targets[item.code - 1] : fields[item.code - 1];
+        return item.kind === "send" || item.kind === "push" || item.kind === "start" || field?.scope !== "global";
+      });
+      if (!local) continue;
+      const field = local.kind === "contribute" ? targets[local.code - 1] : fields[local.code - 1];
+      report(node, reconciliationCode, `The merge action of event "${name}" writes ${field ? `${field.scope ?? "local"} field "${field.name}"` : "outside global state"}: ` +
+        `under remoteReconciliation: "${setting}" local effects are final, so a merge action writes global fields only.`, error);
+    }
+  }
 
   function report(node: ts.Node, code: number, messageText: string, category: ts.DiagnosticCategory): void {
     diagnostics.push({ file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), code, source: "GAME", category, messageText });

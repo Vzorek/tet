@@ -90,3 +90,11 @@ stability proof for the contributing operations.
 Numeric addition honors declared bounds and fails transactionally on overflow.
 The resource debits in the replay examples clamp at zero. The accumulators used
 for the principal replay workloads use wider bounds to exercise many events.
+
+## Remote reconciliation
+
+The three games keep `remoteReconciliation: "always"` because they are built by the
+native reference backend for the benchmarks (`bayou_benchmark_*`), which replays each
+event whole and builds only `"always"` packages: its generated application has no
+final and tentative parts, no commit verdict and no judge on the root. See [remote
+reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation).

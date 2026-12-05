@@ -32,7 +32,7 @@ test("scoped registration preserves operand indices and owner-qualified field co
     `;
     const packages = [];
     for (const [index, order] of ["root, player", "player, root"].entries()) {
-      await writeFile(join(temp, "game.ts"), declarations + `export default definePackage({ root: "full", classes: [${order}] });`);
+      await writeFile(join(temp, "game.ts"), declarations + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [${order}] });`);
       const result = await buildNativeGame(config, join(temp, `generated-${index}`));
       assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
       packages.push(await Promise.all(result.files.map(file => readFile(file, "utf8"))));

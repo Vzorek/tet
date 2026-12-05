@@ -70,18 +70,27 @@ std::optional<Bytes> poll(Traffic& traffic, std::uint64_t now) {
 }
 
 void frames_round_trip_and_reject_malformed_bytes() {
-    const auto global = frame(Kind::Global, 3, 41, {{code(1), 7}, {code(4), 0xffffffff}});
+    const auto global = frame(Kind::Global, 3, 41, {{code(1), 7, 0}, {code(4), 0xffffffff, 90'000}});
     const auto bytes = encode(global);
-    require(bytes.size() == 6 + (3 + 1) + (3 + 5)); // Header, then two codes and values.
+    // Header, then two codes, values and the owner's game times at publishing.
+    require(bytes.size() == 6 + (3 + 1 + 1) + (3 + 5 + 3));
     const auto decoded = Frame::decode(bytes);
     require(decoded && decoded->kind == Kind::Global && decoded->owner == 3 && decoded->revision == 41);
-    require(decoded->count == 2 && decoded->values()[1] == Frame::Entry{.code = code(4), .value = 0xffffffff});
+    require(decoded->count == 2 &&
+            decoded->values()[1] == Frame::Entry{.code = code(4), .value = 0xffffffff, .time = 90'000});
+
+    // Only a global value carries a time; there are no neighborhood publications (kind 1).
+    std::array<std::uint8_t, bayou::link_datagram_bytes> timed{};
+    require(!frame(Kind::Environment, 3, 0, {{code(1), 7, 5}}).encode(timed));
+    auto neighborhood = encode(frame(Kind::Global, 3, 41, {{code(1), 7}}));
+    neighborhood[1] = 1;
+    require(!Frame::decode(neighborhood));
 
     // The largest frame fits one datagram.
     Frame full{.kind = Kind::Global, .epoch = 0xffffffff, .owner = 0xffffffff, .revision = 0xffffffff};
 
     for (std::uint32_t i = 0; i < Frame::max_entries; ++i)
-        full.entries[full.count++] = {.code = 0xfffffff0 + i, .value = 0xffffffff};
+        full.entries[full.count++] = {.code = 0xfffffff0 + i, .value = 0xffffffff, .time = 0xffffffff};
 
     require(encode(full).size() == Frame::header_bytes + Frame::max_entries * Frame::entry_bytes);
     require(encode(full).size() <= bayou::link_datagram_bytes);
@@ -143,37 +152,6 @@ void tables_join_by_revision_then_value() {
     require(nearby.size(900) == 2 && nearby.size(2000) == 0);
 }
 
-void neighborhood_comes_from_its_owner_and_expires() {
-    Traffic traffic;
-    traffic.open(run());
-    const auto advertisement = encode(frame(Kind::Neighborhood, 3, 5, {{code(2), 1}}));
-
-    // Only owner 3's own resident (MAC 103) may advertise its neighborhood.
-    require(traffic.receive(104, advertisement, 1000));
-    require(!traffic.neighborhood(3, code(2), 1000) && traffic._rejected == 1);
-    require(traffic.receive(103, advertisement, 1000));
-    require(traffic.neighborhood(3, code(2), 1000) == Traffic::Value{.value = 1, .revision = 5});
-
-    // Another run, an unknown owner and a field of another class are ignored.
-    auto other_run = frame(Kind::Neighborhood, 3, 6, {{code(2), 2}});
-    other_run.epoch = epoch + 1;
-    require(traffic.receive(103, encode(other_run), 1500));
-    require(traffic.receive(109, encode(frame(Kind::Neighborhood, 9, 1, {{code(2), 2}})), 1500));
-    require(traffic.receive(103, encode(frame(Kind::Neighborhood, 3, 6, {{root_class * 65536 + 2, 2}})), 1500));
-    require(traffic.neighborhood(3, code(2), 1500)->value == 1 && traffic._rejected == 3);
-
-    // Repeating it keeps it in reach; silence for longer than the expiry forgets it. Nothing is passed on.
-    require(traffic.receive(103, advertisement, 1000 + Traffic::expiry_ms));
-    require(traffic.neighborhood(3, code(2), 1000 + 2 * Traffic::expiry_ms).has_value());
-    require(!traffic.neighborhood(3, code(2), 1001 + 2 * Traffic::expiry_ms));
-    require(!poll(traffic, 2000 + 2 * Traffic::expiry_ms));
-
-    // Frames of other traffic classes are not consumed.
-    require(!traffic.receive(103, Bytes{0xbb, 1}, 3000));
-}
-
-/// A line of residents that hear only their neighbours, without histories of their own: each passes global values and
-/// environment components on to the next.
 void global_values_cross_several_hops() {
     std::array<Traffic, 4> line;
 
@@ -283,7 +261,6 @@ void tables_refuse_past_capacity() {
 int main() {
     frames_round_trip_and_reject_malformed_bytes();
     tables_join_by_revision_then_value();
-    neighborhood_comes_from_its_owner_and_expires();
     global_values_cross_several_hops();
     older_neighbours_are_answered_and_equal_ones_postpone_refresh();
     environment_joins_components_by_maximum();

@@ -16,7 +16,7 @@ import { cardLayout } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer } from "./native-model.js";
+import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer, type Capture } from "./native-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -178,6 +178,10 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
       : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
     const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
+      // A legacy single-object game has no scopes: its shared object is every device's, replayed whole.
+      ...(!classes ? { remoteReconciliation: "always" as const }
+        : shared?.remoteReconciliation && shared.remoteReconciliation !== "never"
+          ? { remoteReconciliation: shared.remoteReconciliation } : {}),
       requiredRoot: requiredRoot(games), ...(partial ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
@@ -210,6 +214,13 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
     return { diagnostics, files, verification, rootVerification };
+  }
+  // The reference backend replays whole events: it has no final local part (neighborhood-interactions.md#remote-reconciliation).
+  const shared = classes?.[0]?.package;
+  if (shared?.kind === "full" && (shared.remoteReconciliation ?? "never") !== "always") {
+    diagnostics.push(packageDiagnostic('The native reference backend replays whole events, local writes included: build it with ' +
+      'remoteReconciliation: "always", or with the runtime backend.'));
+    return { diagnostics, files: [], verification, rootVerification };
   }
   // The reference backend has no recorded game time; omitting a timer guard would change the game.
   const timers = (classes ?? []).flatMap(g => g.operations.filter(operation => operation.timed));
@@ -263,7 +274,9 @@ function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | un
   }
 
   for (const operation of game.operations) {
-    const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
+    // Neighborhood, physical and global reads are recorded under both kinds of root; LVars are the partial root's
+    // (neighborhood-interactions.md#both-kinds-of-root).
+    const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "an LVar read (observe.environment)"
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
       : operation.apply.some(item => item.kind === "contribute") ? "a contribution inside its action" : undefined;
     if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };

@@ -106,10 +106,10 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
       info: object({ season: global.number(setup.fromBundle("season")), alpha: global.number(setup.fromBundle("alpha")) }),
     }, { singleton: true });
     const scout = new DeviceClass("scout", { state: object({ range: local.number(setup.fromBundle("range")) }) });
-    export default definePackage({ root: "full", classes: [scout, player, root] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [scout, player, root] });
   `;
   const packages: ReturnType<typeof decodeSetup>[] = [];
-  for (const source of [twoClasses + `export default definePackage({ root: "full", classes: [root, player] });`, reordered]) {
+  for (const source of [twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });`, reordered]) {
     await project({ "game.ts": source }, async build => {
       const { result, output, report } = await build();
       assert.ok(result.files.length, report);
@@ -147,7 +147,7 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
 });
 
 test("colliding setup keys are rejected with a request to rename", async () => {
-  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", classes: [root, player] });` }, async build => {
+  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });` }, async build => {
     const { result, report } = await build({ setupKeyHash: () => 7 });
     assert.deepEqual(result.files, []);
     assert.match(report, /error GAME1003: Setup keys "season" and "startFound" both hash to 0x80000007; rename one of them/);
@@ -185,7 +185,7 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
 });
 
 const adapterGame = twoClasses + `export default definePackage({
-  root: "full", classes: [root, player],
+  root: "full", remoteReconciliation: "always", classes: [root, player],
   adapters: { player: { "esp32-badge": "./adapters/badge.ts", generic: "./adapters/host.js" } },
 });`;
 const badge = `

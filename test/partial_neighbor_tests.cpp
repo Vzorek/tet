@@ -275,11 +275,11 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
             "owner id, level, heard time and game time are recorded");
 
     // The table's time in game time, with the device's own conversion.
-    r.play->game_time = [](std::uint64_t local_ms) { return static_cast<std::uint32_t>(local_ms / 2); };
+    r.play->interactions().game_time = [](std::uint64_t local_ms) { return static_cast<std::uint32_t>(local_ms / 2); };
     require(r.play->input("survey", {.now = 2000, .game = 2000}) == R::Applied && r[Best] == 90, "max over all");
     require(r.last_event().second == std::vector<std::uint32_t>{90, 500, 2000},
             "a max's heard time is its oldest contributor's, in the device's game time");
-    r.play->game_time = nullptr;
+    r.play->interactions().game_time = nullptr;
 
     // Chargers 4 and 5 left; 3, heard again, is the one there.
     r.hear(3, 1, 10, -32, 5000);

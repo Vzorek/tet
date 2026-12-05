@@ -17,6 +17,7 @@ import type { NativeGame } from "../analysis/native-model.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../native/authoring.d.ts");
 const charging = join(here, "../../native/charging");
+const fullCharging = join(here, "../../native/full-charging");
 
 /** A game of a charger and a player around `body`, which may use `charger`, `player` and every authoring name. */
 function game(body: string, options = ""): string {
@@ -137,8 +138,6 @@ player.registerEvent("draw", ch, present(ch), player.state.charge.add(1));`), /w
   assert.match(await refused(`const ch = neighbor(charger);
 const other = neighbor(charger);
 player.registerEvent("draw", ch, present(other), player.state.charge.add(1));`), /present\(\) tests the neighbor binding registered on this event/);
-  assert.match(await refused(`const ch = neighbor(charger);
-player.onEnter("arrive", ch, player.state.charge.add(1));`, `, root: "full"`), /A neighbor binding needs a game with a partial root/);
   assert.match(await refused(`const ch = event.capture({ n: event.u32(0, 1) });
 player.onEnter("arrive", ch, player.state.charge.add(1));`), /not assignable to parameter of type 'Neighbor<any>'|Give onEnter a neighbor binding/);
   // A heard time needs a neighborhood read: an LVar or an input has none.
@@ -183,5 +182,26 @@ test("the charging example builds, with its encounter events out of the device a
     const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
     assert.match(adapter, /"events": \{ "draw": \[3, 0\], "survey": \[4, 0\] \}/);
     assert.doesNotMatch(adapter, /"arrive"|"depart"/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("the full-charging example builds under a full root: bindings, encounters, ticks and physical reads are recorded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-full-charging-"));
+  try {
+    const result = await buildNativeGame(join(fullCharging, "tsconfig.json"), dir, { backend: "runtime" });
+    const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+      .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    assert.deepEqual(errors, []);
+    // The pack is a Bayou class (ABI 1) that registers what an ABI 2 class does, its ticks' mergeable flag included
+    // (neighborhood-interactions.md#under-a-full-root).
+    const pack = await readFile(join(dir, "class-3.js"), "utf8");
+    assert.match(pack, /api\.physical\(0, 0, 100\);/);
+    assert.match(pack, /api\.encounter\(1, 1\);/);
+    assert.match(pack, /api\.where\(1, 131074, 1, 4294967295\);/);
+    assert.match(pack, /api\.tick\(4, 1000, 10000\);/);
+    assert.match(pack, /api\.tick\(4, 1000, 10000\);\n  api\.mergeable\(4\);/);
+    assert.doesNotMatch(pack, /api\.abi\(2\)/);
+    const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
+    assert.doesNotMatch(adapter, /"arrive"|"depart"|"drain"/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

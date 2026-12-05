@@ -23,7 +23,7 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
         fuel: local.number({ min: 0, max: 100 }, 10),
       }) });
       ${body}
-      export default definePackage({ root: "full", classes: [player] });
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
     `);
     await inspect(await buildNativeGame(config, join(dir, "generated")));
   } finally { await rm(dir, { recursive: true, force: true }); }

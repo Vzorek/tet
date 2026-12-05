@@ -44,6 +44,8 @@ export interface RuntimePackage {
   revision: number;
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
+  /** Whether the full root may reconcile local state; absent means "never" (neighborhood-interactions.md). */
+  remoteReconciliation?: "never" | "duringPause" | "always";
   requiredRoot: "partial" | "full";
   /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;
@@ -138,8 +140,10 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const out = new Writer();
   out.integer(71, 1, "magic"); out.integer(4, 1, "version");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
-  // 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
-  out.integer(game.allowPause ? 1 : 0, 1, "pause");
+  // b0 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
+  // b1–b2: remote reconciliation, 0 never, 1 during a pause, 2 always.
+  const reconciliation = { never: 0, duringPause: 1, always: 2 }[game.remoteReconciliation ?? "never"];
+  out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
   // firmware before them refuses instead of misrunning (tet/docs/partial-root-games.md#6-deletions).

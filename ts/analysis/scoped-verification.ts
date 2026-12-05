@@ -508,6 +508,11 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
 const outwardEffect = (items: readonly Action[]) =>
   items.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push");
 
+/** Whether an action list writes a global field (a game with a full root). */
+const writesGlobal = (game: NativeGame, items: readonly Action[]) => items.some(item =>
+  ["add", "subtract", "subtractClamped", "addClamped", "set", "schedule"].includes(item.kind) &&
+  game.fields[item.code - 1]?.scope === "global");
+
 /** The keys an action list sends to, read without modeling it. */
 function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
   return [...new Set(items.flatMap(item => {
@@ -777,13 +782,20 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
   const plans = classes.map(game => {
     const partial = game.package?.kind === "partial";
     const root = isRootClass(game);
+    const device = !partial && !root;
+    // Under remoteReconciliation "never" a full root never re-judges a device's local part: local fields have one
+    // writer, as under a partial root, and only the merge action of a dropped global part runs later
+    // (neighborhood-interactions.md#remote-reconciliation).
+    // A game without package metadata is a single-object game, replayed whole.
+    const final = game.package !== undefined && (game.package.remoteReconciliation ?? "never") === "never";
     return { game, inputs: inputsOf(game, open).map(input => ({ input,
-      replayed: !partial && !root && input.role !== "root-event" && input.role !== "request" })) };
+      merged: device && input.role === "event",
+      replayed: device && !final && input.role !== "root-event" && input.role !== "request" })) };
   });
   // Rounds: a key is narrowed once every sender is proven to keep it in range, reading only keys narrowed in earlier
   // rounds, so no proof relies on itself. Keys never proven stay widened.
-  const senders = plans.flatMap(({ game, inputs }) => inputs.map(({ input, replayed }) =>
-    ({ game, input, merge: replayed && input.role === "event", results: new Map<string, VerificationResult>() })));
+  const senders = plans.flatMap(({ game, inputs }) => inputs.map(({ input, merged }) =>
+    ({ game, input, merge: merged, results: new Map<string, VerificationResult>() })));
   const produced = new Set(senders.flatMap(({ game, input, merge }) =>
     [input.apply, ...merge && input.reconcile ? [input.reconcile] : []].flatMap(items => outputKeys(game, items))));
   const narrowed = new Set<string>();
@@ -808,7 +820,7 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
   for (const { game, inputs } of plans) {
     const random = usesRandom(inputs.flatMap(item => item.input.operation ? [item.input] : []));
     const results: ScopedOperationVerification[] = [];
-    for (const { input, replayed } of inputs) {
+    for (const { input, replayed, merged } of inputs) {
       const result = emptyResult(game, input, replayed);
       result.outputBounds = outputs.get(input)!;
       try {
@@ -823,9 +835,15 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
             result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
           }
         }
-        result.mergeable = !replayed && input.role === "event" && result.preconditionStability.status === "proven" &&
+        // Under either kind of root (neighborhood-interactions.md#which-events-may-be-merged). Under a full root a
+        // global write and a merge action are outward too, a tentative part the root judges per firing, and a random
+        // draw is seeded by its operation's identity, which a merged run's firings share. A merge action runs
+        // when the root finds an event late, and a merged run is late or not as one operation, so its firings could
+        // take a path they would not have taken alone; under "always" every event has one, so none merges.
+        result.mergeable = input.role === "event" && result.preconditionStability.status === "proven" &&
           result.commutativity.status === "proven" && !input.operation?.contribution && !input.operation?.start &&
-          !outwardEffect(input.apply);
+          !outwardEffect(input.apply) &&
+          !(merged && (writesGlobal(game, input.apply) || !!input.reconcile?.length || usesRandom([input])));
       } catch (error) {
         const failed = unknown(error instanceof Error ? error.message : String(error));
         result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;

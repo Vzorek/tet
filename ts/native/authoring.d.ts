@@ -44,6 +44,7 @@ declare const conditionBrand: unique symbol;
 declare const setupValueBrand: unique symbol;
 declare const observedBrand: unique symbol;
 declare const neighborhoodReadBrand: unique symbol;
+declare const globalReadBrand: unique symbol;
 declare const neighborBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
 declare const timelineEventBrand: unique symbol;
@@ -68,7 +69,7 @@ export type EventCaptureMap = Readonly<Record<string, RandomSpec<unknown> | Even
 type CaptureSpec<T> = RandomSpec<T> | EventSpec<T>;
 export interface CaptureBinding { readonly [capturesBrand]: true }
 export type Captures<M extends EventCaptureMap> = CaptureBinding & {
-  readonly [K in keyof M]: M[K] extends NeighborhoodRead
+  readonly [K in keyof M]: M[K] extends NeighborhoodRead | GlobalRead
     ? NeighborhoodValue
     : M[K] extends RecordedRead
     ? ObservedValue
@@ -107,6 +108,12 @@ export interface RecordedRead extends EventSpec<number> { readonly [observedBran
 /** A recorded read of the neighbors in reach, whose age a rule may test. */
 export interface NeighborhoodRead extends RecordedRead { readonly [neighborhoodReadBrand]: true }
 /**
+ * A recorded read of a singleton's global value, as this device last heard it published (games with a full root). Its
+ * heard time is the owner's game time when it published the value. The root judges the event's global writes again at
+ * commit with the committed value in its place (tet/docs/neighborhood-interactions.md#global-reads).
+ */
+export interface GlobalRead extends RecordedRead { readonly [globalReadBrand]: true }
+/**
  * A neighborhood read, which may be old: besides its value, the game time at which this device heard it. For an
  * aggregate that is when the neighbor heard longest ago among those it covers was heard; with nobody in reach, the
  * event's own game time. The time is recorded with the event, one more word, only when a rule tests it.
@@ -141,6 +148,11 @@ export declare namespace observe {
     /** The sum of the values, saturating at u32 (for a Flag: how many raised it); 0 when none is in reach. */
     function sum(field: ScopedField<"neighborhood">): NeighborhoodRead;
   }
+  /**
+   * A global field of a singleton class as this device last heard it published; the field's declared minimum, heard
+   * at game time 0, if it heard none. Games with a full root only.
+   */
+  function global(field: ScopedField<"global">): GlobalRead;
 }
 
 /** How far a neighbor is, by signal strength: `touch` is within `near`, and `near` within `far` (anywhere in reach). */
@@ -455,6 +467,17 @@ export type RootRequirement = "partial" | "full";
  * game, which must say so: `discard`, the commitment authority skips them, judged by the root's timeline.
  */
 export type PausedEvents = "discard";
+/**
+ * Whether the root may reconcile local and neighborhood state in a game with a full root
+ * (tet/docs/neighborhood-interactions.md#remote-reconciliation). `"never"`, the default: an event's local part (local
+ * and neighborhood fields, transaction legs) is final, applied once on the device; the root judges only its global
+ * writes, drops them when the guard fails against committed global state and runs the merge action, which writes
+ * global fields only; the root reaches devices only through timeline events. `"duringPause"`: the same while the game
+ * runs, and the root's own operations and corrections reach devices only while paused (needs `allowPause`).
+ * `"always"`: the root replays whole events in commit order, local writes included. A game with a partial root has
+ * only `"never"`.
+ */
+export type RemoteReconciliation = "never" | "duringPause" | "always";
 /** Game-wide package policy. A singleton class is independent of the root's device type. */
 /**
  * Device adapter entry files by class name, then device type, relative to this file:
@@ -498,11 +521,13 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly root?: RootRequirement;
   readonly allowPause?: boolean;
   readonly pausedEvents?: PausedEvents;
+  readonly remoteReconciliation?: RemoteReconciliation;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
+  readonly remoteReconciliation?: RemoteReconciliation;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
 };
 

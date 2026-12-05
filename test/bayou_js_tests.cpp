@@ -579,7 +579,7 @@ void recorded_time_boundaries() {
     require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1);"
                                     "n.captureDefinition(1, 1, 0, 9, 1, 1);"),
                        std::nullopt, "captures must be defined before the recorded time"));
-    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 7, 1);"
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 22, 1);"
                                     "n.recordTime(1);"),
                        std::nullopt, "invalid recorded time descriptor"));
     require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1); n.recordTime(1);"),
@@ -922,6 +922,102 @@ void budgeted_admission(const Stored& package) {
     std::cout << "budgeted admission: " << made << " presses until the journal is full\n";
 }
 
+/**
+ * Events of all 23 payload words replay as they applied: one recorded input of 22 words, each at its five-byte varint
+ * worst case, sets 22 fields. The device's history crosses the link trimmed, the root replays and commits it, and a
+ * fresh JS machine recovers it from the journal, all to the same state. An event whose last words are zero is trimmed
+ * on the wire and in the journal and replays as it applied too.
+ */
+void full_payloads_replay() {
+    std::string source = R"(
+        (function(n) {
+            n.configure(false, 1);
+    )";
+    for (int field = 0; field < 22; ++field)
+        source += "n.field([" + std::to_string(field) + ", 0, 4294967295, 0, 0, 0, " + std::to_string(field + 1) +
+                  ", 0, 0]);\n";
+
+    source += R"(
+            n.event(1, false, 0, 255, 0, 255, 0);
+            n.captureDefinition(1, 1, 0, 4294967295, 22, 1);
+            n.install(function(event, phase) {
+                if (phase === 0) return true;
+                var i = 0;
+                while (i < 22) { n.set(i, n.capture(1, i)); i = i + 1; }
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const auto payload = [](std::uint32_t k, std::size_t words) {
+        Game::Payload out{1};
+        for (std::size_t i = 1; i <= words; ++i)
+            out[i] = (1u << 28) + k * 97 + static_cast<std::uint32_t>(i);
+
+        return out;
+    };
+
+    constexpr std::uint64_t package_id = 7;
+    Game root_game(source, std::nullopt), player_game(source, std::nullopt);
+    esp_partition_t flash(8 * 4096);
+    Game::State applied{};
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        Replica root(epoch, 0, root_game.application(), root_game.targets());
+        Replica player(epoch, 1, player_game.application(), player_game.targets(), {}, Journal::persist, &journal);
+        require(root.initialize(root_game.initial(), root_game.initial_targets()));
+        require(player_game.recover(journal, player, package_id, 1));
+
+        // Ten whole events and one trimmed to its first five words, its other inputs zero.
+        for (std::uint32_t k = 1; k <= 10; ++k)
+            require(player.submit(payload(k, 22), k) == bayou::Result::Applied);
+
+        require(player.view()[21] == (1u << 28) + 10 * 97 + 22);
+        require(player.submit(payload(11, 5), 11) == bayou::Result::Applied);
+        applied = player.view();
+        require(applied[4] == (1u << 28) + 11 * 97 + 5 && applied[5] == 0);
+
+        bayou::SessionLink root_link(epoch, 0, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
+        bayou::SessionLink player_link(epoch, 1, 1, {.minimum_ms = 1, .heartbeat_ms = 20, .jitter_ms = 0});
+        require(root_link.observe(22) && player_link.observe(11));
+        std::array<std::uint8_t, bayou::link_datagram_bytes> packet{};
+        const auto exchange = [&](unsigned now) {
+            if (const auto sent = root_link.poll(root, now, packet))
+                require(player_link.receive(player, 11, now, std::span(packet).first(sent->bytes)));
+
+            if (const auto sent = player_link.poll(player, now, packet))
+                require(root_link.receive(root, 22, now, std::span(packet).first(sent->bytes)));
+        };
+
+        for (unsigned now = 12; now < 200; ++now)
+            exchange(now);
+
+        require(root.view() == applied);
+        require(root.seal(201, 201) == bayou::Result::Applied && player.seal(201, 201) == bayou::Result::Applied);
+        for (unsigned now = 202; now < 300; ++now)
+            exchange(now);
+
+        while (root.commit(300) == bayou::Result::Applied) {
+        }
+
+        for (unsigned now = 301; now < 600; ++now)
+            exchange(now);
+
+        require(root.committed_view() == applied && player.committed_view() == applied);
+        require(player.progress().committed == 11);
+    }
+
+    Game restored_game(source, std::nullopt);
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    Replica restored(epoch, 1, restored_game.application(), restored_game.targets(), {}, Journal::persist, &journal);
+    require(restored_game.recover(journal, restored, package_id, 1));
+    require(restored.view() == applied && restored.committed_view() == applied);
+    require(restored.retained_operations() == 11);
+    std::cout << "23-word events: 11 replayed equal on the root and after recovery\n";
+}
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
@@ -929,6 +1025,7 @@ int main(int argc, char** argv) {
     registration_phases();
     recorded_time_boundaries();
     schedule_boundaries();
+    full_payloads_replay();
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::array<std::uint64_t, 6> ids{};
     {
