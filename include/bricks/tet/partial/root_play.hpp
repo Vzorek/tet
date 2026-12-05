@@ -8,6 +8,7 @@
 #include "bricks/tet/radio/per_owner.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
+#include "bricks/tet/partial/transactions.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,8 +36,10 @@ namespace bricks::tet::partial {
  * refuses a record, or a record exceeds its bound, the root stops acknowledging. Its per-owner state grows in blocks as
  * owners first send (`PerOwner`), with no device limit; once a snapshot outgrows one journal record the root stops with
  * `Error::StorageFull` (`oversized`).
- * A request reuses one record and one buffer, so applying it allocates nothing unless it notifies. See
- * tet/docs/partial-root-games.md#4-root-runtime.
+ * A request reuses one record and one buffer, so applying it allocates nothing unless it notifies. A request of type 0
+ * is a device's report of how its side of a transaction ended: journaled as a `Q` record like any request, it runs no
+ * rule; the root keeps the newest in RAM (`reports`) for the organizer's view, and every one in its journal. See
+ * tet/docs/partial-root-games.md#4-root-runtime and tet/docs/neighborhood-interactions.md#reports-to-the-root.
  */
 template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed::Store {
   public:
@@ -52,6 +55,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
     /// A `P` snapshot follows this many `Q` and `E` records.
     static constexpr std::size_t snapshot_records = 256;
+    /// Transaction reports kept in RAM, the newest.
+    static constexpr std::size_t kept_reports = 64;
     /// The notice index keeps the record of every 16th notification.
     static constexpr std::size_t notice_stride = 16;
 
@@ -66,6 +71,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
             throw std::invalid_argument("not a partial-root runtime class");
 
         m_requests.fill(undeclared);
+        m_requests[TransactionReport::type] = TransactionReport::words;
 
         for (std::uint32_t type = 1; type < 256; ++type) {
             if (const auto words = game.data_words(Game::Entry::Request, type);
@@ -98,6 +104,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         m_replayed = 0;
         m_index.clear();
         m_unindexed.reset();
+        m_reports.clear();
+        m_report_count = 0;
         recover();
         publish();
     }
@@ -158,7 +166,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         m_record.owner = owner;
         m_record.sequence = sequence;
         m_record.code = type;
-        const auto result = apply(call, context(owner, sequence));
+        const auto result = type == TransactionReport::type ? keep(data) : apply(call, context(owner, sequence));
 
         if (result == Result::Applied)
             m_acks.add(owner, sequence);
@@ -268,6 +276,16 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         return m_replayed;
     }
 
+    /// The newest transaction reports since boot (at most `kept_reports`), oldest first, for the organizer's view.
+    std::span<const TransactionReport> reports() const {
+        return m_reports;
+    }
+
+    /// Transaction reports applied since boot, those the last `open` replayed included.
+    std::uint32_t report_count() const {
+        return m_report_count;
+    }
+
   private:
     /// The values a rule reads, into a reused list, and the notification it emits.
     struct Recorder final : bayou::Effects {
@@ -366,6 +384,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
     /// One journal record: what is appended, and what a notice lookup reads back.
     mutable std::vector<std::uint8_t> m_buffer;
+    std::vector<TransactionReport> m_reports; ///< The newest transaction reports, oldest first.
+    std::uint32_t m_report_count = 0;
 
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
     bayou::ExecutionContext context(std::uint32_t owner, std::uint32_t sequence) const {
@@ -435,6 +455,45 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
         return Result::Applied;
     }
 
+    /**
+     * Journals a transaction report as a `Q` record that runs no rule, then keeps it: it changes no root state and
+     * notifies nobody. One whose data is not a report's layout is journaled and dropped, as a request whose guard is
+     * false.
+     */
+    Result keep(std::span<const std::uint32_t> data) {
+        auto& record = m_record;
+        record.words.assign(data.begin(), data.end());
+        record.reads.clear();
+        record.applied = TransactionReport::decode(data).has_value();
+        record.notices = m_notices;
+        record.emitted.reset();
+        const auto bytes = record.encode(std::span(m_buffer).first(m_journal.max_record_size()));
+
+        if (!bytes || !m_journal.append(*bytes)) {
+            m_full = true;
+            return Result::Full;
+        }
+
+        commit(record, nullptr);
+        ++m_since;
+        snapshot();
+        return Result::Applied;
+    }
+
+    /// Keeps report `data`, if it is one, among the newest.
+    void remember(std::span<const std::uint32_t> data) {
+        const auto report = TransactionReport::decode(data);
+
+        if (!report)
+            return;
+
+        if (m_reports.size() == kept_reports)
+            m_reports.erase(m_reports.begin());
+
+        m_reports.push_back(*report);
+        ++m_report_count;
+    }
+
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
     /// event count, root state and the notification count.
     void commit(const RootRecord& record, const State* candidate) {
@@ -445,6 +504,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
             m_last.at(record.owner) = record.sequence;
         else
             ++m_events;
+
+        if (record.kind == RootRecord::request_kind && record.code == TransactionReport::type)
+            remember(record.words);
 
         if (candidate) {
             m_state = *candidate;
@@ -586,6 +648,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public NoticeFeed
 
     void replay(const RootRecord& record) {
         const auto request = record.kind == RootRecord::request_kind;
+
+        if (request && record.code == TransactionReport::type) {
+            if (record.applied != TransactionReport::decode(record.words).has_value() || record.emitted)
+                throw std::runtime_error("a journaled report no longer replays the same");
+
+            commit(record, nullptr);
+            return;
+        }
+
         const Game::Call call{
             .entry = request ? Game::Entry::Request : Game::Entry::Event, .code = record.code, .words = record.words};
         Recorded reads(m_carrier, record.reads);

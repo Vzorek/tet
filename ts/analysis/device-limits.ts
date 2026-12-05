@@ -1,6 +1,6 @@
 import type ts from "typescript";
 import type { NativeGame, RootRequest } from "./native-model.js";
-import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
+import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
 
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
@@ -92,12 +92,15 @@ function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]
   for (const target of game.targets) over(targetSlots(target), deviceLimits.keyedSlots, `slots in KeyedCounter ${target.name}`);
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
-  over(game.operations.length + rules.length + reactions.length, deviceLimits.events, "events, request rules and reactions");
+  const parts = transactionRules(game);
+  over(game.operations.length + rules.length + reactions.length + parts.length, deviceLimits.events,
+    "events, request rules, reactions and transaction rules");
   const notifications = game.package?.notifications ?? [];
   const captures = game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
     rules.reduce((sum, rule) => sum + rule.captures.length, 0) +
-    reactions.reduce((sum, reaction) => sum + notifications.find(item => item.code === reaction.notification)!.data.length, 0);
-  over(captures, deviceLimits.captures, "captures in all events, request rules and reactions");
+    reactions.reduce((sum, reaction) => sum + notifications.find(item => item.code === reaction.notification)!.data.length, 0) +
+    parts.reduce((sum, part) => sum + part.captures.length, 0);
+  over(captures, deviceLimits.captures, "captures in all events, request rules, reactions and transaction rules");
   over(messageLayouts(game, requests).length, deviceLimits.captures, "data groups in the requests it sends and notifications it emits");
   return problems;
 }

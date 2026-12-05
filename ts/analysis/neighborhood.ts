@@ -19,7 +19,10 @@ export interface NeighborhoodPlan {
   warnings: { node?: ts.Node; message: string }[];
 }
 
-/** Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds. */
+/**
+ * Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds, or whose
+ * transactions it responds to: a responder hears its initiators so that it resends an accept only while one is near.
+ */
 export function heardClasses(game: NativeGame): Set<number> {
   const heard = new Set<number>();
   for (const operation of game.operations) {
@@ -28,6 +31,9 @@ export function heardClasses(game: NativeGame): Set<number> {
       if (kind === "neighborhoodMax" || kind === "neighborhoodSum") heard.add((capture.observe!.code >>> 16) - 1);
       if (kind === "neighbor") heard.add(capture.observe!.code);
     }
+  }
+  for (const part of game.transactions ?? []) {
+    if (part.role === "responder") heard.add(part.counterpart);
   }
   return heard;
 }

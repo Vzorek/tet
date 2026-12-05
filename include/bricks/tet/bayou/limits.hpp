@@ -53,4 +53,17 @@ inline constexpr std::size_t hosted_classes = 4;
 /// tet/docs/neighborhood-interactions.md#limits.
 inline constexpr std::size_t neighborhood_bytes = 8192;
 
+/// Legs of one transaction, each moving an amount from a field of one side to a field of the other.
+inline constexpr std::size_t transaction_legs = 4;
+/// Data words one transaction carries from its initiator to its responder.
+inline constexpr std::size_t transaction_data_words = 4;
+/// Open transactions one device holds in escrow, as initiator or responder; when a new one needs a slot and none is
+/// free, the oldest is abandoned.
+inline constexpr std::size_t escrows = 4;
+/// RAM of one device's transaction tables (`partial::Transactions::bytes`): its escrows, the transactions it closed
+/// last, the answers it owes and its responder table, one entry per device of its initiator classes in the setup. A
+/// setup that needs more is refused. 464 B are fixed and an initiator takes 16 B, so 2 KiB holds 99 initiators. See
+/// tet/docs/neighborhood-interactions.md#limits-1.
+inline constexpr std::size_t transaction_bytes = 2048;
+
 } // namespace bricks::tet::bayou::device_limits

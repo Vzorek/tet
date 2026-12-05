@@ -1,9 +1,13 @@
 #pragma once
 
+#include "bricks/tet/bayou/limits.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace bricks::tet::bayou {
 
@@ -37,6 +41,56 @@ enum class Observation : std::uint8_t {
     Physical = 7,
 };
 
+/// Which side of a transaction a class takes: the initiator starts it, the responder answers.
+enum class TransactionRole : std::uint8_t { Initiator = 1, Responder = 2 };
+
+/// What a side's reserved units become when the sides part midway: taken out (`Loss`) or kept (`Doubling`).
+enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
+
+/**
+ * @brief One side of a transaction as its class registered it (partial-root runtime): its type, role, failure mode,
+ * how long it waits, the other side's class, its legs and the data the initiator sends.
+ *
+ * A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. Legs keep their
+ * declaration order on both sides. See tet/docs/neighborhood-interactions.md#transactions.
+ */
+struct TransactionSide {
+    struct Leg {
+        std::uint8_t field = 0;
+        std::uint32_t amount = 0;
+        bool gives = false;
+    };
+
+    struct Datum {
+        std::uint32_t min = 0;
+        std::uint32_t max = 0;
+    };
+
+    std::uint8_t type = 0;
+    TransactionRole role = TransactionRole::Initiator;
+    TransactionMode mode = TransactionMode::Loss;
+    std::uint32_t give_up_ms = 0;
+    std::uint32_t counterpart_class = 0; ///< The package class index of the other side.
+    std::uint8_t leg_count = 0;
+    std::array<Leg, device_limits::transaction_legs> legs{};
+    std::uint8_t data_count = 0;
+    std::array<Datum, device_limits::transaction_data_words> data{};
+
+    std::span<const Leg> leg_list() const {
+        return std::span(legs).first(leg_count);
+    }
+
+    /// Whether the other side gives anything, so that it holds an escrow until this side confirms.
+    bool receives() const {
+        return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return !leg.gives; });
+    }
+
+    /// Whether this side gives anything.
+    bool gives() const {
+        return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return leg.gives; });
+    }
+};
+
 enum class Reason : std::uint8_t { None, DependencyCheck, Late };
 struct ExecutionContext {
     OperationId id{};
@@ -46,6 +100,11 @@ struct ExecutionContext {
     std::uint32_t epoch = 0;
     std::uint32_t origin_identity = 0;
     std::uint32_t owner_identity = 0;
+    /// Partial-root runtime, by state field: the units the device's open transactions reserve to give, which its own
+    /// rules may not spend, and the room they reserve for units to come, which its own rules may not fill
+    /// (tet/docs/neighborhood-interactions.md#the-transaction-protocol). Empty: none.
+    std::span<const std::uint32_t> outgoing{};
+    std::span<const std::uint32_t> incoming{};
 };
 
 struct Watermark {

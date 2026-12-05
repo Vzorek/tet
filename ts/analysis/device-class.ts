@@ -4,7 +4,7 @@ import { expressions } from "./expressions.js";
 import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
-  type PackageMetadata, type PhysicalField, type Predicate,
+  type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RootNotification, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems } from "./partial-frames.js";
@@ -36,6 +36,16 @@ export const defaultMaxMerge = 10_000;
 const maxShortString = 255;
 /** The largest owner id a binding records: owner ids are a setup's positions by MAC plus two. */
 const maxOwner = 0xffff;
+/** The most legs and data words of one transaction; their escrow is a fixed record in RAM. */
+export const maxTransactionLegs = 4;
+export const maxTransactionData = 4;
+/** `giveUpAfter`: its default, and its bounds. */
+export const defaultGiveUpAfter = 20_000;
+const minGiveUpAfter = 1000;
+const maxGiveUpAfter = 3_600_000;
+/** Framework calls that are predicates, where an event takes its guard. */
+const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
+  "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
 /** A binding's `range`, by its code in the package (`partial::Distance`). */
 const ranges = ["touch", "near", "far"] as const;
 
@@ -79,7 +89,7 @@ export function readDeviceClasses(
     if (!module) continue;
     for (const symbol of checker.getExportsOfModule(module)) {
       if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes", "neighbor",
-        "present", "absent"].includes(symbol.name)) {
+        "present", "absent", "transaction"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
       if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe", "physical"]
@@ -246,11 +256,12 @@ export function readDeviceClasses(
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
-    ["U32Field.subtractClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
+    ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ObservedValue.atLeast", 1], ["LvarThreshold.atLeast", 1],
     ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["Notification.notify", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
+    ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
   ]);
   const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
@@ -258,6 +269,10 @@ export function readDeviceClasses(
   const notificationCalls: ts.CallExpression[] = [];
   const requestCalls: ts.CallExpression[] = [];
   const reactionCalls: ts.CallExpression[] = [];
+  // Transactions and their top-level `move`, `respond`, `onSettled` and `onFailed` statements, in source order.
+  const transactionCalls: ts.CallExpression[] = [];
+  const transactionMembers: ts.CallExpression[] = [];
+  const transactionStatements = ["Transaction.move", "Transaction.respond", "Transaction.onSettled", "Transaction.onFailed"];
 
   function register(call: ts.CallExpression): void {
     const owner = memberOwner(call);
@@ -320,6 +335,20 @@ export function readDeviceClasses(
       }
       if (kind === "DeviceClass.notification" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
         declareRootMember(node, kind);
+      }
+      if (kind === "transaction") {
+        const declaration = node.parent;
+        if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== node ||
+            !ts.isSourceFile(declaration.parent.parent.parent)) {
+          fail(node, "Declare transactions as top-level const declarations.");
+        }
+        transactionCalls.push(node);
+      }
+      if (transactionStatements.includes(kind)) {
+        if (!ts.isExpressionStatement(node.parent) || !ts.isSourceFile(node.parent.parent)) {
+          fail(node, `Call ${kind.slice("Transaction.".length)} in a top-level expression statement.`);
+        }
+        transactionMembers.push(node);
       }
       staticExpression(node.expression);
       for (const argument of node.arguments) staticExpression(argument);
@@ -384,8 +413,8 @@ export function readDeviceClasses(
       } else if (ts.isExportAssignment(statement) && statement === definitions[0]) {
         staticExpression(statement.expression);
       } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
-                 ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave", "DeviceClass.tick"]
-                   .includes(callKind(statement.expression)!)) {
+                 ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave", "DeviceClass.tick",
+                   ...transactionStatements].includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
         fail(statement, "Native device classes require top-level const declarations and event registrations.");
@@ -887,6 +916,98 @@ export function readDeviceClasses(
     item.code = index + 1;
   });
 
+  // Transactions are package-wide, coded by name from 1 (tet/docs/neighborhood-interactions.md#transactions).
+  type LegSide = { owner: ts.Expression; field: NativeGame["fields"][number] };
+  type DeclaredTransaction = {
+    call: ts.CallExpression; name: string; code: number; initiator: ts.Expression; responder: ts.Expression;
+    onPart: "loss" | "doubling"; giveUpAfter: number; data: Capture[];
+    legs: { from: LegSide; to: LegSide; amount: number }[];
+    respond?: ts.CallExpression; settled?: ts.CallExpression; failed?: ts.CallExpression;
+  };
+  const transactions = transactionCalls.map((call): DeclaredTransaction => {
+    const name = nameOf(call.arguments[0], "transaction name");
+    const options = properties(call.arguments[1], ["initiator", "responder", "onPart", "giveUpAfter", "data"], "transaction options");
+    partialOnly.push({ node: call, what: `transaction "${name}" (transactions in games with a full root are not built yet)` });
+    const party = (key: "initiator" | "responder") => {
+      const node = options.get(key);
+      const resolved = node && expr.resolve(node);
+      const found = resolved && classes.find(item => item.definition === resolved);
+      if (!found) fail(node ?? call, `A transaction's ${key} must be a device class of this package.`);
+      if (found.definition === rootDefinition) {
+        fail(node, "The root class takes no part in transactions: the root never moves.", scopeRuleCode);
+      }
+      if (found.guest) fail(node, `Guest class "${found.name}" cannot take part in a transaction yet: visits are not built.`);
+      return found.definition;
+    };
+    const initiator = party("initiator");
+    const responder = party("responder");
+    if (initiator === responder) fail(call, "A transaction is between two different classes: one could not tell its legs' directions.");
+    const onPartNode = options.get("onPart");
+    const onPart = onPartNode && expr.literal(onPartNode);
+    if (onPart !== "loss" && onPart !== "doubling") {
+      fail(onPartNode ?? call, 'A transaction declares onPart: "loss" or "doubling", its only failure when the two part midway.');
+    }
+    const giveUpNode = options.get("giveUpAfter");
+    const giveUpAfter = giveUpNode ? milliseconds(giveUpNode) : defaultGiveUpAfter;
+    if (giveUpAfter < minGiveUpAfter || giveUpAfter > maxGiveUpAfter) {
+      fail(giveUpNode, `A transaction's giveUpAfter must be from ${minGiveUpAfter} through ${maxGiveUpAfter} ms.`);
+    }
+    const dataNode = options.get("data");
+    const data = dataNode ? dataCaptures(dataNode, "transaction data") : [];
+    if (data.some(item => item.list)) fail(dataNode, "Transaction data are event.u32 values, not lists.");
+    if (data.length > maxTransactionData) fail(dataNode, `A transaction carries at most ${maxTransactionData} data words.`);
+    return { call, name, code: 0, initiator, responder, onPart, giveUpAfter, data, legs: [] };
+  }).sort((a, b) => a.name < b.name ? -1 : 1);
+  transactions.forEach((item, index) => {
+    if (index && transactions[index - 1].name === item.name) fail(item.call, `Duplicate transaction "${item.name}".`);
+    item.code = index + 1;
+  });
+  const className = (definition: ts.Expression) => classes.find(item => item.definition === definition)!.name;
+  for (const member of transactionMembers) {
+    const kind = callKind(member)!;
+    const tx = transactions.find(item => item.call === memberOwner(member));
+    if (!tx) fail(member, "Use a transaction declared with transaction(name, options).");
+    if (kind === "Transaction.move") {
+      const side = (input: ts.Expression): LegSide => {
+        const field = expr.resolve(input);
+        const section = ts.isPropertyAccessExpression(field) ? expr.resolve(field.expression) : undefined;
+        const owner = section && ts.isPropertyAccessExpression(section) && section.name.text === "state"
+          ? expr.resolve(section.expression) : undefined;
+        if (!owner || (owner !== tx.initiator && owner !== tx.responder)) {
+          fail(input, `A leg of "${tx.name}" moves a state field of ${className(tx.initiator)} or ${className(tx.responder)}.`);
+        }
+        const game = games.find(item => item.definition === owner)!.game;
+        const name = (field as ts.PropertyAccessExpression).name.text;
+        const found = game.fields.find(item => item.name === name && item.section === "state");
+        if (!found || found.scope !== "local" || found.codecKind !== "number") {
+          fail(input, `A leg moves an amount: "${name}" must be a local.number field of class "${className(owner)}".`);
+        }
+        return { owner, field: found };
+      };
+      const from = side(member.arguments[0]);
+      const to = side(member.arguments[1]);
+      if (from.owner === to.owner) fail(member, "A leg moves from one side's field to the other side's.");
+      const room = Math.min(from.field.max! - from.field.min!, to.field.max! - to.field.min!);
+      if (room < 1) fail(member, "A leg's fields have no room to move a unit.");
+      const amount = u32(member.arguments[2], "leg amount", 1, room);
+      tx.legs.push({ from, to, amount });
+      if (tx.legs.length > maxTransactionLegs) fail(member, `A transaction has at most ${maxTransactionLegs} legs.`);
+      continue;
+    }
+    const key = kind === "Transaction.respond" ? "respond" : kind === "Transaction.onSettled" ? "settled" : "failed";
+    if (tx[key]) fail(member, `Transaction "${tx.name}" declares ${kind.slice("Transaction.".length)} once.`);
+    if (key === "respond" && member.arguments.length > 2) fail(member, "respond takes an optional guard and an optional action.");
+    tx[key] = member;
+  }
+  for (const tx of transactions) {
+    if (!tx.legs.length) fail(tx.call, `Transaction "${tx.name}" moves nothing: give it a leg with move(from, to, n).`);
+  }
+  const isPredicate = (input: ts.Expression) => {
+    const node = expr.resolve(input);
+    const kind = ts.isCallExpression(node) ? callKind(node) : undefined;
+    return !!kind && (kind === "all" || guardKinds.includes(kind));
+  };
+
   function declared<T extends { call: ts.CallExpression }>(list: readonly T[], input: ts.Expression, label: string): T {
     const node = expr.resolve(input);
     const found = list.find(item => item.call === node);
@@ -898,7 +1019,7 @@ export function readDeviceClasses(
    * Where a rule runs: a device event, the root class's own event (an organizer input; one writer, journaled on the
    * root), a device's reaction to a notification, or the root's rule for a device's request.
    */
-  type Context = "event" | "root" | "reaction" | "rule";
+  type Context = "event" | "root" | "reaction" | "rule" | "transaction";
   /** The root runs it: root state has one writer and its LVar reads are recorded on the root, in either kind of game. */
   const onRoot = (context: Context) => context === "root" || context === "rule";
 
@@ -1308,9 +1429,6 @@ export function readDeviceClasses(
       return visit(input);
     }
 
-    const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
-      "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
-
     function readGuards(dependency: ts.Expression): ts.CallExpression[] {
       const guards: ts.CallExpression[] = [];
       const activeGuards = new Set<ts.Expression>();
@@ -1394,6 +1512,7 @@ export function readDeviceClasses(
         }
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a notification's replay records no read.");
+          if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
           if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard" });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
@@ -1453,6 +1572,7 @@ export function readDeviceClasses(
         case "DeviceClass.schedule": case "DeviceClass.cancel": {
           // A reaction schedules from the game time its device records in the N record.
           if (context === "rule") fail(call, "Request rules do not schedule events.");
+          if (context === "transaction") fail(call, "A transaction's rules do not schedule or cancel events.");
           if (memberOwner(call) !== definition) fail(call, "Schedule events of this device class.");
           const target = nameOf(call.arguments[0], "scheduled event name");
           const code = dueFields.get(target);
@@ -1475,9 +1595,31 @@ export function readDeviceClasses(
         }
         case "Request.send": {
           if (onRoot(context)) fail(call, "Events and reactions of non-root classes send requests; the root class does not.");
+          if (context === "transaction") fail(call, "A transaction's rules send no requests: a settling step cannot wait for room in the outbox.");
           partialOnly.push({ node: call, what: "sending a request" });
           const request = declared(requests, memberOwner(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(call.arguments[0], request.captures, captures, "request data") };
+        }
+        case "Transaction.start": {
+          if (context !== "event") {
+            fail(call, "Only events of a transaction's initiator class start it: not reactions, the root's rules or a transaction's rules.");
+          }
+          const tx = transactions.find(item => item.call === memberOwner(call));
+          if (!tx) fail(call, "Use a transaction declared with transaction(name, options).");
+          if (tx.initiator !== definition) {
+            fail(call, `Transaction "${tx.name}" is started by class "${className(tx.initiator)}", its initiator.`);
+          }
+          if (call.arguments.length < 1 || call.arguments.length > 2) fail(call, "start takes a neighbor binding and optional data.");
+          if (!captures?.neighbor || expr.resolve(call.arguments[0]) !== captures.call) {
+            fail(call.arguments[0], "start takes the neighbor binding registered on this event.");
+          }
+          const owner = captures.slots.get("owner")!.descriptor;
+          const responder = games.find(item => item.definition === tx.responder)!.game;
+          if (owner.observe!.code !== responder.classInfo!.code - 1) {
+            fail(call.arguments[0], `Transaction "${tx.name}" is between ${className(tx.initiator)} and ${responder.classInfo!.name}: bind a ${responder.classInfo!.name}.`);
+          }
+          const args = tx.data.length || call.arguments[1] ? argumentsOf(call.arguments[1], tx.data, captures, "transaction data") : [];
+          return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
         }
         case "Notification.notify": {
           if (!onRoot(context)) fail(call, "Only the root class's events and request rules emit notifications.");
@@ -1493,7 +1635,8 @@ export function readDeviceClasses(
         case "U32Field.add": return { code, kind: "add", ...operand(value, captures) };
         case "U32Field.subtract": return { code, kind: "subtract", ...operand(value, captures) };
         case "U32Field.subtractClamped": return { code, kind: "subtractClamped", ...operand(value, captures) };
-        default: fail(call, "Use a u32 field set, add, subtract, or subtractClamped action, schedule, or cancel.");
+        case "U32Field.addClamped": return { code, kind: "addClamped", ...operand(value, captures) };
+        default: fail(call, "Use a u32 field set, add, subtract, subtractClamped or addClamped action, schedule, or cancel.");
       }
     }
 
@@ -1648,7 +1791,11 @@ export function readDeviceClasses(
       if (authored.filter(item => item.kind === "notify").length > 1) {
         fail(action, `Event "${name}" emits at most one notification.`);
       }
-      const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...authored];
+      // A transaction's start is native: its legs are reserved after the action, so it is no update of the action.
+      const starts = authored.filter(item => item.kind === "start");
+      if (starts.length > 1) fail(action, `Event "${name}" starts at most one transaction.`);
+      const updates = authored.filter(item => item.kind !== "start");
+      const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...updates];
       // A bound neighbor's values and owner are 0 or minimums when none is bound: an action using them must not run then.
       if (captures?.neighbor && !encounter && !captures.neighbor.present) {
         const bound = new Set([...captures.slots.values()].map(slot => slot.descriptor)
@@ -1660,10 +1807,11 @@ export function readDeviceClasses(
       }
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
       // its merge, so the event's own action stands in for it.
-      const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : authored;
-      // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs.
+      const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : updates;
+      // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs; a start
+      // counts its give-up time from it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(callKind(guard)!)) ||
-        [...apply, ...reconcile].some(item => item.kind === "schedule");
+        [...apply, ...reconcile].some(item => item.kind === "schedule") || starts.length > 0;
       const node = dependency ?? event;
       // An owner-link operation of a game with a full root carries at most 24 recorded words, the game time included.
       ownerLinkWords.push({ node, words: inputWords, timed });
@@ -1679,6 +1827,7 @@ export function readDeviceClasses(
         ...(due !== undefined ? { due } : {}),
         ...(encounter ? { encounter } : {}),
         ...(tick ? { tick } : {}),
+        ...(starts.length ? { start: { code: starts[0].code, owner: starts[0].capture!, args: starts[0].args ?? [] } } : {}),
       });
     }
 
@@ -1719,6 +1868,38 @@ export function readDeviceClasses(
       const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
       (game.reactions ??= []).push({ notification: notification.code, predicates: predicateCodes, apply, sourceNode: call,
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
+    }
+
+    // This class's parts in transactions, by code: the responder's rule, the initiator's onSettled and onFailed.
+    for (const tx of transactions.filter(item => item.initiator === definition || item.responder === definition)) {
+      const role = tx.initiator === definition ? "initiator" : "responder";
+      const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
+      const rule = (input: ts.CallExpression | undefined, label: string, physical: boolean) => {
+        const captures: Binding = {
+          call: tx.call, slots: new Map(tx.data.map(item => [item.name, { list: false, descriptor: { ...item } }])),
+          matches: node => ts.isPropertyAccessExpression(node) && node.name.text === "data" && expr.resolve(node.expression) === tx.call,
+        };
+        const args = input?.arguments ?? [];
+        const guardNode = args.length === 2 || (args.length === 1 && isPredicate(args[0])) ? args[0] : undefined;
+        const actionNode = args.length === 2 ? args[1] : args.length === 1 && !guardNode ? args[0] : undefined;
+        const predicateCodes = guardNode ? predicates(readGuards(guardNode), captures, "transaction", `${tx.name}${label}`) : [];
+        const apply = actionNode ? flatten(actionNode, item => readAction(item, captures, "transaction"), maxElements) : [];
+        const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
+        if (polled.length && !physical) fail(input, "onSettled and onFailed read no physical state: the outcome arrives by radio, not by an event.");
+        return { predicates: predicateCodes, apply, ...(polled.length ? { physical: polled } : {}) };
+      };
+      const legs = tx.legs.map(leg => {
+        const side = leg.from.owner === definition ? leg.from : leg.to;
+        return { field: game.fields.indexOf(side.field), amount: leg.amount, gives: side === leg.from };
+      });
+      const part: TransactionRole = {
+        name: tx.name, code: tx.code, role, onPart: tx.onPart, giveUpAfter: tx.giveUpAfter, counterpart: other.classInfo!.code - 1,
+        legs, data: tx.data, sourceNode: tx.call,
+      };
+      if (role === "responder") part.respond = rule(tx.respond, "Respond", true);
+      if (role === "initiator" && tx.settled) part.settled = { apply: rule(tx.settled, "Settled", false).apply };
+      if (role === "initiator" && tx.failed) part.failed = { apply: rule(tx.failed, "Failed", false).apply };
+      (game.transactions ??= []).push(part);
     }
 
     // Events and reactions may schedule a due() event.

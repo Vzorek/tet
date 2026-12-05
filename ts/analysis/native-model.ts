@@ -76,13 +76,15 @@ export type Capture = {
   };
 };
 /**
+ * `start`: start transaction `code` with the neighbor whose owner id is capture `capture`, `args` its data in
+ * capture-name order; the build moves it out of `apply` into `Operation.start` (tet/docs/neighborhood-interactions.md).
  * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `notify`: emit notification `code`.
  */
 export type Action = {
   code: number;
-  kind: "add" | "subtract" | "subtractClamped" | "set" | "schedule" | "contribute" | "send" | "notify";
+  kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "notify" | "start";
   value: number;
   capture?: number;
   element?: number;
@@ -112,6 +114,27 @@ export type Operation = {
   tick?: { period: number; maxMerge: number };
   /** The verifier allows a device to merge its consecutive firings into one record (set by the build). */
   mergeable?: boolean;
+  /**
+   * Its action starts transaction `code` with the bound neighbor whose owner id is capture `owner`, with `args` as the
+   * transaction's data: an outward effect, so the event never merges, and timed, as the give-up time counts from it.
+   */
+  start?: { code: number; owner: number; args: Operand[] };
+};
+/**
+ * A class's part in one transaction (tet/docs/neighborhood-interactions.md#transactions): its role, the failure mode,
+ * the counterpart class (package class index), its own field of each leg in declaration order (0-based scalar field
+ * index; `gives` when it is the leg's `from`), the transaction's data, and the rules it runs: the responder's `respond`
+ * (always), the initiator's optional `settled` and `failed`.
+ */
+export type TransactionRole = {
+  name: string; code: number; role: "initiator" | "responder"; onPart: "loss" | "doubling"; giveUpAfter: number;
+  counterpart: number;
+  legs: { field: number; amount: number; gives: boolean }[];
+  data: Capture[];
+  respond?: { predicates: number[]; apply: Action[]; physical?: Capture[] };
+  settled?: { apply: Action[] };
+  failed?: { apply: Action[] };
+  sourceNode?: ts.Node;
 };
 /** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */
 export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: number; max: number };
@@ -204,6 +227,8 @@ export interface NativeGame {
   requests?: RootRequest[];
   /** This device class's reactions to notifications. */
   reactions?: Reaction[];
+  /** Its parts in transactions, by transaction code (games with a partial root). */
+  transactions?: TransactionRole[];
 }
 /** `code` is the GAME diagnostic number; 1003 (unsupported) unless the failure has its own. */
 export class InvalidDefinition extends Error {

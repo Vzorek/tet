@@ -211,14 +211,16 @@ struct PackageSource {
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
- * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], u8 required x u16 key index, str32 logic},
+ * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], u8 required x u16 key index,
+ * str32 logic},
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
  * u8 distances x {str8 device_type, i8 touch dBm, i8 near dBm}.
- * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears. A guest class has its card layout
+ * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds. A guest class has its card layout
  * after the flags: u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry
  * payload words, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another
  * class hears (b3) then has u32 advertisement period ms, u8 advertised values; a class that hears others (b4) u32 class
- * mask, then u32 leave ms per class in the mask, ascending. Distances are sorted by device type bytes, unique, touch
+ * mask, then u32 leave ms per class in the mask, ascending; a class that responds to transactions (b5) a u32 mask of
+ * the classes that initiate them, each of which it hears. Distances are sorted by device type bytes, unique, touch
  * above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
@@ -362,6 +364,7 @@ struct PackageIndex {
         std::optional<Guest> guest{};            ///< Set for a guest class, which cards carry instead of residents.
         std::optional<Advertising> advertises{}; ///< Set when another class hears this one.
         std::vector<Hearing> hears{};            ///< The classes it hears, ascending; empty: it keeps no neighbors.
+        std::uint32_t initiators = 0;            ///< Mask of the classes whose transactions it responds to.
 
         bool operator==(const Class&) const = default;
     };
@@ -670,9 +673,9 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
         const auto flags = in.get(1);
 
-        // A guest class runs on no resident of its own, so it cannot be the singleton, and has no radio to advertise
-        // or hear with.
-        if (flags > 31 || (flags & 5) == 5 || ((flags & 4) && (flags & 24)))
+        // A guest class runs on no resident of its own, so it cannot be the singleton, and has no radio to advertise,
+        // hear or answer transactions with.
+        if (flags > 63 || (flags & 5) == 5 || ((flags & 4) && (flags & 56)))
             throw std::runtime_error("invalid package class flags");
 
         type.singleton = (flags & 1) != 0;
@@ -691,6 +694,13 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
 
         if (flags & 16)
             type.hears = read_hearing(in);
+
+        if (flags & 32) {
+            type.initiators = static_cast<std::uint32_t>(in.get(4));
+
+            if (!type.initiators)
+                throw std::runtime_error("invalid package initiator mask");
+        }
 
         const auto required = in.get(1);
 
@@ -719,11 +729,20 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         out.classes.push_back(std::move(type));
     }
 
-    // A class is heard only if it advertises.
+    // A class is heard only if it advertises; a responder hears its initiators, which are residents.
     for (const auto& type : out.classes) {
         for (const auto& heard : type.hears) {
             if (heard.class_index >= out.classes.size() || !out.classes[heard.class_index].advertises)
                 throw std::runtime_error("package class hears a class that does not advertise");
+        }
+
+        for (std::uint16_t index = 0; index < 32; ++index) {
+            const auto initiates = (type.initiators >> index) & 1;
+            const auto heard = std::any_of(type.hears.begin(), type.hears.end(),
+                                           [&](const auto& hearing) { return hearing.class_index == index; });
+
+            if (initiates && (index >= out.classes.size() || out.classes[index].guest || !heard))
+                throw std::runtime_error("package class responds to a class it does not hear");
         }
     }
 

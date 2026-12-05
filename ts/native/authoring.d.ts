@@ -182,6 +182,64 @@ export declare function present(binding: Neighbor<any>): Predicate;
 /** Holds when the event bound no neighbor. */
 export declare function absent(binding: Neighbor<any>): Predicate;
 
+/** What happens to a transaction's legs when the two neighbors part midway: they may vanish, or exist on both sides. */
+export type OnPart = "loss" | "doubling";
+/** A transaction's data: named `event.u32` values, at most four, which travel with its offer. */
+export type TransactionDataMap = Readonly<Record<string, EventSpec<number>>>;
+export interface TransactionOptions<I, R, D extends TransactionDataMap> {
+  /** The class whose event starts it, with `start`. */
+  readonly initiator: I;
+  /** The class of the neighbor it is started with, which runs `respond`. */
+  readonly responder: R;
+  /** Required: the only failure a transaction may end in when its two sides part midway. */
+  readonly onPart: OnPart;
+  /**
+   * Game time in ms after which a side stops waiting for the other and settles its part by `onPart`; `seconds(1)`
+   * through `minutes(60)`, by default `seconds(20)`.
+   */
+  readonly giveUpAfter?: number;
+  /** Values the initiator gives when it starts it, which the responder's rule and the initiator's outcome rules read. */
+  readonly data?: D;
+}
+declare const transactionBrand: unique symbol;
+/**
+ * An explicit exchange between two neighbors that changes both (games with a partial root;
+ * tet/docs/neighborhood-interactions.md#transactions). It settles on both sides, or ends in its declared failure.
+ */
+export interface Transaction<I, R, D extends TransactionDataMap> {
+  readonly [transactionBrand]: [I, R];
+  /** The data, as captures, for `respond`, `onSettled` and `onFailed`. */
+  readonly data: Captures<D>;
+  /**
+   * A leg: `amount` units of a `local.number` field of one side to a `local.number` field of the other. The giving side
+   * must hold them when it commits its part, the receiving side must have room; otherwise it refuses. One to four legs.
+   * Until it settles, the units stay in the giver's field, reserved: its own rules still read them, but `subtract` may
+   * not spend them and `subtractClamped` stops above them; the initiator's room for what it receives is reserved too:
+   * its own `add` may not fill it and `addClamped` stops below it.
+   */
+  move(from: U32Field<"local">, to: U32Field<"local">, amount: number): void;
+  /**
+   * The responder's rule: its guard reads the responder's own fields, its physical state and `data`; a false guard
+   * refuses. Its action runs when it accepts, after the legs: it changes the responder's own state and may contribute
+   * to LVars, but sends no request and schedules nothing.
+   */
+  respond(): void;
+  respond(action: Action): void;
+  respond(dependency: Predicate, action?: Action): void;
+  /** The initiator's action when it learns that the transaction settled; it reads its own fields and `data`. */
+  onSettled(action: Action): void;
+  /** The initiator's action when it learns that the transaction was refused, or it gave up. */
+  onFailed(action: Action): void;
+  /**
+   * Start it with the bound neighbor `binding` of the responder class, from an action of an initiator event whose guard
+   * tests `present(binding)`. The initiator's giving legs, and room for what it receives, are reserved at once.
+   */
+  start(binding: Neighbor<R>, data?: { readonly [K in keyof D]: U32Operand }): Action;
+}
+/** Declare a transaction between an initiator class and a responder class, with its failure mode. */
+export declare function transaction<I extends DeviceClass<any, any, any>, R extends DeviceClass<any, any, any>,
+  const D extends TransactionDataMap = Record<never, never>>(name: string, options: TransactionOptions<I, R, D>): Transaction<I, R, D>;
+
 export interface SetupValue<T> { readonly [setupValueBrand]: T }
 export declare namespace setup {
   /**
@@ -239,7 +297,16 @@ export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32
   set(value: U32Operand): Action;
   add(value: U32Operand): Action;
   subtract(value: U32Operand): Action;
+  /**
+   * Subtracts, but stops at the declared minimum (plus the units reserved for open transactions to give) instead of
+   * failing the action.
+   */
   subtractClamped(value: U32Operand): Action;
+  /**
+   * Adds, but stops at the declared maximum (less the room reserved for open transactions' units to come) instead of
+   * failing the action.
+   */
+  addClamped(value: U32Operand): Action;
 }
 export interface FlagField<S extends FieldScope = FieldScope> extends ReadableField<boolean>, Scoped<S> {
   raise(): StableAction;

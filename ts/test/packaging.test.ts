@@ -67,7 +67,8 @@ function decodeSetup(bytes: Uint8Array) {
     const mask = flags & 16 ? u(4) : 0;
     const listens = Array.from({ length: 32 }, (_, index) => index).filter(index => (mask >>> index) & 1)
       .map(classIndex => ({ classIndex, leaveMs: u(4) }));
-    return { name, flags, advertise, listens, required: Array.from({ length: u(1) }, () => u(2)), logic: str(4) };
+    const responds = flags & 32 ? u(4) : 0;
+    return { name, flags, advertise, listens, responds, required: Array.from({ length: u(1) }, () => u(2)), logic: str(4) };
   });
   const adapters = Array.from({ length: u(2) }, () => ({ classIndex: u(2), deviceType: str(1), code: str(4) }));
   const distance = Array.from({ length: u(1) }, () => {

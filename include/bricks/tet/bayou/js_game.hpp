@@ -37,11 +37,12 @@ struct DeviceTime {
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
 enum class FieldScope : std::uint8_t { Local = 1, Neighborhood = 2, Global = 3, Environment = 4 };
 
-/// A field's numeric code (owner class × 65536 + field code), its declared scope and its declared minimum.
+/// A field's numeric code (owner class × 65536 + field code), its declared scope and its declared range.
 struct FieldDescription {
     std::uint32_t code = 0;
     FieldScope scope = FieldScope::Local;
     std::uint32_t min = 0;
+    std::uint32_t max = 0xffffffffu;
 };
 
 /// A partial-root runtime LVar: its field, how it joins, its slots (a KeyedCounter's key values from `first`) and a
@@ -149,6 +150,10 @@ class Effects {
 
     /// A read of LVar `code` at `slot` that the rule made through `Reads`.
     virtual void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) = 0;
+
+    /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data`; the
+    /// event recorded `game_time`.
+    virtual void start(std::uint32_t, std::uint32_t, std::span<const std::uint32_t>, std::uint32_t) {}
 };
 
 /**
@@ -192,9 +197,9 @@ class JsGame {
     static constexpr std::size_t record_words = device_limits::record_words;
     using RecordWords = std::span<std::uint32_t, record_words>;
 
-    /// What a partial-root runtime record runs: a class event, the root's rule for a request, or a reaction to a
-    /// notification.
-    enum class Entry : std::uint8_t { Event, Request, Reaction };
+    /// What a partial-root runtime record runs: a class event, the root's rule for a request, a reaction to a
+    /// notification, or by transaction type the responder's rule and the initiator's actions when it settled or failed.
+    enum class Entry : std::uint8_t { Event, Request, Reaction, Respond, Settled, Failed };
 
     /**
      * @brief One partial-root runtime input: an event code, a request type or a notification type, and the record's
@@ -211,6 +216,10 @@ class JsGame {
 
     /// Applied: `state` changed. Refused: an invalid call or a false guard. Failed: the action broke a bound.
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
+
+    /// What `execute` runs: the guard, then the action; the guard alone (`Applied` when it holds, the state
+    /// unchanged); or the action alone, as a responder runs its rule's action after it moved the legs.
+    enum class Phases : std::uint8_t { Both, Guard, Action };
 
     /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
     /// event's neighbor binding (`onEnter`, `onLeave`).
@@ -910,12 +919,56 @@ class JsGame {
      */
     std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> words, std::uint32_t game_time,
                                  RecordWords out, const Reads* reads = nullptr) const {
-        const auto index = find(Entry::Reaction, type);
+        return typed(Entry::Reaction, type, words, game_time, out, reads);
+    }
+
+    /**
+     * Partial-root runtime: the responder's rule for an offer of transaction `type`, as the record its device replays,
+     * or nothing if this class does not respond to it. `words` are the offer's data, then the physical values the rule
+     * reads, as for `reaction`: data alone with `reads` when the device answers the offer, both when it replays its `A`
+     * record.
+     */
+    std::optional<Call> respond(std::uint32_t type, std::span<const std::uint32_t> words, RecordWords out,
+                                const Reads* reads = nullptr) const {
+        return typed(Entry::Respond, type, words, 0, out, reads);
+    }
+
+    /// Partial-root runtime: the initiator's action when transaction `type` settled (`Entry::Settled`) or failed
+    /// (`Entry::Failed`), reading its data; nothing if the class declares none.
+    std::optional<Call> outcome(Entry entry, std::uint32_t type, std::span<const std::uint32_t> data,
+                                RecordWords out) const {
+        if (entry != Entry::Settled && entry != Entry::Failed)
+            return std::nullopt;
+
+        return typed(entry, type, data, 0, out, nullptr);
+    }
+
+    /// Partial-root runtime: the transaction sides this class takes, in registration order (type, then role).
+    std::span<const TransactionSide> transactions() const {
+        return std::span(m_transactions).first(m_transaction_count);
+    }
+
+    /// Partial-root runtime: this class's side `role` of transaction `type`, if it takes it.
+    const TransactionSide* transaction(std::uint32_t type, TransactionRole role) const {
+        for (const auto& side : transactions()) {
+            if (side.type == type && side.role == role)
+                return &side;
+        }
+
+        return nullptr;
+    }
+
+  private:
+    /// A reaction, responder's rule or initiator's outcome action of `type` as a record; see `reaction`.
+    std::optional<Call> typed(Entry entry, std::uint32_t type, std::span<const std::uint32_t> words,
+                              std::uint32_t game_time, RecordWords out, const Reads* reads) const {
+        const auto index = find(entry, type);
+
         if (!index)
             return std::nullopt;
 
         const auto& event = m_events[*index];
-        const auto data = event.input_words - event.observed;
+        const std::size_t data = event.input_words - event.observed;
 
         if (words.size() != event.input_words && (words.size() != data || !reads))
             return std::nullopt;
@@ -933,9 +986,10 @@ class JsGame {
             out[event.input_words] = game_time;
 
         const auto recorded = out.first(event.input_words + std::size_t{event.timed});
-        return Call{.entry = Entry::Reaction, .code = type, .words = recorded};
+        return Call{.entry = entry, .code = type, .words = recorded};
     }
 
+  public:
     /// Partial-root runtime: the recorded inputs of a valid `call`, its words without the game time a timed entry ends
     /// with.
     std::span<const std::uint32_t> inputs(const Call& call) const {
@@ -955,7 +1009,7 @@ class JsGame {
      * is then unchanged.
      */
     Outcome execute(State& state, const Call& call, const ExecutionContext& context, const Reads& reads,
-                    Effects& effects) {
+                    Effects& effects, Phases phases = Phases::Both) {
         if (m_abi != partial_abi)
             throw std::runtime_error("not a partial-root runtime class");
 
@@ -977,16 +1031,23 @@ class JsGame {
         m_machine.resetWatchdog();
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
-        if (!m_handler->template call<bool>(code, 0))
+        if (phases != Phases::Action && !m_handler->template call<bool>(code, 0))
             return Outcome::Refused;
+
+        if (phases == Phases::Guard)
+            return Outcome::Applied;
 
         m_mutable = true;
         ++m_logic_calls;
         if (!m_handler->template call<bool>(code, 1) || !m_valid)
             return Outcome::Failed;
 
+        // A field keeps the units and the room its open transactions reserve.
         for (std::size_t i = 0; i < m_field_count; ++i) {
-            if (!detail::within_setup_bounds(candidate[i], m_fields[i].field.bounds))
+            const auto& bounds = m_fields[i].field.bounds;
+
+            if (!detail::within_setup_bounds(candidate[i], bounds) || candidate[i] - bounds.min < outgoing(i) ||
+                bounds.max - candidate[i] < incoming(i))
                 return Outcome::Failed;
         }
 
@@ -1152,6 +1213,9 @@ class JsGame {
     std::size_t m_condition_count = 0;
     std::size_t m_layout_count = 0;
     std::size_t m_physical_count = 0;
+    /// The transaction sides this class takes; a class takes few, so a type's two sides fit with room to spare.
+    std::array<TransactionSide, 16> m_transactions{};
+    std::size_t m_transaction_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;
     bool m_owner_scoped = false;
@@ -1224,7 +1288,10 @@ class JsGame {
     }
 
     static FieldDescription describe(const Definition& definition) {
-        return {.code = definition.field.code, .scope = definition.scope, .min = definition.field.bounds.min};
+        return {.code = definition.field.code,
+                .scope = definition.scope,
+                .min = definition.field.bounds.min,
+                .max = definition.field.bounds.max};
     }
 
     /**
@@ -1392,8 +1459,10 @@ class JsGame {
                                                           double kind, double field, double slot_field, double slot) {
             registration(Phase::Logic);
             const auto observation = word(kind);
-            // A reaction records the physical values it reads after its data; every other read is an event's.
-            const auto reaction = m_entry_count != 0 && m_events[m_entry_count - 1].entry == Entry::Reaction &&
+            // A reaction and a responder's rule record the physical values they read after their data; every other
+            // read is an event's.
+            const auto typed_entry = m_entry_count != 0 ? m_events[m_entry_count - 1].entry : Entry::Event;
+            const auto reaction = (typed_entry == Entry::Reaction || typed_entry == Entry::Respond) &&
                                   observation == static_cast<std::uint32_t>(Observation::Physical);
             if (m_abi != partial_abi || word(event) != m_entry_count || (m_entry_count != m_event_count && !reaction) ||
                 m_entry_count == 0 || m_observation_count == Captures || m_events[m_entry_count - 1].timed)
@@ -1487,6 +1556,65 @@ class JsGame {
                 throw std::runtime_error("invalid mergeable descriptor");
 
             m_events[m_entry_count - 1].mergeable = true;
+        }));
+        // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
+        // ends in `mode` (0 loss, 1 doubling) when its sides part, waits `giveUpAfter` ms and has the other side in
+        // class `counterpart`: transaction(type, role, mode, giveUpAfter, counterpart). Before the class's events.
+        module.addExport("transaction", ff.newFunction([this](double type, double role, double mode,
+                                                              double give_up, double counterpart) {
+            registration(Phase::Logic);
+            const auto code = word(type);
+            const auto side = word(role);
+            if (m_abi != partial_abi || m_entry_count != 0 || m_transaction_count == m_transactions.size() ||
+                code == 0 || code > 0xff || side < 1 || side > 2 || word(mode) > 1 || word(give_up) == 0 ||
+                word(counterpart) > 0xff || transaction(code, static_cast<TransactionRole>(side)))
+                throw std::runtime_error("invalid transaction descriptor");
+
+            m_transactions[m_transaction_count++] = {.type = static_cast<std::uint8_t>(code),
+                                                     .role = static_cast<TransactionRole>(side),
+                                                     .mode = static_cast<TransactionMode>(word(mode)),
+                                                     .give_up_ms = word(give_up),
+                                                     .counterpart_class = word(counterpart)};
+        }));
+        // Partial-root runtime: the next leg of the transaction side registered last, on this side's scalar field
+        // `field`, which gives `amount` units (gives 1) or receives them (0): leg(type, role, field, amount, gives).
+        module.addExport("leg", ff.newFunction([this](double type, double role, double field, double amount,
+                                                      double gives) {
+            registration(Phase::Logic);
+            auto* side = last_transaction(word(type), word(role));
+            const auto index = word(field);
+            if (!side || side->leg_count == side->legs.size() || index >= m_field_count || m_fields[index].readonly ||
+                word(amount) == 0 || word(gives) > 1)
+                throw std::runtime_error("invalid transaction leg");
+
+            side->legs[side->leg_count++] = {
+                .field = static_cast<std::uint8_t>(index), .amount = word(amount), .gives = word(gives) == 1};
+        }));
+        // Partial-root runtime: the next data word of the transaction side registered last, in capture-name order:
+        // transactionData(type, role, min, max, count), one word at a time.
+        module.addExport("transactionData", ff.newFunction([this](double type, double role, double min, double max,
+                                                                  double count) {
+            registration(Phase::Logic);
+            auto* side = last_transaction(word(type), word(role));
+            if (!side || side->leg_count == 0 || side->data_count == side->data.size() || word(count) != 1 ||
+                word(min) > word(max))
+                throw std::runtime_error("invalid transaction data");
+
+            side->data[side->data_count++] = {.min = word(min), .max = word(max)};
+        }));
+        // Partial-root runtime: the next entry is the responder's rule for transaction `type`, or the initiator's
+        // action when it settled or failed; captures are its data, a rule's physical reads after them.
+        module.addExport("respond", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            transaction_entry(word(code), Entry::Respond, word(type), TransactionRole::Responder);
+        }));
+        module.addExport("settled", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            transaction_entry(word(code), Entry::Settled, word(type), TransactionRole::Initiator);
+        }));
+        module.addExport("failed", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            transaction_entry(word(code), Entry::Failed, word(type), TransactionRole::Initiator);
         }));
         // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
@@ -1606,19 +1734,28 @@ class JsGame {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            if (amount > old) {
+            if (amount > old || old - amount < outgoing(index)) {
                 m_valid = false;
                 return;
             }
 
             set(index, old - amount);
         }));
+        // Stops at the declared minimum plus the units reserved to give, which the field always holds.
         module.addExport("subtractClamped", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            const auto min = m_fields[index].field.bounds.min;
+            const auto min = m_fields[index].field.bounds.min + outgoing(index);
             set(index, old <= min || amount >= old - min ? min : old - amount);
+        }));
+        // Stops at the declared maximum less the room reserved for units to come, which the field always keeps.
+        module.addExport("addClamped", ff.newFunction([this](double code, double value) {
+            const auto index = word(code);
+            const auto amount = word(value);
+            const auto old = read(index);
+            const auto max = m_fields[index].field.bounds.max - incoming(index);
+            set(index, old >= max || amount >= max - old ? max : old + amount);
         }));
         // Partial-root runtime: add to this class's own component of LVar `target` at `slot` (raise a flag, join a
         // max).
@@ -1636,6 +1773,48 @@ class JsGame {
         module.addExport("notify", ff.newFunction([this](double type, jac::Array data) {
             emit(Entry::Reaction, word(type), data);
         }));
+        // Partial-root runtime: a device's event starts transaction `type` with the neighbor `owner` it bound.
+        module.addExport("start", ff.newFunction([this](double type, double owner, jac::Array data) {
+            start(word(type), word(owner), data);
+        }));
+    }
+
+    /// The transaction side registered last, if it is side `role` of `type`.
+    TransactionSide* last_transaction(std::uint32_t type, std::uint32_t role) {
+        if (m_entry_count != 0 || m_transaction_count == 0)
+            return nullptr;
+
+        auto& side = m_transactions[m_transaction_count - 1];
+        return side.type == type && static_cast<std::uint32_t>(side.role) == role ? &side : nullptr;
+    }
+
+    /// The next entry after the events, rules and reactions: one of side `role` of transaction `type`, once.
+    void transaction_entry(std::uint32_t code, Entry entry, std::uint32_t type, TransactionRole role) {
+        if (!transaction(type, role))
+            throw std::runtime_error("an entry of a transaction side this class does not take");
+
+        add_entry(code, entry, type);
+    }
+
+    /// A transaction the running event starts, its data checked against the side's ranges.
+    void start(std::uint32_t type, std::uint32_t owner, jac::Array data) {
+        if (!m_mutable || !m_effects || m_events[m_entry].entry != Entry::Event)
+            throw std::runtime_error("a transaction starts only in a partial-root runtime event's action");
+
+        const auto* side = transaction(type, TransactionRole::Initiator);
+
+        if (!side || data.length() != side->data_count)
+            throw std::runtime_error("undeclared transaction or wrong data length");
+
+        std::array<std::uint32_t, device_limits::transaction_data_words> words{};
+
+        for (std::uint32_t i = 0; i < side->data_count; ++i) {
+            words[i] = word(data.get<double>(i));
+            m_valid = m_valid && words[i] >= side->data[i].min && words[i] <= side->data[i].max;
+        }
+
+        if (m_valid)
+            m_effects->start(type, owner, std::span(words).first(side->data_count), event_time());
     }
 
     /// A partial-root runtime LVar descriptor; `own` allocates this class's component words after its scalar fields.
@@ -1965,6 +2144,16 @@ class JsGame {
             throw std::runtime_error("field read outside invocation or bounds");
 
         return (*m_state)[index];
+    }
+
+    /// The units of field `index` the device's open transactions reserve to give: its own rules may not spend them.
+    std::uint32_t outgoing(std::size_t index) const {
+        return index < m_context.outgoing.size() ? m_context.outgoing[index] : 0;
+    }
+
+    /// The room in field `index` its open transactions reserve for units to come: its own rules may not fill it.
+    std::uint32_t incoming(std::size_t index) const {
+        return index < m_context.incoming.size() ? m_context.incoming[index] : 0;
     }
 
     void set(std::uint32_t index, std::uint32_t value) {

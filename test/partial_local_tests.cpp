@@ -161,8 +161,8 @@ void local_records() {
     Records::Snapshot worst{
         .next_sequence = 0xffffffffu, .notices = 0xffffffffu, .made = 0xffffffffu, .state_count = Records::state_words};
     worst.state.fill(0xffffffffu);
-    const auto encoded = Records::encode(worst, bytes);
-    require(encoded.size() <= Records::max_snapshot_bytes && Records::snapshot(encoded).state == worst.state,
+    const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
+    require(encoded && encoded->size() <= Records::max_snapshot_bytes && Records::snapshot(*encoded).state == worst.state,
             "the worst-case snapshot round-trips");
 
     // A record torn at any write is dropped whole; the records before it survive.

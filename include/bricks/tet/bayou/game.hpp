@@ -21,7 +21,7 @@ struct FieldBounds {
 };
 
 enum class Compare : std::uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
-enum class Update : std::uint8_t { Set, Add, Subtract, Maximum, Minimum, SubtractClamped };
+enum class Update : std::uint8_t { Set, Add, Subtract, Maximum, Minimum, SubtractClamped, AddClamped };
 
 struct Predicate {
     std::uint16_t field;
@@ -300,7 +300,7 @@ template <std::size_t Fields> struct Game {
 
     static constexpr bool valid_actions(std::span<const Action> actions, std::span<const RandomCapture> captures) {
         for (const auto& action : actions) {
-            if (!valid_operand(action, captures) || action.update > Update::SubtractClamped)
+            if (!valid_operand(action, captures) || action.update > Update::AddClamped)
                 return false;
         }
 
@@ -383,6 +383,12 @@ template <std::size_t Fields> struct Game {
             case Update::SubtractClamped: {
                 const auto min = bounds.empty() ? FieldValue{0} : bounds[action.field].min;
                 field = field <= min || value >= field - min ? min : field - value;
+                break;
+            }
+
+            case Update::AddClamped: {
+                const auto max = bounds.empty() ? std::numeric_limits<FieldValue>::max() : bounds[action.field].max;
+                field = field >= max || value >= max - field ? max : field + value;
                 break;
             }
 

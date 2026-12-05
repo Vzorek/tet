@@ -181,6 +181,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         requiredKeys: g.requiredKeys ?? [], logic: sources[i],
         ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
         ...neighborhood.classes[i],
+        ...responds(g) ? { responds: responds(g) } : {},
       })),
       adapters: bundled.adapters, distance: neighborhood.distance,
     };
@@ -221,6 +222,12 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   await mkdir(output, { recursive: true });
   await Promise.all([writeFile(files[0], header, "utf8"), writeFile(files[1], javascript, "utf8")]);
   return { diagnostics, files, ...(classes ? { verification } : {}) };
+}
+
+/** The mask of the class indexes whose transactions a class responds to (package class flag b5), 0 for none. */
+function responds(game: Game): number {
+  return (game.transactions ?? []).filter(part => part.role === "responder")
+    .reduce((mask, part) => (mask | 1 << part.counterpart) >>> 0, 0);
 }
 
 /**
@@ -569,7 +576,7 @@ function cppTables(game: Game): string[] {
       for (const action of operation[key]) {
         // Schedules read recorded game time, which this backend lacks; the build refuses timed events before here.
         if (!isUpdate(action)) throw Error(`${action.kind} requires the runtime backend`);
-        const update = { add: "Add", subtract: "Subtract", subtractClamped: "SubtractClamped", set: "Set" }[action.kind];
+        const update = { add: "Add", subtract: "Subtract", subtractClamped: "SubtractClamped", addClamped: "AddClamped", set: "Set" }[action.kind];
         const capture = action.capture
           ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
         const operand = action.valueField ? `, .value_field = ${action.valueField}u` : "";
@@ -648,7 +655,7 @@ function jsGame(instructions: object): string {
 
 function numericAction(action: Action): number[] {
   if (!isUpdate(action)) throw Error(`${action.kind} requires the runtime backend`);
-  const update = { add: 1, subtract: 2, subtractClamped: 3, set: 4 }[action.kind];
+  const update = { add: 1, subtract: 2, subtractClamped: 3, set: 4, addClamped: 5 }[action.kind];
   return [
     action.code, update, action.value,
     ...(action.capture || action.valueField ? [action.capture ?? 0, action.element ?? 0] : []),
@@ -944,6 +951,7 @@ function cppClasses(games: Game[]): string {
 }
 
 /** A scalar field update, the only actions the native reference backend has; the build refuses the others first. */
-function isUpdate(action: Action): action is Action & { kind: "add" | "subtract" | "subtractClamped" | "set" } {
-  return action.kind === "add" || action.kind === "subtract" || action.kind === "subtractClamped" || action.kind === "set";
+function isUpdate(action: Action): action is Action & { kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" } {
+  return action.kind === "add" || action.kind === "subtract" || action.kind === "subtractClamped" ||
+    action.kind === "addClamped" || action.kind === "set";
 }

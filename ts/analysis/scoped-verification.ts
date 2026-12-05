@@ -44,7 +44,8 @@ export interface ScopedOperationVerification {
   /**
    * Whether a device may store consecutive firings of this event as one run-length record (tick merging,
    * tet/docs/neighborhood-interactions.md#which-events-may-be-merged): an event of a game with a partial root whose
-   * stability and commutativity are proven and that has no outward effect (no contribution, request or notification).
+   * stability and commutativity are proven and that has no outward effect (no contribution, request, notification or
+   * transaction start).
    */
   mergeable: boolean;
 }
@@ -228,6 +229,34 @@ function stateVars(game: NativeGame, space: Space, prefix = "s"): Expr[] {
 }
 
 /**
+ * What the class's open transactions may reserve in its fields (tet/docs/neighborhood-interactions.md#the-transaction-protocol):
+ * by field, a variable for the units reserved to give (`out`, a field a leg gives from) and for the room reserved for
+ * units to come (`in`, a field an initiator's leg receives into), held fixed while an input runs. Its own rules may not
+ * spend the one (`subtract` fails, `subtractClamped` stops above it) or fill the other (`add` fails, `addClamped`
+ * stops below it); guards and operands read the whole value. Reservations only make an input fail more often, but a
+ * clamp's result depends on them, so they are
+ * variables over their whole range rather than 0. Empty for a class without transactions.
+ */
+type Reserve = { out: (Expr | undefined)[]; in: (Expr | undefined)[] };
+
+function reserveVars(game: NativeGame, space: Space, state: readonly Expr[]): Reserve {
+  const reserve: Reserve = { out: [], in: [] };
+  for (const part of game.transactions ?? []) {
+    for (const leg of part.legs) {
+      const kind = leg.gives ? "out" : part.role === "initiator" ? "in" : undefined;
+      if (!kind || reserve[kind][leg.field]) continue;
+      const item = game.fields[leg.field];
+      const min = item.min ?? 0, max = item.max ?? wordMax;
+      const value = space.int(`r${kind}${leg.field}`, 0, max - min, [0, wordMax]);
+      space.domain.push(kind === "out" ? bin("ge", state[leg.field], bin("add", int(min), value))
+        : bin("le", bin("add", state[leg.field], value), int(max)));
+      reserve[kind][leg.field] = value;
+    }
+  }
+  return reserve;
+}
+
+/**
  * One input's recorded values: inputs over their declared ranges, recorded reads over the read field's declared range
  * (never a value assumed from the field itself), and the recorded game time over u32. All are fixed for the input.
  */
@@ -387,7 +416,8 @@ type Output = { key: string; holds: Expr };
  * Sequential actions over `initial`: per-step overflow and final declared bounds make `valid` (all or nothing).
  * Contributions, requests and notifications change no modeled field; what they send is collected in `outputs`.
  */
-function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog) {
+function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
+  reserve: Reserve = { out: [], in: [] }) {
   const state = [...initial];
   const valid: Expr[] = [];
   const outputs: Output[] = [];
@@ -439,13 +469,21 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
         valid.push(bin("le", state[index], int(wordMax)));
         break;
       case "subtract":
-        valid.push(bin("ge", before, value));
+        valid.push(bin("ge", before, reserve.out[index] ? bin("add", value, reserve.out[index]!) : value));
         state[index] = bin("sub", before, value);
         break;
       case "subtractClamped": {
-        const min = int(game.fields[index].min ?? 0);
+        const floor = int(game.fields[index].min ?? 0);
+        const min = reserve.out[index] ? bin("add", floor, reserve.out[index]!) : floor;
         const subtracted = bin("sub", before, value);
         state[index] = choose(bin("le", subtracted, min), min, subtracted);
+        break;
+      }
+      case "addClamped": {
+        const ceiling = int(game.fields[index].max ?? wordMax);
+        const max = reserve.in[index] ? bin("sub", ceiling, reserve.in[index]!) : ceiling;
+        const added = bin("add", before, value);
+        state[index] = choose(bin("ge", added, max), max, added);
         break;
       }
       default: throw new Unsupported("Unsupported native action kind");
@@ -453,7 +491,10 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
     boundedExpression(state[index]);
   }
   for (const [index, item] of game.fields.entries()) {
-    if (state[index] !== initial[index]) valid.push(bounded(state[index], item.min ?? 0, item.max ?? wordMax));
+    if (state[index] === initial[index]) continue;
+    valid.push(bounded(state[index], item.min ?? 0, item.max ?? wordMax));
+    if (reserve.out[index]) valid.push(bin("ge", state[index], bin("add", int(item.min ?? 0), reserve.out[index]!)));
+    if (reserve.in[index]) valid.push(bin("le", bin("add", state[index], reserve.in[index]!), int(item.max ?? wordMax)));
   }
   return { state, valid: and(...valid), outputs };
 }
@@ -646,11 +687,12 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   catalog: Catalog, options: VerificationOptions): Promise<void> {
   const space = new Space();
   const state = stateVars(game, space);
+  const reserve = reserveVars(game, space, state);
   // A reaction's guard reads no LVar: a notice's replay records no read, so one is unsupported.
   const lvars = input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
   const values = captureVars(game, input, space, "a", catalog);
   const guard = guardOf(game, input.predicates, values, state, lvars);
-  const apply = actionsOf(game, input.apply, values, state, catalog);
+  const apply = actionsOf(game, input.apply, values, state, catalog, reserve);
 
   // The concurrent choice is other devices' operations only (neighborhood-interactions.md#two-changes-to-scoped-verification):
   // the input's own class has one writer in order, so all they can change here is the LVars it reads, which only grow.
@@ -698,11 +740,12 @@ async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, 
     for (const [index, items] of paths.entries()) {
       const space = new Space();
       const state = stateVars(game, space);
+      const reserve = replayed ? undefined : reserveVars(game, space, state);
       const values = captureVars(game, input, space, "a", catalog);
       const lvars = replayed || input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
       // A merge runs without the guard; dropping the guard there only widens the premise.
       const guard = index === 0 ? guardOf(game, input.predicates, values, state, lvars) : yes;
-      const actions = actionsOf(game, items, values, state, catalog);
+      const actions = actionsOf(game, items, values, state, catalog, reserve);
       for (const key of keys) {
         const holds = actions.outputs.filter(item => item.key === key).map(item => item.holds);
         if (!holds.length) continue;
@@ -776,7 +819,8 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
           }
         }
         result.mergeable = !replayed && input.role === "event" && result.preconditionStability.status === "proven" &&
-          result.commutativity.status === "proven" && !input.operation?.contribution && !outwardEffect(input.apply);
+          result.commutativity.status === "proven" && !input.operation?.contribution && !input.operation?.start &&
+          !outwardEffect(input.apply);
       } catch (error) {
         const failed = unknown(error instanceof Error ? error.message : String(error));
         result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
@@ -870,7 +914,7 @@ async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Cata
     // Info is immutable; a scheduled event's hidden due time is the build's, not the author's.
     if (item.section !== "state" || item.name.includes("__")) continue;
     const writers = inputs.flatMap((input, index) => input.apply.some(action => action.code === code + 1 &&
-      ["set", "add", "subtract", "subtractClamped", "schedule"].includes(action.kind)) ? [index] : []);
+      ["set", "add", "subtract", "subtractClamped", "addClamped", "schedule"].includes(action.kind)) ? [index] : []);
     let neverDecreases: VerificationResult = proven;
     try {
       for (const index of writers) {

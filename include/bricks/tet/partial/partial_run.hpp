@@ -74,8 +74,11 @@ inline bool notified(const DataWords& words) {
  * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before them,
  * before any input and before a notice is applied (`LocalPlay::tick`). Merged tick firings close at a pause and at the
  * device's clock save, which their `C` record then is (`Device::carry_clock`). An event that reads physical state polls
- * the device adapter's poll function over the hardware's `Sensors`. A full journal stops the run with `Error::StorageFull`, a journal that no longer
- * replays with `Error::Journal`. See tet/docs/partial-root-games.md#class-split.
+ * the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers (`0xc5`, `0xc6`) go
+ * to `LocalPlay` from the resident whose MAC the setup gives the sender, also while paused, and its frames go out as
+ * their own airtime source; every poll gives up the transactions past their time and reports endings. A full journal
+ * stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
+ * tet/docs/partial-root-games.md#class-split and tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
   public:
@@ -119,7 +122,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
         m_feed = std::make_unique<NoticeFeed>(m_resident.random, notification_words(*m_game));
-        open(static_cast<std::uint32_t>(control.run), session, *own, *index);
+        open(static_cast<std::uint32_t>(control.run), session, setup, *own, *index);
         attach();
 
         if (m_local)
@@ -169,6 +172,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_feed->receive(bytes, local_ms))
             return;
 
+        if (bytes[0] == OfferFrame::tag || bytes[0] == AnswerFrame::tag) {
+            exchanged(sender, bytes, local_ms);
+            return;
+        }
+
         if (m_local) {
             m_outbox.receive(bytes);
             return;
@@ -197,6 +205,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         share_head(m_device, *m_feed, local_ms);
         meet(local_ms);
+
+        // Transactions go on while paused, so a pause strands nothing; game time stands still then.
+        if (m_local) {
+            m_local->expire(time(local_ms));
+            m_local->flush();
+        }
 
         if (!m_device.active())
             return;
@@ -252,6 +266,20 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
   private:
+    /// The device's transaction offers and answers as an airtime source, sent to neighbours only.
+    class Exchange final : public Airtime::Source {
+      public:
+        explicit Exchange(const std::unique_ptr<LocalPlay>& play) : m_play(play) {}
+
+        std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
+            const auto bytes = m_play ? m_play->exchange(local_ms, output) : std::nullopt;
+            return bytes ? std::optional(Airtime::Frame{.bytes = *bytes, .nearby = true}) : std::nullopt;
+        }
+
+      private:
+        const std::unique_ptr<LocalPlay>& m_play;
+    };
+
     /// The setup as the state carrier reads it: owners by MAC, and the neighborhood fields of each owner's class.
     class Roster final : public StateCarrier::Directory {
       public:
@@ -374,6 +402,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::unique_ptr<NoticeFeed> m_feed;
     std::unique_ptr<LocalPlay> m_local;
     std::unique_ptr<RootPlay> m_root;
+    Exchange m_exchange{m_local};
+    std::uint32_t m_run = 0;
     std::vector<Airtime::Source*> m_attached;
     std::uint64_t m_now = 0; ///< Local time of the frame being handled: a notice applied from it is stamped with it.
     bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
@@ -404,6 +434,48 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         m_local->tick(time(local_ms));
         m_local->meet(time(local_ms), resumed);
+    }
+
+    /**
+     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident the setup gives the sender's owner id, in
+     * this run, by a device with a part. Ticks whose period has come go first, as before any record.
+     */
+    void exchanged(std::uint64_t mac, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        if (!m_local)
+            return;
+
+        const auto offers = OfferFrame::read(bytes);
+        const auto answers = offers ? std::nullopt : AnswerFrame::read(bytes);
+        const auto run = offers ? offers->run : answers ? answers->run : 0;
+        const auto sender = offers ? offers->sender : answers ? answers->sender : 0;
+        const auto sender_class = m_roster.class_of(sender);
+
+        if ((!offers && !answers) || run != m_run || m_roster.owner(mac) != sender || !sender_class)
+            return;
+
+        if (m_device.active())
+            m_local->tick(time(local_ms));
+
+        for (const auto& offer : offers ? offers->items() : std::span<const OfferFrame::Offer>{})
+            m_local->offer(sender, *sender_class, offer, time(local_ms));
+
+        for (const auto& answer : answers ? answers->items() : std::span<const AnswerFrame::Answer>{})
+            m_local->answer(sender, answer, time(local_ms));
+    }
+
+    /**
+     * Entries of this device's responder table: the devices of the setup whose classes initiate the transactions its
+     * class responds to. @throws HardError With `Error::Setup` if the tables outgrow
+     * `device_limits::transaction_bytes`.
+     */
+    std::size_t initiators(const PackageIndex& index, std::size_t own, const Setup& setup) const {
+        const auto count = transaction_initiators(index, own, setup);
+
+        if (!Transactions::fits(count))
+            throw HardError(Error::Setup, "the transaction tables for " + std::to_string(count) +
+                                              " initiators outgrow this device's RAM budget");
+
+        return count;
     }
 
     /**
@@ -440,7 +512,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
-    void open(std::uint32_t run, const Session& session, const Setup::Entry& own, const PackageIndex& index) {
+    void open(std::uint32_t run, const Session& session, const Setup& setup, const Setup::Entry& own,
+              const PackageIndex& index) {
+        m_run = run;
+
         std::array<std::uint8_t, 6> mac{};
 
         for (unsigned byte = 0; byte < 6; ++byte)
@@ -467,6 +542,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 m_feed->open_root(run, *m_root);
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
+                m_local->initiators = initiators(index, *index.find_class(own.class_name), setup);
                 m_local->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
                 m_local->clock = [this](std::uint64_t local_ms) { return m_device.carried(local_ms); };
                 m_local->sensors = &m_sensors;
@@ -532,8 +608,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         add(*m_feed, Airtime::Priority::Notices);
 
-        if (m_local)
+        if (m_local) {
             add(m_outbox, Airtime::Priority::Requests);
+            add(m_exchange, Airtime::Priority::Transactions);
+        }
 
         add(*m_carrier, Airtime::Priority::Session);
 

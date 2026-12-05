@@ -49,19 +49,21 @@ const status = (item: ScopedOperationVerification | undefined) =>
 test("ghostbuster: every pack event is stable and commuting; the flag and the merge bound are in the package", async () => {
   const { byName, errors, logic } = await build(join(ghostbuster, "tsconfig.json"));
   assert.deepEqual(errors, []);
-  // Local-only ticks merge; fire contributes to the base's shots and alarm sends a request: outward effects.
+  // Local-only ticks merge; fire contributes to the base's shots, alarm sends a request and buy starts a transaction:
+  // outward effects.
   for (const name of ["drain", "recharge", "idle", "check"]) {
     assert.deepEqual(status(byName.get(`pack.${name}`)), ["proven", "proven", true], name);
   }
-  for (const name of ["fire", "alarm"]) assert.deepEqual(status(byName.get(`pack.${name}`)), ["proven", "proven", false], name);
+  for (const name of ["fire", "alarm", "buy"]) assert.deepEqual(status(byName.get(`pack.${name}`)), ["proven", "proven", false], name);
   assert.deepEqual(status(byName.get("pack.on storm")), ["proven", "proven", false], "a reaction is no event");
   assert.deepEqual(status(byName.get("base.warn")), ["proven", "proven", false], "a request rule is no event");
 
-  // Event codes in name order: alarm 1, check 2, drain 3, fire 4, idle 5, recharge 6.
-  const pack = logic.split("// Generated executable partial-root game").find(part => /api\.tick\(/.test(part))!;
-  assert.deepEqual([...pack.matchAll(/api\.mergeable\((\d+)\);/g)].map(match => Number(match[1])), [2, 3, 5, 6]);
+  // Event codes in name order: alarm 1, buy 2, check 3, drain 4, fire 5, idle 6, recharge 7.
+  const pack = logic.split("// Generated executable partial-root game").find(part => /api\.physical\(/.test(part))!;
+  assert.deepEqual([...pack.matchAll(/api\.mergeable\((\d+)\);/g)].map(match => Number(match[1])), [3, 4, 6, 7]);
+  assert.match(pack, /case 7:\n.*\n      n\.addClamped\(\d+, 10\);/, "recharge adds with a clamp, and still merges");
   assert.deepEqual([...pack.matchAll(/api\.tick\((\d+), (\d+), (\d+)\);/g)].map(match => match.slice(1).map(Number)),
-    [[3, 1000, 10_000], [4, 1000, 10_000], [5, 1000, 10_000], [6, 1000, 10_000]]);
+    [[4, 1000, 10_000], [5, 1000, 10_000], [6, 1000, 10_000], [7, 1000, 10_000]]);
 });
 
 /** A class with a scheduled event, in a game with a partial or a full root. */

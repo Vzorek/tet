@@ -185,7 +185,7 @@ test("the ghostbuster example builds; its ticks are out of the device adapter's 
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
-    assert.match(adapter, /"events": \{ "alarm": \[1, 0\], "check": \[2, 0\] \}/);
+    assert.match(adapter, /"events": \{ "alarm": \[1, 0\], "buy": \[2, 0\], "check": \[3, 0\] \}/);
     assert.doesNotMatch(adapter, /"drain"|"recharge"|"fire"|"idle"/);
 
     // Loaded against a stub: the poll function reads the hardware and gives the physical fields as words, a Flag's

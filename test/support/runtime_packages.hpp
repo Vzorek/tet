@@ -25,6 +25,7 @@ struct PackageSpec {
         std::optional<PackageIndex::Guest> guest{};
         std::optional<PackageIndex::Advertising> advertises{};
         std::vector<PackageIndex::Hearing> hears{};
+        std::uint32_t initiators = 0;
     };
 
     struct Adapter {
@@ -87,7 +88,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put_string(out, type.name, 2);
         detail::put(out,
                     (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0) |
-                        (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16),
+                        (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16) | (type.initiators ? 32 : 0),
                     1);
 
         if (const auto& guest = type.guest) {
@@ -116,6 +117,9 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
             for (const auto& heard : type.hears)
                 detail::put(out, heard.leave_ms, 4);
         }
+
+        if (type.initiators)
+            detail::put(out, type.initiators, 4);
 
         detail::put(out, type.required.size(), 1);
 
@@ -172,7 +176,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                                .logic = text(type.logic),
                                .guest = type.guest,
                                .advertises = type.advertises,
-                               .hears = type.hears});
+                               .hears = type.hears,
+                               .initiators = type.initiators});
 
     for (const auto& adapter : index.adapters)
         out.adapters.push_back(

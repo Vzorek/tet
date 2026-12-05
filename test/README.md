@@ -218,8 +218,30 @@ of the same play unmerged at every step, and whose journals replay the same stat
 `ghostbuster_schwi_tests` plays the example over Schwi: packs drain, recharge at a
 charger, fire while a test holds the trigger, read a clamped battery, stop ticking for a
 10 s pause without making it up, and shield themselves from a storm warning when their
-battery holds. It then measures a pack's journal over five minutes of play with its ticks
-merging and not.
+battery holds. With a ghost, packs walk up to the charger and buy, one walks off before
+its offer is heard and loses its points at the give-up time, and a beaming pack traps the
+ghost's ectoplasm; the root keeps each side's report. It then measures a pack's journal
+over five minutes of play with its ticks merging and not.
+
+`partial_transaction_tests <ghostbuster/package.bin> <barter/package.bin> [seeds]` checks
+transactions between neighbors ([the transaction
+protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the example's
+`sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line
+whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
+modes; a refusal; a restart after each record and an `A` torn at each of its first four
+flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;
+the responder table's duplicates, stale and busy answers and expiry; the escrow ring
+giving up its oldest; a snapshot carrying the tables; and a randomized property test (20
+seeds by default) of walking, loss, cut links and restarts. On the barter test game
+([`ts/native/barter`](../ts/native/barter/game.ts): `swap`, doubling, and `sell`, loss,
+each with legs both ways) it checks
+[reservations](../docs/neighborhood-interactions.md#reservations) against the holders' own
+rules: a doubling give-up after the holder's rule filled the field loses nothing;
+`subtract` and a merged tick's `subtractClamped` stop at the reserve, equal in replay; a
+merged tick's `addClamped` stops at the maximum, and with an open swap at the maximum less
+the reserved room, equal in replay; a lost confirm in both modes; and a second property test in which the holders' rules add to
+and take from reserved fields. Every case counts the units on both sides, reserved units
+once: loss never doubles, doubling never loses.
 
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks

@@ -121,8 +121,11 @@ _designer_ declared for it: loss (what was moved may vanish) or doubling (it may
 exist on both sides), never the other.
 
 **Escrow**:
-What one side of a _transaction_ has set aside from its own state until the other
-side confirms.
+One side's open part in a _transaction_ until the other side confirms: a reservation in
+its own state, not a removal. The units it will give stay in their fields, reserved, and
+the initiator reserves room for the units it will receive. Its own rules still see the
+whole value but may not spend reserved units or fill reserved room; settling takes the
+units out, and a refund only drops the reservation.
 
 **Relaying**:
 Passing other _devices_' messages on toward the _root_ and back: at once to whoever is

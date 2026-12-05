@@ -20,6 +20,18 @@ export const partialFrames = {
   noticeFixedBytes: 13,
   /** A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, owner, sequence, digest, two counts. */
   beaconFixedBytes: 19,
+  /**
+   * A `0xc5` offers frame with one offer: tag, run, sender, u8 count (9); responder, transaction sequence, u8 type,
+   * give-up time, u8 data count (14).
+   */
+  offerFixedBytes: 23,
+  /**
+   * The responder's journal record `A`: u8 kind, initiator, transaction sequence, u8 type, the offer's give-up time,
+   * u8 verdict, its own give-up time; then the data and the physical values its rule read.
+   */
+  answerRecordFixedBytes: 20,
+  /** A transaction's data word or recorded physical value, at its worst. */
+  transactionWordBytes: 5,
   /** A recorded game time is any u32. */
   gameTimeBytes: 5,
   /** Games with a full root: a reaction is a Bayou operation in the 8-word slot (reaction code, notification number, data). */
@@ -89,6 +101,19 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
       const note = notifications.find(item => item.code === reaction.notification)!;
       check(reaction.sourceNode, `The reaction of ${name} to "${note.name}" in its journal record (N record)`,
         partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values");
+    }
+    // An initiator's offer carries the data; the responder's A record the data and the physical values its rule reads.
+    for (const part of game.transactions ?? []) {
+      const data = part.data.reduce((sum, item) => sum + item.count, 0);
+      if (part.role === "initiator") {
+        check(part.sourceNode, `Transaction "${part.name}" in a 0xc5 offers frame`, partialFrames.offerFixedBytes,
+          partialFrames.transactionWordBytes * data, "its data");
+      } else {
+        const physical = (part.respond?.physical ?? []).length;
+        check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its journal record (A record)`,
+          partialFrames.answerRecordFixedBytes, partialFrames.transactionWordBytes * (data + physical),
+          "its data and the physical values its rule reads");
+      }
     }
     for (const request of game.requests ?? []) {
       check(request.sourceNode, `Request "${request.name}" in a 0xc1 request frame`, partialFrames.requestFixedBytes,

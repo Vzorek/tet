@@ -238,12 +238,22 @@ void malformed_packages() {
                 heard_index.distance("badge").touch == -45 && heard_index.distance("watch").near == -70,
             "who advertises, who hears, and thresholds with their defaults");
 
+    // Flag b5: a responder's initiators, each a class it hears.
+    auto responds = heard;
+    responds.classes[0].initiators = 1u << 1;
+    require(decode_package_index(test::encode_package(responds)).classes[0].initiators == 2u,
+            "the classes whose transactions a class answers");
+    responds.classes[0].hears.clear();
+    require(refusal([&] { decode_package_index(test::encode_package(responds)); }) ==
+                "package class responds to a class it does not hear",
+            "a responder hears its initiators");
+
     auto abi = bytes;
     abi[16] = 0;
     require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
 
     auto flags = bytes;
-    flags[116] = 32;
+    flags[116] = 64;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -572,6 +582,17 @@ void partial_header() {
     }
 
     require(validate_setup(index, setup, root, seen).empty(), "301 devices are a valid setup");
+
+    // Players that answer each other's transactions: 99 fit a device's transaction tables, 120 do not.
+    spec.classes[0].advertises = PackageIndex::Advertising{.period_ms = 1000, .values = 1};
+    spec.classes[0].hears = {{.class_index = 0, .leave_ms = 4000}};
+    spec.classes[0].initiators = 1;
+    const auto responding = decode_package_index(test::encode_package(spec));
+    setup.entries.resize(1 + 120);
+    const auto problems = validate_setup(responding, setup, root, seen);
+    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "120 initiators do not");
+    setup.entries.resize(1 + 99);
+    require(validate_setup(responding, setup, root, seen).empty(), "99 initiators fit");
 }
 
 int main(int argc, char** argv) {

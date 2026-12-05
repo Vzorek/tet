@@ -9,9 +9,9 @@
 #include <span>
 
 /**
- * The radio frames of games with a partial root (tet/docs/partial-root-games.md): `0xc0` state, `0xc3` fetch and `0xc4`
- * notices, and the request events of the shared `0xc1` uplink (tet/docs/radio.md). Each fits one Disnet datagram;
- * numbers are varints, as in the rest of tet.
+ * The radio frames of games with a partial root (tet/docs/partial-root-games.md): `0xc0` state, `0xc3` fetch, `0xc4`
+ * notices, `0xc5` transaction offers and `0xc6` their answers, and the request events of the shared `0xc1` uplink
+ * (tet/docs/radio.md). Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
  */
 namespace bricks::tet::partial {
 
@@ -21,6 +21,8 @@ inline constexpr std::size_t reaction_fixed_bytes = 12; ///< Journal record `N`:
 inline constexpr std::size_t request_fixed_bytes = 16;  ///< A request alone in a `0xc1` frame.
 inline constexpr std::size_t notice_fixed_bytes = 13;   ///< A notice alone in a `0xc4` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 19;   ///< A `0xc0` frame with a beacon and no LVar entries.
+inline constexpr std::size_t offer_fixed_bytes = 23;    ///< A `0xc5` frame with one offer and no data.
+inline constexpr std::size_t answer_fixed_bytes = 20;   ///< Journal record `A` without its words.
 
 /**
  * @brief Data words per request or notification type, from the package: 255 for a type it does not declare.
@@ -432,6 +434,226 @@ struct NoticesFrame {
 
         if (!reader.number(out.run) || !reader.number(out.first) || out.first == 0 ||
             !out.notices.read(reader, layout) || !reader.done())
+            return std::nullopt;
+
+        return out;
+    }
+};
+
+/**
+ * @brief `0xc5`: transaction offers of one initiator, each to one of its neighbors, sent to neighbours only.
+ *
+ * An offer names its responder, the transaction (the initiator's event sequence, which with the sender's owner id is
+ * unique in the run), its type, the game time at which the initiator gives up, and its data words, counted. See
+ * tet/docs/neighborhood-interactions.md#the-transaction-protocol.
+ */
+struct OfferFrame {
+    static constexpr std::uint8_t tag = 0xc5;
+    static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + 1;
+    /// Responder, sequence, type, give-up time and the data count, worst case.
+    static constexpr std::size_t offer_bytes = owner_bytes + sequence_bytes + 1 + 5 + 1;
+    static constexpr std::size_t max_offers = 8;
+    static constexpr std::size_t max_data = 4;
+    static_assert(header_bytes + offer_bytes == offer_fixed_bytes);
+
+    struct Offer {
+        std::uint32_t responder = 0;
+        std::uint32_t sequence = 0;
+        std::uint8_t type = 0;
+        std::uint32_t give_up = 0; ///< The initiator's game time at which it gives up.
+        std::uint8_t data_count = 0;
+        std::array<std::uint32_t, max_data> data{};
+
+        std::span<const std::uint32_t> words() const {
+            return std::span(data).first(data_count);
+        }
+
+        bool operator==(const Offer&) const = default;
+    };
+
+    std::uint32_t run = 0;
+    std::uint32_t sender = 0;
+    std::uint8_t count = 0;
+    std::array<Offer, max_offers> offers{};
+
+    std::span<const Offer> items() const {
+        return std::span(offers).first(count);
+    }
+
+    static std::size_t bytes(const Offer& offer) {
+        auto out = varint_bytes(offer.responder) + varint_bytes(offer.sequence) + 1 + varint_bytes(offer.give_up) + 1;
+
+        for (const auto word : offer.words())
+            out += varint_bytes(word);
+
+        return out;
+    }
+
+    std::size_t bytes() const {
+        auto out = 1 + varint_bytes(run) + varint_bytes(sender) + 1;
+
+        for (const auto& offer : items())
+            out += bytes(offer);
+
+        return out;
+    }
+
+    bool add(const Offer& offer) {
+        if (count == max_offers || offer.data_count > max_data)
+            return false;
+
+        offers[count++] = offer;
+        return true;
+    }
+
+    std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
+        bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
+        bool fits = sender != 0 && sender <= max_owner && count != 0 && writer.byte(tag) && writer.number(run) &&
+                    writer.number(sender) && writer.byte(count);
+
+        for (const auto& offer : items()) {
+            fits = fits && offer.responder <= max_owner && writer.number(offer.responder) &&
+                   writer.number(offer.sequence) && writer.byte(offer.type) && writer.number(offer.give_up) &&
+                   writer.byte(offer.data_count);
+
+            for (const auto word : offer.words())
+                fits = fits && writer.number(word);
+        }
+
+        if (!fits)
+            return std::nullopt;
+
+        return writer.size();
+    }
+
+    static std::optional<OfferFrame> read(std::span<const std::uint8_t> bytes) {
+        if (bytes.empty() || bytes[0] != tag || bytes.size() > frame_bytes)
+            return std::nullopt;
+
+        bayou::detail::PacketReader reader(bytes.subspan(1));
+        OfferFrame out;
+
+        if (!reader.number(out.run) || !reader.number(out.sender) || out.sender == 0 || out.sender > max_owner ||
+            !reader.byte(out.count) || out.count == 0 || out.count > max_offers)
+            return std::nullopt;
+
+        for (auto& offer : std::span(out.offers).first(out.count)) {
+            if (!reader.number(offer.responder) || offer.responder == 0 || offer.responder > max_owner ||
+                !reader.number(offer.sequence) || offer.sequence == 0 || !reader.byte(offer.type) ||
+                offer.type == 0 || !reader.number(offer.give_up) || !reader.byte(offer.data_count) ||
+                offer.data_count > max_data)
+                return std::nullopt;
+
+            for (auto& word : std::span(offer.data).first(offer.data_count)) {
+                if (!reader.number(word))
+                    return std::nullopt;
+            }
+        }
+
+        if (!reader.done())
+            return std::nullopt;
+
+        return out;
+    }
+};
+
+/**
+ * @brief `0xc6`: answers about transactions, sent to neighbours only: from a responder to an initiator (accept, refuse,
+ * stale, busy) or back (confirm, abandoned).
+ *
+ * An answer names the device it is for and the transaction's sequence; the initiator is the sender of an accept,
+ * refuse, stale or busy, and the receiver of a confirm or abandoned. See
+ * tet/docs/neighborhood-interactions.md#the-transaction-protocol.
+ */
+struct AnswerFrame {
+    static constexpr std::uint8_t tag = 0xc6;
+    static constexpr std::size_t header_bytes = 1 + run_bytes + owner_bytes + 1;
+    static constexpr std::size_t answer_bytes = owner_bytes + sequence_bytes + 1;
+    static constexpr std::size_t max_answers = (frame_bytes - header_bytes) / 3;
+
+    /**
+     * Accept: the responder credited the initiator's legs and holds its own in escrow. Refuse: it refused, for good.
+     * Stale: it already resolved a later transaction of the initiator. Busy: its table of initiators is full, try
+     * again. Confirm: the initiator credited the responder's legs. Abandoned: the initiator gave the transaction up.
+     */
+    enum class Kind : std::uint8_t { Accept = 1, Refuse = 2, Stale = 3, Busy = 4, Confirm = 5, Abandoned = 6 };
+
+    struct Answer {
+        std::uint32_t counterpart = 0; ///< The device the answer is for.
+        std::uint32_t sequence = 0;
+        Kind kind = Kind::Accept;
+
+        bool operator==(const Answer&) const = default;
+    };
+
+    std::uint32_t run = 0;
+    std::uint32_t sender = 0;
+    std::uint8_t count = 0;
+    std::array<Answer, max_answers> answers{};
+
+    std::span<const Answer> items() const {
+        return std::span(answers).first(count);
+    }
+
+    static std::size_t bytes(const Answer& answer) {
+        return varint_bytes(answer.counterpart) + varint_bytes(answer.sequence) + 1;
+    }
+
+    std::size_t bytes() const {
+        auto out = 1 + varint_bytes(run) + varint_bytes(sender) + 1;
+
+        for (const auto& answer : items())
+            out += bytes(answer);
+
+        return out;
+    }
+
+    bool add(const Answer& answer) {
+        if (count == max_answers)
+            return false;
+
+        answers[count++] = answer;
+        return true;
+    }
+
+    std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
+        bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
+        bool fits = sender != 0 && sender <= max_owner && count != 0 && writer.byte(tag) && writer.number(run) &&
+                    writer.number(sender) && writer.byte(count);
+
+        for (const auto& answer : items())
+            fits = fits && answer.counterpart <= max_owner && writer.number(answer.counterpart) &&
+                   writer.number(answer.sequence) && writer.byte(static_cast<std::uint8_t>(answer.kind));
+
+        if (!fits)
+            return std::nullopt;
+
+        return writer.size();
+    }
+
+    static std::optional<AnswerFrame> read(std::span<const std::uint8_t> bytes) {
+        if (bytes.empty() || bytes[0] != tag || bytes.size() > frame_bytes)
+            return std::nullopt;
+
+        bayou::detail::PacketReader reader(bytes.subspan(1));
+        AnswerFrame out;
+
+        if (!reader.number(out.run) || !reader.number(out.sender) || out.sender == 0 || out.sender > max_owner ||
+            !reader.byte(out.count) || out.count == 0 || out.count > max_answers)
+            return std::nullopt;
+
+        for (auto& answer : std::span(out.answers).first(out.count)) {
+            std::uint8_t kind = 0;
+
+            if (!reader.number(answer.counterpart) || answer.counterpart == 0 || answer.counterpart > max_owner ||
+                !reader.number(answer.sequence) || answer.sequence == 0 || !reader.byte(kind) || kind == 0 ||
+                kind > static_cast<std::uint8_t>(Kind::Abandoned))
+                return std::nullopt;
+
+            answer.kind = static_cast<Kind>(kind);
+        }
+
+        if (!reader.done())
             return std::nullopt;
 
         return out;

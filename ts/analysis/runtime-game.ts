@@ -1,4 +1,4 @@
-import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
+import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -9,11 +9,14 @@ import { operationPredicates, type NativeGame, type Action, type Capture, type O
 export function runtimeGameSource(game: NativeGame): string {
   const reactions = game.reactions ?? [];
   const notifications = game.package?.notifications ?? [];
+  const clamps = addsClamped([...game.operations.flatMap(operation => [...operation.apply, ...operation.reconcile]),
+    ...reactions.flatMap(reaction => reaction.apply)]);
   const lines = [
     '// Generated executable Bayou game. State and transaction validation remain native.',
     '(function(api) {',
     // Untimed games keep their former bytes; only timers need the recorded game time.
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
+      clamps ? ", addClamped: api.addClamped" : ""}${
       game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed) ? ", eventTime: api.eventTime" : ""} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
   ];
@@ -91,11 +94,27 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
  */
 export function ownComponents(game: NativeGame): number[] {
   const actions = [...game.operations.flatMap(operation => operation.apply), ...(game.requests ?? []).flatMap(rule => rule.apply),
-    ...(game.reactions ?? []).flatMap(reaction => reaction.apply)];
+    ...(game.reactions ?? []).flatMap(reaction => reaction.apply), ...transactionRules(game).flatMap(rule => rule.apply)];
   const contributed = new Set([...actions.filter(item => item.kind === "contribute").map(item => item.code),
     ...game.operations.flatMap(operation => operation.contribution ? [operation.contribution.code] : [])]);
   return game.targets.flatMap((target, index) =>
     contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
+}
+
+/**
+ * The handler entries of a class's parts in transactions, after its events, rules and reactions, by transaction code:
+ * the responder's rule (`api.respond`, always), then the initiator's `onSettled` and `onFailed` (`api.settled`,
+ * `api.failed`), when declared. Their captures are the transaction's data; a responder's rule then the physical values
+ * it reads.
+ */
+export function transactionRules(game: NativeGame): { kind: "respond" | "settled" | "failed"; code: number; captures: Capture[];
+  predicates: number[]; apply: Action[] }[] {
+  return (game.transactions ?? []).flatMap(part => [
+    ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...part.data, ...part.respond.physical ?? []],
+      predicates: part.respond.predicates, apply: part.respond.apply }] : [],
+    ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: part.data, predicates: [], apply: part.settled.apply }] : [],
+    ...part.failed ? [{ kind: "failed" as const, code: part.code, captures: part.data, predicates: [], apply: part.failed.apply }] : [],
+  ]);
 }
 
 /** Slots of a target: a KeyedCounter's key values, else one. */
@@ -115,11 +134,16 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
   const timed = game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed);
+  const parts = game.transactions ?? [];
+  // Only a class that starts transactions has `start`, so that other classes' logic keeps its bytes.
+  const starts = parts.some(part => part.role === "initiator");
+  const clamps = addsClamped([...game.operations, ...rules, ...reactions, ...transactionRules(game)].flatMap(item => item.apply));
   const lines = [
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
-      timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, notify: api.notify };`,
+      clamps ? ", addClamped: api.addClamped" : ""}${timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, notify: api.notify${
+      starts ? ", start: api.start" : ""} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
   ];
   for (const [index, field] of game.fields.entries()) lines.push(`  api.field(${JSON.stringify(definition(game, field, index))});`);
@@ -130,6 +154,14 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
+  // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling), give-up
+  // time and the counterpart's class index; its own field of each leg and whether it gives; the data's ranges.
+  for (const part of parts) {
+    const role = part.role === "initiator" ? 1 : 2;
+    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart});`);
+    for (const leg of part.legs) lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)});`);
+    for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);
+  }
 
   // Captures in word order: the device adapter's (and random draws) by name, then the device's reads; then the time
   // word.
@@ -148,7 +180,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; apply: Action[] }[] = [];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"] }[] = [];
   for (const operation of game.operations) {
     const entry = entries.length + 1;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
@@ -160,7 +192,8 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
-    entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply] });
+    entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
+      ...(operation.start ? { start: operation.start } : {}) });
   }
   for (const rule of rules) {
     const entry = entries.length + 1;
@@ -175,6 +208,12 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
       !!reaction.timed);
     entries.push({ guards: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply });
   }
+  for (const rule of transactionRules(game)) {
+    const entry = entries.length + 1;
+    lines.push(`  api.${rule.kind}(${entry}, ${rule.code});`);
+    define(entry, rule.captures, false);
+    entries.push({ guards: rule.predicates.map(index => game.predicates[index - 1]), apply: rule.apply });
+  }
 
   for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
@@ -185,6 +224,10 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     lines.push(`    case ${index + 1}:`);
     lines.push(`      if (phase === 0) return ${entry.guards.map(partialGuard).join(' && ') || 'true'};`);
     for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
+    // The transaction's legs move natively, after the action; its data follow in capture-name order.
+    if (entry.start) {
+      lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(operand).join(", ")}]);`);
+    }
     lines.push('      return true;');
   }
   lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
@@ -254,6 +297,11 @@ function operand(item: Operand): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
   return String(item.value);
+}
+
+/** Only logic that adds with a clamp has `addClamped`, so that other logic keeps its bytes. */
+function addsClamped(actions: readonly Action[]): boolean {
+  return actions.some(action => action.kind === "addClamped");
 }
 
 function statement(action: Action): string {

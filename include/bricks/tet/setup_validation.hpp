@@ -4,6 +4,7 @@
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
+#include "bricks/tet/partial/transactions.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -33,6 +34,7 @@ struct SetupProblem {
         UnseenDeviceType,   ///< Warning: the device was never heard, so its device adapter cannot be checked.
         GuestClass,         ///< The entry assigns a guest class, whose devices visit hosts, to a resident.
         NeighborTable,      ///< A class hears more devices than a device's neighbor table can hold.
+        TransactionTable,   ///< A class answers more initiators than a device's transaction tables can hold.
     };
 
     Code code;
@@ -179,7 +181,8 @@ class SetupValidator {
             add(Code::NoAdapter, entry.mac, "class " + entry.class_name + " has no device adapter for " + seen->second);
     }
 
-    /// A device's neighbor table holds every other device of the classes its class hears, within its RAM budget.
+    /// A device's neighbor table holds every other device of the classes its class hears, and its transaction tables
+    /// every device of the classes whose transactions it answers, each within its RAM budget.
     void check_neighbors() {
         for (std::size_t i = 0; i < m_index.classes.size(); ++i) {
             const auto& type = m_index.classes[i];
@@ -197,6 +200,15 @@ class SetupValidator {
                         std::to_string(partial::Neighborhood::bytes(plan.capacity, plan.width)) +
                         " B neighbor table; a device holds at most " +
                         std::to_string(bayou::device_limits::neighborhood_bytes) + " B");
+
+            const auto initiators = partial::transaction_initiators(m_index, i, m_setup);
+
+            if (!partial::Transactions::fits(initiators))
+                add(Code::TransactionTable, 0,
+                    "class " + type.name + " answers transactions of " + std::to_string(initiators) +
+                        " devices, " + std::to_string(partial::Transactions::bytes(initiators)) +
+                        " B of transaction tables; a device holds at most " +
+                        std::to_string(bayou::device_limits::transaction_bytes) + " B");
         }
     }
 

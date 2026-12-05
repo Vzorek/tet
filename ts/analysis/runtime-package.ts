@@ -62,6 +62,8 @@ export interface RuntimePackage {
     advertise?: { periodMs: number; values: number };
     /** The classes this one hears, by class index, ascending, with their leave times (class flag b4). */
     listens?: readonly { classIndex: number; leaveMs: number }[];
+    /** Set when the class responds to transactions: the mask of its initiator classes' indexes (class flag b5). */
+    responds?: number;
   }[];
   adapters: readonly { className: string; deviceType: string; code: string }[];
   /** Distance thresholds per device type, sorted by device type bytes; others use the runtime's defaults. */
@@ -162,7 +164,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.string(device.name, 2, "class name");
     const listens = device.listens ?? [];
     out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2 |
-      Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4, 1, "class flags");
+      Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4 | Number(!!device.responds) << 5, 1, "class flags");
     if (device.guest) {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
@@ -181,6 +183,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
       out.integer(sorted.reduce((mask, item) => (mask | 1 << item.classIndex) >>> 0, 0), 4, "heard classes");
       for (const item of sorted) out.integer(item.leaveMs, 4, "leave time");
     }
+    if (device.responds) out.integer(device.responds, 4, "initiator classes");
     out.integer(device.requiredKeys.length, 1, "required key count");
     for (const key of device.requiredKeys) {
       const position = index.get(key);

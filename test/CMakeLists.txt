@@ -344,7 +344,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/ghostbuster
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/ghostbuster/game.ts ../ts/native/ghostbuster/pack-generic.ts
-            ../ts/native/ghostbuster/charger-generic.ts
+            ../ts/native/ghostbuster/charger-generic.ts ../ts/native/ghostbuster/ghost-generic.ts
+        VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/barter/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/barter/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/barter
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/barter/game.ts ../ts/native/barter/stall-generic.ts ../ts/native/barter/trader-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -361,7 +368,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
-        ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/ghostbuster/package.bin)
+        ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/ghostbuster/package.bin
+        ${BAYOU_JS_DIR}/barter/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
@@ -400,6 +408,18 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_tick_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_tick_tests COMMAND partial_tick_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin)
+
+    # Transactions between neighbors (sale, loss; trap, doubling) on the ghostbuster example: every scenario of the
+    # protocol by conservation counts, restarts, torn records, the escrow ring and responder table, and a property test;
+    # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss).
+    add_executable(partial_transaction_tests partial_transaction_tests.cpp)
+    add_dependencies(partial_transaction_tests bayou_js_packages)
+    target_link_libraries(partial_transaction_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(partial_transaction_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin
+        ${BAYOU_JS_DIR}/barter/package.bin)
 
     # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, NoticeFeed, register head).
     add_executable(partial_root_tests partial_root_tests.cpp)

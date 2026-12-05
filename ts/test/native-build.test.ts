@@ -210,6 +210,22 @@ test("device event captures lower to numeric operands, independent of map proper
   });
 });
 
+test("addClamped lowers to the reference backend's AddClamped update, numeric code 5", async () => {
+  await scenario(async build => {
+    const { result, generated } = await build(`
+  const player = new DeviceClass("player", object({ health: local.number({ min: 0, max: 100 }, 50) }));
+  player.registerEvent("heal", player.state.health.atLeast(1), player.state.health.addClamped(30),
+    player.state.health.addClamped(30));
+  export default definePackage({ root: "full", classes: [player] });`);
+    assert.equal(result.files.length, 2, diagnostics(result));
+    const header = await readFile(join(generated, "game.hpp"), "utf8");
+    assert.match(header, /\.update = Update::AddClamped, \.value = 30u/);
+    const { default: data } = await import(pathToFileURL(join(generated, "game.js")).href);
+    assert.deepEqual(data.operations[0][2], [[1, 5, 30]]);
+    assert.deepEqual(data.operations[0][3], [[1, 5, 30]]);
+  });
+});
+
 test("capture validation rejects unbound, dynamic, duplicate and oversized draws without output", async () => {
   await scenario(async build => {
     const invalid = [

@@ -319,6 +319,38 @@ static_assert(crafting.admit(initial, 2));
 static_assert(!crafting.admit({3, 3, 5}, 2));
 static_assert(!crafting.admit({4, 1, 5}, 2));
 
+// A clamped add stops at the declared maximum as a clamped subtract stops at the minimum, and k firings of a clamped
+// add of n equal one of n·k (tet/docs/neighborhood-interactions.md#bounds-and-clamps).
+constexpr std::array fill_actions{Action{.field = 2, .update = Update::AddClamped, .value = 4},
+                                  Action{.field = 1, .update = Update::SubtractClamped, .value = 4}};
+constexpr std::array fill_twice{Action{.field = 2, .update = Update::AddClamped, .value = 8},
+                                Action{.field = 1, .update = Update::SubtractClamped, .value = 8}};
+constexpr std::array fill_operations{
+    OperationDef{.code = 1, .predicates = {}, .apply = fill_actions, .reconcile = fill_actions},
+    OperationDef{.code = 2, .predicates = {}, .apply = fill_twice, .reconcile = fill_twice},
+};
+constexpr Game filling{.initial = initial, .operations = fill_operations, .bounds = bounds};
+static_assert(filling.valid());
+
+constexpr bool clamps_at_both_bounds() {
+    auto state = initial;
+    if (!filling.apply(state, 1) || state != Game::State{4, 0, 9})
+        return false;
+
+    if (!filling.apply(state, 1) || state != Game::State{4, 0, 10})
+        return false;
+
+    for (Game::State start : {Game::State{0, 9, 0}, Game::State{0, 7, 3}, Game::State{0, 3, 7}}) {
+        auto once = start;
+        auto twice = start;
+        if (!filling.apply(once, 2) || !filling.apply(twice, 1) || !filling.apply(twice, 1) || once != twice)
+            return false;
+    }
+
+    return true;
+}
+static_assert(clamps_at_both_bounds());
+
 bool conjunction_reconciles_as_one_operation() {
     using Payload = bayou::WordPayload<1>;
     using Replica = bayou::Replica<Game::State, Payload, 2>;

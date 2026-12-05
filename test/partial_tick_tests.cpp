@@ -40,12 +40,12 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The ghostbuster example's codes: class indexes base 0, charger 1, pack 2; a charger's `open`, the base's `shots`;
+/// The ghostbuster example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's `shots`;
 /// the pack's state words and events, in name order; its `storm` notification.
 constexpr std::uint32_t open = 131073, shots = 65537;
 constexpr std::uint8_t storm = 1;
-enum Word : std::size_t { Beam, Cell, Charge, Shielded, Shots };
-enum Event : std::uint32_t { Alarm = 1, Check, Drain, Fire, Idle, Recharge };
+enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
+enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
 
 /// Owners 3 to 5 play chargers; a charger's word 0 is `open`.
 struct Setup final : partial::StateCarrier::Directory {

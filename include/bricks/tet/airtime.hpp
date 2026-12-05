@@ -41,10 +41,11 @@ class Airtime {
         Ack = 2,      ///< The root's acknowledgements of requests (games with a partial root).
         Notices = 3,  ///< Notifications pushed by the root and answers to fetches (games with a partial root).
         Register = 4, ///< Run control passed on between neighbours.
-        Requests = 5, ///< A resident's requests to the root (games with a partial root).
-        Session = 6,  ///< The run's own traffic: the state carrier, or the router of a game with a full root.
-        Fetch = 7,    ///< A resident's fetches of notifications it missed (games with a partial root).
-        Transfer = 8, ///< Object adverts, wants and chunks; takes what the others leave.
+        Requests = 5,     ///< A resident's requests to the root (games with a partial root).
+        Transactions = 6, ///< Offers and answers of transactions between neighbours (games with a partial root).
+        Session = 7,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
+        Fetch = 8,        ///< A resident's fetches of notifications it missed (games with a partial root).
+        Transfer = 9,     ///< Object adverts, wants and chunks; takes what the others leave.
     };
 
     using Config = AirtimeConfig;
