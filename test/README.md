@@ -197,6 +197,30 @@ the journal with an empty table; `heardWithin` on recorded words. `charging_schw
 plays the example over Schwi: players walk up to chargers and away, a charger closes and
 opens, a pause holds entering back until the run resumes.
 
+`partial_tick_tests <ghostbuster/package.bin>` checks ticks and physical state
+([neighborhood interactions](../docs/neighborhood-interactions.md#ticks)) on the
+ghostbuster example's pack: a drain at exactly each period over 30 s asked every 337 ms, a
+gap that fires once at its latest period, a boot that makes up nothing, a false guard not
+journaled; the poll function polled only after the hardware's `update()`, once for two
+ticks of a period, values clamped to their ranges and recorded, a reaction's battery after
+its notice's data, replay with no hardware at all; a recharge tick bound to the nearest
+near charger; the physical, neighbor, own-state and run-control versions. These run with
+merging off, one `E` per firing. With it on ([tick
+merging](../docs/neighborhood-interactions.md#tick-merging)): a released pack's drain and
+idle merged in RAM and closed as one `C` record at the 10 s bound, before a check's `E` and
+a notice's `N`, at the clock save (whose clock the `C` carries; a run of one period is its
+`E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
+idle that turns the advertised beam off journaled as events; a drain whose guard stops
+holding closing its run; a power cut that loses the firings since the last `C` and hands
+their sequences out again; and 12 seeds of 400 random steps (presses, a charger coming
+and going, checks, notices, clock saves, pauses) whose states and sequences equal those
+of the same play unmerged at every step, and whose journals replay the same state.
+`ghostbuster_schwi_tests` plays the example over Schwi: packs drain, recharge at a
+charger, fire while a test holds the trigger, read a clamped battery, stop ticking for a
+10 s pause without making it up, and shield themselves from a storm warning when their
+battery holds. It then measures a pack's journal over five minutes of play with its ticks
+merging and not.
+
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
 and restart resend; the `E`, `N`, `R` and `P` records round-trip at their worst and a

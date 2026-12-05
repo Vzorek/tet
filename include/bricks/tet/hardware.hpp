@@ -85,6 +85,23 @@ struct Guest {
     std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
 };
 
+/**
+ * @brief The hardware's physical side as a run reads it: its readings by name, and a version its `update()` raises.
+ *
+ * The device adapter's poll function reads the readings; the runtime polls again only when the version has changed
+ * since its last poll. See tet/docs/neighborhood-interactions.md#physical-state-polled-signalled-by-update.
+ */
+class Sensors {
+  public:
+    virtual ~Sensors() = default;
+
+    /// Raised each time the hardware calls `update()`: something a reading reports may have changed.
+    virtual std::uint32_t version() const = 0;
+
+    /// The current reading `name`, or nothing if the hardware has none by that name.
+    virtual std::optional<std::int32_t> reading(std::string_view name) const = 0;
+};
+
 namespace detail {
 
 template <typename Event>
@@ -99,10 +116,12 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
  * `Events` lists the hardware's event types, each named for the device adapter (`static constexpr std::string_view
  * name`); the hardware is their source (`on<Event>(handler)`). `apply` takes the renderer's result each render tick,
  * `error` takes the hard error instead while one lasts. `guest` says which kind of guest is on the device's reader, if
- * any; hardware without a reader always says none. See tet/docs/runtime.md#hardware.
+ * any; hardware without a reader always says none. `reading(name)` is a current physical reading, for the device
+ * adapter's poll function, and `physical_version()` counts the hardware's `update()` calls, each saying that a reading may
+ * have changed. See tet/docs/runtime.md#hardware.
  */
 template <class H>
-concept Hardware = requires(H& hardware, const H& reader, typename H::State state, Error error) {
+concept Hardware = requires(H& hardware, const H& reader, typename H::State state, Error error, std::string_view name) {
     typename H::Events;
     typename H::State;
     requires utility::type_list::all<typename H::Events, detail::named_event>;
@@ -110,6 +129,25 @@ concept Hardware = requires(H& hardware, const H& reader, typename H::State stat
     hardware.apply(state);
     hardware.error(error);
     { reader.guest() } -> std::same_as<std::optional<GuestType>>;
+    { reader.reading(name) } -> std::same_as<std::optional<std::int32_t>>;
+    { reader.physical_version() } -> std::same_as<std::uint32_t>;
+};
+
+/// A `Hardware`'s physical side as `Sensors`, for the run that polls it.
+template <Hardware H> class HardwareSensors final : public Sensors {
+  public:
+    explicit HardwareSensors(const H& hardware) : m_hardware(hardware) {}
+
+    std::uint32_t version() const override {
+        return m_hardware.physical_version();
+    }
+
+    std::optional<std::int32_t> reading(std::string_view name) const override {
+        return m_hardware.reading(name);
+    }
+
+  private:
+    const H& m_hardware;
 };
 
 } // namespace bricks::tet

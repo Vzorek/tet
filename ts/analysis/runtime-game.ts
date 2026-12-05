@@ -128,6 +128,8 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     lines.push(`  api.target(${JSON.stringify(definition(game, target, index))}, ${lvarKinds[target.kind]}, ${
       target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
   }
+  // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
+  for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
 
   // Captures in word order: the device adapter's (and random draws) by name, then the device's reads; then the time
   // word.
@@ -153,6 +155,8 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     define(entry, operation.captures ?? [], !!operation.timed);
     if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
     if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2});`);
+    if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
+    if (operation.mergeable) lines.push(`  api.mergeable(${entry});`);
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
@@ -167,7 +171,8 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   for (const reaction of reactions) {
     const entry = entries.length + 1;
     lines.push(`  api.on(${entry}, ${reaction.notification});`);
-    define(entry, notifications.find(item => item.code === reaction.notification)!.data, !!reaction.timed);
+    define(entry, [...notifications.find(item => item.code === reaction.notification)!.data, ...reaction.physical ?? []],
+      !!reaction.timed);
     entries.push({ guards: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply });
   }
 
@@ -205,7 +210,9 @@ export function messageLayouts(game: NativeGame, requests: readonly RootRequest[
   ];
 }
 
-const observations = { environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6 } as const;
+const observations = {
+  environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6, physical: 7,
+} as const;
 
 function slotOperand(slot: Operand | undefined): string {
   return slot ? operand(slot) : "0";
@@ -215,6 +222,7 @@ function partialGuard(predicate: Predicate): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
     case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
+    case "captureAtMost": return `n.capture(${predicate.code}, 0) <= ${operand(predicate)}`;
     case "absent": return `n.capture(${predicate.code}, 0) === 0`;
     // Heard within `value` ms of the event's recorded game time; the device never records a heard time after it.
     case "heard": return `n.eventTime() <= n.capture(${predicate.code}, 0) + ${predicate.value}`;

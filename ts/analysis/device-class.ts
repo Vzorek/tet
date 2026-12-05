@@ -4,7 +4,7 @@ import { expressions } from "./expressions.js";
 import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
-  type PackageMetadata, type Predicate,
+  type PackageMetadata, type PhysicalField, type Predicate,
   type RootNotification, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems } from "./partial-frames.js";
@@ -28,6 +28,10 @@ export const defaultAdvertiseEvery = 5000;
 export const defaultLeaveAfter = 20_000;
 /** Shortest advertisement period: a resident's airtime allows about four frames a second in all. */
 export const minAdvertiseEvery = 1000;
+/** Shortest tick period, as for a self-scheduling event: at most one firing a second per tick. */
+export const minTickPeriod = minScheduleDelay;
+/** The default and longest span of one merged run of a tick. */
+export const defaultMaxMerge = 10_000;
 // Package v4 stores key names, labels and device type names as str8.
 const maxShortString = 255;
 /** The largest owner id a binding records: owner ids are a setup's positions by MAC plus two. */
@@ -78,7 +82,8 @@ export function readDeviceClasses(
         "present", "absent"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
-      if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe"].includes(symbol.name)) {
+      if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe", "physical"]
+        .includes(symbol.name)) {
         namespaces.set(unalias(symbol), symbol.name);
       }
     }
@@ -237,7 +242,7 @@ export function readDeviceClasses(
 
   const arities = new Map([
     ["object", 1], ["definePackage", 1], ["setup.random.u32", 2], ["elapsed", 1], ["due", 0], ["seconds", 1], ["minutes", 1],
-    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1],
+    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
@@ -309,7 +314,8 @@ export function readDeviceClasses(
       if (kind !== "sequence" && kind !== "all" && node.arguments.some(ts.isSpreadElement)) {
         fail(node, "Only sequences and predicate conjunctions support spread arguments.");
       }
-      if (kind === "DeviceClass.registerEvent" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
+      if (kind === "DeviceClass.registerEvent" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave" ||
+          kind === "DeviceClass.tick") {
         register(node);
       }
       if (kind === "DeviceClass.notification" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
@@ -378,7 +384,7 @@ export function readDeviceClasses(
       } else if (ts.isExportAssignment(statement) && statement === definitions[0]) {
         staticExpression(statement.expression);
       } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
-                 ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave"]
+                 ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave", "DeviceClass.tick"]
                    .includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
@@ -558,7 +564,9 @@ export function readDeviceClasses(
     if (legacy) game.legacyObject = true;
     const schema = legacy
       ? new Map([["state", schemaNode]])
-      : properties(schemaNode, ["info", "state"], "the device schema");
+      : properties(schemaNode, ["info", "physical", "state"], "the device schema");
+    const physicalNode = schema.get("physical");
+    if (physicalNode) game.physical = physicalFields(physicalNode, definition, name, !!guest);
     let fieldCode = 0;
     for (const section of ["info", "state"] as const) {
       const input = schema.get(section);
@@ -641,6 +649,34 @@ export function readDeviceClasses(
     }
     return { definition, game };
   });
+
+  /**
+   * A class's physical state, in name order (tet/docs/neighborhood-interactions.md#physical-state): what its poll
+   * function reports and its events may read, each value with a range like an event input's.
+   */
+  function physicalFields(input: ts.Expression, definition: ts.NewExpression, name: string, guest: boolean): PhysicalField[] {
+    const object = frameworkCall(input, "object", "Declare device physical state with a static object codec.");
+    const codecs = expr.properties(object.arguments[0]);
+    if (!codecs) fail(object, "Device physical state requires a static object with distinct codec keys.");
+    if (guest) fail(input, `Guest class "${name}" declares no physical state: a guest has no hardware of its own.`);
+    if (definition === rootDefinition) {
+      fail(input, `The root class declares no physical state: polling on the root is not built.`);
+    }
+    partialOnly.push({ node: input, what: `physical state of class "${name}"` });
+    return [...codecs.keys()].sort().map(field => {
+      const node = codecs.get(field)!;
+      identifier(node, field, "physical field name");
+      const codec = expr.resolve(node);
+      const kind = ts.isCallExpression(codec) ? callKind(codec) : undefined;
+      if (!ts.isCallExpression(codec) || (kind !== "physical.number" && kind !== "physical.Flag")) {
+        fail(node, "Declare each physical field with physical.number(range) or physical.Flag().");
+      }
+      if (kind === "physical.Flag") return { name: field, codecKind: "flag" as const, min: 0, max: 1 };
+      const limits = properties(codec.arguments[0], ["min", "max"], "physical number bounds");
+      const min = u32(limits.get("min"), "physical minimum");
+      return { name: field, codecKind: "number" as const, min, max: u32(limits.get("max"), "physical maximum", min) };
+    });
+  }
 
   const root = games.find(({ definition }) => definition === singletonClass);
   const environmentTargets = root?.game.targets.filter(target => target.scope === "environment") ?? [];
@@ -877,7 +913,7 @@ export function readDeviceClasses(
       if (!ts.isPropertyAccessExpression(field) || field.questionDotToken) return;
       const section = expr.resolve(field.expression);
       if (!ts.isPropertyAccessExpression(section) || section.questionDotToken ||
-          (section.name.text !== "info" && section.name.text !== "state")) return;
+          (section.name.text !== "info" && section.name.text !== "state" && section.name.text !== "physical")) return;
       return { owner: expr.resolve(section.expression), section: section.name.text, name: field.name.text };
     }
 
@@ -974,6 +1010,20 @@ export function readDeviceClasses(
       }
       return extra(captures, `${slot.descriptor.name}__heard`,
         { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: slot.descriptor.code } });
+    }
+
+    /**
+     * `cls.physical.f` of this class: one recorded word, polled when the event is made, over the field's declared
+     * range. Undefined for anything else.
+     */
+    function physicalSlot(input: ts.Expression, captures: Binding | undefined): CaptureSlot | undefined {
+      const ref = fieldReference(input);
+      if (ref?.section !== "physical") return;
+      if (ref.owner !== definition) fail(input, `A class reads only its own physical state; "${ref.name}" is not this class's.`);
+      const index = (game.physical ?? []).findIndex(item => item.name === ref.name);
+      if (index < 0 || !captures) fail(input, `"${ref.name}" is no physical field of class "${game.classInfo!.name}".`);
+      const field = game.physical![index];
+      return extra(captures, `physical.${ref.name}`, { min: field.min, max: field.max, observe: { kind: "physical", code: index } });
     }
 
     // `charger.state.open.atLeast(1)`, alone or in `all`: tests of the bound class's own neighborhood number fields.
@@ -1177,7 +1227,7 @@ export function readDeviceClasses(
         return { value: 0, capture: slot.descriptor.code, element };
       }
       if (ts.isPropertyAccessExpression(node)) {
-        const bound = captures?.resolve?.(node);
+        const bound = captures?.resolve?.(node) || physicalSlot(node, captures);
         if (bound) return { value: 0, capture: bound.descriptor.code, element: 0 };
         const code = scalarCode(node);
         if (code !== undefined) return { value: 0, valueField: code };
@@ -1349,6 +1399,12 @@ export function readDeviceClasses(
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
         }
         const guardOwner = memberOwner(guard);
+        const polled = physicalSlot(guardOwner, captures);
+        if (polled) {
+          // A physical value is fixed in the event's record, so an upper bound holds as firmly as a lower one.
+          return push({ source: kind === "ReadableU32Field.atMost" ? "captureAtMost" : "capture", code: polled.descriptor.code,
+            ...operand(guard.arguments[0], captures) });
+        }
         const guardField = scalarCode(guardOwner);
         if (guardField === undefined) {
           refuseForeign(guard, guardOwner, "read");
@@ -1448,12 +1504,22 @@ export function readDeviceClasses(
     };
     // registerEvent(name, [captures], [guard], action, [merge]): the merge, when present, makes the package full.
     // onEnter and onLeave(name, binding, [guard], action): a neighbor causes them.
+    // tick(name, period, [captures], guard, action, [options]): the runtime makes it every period.
     function shape(event: ts.CallExpression): {
       captures?: ts.Expression; dependency?: ts.Expression; action: ts.Expression; merge?: ts.Expression;
-      encounter?: "enter" | "leave";
+      encounter?: "enter" | "leave"; tick?: { period: ts.Expression; options?: ts.Expression };
     } {
       const args = event.arguments.slice(1);
       const kind = callKind(event);
+      if (kind === "DeviceClass.tick") {
+        const [period, ...rest] = args;
+        const bound = rest.length > 0 && isBinding(rest[0]);
+        const [captures, dependency, action, options] = bound ? rest : [undefined, ...rest];
+        if (!period || rest.length < (bound ? 3 : 2) || rest.length > (bound ? 4 : 3)) {
+          fail(event, "tick requires a name, a period, optional captures, a guard, an action and optional options.");
+        }
+        return { captures, dependency, action: action!, tick: { period, options } };
+      }
       if (kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
         const encounter = kind === "DeviceClass.onEnter" ? "enter" : "leave";
         const method = encounter === "enter" ? "onEnter" : "onLeave";
@@ -1488,6 +1554,25 @@ export function readDeviceClasses(
       }
     }
 
+    /**
+     * A tick's period (at least `minTickPeriod`) and merge bound: `maxMerge` from its period through the longer of the
+     * period and `defaultMaxMerge`, which is the default. A tick is the class's own: no guest or root class has one.
+     */
+    function tickTiming(name: string, event: ts.CallExpression, input: { period: ts.Expression; options?: ts.Expression }) {
+      partialOnly.push({ node: event, what: `tick "${name}"` });
+      if (game.guest) fail(event, "A guest class has no ticks: it runs only during a visit, on its host.");
+      if (definition === rootDefinition) fail(event, "Ticks on the root class are not built.");
+      const period = milliseconds(input.period);
+      if (period < minTickPeriod) fail(input.period, `A tick's period must be at least ${minTickPeriod} ms.`);
+      const longest = Math.max(period, defaultMaxMerge);
+      const bound = input.options && properties(input.options, ["maxMerge"], "tick options").get("maxMerge");
+      const maxMerge = bound ? milliseconds(bound) : longest;
+      if (maxMerge < period || maxMerge > longest) {
+        fail(bound, `A tick's maxMerge must be from its period (${period} ms) through ${longest} ms.`);
+      }
+      return { period, maxMerge };
+    }
+
     const names = [...events.keys()].sort();
     const shapes = new Map(names.map(name => [name, shape(events.get(name)!)]));
     const dependencies = new Map(names.flatMap(name => {
@@ -1519,12 +1604,13 @@ export function readDeviceClasses(
     const eventContext: Context = definition === rootDefinition ? "root" : "event";
     for (const name of names) {
       const event = events.get(name)!;
-      const { captures: capturesNode, dependency, action, merge, encounter } = shapes.get(name)!;
+      const { captures: capturesNode, dependency, action, merge, encounter, tick: tickNode } = shapes.get(name)!;
       if (encounter && game.guest) {
         fail(event, encounter === "leave"
           ? "A guest class has no onLeave: the guest is gone when its host notices it leave."
           : "A guest's onEnter is a visit entering, which is not built yet (neighborhood-interactions.md, visits).");
       }
+      const tick = tickNode && tickTiming(name, event, tickNode);
       if (!capturesNode && !dependency && !merge) {
         const stable = stableContribution(action);
         if (stable) {
@@ -1538,10 +1624,12 @@ export function readDeviceClasses(
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
       } else partialOnly.push({ node: event, what: `event "${name}" without a merge action` });
-      const captures = capturesNode && binding(capturesNode, !!encounter);
+      // Without captures an event still gets a binding of its own, which holds the physical values it reads.
+      const captures: Binding = capturesNode ? binding(capturesNode, !!encounter) : { call: event, slots: new Map() };
       const { guards } = dependencies.get(name) ?? { guards: [] };
       const due = dueFields.get(name);
       if (encounter && due !== undefined) fail(dependency, `Event "${name}" is made when a neighbor enters or leaves; it cannot be scheduled.`);
+      if (tick && due !== undefined) fail(dependency, `Tick "${name}" fires every period; it cannot also be scheduled with due().`);
       // Every recorded word, reads included; the device adapter supplies all but the reads.
       const inputWords = [...captures?.slots.values() ?? []]
         .reduce((words, slot) => words + (slot.descriptor.payloadWord ? slot.descriptor.count : 0), 0);
@@ -1549,6 +1637,9 @@ export function readDeviceClasses(
         .reduce((words, slot) => words + (slot.descriptor.payloadWord && !slot.descriptor.observe ? slot.descriptor.count : 0), 0);
       if (due !== undefined && adapterWords) {
         fail(dependency, `Scheduled event "${name}" cannot record inputs: its device submits it without a device adapter.`);
+      }
+      if (tick && adapterWords) {
+        fail(capturesNode, `Tick "${name}" cannot record inputs: the runtime makes it without a device adapter.`);
       }
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due);
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
@@ -1582,11 +1673,12 @@ export function readDeviceClasses(
         sourceNode: node,
         apply,
         reconcile,
-        captures: captures && [...captures.slots.values()].map(slot => slot.descriptor),
+        captures: capturesNode || captures.slots.size ? [...captures.slots.values()].map(slot => slot.descriptor) : undefined,
         rejectOnSubmit: true,
         ...(timed ? { timed } : {}),
         ...(due !== undefined ? { due } : {}),
         ...(encounter ? { encounter } : {}),
+        ...(tick ? { tick } : {}),
       });
     }
 
@@ -1624,8 +1716,9 @@ export function readDeviceClasses(
       const predicateCodes = predicates(guards, captures, "reaction", `${notification.name}Reaction`);
       const apply = flatten(third ?? second, item => readAction(item, captures, "reaction"), maxElements);
       const timed = apply.some(item => item.kind === "schedule");
+      const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
       (game.reactions ??= []).push({ notification: notification.code, predicates: predicateCodes, apply, sourceNode: call,
-        ...(timed ? { timed } : {}) });
+        ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
     }
 
     // Events and reactions may schedule a due() event.

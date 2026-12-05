@@ -246,7 +246,8 @@ struct Light {
 /**
  * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
  * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output.
+ * instead of the output. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
+ * `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and battery.
  */
 class ConsoleHardware {
   public:
@@ -280,6 +281,29 @@ class ConsoleHardware {
         return std::nullopt;
     }
 
+    /// Sets placeholder reading `name`, and says so (`update`); false if the console has none of that name.
+    bool set(std::string_view name, std::int32_t value) {
+        auto* reading = name == "button" ? &m_button : name == "battery" ? &m_battery : nullptr;
+
+        if (!reading)
+            return false;
+
+        *reading = value;
+        ++m_version;
+        return true;
+    }
+
+    std::optional<std::int32_t> reading(std::string_view name) const {
+        if (name == "button")
+            return m_button;
+
+        return name == "battery" ? std::optional(m_battery) : std::nullopt;
+    }
+
+    std::uint32_t physical_version() const {
+        return m_version;
+    }
+
     void error(bricks::tet::Error error) {
         if (m_error == error)
             return;
@@ -293,6 +317,9 @@ class ConsoleHardware {
     std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>> m_handlers;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
+    std::int32_t m_button = 0;
+    std::int32_t m_battery = 100;
+    std::uint32_t m_version = 0; ///< Raised by every `set`, as a board's `update()` would be.
 
     template <typename Event>
     bool post(std::string_view name) {
@@ -462,6 +489,14 @@ class Console {
                 throw std::runtime_error("unknown event");
 
             result = m_node._events - before;
+        } else if (name == "set") {
+            // A placeholder physical reading: `set button 1`.
+            std::string reading;
+            std::int32_t value = 0;
+            in >> reading >> value;
+
+            if (!m_hardware.set(reading, value))
+                throw std::runtime_error("unknown reading");
         } else if (name == "checkpoint") {
             result = m_node.checkpoint();
         } else if (name == "root") {

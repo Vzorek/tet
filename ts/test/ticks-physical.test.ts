@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { buildNativeGame } from "../analysis/native-game.js";
+import { readDeviceClasses } from "../analysis/device-class.js";
+import { partialGameSource } from "../analysis/runtime-game.js";
+import { frameProblems } from "../analysis/partial-frames.js";
+import { pollIsolation, probeAdapter } from "../analysis/adapter-bundle.js";
+import type { NativeGame } from "../analysis/native-model.js";
+
+// tet/docs/neighborhood-interactions.md: ticks, physical state and the poll function.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const authoring = join(here, "../../native/authoring.d.ts");
+const ghostbuster = join(here, "../../native/ghostbuster");
+
+/** A game of a charger and a pack with a trigger and a battery around `body`. */
+function game(body: string, options = ""): string {
+  return `import { definePackage, DeviceClass, object, local, neighborhood, environment, physical, event, neighbor,
+  present, absent, all, sequence, seconds } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+export const charger = new DeviceClass("charger", { state: object({
+  open: neighborhood.number({ min: 0, max: 1 }, 1),
+}) });
+export const pack = new DeviceClass("pack", {
+  physical: object({ trigger: physical.Flag(), battery: physical.number({ min: 0, max: 100 }) }),
+  state: object({ charge: local.number({ min: 0, max: 360 }, 60), cell: local.number({ min: 0, max: 100 }, 0) }),
+});
+${body}
+export default definePackage({ classes: [charger, pack]${options} });
+`;
+}
+
+/** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
+async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+  const dir = await mkdtemp(join(tmpdir(), "tet-ticks-"));
+  try {
+    const file = join(dir, "game.ts");
+    await writeFile(file, source);
+    const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext, skipLibCheck: true });
+    const types = ts.getPreEmitDiagnostics(program).map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    if (types.length) return { errors: types };
+    const diagnostics: ts.Diagnostic[] = [];
+    try {
+      const games = readDeviceClasses(program, [authoring], diagnostics);
+      const errors = diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+        .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
+      return { games, errors };
+    } catch (error) {
+      return { errors: [(error as Error).message] };
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+async function refused(body: string, options = ""): Promise<string> {
+  const { errors } = await read(game(body, options));
+  assert.ok(errors.length, "the build refuses it");
+  return errors.join("\n");
+}
+
+const pack = (games: NativeGame[]) => games.find(item => item.classInfo?.name === "pack")!;
+const operation = (games: NativeGame[], name: string) => pack(games).operations.find(item => item.name === name)!;
+const reads = (games: NativeGame[], name: string) => (operation(games, name).captures ?? [])
+  .map(({ name, min, max, observe }) => ({ name, min, max, observe }));
+
+test("physical fields are recorded reads with their ranges, in name order", async () => {
+  const { games, errors } = await read(game(`
+pack.registerEvent("check", pack.state.cell.atMost(100), pack.state.cell.set(pack.physical.battery));
+pack.registerEvent("fire", all(pack.physical.trigger.atLeast(1), pack.physical.battery.atMost(90)),
+  pack.state.charge.subtractClamped(5));`));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(pack(games!).physical, [
+    { name: "battery", codecKind: "number", min: 0, max: 100 },
+    { name: "trigger", codecKind: "flag", min: 0, max: 1 },
+  ]);
+  assert.deepEqual(reads(games!, "check"), [{ name: "physical.battery", min: 0, max: 100, observe: { kind: "physical", code: 0 } }]);
+  assert.deepEqual(reads(games!, "fire").map(item => item.observe), [{ kind: "physical", code: 1 }, { kind: "physical", code: 0 }]);
+  const source = partialGameSource(pack(games!), []);
+  assert.match(source, /api\.physical\(0, 0, 100\);\n  api\.physical\(1, 0, 1\);/);
+  assert.match(source, /api\.observe\(\d+, \d+, 0, 100, 7, 0, 0, 0\)/, "a physical read is observation kind 7");
+  assert.match(source, /capture\(\d+, 0\) <= 90/, "atMost on a physical read");
+});
+
+test("a tick fires every period, binds the nearest neighbor at each firing, and records no device input", async () => {
+  const { games, errors } = await read(game(`
+pack.tick("drain", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));
+const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
+pack.tick("recharge", seconds(2), dock, all(present(dock), pack.state.charge.atMost(350)), pack.state.charge.add(10),
+  { maxMerge: seconds(4) });
+pack.tick("fire", seconds(1), pack.physical.trigger.atLeast(1), pack.state.charge.subtractClamped(5));`));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(operation(games!, "drain").tick, { period: 1000, maxMerge: 10_000 });
+  assert.deepEqual(operation(games!, "recharge").tick, { period: 2000, maxMerge: 4000 });
+  assert.deepEqual(reads(games!, "recharge").map(item => item.observe?.kind), ["neighbor"]);
+  assert.deepEqual(reads(games!, "fire").map(item => item.observe), [{ kind: "physical", code: 1 }]);
+  const source = partialGameSource(pack(games!), []);
+  assert.match(source, /api\.tick\(\d+, 1000, 10000\);[\s\S]*api\.tick\(\d+, 1000, 10000\);[\s\S]*api\.tick\(\d+, 2000, 4000\);/);
+});
+
+test("the build refuses what a tick or physical state cannot mean", async () => {
+  assert.match(await refused(`pack.tick("fast", 500, pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));`),
+    /A tick's period must be at least 1000 ms/);
+  assert.match(await refused(`pack.tick("t", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1),
+  { maxMerge: seconds(20) });`), /maxMerge must be from its period \(1000 ms\) through 10000 ms/);
+  assert.match(await refused(`const c = event.capture({ n: event.u32(0, 3) });
+pack.tick("t", seconds(1), c, pack.state.charge.atLeast(1), pack.state.charge.add(c.n));`), /cannot record inputs/);
+  assert.match(await refused(`charger.registerEvent("peek", charger.state.open.atLeast(1), charger.state.open.set(pack.physical.trigger));`),
+    /A class reads only its own physical state/);
+  const guest = await read(game(`export const card = new DeviceClass("card", {
+  physical: object({ f: physical.Flag() }), state: object({ n: local.number({ min: 0, max: 9 }, 0) }) },
+  { guest: { hosts: ["charger"] } });`).replace("classes: [charger, pack]", "classes: [card, charger, pack]"));
+  assert.match(guest.errors.join("\n"), /declares no physical state/);
+  const root = await read(game(`export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) },
+  { singleton: true });
+export const ping = base.notification("ping", { n: event.u32(0, 1) });
+base.tick("t", seconds(1), base.state.n.atMost(8), base.state.n.add(1));`)
+    .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
+  assert.match(root.errors.join("\n"), /Ticks on the root class are not built/);
+});
+
+test("a reaction records the physical values it reads after the notification's data", async () => {
+  const { games, errors } = await read(game(`
+export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
+export const storm = base.notification("storm", { level: event.u32(0, 10) });
+const warning = event.capture({ level: event.u32(0, 10) });
+export const warn = base.request("warn", warning, base.state.n.atMost(8), sequence(base.state.n.add(1), storm.notify({ level: warning.level })));
+pack.on(storm, pack.physical.battery.atLeast(20), pack.state.cell.set(pack.physical.battery));`)
+    .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
+  assert.deepEqual(errors, []);
+  const reaction = pack(games!).reactions![0]!;
+  assert.deepEqual(reaction.physical!.map(item => item.observe), [{ kind: "physical", code: 0 }]);
+  assert.match(partialGameSource(pack(games!), []), /api\.on\(\d+, \d+\);[\s\S]*api\.observe\(\d+, \d+, 0, 100, 7, 0, 0, 0\)/);
+  assert.deepEqual(frameProblems(games!, "partial"), []);
+});
+
+/** esbuild's bundle shape: the shim's `defineAdapter` and `definePoll` and the adapter's modules in one iife. */
+const bundle = (body: string) => `"use strict";
+(() => {
+  function defineAdapter(factory) { api.adapter(factory); }
+  function definePoll(poll) { api.poller(poll); }
+  ${body}
+})();
+`;
+
+test("the poll function may share no mutable module variable with input or render", () => {
+  assert.deepEqual(pollIsolation(bundle(`var limit = 3;
+function scale(x) { return x * limit; }
+defineAdapter(game => ({ input() { return scale(1); }, render() { return ""; } }));
+definePoll((now, hardware) => ({ battery: scale(hardware.read("battery")) }));`)), { polls: true, problems: [] });
+  assert.deepEqual(pollIsolation(bundle(`defineAdapter(game => ({ input() {}, render() { return ""; } }));`)),
+    { polls: false, problems: [] });
+
+  const shared = pollIsolation(bundle(`var seen = { last: 0 };
+function remember(game) { seen.last = game.state.charge.get(); }
+defineAdapter(game => ({ input() { remember(game); }, render() { return ""; } }));
+definePoll(() => ({ battery: seen.last }));`));
+  assert.match(shared.problems.join(), /shares mutable module variables with input or render: seen/);
+  const counter = pollIsolation(bundle(`var count = 0;
+defineAdapter(game => ({ input() { count = game.state.charge.get(); }, render() { return ""; } }));
+definePoll(() => ({ battery: count }));`));
+  assert.match(counter.problems.join(), /: count\./);
+  assert.match(pollIsolation(bundle(`function setup() { definePoll(() => ({ battery: 1 })); }
+setup();
+defineAdapter(game => ({ input() {}, render() { return ""; } }));`)).problems.join(), /at the top level/);
+  assert.match(pollIsolation(bundle(`definePoll(() => ({})); definePoll(() => ({}));`)).problems.join(), /more than once/);
+});
+
+test("the probe accepts one poll function", () => {
+  const binding = `__mjaculusModules["tet-bayou"]`;
+  assert.equal(probeAdapter(`${binding}.adapter(function () {}); ${binding}.poller(function () {}); ${binding}.renderer(function () {});`), undefined);
+  assert.match(probeAdapter(`${binding}.adapter(function () {}); ${binding}.poller(function () {}); ${binding}.poller(function () {}); ${binding}.renderer(function () {});`) ?? "",
+    /`poller` at most once/);
+});
+
+test("the ghostbuster example builds; its ticks are out of the device adapter's reach and its poll gives words", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-ghostbuster-"));
+  try {
+    const result = await buildNativeGame(join(ghostbuster, "tsconfig.json"), dir, { backend: "runtime" });
+    const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+      .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    assert.deepEqual(errors, []);
+    const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
+    assert.match(adapter, /"events": \{ "alarm": \[1, 0\], "check": \[2, 0\] \}/);
+    assert.doesNotMatch(adapter, /"drain"|"recharge"|"fire"|"idle"/);
+
+    // Loaded against a stub: the poll function reads the hardware and gives the physical fields as words, a Flag's
+    // true as 1, in name order (battery, trigger).
+    let poller: ((now: number) => number[]) | undefined;
+    const readings: Record<string, number> = { button: 1, battery: 42 };
+    const api = new Proxy({}, {
+      get: (_, name) => name === "poller" ? (fn: typeof poller) => { poller = fn; }
+        : name === "sense" ? (key: string) => readings[key] : () => undefined,
+    });
+    runInNewContext(adapter, { __mjaculusModules: { "tet-bayou": api } });
+    assert.deepEqual(Array.from(poller!(0)), [42, 1]);
+    delete readings.battery;
+    assert.throws(() => poller!(0), /no reading battery/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

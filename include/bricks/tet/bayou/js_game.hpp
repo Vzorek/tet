@@ -120,6 +120,14 @@ class Reads {
     virtual std::optional<std::uint32_t> heard(Observation, std::uint32_t) const {
         return std::nullopt;
     }
+
+    /**
+     * Physical field `index` as the device's poll function reports it, clamped to its range (`JsGame::poll`).
+     * @throws std::runtime_error Where nothing is polled: replay, the root, a class without a poll function.
+     */
+    virtual std::uint32_t physical(std::uint32_t) const {
+        throw std::runtime_error("no physical state here");
+    }
 };
 
 /**
@@ -213,6 +221,21 @@ class JsGame {
         std::uint32_t code = 0;
         Encounter kind = Encounter::Enter;
         NeighborQuery query{};
+    };
+
+    /// A tick of the class: its code, made by the runtime every `period` ms of game time; a merged run of its firings
+    /// spans at most `max_merge` ms, and only if the verifier found it `mergeable`.
+    struct Tick {
+        std::uint32_t code = 0;
+        std::uint32_t period = 0;
+        std::uint32_t max_merge = 0;
+        bool mergeable = false;
+    };
+
+    /// A physical field's declared range: a polled value is clamped to it.
+    struct PhysicalRange {
+        std::uint32_t min = 0;
+        std::uint32_t max = 0;
     };
 
     struct Check {
@@ -731,7 +754,7 @@ class JsGame {
         if (m_state)
             throw std::runtime_error("recursive game invocation");
 
-        std::optional<Call> call;
+        std::uint32_t code = 0;
         {
             auto snapshot = state;
             Invocation active(*this, snapshot, time.game);
@@ -740,17 +763,19 @@ class JsGame {
             if (values.length() == 0)
                 return std::nullopt;
 
-            const auto code = word(values.template get<double>(0u));
+            code = word(values.template get<double>(0u));
             if (code == 0 || code > m_event_count || m_events[code - 1].encounter != Encounter::None ||
-                values.length() - 1 > adapter_words(m_events[code - 1]))
+                m_events[code - 1].period != 0 || values.length() - 1 > adapter_words(m_events[code - 1]))
                 throw std::runtime_error("invalid event payload from the event translation function");
 
             for (std::uint32_t i = 1; i < values.length(); ++i)
                 out[i - 1] = word(values.template get<double>(i));
 
             std::fill(out.begin() + (values.length() - 1), out.begin() + adapter_words(m_events[code - 1]), 0u);
-            call = complete(code, state, time.game, reads, out);
         }
+
+        // Outside the invocation: the reads may call the poll function.
+        const auto call = complete(code, state, time.game, reads, out);
 
         if (!call)
             throw std::runtime_error("invalid event payload from the event translation function");
@@ -786,6 +811,82 @@ class JsGame {
         return out;
     }
 
+    /// Partial-root runtime: the class's ticks, in code order.
+    std::vector<Tick> ticks() const {
+        std::vector<Tick> out;
+
+        for (std::size_t i = 0; i < m_event_count; ++i) {
+            if (m_events[i].period != 0)
+                out.push_back({.code = static_cast<std::uint32_t>(i + 1),
+                               .period = m_events[i].period,
+                               .max_merge = m_events[i].max_merge,
+                               .mergeable = m_events[i].mergeable});
+        }
+
+        return out;
+    }
+
+    /**
+     * Partial-root runtime: tick `code` firing at `game_time`, as a complete record in `out`: its binding is the nearest
+     * match, and its reads and game time are recorded as for any event. Nothing if `code` is no tick or a word is out of
+     * its range.
+     */
+    std::optional<Call> tick(std::uint32_t code, const State& state, std::uint32_t game_time, const Reads& reads,
+                             RecordWords out) const {
+        if (code == 0 || code > m_event_count || m_events[code - 1].period == 0)
+            return std::nullopt;
+
+        return complete(code, state, game_time, reads, out);
+    }
+
+    /// Physical fields the class declares, in index order.
+    std::size_t physical_count() const {
+        return m_physical_count;
+    }
+
+    /// Whether the device adapter registered a poll function (`definePoll`).
+    bool polls() const {
+        return m_poller.has_value();
+    }
+
+    /**
+     * Partial-root runtime: the poll function's physical state into `out` (`physical_count()` words), each value
+     * clamped to its declared range, a Flag's `true` read as 1. It sees `sensors` and the device clock only: no state,
+     * info or game time. Replay never calls it.
+     * @throws std::runtime_error If there is no poll function, it throws, or it returns something other than a number
+     * for each field.
+     */
+    void poll(std::uint64_t now, const Sensors& sensors, std::span<std::uint32_t> out) {
+        if (!m_poller || m_state || m_sensors || out.size() < m_physical_count)
+            throw std::runtime_error("no poll function, or a recursive game invocation");
+
+        m_sensors = &sensors;
+        const struct Reset {
+            JsGame& game;
+            ~Reset() {
+                game.m_sensors = nullptr;
+            }
+        } reset{*this};
+
+        m_machine.resetWatchdog();
+        const auto values = m_poller->template call<jac::Array>(static_cast<double>(now));
+
+        if (values.length() != m_physical_count)
+            throw std::runtime_error("the poll function gave the wrong number of values");
+
+        for (std::uint32_t i = 0; i < m_physical_count; ++i) {
+            const auto value = values.template get<double>(i);
+            const auto& range = m_physical[i];
+
+            if (std::isnan(value))
+                throw std::runtime_error("the poll function gave a value that is not a number");
+
+            out[i] = value <= range.min   ? range.min
+                     : value >= range.max ? range.max
+                                          : static_cast<std::uint32_t>(std::floor(value));
+        }
+    }
+
     /**
      * Partial-root runtime: the `onEnter` or `onLeave` event `code` for neighbor `owner`, as a complete record in
      * `out`: its binding is that neighbor, whichever is nearest, and its other reads and game time are recorded as for
@@ -801,22 +902,46 @@ class JsGame {
     }
 
     /**
-     * Partial-root runtime: the reaction to notice `type` with `data`, as the record its device replays, or nothing if
-     * this class does not react to it. A reaction that schedules records the device's game time when it applied the
+     * Partial-root runtime: the reaction to notice `type`, as the record its device replays, or nothing if this class
+     * does not react to it. `words` are the notification's data, then the physical values the reaction reads: a device
+     * applying the notice gives the data alone and `reads`, which supply the physical values; a replaying one gives
+     * both, as its `N` record holds them. A reaction that schedules records the device's game time when it applied the
      * notice.
      */
-    std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> data, std::uint32_t game_time,
-                                 RecordWords out) const {
+    std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> words, std::uint32_t game_time,
+                                 RecordWords out, const Reads* reads = nullptr) const {
         const auto index = find(Entry::Reaction, type);
-        if (!index || data.size() != m_events[*index].input_words)
+        if (!index)
             return std::nullopt;
 
-        std::copy(data.begin(), data.end(), out.begin());
-        const auto timed = m_events[*index].timed;
-        if (timed)
-            out[data.size()] = game_time;
+        const auto& event = m_events[*index];
+        const auto data = event.input_words - event.observed;
 
-        return Call{.entry = Entry::Reaction, .code = type, .words = out.first(data.size() + timed)};
+        if (words.size() != event.input_words && (words.size() != data || !reads))
+            return std::nullopt;
+
+        std::copy(words.begin(), words.end(), out.begin());
+
+        for (std::size_t i = 0; words.size() == data && i < m_observation_count; ++i) {
+            const auto& observation = m_observations[i];
+            if (observation.capture >= event.capture_begin &&
+                observation.capture < event.capture_begin + event.capture_count)
+                out[m_captures[observation.capture].payload_word - 1] = reads->physical(observation.code);
+        }
+
+        if (event.timed)
+            out[event.input_words] = game_time;
+
+        const auto recorded = out.first(event.input_words + std::size_t{event.timed});
+        return Call{.entry = Entry::Reaction, .code = type, .words = recorded};
+    }
+
+    /// Partial-root runtime: the recorded inputs of a valid `call`, its words without the game time a timed entry ends
+    /// with.
+    std::span<const std::uint32_t> inputs(const Call& call) const {
+        const auto index = find(call.entry, call.code);
+        return index ? call.words.first(std::min<std::size_t>(call.words.size(), m_events[*index].input_words))
+                     : call.words;
     }
 
     /**
@@ -900,7 +1025,10 @@ class JsGame {
         bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
         Encounter encounter = Encounter::None;
         Entry entry = Entry::Event;
-        std::uint8_t type = 0; ///< The request or notification type of a rule or reaction.
+        std::uint8_t type = 0;   ///< The request or notification type of a rule or reaction.
+        std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
+        std::uint32_t max_merge = 0; ///< A tick: the longest game time one merged run of it may span.
+        bool mergeable = false;      ///< The verifier allows merging its consecutive firings into one record.
     };
 
     /// A monotonic field in the partial-root runtime: how it joins, its slots and where this class keeps its own
@@ -957,6 +1085,10 @@ class JsGame {
             return m_base.heard(aggregate, code);
         }
 
+        std::uint32_t physical(std::uint32_t index) const override {
+            return m_base.physical(index);
+        }
+
       private:
         const Reads& m_base;
         std::uint32_t m_owner;
@@ -998,6 +1130,7 @@ class JsGame {
     std::optional<jac::Function> m_handler;
     std::optional<jac::Function> m_renderer;
     std::optional<jac::Function> m_adapter;
+    std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
     std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the renderer is given, made once.
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
@@ -1008,6 +1141,7 @@ class JsGame {
     std::array<Read, Captures> m_observations{};
     std::array<NeighborCondition, Captures> m_conditions{}; ///< The `where` tests of every binding, by binding.
     std::array<Layout, Captures> m_layouts{};
+    std::array<PhysicalRange, Fields> m_physical{};
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
     std::size_t m_component_count = 0;
@@ -1017,6 +1151,7 @@ class JsGame {
     std::size_t m_observation_count = 0;
     std::size_t m_condition_count = 0;
     std::size_t m_layout_count = 0;
+    std::size_t m_physical_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;
     bool m_owner_scoped = false;
@@ -1029,6 +1164,7 @@ class JsGame {
     Effects* m_effects = nullptr;
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
+    const Sensors* m_sensors = nullptr;       ///< Set only while the poll function runs.
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
@@ -1057,10 +1193,10 @@ class JsGame {
             throw std::runtime_error("game registration is sealed");
 
         if (m_phase != phase && phase == Phase::Logic)
-            throw std::runtime_error("a device adapter may register only `adapter` and `renderer`");
+            throw std::runtime_error("a device adapter may register only `adapter`, `renderer` and `poller`");
 
         if (m_phase != phase)
-            throw std::runtime_error("game logic cannot register `adapter` or `renderer`");
+            throw std::runtime_error("game logic cannot register `adapter`, `renderer` or `poller`");
     }
 
     /// Nine words, or ten with the scope; code built before scopes were emitted declares none, which reads as local
@@ -1255,17 +1391,21 @@ class JsGame {
         module.addExport("observe", ff.newFunction([this](double event, double code, double min, double max,
                                                           double kind, double field, double slot_field, double slot) {
             registration(Phase::Logic);
-            if (m_abi != partial_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+            const auto observation = word(kind);
+            // A reaction records the physical values it reads after its data; every other read is an event's.
+            const auto reaction = m_entry_count != 0 && m_events[m_entry_count - 1].entry == Entry::Reaction &&
+                                  observation == static_cast<std::uint32_t>(Observation::Physical);
+            if (m_abi != partial_abi || word(event) != m_entry_count || (m_entry_count != m_event_count && !reaction) ||
                 m_entry_count == 0 || m_observation_count == Captures || m_events[m_entry_count - 1].timed)
                 throw std::runtime_error("recorded read ordering");
 
-            const auto observation = word(kind);
             const auto index = word(slot_field);
             auto& operation = m_events[m_entry_count - 1];
 
             if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
-                observation > static_cast<std::uint32_t>(Observation::Heard) || index > m_field_count ||
-                !valid_read(operation, static_cast<Observation>(observation), word(min), word(slot)))
+                observation > static_cast<std::uint32_t>(Observation::Physical) || index > m_field_count ||
+                !valid_read(operation, static_cast<Observation>(observation), word(min), word(max), word(field),
+                            word(slot)))
                 throw std::runtime_error("invalid recorded read descriptor");
 
             define_capture({.code = word(code),
@@ -1312,6 +1452,41 @@ class JsGame {
                 throw std::runtime_error("invalid encounter descriptor");
 
             operation.encounter = static_cast<Encounter>(which);
+        }));
+        // Partial-root runtime: the class's physical field `index`, in index order before its events, with its range.
+        module.addExport("physical", ff.newFunction([this](double index, double min, double max) {
+            registration(Phase::Logic);
+            if (m_abi != partial_abi || word(index) != m_physical_count || m_physical_count == Fields ||
+                m_entry_count != 0 || word(min) > word(max))
+                throw std::runtime_error("invalid physical field descriptor");
+
+            m_physical[m_physical_count++] = {.min = word(min), .max = word(max)};
+        }));
+        // Partial-root runtime: the last event is a tick, made by the runtime every `period` ms of game time, never by
+        // the device adapter; a merged run of it spans at most `maxMerge` ms: tick(event, period, maxMerge).
+        module.addExport("tick", ff.newFunction([this](double event, double period, double max_merge) {
+            registration(Phase::Logic);
+            if (m_abi != partial_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+                m_entry_count == 0 || word(period) < 1000 || word(max_merge) < word(period))
+                throw std::runtime_error("invalid tick descriptor");
+
+            auto& operation = m_events[m_entry_count - 1];
+            if (operation.period != 0 || operation.encounter != Encounter::None || operation.due_field != no_due_field ||
+                operation.input_words != operation.observed)
+                throw std::runtime_error("invalid tick descriptor");
+
+            operation.period = word(period);
+            operation.max_merge = word(max_merge);
+        }));
+        // Partial-root runtime: the verifier allows the last event's consecutive firings to be merged into one record
+        // (stable and commuting against other devices' operations, no outward effect): mergeable(event).
+        module.addExport("mergeable", ff.newFunction([this](double event) {
+            registration(Phase::Logic);
+            if (m_abi != partial_abi || word(event) != m_entry_count || m_entry_count != m_event_count ||
+                m_entry_count == 0)
+                throw std::runtime_error("invalid mergeable descriptor");
+
+            m_events[m_entry_count - 1].mergeable = true;
         }));
         // One data element group of a request this class sends (kind 0) or of a notification of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
@@ -1385,6 +1560,22 @@ class JsGame {
                 throw std::runtime_error("duplicate renderer");
 
             m_renderer = std::move(renderer);
+        }));
+        module.addExport("poller", ff.newFunction([this](jac::Function poller) {
+            registration(Phase::Adapter);
+            if (m_poller || m_physical_count == 0)
+                throw std::runtime_error("a duplicate poll function, or one for a class without physical state");
+
+            m_poller = std::move(poller);
+        }));
+        // The poll function reads the hardware, and only it: undefined for a reading the hardware does not have.
+        module.addExport("sense", ff.newFunction([this](std::string name) {
+            if (!m_sensors)
+                throw std::runtime_error("hardware readings outside the poll function");
+
+            const auto value = m_sensors->reading(name);
+            return value ? jac::Value::from(m_machine.context(), static_cast<double>(*value))
+                         : jac::Value::undefined(m_machine.context());
         }));
         module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(read(word(code))); }));
         module.addExport("capture", ff.newFunction([this](double code, double element) {
@@ -1629,6 +1820,8 @@ class JsGame {
             const auto owner = out[word_of(event, observation.slot) - 1];
             return owner ? reads.neighbor_value(owner, observation.code, descriptor.min) : descriptor.min;
         }
+        case Observation::Physical:
+            return reads.physical(observation.code);
         case Observation::Heard:
             break;
         }
@@ -1680,12 +1873,16 @@ class JsGame {
     }
 
     /**
-     * Whether a read of `kind` with capture minimum `min` and `slot` may be the next of `operation`: a binding has a
-     * range of at most far and reads 0 when none is bound (an `onEnter` or `onLeave` binding, always bound, may say at
-     * least 1); a bound value names an earlier binding of the event, and a heard time an earlier binding or aggregate.
+     * Whether a read of `kind` with capture range `min` through `max`, `field` and `slot` may be the next of
+     * `operation`: a binding has a range of at most far and reads 0 when none is bound (an `onEnter` or `onLeave`
+     * binding, always bound, may say at least 1); a bound value names an earlier binding of the event, and a heard time
+     * an earlier binding or aggregate; a physical value names a physical field and has its range.
      */
-    bool valid_read(const Event& operation, Observation kind, std::uint32_t min, std::uint32_t slot) const {
+    bool valid_read(const Event& operation, Observation kind, std::uint32_t min, std::uint32_t max, std::uint32_t field,
+                    std::uint32_t slot) const {
         switch (kind) {
+        case Observation::Physical:
+            return field < m_physical_count && m_physical[field].min == min && m_physical[field].max == max;
         case Observation::Neighbor:
             return slot <= 2 && min <= 1;
         case Observation::NeighborValue: {

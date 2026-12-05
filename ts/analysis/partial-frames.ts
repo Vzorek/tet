@@ -84,6 +84,12 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
       check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`, partialFrames.eventFixedBytes, bytes,
         "inputs, recorded reads and game time");
     }
+    // A reaction that reads physical state records those values in its N record, after the notification's data.
+    for (const reaction of (game.reactions ?? []).filter(item => item.physical?.length)) {
+      const note = notifications.find(item => item.code === reaction.notification)!;
+      check(reaction.sourceNode, `The reaction of ${name} to "${note.name}" in its journal record (N record)`,
+        partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values");
+    }
     for (const request of game.requests ?? []) {
       check(request.sourceNode, `Request "${request.name}" in a 0xc1 request frame`, partialFrames.requestFixedBytes,
         capturedBytes(request.captures), "its data");

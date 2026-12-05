@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,8 +12,8 @@
 #include <utility>
 #include <vector>
 
-// A `Hardware` for host tests and Schwi: it posts named events on request and records what each render tick handed
-// it. See tet/docs/runtime.md#hardware.
+// A `Hardware` for host tests and Schwi: it posts named events on request, holds the physical readings a test sets, and
+// records what each render tick handed it. See tet/docs/runtime.md#hardware.
 namespace bricks::tet::test {
 
 /// Generic host hardware's buttons, by the names the test packages' `generic` device adapters know.
@@ -71,6 +72,29 @@ class RecordingHardware {
         return _guest;
     }
 
+    /// A physical reading changes, as a sensor would report it; `update` says so unless `quiet`, as hardware that
+    /// failed to notice would.
+    void set(const std::string& name, std::int32_t value, bool quiet = false) {
+        m_readings[name] = value;
+
+        if (!quiet)
+            update();
+    }
+
+    /// Something a reading reports may have changed.
+    void update() {
+        ++m_version;
+    }
+
+    std::optional<std::int32_t> reading(std::string_view name) const {
+        const auto found = m_readings.find(std::string(name));
+        return found == m_readings.end() ? std::nullopt : std::optional(found->second);
+    }
+
+    std::uint32_t physical_version() const {
+        return m_version;
+    }
+
     void error(Error error) {
         ++_ticks;
 
@@ -82,6 +106,8 @@ class RecordingHardware {
 
   private:
     std::tuple<std::function<void(const Posted&)>...> m_handlers;
+    std::map<std::string, std::int32_t> m_readings;
+    std::uint32_t m_version = 0;
 };
 
 using GenericHardware = RecordingHardware<Discover, Pick, Score, Claim>;

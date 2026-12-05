@@ -97,7 +97,7 @@ class Node {
     Node(H& hardware, Storage storage, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
          std::function<std::uint64_t()> random, RootType root_capability = RootType::Partial,
          RootServices services = {})
-        : m_hardware(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
+        : m_hardware(hardware), m_sensors(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
           m_device_type(std::move(device_type)), m_random(std::move(random)), m_services(std::move(services)),
           m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
@@ -523,6 +523,7 @@ class Node {
 
   private:
     H& m_hardware;
+    HardwareSensors<H> m_sensors; ///< The hardware's physical side, which a partial-root run polls.
     std::uint64_t m_mac;
     bool m_is_root;
     RootType m_root_capability;
@@ -858,7 +859,7 @@ class Node {
 
         if (partial) {
             auto run = std::make_unique<PartialRun>(std::move(resident), m_device, m_airtime, m_library, control,
-                                                    session, setup, index);
+                                                    session, setup, index, m_sensors);
             m_partial = run.get();
             m_run = std::move(run);
             return;

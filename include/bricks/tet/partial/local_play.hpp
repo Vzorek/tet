@@ -29,8 +29,13 @@ namespace bricks::tet::partial {
  * device adapter; LVar thresholds then read as held, since a threshold that held stays true. The beacon's sequence
  * counts events and notices, so neighbours take a reaction's change as news. No `Replica`, window, seals or commits.
  * A neighbor binding binds the nearest matching neighbor of the carrier's table when an event is made, and `meet` makes
- * the class's `onEnter` and `onLeave` events. See tet/docs/partial-root-games.md#local-state-and-journal and
- * tet/docs/neighborhood-interactions.md#neighbor-bindings.
+ * the class's `onEnter` and `onLeave` events. `tick` makes its ticks at their exact periods of game time. An event that
+ * reads physical state polls the device adapter's poll function first, unless the hardware's version says nothing
+ * changed since the last poll, and records what it read. Consecutive periods whose tick firings the verifier allows to
+ * merge, with the same recorded words and no outward effect, are applied in RAM and journaled as one `C` record when
+ * the run closes: before any other record, at the clock save (`save`), at a pause, at the ticks' merge bound, or when
+ * a period differs. See tet/docs/partial-root-games.md#local-state-and-journal and
+ * tet/docs/neighborhood-interactions.md.
  */
 template <chronicler::Journal Log> class BasicLocalPlay {
   public:
@@ -54,9 +59,24 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      */
     std::function<std::uint32_t(std::uint64_t local_ms)> game_time;
 
+    /// The hardware the poll function reads, and whose version says when to poll again; null without one, when an
+    /// event that reads physical state is refused.
+    const Sensors* sensors = nullptr;
+
+    /**
+     * The session clock a `C` record carries when it closes at device clock `local_ms`, which counts as the clock save
+     * (`Device::carried`); 0 if unknown. Without it a `C` carries 0.
+     */
+    std::function<std::uint32_t(std::uint64_t local_ms)> clock;
+
+    /// Whether tick firings may merge; without, each firing is its own `E` record, as tests compare.
+    bool merging = true;
+
+    std::size_t _polls = 0; ///< Calls of the poll function, for tests.
+
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_triggers(game.triggers()),
-          m_members(m_triggers.size()) {
+          m_members(m_triggers.size()), m_ticks(game.ticks()), m_next(m_ticks.size()) {
         if (game.abi() != 2 || game.field_count() + game.component_count() > LocalRecords::state_words)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -79,6 +99,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_replayed = 0;
         m_full = false;
         m_bound.fill(0);
+        m_polled.reset();
+        m_merge.reset();
+        m_saved_clock = 0;
+        std::fill(m_next.begin(), m_next.end(), 0);
+        ++m_control_version;
 
         for (auto& members : m_members)
             members.clear();
@@ -107,12 +132,56 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// The scheduled event due at this game time, if any.
     Result due(bayou::DeviceTime time) {
         Live reads(*this, time);
-        const auto call = m_game.due(m_state, time.game, reads, m_words);
+        std::optional<Game::Call> call;
+
+        try {
+            call = m_game.due(m_state, time.game, reads, m_words);
+        } catch (const std::runtime_error&) {
+            return Result::Refused; // A failed poll.
+        }
 
         if (!call)
             return Result::Ignored;
 
         return play(*call, reads);
+    }
+
+    /**
+     * The ticks whose period has come by `time.game`, each made at its period's exact game time, in order of those
+     * times and then of code. A tick that missed several periods (the device was busy) fires once, at the latest; the
+     * first period after a boot or a new run is the first after the game time then, so periods that passed while the
+     * device was off are not made up. A firing whose guard is false, or whose poll fails, is not journaled and waits
+     * for the next period. The firings of one period merge into the open run, or open one, when they may
+     * (`merge`); otherwise each is its own event. Call it only while the run is active. Returns the firings applied.
+     */
+    std::size_t tick(bayou::DeviceTime time) {
+        std::vector<std::pair<std::uint64_t, std::size_t>> due;
+
+        for (std::size_t i = 0; i < m_ticks.size(); ++i) {
+            const auto period = std::uint64_t{m_ticks[i].period};
+            const auto at = time.game / period * period;
+
+            if (m_next[i] == 0)
+                m_next[i] = at + period;
+
+            if (m_next[i] > time.game)
+                continue;
+
+            due.emplace_back(at, i);
+            m_next[i] = at + period;
+        }
+
+        std::sort(due.begin(), due.end());
+        std::size_t applied = 0;
+
+        for (std::size_t first = 0, last = 0; first < due.size(); first = last) {
+            while (last < due.size() && due[last].first == due[first].first)
+                ++last;
+
+            applied += fire(std::span(due).subspan(first, last - first), time.now);
+        }
+
+        return applied;
     }
 
     /// Notice `number` with its type and data, applied at the device's game time; only the next one is taken.
@@ -126,16 +195,16 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
         auto candidate = m_state;
         Live reads(*this, time);
-        react(candidate, type, data, time.game, reads);
+        const auto words = react(candidate, type, data, time.game, &reads);
 
         // A reaction whose requests find the outbox full waits with its notice, so replay meets the same outcome.
         if (!room(m_staged.count))
             return Result::Full;
 
         LocalRecords::Bytes bytes;
-        const LocalRecords::Notice record{.number = number, .type = type, .game_time = time.game, .data = data};
+        const LocalRecords::Notice record{.number = number, .type = type, .game_time = time.game, .data = words};
 
-        if (!journal(LocalRecords::encode(record, bytes)))
+        if (!journal(LocalRecords::encode(record, bytes), time.now))
             return Result::Full;
 
         ++m_notices;
@@ -216,6 +285,61 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// Events and notices the last `open` replayed through the class.
     std::size_t replayed() const {
         return m_replayed;
+    }
+
+    /// The game time of tick `code`'s next period, or 0 before the first `tick` call or for no tick.
+    std::uint64_t next_tick(std::uint32_t code) const {
+        for (std::size_t i = 0; i < m_ticks.size(); ++i) {
+            if (m_ticks[i].code == code)
+                return m_next[i];
+        }
+
+        return 0;
+    }
+
+    /// The physical version: the hardware's count of `update()` calls, 0 without hardware. Tick merging (not built)
+    /// compares it; see tet/docs/neighborhood-interactions.md#what-a-firing-depends-on-and-its-versions.
+    std::uint32_t physical_version() const {
+        return sensors ? sensors->version() : 0;
+    }
+
+    /// The neighbor table's version for neighbors of class `class_index` at `now` (`Neighborhood::version`).
+    std::uint32_t neighbor_version(std::size_t class_index, std::uint64_t now) {
+        return m_carrier.neighbor_version(class_index, now);
+    }
+
+    /// The own-state version: it grows with every record applied, an event's or a notice's, replayed ones included.
+    std::uint32_t state_version() const {
+        return m_state_version;
+    }
+
+    /// The run-control version: it grows when the run opens, pauses and resumes (`control`).
+    std::uint32_t control_version() const {
+        return m_control_version;
+    }
+
+    /// The run paused or resumed at device clock `now`: the open run closes first.
+    void control(std::uint64_t now) {
+        close(now);
+        ++m_control_version;
+    }
+
+    /**
+     * The clock save is due at device clock `now`: the open run closes, and true if its `C` record carried the clock,
+     * which is then the save. A run of one period is journaled as its `E` records instead, which carry no clock.
+     */
+    bool save(std::uint64_t now) {
+        return close(now);
+    }
+
+    /// The firings held in the open run, applied but not yet journaled.
+    std::size_t merged() const {
+        return m_merge ? m_merge->count * m_merge->firings.size() : 0;
+    }
+
+    /// The newest clock a `C` record of this run carried, 0 if none: `Device::recovered_time` takes it at boot.
+    std::uint32_t saved_clock() const {
+        return m_saved_clock;
     }
 
   private:
@@ -299,6 +423,10 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return game_time(*oldest);
         }
 
+        std::uint32_t physical(std::uint32_t index) const override {
+            return play.polled(index, time.now);
+        }
+
         /// Device clock `local_ms`, not after now, in game time.
         std::uint32_t game_time(std::uint64_t local_ms) const {
             if (play.game_time)
@@ -307,6 +435,25 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return time.game - static_cast<std::uint32_t>(
                                    std::min<std::uint64_t>(time.now - std::min(local_ms, time.now), time.game));
         }
+    };
+
+    /// One firing of an open run: its tick's code and recorded words.
+    struct Firing {
+        std::uint8_t code = 0;
+        std::vector<std::uint32_t> words{};
+
+        bool operator==(const Firing&) const = default;
+    };
+
+    /// An open run of merged periods: applied to the state, journaled as one `C` record when it closes.
+    struct Merge {
+        std::uint64_t first = 0; ///< Game time of its first period.
+        std::uint32_t period = 0;
+        std::uint32_t span = 0;  ///< The longest game time it may span: the least `max_merge` of its ticks.
+        std::uint32_t count = 0; ///< Periods merged.
+        std::uint32_t state_version = 0;
+        std::uint32_t control_version = 0;
+        std::vector<Firing> firings{}; ///< One period's firings, in order.
     };
 
     /// A neighbor in an `onEnter` or `onLeave` binding, and which time it entered.
@@ -351,6 +498,32 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     std::vector<typename Game::Trigger> m_triggers; ///< The class's `onEnter` and `onLeave` events.
     std::vector<std::vector<Member>> m_members;     ///< By trigger: the neighbors in its binding.
     std::array<std::uint32_t, bayou::device_limits::captures> m_bound{}; ///< By binding: the neighbor it bound last.
+    std::vector<typename Game::Tick> m_ticks;                            ///< The class's ticks.
+    std::vector<std::uint64_t> m_next;                    ///< By tick: its next period's game time, 0 until known.
+    std::array<std::uint32_t, bayou::device_limits::fields> m_physical{}; ///< The physical values last polled.
+    std::optional<std::uint32_t> m_polled;                ///< The hardware's version at the last poll, if any.
+    std::uint32_t m_state_version = 0; ///< Records applied, not counting the firings of a run.
+    std::uint32_t m_control_version = 0;
+    std::optional<Merge> m_merge;     ///< The open run of merged tick firings, if any.
+    std::uint32_t m_saved_clock = 0;  ///< The newest clock a `C` record carried.
+
+    /// Physical field `index` for an event made at `now`: polled first unless the hardware's version is the one of the
+    /// last poll. @throws std::runtime_error If there is no hardware or the poll function fails.
+    std::uint32_t polled(std::uint32_t index, std::uint64_t now) {
+        if (!sensors)
+            throw std::runtime_error("no hardware to poll");
+
+        const auto version = sensors->version();
+
+        if (m_polled != version) {
+            m_polled.reset();
+            m_game.poll(now, *sensors, m_physical);
+            m_polled = version;
+            ++_polls;
+        }
+
+        return m_physical.at(index);
+    }
 
     /// Whether `neighbor` passes the `where` tests of `query`.
     static bool passes(const Neighborhood& table, const Neighborhood::Neighbor& neighbor,
@@ -372,7 +545,13 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// Makes `onEnter` or `onLeave` event `code` for neighbor `owner`.
     void encounter(std::uint32_t code, std::uint32_t owner, bayou::DeviceTime time) {
         Live reads(*this, time);
-        const auto call = m_game.encounter(code, owner, m_state, time.game, reads, m_words);
+        std::optional<Game::Call> call;
+
+        try {
+            call = m_game.encounter(code, owner, m_state, time.game, reads, m_words);
+        } catch (const std::runtime_error&) {
+            return; // A failed poll: refused, like a false guard.
+        }
 
         if (call)
             play(*call, reads);
@@ -382,8 +561,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_game.field_count() + m_game.component_count();
     }
 
-    bayou::ExecutionContext context() const {
-        return {.id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = m_sequence},
+    /// The context of the event with sequence `ahead` after the next.
+    bayou::ExecutionContext context(std::uint32_t ahead = 0) const {
+        return {.id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = m_sequence + ahead},
                 .epoch = m_run,
                 .origin_identity = m_owner,
                 .owner_identity = m_owner};
@@ -394,20 +574,36 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_outbox.requests().size() + requests <= Outbox::capacity;
     }
 
-    /// Runs the class's reaction to a notice, if any, on `candidate`; what it sends is in `m_staged`.
-    void react(State& candidate, std::uint8_t type, std::span<const std::uint32_t> data, std::uint32_t game_time,
-               const bayou::Reads& reads) {
+    /**
+     * Runs the class's reaction to a notice, if any, on `candidate`; what it sends is in `m_staged`. Applying one
+     * (`live` reads), `words` are the notice's data and the reaction polls for the physical values it reads; replaying
+     * one, `words` are the `N` record's, data then those values. Returns the words the `N` record holds: the data alone
+     * when the class does not react or its poll failed (the reaction is then skipped, on replay too).
+     */
+    std::span<const std::uint32_t> react(State& candidate, std::uint8_t type, std::span<const std::uint32_t> words,
+                                         std::uint32_t game_time, const bayou::Reads* live) {
         m_staged.reset();
-        const auto reaction = m_game.reaction(type, data, game_time, m_words);
+        std::optional<Game::Call> reaction;
+
+        try {
+            reaction = m_game.reaction(type, words, game_time, m_words, live);
+        } catch (const std::runtime_error&) {
+            return words;
+        }
 
         if (!reaction)
-            return;
+            return words;
 
-        if (m_game.execute(candidate, *reaction, context(), reads, m_staged) != Game::Outcome::Applied ||
+        const Replayed replayed{};
+
+        if (m_game.execute(candidate, *reaction, context(), live ? *live : replayed, m_staged) !=
+                Game::Outcome::Applied ||
             m_staged.overflow) {
             candidate = m_state;
             m_staged.reset();
         }
+
+        return m_game.inputs(*reaction);
     }
 
     Result play(const Game::Call& call, Live& reads) {
@@ -426,7 +622,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         LocalRecords::Bytes bytes;
         const LocalRecords::Event record{.code = static_cast<std::uint8_t>(call.code), .words = call.words};
 
-        if (!journal(LocalRecords::encode(record, bytes)))
+        if (!journal(LocalRecords::encode(record, bytes), reads.time.now))
             return Result::Full;
 
         ++m_sequence;
@@ -435,16 +631,202 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /**
-     * Journals an `E` or `N` record durably, reserving room in the next sector for its requests' `R` records, so a
+     * The ticks of `group`, all due at one period's game time: merged when they may (`merge`), else each made as its
+     * own event, as when nothing merges. Returns the firings applied.
+     */
+    std::size_t fire(std::span<const std::pair<std::uint64_t, std::size_t>> group, std::uint64_t now) {
+        const bayou::DeviceTime time{.now = now, .game = static_cast<std::uint32_t>(group.front().first)};
+
+        if (merging && !m_full) {
+            if (const auto merged = merge(group, time))
+                return *merged;
+        }
+
+        std::size_t applied = 0;
+
+        for (const auto& [at, i] : group) {
+            Live reads(*this, time);
+            std::optional<Game::Call> call;
+
+            try {
+                call = m_game.tick(m_ticks[i].code, m_state, time.game, reads, m_words);
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+
+            if (call && play(*call, reads) == Result::Applied)
+                ++applied;
+        }
+
+        return applied;
+    }
+
+    /**
+     * Plays one period's ticks in RAM (tet/docs/neighborhood-interactions.md#the-rule). The firings that apply extend
+     * the open run when they are the run's next period, with its firings and recorded words, its versions unchanged and
+     * within its merge bound; otherwise the open run closes and they open a new one. Nothing if a firing that applies
+     * may not merge: the verifier did not allow it, it makes requests, contributes to an LVar or changes an advertised
+     * value, its ticks' periods differ, or the run would not fit one record. Its firings are then made as events.
+     * Returns the firings applied.
+     */
+    std::optional<std::size_t> merge(std::span<const std::pair<std::uint64_t, std::size_t>> group,
+                                     bayou::DeviceTime time) {
+        auto candidate = m_state;
+        std::vector<Firing> firings;
+        std::uint32_t period = 0;
+        std::uint32_t span = UINT32_MAX;
+
+        for (const auto& [at, i] : group) {
+            const auto& tick = m_ticks[i];
+            Live reads(*this, time);
+            std::optional<Game::Call> call;
+
+            try {
+                call = m_game.tick(tick.code, candidate, time.game, reads, m_words);
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+
+            if (!call)
+                continue;
+
+            auto after = candidate;
+            m_staged.reset();
+
+            // Refused, by its guard or its action's arithmetic: not in this period, as it would not be journaled.
+            if (m_game.execute(after, *call, context(static_cast<std::uint32_t>(firings.size())), reads, m_staged) !=
+                    Game::Outcome::Applied ||
+                m_staged.overflow)
+                continue;
+
+            const auto alone = !tick.mergeable || m_staged.count != 0 || outward(candidate, after) ||
+                               (period != 0 && tick.period != period);
+            m_staged.reset();
+
+            if (alone)
+                return std::nullopt;
+
+            candidate = after;
+            period = tick.period;
+            span = std::min(span, tick.max_merge);
+            firings.push_back({.code = static_cast<std::uint8_t>(call->code),
+                               .words = std::vector<std::uint32_t>(call->words.begin(), call->words.end())});
+        }
+
+        if (firings.empty())
+            return 0;
+
+        const auto extends = m_merge && m_merge->firings == firings && m_merge->period == period &&
+                             time.game == m_merge->first + std::uint64_t{m_merge->count} * period &&
+                             std::uint64_t{m_merge->count + 1} * period <= m_merge->span &&
+                             m_merge->state_version == m_state_version &&
+                             m_merge->control_version == m_control_version;
+
+        if (!extends) {
+            close(time.now);
+
+            if (m_full)
+                return 0;
+
+            if (!fits(firings))
+                return std::nullopt;
+
+            m_merge = Merge{.first = time.game,
+                            .period = period,
+                            .span = span,
+                            .state_version = m_state_version,
+                            .control_version = m_control_version,
+                            .firings = std::move(firings)};
+        }
+
+        ++m_merge->count;
+        m_state = candidate;
+        m_sequence += static_cast<std::uint32_t>(m_merge->firings.size());
+        return m_merge->firings.size();
+    }
+
+    /// Whether going from `before` to `after` reaches beyond the device: an advertised value or an LVar component.
+    bool outward(const State& before, const State& after) const {
+        for (std::size_t i = 0; i < words(); ++i) {
+            if (before[i] != after[i] && (i >= m_game.field_count() || neighborhood(i)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// Whether a run of `firings` fits one `C` record, whatever its clock and count.
+    static bool fits(const std::vector<Firing>& firings) {
+        std::vector<LocalRecords::Firing> view;
+
+        for (const auto& firing : firings)
+            view.push_back({.code = firing.code, .words = firing.words});
+
+        LocalRecords::Bytes bytes;
+        return LocalRecords::encode(LocalRecords::Run{.clock = UINT32_MAX, .count = UINT32_MAX, .firings = view}, bytes)
+            .has_value();
+    }
+
+    /**
+     * Journals the open run, if any, at device clock `now`: one `C` record carrying the clock, or for a run of one
+     * period its firings' `E` records. True if a `C` carried a clock. A refusal leaves the device full; the run's
+     * firings stay applied in RAM, as nothing more is journaled until a new run.
+     */
+    bool close(std::uint64_t now) {
+        if (!m_merge)
+            return false;
+
+        const auto run = std::move(*m_merge);
+        m_merge.reset();
+        LocalRecords::Bytes bytes;
+
+        if (run.count == 1) {
+            for (const auto& firing : run.firings) {
+                if (!append(LocalRecords::encode(LocalRecords::Event{.code = firing.code, .words = firing.words}, bytes)))
+                    return false;
+            }
+
+            return false;
+        }
+
+        std::vector<LocalRecords::Firing> view;
+
+        for (const auto& firing : run.firings)
+            view.push_back({.code = firing.code, .words = firing.words});
+
+        const auto time = clock ? clock(now) : 0;
+        const auto record = LocalRecords::encode(LocalRecords::Run{.clock = time, .count = run.count, .firings = view},
+                                                 bytes);
+
+        if (!record || !append(*record))
+            return false;
+
+        m_saved_clock = std::max(m_saved_clock, time);
+
+        if (m_since >= snapshot_records)
+            snapshot();
+
+        return time != 0;
+    }
+
+    /**
+     * Journals an `E` or `N` record durably at device clock `now`, after the open run, which closes first so that the
+     * journal holds what happened in order. It reserves room in the next sector for its requests' `R` records, so a
      * record whose requests would not fit is refused whole. A refusal leaves flash unchanged and the device full.
      */
-    bool journal(std::span<const std::uint8_t> bytes) {
+    bool journal(std::span<const std::uint8_t> bytes, std::uint64_t now) {
         std::size_t reserve = 0;
 
         for (std::size_t i = 0; i < m_staged.count; ++i)
             reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].bytes + 3;
 
-        if (!m_journal.append(bytes, false, std::min(reserve, m_journal.max_record_size()))) {
+        close(now);
+        return !m_full && append(bytes, std::min(reserve, m_journal.max_record_size()));
+    }
+
+    /// Appends a game record; a refusal leaves flash unchanged and the device full.
+    bool append(std::span<const std::uint8_t> bytes, std::size_t reserve = 0) {
+        if (!m_journal.append(bytes, false, reserve)) {
             m_full = true;
             return false;
         }
@@ -455,6 +837,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     void commit(const State& candidate) {
         m_state = candidate;
+        ++m_state_version;
         send();
         publish();
 
@@ -489,6 +872,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         LocalRecords::Snapshot snapshot{.next_sequence = m_sequence,
                                         .notices = m_notices,
                                         .made = m_outbox.made(),
+                                        .clock = m_saved_clock,
                                         .state_count = static_cast<std::uint8_t>(words())};
         std::copy(m_state.begin(), m_state.begin() + words(), snapshot.state.begin());
         LocalRecords::Bytes bytes;
@@ -573,6 +957,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         const auto after = from ? *from + 1 : 0;
         const auto start = std::min(after, boot.first_unsynced.value_or(after));
         std::array<std::uint32_t, LocalRecords::max_record_bytes> words{};
+        std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(m_ticks.size(), 1));
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -597,10 +982,14 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                     replay(LocalRecords::event(bytes, words), boot);
                 else if (bytes[0] == LocalRecords::notice_kind)
                     replay(LocalRecords::notice(bytes, words), boot);
+                else if (bytes[0] == LocalRecords::run_kind)
+                    replay(LocalRecords::run(bytes, firings, words));
                 else
                     throw std::runtime_error("an unknown record in a device's journal");
 
-                ++m_replayed;
+                if (bytes[0] != LocalRecords::run_kind)
+                    ++m_replayed;
+
                 return true;
             });
 
@@ -628,7 +1017,30 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::copy(snapshot.state.begin(), snapshot.state.begin() + words(), m_state.begin());
         m_sequence = snapshot.next_sequence;
         m_notices = snapshot.notices;
+        m_saved_clock = snapshot.clock;
         boot.made = snapshot.made;
+    }
+
+    /// A `C` record: its periods' firings in order, each operation re-applied as it was live, clamps included.
+    void replay(const LocalRecords::Run& run) {
+        Replayed reads;
+
+        for (std::uint32_t period = 0; period < run.count; ++period) {
+            for (const auto& firing : run.firings) {
+                const Game::Call call{.entry = Game::Entry::Event, .code = firing.code, .words = firing.words};
+                m_staged.reset();
+
+                if (m_game.execute(m_state, call, context(), reads, m_staged) != Game::Outcome::Applied ||
+                    m_staged.count != 0 || m_staged.overflow)
+                    throw std::runtime_error("a journaled run no longer applies");
+
+                ++m_sequence;
+                ++m_replayed;
+            }
+        }
+
+        ++m_state_version;
+        m_saved_clock = std::max(m_saved_clock, run.clock);
     }
 
     void replay(const LocalRecords::Event& event, Boot& boot) {
@@ -640,6 +1052,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             throw std::runtime_error("a journaled event no longer applies");
 
         ++m_sequence;
+        ++m_state_version;
         made(boot);
     }
 
@@ -647,11 +1060,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         if (notice.number != m_notices + 1)
             throw std::runtime_error("a journaled notice is out of order");
 
-        Replayed reads;
         auto candidate = m_state;
-        react(candidate, notice.type, notice.data, notice.game_time, reads);
+        react(candidate, notice.type, notice.data, notice.game_time, nullptr);
         m_state = candidate;
         m_notices = notice.number;
+        ++m_state_version;
         made(boot);
     }
 

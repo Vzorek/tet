@@ -67,14 +67,15 @@ ${extra}
 export default definePackage({ classes: [referee, player] });
 `;
 
-test("flag-race: won is proven once by open; open is written once and decreases; partial-root events skip stability", async () => {
+test("flag-race: won is proven once by open; open is written once and decreases; stability is against other devices", async () => {
   const built = await build(flagRace());
   assert.deepEqual(built.errors.filter(item => item.code !== 1003), []);
   assert.deepEqual(built.rootVerification!.notifications.map(item => [item.notification, item.emitters, item.once.status]),
     [["won", ["claim"], "proven"]]);
   assert.deepEqual(built.rootVerification!.fields.map(item => [item.field, item.neverDecreases.status, item.writtenOnce.status]),
     [["open", "disproven", "proven"]]);
-  // No GAME1001/1003 stability warnings: a game with a partial root and the root have no concurrent replay.
+  // No GAME1001/1003 stability warnings: in a game with a partial root only other devices' operations are concurrent,
+  // and their results have no reader but tick merging.
   assert.deepEqual(built.diagnostics.filter(item => item.code === 1001 || (item.code === 1003 &&
     item.category === ts.DiagnosticCategory.Warning)), []);
   const roles = [...built.byName.values()].map(item => [`${item.deviceClass}.${item.operation}`, item.role, item.replayed]);
@@ -85,8 +86,12 @@ test("flag-race: won is proven once by open; open is written once and decreases;
   for (const item of built.byName.values()) {
     assert.equal(item.invariantPreservation.status, "proven", item.operation);
     assert.equal(item.outputBounds.status, "proven", item.operation);
-    assert.match(item.preconditionStability.status === "unknown" ? item.preconditionStability.reason : "", /^Skipped/);
+    // Other devices can only grow the LVars an input reads; a threshold stays true and no action reads an LVar.
+    assert.equal(item.preconditionStability.status, "proven", item.operation);
+    assert.equal(item.commutativity.status, "proven", item.operation);
   }
+  // Mergeable: a stable, commuting event with no outward effect; contributions, requests, rules and reactions are not.
+  assert.deepEqual([...built.byName.values()].filter(item => item.mergeable).map(item => item.operation), ["pick"]);
   // Thresholds on growing values are monotonic; an upper bound on a field is not.
   assert.equal(built.byName.get("player.claim")!.predicateMonotonicity.status, "proven");
   assert.equal(built.byName.get("referee.claim")!.predicateMonotonicity.status, "proven");

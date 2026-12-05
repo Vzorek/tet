@@ -19,8 +19,10 @@ export interface ScopedOperationVerification {
   operation: string;
   role: ScopedRole;
   /**
-   * Whether a concurrent replay exists: device events of a game with a full root. Games with a partial root and the root class's single-writer
-   * inputs have none, so their stability and commutativity are skipped (unknown, with the reason).
+   * Whether a concurrent replay exists: device events of a game with a full root, against every operation of the class
+   * (the root may send any of them down into the device's history). Games with a partial root and the root class's
+   * single-writer inputs have none: their stability and commutativity are against other devices' operations only, which
+   * can change nothing of the class's state but the LVars it reads.
    */
   replayed: boolean;
   predicateMonotonicity: VerificationResult;
@@ -39,6 +41,12 @@ export interface ScopedOperationVerification {
    */
   outputBounds: VerificationResult;
   predicateElided: boolean;
+  /**
+   * Whether a device may store consecutive firings of this event as one run-length record (tick merging,
+   * tet/docs/neighborhood-interactions.md#which-events-may-be-merged): an event of a game with a partial root whose
+   * stability and commutativity are proven and that has no outward effect (no contribution, request or notification).
+   */
+  mergeable: boolean;
 }
 
 /** A `once` notification: the root emits it at most once in a run. */
@@ -187,7 +195,8 @@ function inputsOf(game: NativeGame, catalog: Catalog): Input[] {
       return {
         role: "reaction", name: `on ${note?.name ?? reaction.notification}`,
         predicates: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply,
-        captures: note?.data ?? [], timed: !!reaction.timed, consumes: `notify:${reaction.notification}`,
+        captures: [...note?.data ?? [], ...reaction.physical ?? []], timed: !!reaction.timed,
+        consumes: `notify:${reaction.notification}`,
       };
     }),
   ];
@@ -290,6 +299,14 @@ class Lvars {
   grows(earlier: Lvars): Expr {
     return and(...[...this.vars].map(([key, entry]) => bin("ge", entry.value, earlier.variable(key, entry.low, entry.high))));
   }
+
+  /** A later value of each LVar this set read, as `later`'s variables: the assignment that moves this set to them. */
+  advance(later: Lvars): Record<string, Expr> {
+    return Object.fromEntries([...this.vars].map(([key, entry]) => {
+      const name = (entry.value as { name: string }).name;
+      return [name, later.variable(key, entry.low, entry.high)];
+    }));
+  }
 }
 
 function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
@@ -330,6 +347,12 @@ function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[
       const read = values.get(`${predicate.code}:0`);
       if (!read) throw new Unsupported("A recorded-read guard on an unknown capture");
       return bin("ge", read, operand(predicate, state, values));
+    }
+    if (predicate?.source === "captureAtMost") {
+      // A physical value is fixed in the record like any recorded word, so an upper bound is as stable as a lower one.
+      const read = values.get(`${predicate.code}:0`);
+      if (!read) throw new Unsupported("A recorded-read guard on an unknown capture");
+      return bin("le", read, operand(predicate, state, values));
     }
     if (predicate?.source === "absent") {
       const owner = values.get(`${predicate.code}:0`);
@@ -435,6 +458,10 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   return { state, valid: and(...valid), outputs };
 }
 
+/** Whether an action list reaches beyond the device's own fields: an LVar contribution, a request or a notification. */
+const outwardEffect = (items: readonly Action[]) =>
+  items.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "notify");
+
 /** The keys an action list sends to, read without modeling it. */
 function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
   return [...new Set(items.flatMap(item => {
@@ -509,7 +536,8 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
   // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
   const reactions = (game.reactions ?? []).map((reaction): Operation => ({
     name: `on ${reaction.notification}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
-    captures: catalog.notifications.get(reaction.notification)?.data ?? [], timed: !!reaction.timed,
+    captures: [...catalog.notifications.get(reaction.notification)?.data ?? [], ...reaction.physical ?? []],
+    timed: !!reaction.timed,
   }));
   const concurrentOperations = [...game.operations, ...reactions];
   const ownCaptures = captures(operation, "a", true);
@@ -580,6 +608,7 @@ function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedO
     invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
     guaranteedEffectPreservation: unknown("Scalar state has no declared irreversible effect; authorization is a separate property"),
     predicateAlwaysTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, outputBounds: proven, predicateElided: false,
+    mergeable: false,
   };
 }
 
@@ -622,6 +651,12 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   const values = captureVars(game, input, space, "a", catalog);
   const guard = guardOf(game, input.predicates, values, state, lvars);
   const apply = actionsOf(game, input.apply, values, state, catalog);
+
+  // The concurrent choice is other devices' operations only (neighborhood-interactions.md#two-changes-to-scoped-verification):
+  // the input's own class has one writer in order, so all they can change here is the LVars it reads, which only grow.
+  const later = lvars && new Lvars(space, "m", game, catalog);
+  const grown = later ? lvars!.advance(later) : {};
+  const growth = later ? later.grows(lvars!) : yes;
   const domain = and(...space.domain);
   const after = and(...game.fields.map((item, index) => bounded(apply.state[index], item.min ?? 0, item.max ?? wordMax)));
   withinBudget([domain, guard, apply.valid, after]);
@@ -633,6 +668,20 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   result.predicateAlwaysTrue = await implies(space, domain, guard, options);
   result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
     ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
+
+  // The same two queries as for a replayed event, with the concurrent operation the LVars' growth. An input is
+  // journaled only once it applied, so both ask about an applied input.
+  const assignments = Object.fromEntries(game.fields.flatMap((_, index) =>
+    apply.state[index] === state[index] ? [] : [[`s${index}`, apply.state[index]]]));
+  const model: SemanticModel = {
+    fields: space.fields, invariant: and(domain, growth),
+    transitions: {
+      operation: { precondition: and(guard, apply.valid), assignments },
+      concurrent: { assignments: grown },
+    },
+  };
+  result.preconditionStability = await verify({ model, property: "precondition-stability", operation: "operation", concurrentOperation: "concurrent" }, options);
+  result.commutativity = await verify({ model, property: "commutativity", operation: "operation", concurrentOperation: "concurrent" }, options);
 }
 
 /**
@@ -722,12 +771,12 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
           await verifyReplayed(game, input.operation!, result, catalog, options);
         } else {
           await verifySingleWriter(game, input, result, catalog, options);
-          result.preconditionStability = result.commutativity = replayed
-            ? unknown("A reaction in a game with a full root is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)")
-            : unknown(input.role === "root-event" || input.role === "request"
-              ? "Skipped: the root class's state has one writer, the root, in arrival order; nothing replays concurrently"
-              : "Skipped: a game with a partial root has no concurrent replay; each device applies its own inputs in order");
+          if (replayed) {
+            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per notice, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
+          }
         }
+        result.mergeable = !replayed && input.role === "event" && result.preconditionStability.status === "proven" &&
+          result.commutativity.status === "proven" && !input.operation?.contribution && !outwardEffect(input.apply);
       } catch (error) {
         const failed = unknown(error instanceof Error ? error.message : String(error));
         result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
@@ -856,6 +905,7 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
     const needsSeed = operationPredicates(game, operation).some(predicate =>
       predicate.capture && operation.captures?.some(capture =>
         capture.code === predicate.capture && !capture.payloadWord));
+    operation.mergeable = result.mergeable;
     if (operation.predicate && !needsSeed && result.predicateTrueForAllU32Inputs.status === "proven") {
       operation.predicate = 0;
       operation.predicates = [];

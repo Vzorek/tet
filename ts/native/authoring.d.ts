@@ -356,9 +356,26 @@ export declare namespace environment {
    */
   function KeyedCounter(key: string, options?: { readonly values: Readonly<Record<string, number>> }): KeyedCounterCodec;
 }
+/**
+ * The device's own hardware state that its events may read (games with a partial root): a button held down, a sensor's
+ * reading. The device adapter's poll function (`definePoll`) reports it; the game never writes it. Each value an event
+ * reads is recorded with the event, so its range sets the recorded word's size; a polled value outside it is clamped
+ * to it.
+ */
+export declare namespace physical {
+  function number(range: NumberRange): PhysicalCodec;
+  function Flag(): PhysicalCodec;
+}
+declare const physicalBrand: unique symbol;
+export interface PhysicalCodec extends Codec<number> { readonly [physicalBrand]: true }
+/** A physical value as an event reads it: recorded when the event is made, so an upper bound is as good as a lower. */
+export interface PhysicalField extends ReadableU32Field { readonly [physicalBrand]: true }
+export type PhysicalHandles<P extends CodecMap> = { readonly [K in keyof P]: PhysicalField };
 export declare function object<const S extends CodecMap>(properties: S): ObjectCodec<S>;
-export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap> {
+export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap, P extends CodecMap = Record<never, never>> {
   readonly info?: ObjectCodec<I>;
+  /** Physical state its events may read (games with a partial root); a guest class and the root class have none. */
+  readonly physical?: ObjectCodec<P>;
   readonly state: ObjectCodec<S>;
 }
 /**
@@ -478,6 +495,23 @@ export type GuestType = "card";
 export type GuestRefusal =
   | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "Blank" | "WrongLayout" | "WrongRun" | "WrongCard"
   | "NoState" | "Conflict" | "Corrupt" | "NotHosted";
+/** The hardware's current readings, by the names its device type gives them; a name it lacks throws. */
+export interface HardwareReadings {
+  read(name: string): number;
+}
+/** A class's physical fields as a poll function returns them: a number, or for a Flag also a boolean. */
+export type PhysicalValues<C> = C extends { readonly physical: infer H } ? {
+  readonly [K in keyof H]: number | boolean;
+} : never;
+/**
+ * Register this device type's poll function for the class, e.g.
+ * `definePoll<typeof player>((now, hardware) => ({ trigger: hardware.read("button") }))`: it returns the class's
+ * physical state from the hardware's readings. It gets no `game`: it sees the hardware, never device state, info or
+ * game time, and it may share no mutable module variable with the device adapter's `input` and `render`. Call it at
+ * the top level of the device adapter's module. The runtime calls it just before an event that reads physical state,
+ * unless the hardware has not signalled a change since the last call; replay never calls it.
+ */
+export declare function definePoll<C>(poll: (now: number, hardware: HardwareReadings) => PhysicalValues<C>): void;
 /**
  * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
  * Import the class with `import type`; device adapters cannot run game declarations.
@@ -528,10 +562,21 @@ export interface Request<C extends CaptureBinding> {
   readonly [requestBrand]: true;
   send(args: RequestArgs<C>): Action;
 }
-export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record<never, never>> {
+/** A tick's options. */
+export interface TickOptions {
+  /**
+   * The longest span of game time, in ms, that one merged run of the tick may cover: at least its period, at most the
+   * longer of its period and `seconds(10)`, which is the default. Equal to the period, the tick never merges
+   * (tet/docs/neighborhood-interactions.md#a-bound-on-merged-firings).
+   */
+  readonly maxMerge?: number;
+}
+export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record<never, never>,
+  P extends CodecMap = Record<never, never>> {
   readonly info: InfoHandles<I>;
   readonly state: StateHandles<S>;
-  constructor(name: string, schema: DeviceClassSchema<I, S>, options?: DeviceClassOptions);
+  readonly physical: PhysicalHandles<P>;
+  constructor(name: string, schema: DeviceClassSchema<I, S, P>, options?: DeviceClassOptions);
   /** @deprecated Pass a schema with a state property. */
   constructor(name: string, codec: ObjectCodec<S>);
   /**
@@ -588,4 +633,14 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
+  /**
+   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the run, with no drift
+   * (games with a partial root). `period` is a build-time constant of at least one second. Its captures may be a
+   * neighbor binding, bound to the nearest match at each firing, or recorded reads, never device adapter inputs. A firing whose guard is false is not journaled and is tried again at the next period. Nothing
+   * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
+   * made up: it fires next at the first period after it boots.
+   */
+  tick(event: string, period: number, dependency: Predicate, action: Action, options?: TickOptions): void;
+  tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: Action,
+    options?: TickOptions): void;
 }

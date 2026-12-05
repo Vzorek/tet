@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { buildNativeGame } from "../analysis/native-game.js";
+import type { ScopedOperationVerification } from "../analysis/scoped-verification.js";
+
+// tet/docs/neighborhood-interactions.md#tick-merging: the verifier's concurrent choice is other devices' operations
+// only, games with a partial root run the stability and commutativity queries, and the package carries a mergeable
+// flag per event and each tick's merge bound.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const authoring = join(here, "../../native/authoring.js");
+const ghostbuster = join(here, "../../native/ghostbuster");
+
+/** The build's verification by `class.operation`, its error messages, and the generated logic of every class. */
+async function build(project: string): Promise<{ byName: Map<string, ScopedOperationVerification>; errors: string[];
+  logic: string }> {
+  const out = await mkdtemp(join(tmpdir(), "tet-merging-out-"));
+  try {
+    const result = await buildNativeGame(project, out, { backend: "runtime", timeoutMs: 2_000 });
+    const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
+      .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
+    const byName = new Map((result.verification ?? []).map(item => [`${item.deviceClass}.${item.operation}`, item]));
+    const files = (await readdir(out)).filter(name => name.endsWith(".js") && !name.startsWith("adapter-"));
+    const logic = (await Promise.all(files.map(name => readFile(join(out, name), "utf8")))).join("\n");
+    return { byName, errors, logic };
+  } finally { await rm(out, { recursive: true, force: true }); }
+}
+
+async function buildSource(source: string) {
+  const dir = await mkdtemp(join(tmpdir(), "tet-merging-"));
+  try {
+    await writeFile(join(dir, "package.json"), '{"type":"module"}');
+    await writeFile(join(dir, "game.ts"), source);
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+      strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
+    }, include: ["game.ts"] }));
+    return await build(join(dir, "tsconfig.json"));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+const status = (item: ScopedOperationVerification | undefined) =>
+  [item?.preconditionStability.status, item?.commutativity.status, item?.mergeable];
+
+test("ghostbuster: every pack event is stable and commuting; the flag and the merge bound are in the package", async () => {
+  const { byName, errors, logic } = await build(join(ghostbuster, "tsconfig.json"));
+  assert.deepEqual(errors, []);
+  // Local-only ticks merge; fire contributes to the base's shots and alarm sends a request: outward effects.
+  for (const name of ["drain", "recharge", "idle", "check"]) {
+    assert.deepEqual(status(byName.get(`pack.${name}`)), ["proven", "proven", true], name);
+  }
+  for (const name of ["fire", "alarm"]) assert.deepEqual(status(byName.get(`pack.${name}`)), ["proven", "proven", false], name);
+  assert.deepEqual(status(byName.get("pack.on storm")), ["proven", "proven", false], "a reaction is no event");
+  assert.deepEqual(status(byName.get("base.warn")), ["proven", "proven", false], "a request rule is no event");
+
+  // Event codes in name order: alarm 1, check 2, drain 3, fire 4, idle 5, recharge 6.
+  const pack = logic.split("// Generated executable partial-root game").find(part => /api\.tick\(/.test(part))!;
+  assert.deepEqual([...pack.matchAll(/api\.mergeable\((\d+)\);/g)].map(match => Number(match[1])), [2, 3, 5, 6]);
+  assert.deepEqual([...pack.matchAll(/api\.tick\((\d+), (\d+), (\d+)\);/g)].map(match => match.slice(1).map(Number)),
+    [[3, 1000, 10_000], [4, 1000, 10_000], [5, 1000, 10_000], [6, 1000, 10_000]]);
+});
+
+/** A class with a scheduled event, in a game with a partial or a full root. */
+const scheduled = (root: "partial" | "full") => `import { definePackage, DeviceClass, object, local, environment, all, due,
+  sequence, seconds } from ${JSON.stringify(authoring)};
+export const base = new DeviceClass("base", { state: object({ hits: environment.GCounter() }) }, { singleton: true });
+export const player = new DeviceClass("player", { state: object({
+  rings: local.number({ min: 0, max: 1000 }, 0), left: local.number({ min: 0, max: 3 }, 0),
+}) });
+const arm = sequence(player.state.left.set(3), player.schedule("ring", seconds(5)));
+player.registerEvent("arm", player.state.left.atMost(0), arm${root === "full" ? ", arm" : ""});
+const ring = sequence(player.state.left.subtract(1), player.state.rings.add(1));
+player.registerEvent("ring", all(due(), player.state.left.atLeast(1)), ring${root === "full" ? ", ring" : ""});
+player.registerEvent("hit", base.state.hits.atLeast(3), player.state.rings.add(1)${root === "full" ? ", player.state.rings.add(1)" : ""});
+export default definePackage({ root: "${root}", classes: [base, player] });
+`;
+
+test("a due() guard over the device's own due field is stable in a game with a partial root, not with a full one", async () => {
+  const partial = await buildSource(scheduled("partial"));
+  assert.deepEqual(partial.errors, []);
+  // Only other devices' operations are concurrent: nothing but the LVar the hit reads, which only grows.
+  assert.deepEqual(status(partial.byName.get("player.ring")), ["proven", "proven", true]);
+  assert.deepEqual(status(partial.byName.get("player.arm")), ["proven", "proven", true]);
+  assert.deepEqual(status(partial.byName.get("player.hit")), ["proven", "proven", true]);
+
+  // A full root may send any of the class's operations down into the device's history: another ring, or an arm that
+  // reschedules, still changes the due field between two of the device's own events.
+  const full = await buildSource(scheduled("full").replace(
+    `export const base = new DeviceClass("base", { state: object({ hits: environment.GCounter() }) }, { singleton: true });`,
+    `export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 1 }, 0) }) }, { singleton: true });`,
+  ).replace(/player\.registerEvent\("hit".*\n/, ""));
+  assert.deepEqual(full.errors, []);
+  assert.equal(full.byName.get("player.ring")!.preconditionStability.status, "disproven");
+  assert.equal(full.byName.get("player.ring")!.replayed, true);
+  assert.equal(full.byName.get("player.ring")!.mergeable, false, "tick merging is built for games with a partial root");
+});

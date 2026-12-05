@@ -39,10 +39,11 @@ export type Operand = { value: number; capture?: number; element?: number; value
  * `absent`: the neighbor binding whose owner capture has code `code` bound nobody (recorded 0); `present(n)` is a
  * `capture` predicate of at least 1 on the same capture.
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
+ * `captureAtMost`: the recorded word of capture `code` is at most the operand: a physical value, fixed in the record.
  */
 export type Predicate = {
   name: string;
-  source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "lvar" | "absent" | "heard";
+  source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard";
   code: number; value: number;
   valueField?: number;
   capture?: number;
@@ -52,9 +53,10 @@ export type Predicate = {
 /**
  * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the owner id a neighbor
  * binding bound (`neighbor`), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
- * heard (`heard`).
+ * heard (`heard`), or a physical value the device's poll function reported (`physical`).
  */
-export type ObservationKind = "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard";
+export type ObservationKind =
+  | "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard" | "physical";
 /** A neighbor binding's test of an advertised value: field `code` (owner class × 65536 + field code) in `min`..`max`. */
 export type NeighborCondition = { code: number; min: number; max: number };
 /**
@@ -62,7 +64,7 @@ export type NeighborCondition = { code: number; min: number; max: number };
  * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the device
  * adapter's. A binding (`neighbor`) has the class index as `code`, its `range` (0 touch, 1 near, 2 far) and its `where`
  * tests; a bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
- * capture it times.
+ * capture it times. A physical value (`physical`) has the physical field's index as `code`.
  */
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
@@ -106,7 +108,13 @@ export type Operation = {
   due?: number;
   /** Made by the runtime when a neighbor enters (`onEnter`) or leaves (`onLeave`) its binding, never by the adapter. */
   encounter?: "enter" | "leave";
+  /** A tick: made by the runtime every `period` ms of game time; a merged run of it spans at most `maxMerge` ms. */
+  tick?: { period: number; maxMerge: number };
+  /** The verifier allows a device to merge its consecutive firings into one record (set by the build). */
+  mergeable?: boolean;
 };
+/** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */
+export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: number; max: number };
 /** A notification type of the root class. Codes are package-wide, by name. */
 export type RootNotification = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
 /** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
@@ -115,7 +123,10 @@ export type RootRequest = {
 };
 /** A device class's reaction to notification `notification` (its code); `captures` are the notification's data. */
 /** `timed`: the action schedules an event, from the game time the device recorded when it applied the notice. */
-export type Reaction = { notification: number; predicates: number[]; apply: Action[]; timed?: boolean; sourceNode?: ts.Node };
+/** `physical`: the physical values it reads, recorded after the notification's data. */
+export type Reaction = {
+  notification: number; predicates: number[]; apply: Action[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
+};
 /** A setup row key, shared by every field initialized from it. */
 export type SetupKey = {
   key: number;
@@ -185,6 +196,8 @@ export interface NativeGame {
   package?: PackageMetadata;
   fields: Field[];
   targets: Target[];
+  /** Physical state its events may read (games with a partial root). */
+  physical?: PhysicalField[];
   predicates: Predicate[];
   operations: Operation[];
   /** The root class's request types, by code (only on the root class). */

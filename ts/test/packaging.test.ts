@@ -262,7 +262,7 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
       /badge\.ts.*error TS2339: Property 'points' does not exist/],
     ["arity", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.score()") }, /Event "score" of class "player" takes 1 recorded inputs/],
     ["twice", { "adapters/badge.ts": badge + "defineAdapter(() => ({ input: () => undefined, render: () => '' }));\n" },
-      /must register `adapter` and `renderer` once each and call nothing else; it called adapter, renderer, adapter, renderer/],
+      /must register `adapter` and `renderer` once each, `poller` at most once, and call nothing else; it called adapter, renderer, adapter, renderer/],
     ["registration", { "adapters/host.js": `__mjaculusModules["tet-bayou"].field([0]);\n` }, /it called field/],
     ["unknown class", { "game.ts": adapterGame.replace(`player: {`, `ghost: { generic: "./adapters/host.js" }, player: {`) },
       /Device adapters name unknown device class "ghost"/],

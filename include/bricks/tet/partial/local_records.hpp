@@ -12,25 +12,29 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A device's records in the device journal: `E` events, `N` notices applied, `R` requests and `P` snapshots.
+ * @brief A device's records in the device journal: `E` events, `C` merged runs of tick firings, `N` notices applied,
+ * `R` requests and `P` snapshots.
  *
  * An `E` holds an event's code and recorded words, an `N` a notice's number, type, the device's game time when it
- * applied it, and its data; neither carries a word count, their words run to the record's end. An `R` holds one
- * request (sequence, type, data) and is the only record pushed with `should_sync`. A `P` holds the device's own play
- * (counters and state words, no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal.
+ * applied it, and its data; neither carries a word count, their words run to the record's end. A `C` holds the session
+ * clock when it closed (it is a clock save), the periods it merged and one period's firings, each a code, a word count
+ * and its recorded words. An `R` holds one request (sequence, type, data) and is the only record pushed with
+ * `should_sync`. A `P` holds the device's own play (counters, the newest `C`'s clock and state words, no LVar table).
+ * See tet/docs/partial-root-games.md#local-state-and-journal and tet/docs/neighborhood-interactions.md#tick-merging.
  */
 struct LocalRecords {
     static constexpr std::uint8_t event_kind = 'E';
     static constexpr std::uint8_t notice_kind = 'N';
     static constexpr std::uint8_t request_kind = 'R';
     static constexpr std::uint8_t snapshot_kind = 'P';
-    static constexpr std::uint8_t snapshot_version = 1;
+    static constexpr std::uint8_t run_kind = 'C';
+    static constexpr std::uint8_t snapshot_version = 2;
     static constexpr std::size_t state_words = 64;
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + 5 + 1 + Outbox::max_data_bytes;
-    /// Kind, version, four counters, a count and 64 state words.
-    static constexpr std::size_t max_snapshot_bytes = 2 + 4 * 5 + 1 + state_words * 5;
+    /// Kind, version, four counters, the clock, a count and 64 state words.
+    static constexpr std::size_t max_snapshot_bytes = 2 + 5 * 5 + 1 + state_words * 5;
 
     struct Event {
         std::uint8_t code = 0;
@@ -44,10 +48,24 @@ struct LocalRecords {
         std::span<const std::uint32_t> data{};
     };
 
+    /// One firing of a merged run: its tick's code and recorded words.
+    struct Firing {
+        std::uint8_t code = 0;
+        std::span<const std::uint32_t> words{};
+    };
+
+    /// A merged run: `count` periods, each the same `firings` in order.
+    struct Run {
+        std::uint32_t clock = 0; ///< The session clock when it closed, a clock save; 0 if unknown.
+        std::uint32_t count = 0;
+        std::span<const Firing> firings{};
+    };
+
     struct Snapshot {
         std::uint32_t next_sequence = 1; ///< The next local event's sequence.
         std::uint32_t notices = 0;       ///< Notices applied.
         std::uint32_t made = 0;          ///< Requests made.
+        std::uint32_t clock = 0;         ///< The newest `C` record's clock before it, 0 if none.
         std::uint8_t state_count = 0;
         std::array<std::uint32_t, state_words> state{};
     };
@@ -63,6 +81,26 @@ struct LocalRecords {
             fits = fits && writer.number(word);
 
         return done(fits, out, writer.size());
+    }
+
+    /// A run's bytes, into `out`; nothing if it exceeds one frame.
+    static std::optional<std::span<const std::uint8_t>> encode(const Run& run, Bytes& out) {
+        bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
+        bool fits = run.firings.size() <= 255 && writer.byte(run_kind) && writer.number(run.clock) &&
+                    writer.number(run.count) && writer.byte(static_cast<std::uint8_t>(run.firings.size()));
+
+        for (const auto& firing : run.firings) {
+            fits = fits && firing.words.size() <= 255 && writer.byte(firing.code) &&
+                   writer.byte(static_cast<std::uint8_t>(firing.words.size()));
+
+            for (const auto word : firing.words)
+                fits = fits && writer.number(word);
+        }
+
+        if (!fits)
+            return std::nullopt;
+
+        return std::span<const std::uint8_t>(out).first(writer.size());
     }
 
     /// A notice's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
@@ -92,7 +130,7 @@ struct LocalRecords {
         bayou::detail::PacketWriter writer(out);
         bool fits = writer.byte(snapshot_kind) && writer.byte(snapshot_version) &&
                     writer.number(snapshot.next_sequence) && writer.number(snapshot.notices) &&
-                    writer.number(snapshot.made) && writer.byte(snapshot.state_count);
+                    writer.number(snapshot.made) && writer.number(snapshot.clock) && writer.byte(snapshot.state_count);
 
         for (std::size_t i = 0; i < snapshot.state_count; ++i)
             fits = fits && writer.number(snapshot.state[i]);
@@ -109,6 +147,39 @@ struct LocalRecords {
             throw std::runtime_error("malformed event record");
 
         out.words = rest(reader, words);
+        return out;
+    }
+
+    /**
+     * A `C` record's run: its firings go into `firings`, their words into `words`.
+     * @throws std::runtime_error If malformed or larger than the spans.
+     */
+    static Run run(std::span<const std::uint8_t> bytes, std::span<Firing> firings, std::span<std::uint32_t> words) {
+        bayou::detail::PacketReader reader(body(bytes, run_kind));
+        Run out;
+        std::uint8_t count = 0;
+        bool ok = reader.number(out.clock) && reader.number(out.count) && reader.byte(count) && count <= firings.size() &&
+                  out.count != 0 && count != 0;
+        std::size_t used = 0;
+
+        for (std::size_t i = 0; ok && i < count; ++i) {
+            std::uint8_t length = 0;
+            ok = reader.byte(firings[i].code) && reader.byte(length) && used + length <= words.size();
+
+            for (std::size_t w = 0; ok && w < length; ++w)
+                ok = reader.number(words[used + w]);
+
+            if (!ok)
+                break;
+
+            firings[i].words = words.subspan(used, length);
+            used += length;
+        }
+
+        if (!ok || !reader.done())
+            throw std::runtime_error("malformed run record");
+
+        out.firings = firings.first(count);
         return out;
     }
 
@@ -150,7 +221,8 @@ struct LocalRecords {
         Snapshot out;
         std::uint8_t version = 0;
         bool ok = reader.byte(version) && version == snapshot_version && reader.number(out.next_sequence) &&
-                  reader.number(out.notices) && reader.number(out.made) && reader.byte(out.state_count) &&
+                  reader.number(out.notices) && reader.number(out.made) && reader.number(out.clock) &&
+                  reader.byte(out.state_count) &&
                   out.state_count <= state_words;
 
         for (std::size_t i = 0; ok && i < out.state_count; ++i)

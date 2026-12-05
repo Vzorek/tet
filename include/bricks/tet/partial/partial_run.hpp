@@ -71,9 +71,11 @@ inline bool notified(const DataWords& words) {
  * `AckBatch`, a `NoticeFeed` serving from `RootPlay`'s records, and the `StateCarrier`. Anything else plays nothing.
  * Every poll shares the notification head between the register and the feed (`share_head`). Device input is taken only
  * while the run is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
- * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`). A full journal stops the run
- * with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
- * tet/docs/partial-root-games.md#class-split.
+ * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before them,
+ * before any input and before a notice is applied (`LocalPlay::tick`). Merged tick firings close at a pause and at the
+ * device's clock save, which their `C` record then is (`Device::carry_clock`). An event that reads physical state polls
+ * the device adapter's poll function over the hardware's `Sensors`. A full journal stops the run with `Error::StorageFull`, a journal that no longer
+ * replays with `Error::Journal`. See tet/docs/partial-root-games.md#class-split.
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
   public:
@@ -86,12 +88,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /**
      * @param index The game, or null on a device the setup leaves unassigned.
+     * @param sensors The device's hardware, which the poll function reads; it outlives the run.
      * @throws HardError With `Error::Journal` if the run's records no longer replay; other exceptions if the class
      * cannot be loaded.
      */
     BasicPartialRun(RunResident resident, Device& device, Airtime& airtime, const Library& library,
-                    const Register& control, const Session& session, const Setup& setup, const PackageIndex* index)
-        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_roster(setup, index) {
+                    const Register& control, const Session& session, const Setup& setup, const PackageIndex* index,
+                    const Sensors& sensors)
+        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_sensors(sensors),
+          m_roster(setup, index) {
         const auto* own = setup.find(m_resident.mac);
 
         if (!index || !own)
@@ -116,9 +121,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_feed = std::make_unique<NoticeFeed>(m_resident.random, notification_words(*m_game));
         open(static_cast<std::uint32_t>(control.run), session, *own, *index);
         attach();
+
+        if (m_local)
+            m_device.carry_clock = [this](std::uint64_t local_ms) { return m_local->save(local_ms); };
     }
 
     ~BasicPartialRun() override {
+        if (m_local)
+            m_device.carry_clock = nullptr;
+
         for (auto* source : m_attached)
             m_airtime.detach(*source);
 
@@ -131,8 +142,14 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /// Device input only while the run is active; the root's organizer events also while it is paused.
     bool input(const std::string& hardware_event, std::uint64_t local_ms) override {
-        if (m_local)
-            return m_device.active() && m_local->input(hardware_event, time(local_ms)) == LocalPlay::Result::Applied;
+        if (m_local) {
+            if (!m_device.active())
+                return false;
+
+            // Ticks whose period has come go first, so the journal holds what happened in order.
+            m_local->tick(time(local_ms));
+            return m_local->input(hardware_event, time(local_ms)) == LocalPlay::Result::Applied;
+        }
 
         return m_root && m_root->input(hardware_event, time(local_ms)) == RootPlay::Result::Applied;
     }
@@ -171,7 +188,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     void heard(std::uint64_t, std::uint64_t) override {}
 
-    /// Shares the notification head, then fires a scheduled event that is due while the run is active.
+    /// Shares the notification head, then fires the ticks and a scheduled event that are due while the run is active.
     void poll(std::uint64_t local_ms) override {
         m_now = local_ms;
 
@@ -346,6 +363,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     RunResident m_resident;
     Device& m_device;
     Airtime& m_airtime;
+    const Sensors& m_sensors;
     Roster m_roster;
     std::vector<LvarTable::Slot> m_slots;
     // The engine outlives the plays that run it.
@@ -364,17 +382,28 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return {.now = local_ms, .game = m_device.game_time(local_ms)};
     }
 
-    /// Neighbors entering and leaving the device's bindings, only while the run is active; see `LocalPlay::meet`.
+    /**
+     * The ticks that are due, then neighbors entering and leaving the device's bindings, only while the run is active;
+     * see `LocalPlay::tick` and `LocalPlay::meet`. A pause and a resume raise the run-control version.
+     */
     void meet(std::uint64_t local_ms) {
         if (!m_local)
             return;
 
         if (!m_device.active()) {
-            m_paused = true;
+            if (!std::exchange(m_paused, true))
+                m_local->control(local_ms);
+
             return;
         }
 
-        m_local->meet(time(local_ms), std::exchange(m_paused, false));
+        const auto resumed = std::exchange(m_paused, false);
+
+        if (resumed)
+            m_local->control(local_ms);
+
+        m_local->tick(time(local_ms));
+        m_local->meet(time(local_ms), resumed);
     }
 
     /**
@@ -439,8 +468,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
                 m_local->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
+                m_local->clock = [this](std::uint64_t local_ms) { return m_device.carried(local_ms); };
+                m_local->sensors = &m_sensors;
                 m_local->open(run, owner, context, external);
+
+                // The newest `C` may be the newest clock save.
+                if (m_local->saved_clock() != 0)
+                    m_device.recovered_time(m_local->saved_clock());
+
+                // Ticks whose period came before the notice go first, so the journal holds what happened in order.
                 m_feed->open_device(run, m_local->notices(), [this](const Notice& notice) {
+                    if (m_device.active())
+                        m_local->tick(time(m_now));
+
                     return m_local->notice(notice.number, notice.type, notice.data, time(m_now)) ==
                            LocalPlay::Result::Applied;
                 });

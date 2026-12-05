@@ -61,7 +61,8 @@ class Neighborhood {
         std::uint8_t class_index = 0;
         std::uint8_t count = 0; ///< Values held.
         Distance distance = Distance::Far;
-        bool measured = false; ///< Whether any of its frames came with a signal strength.
+        bool measured : 1 = false; ///< Whether any of its frames came with a signal strength.
+        bool gone : 1 = false;     ///< Whether `version` has counted it leaving (a bit, so an entry stays 24 bytes).
     };
 
     /// Change in dB past a threshold before the distance changes, either way, so a neighbor standing at a threshold
@@ -81,7 +82,7 @@ class Neighborhood {
 
     Neighborhood() = default;
 
-    explicit Neighborhood(Plan plan) : m_plan(std::move(plan)) {
+    explicit Neighborhood(Plan plan) : m_plan(std::move(plan)), m_versions(m_plan.leave_ms.size()) {
         m_neighbors.reserve(m_plan.capacity);
         m_values.resize(m_plan.capacity * m_plan.width);
     }
@@ -114,22 +115,59 @@ class Neighborhood {
         auto& neighbor = known ? *known : make_room();
 
         // A neighbor entering again starts its signal afresh: what was measured before it left says nothing now.
-        if (entered)
+        if (entered) {
             neighbor = {.owner = owner,
                         .sequence = sequence,
                         .visit = ++m_visits,
                         .class_index = static_cast<std::uint8_t>(class_index)};
+            changed(class_index);
+        }
 
+        const auto distance = neighbor.distance;
         measure(neighbor, rssi);
         neighbor.heard_ms = now;
+
+        if (neighbor.distance != distance && !entered)
+            changed(class_index);
 
         if (known && sequence == neighbor.sequence && !entered)
             return Heard::Same;
 
+        const auto count = static_cast<std::uint8_t>(std::min(values.size(), m_plan.width));
+        const auto held = slots(neighbor).first(neighbor.count);
+        const auto same = !entered && count == neighbor.count &&
+                          std::equal(held.begin(), held.end(), values.begin(), [](const Value& a, const Value& b) {
+                              return a.code == b.code && a.value == b.value;
+                          });
+
+        if (!same && !entered)
+            changed(class_index);
+
         neighbor.sequence = sequence;
-        neighbor.count = static_cast<std::uint8_t>(std::min(values.size(), m_plan.width));
+        neighbor.count = count;
         std::copy_n(values.begin(), neighbor.count, slots(neighbor).begin());
         return entered ? Heard::Entered : Heard::Newer;
+    }
+
+    /**
+     * The version of the neighbors of class `class_index` at `now`: it grows each time one enters, leaves (not heard
+     * for the leave time, or dropped for room), advertises other values or changes distance, so an unchanged version
+     * says a binding of the class resolves and reads as before. Leaving is counted when this is asked. See
+     * tet/docs/neighborhood-interactions.md#what-a-firing-depends-on-and-its-versions.
+     */
+    std::uint32_t version(std::size_t class_index, std::uint64_t now) {
+        if (class_index >= m_versions.size())
+            return 0;
+
+        for (auto& neighbor : m_neighbors) {
+            if (neighbor.class_index != class_index || neighbor.gone || present(neighbor, now))
+                continue;
+
+            neighbor.gone = true;
+            changed(class_index);
+        }
+
+        return m_versions[class_index];
     }
 
     /**
@@ -274,6 +312,7 @@ class Neighborhood {
 
   private:
     Plan m_plan;
+    std::vector<std::uint32_t> m_versions; ///< By class index: see `version`.
     std::vector<Neighbor> m_neighbors;
     std::uint16_t m_visits = 0;  ///< Neighbors entered so far, wrapping.
     std::vector<Value> m_values; ///< `width` per entry of `m_neighbors`, by its index.
@@ -287,13 +326,24 @@ class Neighborhood {
         return std::span(m_values).subspan(index * m_plan.width, m_plan.width);
     }
 
-    /// A free entry, or the one heard longest ago, dropped.
+    void changed(std::size_t class_index) {
+        if (class_index < m_versions.size())
+            ++m_versions[class_index];
+    }
+
+    /// A free entry, or the one heard longest ago, dropped: its leaving counts, if it was not counted yet.
     Neighbor& make_room() {
         if (m_neighbors.size() < m_plan.capacity)
             return m_neighbors.emplace_back();
 
-        return *std::min_element(m_neighbors.begin(), m_neighbors.end(),
-                                 [](const Neighbor& a, const Neighbor& b) { return a.heard_ms < b.heard_ms; });
+        auto& oldest = *std::min_element(m_neighbors.begin(), m_neighbors.end(), [](const Neighbor& a, const Neighbor& b) {
+            return a.heard_ms < b.heard_ms;
+        });
+
+        if (!oldest.gone)
+            changed(oldest.class_index);
+
+        return oldest;
     }
 
     /// Smooths the strength of a frame into `neighbor`'s, and classifies it: the first one as it is, later ones with

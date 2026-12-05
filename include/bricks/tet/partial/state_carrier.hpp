@@ -200,6 +200,11 @@ class StateCarrier final : public Airtime::Source {
         return m_neighborhood;
     }
 
+    /// The version of the neighbors of class `class_index` at `now`; see `Neighborhood::version`.
+    std::uint32_t neighbor_version(std::size_t class_index, std::uint64_t now) {
+        return m_neighborhood.version(class_index, now);
+    }
+
     /// The max or sum of neighborhood field `code` over the owners in reach at `now`; see `Neighborhood::aggregate`.
     std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
         return m_neighborhood.aggregate(kind, code, now, m_directory.neighborhood_min(code));

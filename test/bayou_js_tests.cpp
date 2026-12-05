@@ -472,15 +472,15 @@ void registration_phases() {
     const auto adapter = [&](const std::string& body) { return "(function(n) {" + body + module; };
 
     require(load_fails(logic_body + "api.renderer(function() { return ''; });" + module, std::nullopt,
-                       "game logic cannot register `adapter` or `renderer`"));
+                       "game logic cannot register `adapter`, `renderer` or `poller`"));
     require(load_fails(logic_body + "api.adapter(function() { return []; });" + module, std::nullopt,
-                       "game logic cannot register `adapter` or `renderer`"));
+                       "game logic cannot register `adapter`, `renderer` or `poller`"));
 
     for (const auto* call :
          {"n.configure(false, 2);", "n.field([1, 0, 1, 0, 0, 0, 2, 0, 0]);", "n.event(2, false, 0, 255, 0, 255, 0);",
           "n.captureDefinition(1, 1, 0, 1, 1, 0);", "n.target([0, 0, 1, 0, 0, 0, 3, 0, 0], 0);", "n.recordTime(1);",
           "n.install(function() { n.set(0, 99); return true; });"})
-        require(load_fails(logic, adapter(call), "a device adapter may register only `adapter` and `renderer`"));
+        require(load_fails(logic, adapter(call), "a device adapter may register only `adapter`, `renderer` and `poller`"));
 
     require(load_fails(logic, adapter("throw new Error('device adapter broke');"), "device adapter broke"));
 
