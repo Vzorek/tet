@@ -1018,6 +1018,47 @@ void full_payloads_replay() {
     std::cout << "23-word events: 11 replayed equal on the root and after recovery\n";
 }
 
+/**
+ * Atomic events (tet/docs/neighborhood-interactions.md#atomic-events): every operand of an event reads the state before
+ * it, writes apply in order. A class whose local part is final: the device's tentative event, the root's commit of the
+ * same event and the root's merge action after the final part all compute the global write from the local field's
+ * value before the event.
+ */
+void atomic_events() {
+    const std::string source = R"(
+        (function(n) {
+            n.configure(false, 1);
+            n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1]);
+            n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 3]);
+            n.event(1, false, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 1) { n.add(0, 5); n.add(1, n.read(0)); n.add(1, n.read(0)); }
+                if (phase === 2) n.add(1, n.read(0));
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(source, std::nullopt);
+    game.reconcile_remotely(bricks::tet::Reconciliation::Never);
+    auto app = game.application();
+    const bayou::ExecutionContext context{.id = {.origin = 1, .sequence = 1}, .epoch = 42};
+
+    // The local field becomes 8; both global writes read its 3, and compose.
+    auto device = game.initial();
+    require(app.check(device, {1}, context));
+    app.apply(device, {1}, context);
+    require(device[0] == 8 && device[1] == 6);
+
+    auto root = game.initial();
+    app.apply(root, {1}, context);
+    require(root == device);
+
+    // The merge action runs after the final part and still reads the local field's 3, not its 8.
+    auto merged = game.initial();
+    app.reconcile(merged, {1}, context);
+    require(merged[0] == 8 && merged[1] == 3);
+}
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
@@ -1026,6 +1067,7 @@ int main(int argc, char** argv) {
     recorded_time_boundaries();
     schedule_boundaries();
     full_payloads_replay();
+    atomic_events();
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::array<std::uint64_t, 6> ids{};
     {

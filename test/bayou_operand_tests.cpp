@@ -36,20 +36,21 @@ constexpr std::array operations{OperationDef{.code = 1,
 constexpr Game game{.initial = initial, .operations = operations, .bounds = bounds};
 static_assert(game.valid());
 
+// Atomic events: the second action's operand reads field 0 before the event (4), not the 5 the first one wrote.
 constexpr bool reads_the_supplied_state() {
     auto state = initial;
-    if (!game.check(state, 1) || state != initial || !game.apply(state, 1) || state != Game::State{5, 8, 5})
+    if (!game.check(state, 1) || state != initial || !game.apply(state, 1) || state != Game::State{5, 7, 5})
         return false;
 
     if (game.admit(state, 1) || !game.reconcile(state, 1) || state != Game::State{5, 5, 5})
         return false;
 
     state = {4, 3, 6};
-    return game.admit(state, 1) && game.apply(state, 1) && state == Game::State{6, 9, 6};
+    return game.admit(state, 1) && game.apply(state, 1) && state == Game::State{6, 7, 6};
 }
 
 constexpr bool rejects_result_outside_bounds() {
-    Game::State state{4, 6, 5};
+    Game::State state{4, 7, 5};
     const auto original = state;
     return !game.check(state, 1) && !game.apply(state, 1) && state == original;
 }
@@ -91,7 +92,8 @@ constexpr bool binds_runtime_initial_state(bayou::FieldValue source) {
         return false;
 
     application.apply(state, {1}, {});
-    if (state != Game::State{source, 3 + source, source} || application.admit(state, {1}, {}))
+    // Field 1 adds field 0's value before the event, 4.
+    if (state != Game::State{source, 3 + 4, source} || application.admit(state, {1}, {}))
         return false;
 
     application.reconcile(state, {1}, {});

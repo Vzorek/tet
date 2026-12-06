@@ -90,7 +90,7 @@ _Avoid_: tap, contact, session
 
 **Card**:
 A _guest_ whose _device state_ lives on an NFC tag; its _host_ is a card reader, and a
-_visit_ is the card held to the reader.
+_visit_ is the card held to the reader. Its _device type_ is the tag's model.
 
 **Hop**:
 One edge of the _network_: two _residents_ within radio reach, or a _guest_ and the
@@ -203,6 +203,17 @@ them, and may then be dropped. Its local and _neighborhood_ effects are final un
 game allows the root to reconcile them. A game with a full root has no requests.
 Say "a game with a full root".
 _Avoid_: full game
+
+**Pause correction**:
+A direct, acknowledged change the _root_ sends one _device_ while the _run_ is paused, the
+only way a _full root_ changes a device's state outside its own events (unless the game
+allows the root to reconcile it).
+_Avoid_: reconciliation (for this)
+
+**Game invariant**:
+A named condition on _device state_ the _designer_ declares, checked by the _root_; a
+violation is a warning to the _organizer_, never a refusal.
+_Avoid_: assertion, constraint
 
 **Neighborhood interaction**:
 An event of one _device_ that reads or changes state shared with its _neighborhood_,

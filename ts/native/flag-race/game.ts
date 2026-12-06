@@ -35,7 +35,7 @@ export const player = new DeviceClass("player", {
     finished: local.number({ min: 0, max: 1 }, 0),
     winner: local.number({ min: 0, max: 1 }, 0),
     bonuses: local.number({ min: 0, max: 1000 }, 0),      // bonus timeline events applied
-    last: local.number({ min: 0, max: 1000 }, 0),         // the number of the last bonus applied
+    last: local.number({ min: 0, max: 1000 }, 0),         // the awards before the last bonus applied
   }),
 });
 player.registerEvent("pick", player.state.carrying.set(1));

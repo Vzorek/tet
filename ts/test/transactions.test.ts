@@ -129,35 +129,39 @@ ${buy}`)));
   assert.equal(named(games!, "ghost").transactions, undefined);
 });
 
-test("the verifier models reservations: a clamp stops above the units a transaction reserves", async () => {
-  // Points are a giving leg of the sale: an open one reserves up to all of them, so
-  // `subtractClamped` may leave any value, not the minimum, and what it sends from it is not proven in range.
-  const tally = `pack.registerEvent("tally", pack.state.points.atLeast(0),
-  sequence(pack.state.points.subtractClamped(100), note.send({ n: pack.state.points })));`;
+test("atomic events: an output after a clamp reads the field before it, so reservations do not reach it", async () => {
+  // Points are a giving leg of the sale; an open one reserves up to all of them, and the verifier
+  // holds the reserve fixed while an input runs (`reserveVars`), so `subtractClamped` may stop anywhere above the
+  // minimum. The send reads points before the event, so what it sends is what the field holds, clamp or not, sale or not.
+  const tally = (update: string) => `pack.registerEvent("tally", pack.state.points.atLeast(0),
+  sequence(${update}note.send({ n: pack.state.points })));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
     const { classes } = await verifyScopedPackage(games!, { timeoutMs: 5_000 });
     return classes.flat().find(item => item.deviceClass === "pack" && item.operation === "tally")!.outputBounds.status;
   };
-  assert.equal(await sent(tally), "proven");
-  assert.equal(await sent(sale(`${buy}\n${tally}`)), "disproven");
+  const plain = await sent(tally(""));
+  assert.equal(await sent(tally("pack.state.points.subtractClamped(100), ")), plain);
+  assert.equal(await sent(sale(`${buy}\n${tally("pack.state.points.subtractClamped(100), ")}`)), plain);
 });
 
-test("the verifier models reserved room: addClamped stops below the room a sale reserves", async () => {
-  // Charge receives the sale's charge: an open one reserves up to all its room, so `addClamped`
-  // may leave any value, not the maximum, and what it sends from it is not proven in range.
-  const fill = `export const level = base.request("level", event.capture({ c: event.u32(300, 360) }), base.state.sales.add(1));
+test("atomic events: an output after addClamped reads the field before it, room reserved or not", async () => {
+  // Charge receives the sale's charge; an open one reserves room, so `addClamped` may stop
+  // anywhere below the maximum. The send reads charge before the event.
+  const fill = (update: string) => `export const level = base.request("level", event.capture({ c: event.u32(300, 360) }), base.state.sales.add(1));
 pack.registerEvent("fill", pack.state.charge.atLeast(0),
-  sequence(pack.state.charge.addClamped(400), level.send({ c: pack.state.charge })));`;
+  sequence(${update}level.send({ c: pack.state.charge })));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
     const { classes } = await verifyScopedPackage(games!, { timeoutMs: 5_000 });
     return classes.flat().find(item => item.deviceClass === "pack" && item.operation === "fill")!.outputBounds.status;
   };
-  assert.equal(await sent(fill), "proven");
-  assert.equal(await sent(sale(`${buy}\n${fill}`)), "disproven");
+  const plain = await sent(fill(""));
+  assert.equal(plain, "disproven", "charge may be below the level's 300");
+  assert.equal(await sent(fill("pack.state.charge.addClamped(400), ")), plain);
+  assert.equal(await sent(sale(`${buy}\n${fill("pack.state.charge.addClamped(400), ")}`)), plain);
 });
 
 test("addClamped lowers to its native call, which only logic that uses it imports", async () => {

@@ -228,7 +228,7 @@ template <std::size_t Fields> struct Game {
         }
 
         auto candidate = state;
-        return run(candidate, operation, operation.apply, context, payload);
+        return run(candidate, state, operation, operation.apply, context, payload);
     }
 
     static constexpr const RandomCapture* find_capture(std::span<const RandomCapture> captures, std::uint32_t code) {
@@ -352,13 +352,15 @@ template <std::size_t Fields> struct Game {
         return false;
     }
 
-    constexpr bool run(State& state, const OperationDef& operation, std::span<const Action> actions,
-                       const ExecutionContext& context, std::span<const FieldValue> payload) const {
+    /// Applies `actions` to `state` in order; their operands read `before`, the state before the event (atomic events).
+    constexpr bool run(State& state, const State& before, const OperationDef& operation,
+                       std::span<const Action> actions, const ExecutionContext& context,
+                       std::span<const FieldValue> payload) const {
         if (!bounds.empty() && bounds.size() != Fields)
             return false;
 
         for (const auto& action : actions) {
-            const auto result = operand(state, operation, action, context, payload);
+            const auto result = operand(before, operation, action, context, payload);
             if (!result)
                 return false;
 
@@ -413,7 +415,7 @@ template <std::size_t Fields> struct Game {
     constexpr bool execute(State& state, const OperationDef& operation, std::span<const Action> actions,
                            const ExecutionContext& context, std::span<const FieldValue> payload) const {
         auto candidate = state;
-        if (!run(candidate, operation, actions, context, payload))
+        if (!run(candidate, state, operation, actions, context, payload))
             return false;
 
         state = candidate;

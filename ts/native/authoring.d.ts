@@ -54,6 +54,11 @@ export interface Action { readonly [actionBrand]: true }
 export interface StableAction extends Action { readonly [stableActionBrand]: true }
 export type ActionTree = Action | readonly ActionTree[];
 export type StableActionTree = StableAction | readonly StableActionTree[];
+/**
+ * Actions applied in order, as one atomic event: every operand reads the state before the event, never an earlier
+ * step's write, so `sequence(x.add(1), y.set(x))` sets `y` to `x`'s old value. Writes to one field compose in order
+ * (`x.add(1), x.add(2)` adds 3), and the event applies whole or not at all.
+ */
 export declare function sequence(...children: readonly StableActionTree[]): StableAction;
 export declare function sequence(...children: readonly ActionTree[]): Action;
 

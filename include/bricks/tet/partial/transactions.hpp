@@ -17,7 +17,7 @@ namespace bricks::tet::partial {
 
 /// How one side's part of a transaction ended: settled (or, for a responder without legs of its own, accepted),
 /// refused, given up (also when its escrow slot was taken by a newer one, or the responder said stale), or abandoned
-/// (an initiator that answered an accept with abandoned, a responder told so).
+/// (an initiator that answered an accept with abandoned, a responder told so, either side's open part at a boot).
 enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abandoned = 3 };
 
 /// Why a responder refused an offer, or that it accepted: its `A` record's verdict.
@@ -27,9 +27,10 @@ enum class Verdict : std::uint8_t { Accepted = 0, Refused = 1, Broke = 2, NoRoom
  * @brief The transaction state of one device in a game with a partial root: its escrows, the transactions it closed
  * last as an initiator, its table of initiators as a responder, and the answers it owes.
  *
- * Only data: `LocalPlay` changes it as it journals or replays the records that decide each change (`E` with a start,
- * `A`, `O`, `F`), so replay rebuilds it, and a `P` snapshot carries it. When to send (`Escrow::next_ms`) and the
- * answers it owes are RAM only. Capacities are fixed:
+ * Only data, and RAM only: no `P` snapshot
+ * carries it and boot does not restore it. `LocalPlay` changes it as it journals the records that decide each change
+ * (`E` with a start, `A`, `O`, `F`); replay rebuilds the escrows only so that a later record's ending applies, and a
+ * boot ends with every table empty (`D`). Capacities are fixed:
  * escrows `device_limits::escrows`, the initiators table one entry per device of the setup's initiator
  * classes. See tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
@@ -282,20 +283,6 @@ class Transactions {
         std::move(m_answers.begin() + static_cast<std::ptrdiff_t>(count),
                   m_answers.begin() + static_cast<std::ptrdiff_t>(m_answer_count), m_answers.begin());
         m_answer_count -= count;
-    }
-
-    /// Restores the journaled tables a `P` snapshot holds, in order.
-    void restore(std::span<const Escrow> escrows, std::span<const Closed> closed, std::span<const Resolved> resolved) {
-        if (escrows.size() > escrow_capacity || closed.size() > closed_capacity || resolved.size() > m_capacity)
-            throw std::runtime_error("a snapshot's transactions outgrow the tables");
-
-        m_escrow_count = 0;
-
-        for (const auto& escrow : escrows)
-            add(escrow);
-
-        m_closed.assign(closed.begin(), closed.end());
-        m_resolved.assign(resolved.begin(), resolved.end());
     }
 
   private:

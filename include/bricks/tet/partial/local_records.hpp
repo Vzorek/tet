@@ -15,18 +15,22 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A device's records in the device journal: `E` events, `C` merged runs of tick firings, `L` timeline events
- * applied, `A` a responder's answer to a transaction's offer, `O` an initiator's outcome of one, `F` a responder's
- * close of one, `R` requests and `P` snapshots.
+ * @brief A device's records in the device journal: `E` events, `B` events that begin a transaction, `C` merged runs of
+ * tick firings, `L` timeline events applied, `A` a responder's answer to a transaction's offer, `O` an initiator's
+ * outcome of one, `F` a responder's close of one, `D` a boot that abandoned the open transactions, `R` requests and `P`
+ * snapshots.
  *
  * An `E` holds an event's code and recorded words, an `L` a timeline event's number, type, the device's game time when
- * it applied it, and its data; neither carries a word count, their words run to the record's end. A `C` holds the
- * session clock when it closed (it is a clock save), the periods it merged and one period's firings, each a code, a
- * word count and its recorded words. An `A` holds the offer (initiator, sequence, type, give-up time), the verdict, the
- * responder's own give-up time and the rule's words (the data, then the physical values it read); an `O` the
- * initiator's sequence and its `Ending`; an `F` the transaction and its `Ending`. An `R` holds one request (sequence,
- * type, data) and is the only record pushed with `should_sync`. A `P` holds the device's own play (counters, the newest
- * `C`'s clock, state words and its transaction tables, no LVar table). See
+ * it applied it, and its data; neither carries a word count, their words run to the record's end. A `B` is an `E` that
+ * also names the transaction its event begins, after the code: type, the event's sequence, counterpart and a u8 count of
+ * data words. A `C` holds the session clock when it closed (it is a clock save), the periods it merged and one period's
+ * firings, each a code, a word count and its recorded words. An `A` holds the offer (initiator, sequence, type, give-up
+ * time), the verdict, the responder's own give-up time and the rule's words (the data, then the physical values it
+ * read); an `O` the initiator's sequence and its `Ending`; an `F` the transaction and its `Ending`; a `D` only its kind.
+ * So the records that open and end escrows (`B`, `A`, `O`, `F`, `D`) name them without replaying an event, and a boot
+ * finds the escrows open at a `P` from the records before it. An `R` holds one request (sequence, type, data) and is
+ * the only record pushed with `should_sync`. A `P` holds the device's own play (counters, the newest `C`'s clock and
+ * state words: the apparent state, with no transaction tables, which are RAM only, and no LVar table). See
  * tet/docs/partial-root-games.md#local-state-and-journal, tet/docs/neighborhood-interactions.md#tick-merging and
  * #the-transaction-protocol.
  */
@@ -39,7 +43,9 @@ struct LocalRecords {
     static constexpr std::uint8_t answer_kind = 'A';
     static constexpr std::uint8_t outcome_kind = 'O';
     static constexpr std::uint8_t close_kind = 'F';
-    static constexpr std::uint8_t snapshot_version = 3;
+    static constexpr std::uint8_t abandon_kind = 'D';
+    static constexpr std::uint8_t begin_kind = 'B';
+    static constexpr std::uint8_t snapshot_version = 4;
     static constexpr std::size_t state_words = 64;
     /// A record holds what one datagram carries; Chronicler's records may be larger (about 4 KiB on 4 KiB sectors).
     static constexpr std::size_t max_record_bytes = frame_bytes;
@@ -47,14 +53,24 @@ struct LocalRecords {
     static constexpr std::size_t max_record_words = bayou::device_limits::record_words;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + 5 + 1 + Outbox::max_data_bytes;
-    /// Kind, version, five counters, the clock, a count and 64 state words; without transaction tables.
+    /// Kind, version, five counters, the clock, a count and 64 state words.
     static constexpr std::size_t max_snapshot_bytes = 2 + 6 * 5 + 1 + state_words * 5;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
 
+    /// The transaction an event begins, as its escrow names it.
+    struct Begin {
+        std::uint8_t type = 0;
+        std::uint32_t sequence = 0; ///< The event's own sequence, which names the transaction.
+        std::uint32_t counterpart = 0;
+        std::span<const std::uint32_t> data{};
+    };
+
+    /// An `E` record, or a `B` record when the event begins a transaction.
     struct Event {
         std::uint8_t code = 0;
         std::span<const std::uint32_t> words{};
+        std::optional<Begin> begin{};
     };
 
     struct TimelineEvent {
@@ -109,9 +125,6 @@ struct LocalRecords {
         std::uint32_t exchanges = 0;     ///< `A`, `O` and `F` records applied.
         std::uint8_t state_count = 0;
         std::array<std::uint32_t, state_words> state{};
-        std::vector<Transactions::Escrow> escrows{};
-        std::vector<Transactions::Closed> closed{};
-        std::vector<Transactions::Resolved> resolved{};
     };
 
     using Bytes = std::array<std::uint8_t, buffer_bytes>;
@@ -119,7 +132,15 @@ struct LocalRecords {
     /// An event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
     static std::span<const std::uint8_t> encode(const Event& event, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(event_kind) && writer.byte(event.code);
+        bool fits = writer.byte(event.begin ? begin_kind : event_kind) && writer.byte(event.code);
+
+        if (const auto& begin = event.begin) {
+            fits = fits && begin->data.size() <= 255 && writer.byte(begin->type) && writer.number(begin->sequence) &&
+                   writer.number(begin->counterpart) && writer.byte(static_cast<std::uint8_t>(begin->data.size()));
+
+            for (const auto word : begin->data)
+                fits = fits && writer.number(word);
+        }
 
         for (const auto word : event.words)
             fits = fits && writer.number(word);
@@ -203,39 +224,13 @@ struct LocalRecords {
     /// A snapshot's bytes, into `out`; nothing if they exceed it.
     static std::optional<std::span<const std::uint8_t>> encode(const Snapshot& snapshot, std::span<std::uint8_t> out) {
         bayou::detail::PacketWriter writer(out);
-        bool fits = snapshot.escrows.size() <= Transactions::escrow_capacity &&
-                    snapshot.closed.size() <= Transactions::closed_capacity && writer.byte(snapshot_kind) &&
-                    writer.byte(snapshot_version) && writer.number(snapshot.next_sequence) &&
-                    writer.number(snapshot.timeline_events) && writer.number(snapshot.made) &&
-                    writer.number(snapshot.clock) && writer.number(snapshot.exchanges) &&
-                    writer.byte(snapshot.state_count);
+        bool fits = writer.byte(snapshot_kind) && writer.byte(snapshot_version) &&
+                    writer.number(snapshot.next_sequence) && writer.number(snapshot.timeline_events) &&
+                    writer.number(snapshot.made) && writer.number(snapshot.clock) &&
+                    writer.number(snapshot.exchanges) && writer.byte(snapshot.state_count);
 
         for (std::size_t i = 0; i < snapshot.state_count; ++i)
             fits = fits && writer.number(snapshot.state[i]);
-
-        fits = fits && writer.byte(static_cast<std::uint8_t>(snapshot.escrows.size()));
-
-        for (const auto& escrow : snapshot.escrows) {
-            fits = fits && writer.byte(escrow.type) && writer.byte(static_cast<std::uint8_t>(escrow.role)) &&
-                   writer.number(escrow.initiator) && writer.number(escrow.sequence) &&
-                   writer.number(escrow.counterpart) && writer.number(escrow.deadline) &&
-                   writer.byte(escrow.data_count);
-
-            for (const auto word : escrow.words())
-                fits = fits && writer.number(word);
-        }
-
-        fits = fits && writer.byte(static_cast<std::uint8_t>(snapshot.closed.size()));
-
-        for (const auto& closed : snapshot.closed)
-            fits = fits && writer.number(closed.counterpart) && writer.number(closed.sequence) &&
-                   writer.byte(closed.settled);
-
-        fits = fits && writer.number(static_cast<std::uint32_t>(snapshot.resolved.size()));
-
-        for (const auto& resolved : snapshot.resolved)
-            fits = fits && writer.number(resolved.initiator) && writer.number(resolved.sequence) &&
-                   writer.number(resolved.give_up) && writer.byte(resolved.accepted);
 
         if (!fits)
             return std::nullopt;
@@ -243,13 +238,35 @@ struct LocalRecords {
         return std::span<const std::uint8_t>(out).first(writer.size());
     }
 
-    /// An `E` record's event; its words go into `words`. @throws std::runtime_error If malformed.
-    static Event event(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words) {
-        bayou::detail::PacketReader reader(body(bytes, event_kind));
+    /**
+     * An `E` or `B` record's event; a `B`'s transaction data go into `data`, the words into `words`.
+     * @throws std::runtime_error If malformed.
+     */
+    static Event event(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words,
+                       std::span<std::uint32_t> data = {}) {
+        const auto begins = !bytes.empty() && bytes[0] == begin_kind;
+        bayou::detail::PacketReader reader(body(bytes, begins ? begin_kind : event_kind));
         Event out;
 
         if (!reader.byte(out.code))
             throw std::runtime_error("malformed event record");
+
+        if (begins) {
+            Begin begin;
+            std::uint8_t count = 0;
+
+            if (!reader.byte(begin.type) || !reader.number(begin.sequence) || !reader.number(begin.counterpart) ||
+                !reader.byte(count) || count > data.size())
+                throw std::runtime_error("malformed begin record");
+
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!reader.number(data[i]))
+                    throw std::runtime_error("malformed begin record");
+            }
+
+            begin.data = data.first(count);
+            out.begin = begin;
+        }
 
         out.words = rest(reader, words);
         return out;
@@ -374,48 +391,6 @@ struct LocalRecords {
 
         for (std::size_t i = 0; ok && i < out.state_count; ++i)
             ok = reader.number(out.state[i]);
-
-        std::uint8_t escrows = 0;
-        ok = ok && reader.byte(escrows) && escrows <= Transactions::escrow_capacity;
-
-        for (std::size_t i = 0; ok && i < escrows; ++i) {
-            Transactions::Escrow escrow;
-            std::uint8_t role = 0;
-            ok = reader.byte(escrow.type) && reader.byte(role) && (role == 1 || role == 2) &&
-                 reader.number(escrow.initiator) && reader.number(escrow.sequence) &&
-                 reader.number(escrow.counterpart) && reader.number(escrow.deadline) &&
-                 reader.byte(escrow.data_count) && escrow.data_count <= escrow.data.size();
-
-            for (std::size_t w = 0; ok && w < escrow.data_count; ++w)
-                ok = reader.number(escrow.data[w]);
-
-            escrow.role = static_cast<Transactions::Role>(role);
-            out.escrows.push_back(escrow);
-        }
-
-        std::uint8_t closed = 0;
-        ok = ok && reader.byte(closed) && closed <= Transactions::closed_capacity;
-
-        for (std::size_t i = 0; ok && i < closed; ++i) {
-            Transactions::Closed entry;
-            std::uint8_t settled = 0;
-            ok = reader.number(entry.counterpart) && reader.number(entry.sequence) && reader.byte(settled) &&
-                 settled <= 1;
-            entry.settled = settled == 1;
-            out.closed.push_back(entry);
-        }
-
-        std::uint32_t resolved = 0;
-        ok = ok && reader.number(resolved) && resolved <= reader.remaining();
-
-        for (std::size_t i = 0; ok && i < resolved; ++i) {
-            Transactions::Resolved entry;
-            std::uint8_t accepted = 0;
-            ok = reader.number(entry.initiator) && reader.number(entry.sequence) && reader.number(entry.give_up) &&
-                 reader.byte(accepted) && accepted <= 1;
-            entry.accepted = accepted == 1;
-            out.resolved.push_back(entry);
-        }
 
         if (!ok || !reader.done())
             throw std::runtime_error("malformed device snapshot");

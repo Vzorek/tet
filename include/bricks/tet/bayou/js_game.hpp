@@ -358,11 +358,13 @@ class JsGame {
                 return;
             }
 
+            // The merge action belongs to the same event: it reads the state before the final part.
             const auto reaction = game->m_events[payload[0] - 1].entry == Entry::Reaction;
+            const auto before = state;
             game->run(state, payload, context, 1, Writes::Final);
 
             if (!context.discarded && !reaction)
-                game->run(state, payload, context, 2, Writes::Global);
+                game->run(state, payload, context, 2, Writes::Global, &before);
         }
     };
 
@@ -1243,7 +1245,7 @@ class JsGame {
             throw std::runtime_error("recursive game invocation");
 
         auto candidate = state;
-        Invocation active(*this, candidate);
+        Invocation active(*this, candidate, std::nullopt, &state);
         m_entry = *index;
         m_words = call.words;
         m_context = context;
@@ -1401,13 +1403,18 @@ class JsGame {
     class Invocation {
       public:
         /// @param game_time The device's game time, given only to event translation functions and renderers.
-        Invocation(JsGame& game, State& state, std::optional<std::uint32_t> game_time = std::nullopt) : m_game(game) {
+        /// @param before The state before the event, which its operands read; `state` itself when not given.
+        Invocation(JsGame& game, State& state, std::optional<std::uint32_t> game_time = std::nullopt,
+                   const State* before = nullptr)
+            : m_game(game) {
             game.m_state = &state;
+            game.m_before = before ? before : &state;
             game.m_game_time = game_time;
         }
 
         ~Invocation() {
             m_game.m_state = nullptr;
+            m_game.m_before = nullptr;
             m_game.m_entry = no_entry;
             m_game.m_words = {};
             m_game.m_reads = nullptr;
@@ -1455,6 +1462,7 @@ class JsGame {
     std::uint32_t m_class_id = 0;
     std::uint32_t m_abi = bayou_abi;
     State* m_state = nullptr;
+    const State* m_before = nullptr; ///< The state before the running event: what its operands read (atomic events).
     std::size_t m_entry = no_entry;           ///< The entry running, while one runs.
     std::span<const std::uint32_t> m_words{}; ///< Its recorded words, after its code.
     const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
@@ -1948,7 +1956,8 @@ class JsGame {
             return value ? jac::Value::from(m_machine.context(), static_cast<double>(*value))
                          : jac::Value::undefined(m_machine.context());
         }));
-        module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(read(word(code))); }));
+        // An operand reads the state before the event (atomic events): writes apply in order, reads never see them.
+        module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(operand(word(code))); }));
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
         }));
@@ -2496,11 +2505,20 @@ class JsGame {
         return m_words[event.input_words];
     }
 
+    /// Field `index` as the running event's writes left it, for its arithmetic.
     std::uint32_t read(std::uint32_t index) const {
         if (!m_state || index >= m_field_count)
             throw std::runtime_error("field read outside invocation or bounds");
 
         return (*m_state)[index];
+    }
+
+    /// Field `index` before the running event, as its guards and operands read it.
+    std::uint32_t operand(std::uint32_t index) const {
+        if (!m_before || index >= m_field_count)
+            throw std::runtime_error("field read outside invocation or bounds");
+
+        return (*m_before)[index];
     }
 
     /// The units of field `index` the device's open transactions reserve to give: its own rules may not spend them.
@@ -2591,7 +2609,7 @@ class JsGame {
         const auto [lvar, index] = lvar_slot(target, slot);
         const auto& definition = m_target_definitions[target];
         if (!definition.external)
-            return (*m_state)[lvar.component + index];
+            return (*m_before)[lvar.component + index];
 
         const auto value = m_reads->lvar(definition.field.code, slot);
         m_effects->read(definition.field.code, slot, value);
@@ -2662,8 +2680,10 @@ class JsGame {
             m_effects->push_timeline_event(type, std::span(buffer).first(words));
     }
 
+    /// @param before The state before the event, when `state` already holds a part of it (a merge action after the
+    /// final part); `state` when not given.
     bool run(State& state, const Payload& payload, const ExecutionContext& context, unsigned phase,
-             Writes writes = Writes::Whole) {
+             Writes writes = Writes::Whole, const State* before = nullptr) {
         if (!valid_payload(payload))
             return false;
 
@@ -2671,7 +2691,7 @@ class JsGame {
             throw std::runtime_error("recursive game invocation");
 
         auto candidate = state;
-        Invocation active(*this, candidate);
+        Invocation active(*this, candidate, std::nullopt, before ? before : &state);
         m_entry = payload[0] - 1u;
         m_words = std::span(payload).subspan(1);
         m_context = context;

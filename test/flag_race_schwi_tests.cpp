@@ -542,7 +542,8 @@ void one_winner_and_catching_up() {
     const auto caught = field.settle([&] { return field.timeline_events(6) == 11; });
     require(caught.has_value(), "resident 6 catches up once back");
     require(field.applied(6) == numbers(11), "in order, each once");
-    require(field.shown(6) == "finished=1 winner=" + std::to_string(winner) + " bonuses=10 last=10",
+    // The award pushes the count of awards before it (atomic events), so the tenth bonus carries 9.
+    require(field.shown(6) == "finished=1 winner=" + std::to_string(winner) + " bonuses=10 last=9",
             "its reactions saw every award");
 
     for (std::size_t i = 0; i < field.count; ++i)

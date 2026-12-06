@@ -339,6 +339,36 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
     require(throws([&] { bricks::tet::decode_package_index(unknown); }));
 }
 
+/**
+ * Atomic events (tet/docs/neighborhood-interactions.md#atomic-events) in the partial-root runtime: the guard and every
+ * operand read the state before the event; writes apply in order, so a field written twice composes.
+ */
+void atomic_events() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(false, 1, 2);
+            n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1]);
+            n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 1]);
+            n.event(1, false, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return n.read(0) >= 3;
+                n.add(0, 5); n.add(1, n.read(0)); n.subtract(0, n.read(0));
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(logic, std::nullopt);
+    auto state = game.initial();
+    Heard heard;
+    Emitted emitted;
+    require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
+    require(state[0] == 5 && state[1] == 3);
+
+    // The next event reads the 5 this one left.
+    require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
+    require(state[0] == 5 && state[1] == 8);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -354,5 +384,6 @@ int main(int argc, char** argv) {
     reactions_and_schedules(golden);
     referee_rules(golden);
     package_bytes(library, bytes);
+    atomic_events();
     std::cout << "partial-root runtime JsGame on the golden package passed\n";
 }

@@ -419,6 +419,7 @@ type Output = { key: string; holds: Expr };
 
 /**
  * Sequential actions over `initial`: per-step overflow and final declared bounds make `valid` (all or nothing).
+ * Every operand reads `initial`, the state before the event (atomic events); writes apply in order.
  * Contributions, requests and timeline events change no modeled field; what they send is collected in `outputs`.
  */
 function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
@@ -429,14 +430,14 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   const data = (key: string, captures: readonly Capture[], args: readonly Operand[] | undefined) => {
     const ranges = captures.flatMap(item => Array.from({ length: item.count }, () => [item.min, item.max] as const));
     if (!args || args.length !== ranges.length) throw new Unsupported("Request or timeline event arguments do not match its data");
-    outputs.push({ key, holds: and(...args.map((arg, index) => bounded(operand(arg, state, values), ...ranges[index]))) });
+    outputs.push({ key, holds: and(...args.map((arg, index) => bounded(operand(arg, initial, values), ...ranges[index]))) });
   };
   for (const item of items) {
     if (item.kind === "contribute") {
       const target = game.targets[item.code - 1];
       if (!target) throw new Unsupported("Unknown native contribution target");
-      const value = operand(item, state, values);
-      if (item.slot) operand(item.slot, state, values);
+      const value = operand(item, initial, values);
+      if (item.slot) operand(item.slot, initial, values);
       // LVar components and local monotonic words are not modeled fields; a Max's reads rely on its range.
       if (target.scope === "environment" && target.kind === "max") {
         outputs.push({ key: maxKey(target), holds: bin("le", value, int(target.max ?? wordMax)) });
@@ -457,7 +458,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
     }
     const index = item.code - 1;
     if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable native action target");
-    const value = operand(item, state, values);
+    const value = operand(item, initial, values);
     const before = state[index];
     switch (item.kind) {
       case "set": state[index] = value; break;

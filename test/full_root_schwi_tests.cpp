@@ -322,7 +322,8 @@ void claims(const std::filesystem::path& directory) {
     require(field.root().timeline_events() == 2 && field.shown(Root) == "rounds=2", "each call pushed once");
     require_calls(field.records(), 2);
     field.every_device_applied(2, "after two calls");
-    require(field.shown(Ann) == "heard=2 last=2", "the reaction took the timeline event's data");
+    // The call pushes the rounds before it (atomic events), so the second round carries 1.
+    require(field.shown(Ann) == "heard=2 last=1", "the reaction took the timeline event's data");
 
     // A resident's events go up in uplink frames, as in a game with a partial root, and only the root acknowledges
     // them.

@@ -79,14 +79,15 @@ function evaluate(expression: Expr, state: Record<string, number | boolean>): nu
   }
 }
 
-test("symbolic replay matches sequential operands, transactional failure and the declared clamp floor", () => {
+// Atomic events: the add's operand reads fuel before the event, not after the subtract.
+test("symbolic replay matches atomic operands, transactional failure and the declared clamp floor", () => {
   const game = fixture([{ name: "sequence", predicate: 1,
     apply: [{ code: 1, kind: "subtract", value: 1 }, { code: 1, kind: "add", value: 0, valueField: 1 }],
     reconcile: [{ code: 1, kind: "subtractClamped", value: 7 }] }]);
   game.fields[0].min = 2;
   const { model } = scopedModel(game, game.operations[0]);
   for (let fuel = 2; fuel <= 10; ++fuel) {
-    const afterSequence = 2 * (fuel - 1);
+    const afterSequence = fuel - 1 + fuel;
     const expected = afterSequence <= 10 ? afterSequence : Math.max(2, fuel - 7);
     assert.equal(evaluate(model.transitions.replay.assignments.s0, { s0: fuel, s1: 2, choice: 0 }), expected);
   }
