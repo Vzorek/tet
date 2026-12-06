@@ -324,12 +324,25 @@ std::uint32_t word(Field& field, std::size_t i, std::size_t word) {
     return field.node(i).partial()->local()->value(word);
 }
 
-/// The reports the root keeps of transaction `type` by `role` that ended with `ending`.
-std::size_t reports(Field& field, std::uint8_t type, tet::bayou::TransactionRole role, tet::partial::Ending ending) {
-    const auto kept = field.node(Root).partial()->root()->reports();
-    return static_cast<std::size_t>(std::ranges::count_if(kept, [&](const auto& report) {
-        return report.transaction == type && report.role == role && report.ending == ending;
-    }));
+/// The reports of transaction `type` by `role` that ended with `ending`, as the root journals them; all with no type.
+std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::TransactionRole role = {},
+                    tet::partial::Ending ending = {}) {
+    const auto& game = *field.node(Root).partial()->game();
+    std::size_t count = 0;
+
+    field.node(Root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+        if (bytes[0] != tet::partial::RootRecord::request_kind)
+            return true;
+
+        const auto record = tet::partial::RootRecord::decode(bytes, game);
+        const auto report =
+            record.code == tet::partial::Report::type ? tet::partial::Report::decode(record.values) : std::nullopt;
+        count +=
+            report && (type == 0 || (report->transaction == type && report->role == role && report->ending == ending));
+        return true;
+    });
+
+    return count;
 }
 
 /// Packs walk up to the charger and buy; one walks off before its offer is heard; a beaming pack traps the ghost.
@@ -389,8 +402,8 @@ void trade() {
             "the root has the trap's reports");
 
     const auto use = usage(field.node(Pat));
-    std::cout << "trade: Pat's journal " << use.records << " game records, " << use.bytes << " B; the root keeps "
-              << field.node(Root).partial()->root()->report_count() << " reports\n";
+    std::cout << "trade: Pat's journal " << use.records << " game records, " << use.bytes << " B; the root journals "
+              << reports(field) << " reports\n";
 
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");

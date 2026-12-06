@@ -55,7 +55,7 @@ struct Samples {
 };
 
 #ifdef BAYOU_STORAGE_BENCHMARK
-using StoragePayload = bayou::WordPayload<1>;
+using StoragePayload = std::array<std::uint8_t, 1>;
 using StorageState = std::array<std::uint32_t, 1>;
 using StorageReplica = bayou::Replica<StorageState, StoragePayload, 1, 4, 1>;
 using FlashJournal = bayou::NativeJournal<1, 1, 256>;
@@ -284,8 +284,8 @@ constexpr auto refill = player::operation_refuel;
 constexpr auto play = player::operation_explore;
 constexpr auto drain = player::operation_drainFuel;
 constexpr auto report = player::operation_reportMappedRoute;
-constexpr std::array<std::uint32_t, 3> input{3, 2, 1};
-constexpr std::array<std::uint32_t, 3> maximum_input{8, 10, 10};
+constexpr std::array<std::uint64_t, 3> input{3, 2, 1};
+constexpr std::array<std::uint64_t, 3> maximum_input{8, 10, 10};
 #elif defined(BAYOU_BENCH_TERRITORY)
 namespace player = fixture::class_station;
 constexpr auto game_name = "territory";
@@ -293,8 +293,8 @@ constexpr auto refill = player::operation_receiveOre;
 constexpr auto play = player::operation_fabricate;
 constexpr auto drain = player::operation_seizeOre;
 constexpr auto report = player::operation_reportShipment;
-constexpr std::array<std::uint32_t, 3> input{4, 2, 3};
-constexpr std::array<std::uint32_t, 3> maximum_input{16, 10, 10};
+constexpr std::array<std::uint64_t, 3> input{4, 2, 3};
+constexpr std::array<std::uint64_t, 3> maximum_input{16, 10, 10};
 #elif defined(BAYOU_BENCH_QUEST)
 namespace player = fixture::class_player;
 constexpr auto game_name = "quest";
@@ -303,7 +303,7 @@ constexpr auto play = player::operation_completeQuest;
 constexpr auto drain = player::operation_blackout;
 constexpr auto report = player::operation_recordQuest;
 constexpr auto input = [] {
-    std::array<std::uint32_t, 24> words;
+    std::array<std::uint64_t, 24> words;
     words.fill(1);
     words.front() = 4;
     words[22] = 2;
@@ -311,7 +311,7 @@ constexpr auto input = [] {
     return words;
 }();
 constexpr auto maximum_input = [] {
-    std::array<std::uint32_t, 24> words;
+    std::array<std::uint64_t, 24> words;
     words.fill(10);
     words.front() = 12;
     words[22] = 5;
@@ -319,13 +319,13 @@ constexpr auto maximum_input = [] {
     return words;
 }();
 #endif
-constexpr auto payload_words = player::event_payload_words;
-using Codec = bayou::PacketCodec<2, payload_words>;
+constexpr auto payload_bytes = player::event_payload_bytes;
+using Codec = bayou::PacketCodec<2, payload_bytes>;
 using Envelope = bayou::LinkEnvelope<>;
-using RadioLink = bayou::OwnerLink<payload_words>;
+using RadioLink = bayou::OwnerLink<payload_bytes>;
 using Operation = Codec::Record;
 using State = player::GameDefinition::State;
-using Journal = bayou::NativeJournal<2, payload_words, 2048, player::setup_word_count>;
+using Journal = bayou::NativeJournal<2, payload_bytes, 2048, player::setup_bytes>;
 constexpr auto app = player::bootstrap_application();
 constexpr auto drain_payload = player::pack_event_payload(drain, {}).value();
 constexpr std::array actions{

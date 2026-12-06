@@ -1,14 +1,19 @@
 #pragma once
 
+#include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/limits.hpp"
 
+#include <algorithm>
 #include <array>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
-#include <tuple>
 
 namespace bricks::tet::bayou {
+
+/// A full root's payload's second byte: what the first is (an event's code, a timeline event's type, a guest class's
+/// code) and what follows (tet/docs/state-layout.md#payloads).
+enum class PayloadMark : std::uint8_t { Event, Run, TimelineEvent, CardReport, CardState };
 
 /**
  * @brief A host's report of one card event, stored as an operation of the host's own owner history.
@@ -16,62 +21,60 @@ namespace bricks::tet::bayou {
  * The report travels and is kept like the host's own events: in its journal until the root commits it. Replay of
  * the host's history and the root's replay treat it as a no-op: a report is never executed against any state.
  *
- * Payload: word 0 is `marker | state_only (b24) | class code (b16..23) | executing host (b0..15)`, then the card id,
- * the card event number and the card event's payload words. Event codes never set b31, so no event is a report.
- * See tet/docs/guests.md#reports.
+ * It carries the card's ring entry as the card holds it, the event's code byte and recorded values at the guest
+ * class's widths, padded with zeros: neither the host nor the root reads them. Payload: the class code, the mark
+ * (`CardState` for an event the card does not keep), the u16 executing host, the u32 card id and card event number,
+ * then the entry's bytes. See tet/docs/guests.md#reports.
  */
 struct CardReport {
-    static constexpr std::uint32_t marker = 0x8000'0000;
-    static constexpr std::uint32_t state_only_flag = 0x0100'0000;
-    static constexpr std::size_t header_words = 3;
+    static constexpr std::size_t header_bytes = 12;
 
-    std::uint32_t class_id = 0;
-    std::uint32_t host = 0; ///< Owner id of the host that executed the event, not necessarily the reporter.
+    std::uint8_t class_id = 0;
+    std::uint16_t host = 0; ///< Owner id of the host that executed the event, not necessarily the reporter.
     std::uint32_t card = 0;
     std::uint32_t number = 0;
     bool recorded = true; ///< The card keeps the event in its ring until the root confirms it.
-    std::array<std::uint32_t, device_limits::card_payload_words> payload{};
+    std::array<std::uint8_t, device_limits::card_entry_bytes> entry{}; ///< The ring entry's bytes, its code first.
 
-    static bool marks(std::uint32_t first_word) {
-        return (first_word & marker) != 0;
+    template <std::size_t Bytes> static bool marks(const std::array<std::uint8_t, Bytes>& payload) {
+        return payload[1] == static_cast<std::uint8_t>(PayloadMark::CardReport) ||
+               payload[1] == static_cast<std::uint8_t>(PayloadMark::CardState);
     }
 
-    template <class Payload> std::optional<Payload> encode() const {
-        static_assert(std::tuple_size_v<Payload> >= header_words + device_limits::card_payload_words);
+    template <std::size_t Bytes> std::optional<std::array<std::uint8_t, Bytes>> encode() const {
+        static_assert(Bytes >= header_bytes + device_limits::card_entry_bytes);
 
-        if (class_id == 0 || class_id > 0xff || host > 0xffff || number == 0)
+        if (class_id == 0 || number == 0 || entry[0] == 0)
             return std::nullopt;
 
-        Payload out{};
-        out[0] = marker | (recorded ? 0 : state_only_flag) | class_id << 16 | host;
-        out[1] = card;
-        out[2] = number;
-
-        for (std::size_t i = 0; i < payload.size(); ++i)
-            out[header_words + i] = payload[i];
-
+        std::array<std::uint8_t, Bytes> out{};
+        detail::PacketWriter writer(out);
+        writer.byte(class_id);
+        writer.byte(static_cast<std::uint8_t>(recorded ? PayloadMark::CardReport : PayloadMark::CardState));
+        writer.value(host, 2);
+        writer.value(card, 4);
+        writer.value(number, 4);
+        writer.bytes(entry);
         return out;
     }
 
-    template <class Payload> static std::optional<CardReport> decode(const Payload& in) {
-        if (!marks(in[0]) || (in[0] & 0x7e00'0000) || in[2] == 0)
+    template <std::size_t Bytes> static std::optional<CardReport> decode(const std::array<std::uint8_t, Bytes>& in) {
+        if (!marks(in))
             return std::nullopt;
 
-        CardReport out{.class_id = (in[0] >> 16) & 0xff,
-                       .host = in[0] & 0xffff,
-                       .card = in[1],
-                       .number = in[2],
-                       .recorded = (in[0] & state_only_flag) == 0};
+        detail::PacketReader reader(in);
+        CardReport out{.recorded = in[1] == static_cast<std::uint8_t>(PayloadMark::CardReport)};
+        std::uint8_t mark = 0;
+        reader.byte(out.class_id);
+        reader.byte(mark);
+        reader.value(out.host, 2);
+        reader.value(out.card, 4);
+        reader.value(out.number, 4);
+        reader.bytes(out.entry);
+        const auto rest = reader.rest();
 
-        for (std::size_t i = 0; i < out.payload.size(); ++i)
-            out.payload[i] = in[header_words + i];
-
-        for (std::size_t i = header_words + out.payload.size(); i < in.size(); ++i) {
-            if (in[i] != 0)
-                return std::nullopt;
-        }
-
-        if (out.class_id == 0 || out.payload[0] == 0)
+        if (!reader.ok() || out.class_id == 0 || out.number == 0 || out.entry[0] == 0 ||
+            std::ranges::any_of(rest, [](std::uint8_t byte) { return byte != 0; }))
             return std::nullopt;
 
         return out;

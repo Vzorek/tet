@@ -51,7 +51,7 @@ using Journal = bayou::NativeJournal<members, 1, 2048>;
 using Scheduler = bayou::DeltaScheduler<members, 1, members - 1>;
 using Codec = bayou::PacketCodec<members, 1>;
 using GameState = decltype(generated::game.initial);
-using Replica = bayou::Replica<GameState, bayou::WordPayload<1>, members, 16, 2>;
+using Replica = bayou::Replica<GameState, std::array<std::uint8_t, 1>, members, 16, 2>;
 
 constexpr bayou::Epoch<members> epoch{43, {1, 2, 3, 4}, 0};
 constexpr bayou::DeltaTiming timing{180, 1600, 40};
@@ -80,7 +80,7 @@ void run_survival_benchmark() {
     const auto environment = tet_survival_game::resolve_environment(root_setup);
     const auto initial = environment ? survival::resolve_initial(player_setup, *environment) : std::nullopt;
     const auto exploration =
-        survival::pack_event_payload(survival::operation_explore, std::array<bayou::FieldValue, 3>{1, 3, 4});
+        survival::pack_event_payload(survival::operation_explore, std::array<std::uint64_t, 3>{1, 3, 4});
     if (!initial || !exploration) {
         puts("BAYOU ERROR survival setup");
         return;
@@ -89,7 +89,7 @@ void run_survival_benchmark() {
     constexpr std::size_t actions = 16;
     using SurvivalReplica =
         bayou::Replica<survival::GameDefinition::State, survival::EventPayload, 2, actions, survival::targets.size()>;
-    using SurvivalCodec = bayou::PacketCodec<2, survival::event_payload_words>;
+    using SurvivalCodec = bayou::PacketCodec<2, survival::event_payload_bytes>;
     constexpr bayou::Epoch<2> owner_epoch{43, {1, 2}, 0};
     constexpr bayou::CommitPolicy policy{bayou::CommitPolicy::timeout_only, 0};
     const auto application = survival::bind_application(*initial);

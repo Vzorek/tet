@@ -1,6 +1,7 @@
 // JsGame in the partial-root runtime (package ABI 2), run on the golden package the TypeScript build pins
 // (tet/ts/test/partial-package.test.ts). See tet/docs/partial-root-games.md, step 4.
 
+#include "support/payloads.hpp"
 #include "bricks/tet/bayou/js_game.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/library.hpp"
@@ -15,11 +16,12 @@
 #include <vector>
 
 namespace bayou = bricks::tet::bayou;
-using bricks::tet::Package;
+using bricks::tet::PackageIndex;
 using Game = bayou::SessionGame;
 using Entry = Game::Entry;
 using Outcome = Game::Outcome;
-using Words = std::vector<std::uint32_t>;
+using Bytes = std::vector<std::uint8_t>;
+using bricks::tet::test::bytes;
 
 namespace {
 
@@ -55,7 +57,7 @@ std::vector<std::uint8_t> read_hex(const std::string& path) {
     return out;
 }
 
-Words words(std::span<const std::uint32_t> span) {
+Bytes copy(std::span<const std::uint8_t> span) {
     return {span.begin(), span.end()};
 }
 
@@ -93,7 +95,7 @@ struct Heard final : bayou::Reads {
 struct Emitted final : bayou::Effects {
     struct Message {
         std::uint32_t type;
-        Words data;
+        Bytes data;
         bool operator==(const Message&) const = default;
     };
 
@@ -101,12 +103,12 @@ struct Emitted final : bayou::Effects {
     std::vector<Message> timeline_events;
     std::vector<std::array<std::uint32_t, 3>> reads;
 
-    void request(std::uint32_t type, std::span<const std::uint32_t> data) override {
-        requests.push_back({type, words(data)});
+    void request(std::uint32_t type, std::span<const std::uint8_t> data) override {
+        requests.push_back({type, copy(data)});
     }
 
-    void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) override {
-        timeline_events.push_back({type, words(data)});
+    void push_timeline_event(std::uint32_t type, std::span<const std::uint8_t> data) override {
+        timeline_events.push_back({type, copy(data)});
     }
 
     void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) override {
@@ -133,7 +135,7 @@ Golden store(bricks::tet::Library& library, std::span<const std::uint8_t> bytes)
 
 /// The package says ABI 2, and each class's logic declared it; the class layout is the build's.
 void layout(const Golden& golden) {
-    require(golden.index.execution == Package::Execution::Partial && !golden.index.allow_pause);
+    require(golden.index.execution == PackageIndex::Execution::Partial && !golden.index.allow_pause);
 
     const auto player = golden.load("player");
     const auto referee = golden.load("referee");
@@ -154,11 +156,11 @@ void layout(const Golden& golden) {
     require(player->reacts(won) && !player->reacts(bonus) && !referee->reacts(won));
     require(referee->rules(claim_request) && !player->rules(claim_request) && !referee->rules(2));
 
-    // Data words for frame decoders: every class knows every timeline event; the rule or the sender knows a request.
-    require(player->data_words(Entry::Reaction, bonus) == 1u && player->data_words(Entry::Reaction, won) == 3u &&
-            referee->data_words(Entry::Reaction, won) == 3u && !player->data_words(Entry::Reaction, 3));
-    require(player->data_words(Entry::Request, claim_request) == 1u &&
-            referee->data_words(Entry::Request, claim_request) == 1u && !referee->data_words(Entry::Request, 2));
+    // Data bytes for frame decoders: every class knows every timeline event; the rule or the sender knows a request.
+    require(player->data_bytes(Entry::Reaction, bonus) == 1u && player->data_bytes(Entry::Reaction, won) == 5u &&
+            referee->data_bytes(Entry::Reaction, won) == 5u && !player->data_bytes(Entry::Reaction, 3));
+    require(player->data_bytes(Entry::Request, claim_request) == 1u &&
+            referee->data_bytes(Entry::Request, claim_request) == 1u && !referee->data_bytes(Entry::Request, 2));
 }
 
 void player_events(const Golden& golden) {
@@ -170,8 +172,8 @@ void player_events(const Golden& golden) {
             game.value(state, PointsBlue) == 0 && game.value(state, Picks) == 0);
     require(game.render(state, false, {}) == "finished 0");
 
-    std::array<std::uint32_t, Game::record_words> buffer{};
-    const Game::RecordWords out(buffer);
+    std::array<std::uint8_t, Game::max_record_bytes> buffer{};
+    const Game::RecordBytes out(buffer);
     Heard heard;
     heard.lvars[{points, 1}] = 4;
 
@@ -179,7 +181,7 @@ void player_events(const Golden& golden) {
     // neighbours' carrying, then the points of its own team (slot from info field team).
     heard.neighbours = 0;
     auto made = game.input("score", state, {.now = 10, .game = 10}, heard, out);
-    require(made && made->entry == Entry::Event && made->code == score && words(made->words) == Words{120, 0, 4});
+    require(made && made->entry == Entry::Event && made->code == score && made->values.size() == 10 && copy(made->values) == bytes({{120, 2}, {0}, {4}}));
 
     // Its guard reads the recorded sum: nobody near carries, so the event is refused and nothing changes.
     Emitted emitted;
@@ -188,46 +190,46 @@ void player_events(const Golden& golden) {
 
     heard.neighbours = 1;
     made = game.input("score", state, {.now = 20, .game = 20}, heard, out);
-    require(made && words(made->words) == Words{120, 1, 4});
-    const Words recorded = words(made->words);
+    require(made && copy(made->values) == bytes({{120, 2}, {1}, {4}}));
+    const Bytes recorded = copy(made->values);
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, PointsBlue) == 1 && game.value(state, PointsRed) == 0 && game.value(state, Best) == 120);
 
-    // Replay runs the recorded words, never the event translation function: what the resident heard since does not
+    // Replay runs the recorded values, never the event translation function: what the resident heard since does not
     // matter.
     heard.neighbours = 0;
     auto replayed = before;
-    require(game.execute(replayed, {.entry = Entry::Event, .code = score, .words = recorded}, {}, heard, emitted) ==
+    require(game.execute(replayed, {.entry = Entry::Event, .code = score, .values = recorded}, {}, heard, emitted) ==
                 Outcome::Applied &&
             replayed == state);
 
-    // The event translation function cannot supply the words the device records, nor a wrong number of words on replay.
+    // The event translation function cannot supply the values the device records, nor a wrong number of bytes on replay.
     require(throws([&] { game.input("forge", state, {.now = 30, .game = 30}, heard, out); }));
     require(!game.input("idle", state, {.now = 30, .game = 30}, heard, out));
-    const std::array short_words{120u, 1u};
-    require(game.execute(state, {.entry = Entry::Event, .code = score, .words = short_words}, {}, heard, emitted) ==
+    const auto short_words = bytes({{120, 2}, {1}});
+    require(game.execute(state, {.entry = Entry::Event, .code = score, .values = short_words}, {}, heard, emitted) ==
             Outcome::Refused);
-    const std::array out_of_range{301u, 1u, 4u};
-    require(game.execute(state, {.entry = Entry::Event, .code = score, .words = out_of_range}, {}, heard, emitted) ==
+    const auto out_of_range = bytes({{301, 2}, {1}, {4}});
+    require(game.execute(state, {.entry = Entry::Event, .code = score, .values = out_of_range}, {}, heard, emitted) ==
             Outcome::Refused);
 
     // A contribution that would overflow its component fails the event and leaves the state as it was.
     auto full = state;
     game.assign(full, PointsBlue, 0xffffffffu);
     const auto kept = full;
-    require(game.execute(full, {.entry = Entry::Event, .code = score, .words = recorded}, {}, heard, emitted) ==
+    require(game.execute(full, {.entry = Entry::Event, .code = score, .values = recorded}, {}, heard, emitted) ==
                 Outcome::Failed &&
             full == kept);
 
-    // A local GCounter is the class's own word; a neighborhood field is set like a local one.
+    // A local GCounter is the class's own component; a neighborhood field is set like a local one.
     made = game.input("pick", state, {.now = 40, .game = 40}, heard, out);
-    require(made && made->code == pick && made->words.empty());
+    require(made && made->code == pick && made->values.empty());
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, Carrying) == 1 && game.value(state, Picks) == 1);
 
     // claim's guard is an LVar threshold: no payload word, a read through Reads that Effects is told about.
     made = game.input("claim", state, {.now = 50, .game = 50}, heard, out);
-    require(made && made->code == claim && made->words.empty());
+    require(made && made->code == claim && made->values.empty());
     emitted = {};
     heard.lvars[{points, 1}] = 9;
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Refused && emitted.requests.empty());
@@ -245,32 +247,32 @@ void reactions_and_schedules(const Golden& golden) {
     auto& game = *owned;
     const std::array row{bayou::SetupEntry{.key = team_key, .value = 0}};
     auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
-    std::array<std::uint32_t, Game::record_words> buffer{};
-    const Game::RecordWords out(buffer);
+    std::array<std::uint8_t, Game::max_record_bytes> buffer{};
+    const Game::RecordBytes out(buffer);
     Heard heard;
     Emitted emitted;
 
-    // won's data in capture-name order: tally (two words), team; the device appends the game time it applied it at.
-    const std::array data{7u, 300u, 1u};
-    require(!game.reaction(bonus, std::array{0u}, 5000, out));
-    require(!game.reaction(won, std::span(data).first(2), 5000, out));
+    // won's data in capture-name order: tally (two u16s), team (a u8); the device appends the game time it applied it at.
+    const auto data = bytes({{7, 2}, {300, 2}, {1, 1}});
+    require(!game.reaction(bonus, std::array<std::uint8_t, 1>{0}, 5000, out));
+    require(!game.reaction(won, std::span(data).first(4), 5000, out));
     const auto reacted = game.reaction(won, data, 5000, out);
     require(reacted && reacted->entry == Entry::Reaction && reacted->code == won &&
-            words(reacted->words) == Words{7, 300, 1, 5000});
+            copy(reacted->values) == bytes({{7, 2}, {300, 2}, {1, 1}, {5000}}));
     require(game.execute(state, *reacted, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, Finished) == 1 && game.value(state, CelebrateDue) == 6000);
 
     // The schedule counts from the game time recorded in the reaction, so the celebration is due at 6000.
     require(!game.due(state, 5999, heard, out));
     const auto due = game.due(state, 6000, heard, out);
-    require(due && due->entry == Entry::Event && due->code == celebrate && words(due->words) == Words{6000});
+    require(due && due->entry == Entry::Event && due->code == celebrate && copy(due->values) == bytes({{6000}}));
     require(game.execute(state, *due, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, Cheer) == 1 && game.value(state, CelebrateDue) == 0 &&
             !game.due(state, 7000, heard, out));
 
     // A timeline event outside its declared data is refused when run.
     auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
-    const std::array wrong{7u, 2000u, 1u};
+    const auto wrong = bytes({{7, 2}, {2000, 2}, {1, 1}});
     const auto refused = game.reaction(won, wrong, 5000, out);
     require(refused && game.execute(other, *refused, {}, heard, emitted) == Outcome::Refused &&
             game.value(other, Finished) == 0);
@@ -285,33 +287,33 @@ void referee_rules(const Golden& golden) {
     heard.lvars[{points, 1}] = 12;
 
     // The rule for claim reads root state, the request's data and the joined LVar, and emits won with its data.
-    const std::array blue{1u};
+    const std::array<std::uint8_t, 1> blue{1};
     Emitted emitted;
-    require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .words = blue}, {}, heard, emitted) ==
+    require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .values = blue}, {}, heard, emitted) ==
             Outcome::Applied);
     require(game.value(state, Open) == 0);
-    require(emitted.timeline_events == std::vector{Emitted::Message{won, {7, 300, 1}}});
+    require(emitted.timeline_events == std::vector{Emitted::Message{won, bytes({{7, 2}, {300, 2}, {1, 1}})}});
     require(emitted.reads == std::vector{std::array{points, 1u, 12u}});
 
     // A second claim finds the game closed: refused, nothing emitted, and its guard never read the LVar.
     emitted = {};
-    require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .words = blue}, {}, heard, emitted) ==
+    require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .values = blue}, {}, heard, emitted) ==
             Outcome::Refused);
     require(emitted.timeline_events.empty() && emitted.reads.empty());
 
     // A request type without a rule, or data out of its range, is refused.
-    require(game.execute(state, {.entry = Entry::Request, .code = 2, .words = blue}, {}, heard, emitted) ==
+    require(game.execute(state, {.entry = Entry::Request, .code = 2, .values = blue}, {}, heard, emitted) ==
             Outcome::Refused);
-    const std::array third{2u};
+    const std::array<std::uint8_t, 1> third{2};
     auto open = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .run_seed = 42});
-    require(game.execute(open, {.entry = Entry::Request, .code = claim_request, .words = third}, {}, heard, emitted) ==
+    require(game.execute(open, {.entry = Entry::Request, .code = claim_request, .values = third}, {}, heard, emitted) ==
             Outcome::Refused);
 
     // The organizer's award (an ordinary root event) contributes to the root's own component and pushes a bonus
     // timeline event.
-    const std::array red{0u};
+    const std::array<std::uint8_t, 1> red{0};
     emitted = {};
-    require(game.execute(state, {.entry = Entry::Event, .code = award, .words = red}, {}, heard, emitted) ==
+    require(game.execute(state, {.entry = Entry::Event, .code = award, .values = red}, {}, heard, emitted) ==
             Outcome::Applied);
     require(game.value(state, RefereeRed) == 5 && game.value(state, RefereeBlue) == 0);
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
@@ -319,7 +321,7 @@ void referee_rules(const Golden& golden) {
 
 /// A pausable partial-root package keeps its records free of a creation word; logic and package must agree on the ABI.
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
-    constexpr std::size_t pause = 2 + 2 + 14 + 4; // 'G', version, str16 "partial-golden", revision.
+    constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
     constexpr std::size_t abi = pause + 2;
     require(bytes[pause] == 0 && bytes[abi] == 2);
 
@@ -333,7 +335,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
     auto bayou_abi = bytes;
     bayou_abi[abi] = 1;
     const auto mismatched = store(library, bayou_abi);
-    require(mismatched.index.execution == Package::Execution::BayouJs);
+    require(mismatched.index.execution == PackageIndex::Execution::BayouJs);
     require(throws([&] { mismatched.load("player"); }));
 
     auto unknown = bytes;
@@ -372,7 +374,7 @@ void atomic_events() {
 }
 
 /**
- * Byte state (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges): a u8, a u16, a u32 and a device id
+ * Byte state (tet/docs/state-layout.md#packing): a u8, a u16, a u32 and a device id
  * field packed little endian at offsets 0, 1, 3 and 7. A write that does not fit its width fails the action, as one
  * outside its range does; the clamps stop at the u8 and u16 bounds; an id field takes the device's own id and its guard
  * compares it.

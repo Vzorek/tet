@@ -34,13 +34,6 @@ class BasicDevice {
     std::string _error;
 
     /**
-     * A game record that carries the clock instead of a `T`, asked when the clock save is due at device clock
-     * `local_ms`: true if the run wrote one, having asked `carried` for the clock (tick merging's `C` record,
-     * tet/docs/neighborhood-interactions.md#power-cut). Set by the run that has one, cleared when it ends.
-     */
-    std::function<bool(std::uint64_t local_ms)> carry_clock;
-
-    /**
      * @param random Source of random numbers, for the timing of neighbour broadcasts.
      */
     BasicDevice(typename Log::Partition journal, std::uint64_t writer, std::size_t limit, bool is_root,
@@ -178,12 +171,8 @@ class BasicDevice {
      * organizer pause and resume and a root restart's; its time difference taken at its widest. The root asks before it
      * journals the record that pushes it; one that does not fit is refused and the game goes on.
      */
-    bool fits(std::uint8_t type, std::span<const std::uint32_t> args) const {
-        std::size_t bytes = Timeline::event_fixed_bytes;
-
-        for (const auto arg : args)
-            bytes += detail::varint_size(arg);
-
+    bool fits(std::uint8_t type, std::span<const std::uint8_t> args) const {
+        const auto bytes = Timeline::event_fixed_bytes + args.size();
         const auto& timeline = m_register.timeline;
         return type >= 1 && type <= TimelineEntry::last_game_type && args.size() <= TimelineEntry::max_args &&
                timeline.bytes() + bytes + Timeline::restart_reserve + Timeline::organizer_reserve <= Timeline::capacity;
@@ -196,7 +185,7 @@ class BasicDevice {
      * not the reserves, which a root restart's pause may have used since (tet/docs/distribution.md#the-timeline).
      * @return False if it is not a game event, exceeds the capacity or the journal refused it; nothing changed.
      */
-    bool push(std::uint8_t type, std::span<const std::uint32_t> args, std::uint64_t local_ms) {
+    bool push(std::uint8_t type, std::span<const std::uint8_t> args, std::uint64_t local_ms) {
         require_binding();
 
         if (m_register.seq == 0 || type < 1 || type > TimelineEntry::last_game_type ||
@@ -265,20 +254,6 @@ class BasicDevice {
     void recovered_time(std::uint32_t time) {
         m_event_floor = std::max(m_event_floor, std::uint64_t{time});
         m_clock.passed(m_event_floor, 0);
-    }
-
-    /**
-     * @brief The clock a game record written at device clock `local_ms` carries, which counts as the clock save; 0 while
-     * the clock is unknown or past u32, when it saves nothing.
-     */
-    std::uint32_t carried(std::uint64_t local_ms) {
-        if (!m_clock._synchronized || m_clock.now(local_ms) > UINT32_MAX)
-            return 0;
-
-        const auto time = m_clock.now(local_ms);
-        m_saved_time = std::max(m_saved_time, time);
-        m_next_save_ms = local_ms + s_save_period_ms;
-        return static_cast<std::uint32_t>(time);
     }
 
     /**
@@ -639,17 +614,13 @@ class BasicDevice {
         _error = std::string("device journal full: ") + what + " not stored; input stops until a new run";
     }
 
-    /// Remember the time, for a restart that loses the clock: a small clock record every `s_save_period_ms`, unless
-    /// the run writes one that carries the clock (`carry_clock`).
+    /// Remember the time, for a restart that loses the clock: a small clock record every `s_save_period_ms`.
     void save_clock(std::uint64_t local_ms) {
         if (!running() || !m_clock._synchronized || local_ms < m_next_save_ms)
             return;
 
         const auto time = m_clock.now(local_ms);
         m_next_save_ms = local_ms + s_save_period_ms;
-
-        if (carry_clock && carry_clock(local_ms))
-            return;
 
         if (!m_journal.store_clock(time)) {
             refused("clock");

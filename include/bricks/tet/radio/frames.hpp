@@ -65,7 +65,7 @@ struct UplinkFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         UplinkFrame out;
 
-        if (!reader.number(out.run) || !reader.id(out.owner) || out.owner == 0 || !reader.number(out.first) ||
+        if (!reader.number(out.run) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.first) ||
             out.first == 0 || !reader.byte(out.count) || out.count > max_events)
             return std::nullopt;
 
@@ -124,7 +124,7 @@ struct AckFrame {
         bool fits = writer.byte(tag) && writer.number(run) && writer.byte(count);
 
         for (const auto& entry : entries())
-            fits = fits && writer.id(entry.owner) && writer.number(entry.sequence);
+            fits = fits && writer.value(entry.owner, device_id_bytes) && writer.number(entry.sequence);
 
         if (!fits)
             return std::nullopt;
@@ -146,7 +146,7 @@ struct AckFrame {
         for (std::size_t i = 0; i < entries; ++i) {
             Acked entry;
 
-            if (!reader.id(entry.owner) || !reader.number(entry.sequence) || !out.add(entry))
+            if (!reader.value(entry.owner, device_id_bytes) || !reader.number(entry.sequence) || !out.add(entry))
                 return std::nullopt;
         }
 

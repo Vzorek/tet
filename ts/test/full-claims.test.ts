@@ -24,10 +24,10 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
       "adapter-referee-generic.js", "class-1.js", "class-2.js", "package.bin"]);
 
-    // Header: 'G', v4, name, revision, not pausable, full root, ABI 1.
+    // Header: 'G', name, revision, not pausable, full root, ABI 1.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "full-claims";
-    const header = 2 + 2 + name.length + 4;
+    const header = 1 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 1, 1]);
 
     // Classes in name order: player 1, referee 2. The organizer's call reads the claims LVar and pushes a timeline event.
@@ -41,7 +41,7 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     // player registers the timeline event's layout and sends nothing.
     assert.match(player, /api\.configure\(true, 1\);/);
     assert.match(player, /api\.event\(1, false, 1, 0, 1, 255, 0\);/);
-    assert.match(player, /api\.captureDefinition\(2, 65535, 1, 4294967295, 1, 1\);\n\s*api\.captureDefinition\(2, 1, 0, 1000, 1, 2\);\n\s*api\.reaction\(2, 1\);/);
+    assert.match(player, /api\.captureDefinition\(2, 65535, 1, 65535, 1, 1\);\n\s*api\.captureDefinition\(2, 1, 0, 1000, 1, 1\);\n\s*api\.reaction\(2, 1\);/);
     assert.match(player, /api\.message\(1, 1, 0, 1000, 1\);/);
     assert.doesNotMatch(player, /api\.message\(0,|request/);
     assert.match(player, /case 2:\n\s*if \(phase === 0\) return true;\n\s*if \(n\.read\(0\) <= 999\) \{/);
@@ -88,7 +88,7 @@ test("a device class with timeline events in a game with a full root keeps one h
   }) as unknown as NativeGame;
   assert.deepEqual(deviceLimitProblems(game(63)), []);
   assert.deepEqual(deviceLimitProblems(game(64)).map(problem => problem.message),
-    ["Class player has 64 scalar fields (one more state word holds the timeline event number); a device accepts at most 63"]);
+    ["Class player has 64 scalar fields (one more holds the timeline event number); a device accepts at most 63"]);
 });
 
 test("the root class of a game with a full root may not contribute, and its histories keep refusing partial-root-only reads", async () => {

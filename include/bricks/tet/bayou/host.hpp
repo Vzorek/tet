@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -79,7 +80,10 @@ class Host {
      */
     Host(const PackageIndex& index, const PackageCode& code, std::size_t host_class, std::string_view device_type,
          std::uint32_t run, std::uint32_t host, std::size_t arena = arena_bytes)
-        : m_run(run), m_host(host) {
+        : m_run(run), m_host(static_cast<std::uint16_t>(host)) {
+        if (host > 0xffff)
+            throw std::runtime_error("a host's owner id must fit a ring entry's u16");
+
         for (std::size_t i = 0; i < index.classes.size(); ++i) {
             const auto& guest = index.classes[i].guest;
 
@@ -120,8 +124,7 @@ class Host {
         const SetupContext setup{.mac = card_domain(card_id), .run_seed = m_run};
         const CardImage::Slot state{.state = hosted->game->initial(setup),
                                     .targets = hosted->game->initial_targets(setup)};
-        CardStore store(card, hosted->layout, class_id, m_run);
-        return store.provision(card_id, state, result);
+        return store(card, *hosted).provision(card_id, state, result);
     }
 
     /**
@@ -142,13 +145,13 @@ class Host {
 
             // Report why the card is unusable: unreadable, blank, unsupported or undersized.
             CardImage image;
-            result.card = CardStore(card, m_classes[0].layout, m_classes[0].class_id, m_run).load(image);
+            result.card = store(card, m_classes[0]).load(image);
             result.outcome = Visit::Outcome::Rejected;
             return result;
         }
 
         result.class_id = class_id;
-        CardStore store(card, hosted->layout, class_id, m_run);
+        auto store = this->store(card, *hosted);
         CardImage image;
         result.card = store.load(image);
 
@@ -225,6 +228,10 @@ class Host {
         std::unique_ptr<SessionGame> game;
     };
 
+    CardStore store(CardSession& card, const Hosted& hosted) const {
+        return {card, hosted.layout, hosted.class_id, m_run};
+    }
+
     /// A report in this host's history: its sequence tells when the root has committed it.
     struct Remembered {
         std::uint32_t card;
@@ -234,7 +241,7 @@ class Host {
     };
 
     std::uint32_t m_run;
-    std::uint32_t m_host;
+    std::uint16_t m_host;
     std::vector<Hosted> m_classes;
     std::array<Remembered, remembered_reports> m_remembered{};
     std::size_t m_remembered_count = 0;
@@ -364,12 +371,11 @@ class Host {
             if (remembered(image.header.card, entry.number))
                 continue;
 
-            const CardReport report{.class_id = class_id,
+            const CardReport report{.class_id = static_cast<std::uint8_t>(class_id),
                                     .host = entry.host,
                                     .card = image.header.card,
                                     .number = entry.number,
-                                    .recorded = true,
-                                    .payload = entry.payload};
+                                    .entry = entry.bytes};
 
             if (journal(report, submit))
                 ++result.re_reported;
@@ -377,7 +383,7 @@ class Host {
     }
 
     bool journal(const CardReport& report, const Submit& submit) {
-        const auto payload = report.encode<SessionGame::Payload>();
+        const auto payload = report.encode<device_limits::payload_bytes>();
 
         if (!payload)
             return false;
@@ -403,14 +409,20 @@ class Host {
         if (!payload)
             return Visit::Outcome::NoEvent;
 
-        for (std::size_t i = layout.entry_words; i < payload->size(); ++i) {
-            if ((*payload)[i] != 0)
-                return Visit::Outcome::Refused;
-        }
+        // The card keeps the code byte and the recorded values, padded with zeros; a payload past them is refused.
+        const auto values = std::span(*payload).subspan(2);
+        std::array<std::uint8_t, device_limits::card_entry_bytes> bytes{payload->front()};
+        const auto kept = std::size_t{layout.entry_bytes} - 1;
+
+        if (std::any_of(values.begin() + static_cast<std::ptrdiff_t>(kept), values.end(),
+                        [](std::uint8_t byte) { return byte != 0; }))
+            return Visit::Outcome::Refused;
+
+        std::copy_n(values.begin(), kept, bytes.begin() + 1);
 
         const auto number = next.events + 1;
 
-        if (number == 0)
+        if (number == 0 || number > CardStore::max_events)
             return Visit::Outcome::Refused;
 
         const ExecutionContext context{.id = {.origin = 1, .sequence = number},
@@ -432,14 +444,13 @@ class Host {
 
         next.state = after;
         next.events = number;
-        entry = {.number = number, .host = m_host};
-        std::copy_n(payload->begin(), layout.entry_words, entry.payload.begin());
-        report = CardReport{.class_id = hosted.class_id,
+        entry = {.number = number, .host = m_host, .bytes = bytes};
+        report = CardReport{.class_id = static_cast<std::uint8_t>(hosted.class_id),
                             .host = m_host,
                             .card = image.header.card,
                             .number = number,
                             .recorded = ((layout.recorded >> (payload->front() - 1)) & 1) != 0,
-                            .payload = entry.payload};
+                            .entry = entry.bytes};
         return Visit::Outcome::Committed;
     }
 
@@ -483,8 +494,8 @@ class Host {
 /**
  * @brief The root's view of every card: reports collected from hosts' histories, one per (card, event number).
  *
- * Reporting only: nothing here is replayed or merged into any history or card. See
- * tet/docs/guests.md#root-view.
+ * A report carries the card's ring entry as bytes, which the root keeps as they are: only the guest class reads them.
+ * Reporting only: nothing here is replayed or merged into any history or card. See tet/docs/guests.md#root-view.
  */
 class CardReports {
   public:
@@ -500,8 +511,10 @@ class CardReports {
         std::size_t refused = 0;    ///< Reports of a class the reporting host may not host.
     };
 
-    /// @param hosts For each class index, the host mask of a guest class, or 0.
-    explicit CardReports(std::vector<std::uint32_t> hosts) : m_hosts(std::move(hosts)) {}
+    explicit CardReports(const PackageIndex& index) {
+        for (const auto& type : index.classes)
+            m_guests.push_back(type.guest);
+    }
 
     /// Read the reports `owner`'s history gained since the last scan. `owner_class` is its class index.
     void scan(std::uint32_t owner, std::size_t owner_class, const SessionReplica& history) {
@@ -538,7 +551,7 @@ class CardReports {
     }
 
   private:
-    std::vector<std::uint32_t> m_hosts;
+    std::vector<std::optional<PackageIndex::Guest>> m_guests; ///< By class index.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Event> m_events;
     std::map<std::uint32_t, std::array<std::uint32_t, 2>> m_scanned;
     Counts m_counts;
@@ -547,12 +560,13 @@ class CardReports {
         ++m_counts.reports;
         const auto index = report.class_id - 1;
 
-        if (index >= m_hosts.size() || owner_class >= 32 || !((m_hosts[index] >> owner_class) & 1)) {
+        if (index >= m_guests.size() || !m_guests[index] || owner_class >= 32 ||
+            !((m_guests[index]->hosts >> owner_class) & 1)) {
             ++m_counts.refused;
             return;
         }
 
-        const auto [it, added] = m_events.try_emplace({report.card, report.number}, Event{report, owner});
+        const auto [it, added] = m_events.try_emplace({report.card, report.number}, Event{.report = report, .reporter = owner});
 
         if (added)
             return;

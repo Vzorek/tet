@@ -8,6 +8,7 @@ import {
   type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
 } from "./native-model.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
+import { maxId } from "./layout.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
 
 const maxEntries = 32;
@@ -16,7 +17,6 @@ const maxElements = 64;
 // 184 bytes (9 of link envelope and 48 of worst-case codec overhead left 25 u32 words with the opcode). The runtime's
 // 8-word slot (`deviceLimits.payloadWords`) is lower still. In a game with a partial root, the limit is the one-frame size
 // check (GAME1013).
-const maxInputWords = 24;
 const maxU32 = 0xffff_ffff;
 /** A KeyedCounter has one slot per value of its setup key's range. */
 const maxKeyedSlots = 16;
@@ -638,8 +638,7 @@ export function readDeviceClasses(
         }
         const scope = scopeName as FieldScope;
         if (factory === "device") {
-          // A device id (tet/docs/state-layout.md#device-ids-as-values): none at first. Until devices keep byte state
-          // it is held in a state word, which today's owner ids fit.
+          // A device id (tet/docs/state-layout.md#device-ids-as-values): none at first, six bytes in the state.
           if (scope === "environment" || section === "info") fail(codec, "Declare device id fields in a device class's state.");
           if (codec.arguments.length) fail(codec, "A device field takes no arguments: it holds none at first.");
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
@@ -1150,7 +1149,10 @@ export function readDeviceClasses(
       neighbor?: { present: boolean };
     };
 
-    /** A recorded word the device adds after the binding's others: a bound value or a heard time, once it is read. */
+    /**
+     * A recorded value the device adds after the binding's others, once it is read: a bound value, a device id or a
+     * heard time.
+     */
     function extra(captures: Binding, name: string, descriptor: Omit<Capture, "name" | "code" | "count" | "payloadWord">): CaptureSlot {
       const known = captures.slots.get(name);
       if (known) return known;
@@ -1250,9 +1252,9 @@ export function readDeviceClasses(
       const range = rangeNode ? ranges.indexOf(expr.literal(rangeNode) as typeof ranges[number]) : ranges.length - 1;
       if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
       const where = options.get("where") ? conditions(options.get("where")!, bound, boundDefinition) : [];
-      // Its 6-byte device id, recorded as two words: the low 32 bits, then the high 16.
+      // Its 6-byte device id.
       const owner: CaptureSlot = { list: false, descriptor: {
-        name: "id", code: 1, min: 0, max: maxU32, count: 2, payloadWord: 1, id: true,
+        name: "id", code: 1, min: 0, max: maxId, count: 1, payloadWord: 1, id: true,
         observe: { kind: "neighbor", code: bound.classInfo!.code - 1, range, where },
       } };
       const captures: Binding = { call, slots: new Map([["id", owner]]), neighbor: { present: false } };
@@ -1273,11 +1275,9 @@ export function readDeviceClasses(
         const counter = "kind" in field && field.kind !== "flag";
         const low = "kind" in field ? 0 : field.min ?? 0;
         const high = flag ? 1 : counter ? maxU32 : (field as { max?: number }).max ?? maxU32;
-        // An advertisement carries words until layout stage L4; a 6-byte id does not fit one.
-        if (!("kind" in field) && field.codecKind === "device") {
-          fail(access, `"${name}" is a device id field: a neighbor advertises words until 6-byte values travel in frames.`);
-        }
-        return extra(captures, `state.${name}`, { min: low, max: high,
+        // A device id field travels and is recorded in its six bytes, as a binding's own id is.
+        const id = !("kind" in field) && field.codecKind === "device";
+        return extra(captures, `state.${name}`, { min: id ? 0 : low, max: id ? maxId : high, ...(id ? { id } : {}),
           observe: { kind: "neighborValue", code: field.ownerClass! * 0x1_0000 + field.fieldCode!, of: owner.descriptor.code } });
       };
       return captures;
@@ -1323,6 +1323,9 @@ export function readDeviceClasses(
         globalReads.push(call);
       }
       const target = "kind" in field ? field : undefined;
+      if (!target && (field as { codecKind?: string }).codecKind === "device") {
+        fail(call.arguments[0], `${kindName} reads numbers; "${ref!.name}" is a device id field, which a neighbor binding reads.`);
+      }
       // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
       if (target && kind !== "environment") partialOnly.push({ node: call, what: `${kindName} of monotonic field "${ref!.name}"` });
       if (kind === "environment") {
@@ -1372,13 +1375,13 @@ export function readDeviceClasses(
           continue;
         }
         if (specKind === "event.device") {
-          // A 6-byte device id input, such as a card adapter's host, as two words: the low 32 bits, then the high 16.
+          // A 6-byte device id input, such as a card adapter's host.
           if (kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
-          elements += 2;
+          elements += 1;
           if (elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
-          slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxU32, count: 2,
+          slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxId, count: 1,
             id: true, payloadWord: inputWords + 1 } });
-          inputWords += 2;
+          inputWords += 1;
           continue;
         }
         const recorded = specKind === "event.u32" || specKind === "event.list";
@@ -1432,11 +1435,11 @@ export function readDeviceClasses(
       const code = deviceCode(node);
       if (code !== undefined) return { value: 0, valueField: code };
       const bound = captures?.resolve?.(node);
-      if (bound?.descriptor.id) return { value: 0, capture: bound.descriptor.code, element: 0, id: true };
+      if (bound?.descriptor.id) return { value: 0, capture: bound.descriptor.code, element: 0 };
       if (bound || fieldReference(node)) return;
       const slot = captures && (captures.matches ? captures.matches(owner) : owner === captures.call)
         ? captures.slots.get(node.name.text) : undefined;
-      if (slot?.descriptor.id) return { value: 0, capture: slot.descriptor.code, element: 0, id: true };
+      if (slot?.descriptor.id) return { value: 0, capture: slot.descriptor.code, element: 0 };
     }
 
     function deviceId(input: ts.Expression, captures: Binding | undefined): Operand {
@@ -1614,9 +1617,9 @@ export function readDeviceClasses(
             fail(guard, `${kind}() tests the neighbor binding registered on this event.`);
           }
           const owner = captures.slots.get("id")!.descriptor.code;
-          if (kind === "absent") return push({ source: "absent", code: owner, value: 0, id: true });
+          if (kind === "absent") return push({ source: "absent", code: owner, value: 0 });
           captures.neighbor.present = true;
-          return push({ source: "capture", code: owner, value: 1, id: true });
+          return push({ source: "capture", code: owner, value: 1 });
         }
         if (kind === "Stale.heardWithin") {
           const slot = captureSlot(memberOwner(guard), captures);
@@ -1903,11 +1906,9 @@ export function readDeviceClasses(
       const due = dueFields.get(name);
       if (encounter && due !== undefined) fail(dependency, `Event "${name}" is made when a neighbor enters or leaves; it cannot be scheduled.`);
       if (tick && due !== undefined) fail(dependency, `Tick "${name}" fires every period; it cannot also be scheduled with due().`);
-      // Every recorded word, reads included; the device adapter supplies all but the reads.
-      const inputWords = [...captures?.slots.values() ?? []]
-        .reduce((words, slot) => words + (slot.descriptor.payloadWord ? slot.descriptor.count : 0), 0);
+      // The device adapter supplies every recorded value but the reads.
       const adapterWords = [...captures?.slots.values() ?? []]
-        .reduce((words, slot) => words + (slot.descriptor.payloadWord && !slot.descriptor.observe ? slot.descriptor.count : 0), 0);
+        .some(slot => slot.descriptor.payloadWord && !slot.descriptor.observe);
       if (due !== undefined && adapterWords) {
         fail(dependency, `Scheduled event "${name}" cannot record inputs: its device submits it without a device adapter.`);
       }
@@ -1944,8 +1945,6 @@ export function readDeviceClasses(
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(callKind(guard)!)) ||
         [...apply, ...reconcile].some(item => item.kind === "schedule") || starts.length > 0;
       const node = dependency ?? event;
-      // An owner-link operation of a game with a full root carries at most 24 recorded words, the game time included.
-      ownerLinkWords.push({ node, words: inputWords, timed });
       game.operations.push({
         name, predicate: predicateCodes[0] ?? 0,
         ...(predicateCodes.length > 1 ? { predicates: predicateCodes } : {}),
@@ -2039,7 +2038,6 @@ export function readDeviceClasses(
     }
   }
 
-  const ownerLinkWords: { node: ts.Node; words: number; timed: boolean }[] = [];
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
   const merges: { node: ts.Node; name: string; actions: Action[]; fields: NativeGame["fields"]; targets: Target[] }[] = [];
 
@@ -2066,14 +2064,6 @@ export function readDeviceClasses(
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
-  if (metadata.kind === "full") {
-    for (const { node, words, timed } of ownerLinkWords) {
-      if (words > maxInputWords) fail(node, `At most ${maxInputWords} recorded input words fit in one owner-link operation.`);
-      if (timed && words + 1 > maxInputWords) {
-        fail(node, `A timed event records its game time in one payload word; at most ${maxInputWords - 1} recorded input words remain.`);
-      }
-    }
-  }
   for (const problem of frameProblems(lowered, metadata.kind)) {
     report(problem.node ?? definitions[0], problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }

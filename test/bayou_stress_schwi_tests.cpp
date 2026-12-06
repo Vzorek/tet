@@ -18,8 +18,8 @@ using namespace bricks::tet::test;
 using Chronicler = bricks::chronicler::Chronicler;
 using Payload = player::EventPayload;
 using State = player::GameDefinition::State;
-using Link = bayou::OwnerLink<player::event_payload_words>;
-using Codec = bayou::PacketCodec<2, player::event_payload_words>;
+using Link = bayou::OwnerLink<player::event_payload_bytes>;
+using Codec = bayou::PacketCodec<2, player::event_payload_bytes>;
 using Envelope = bayou::LinkEnvelope<>;
 constexpr std::uint8_t root = 1;
 constexpr std::size_t flash_bytes = 8 * 4096;
@@ -34,9 +34,9 @@ constexpr auto commit_policy = bayou::CommitPolicy{.select = bayou::CommitPolicy
 template <std::size_t Capacity> using History = bayou::Replica<State, Payload, 2, Capacity, player::targets.size()>;
 using Replica = History<hot_capacity>;
 using Operation = Replica::OperationType;
-using DeviceJournal = bayou::NativeJournal<2, player::event_payload_words, 1024, player::setup_word_count>;
+using DeviceJournal = bayou::NativeJournal<2, player::event_payload_bytes, 1024, player::setup_bytes>;
 using RootJournal =
-    bayou::NativeJournal<2, player::event_payload_words, 1024, player::setup_word_count, bayou::RootArchive>;
+    bayou::NativeJournal<2, player::event_payload_bytes, 1024, player::setup_bytes, bayou::RootArchive>;
 using Archived = bayou::ArchivedStore<Replica, RootJournal>;
 
 bayou::Epoch<2> roster(std::uint32_t seed, std::uint8_t owner) {
@@ -50,16 +50,16 @@ Link scheduler(bayou::Epoch<2> epoch, bayou::Origin local) {
     return link;
 }
 
-bool setup(bayou::Epoch<2> epoch, std::span<std::uint32_t, player::setup_word_count> words) {
+bool setup(bayou::Epoch<2> epoch, std::span<std::uint8_t, player::setup_bytes> bytes) {
     constexpr std::array root_bundle{bayou::SetupEntry{.key = 2, .value = 1}};
     const std::array owner_bundle{bayou::SetupEntry{.key = 3, .value = epoch.members[1] % 8}};
     const auto environment =
         generated::resolve_environment({.mac = {0, 0, 0, 0, 0, root}, .run_seed = epoch.epoch, .row = root_bundle});
     return environment &&
-           player::resolve_initial_words({.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(epoch.members[1])},
+           player::resolve_setup({.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(epoch.members[1])},
                                           .run_seed = epoch.epoch,
                                           .row = owner_bundle},
-                                         *environment, words);
+                                         *environment, bytes);
 }
 
 bool can_forget(void*, const Operation& operation) {
@@ -89,7 +89,7 @@ struct RootHistory {
           archive(replica, journal), link(scheduler(epoch, 0)) {
         replica.bind_archive_lookup(Archived::lookup, &archive);
         require(journal.recover(
-                    replica, [&](auto words) { return setup(epoch, words); }, player::install_initial_words<Replica>),
+                    replica, [&](auto bytes) { return setup(epoch, bytes); }, player::install_setup<Replica>),
                 "recover root archive");
     }
 
@@ -137,11 +137,11 @@ struct OwnerHistory {
         replica.emplace(epoch, 1, application, player::targets, commit_policy, &DeviceJournal::persist, &*journal);
         require(journal->recover(
                     *replica,
-                    [&](auto words) {
+                    [&](auto bytes) {
                         ++setup_resolutions;
-                        return setup(epoch, words);
+                        return setup(epoch, bytes);
                     },
-                    player::install_initial_words<Replica>),
+                    player::install_setup<Replica>),
                 "recover owner's durable image and suffix");
         require(setup_resolutions == 1, "setup is recovered instead of rerolled");
         link = scheduler(epoch, 1);
@@ -430,10 +430,10 @@ class Resident {
 
         const auto op = std::array{player::operation_refuel, player::operation_explore,
                                    player::operation_publishNotes}[submitted % 3];
-        const std::array inputs{1u + queues.draw() % 8, queues.draw() % 11, queues.draw() % 11};
+        const std::array<std::uint64_t, 3> inputs{1u + queues.draw() % 8, queues.draw() % 11, queues.draw() % 11};
         const auto packed =
-            player::pack_event_payload(op, op == player::operation_explore ? std::span<const std::uint32_t>(inputs)
-                                                                           : std::span<const std::uint32_t>{});
+            player::pack_event_payload(op, op == player::operation_explore ? std::span<const std::uint64_t>(inputs)
+                                                                           : std::span<const std::uint64_t>{});
         require(packed.has_value(), "pack generated event inputs");
         auto& live = *owner->replica;
         require(live.submit(*packed, now) == bayou::Result::Applied, "accept bounded local workload");
@@ -641,8 +641,8 @@ void verify(Resident& resident, RootHistory& root_history, std::uint32_t now) {
     auto& owner = *resident.owner->replica;
     const auto& central = root_history.replica;
     History<max_events> reference(resident.owner->epoch, 0, application, player::targets, commit_policy);
-    std::array<std::uint32_t, player::setup_word_count> words{};
-    require(setup(resident.owner->epoch, words) && player::install_initial_words(reference, words),
+    std::array<std::uint8_t, player::setup_bytes> bytes{};
+    require(setup(resident.owner->epoch, bytes) && player::install_setup(reference, bytes),
             "set up the unpruned sequential reference");
     for (std::uint32_t i = 0; i < resident.submitted; ++i) {
         const auto& operation = resident.events[i].operation;

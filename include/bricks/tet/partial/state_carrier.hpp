@@ -48,19 +48,11 @@ class StateCarrier final : public Airtime::Source {
       public:
         virtual ~Directory() = default;
 
-        /// The id of the resident with this MAC, its MAC itself, if it plays in the run.
-        virtual std::optional<DeviceId> owner(std::uint64_t mac) const = 0;
+        /// Whether the resident with this MAC plays in the run; its id is its MAC.
+        virtual bool has(std::uint64_t mac) const = 0;
 
         /// The class index `owner` plays.
         virtual std::optional<std::size_t> class_of(DeviceId owner) const = 0;
-
-        /// The field code of state word `index` of `owner`'s class, if it is a neighborhood field.
-        virtual std::optional<std::uint32_t> neighborhood_code(DeviceId owner, std::uint8_t index) const = 0;
-
-        /// The declared minimum of neighborhood field `code`: what its max reads with nobody in reach.
-        virtual std::uint32_t neighborhood_min(std::uint32_t) const {
-            return 0;
-        }
     };
 
     StateCarrier(std::function<std::uint64_t()> random, const Directory& directory,
@@ -80,8 +72,7 @@ class StateCarrier final : public Airtime::Source {
         m_open = false;
         m_lvars.clear();
         m_neighborhood.clear();
-        m_beacon = {};
-        m_beacon_count = 0;
+        m_beacon.clear();
         m_sequence = 0;
         m_changed = true;
         m_last_beacon_ms.reset();
@@ -89,15 +80,10 @@ class StateCarrier final : public Airtime::Source {
         m_next = 0;
     }
 
-    /// This resident's own neighborhood values, as of its local sequence `sequence`.
-    void beacon(std::uint32_t sequence, std::span<const StateFrame::Value> values) {
-        const auto count = std::min(values.size(), StateFrame::max_values);
-        const auto same =
-            count == m_beacon_count && std::equal(values.begin(), values.begin() + count, m_beacon.begin());
-
-        if (!same) {
-            std::copy(values.begin(), values.begin() + count, m_beacon.begin());
-            m_beacon_count = count;
+    /// This resident's beacon, its own neighborhood values as one block, as of its local sequence `sequence`.
+    void beacon(std::uint32_t sequence, std::span<const std::uint8_t> values) {
+        if (!std::ranges::equal(values, m_beacon)) {
+            m_beacon.assign(values.begin(), values.end());
             m_changed = true;
         }
 
@@ -115,14 +101,16 @@ class StateCarrier final : public Airtime::Source {
         if (bytes.empty() || bytes[0] != StateFrame::tag)
             return false;
 
-        const auto frame = StateFrame::read(bytes);
+        const auto frame = StateFrame::read(bytes, m_lvars.widths());
 
         if (!m_open || !frame || frame->run != m_run || frame->owner == m_owner)
             return true;
 
         // Only the owner's own resident speaks for its neighborhood values; LVar entries may come from anyone.
-        if (m_neighborhood.listens() && m_directory.owner(mac) == frame->owner)
-            hear(*frame, now, rssi);
+        const auto class_index = m_directory.class_of(frame->owner);
+
+        if (m_neighborhood.listens() && mac == frame->owner && m_directory.has(mac) && class_index)
+            m_neighborhood.hear(frame->owner, *class_index, frame->sequence, frame->beacon(), rssi, now);
 
         for (const auto& entry : frame->entries())
             m_lvars.join(entry);
@@ -152,13 +140,14 @@ class StateCarrier final : public Airtime::Source {
         StateFrame frame{.run = m_run, .owner = m_owner, .sequence = m_sequence, .digest = m_lvars.digest()};
 
         // No class hears a class that does not advertise: its frames carry LVars alone.
-        for (std::size_t i = 0; advertises && i < m_beacon_count; ++i)
-            frame.add(m_beacon[i]);
+        if (advertises)
+            frame.advertise(m_beacon);
 
-        auto size = frame.bytes();
+        const auto widths = m_lvars.widths();
+        auto size = frame.bytes(widths);
         const auto room = [&](const LvarTable::Entry& entry) {
             return frame.component_count < StateFrame::max_components &&
-                   size + StateFrame::bytes(entry) <= std::min(output.size(), frame_bytes);
+                   size + StateFrame::bytes(entry, widths) <= std::min(output.size(), frame_bytes);
         };
 
         // News that does not fit stays news for the next frame.
@@ -167,7 +156,7 @@ class StateCarrier final : public Airtime::Source {
                 break;
 
             frame.add(*entry);
-            size += StateFrame::bytes(*entry);
+            size += StateFrame::bytes(*entry, widths);
             m_lvars.passed_on(*entry);
         }
 
@@ -178,11 +167,11 @@ class StateCarrier final : public Airtime::Source {
                 break;
 
             frame.add(entry);
-            size += StateFrame::bytes(entry);
+            size += StateFrame::bytes(entry, widths);
             m_next = (m_next + 1) % m_lvars.size();
         }
 
-        const auto written = frame.write(output);
+        const auto written = frame.write(output, widths);
 
         if (!written)
             return std::nullopt;
@@ -200,14 +189,9 @@ class StateCarrier final : public Airtime::Source {
         return m_neighborhood;
     }
 
-    /// The version of the neighbors of class `class_index` at `now`; see `Neighborhood::version`.
-    std::uint32_t neighbor_version(std::size_t class_index, std::uint64_t now) {
-        return m_neighborhood.version(class_index, now);
-    }
-
     /// The max or sum of neighborhood field `code` over the owners in reach at `now`; see `Neighborhood::aggregate`.
     std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
-        return m_neighborhood.aggregate(kind, code, now, m_directory.neighborhood_min(code));
+        return m_neighborhood.aggregate(kind, code, now);
     }
 
     /// The advertisement period of this resident's class, or 0 if it does not advertise.
@@ -229,34 +213,12 @@ class StateCarrier final : public Airtime::Source {
     bool m_open = false;
     std::uint32_t m_run = 0;
     DeviceId m_owner = 0;
-    std::array<StateFrame::Value, StateFrame::max_values> m_beacon{};
-    std::size_t m_beacon_count = 0;
+    std::vector<std::uint8_t> m_beacon;
     std::uint32_t m_sequence = 0;
     bool m_changed = true;
     std::optional<std::uint64_t> m_last_beacon_ms;
     bool m_rotating = false;
     std::size_t m_next = 0; ///< Entry the next rotation starts with.
-
-    void hear(const StateFrame& frame, std::uint64_t now, std::optional<std::int8_t> rssi) {
-        const auto class_index = m_directory.class_of(frame.owner);
-
-        if (!class_index || !m_neighborhood.leave_ms(*class_index))
-            return;
-
-        std::array<Neighborhood::Value, StateFrame::max_values> values{};
-        std::size_t count = 0;
-
-        for (const auto& value : frame.beacon()) {
-            const auto code = m_directory.neighborhood_code(frame.owner, value.index);
-
-            if (!code)
-                return;
-
-            values[count++] = {.code = *code, .value = value.value};
-        }
-
-        m_neighborhood.hear(frame.owner, *class_index, frame.sequence, std::span(values).first(count), rssi, now);
-    }
 };
 
 } // namespace bricks::tet::partial

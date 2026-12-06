@@ -21,7 +21,7 @@ using namespace bricks::tet::test;
 constexpr bayou::Epoch<4> epoch{.epoch = 44, .members = {1, 2, 3, 4}, .authority = 0};
 constexpr auto application = bayou::game_application<generated::game>();
 using State = decltype(generated::game.initial);
-using Replica = bayou::Replica<State, bayou::WordPayload<1>, 4, 16>;
+using Replica = bayou::Replica<State, std::array<std::uint8_t, 1>, 4, 16>;
 using Journal = bayou::NativeJournal<4, 1, 2048>;
 using Scheduler = bayou::DeltaScheduler<4, 1, 3>;
 using Codec = bayou::PacketCodec<4, 1>;

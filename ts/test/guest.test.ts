@@ -11,10 +11,10 @@ import { encodeRuntimePackage, type RuntimePackage } from "../analysis/runtime-p
 
 const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
 const header = fileURLToPath(new URL("../../../include/bricks/tet/bayou/limits.hpp", import.meta.url));
-const golden = fileURLToPath(new URL("../../../test/fixtures/package-v4-guest-golden.hex", import.meta.url));
+const golden = fileURLToPath(new URL("../../../test/fixtures/package-guest-golden.hex", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, global, setup, event } from ${JSON.stringify(authoring)};\n`;
 
-/** Golden v4 package with a guest class, shared with the C++ decoder tests. */
+/** Golden package with a guest class, shared with the C++ decoder tests. */
 export const guestGoldenPackage: RuntimePackage = {
   name: "trucks",
   revision: 3,
@@ -25,7 +25,7 @@ export const guestGoldenPackage: RuntimePackage = {
     { name: "box", singleton: false, ownerScoped: true, requiredKeys: [], logic: "B" },
     {
       name: "truck", singleton: false, ownerScoped: true, requiredKeys: [], logic: "T",
-      guest: { hosts: 1, firstPage: 4, pages: 97, ring: 12, statePages: 3, targets: 1, entryWords: 3, recorded: 0b1110n },
+      guest: { hosts: 1, firstPage: 4, pages: 97, ring: 12, statePages: 3, targets: 1, entryBytes: 6, recorded: 0b1110n },
     },
   ],
   adapters: [
@@ -36,6 +36,7 @@ export const guestGoldenPackage: RuntimePackage = {
 
 test("a guest class's card layout matches the shared golden bytes", async () => {
   const bytes = Buffer.from(encodeRuntimePackage(guestGoldenPackage));
+  if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 });
 
@@ -47,7 +48,7 @@ test("the build's card limits are the firmware's", async () => {
     firstPage: constants.get("card_first_page"),
     pages: constants.get("card_pages"),
     ring: constants.get("card_ring"),
-    payloadWords: constants.get("card_payload_words"),
+    entryBytes: constants.get("card_entry_bytes"),
   }, cardLimits);
 });
 
@@ -90,12 +91,14 @@ test("the build computes the card layout and emits it with class flag b2", async
   // str16 name, then flags: owner scoped and guest.
   assert.equal(bytes[name + 5], 0b110);
   const layout = bytes.subarray(name + 6, name + 6 + 18);
-  // Header 7 + two slots of 1 state page + 1 target + 4 = 19 pages; entries of 2 payload words + 3 = 5 pages.
-  const ring = Math.min(cardLimits.ring, Math.floor((cardLimits.pages - 19) / 5));
+  // Header 7 + two slots of 1 state page + 1 target + 4 = 19 pages; entries of a code byte and a u8 amount, 2 bytes,
+  // in 1 page + 2 = 3 pages.
+  const ring = Math.min(cardLimits.ring, Math.floor((cardLimits.pages - 19) / 3));
+  assert.equal(ring, 26);
   assert.deepEqual([...layout.subarray(0, 10)], [1, 0, 0, 0, 4, 97, ring, 1, 1, 2]);
   assert.equal(layout.readBigUInt64LE(10), 0b11n);
-  assert.deepEqual(cardBytes({ hosts: 1, firstPage: 4, pages: 97, ring, statePages: 1, targets: 1, entryWords: 2, recorded: 3n }),
-    { header: 28, slot: 24, entry: 20, ring: ring * 20, total: 28 + 48 + ring * 20 });
+  assert.deepEqual(cardBytes({ hosts: 1, firstPage: 4, pages: 97, ring, statePages: 1, targets: 1, entryBytes: 2, recorded: 3n }),
+    { header: 28, slot: 24, entry: 12, ring: ring * 12, total: 28 + 48 + ring * 12 });
 });
 
 test("the build refuses guest classes that do not fit a card or a host", async () => {
@@ -104,12 +107,13 @@ test("the build refuses guest classes that do not fit a card or a host", async (
     assert.equal(bytes, undefined, report);
     assert.match(report, message);
   };
-  // 32 fields leave 18 pages: three entries of two payload words.
-  const some = Array.from({ length: 31 }, (_, i) => `f${i}: local.number(0)`).join(", ");
+  // 31 u32 fields and a u8 take 32 state pages, with 4 counters 36 a slot, and leave 10: three entries of a page.
+  const some = [...Array.from({ length: 31 }, (_, i) => `f${i}: local.number(0)`),
+    ...Array.from({ length: 4 }, (_, i) => `c${i}: local.GCounter()`)].join(", ");
   await refused(truck(`${some}, ${cargo}`, loadEvent), new RegExp(`room for \\d ring events .* at least ${minimumRing}`));
-  await refused(truck(cargo, `const wide = event.capture({ a: event.u32(0, 1), b: event.u32(0, 1), c: event.u32(0, 1), d: event.u32(0, 1), e: event.u32(0, 1) });
+  await refused(truck(cargo, `const wide = event.capture({ a: event.u32(0, 1), b: event.u32(0, 1e9), c: event.u32(0, 1e9), d: event.u32(0, 1e9), e: event.u32(0, 1e9) });
 truck.registerEvent("wide", wide, truck.state.cargo.atLeast(0), truck.state.cargo.add(wide.a), truck.state.cargo.add(wide.a));`),
-  /records 5 words; a card event holds at most 4/);
+  /records 17 bytes; a card event holds at most 16/);
   await refused(truck(`${cargo}, visits: local.GCounter()`, `truck.registerEvent("visit", truck.state.visits.add(1));`,
     `{ hosts: ["box"], stateOnly: ["visit"] }`), /contributes to a monotonic field/);
   await refused(truck(cargo, loadEvent, `{ hosts: ["box"], stateOnly: ["nope"] }`), /stateOnly names unknown event truck.nope/);

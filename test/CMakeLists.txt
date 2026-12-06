@@ -25,8 +25,8 @@ target_link_libraries(package_tests PRIVATE tet_chronicler_host)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(package_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-golden.hex
-    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-guest-golden.hex)
+add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-golden.hex
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-guest-golden.hex)
 
 foreach(native_test airtime_tests uplink_tests partial_carrier_tests bayou_replica_tests bayou_game_tests bayou_transport_tests bayou_random_tests bayou_setup_tests bayou_operand_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${native_test} ${native_test}.cpp)
@@ -424,7 +424,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_js_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+    add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
 
     # A device's own play in games with a partial root (Outbox, its records, LocalPlay on the device journal) on the same golden package.
     add_executable(partial_local_tests partial_local_tests.cpp)
@@ -432,7 +432,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_local_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_local_tests COMMAND partial_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+    add_test(NAME partial_local_tests COMMAND partial_local_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
 
     # Neighbor bindings, stale reads, and onEnter and onLeave on a device's own play, on the charging example.
     add_executable(partial_neighbor_tests partial_neighbor_tests.cpp)
@@ -470,7 +470,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_root_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_root_tests COMMAND partial_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+    add_test(NAME partial_root_tests COMMAND partial_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
 
     # Calls into game logic per submission and per commit; prints counts, not times.
     add_executable(bayou_replay_benchmark bayou_replay_benchmark.cpp)
@@ -537,7 +537,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_run_schwi_tests COMMAND partial_run_schwi_tests
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
     set_tests_properties(partial_run_schwi_tests PROPERTIES TIMEOUT 300)
 
     # The charging example through Node over Schwi: players walk up to chargers and away, entering and leaving.
@@ -637,7 +637,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_run_journal_tests COMMAND partial_run_journal_tests
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-v4-partial-golden.hex)
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
     set_tests_properties(partial_run_journal_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)

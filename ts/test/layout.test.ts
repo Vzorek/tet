@@ -68,9 +68,8 @@ const at = neighbor(dock, { range: "touch" });
 player.onEnter("arrive", at, sequence(player.state.station.set(at.id), player.state.raised.raise()));`));
   assert.deepEqual(errors, []);
   const layout = layoutOf(named(games!, "player"), true);
-  assert.deepEqual(layout.entries.map(({ name, type, width, offset }) => [name, type, width, offset]), [
-    ["coins", "u32", 4, 0], ["free", "u32", 4, 4], ["level", "u8", 1, 8], ["station", "id", 6, 9], ["steps", "u16", 2, 15],
-    ["raised", "bool", 1, 17],
+  assert.deepEqual(layout.entries.map(({ name, width, offset }) => [name, width, offset]), [
+    ["coins", 4, 0], ["free", 4, 4], ["level", 1, 8], ["station", 6, 9], ["steps", 2, 15], ["raised", 1, 17],
   ]);
   assert.equal(layout.bytes, 18);
   assert.equal(formatLayout("player", layout).split("\n")[0], "class player: 18 of 256 B");
@@ -107,7 +106,7 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const source = partialGameSource(player, []);
-  assert.match(source, /return n\.read\(3\) !== n\.captureId\(1\);/, "isNot: a recorded id, two words");
+  assert.match(source, /return n\.read\(3\) !== n\.capture\(1, 0\);/, "isNot: a recorded id");
   assert.match(source, /return n\.read\(3\) === 0;/, "absent");
   assert.match(source, /return n\.read\(3\) !== 0 && n\.read\(3\) === n\.self\(\);/, "present and is self");
   assert.match(source, /n\.set\(3, 0\);/, "clear");
@@ -116,6 +115,27 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
   const dockSource = partialGameSource(named(built.games!, "dock"), []);
   assert.match(dockSource, /n\.set\(\d, n\.counterpart\(\)\);/, "the responder keeps its counterpart's id");
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");
+});
+
+test("a bound neighbor's device id field is recorded as a device id in six bytes", async () => {
+  const built = await read(game(`
+const at = neighbor(dock, { range: "touch" });
+player.onEnter("arrive", at, all(player.state.station.absent(), player.state.station.isNot(at.state.owner)),
+  player.state.station.set(at.state.owner));`));
+  assert.deepEqual(built.errors, []);
+  const player = named(built.games!, "player");
+  const owner = player.operations.find(item => item.name === "arrive")!.captures!.find(item => item.name === "state.owner")!;
+  assert.deepEqual([owner.id, owner.count, owner.payloadWord], [true, 1, 2], "after the binding's id");
+  const source = partialGameSource(player, []);
+  assert.match(source, /api\.observe\(1, 2, 0, 281474976710655, 5, 65538, 0, 1\);/,
+    "the read declares 2⁴⁸ − 1, marking a device id");
+  assert.match(source, /n\.set\(3, n\.capture\(2, 0\)\);/, "the field takes the whole id");
+  // Aggregates and global reads take numbers.
+  const errors = (await read(game(`
+const loud = event.capture({ owner: observe.neighborhood.max(dock.state.owner as never) });
+player.registerEvent("loud", loud, player.state.level.atMost(0), player.state.level.set(1));`)
+    .replace("neighbor, present,", "neighbor, observe, present,"))).errors.join("\n");
+  assert.match(errors, /observe\.neighborhood\.max reads numbers; "owner" is a device id field/);
 });
 
 test("the build refuses a device id used as a number, and a number used as an id", async () => {
@@ -164,8 +184,8 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
     };
     const fits = await build(1);
     assert.ok(fits.result.files.length > 0, fits.report);
-    assert.match(fits.result.layouts!, /class player: 246 of 256 B\n {4}0 u8 {3}team\n {4}1 id {3}d00\n/);
-    assert.match(fits.result.layouts!, /\n {2}181 u8 {3}n\n {2}182 u32 {2}k0 \(component\)/);
+    assert.match(fits.result.layouts!, /class player: 246 of 256 B\n {4}0  1 B team\n {4}1  6 B d00\n/);
+    assert.match(fits.result.layouts!, /\n {2}181  1 B n\n {2}182 64 B k0 \(component\)/);
     const over = await build(2);
     assert.deepEqual(over.result.files, []);
     assert.match(over.report, /error GAME1005: Class player's state takes 310 B; a device holds at most 256 B/);
@@ -212,10 +232,10 @@ test("the native reference backend lays a class out in bytes and takes device id
     const header = await readFile(result.files[0], "utf8");
     assert.match(header, /inline constexpr std::size_t state_bytes = 19;/);
     // Fields in name order, as the build sorts them: host, large, medium, owner, small.
-    assert.match(header, /\{\.offset = 0u, \.width = 6u\}, \/\/ id host\n {4}\{\.offset = 6u, \.width = 4u\}, \/\/ u32 large\n {4}\{\.offset = 10u, \.width = 2u\}, \/\/ u16 medium\n {4}\{\.offset = 12u, \.width = 6u\}, \/\/ id owner\n {4}\{\.offset = 18u, \.width = 1u\}, \/\/ u8 small/);
+    assert.match(header, /\{\.offset = 0u, \.width = 6u\}, \/\/ host\n {4}\{\.offset = 6u, \.width = 4u\}, \/\/ large\n {4}\{\.offset = 10u, \.width = 2u\}, \/\/ medium\n {4}\{\.offset = 12u, \.width = 6u\}, \/\/ owner\n {4}\{\.offset = 18u, \.width = 1u\}, \/\/ small/);
     assert.match(header, /using GameDefinition = Game<5, state_bytes>;/);
     assert.match(header, /\.comparison = Compare::Equal, \.value = 0u, \.self = true\}/, "is(self.id)");
-    assert.match(header, /\.comparison = Compare::NotEqual, \.value = 0u, \.capture = 1u, \.element = 0u, \.id = true\}/, "isNot(input)");
+    assert.match(header, /\.comparison = Compare::NotEqual, \.value = 0u, \.capture = 1u, \.element = 0u\}/, "isNot(input)");
     assert.match(header, /\.update = Update::Set, \.value = 0u, \.self = true\}/, "set(self.id)");
     assert.match(header, /\.codec = 4u/, "a device id field's codec");
   } finally {

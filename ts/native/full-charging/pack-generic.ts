@@ -9,13 +9,15 @@ defineAdapter<typeof pack>(game => ({
       case "draw": return game.events.draw();
       case "survey": return game.events.survey();
       case "check": return game.events.check();
+      case "watch": return game.events.watch();
       default: return undefined;
     }
   },
   render() {
     return `charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +
       `docked=${game.state.docked.get()} undocked=${game.state.undocked.get()} station=${game.state.station.get()} ` +
-      `best=${game.state.best.get()} cell=${game.state.cell.get()} shielded=${game.state.shielded.get()}`;
+      `best=${game.state.best.get()} cell=${game.state.cell.get()} shielded=${game.state.shielded.get()} ` +
+      `ward=${game.state.ward.get()}`;
   },
 }));
 

@@ -1,6 +1,7 @@
 // The charging example through Node over the Schwi radio (tet/docs/neighborhood-interactions.md): players walk up to
 // chargers and away, so chargers enter and leave their neighborhood by signal strength, open and close, and a pause
-// holds entering back until the run resumes. A button binds the nearest open charger.
+// holds entering back until the run resumes. A button binds the nearest open charger; another copies the device id a
+// charger advertises into a device id field.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/schwi_common.hpp"
@@ -203,6 +204,13 @@ void walk() {
     require(field.player(Pat, "docked") == 1 && field.player(Pat, "station") == mac(ChargerA),
             "Pat docks at charger A, its station the charger's MAC");
     require(field.input(Pat, "draw") && field.player(Pat, "charge") == 10, "and draws from it");
+
+    // A names itself its warden, a device id it advertises in its six bytes; Pat copies it from the charger it binds.
+    require(field.input(ChargerA, "guard"), "A guards");
+    field.pass(2000ms);
+    require(field.input(Pat, "watch") && field.player(Pat, "ward") == mac(ChargerA),
+            "Pat's device id field holds A's 6-byte id, as A advertised it");
+    require(!field.input(Pat, "watch"), "and keeps it");
 
     // Pat walks off: still in reach, but far once its smoothed strength passes the hysteresis, so it leaves the dock;
     // the nearest open charger is still A.

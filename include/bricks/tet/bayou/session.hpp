@@ -10,9 +10,9 @@
 namespace bricks::tet::bayou {
 
 using SessionGame = JsGame<>;
-using DeviceJournal = NativeJournal<device_limits::members, device_limits::payload_words,
-                                    device_limits::checkpoint_bytes, SessionGame::setup_words>;
-using SessionLink = OwnerLink<device_limits::payload_words>;
+using DeviceJournal = NativeJournal<device_limits::members, device_limits::payload_bytes,
+                                    device_limits::checkpoint_bytes, SessionGame::setup_bytes>;
+using SessionLink = OwnerLink<device_limits::payload_bytes>;
 
 /**
  * Operation slots of an owner history. The journal admits an operation only while the compact checkpoint still fits
@@ -23,11 +23,9 @@ inline constexpr std::size_t session_window = device_limits::window;
 inline constexpr std::size_t session_worst_case_operations =
     DeviceJournal::worst_case_operations(device_limits::state_bytes, device_limits::targets, device_limits::seals);
 static_assert(session_worst_case_operations >= 16, "device limits leave too few worst-case operations");
-static_assert(NativeJournal<device_limits::members, device_limits::payload_words + 1, device_limits::checkpoint_bytes,
-                            SessionGame::setup_words>::worst_case_operations(device_limits::state_bytes,
-                                                                             device_limits::targets,
-                                                                             device_limits::seals) < 16,
-              "payload_words is the largest payload that leaves 16 worst-case operations");
+static_assert(DeviceJournal::worst_case_operations(device_limits::state_bytes, device_limits::targets,
+                                                   device_limits::seals, device_limits::payload_bytes) >= 16,
+              "a payload of the whole budget leaves 16 worst-case operations");
 static_assert(session_window >= session_worst_case_operations, "the slots must hold every worst-case operation");
 
 using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, device_limits::members, session_window,
@@ -129,7 +127,8 @@ template <class Journal> class JournalSession : public OwnerSession {
         : m_game(game), m_journal(source, config.epoch.epoch),
           m_replica(config.epoch, config.local, game.application(), game.targets(), config.commitment, Journal::persist,
                     &m_journal),
-          m_link(config.epoch, config.local, config.class_id, config.timing), m_can_forget(config.can_forget),
+          m_link(config.epoch, config.local, config.class_id, config.timing),
+          m_can_forget(config.can_forget),
           m_eviction_context(config.eviction_context), m_discard_paused(config.discard_paused),
           m_committed(config.committed), m_heard(config.heard) {
         if (m_game.records_creation() && m_discard_paused)

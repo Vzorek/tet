@@ -30,11 +30,10 @@ export type Target = FieldMetadata & {
 };
 /**
  * A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field; or a device id that
- * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`). With `id`,
- * the capture is a recorded 6-byte device id, two words: its low 32 bits, then its high 16.
+ * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`).
  */
 export type Operand = {
-  value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean; id?: boolean;
+  value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean;
 };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
@@ -42,11 +41,11 @@ export type Operand = {
  * `due`: scalar field `code` holds a pending due time (nonzero) and the recorded game time is at least it.
  * `atMost`: scalar field `code` is at most the operand (single-writer fields only).
  * `capture`: the recorded read with capture code `code` is at least the operand.
- * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; no payload word.
+ * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; nothing recorded.
  * `absent`: the neighbor binding whose id capture has code `code` bound nobody (recorded 0); `present(n)` is a
- * `capture` predicate of at least 1 on the same capture. Both have `id`: the capture is a 6-byte id, two words.
+ * `capture` predicate of at least 1 on the same capture.
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
- * `captureAtMost`: the recorded word of capture `code` is at most the operand: a physical value, fixed in the record.
+ * `captureAtMost`: the recorded value of capture `code` is at most the operand: a physical value, fixed in the record.
  * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
  */
 export type Predicate = {
@@ -59,13 +58,11 @@ export type Predicate = {
   element?: number;
   self?: boolean;
   counterpart?: boolean;
-  /** The capture, the operand's or for `capture` and `absent` the tested one, is a 6-byte id in two words. */
-  id?: boolean;
   slot?: Operand;
 };
 /**
  * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the 6-byte id a neighbor
- * binding bound (`neighbor`, two words), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
+ * binding bound (`neighbor`), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
  * heard (`heard`), or a physical value the device's poll function reported (`physical`).
  */
 export type ObservationKind =
@@ -73,16 +70,17 @@ export type ObservationKind =
 /** A neighbor binding's test of an advertised value: field `code` (owner class × 65536 + field code) in `min`..`max`. */
 export type NeighborCondition = { code: number; min: number; max: number };
 /**
- * `payloadWord`: a recorded word. With `observe`, the creating device writes it with the value it reads of field
- * `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such words follow the device
- * adapter's. A binding (`neighbor`) has the class index as `code`, its `range` (0 touch, 1 near, 2 far) and its `where`
+ * `payloadWord`: the recorded capture's position among the event's recorded values, from 1, each element one; recorded
+ * values are packed in that order at their widths. With `observe`, the creating device writes it with the value it
+ * reads of field `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such values follow
+ * the device adapter's. A binding (`neighbor`) has the class index as `code`, its `range` (0 touch, 1 near, 2 far) and its `where`
  * tests; a bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
  * capture it times. A physical value (`physical`) has the physical field's index as `code`.
  */
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
-  /** A device id (`event.device()`, a binding's `.id`, a bound neighbor's device field): never a number. */
+  /** A device id (`event.device()`, a binding's `.id`, a bound neighbor's device field): six bytes, never a number. */
   id?: boolean;
   /** Declared with `event.list` (request and timeline event data, whose arguments are then arrays). */
   list?: boolean;
@@ -106,8 +104,6 @@ export type Action = {
   valueField?: number;
   self?: boolean;
   counterpart?: boolean;
-  /** The capture operand is a 6-byte id in two words. */
-  id?: boolean;
   slot?: Operand;
   args?: Operand[];
 };
@@ -123,7 +119,7 @@ export type Operation = {
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
-  /** The event records its device's game time in the payload word after its recorded inputs. */
+  /** The event records its device's game time as a u32 after its recorded inputs. */
   timed?: boolean;
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
   due?: number;
@@ -131,8 +127,6 @@ export type Operation = {
   encounter?: "enter" | "leave";
   /** A tick: made by the runtime every `period` ms of game time; a merged run of it spans at most `maxMerge` ms. */
   tick?: { period: number; maxMerge: number };
-  /** The verifier allows a device to merge its consecutive firings into one record (set by the build). */
-  mergeable?: boolean;
   /**
    * Its action starts transaction `code` with the bound neighbor whose owner id is capture `owner`, with `args` as the
    * transaction's data: an outward effect, so the event never merges, and timed, as the give-up time counts from it.

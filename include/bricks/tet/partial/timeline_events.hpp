@@ -28,10 +28,13 @@ class TimelineEvents {
     /// Events applied in one poll, so a device that joins late catches up over a few polls.
     static constexpr std::size_t per_poll = 4;
 
-    /// Opens with `applied` events already applied and the data words each type has (`undeclared` for none).
-    void open(std::uint32_t applied, const DataWords& words, Apply apply) {
+    /// The bytes of a timeline event type's data, or nothing for a type the package does not declare.
+    using DataBytes = std::function<std::optional<std::size_t>(std::uint8_t type)>;
+
+    /// Opens with `applied` events already applied and each type's data bytes, which check the arguments.
+    void open(std::uint32_t applied, DataBytes data_bytes, Apply apply) {
         m_applied = applied;
-        m_words = words;
+        m_data_bytes = std::move(data_bytes);
         m_apply = std::move(apply);
         m_open = true;
     }
@@ -48,7 +51,7 @@ class TimelineEvents {
 
     /**
      * Applies the game events of `timeline` after those applied, at most `per_poll`.
-     * @throws HardError Error::Package if an event's type or argument count is not the package's.
+     * @throws HardError Error::Package if an event's type or argument bytes are not the package's.
      */
     void poll(const Timeline& timeline) {
         if (!m_open)
@@ -64,10 +67,13 @@ class TimelineEvents {
             if (done == per_poll)
                 return;
 
-            if (m_words[event.type] == undeclared || m_words[event.type] != event.args.size())
+            // The arguments are the timeline event's data at their widths (tet/docs/state-layout.md#records).
+            if (m_data_bytes(event.type) != event.args.size())
                 throw HardError(Error::Package, "a timeline event this package does not declare");
 
-            const TimelineEvent timeline_event{.number = number, .type = event.type, .data = event.args};
+            const TimelineEvent timeline_event{
+                .number = number, .type = event.type, .data = {event.args.begin(), event.args.end()}};
+
             const auto game_time = std::min<std::uint64_t>(timeline.elapsed(event.time), UINT32_MAX);
 
             if (!m_apply(timeline_event, static_cast<std::uint32_t>(game_time)))
@@ -81,7 +87,7 @@ class TimelineEvents {
   private:
     bool m_open = false;
     std::uint32_t m_applied = 0;
-    DataWords m_words{};
+    DataBytes m_data_bytes;
     Apply m_apply;
 };
 

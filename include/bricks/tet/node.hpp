@@ -379,6 +379,11 @@ class Node {
         return m_full ? m_full->owner(id) : nullptr;
     }
 
+    /// This device's own class, whose layouts read its records; nothing before a run loads.
+    const bayou::SessionGame* game() const {
+        return m_full ? m_full->game() : m_partial ? m_partial->game() : nullptr;
+    }
+
     /// The logic of owner `id`'s history, which reads its views.
     const bayou::SessionGame* owner_game(std::uint32_t id) const {
         return m_full ? m_full->owner_game(id) : nullptr;
@@ -495,12 +500,9 @@ class Node {
         return m_run ? m_run->warning() : std::string{};
     }
 
-    /// Use when offering games on this root. Peers may still cache and play games with a full root. Superseded package
-    /// versions cannot be hosted: they must be rebuilt.
+    /// Use when offering games on this root. Peers may still cache and play games with a full root.
     bool can_host(std::uint64_t game_id) const {
-        const auto head = m_library.read(game_id, 0, 2);
-
-        if (head.size() < 2 || head[1] < detail::indexed_package_version)
+        if (!m_library.contains(game_id))
             return false;
 
         return can_host(decode_package_index(m_library.package_source(game_id)));
@@ -560,7 +562,7 @@ class Node {
         const auto index = decode_package_index(m_library.package_source(session.game));
 
         // Every game with a partial root may be paused (tet/docs/partial-root-games.md#pause).
-        if (!index.allow_pause && index.execution != Package::Execution::Partial)
+        if (!index.allow_pause && index.execution != PackageIndex::Execution::Partial)
             throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
@@ -781,7 +783,7 @@ class Node {
         std::string out;
 
         for (const auto& problem : validate_setup(index, setup, root, {{m_mac, m_device_type}})) {
-            const auto own = problem.mac == m_mac || problem.code == SetupProblem::Code::LegacySetup;
+            const auto own = problem.mac == m_mac;
 
             if (problem.warning() || !own)
                 continue;
@@ -828,7 +830,7 @@ class Node {
 
         // A game with a partial root built before the partial-root runtime (ABI 1) asked devices to commit their own
         // Bayou histories.
-        if (index.required_root == RootType::Partial && index.execution != Package::Execution::Partial)
+        if (index.required_root == RootType::Partial && index.execution != PackageIndex::Execution::Partial)
             throw HardError(Error::Package,
                             "rebuild this game: games with a partial root run on the partial-root runtime");
 
@@ -862,7 +864,7 @@ class Node {
         unload();
         RunResident resident{.mac = m_mac, .is_root = m_is_root, .device_type = m_device_type, .random = m_random};
         const auto partial =
-            index ? index->execution == Package::Execution::Partial : session.root_type == RootType::Partial;
+            index ? index->execution == PackageIndex::Execution::Partial : session.root_type == RootType::Partial;
 
         if (partial) {
             auto run = std::make_unique<PartialRun>(std::move(resident), m_device, m_airtime, m_library, control,

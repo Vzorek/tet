@@ -86,12 +86,7 @@ test("flag-race: won is proven once by open; open is written once and decreases;
   for (const item of built.byName.values()) {
     assert.equal(item.invariantPreservation.status, "proven", item.operation);
     assert.equal(item.outputBounds.status, "proven", item.operation);
-    // Other devices can only grow the LVars an input reads; a threshold stays true and no action reads an LVar.
-    assert.equal(item.preconditionStability.status, "proven", item.operation);
-    assert.equal(item.commutativity.status, "proven", item.operation);
   }
-  // Mergeable: a stable, commuting event with no outward effect; contributions, requests, rules and reactions are not.
-  assert.deepEqual([...built.byName.values()].filter(item => item.mergeable).map(item => item.operation), ["pick"]);
   // Thresholds on growing values are monotonic; an upper bound on a field is not.
   assert.equal(built.byName.get("player.claim")!.predicateMonotonicity.status, "proven");
   assert.equal(built.byName.get("referee.claim")!.predicateMonotonicity.status, "proven");

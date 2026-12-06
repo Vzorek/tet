@@ -22,12 +22,12 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
       "adapter-player-generic.js", "adapter-referee-c3-console.js", "adapter-referee-generic.js", "class-1.js",
       "class-2.js", "package.bin"]);
 
-    // Header: 'G', v4, name, revision, not pausable, partial root, ABI 2.
+    // Header: 'G', name, revision, not pausable, partial root, ABI 2.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "flag-race";
-    assert.deepEqual([...bytes.subarray(0, 2)], [0x47, 4]);
-    assert.equal(bytes.subarray(4, 4 + name.length).toString(), name);
-    const header = 2 + 2 + name.length + 4;
+    assert.equal(bytes[0], 0x47);
+    assert.equal(bytes.subarray(3, 3 + name.length).toString(), name);
+    const header = 1 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
     // Classes in name order: player 1, referee 2; timeline events bonus 1, won 2. The player's claim reads its team's

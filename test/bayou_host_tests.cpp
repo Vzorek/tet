@@ -5,11 +5,13 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <new>
+#include <numeric>
 #include <source_location>
 
 // Guests: cards of the `card-trucks` example visiting two box hosts and reported to a full root.
@@ -298,16 +300,17 @@ void package_carries_the_card_layout(const std::string& packages) {
     require(index.classes.size() == 2 && index.classes[0].name == "box" && !index.classes[0].guest);
     const auto& truck = index.classes[1].guest;
     require(truck.has_value());
-    // Events by name: inspect (state only), load, unload, visit.
+    // Events by name: inspect (state only), load, unload, visit. An entry's payload is a code byte, a u8 amount and a
+    // u16 box, 4 bytes in one page; the root reads reports at those widths.
     require(*truck == tet::PackageIndex::Guest{.hosts = 1,
                                                .first_page = 4,
                                                .pages = 97,
-                                               .ring = 12,
+                                               .ring = 24,
                                                .state_pages = 3,
                                                .targets = 1,
-                                               .entry_words = 3,
+                                               .entry_bytes = 4,
                                                .recorded = 0b1110});
-    require(truck->used_pages() == 7 + 2 * 8 + 12 * 6);
+    require(truck->used_pages() == 7 + 2 * 8 + 24 * 3);
 
     // A guest class needs a host class, and cannot be the singleton.
     auto spec = tet::test::decode_spec(bytes);
@@ -326,10 +329,10 @@ void package_carries_the_card_layout(const std::string& packages) {
     };
     require(refused([](auto& s) { s.classes[1].guest->hosts = 2; }));
     require(refused([](auto& s) { s.classes[1].guest->hosts = 4; }));
-    require(refused([](auto& s) { s.classes[1].guest->ring = 13; }));
-    require(refused([](auto& s) { s.classes[1].guest->entry_words = 6; }));
+    require(refused([](auto& s) { s.classes[1].guest->ring = 25; }));
+    require(refused([](auto& s) { s.classes[1].guest->entry_bytes = 18; }));
     require(refused([](auto& s) { s.classes[1].singleton = true; }));
-    require(!refused([](auto& s) { s.classes[1].guest->ring = 11; }));
+    require(!refused([](auto& s) { s.classes[1].guest->ring = 23; }));
 
     // A setup cannot assign a guest class to a resident.
     const tet::Setup setup{
@@ -407,8 +410,10 @@ void card_moves_between_hosts(Field& field) {
     field.settle();
     auto reports = field.reports(7);
     require(reports.size() == 1 && reports[0].report.host == a_owner && reports[0].reporter == a_owner);
-    require(reports[0].report.payload[0] == 2 && reports[0].report.payload[1] == 2 &&
-            reports[0].report.payload[2] == a_owner);
+    // The report carries the ring entry as the card holds it, a code byte, a u8 amount and a u16 box, which A's class
+    // copied without reading; the root keeps it as it is, zeros past the truck's entry bytes.
+    const std::array<std::uint8_t, bayou::device_limits::card_entry_bytes> entry{2, 2, a_owner & 0xff, a_owner >> 8};
+    require(reports[0].report.entry == entry);
 
     // B never heard of event 1 being confirmed: it reports it again, and the root keeps one copy.
     visit = field.visit(field.b(), card, "unload");
@@ -456,9 +461,9 @@ void card_moves_between_hosts(Field& field) {
  * event exactly when it is on the card.
  */
 void card_leaves_during_every_write(Field& field) {
-    // A recorded event writes its ring entry (3 payload words, number, host, checksum), then 4 state words, the
-    // revision, event count and pending mask, and the checksum page last: 14 writes.
-    constexpr std::size_t writes = 6 + 8;
+    // A recorded event writes its ring entry (a page of number and host, a page of payload bytes, checksum), then 4
+    // state words, the revision, event count and pending mask, and the checksum page last: 11 writes.
+    constexpr std::size_t writes = 3 + 8;
     std::uint32_t id = 100;
     std::size_t landed = 0;
 
@@ -508,7 +513,7 @@ void host_dies_before_its_report(Field& field, const std::string& packages) {
         return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
     };
     bayou::Host dying(field._index, code, 0, "reader", field.run_id(), a_owner);
-    const auto visit = dying.visit(card, "visit", {.now = field._now, .game = 0}, true, *field.a().owner(a_owner),
+    const auto visit = dying.visit(card, "load", {.now = field._now, .game = 0}, true, *field.a().owner(a_owner),
                                    [](const auto&) { return std::optional<std::uint32_t>(); });
     require(visit.outcome == Outcome::Committed && visit.number == 1 && !visit.reported);
 
@@ -517,7 +522,22 @@ void host_dies_before_its_report(Field& field, const std::string& packages) {
     field.settle();
     const auto reports = field.reports(200);
     require(reports.size() == 1 && reports[0].report.host == a_owner && reports[0].reporter == b_owner);
-    require(reports[0].report.payload[0] == 4);
+    // The entry B read back carries the load's u8 amount and u16 box at their widths, as A recorded them.
+    const std::array<std::uint8_t, bayou::device_limits::card_entry_bytes> entry{2, 2, a_owner & 0xff, a_owner >> 8};
+    require(reports[0].report.entry == entry);
+}
+
+/// A report keeps a ring entry's bytes whole, a full entry at most, and nothing past them.
+void card_reports_keep_entries_whole() {
+    bayou::CardReport report{.class_id = 2, .host = 9, .card = 7, .number = 3};
+    std::iota(report.entry.begin(), report.entry.end(), std::uint8_t{1});
+    const auto payload = report.encode<bayou::device_limits::payload_bytes>();
+    require(payload && bayou::CardReport::decode(*payload) == report);
+    auto padded = *payload;
+    padded[bayou::CardReport::header_bytes + bayou::device_limits::card_entry_bytes] = 1;
+    require(!bayou::CardReport::decode(padded));
+    report.entry[0] = 0;
+    require(!report.encode<bayou::device_limits::payload_bytes>());
 }
 
 /**
@@ -530,17 +550,18 @@ void ring_fills_until_confirmed(Field& field) {
     require(field.a().provision_card(card, "truck", 300, commit) == Status::Ok);
     field._a_linked = false;
 
-    for (std::uint32_t i = 1; i <= 12; ++i) {
+    // The truck's ring holds 24 entries of 12 bytes.
+    for (std::uint32_t i = 1; i <= 24; ++i) {
         const auto visit = field.visit(field.a(), card, "visit");
         require(visit.outcome == Outcome::Committed && visit.number == i && visit.reported);
     }
 
     auto visit = field.visit(field.a(), card, "visit");
-    require(visit.outcome == Outcome::RingFull && visit.slot.events == 12 && visit.slot.pending == 0xfff);
+    require(visit.outcome == Outcome::RingFull && visit.slot.events == 24 && visit.slot.pending == 0xff'ffff);
 
     // State-only events still run.
     visit = field.visit(field.a(), card, "inspect");
-    require(visit.outcome == Outcome::Committed && visit.number == 13);
+    require(visit.outcome == Outcome::Committed && visit.number == 25);
 
     // After a reboot, A still knows it reported every pending entry: it reports none of them again.
     field.reboot_a();
@@ -552,11 +573,11 @@ void ring_fills_until_confirmed(Field& field) {
     const auto& history = *field.a().owner(a_owner);
     field.run_until([&] { return history.progress().committed == history.progress().received[1]; }, 600'000);
     visit = field.visit(field.a(), card, "visit");
-    require(visit.outcome == Outcome::Committed && visit.confirmed == 12 && visit.number == 14 &&
+    require(visit.outcome == Outcome::Committed && visit.confirmed == 24 && visit.number == 26 &&
             visit.slot.pending == 1);
-    require(visit.slot.targets[0] == 13);
+    require(visit.slot.targets[0] == 25);
     field.settle();
-    require(field.reports(300).size() == 14);
+    require(field.reports(300).size() == 26);
     // Only card 7's copies are duplicates: events 1 and 2 reported again by B and A, and event 3 by B.
     require(field.root().card_reports()->counts().duplicates == 3);
 }
@@ -655,6 +676,7 @@ int main(int argc, char** argv) {
     const std::string packages = argv[1];
     package_carries_the_card_layout(packages);
     card_store_checks_cards(packages);
+    card_reports_keep_entries_whole();
     host_memory(packages);
 
     const auto directory = std::filesystem::temp_directory_path() / ("tet-host-" + std::to_string(::getpid()));

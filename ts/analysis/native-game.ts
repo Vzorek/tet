@@ -1,4 +1,4 @@
-import { formatLayout, layoutOf } from "./layout.js";
+import { fieldWidth, formatLayout, layoutOf, targetWidth, valueWidth, type Layout } from "./layout.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { adapterTables, bundleAdapters, type AdapterEntry } from "./adapter-bund
 import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
-import { deviceLimitProblems } from "./device-limits.js";
+import { deviceLimitProblems, deviceLimits } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
@@ -176,7 +176,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
     const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g));
     // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
-    const neighborhood = neighborhoodPlan(games);
+    const neighborhood = neighborhoodPlan(games, onPartial);
     diagnostics.push(...neighborhood.warnings.map(warning => warning.node
       ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
       : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
@@ -194,7 +194,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         ...neighborhood.classes[i],
         ...responds(g) ? { responds: responds(g) } : {},
       })),
-      adapters: bundled.adapters, distance: neighborhood.distance,
+      // Publications run under a full root only (publications.md).
+      adapters: bundled.adapters, distance: neighborhood.distance, ...(partial ? {} : { published: publishedValues(games) }),
     };
     const capacity = capacityProblems(runtimePackage);
     if (capacity.length) {
@@ -232,6 +233,15 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     diagnostics.push(...timers.map(operation => {
       const message = `${operation.name}: timers require the runtime backend; the native reference backend records no game time.`;
       return operation.sourceNode ? diagnostic(operation.sourceNode, 1003, message) : packageDiagnostic(message);
+    }));
+    return { diagnostics, files: [], verification, rootVerification };
+  }
+  // A payload is the code byte and the recorded values at their widths, at most a device's payload bytes.
+  const large = (classes ?? []).flatMap(g => g.operations.filter(operation => operationPayloadBytes(operation) > deviceLimits.payloadBytes));
+  if (large.length) {
+    diagnostics.push(...large.map(operation => {
+      const message = `${operation.name} takes ${operationPayloadBytes(operation)} B as a payload; a device accepts at most ${deviceLimits.payloadBytes} B.`;
+      return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
     }));
     return { diagnostics, files: [], verification, rootVerification };
   }
@@ -574,16 +584,20 @@ function cppTables(game: Game): string[] {
       for (const capture of operation.captures) {
         lines.push(`inline constexpr std::uint32_t capture_${capture.name} = ${capture.code}u;`);
       }
+      const offsets = recordedOffsets(operation);
       for (const capture of operation.captures) {
-        if (capture.payloadWord) {
-          lines.push(`inline constexpr std::size_t input_word_${capture.name} = ${capture.payloadWord}u;`);
+        // Where a recorded input sits in the payload, after the code byte.
+        const offset = offsets.get(capture);
+        if (offset !== undefined) {
+          lines.push(`inline constexpr Placement input_${capture.name}{.offset = ${1 + offset}u, .width = ${valueWidth(capture.max)}u};`);
         }
       }
       lines.push("}");
       lines.push(`inline constexpr std::array<RandomCapture, ${operation.captures.length}> captures_${number}{{`);
       for (const capture of operation.captures) {
-        const payloadWord = capture.payloadWord ? `, .payload_word = ${capture.payloadWord}u` : "";
-        lines.push(`    {.code = ${capture.code}u, .min = ${capture.min}u, .max = ${capture.max}u, .count = ${capture.count}u${payloadWord}},`);
+        const offset = offsets.get(capture);
+        const recorded = offset === undefined ? "" : `, .recorded = true, .offset = ${offset}u`;
+        lines.push(`    {.code = ${capture.code}u, .min = ${capture.min}u, .max = ${capture.max}u, .count = ${capture.count}u${recorded}},`);
       }
       lines.push("}};");
     }
@@ -598,7 +612,7 @@ function cppTables(game: Game): string[] {
       const operand = applicationGuard.valueField ? `, .value_field = ${applicationGuard.valueField}u` : "";
       const capture = applicationGuard.capture
         ? `, .capture = ${applicationGuard.capture}u, .element = ${applicationGuard.element ?? 0}u` : "";
-      const self = `${applicationGuard.self ? ", .self = true" : ""}${applicationGuard.id ? ", .id = true" : ""}`;
+      const self = applicationGuard.self ? ", .self = true" : "";
       const comparison = comparisons[applicationGuard.source as keyof typeof comparisons];
       lines.push(`    {.field = ${applicationGuard.code - 1}u, .comparison = Compare::${comparison}, .value = ${applicationGuard.value}u${operand}${capture}${self}},`);
     }
@@ -613,7 +627,7 @@ function cppTables(game: Game): string[] {
           ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
         const operand = action.valueField ? `, .value_field = ${action.valueField}u` : "";
         if (action.counterpart) throw Error("a transaction's counterpart requires the runtime backend");
-        const self = `${action.self ? ", .self = true" : ""}${action.id ? ", .id = true" : ""}`;
+        const self = action.self ? ", .self = true" : "";
         lines.push(`    {.field = ${action.code - 1}u, .update = Update::${update}, .value = ${action.value}u${capture}${operand}${self}},`);
       }
       lines.push("}};");
@@ -649,7 +663,7 @@ function cppTables(game: Game): string[] {
   const layout = stateLayout(game);
   lines.push(`inline constexpr std::size_t state_bytes = ${layout.bytes};`,
     `inline constexpr std::array<Placement, ${game.fields.length}> layout{{`,
-    ...layout.entries.map(entry => `    {.offset = ${entry.offset}u, .width = ${entry.width}u}, // ${entry.type} ${entry.name}`),
+    ...layout.entries.map(entry => `    {.offset = ${entry.offset}u, .width = ${entry.width}u}, // ${entry.name}`),
     "}};",
     "/// The value of the field with one-based code `code` (a `field_` symbol) in `state`.",
     "constexpr std::uint64_t field_value(std::span<const std::uint8_t> state, std::uint32_t code) {",
@@ -659,7 +673,7 @@ function cppTables(game: Game): string[] {
 }
 
 /** The layout of the scalar fields, the only state the reference backend keeps: it refuses timers and timeline events. */
-function stateLayout(game: Game): { entries: { name: string; type: string; width: number; offset: number }[]; bytes: number } {
+function stateLayout(game: Game): Layout {
   const layout = layoutOf(game, false);
   const entries = layout.entries.filter(entry => entry.kind === "field");
   if (entries.length !== game.fields.length) throw Error("the native reference backend keeps scalar fields only");
@@ -676,13 +690,13 @@ function cppLegacyGame(game: Game): string {
 }
 
 function numericGame(game: Game) {
-  const payloadWords = eventPayloadWords(game);
+  const payloadBytes = eventPayloadBytes(game);
   return {
     ...(!game.classInfo || game.fields.every(field => field.initializer?.kind === "literal")
       ? { fields: game.fields.map(field => field.value) } : {}),
     ...(hasBounds(game)
       ? { bounds: game.fields.map(f => [f.min ?? 0, f.max ?? maxU32]) } : {}),
-    ...(payloadWords > 1 ? { eventPayloadWords: payloadWords } : {}),
+    ...(payloadBytes > 1 ? { eventPayloadBytes: payloadBytes } : {}),
     targets: game.targets.map(target => target.kind === "flag" ? 1 : 2),
     // Sources: field 1, target 2, a device id field holding an id 3, not holding it 4; then the operand, and 1 last
     // for the device's own id.
@@ -700,7 +714,7 @@ function numericGame(game: Game) {
       operation.reconcile.map(numericAction),
       operation.contribution ? [operation.contribution.code, operation.contribution.value] : [],
       ...(operation.captures?.length || operation.rejectOnSubmit
-        ? [(operation.captures ?? []).map(c => [c.code, c.min, c.max, c.count, ...(c.payloadWord ? [c.payloadWord] : [])])] : []),
+        ? [(operation.captures ?? []).map(c => [c.code, c.min, c.max, c.count, ...(c.payloadWord ? [1] : [])])] : []),
       ...(operation.rejectOnSubmit ? [1] : []),
     ]),
   };
@@ -763,16 +777,26 @@ function legacyClass(game: Game): boolean {
       target.initializer?.kind === "literal" && target.initializer.value === 0);
 }
 
-function operationPayloadWords(operation: Operation): number {
-  let words = 1;
-  for (const capture of operation.captures ?? []) {
-    if (capture.payloadWord) words = Math.max(words, capture.payloadWord + capture.count);
+/** Each recorded capture's byte offset among the operation's recorded values: they are packed in recorded order. */
+function recordedOffsets(operation: Operation): Map<Capture, number> {
+  const offsets = new Map<Capture, number>();
+  let offset = 0;
+  for (const capture of [...operation.captures ?? []].filter(item => item.payloadWord)
+    .sort((a, b) => a.payloadWord! - b.payloadWord!)) {
+    offsets.set(capture, offset);
+    offset += capture.count * valueWidth(capture.max);
   }
-  return words;
+  return offsets;
 }
 
-function eventPayloadWords(game: Game): number {
-  return Math.max(1, ...game.operations.map(operationPayloadWords));
+/** Bytes of an operation's payload: its code, then its recorded values. */
+function operationPayloadBytes(operation: Operation): number {
+  return 1 + (operation.captures ?? []).filter(item => item.payloadWord)
+    .reduce((sum, capture) => sum + capture.count * valueWidth(capture.max), 0);
+}
+
+function eventPayloadBytes(game: Game): number {
+  return Math.max(1, ...game.operations.map(operationPayloadBytes));
 }
 
 function numericClasses(games: Game[]): object {
@@ -830,31 +854,24 @@ function cppNames(game: Game): string[] {
   return lines;
 }
 
-function cppEventPayload(game: Game, words: number): string[] {
+function cppEventPayload(bytes: number): string[] {
   return [
-    `inline constexpr std::size_t event_payload_words = ${words};`,
-    "using EventPayload = WordPayload<event_payload_words>;",
-    `inline constexpr std::array<std::size_t, ${game.operations.length}> event_input_word_counts{{`,
-    ...game.operations.map(operation => `    ${operationPayloadWords(operation) - 1}u,`),
-    "}};",
-    "static_assert(PacketCodec<2, event_payload_words>::max_packet_bytes <= LinkEnvelope<>::max_payload_bytes);",
-    "// Supply the input words in payload order, excluding the operation code.",
+    `inline constexpr std::size_t event_payload_bytes = ${bytes};`,
+    "using EventPayload = std::array<std::uint8_t, event_payload_bytes>;",
+    "static_assert(PacketCodec<2, event_payload_bytes>::max_packet_bytes <= LinkEnvelope<>::max_payload_bytes);",
+    "// Supply the recorded inputs in payload order, excluding the operation code.",
     "constexpr std::optional<EventPayload> pack_event_payload(",
-    "    std::uint32_t opcode, std::span<const FieldValue> input) {",
+    "    std::uint32_t opcode, std::span<const std::uint64_t> input) {",
     "    if (opcode == 0 || opcode > operations.size()) return std::nullopt;",
-    "    if (input.size() != event_input_word_counts[opcode - 1]) return std::nullopt;",
-    "    EventPayload payload{opcode};",
-    "    std::copy(input.begin(), input.end(), payload.begin() + 1);",
-    "    if (!GameDefinition::valid_payload(operations[opcode - 1], payload)) return std::nullopt;",
-    "    return payload;",
+    "    return GameDefinition::payload<event_payload_bytes>(operations[opcode - 1], input);",
     "}",
   ];
 }
 
 function cppClass(game: Game, environment: readonly Target[], legacy: boolean): string[] {
   const { name, code, singleton } = game.classInfo!;
-  const payloadWords = eventPayloadWords(game);
-  const application = `operations, bounds, ${payloadWords > 1 ? "event_payload_words" : "1"}, layout`;
+  const payloadBytes = eventPayloadBytes(game);
+  const application = `operations, bounds, ${payloadBytes > 1 ? "event_payload_bytes" : "1"}, layout`;
   const owned = ownedFields(game);
   const usesEnvironment = environment.some(target => target.ownerClass !== code);
   const from = (field: ScopedField) => field.ownerClass === code
@@ -873,7 +890,7 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
     ...cppSetup("setup_fields", owned),
     ...cppTables(game),
     `using GameDefinition = Game<${game.fields.length}, state_bytes>;`,
-    ...(payloadWords > 1 ? cppEventPayload(game, payloadWords) : []),
+    ...(payloadBytes > 1 ? cppEventPayload(payloadBytes) : []),
     "// The setup's words, one a field; bind_game lays them out in the state's bytes.",
     "struct InitialValues {",
     "    GameDefinition::Values fields;",
@@ -911,22 +928,27 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
       `    if (!matches_setup(${describe(target)}, initial.targets[${index}])) return false;`),
     "    return GameDefinition::pack(initial.fields, layout) && bind_game(initial).valid();",
     "}",
-    `inline constexpr std::size_t setup_word_count = ${game.fields.length + game.targets.length};`,
-    "constexpr bool resolve_initial_words(",
+    "// Each setup value as 4 bytes, little endian, fields then targets: the journal's setup prefix.",
+    `inline constexpr std::size_t setup_bytes = ${4 * (game.fields.length + game.targets.length)};`,
+    "constexpr Placement setup_value(std::size_t i) { return {.offset = static_cast<std::uint16_t>(4 * i), .width = 4}; }",
+    "constexpr bool resolve_setup(",
     "    const SetupContext& owner_context,",
     ...(usesEnvironment ? ["    const EnvironmentInitial& environment,"] : []),
-    "    std::span<FieldValue, setup_word_count> words) {",
+    "    std::span<std::uint8_t, setup_bytes> bytes) {",
     `    const auto initial = resolve_initial(owner_context${usesEnvironment ? ", environment" : ""});`,
     "    if (!initial) return false;",
-    "    auto position = std::copy(initial->fields.begin(), initial->fields.end(), words.begin());",
-    "    std::copy(initial->targets.begin(), initial->targets.end(), position);",
+    "    for (std::size_t i = 0; i < initial->fields.size(); ++i) store_value(bytes, setup_value(i), initial->fields[i]);",
+    "    for (std::size_t i = 0; i < initial->targets.size(); ++i)",
+    "        store_value(bytes, setup_value(initial->fields.size() + i), initial->targets[i]);",
     "    return true;",
     "}",
     "template<class ReplicaType>",
-    "bool install_initial_words(ReplicaType& replica, std::span<const FieldValue, setup_word_count> words) {",
+    "bool install_setup(ReplicaType& replica, std::span<const std::uint8_t, setup_bytes> bytes) {",
     "    InitialValues initial{};",
-    "    std::copy_n(words.begin(), initial.fields.size(), initial.fields.begin());",
-    "    std::copy_n(words.begin() + initial.fields.size(), initial.targets.size(), initial.targets.begin());",
+    "    for (std::size_t i = 0; i < initial.fields.size(); ++i)",
+    "        initial.fields[i] = static_cast<FieldValue>(load_value(bytes, setup_value(i)));",
+    "    for (std::size_t i = 0; i < initial.targets.size(); ++i)",
+    "        initial.targets[i] = static_cast<FieldValue>(load_value(bytes, setup_value(initial.fields.size() + i)));",
     "    return valid_initial(initial) && replica.initialize(bind_game(initial).initial, initial.targets);",
     "}",
     ...(legacy ? [
@@ -973,7 +995,7 @@ function cppClasses(games: Game[]): string {
   const environment = games[0].targets.filter(target => target.scope === "environment");
   const legacy = games.length === 1 && legacyClass(games[0]);
   return [
-    ...cppHeader(true, games.some(game => eventPayloadWords(game) > 1)),
+    ...cppHeader(true, games.some(game => eventPayloadBytes(game) > 1)),
     `inline constexpr bricks::tet::RootType required_root = bricks::tet::RootType::${games[0].requiredRoot === "full" ? "Full" : "Partial"};`,
     "constexpr bool can_host(bricks::tet::RootType capability) { return bricks::tet::supports_root(capability, required_root); }",
     "inline constexpr bool hard_root_features = bricks::tet::root_hard_features(required_root);",
@@ -1013,4 +1035,28 @@ function cppClasses(games: Game[]): string {
 function isUpdate(action: Action): action is Action & { kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" } {
   return action.kind === "add" || action.kind === "subtract" || action.kind === "subtractClamped" ||
     action.kind === "addClamped" || action.kind === "set";
+}
+
+/**
+ * Every global value of a class and every environment value, by code, with its width (state-layout.md#widths): the
+ * layout of publication frames' blocks (publications.md#frames): a class's own global fields and monotonic globals,
+ * and the environment's monotonic fields, which every class that writes one declares alike.
+ */
+function publishedValues(games: readonly Game[]): { code: number; width: number }[] {
+  const values = new Map<number, number>();
+  const add = (code: number, width: number) => {
+    if (values.has(code) && values.get(code) !== width) throw Error(`Published value ${code} has two widths`);
+    values.set(code, width);
+  };
+  for (const game of games) {
+    const own = (item: Field | Target) => !game.classInfo || item.ownerClass === game.classInfo.code;
+    const code = (item: Field | Target, index: number) => (item.ownerClass ?? 0) * 65536 + (item.fieldCode ?? index + 1);
+    game.fields.forEach((field, index) => {
+      if (field.scope === "global" && own(field)) add(code(field, index), fieldWidth(field));
+    });
+    game.targets.forEach((target, index) => {
+      if ((target.scope === "global" && own(target)) || target.scope === "environment") add(code(target, index), targetWidth(target));
+    });
+  }
+  return [...values].map(([code, width]) => ({ code, width })).sort((a, b) => a.code - b.code);
 }

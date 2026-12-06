@@ -21,9 +21,9 @@ using Chronicler = bricks::chronicler::Chronicler;
 using Payload = player::EventPayload;
 constexpr std::size_t operation_capacity = 12;
 using Replica = bayou::Replica<player::GameDefinition::State, Payload, 2, operation_capacity>;
-using Journal = bayou::NativeJournal<2, player::event_payload_words, 1024, player::setup_word_count>;
-using Link = bayou::OwnerLink<player::event_payload_words>;
-using Codec = bayou::PacketCodec<2, player::event_payload_words>;
+using Journal = bayou::NativeJournal<2, player::event_payload_bytes, 1024, player::setup_bytes>;
+using Link = bayou::OwnerLink<player::event_payload_bytes>;
+using Codec = bayou::PacketCodec<2, player::event_payload_bytes>;
 using Envelope = bayou::LinkEnvelope<>;
 constexpr std::uint8_t root = 1, a = 2, b = 3, c = 4;
 constexpr std::uint32_t run_epoch = 92;
@@ -109,16 +109,16 @@ struct History {
         require(replica->valid() &&
                     journal->recover(
                         *replica,
-                        [&](auto words) {
+                        [&](auto bytes) {
                             ++setup_resolutions;
                             const std::array row{bayou::SetupEntry{.key = 1, .value = 100}};
-                            return player::resolve_initial_words(
+                            return player::resolve_setup(
                                 bayou::SetupContext{.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(epoch.members[1])},
                                                     .run_seed = 21,
                                                     .row = row},
-                                words);
+                                bytes);
                         },
-                        player::install_initial_words<Replica>),
+                        player::install_setup<Replica>),
                 "recover owner link including setup");
         link = scheduler(epoch, local);
         require(link.observe(link.peer()), "compiled peer accepted");
@@ -230,7 +230,7 @@ struct Resident {
             if (!record || record->payload[0] != player::operation_fire)
                 continue;
 
-            const auto target = record->payload[player::captures_fire::input_word_target];
+            const auto target = bayou::load_value(record->payload, player::captures_fire::input_target);
             if (target >= a && target <= c && target != id)
                 return Shot{
                     .target = target, .damage = own.field(player::info::field_strength), .sequence = shot_cursor};
@@ -316,8 +316,8 @@ struct Resident {
     }
 
     bool evidence(const Payload& payload, std::uint32_t victim) {
-        const bayou::ReceiptReference reference{.owner = payload[incoming::input_word_attacker],
-                                                .sequence = payload[incoming::input_word_sequence]};
+        const bayou::ReceiptReference reference{.owner = bayou::load_value(payload, incoming::input_attacker),
+                                                .sequence = bayou::load_value(payload, incoming::input_sequence)};
         if (reference.owner == victim || !find(reference.owner))
             return false;
 
@@ -337,8 +337,8 @@ struct Resident {
         const auto& source = *find(reference.owner);
         const auto* fire = source.replica->operation({.origin = 1, .sequence = reference.sequence});
         return fire && fire->payload[0] == player::operation_fire &&
-               fire->payload[player::captures_fire::input_word_target] == victim &&
-               payload[incoming::input_word_damage] == source.field(player::info::field_strength);
+               bayou::load_value(fire->payload, player::captures_fire::input_target) == victim &&
+               bayou::load_value(payload, incoming::input_damage) == source.field(player::info::field_strength);
     }
 
     void receive_shot(const Packet& packet) {
@@ -348,12 +348,10 @@ struct Resident {
             return;
 
         auto& store = *history(id).replica;
-        std::array<std::uint32_t, player::event_payload_words - 1> inputs{};
-        inputs[incoming::input_word_attacker - 1] = packet.source.value;
-        inputs[incoming::input_word_damage - 1] = shot->damage;
-        inputs[incoming::input_word_sequence - 1] = shot->sequence;
-        const auto payload = player::pack_event_payload(player::operation_hit, inputs);
-        if (!payload)
+        auto payload = std::optional(player::EventPayload{player::operation_hit});
+        if (!bayou::store_value(*payload, incoming::input_attacker, packet.source.value) ||
+            !bayou::store_value(*payload, incoming::input_damage, shot->damage) ||
+            !bayou::store_value(*payload, incoming::input_sequence, shot->sequence))
             return;
 
         const auto frontier = store.progress().received[1];
@@ -361,8 +359,8 @@ struct Resident {
         for (std::uint32_t sequence = 1; sequence <= frontier; ++sequence) {
             const auto* record = store.operation({.origin = 1, .sequence = sequence});
             if (record && record->payload[0] == player::operation_hit &&
-                record->payload[incoming::input_word_attacker] == packet.source.value &&
-                record->payload[incoming::input_word_sequence] == shot->sequence) {
+                bayou::load_value(record->payload, incoming::input_attacker) == packet.source.value &&
+                bayou::load_value(record->payload, incoming::input_sequence) == shot->sequence) {
                 ++repeated_hits;
                 return;
             }
@@ -419,7 +417,7 @@ struct Resident {
         auto& own = history(id);
         const auto before = own.replica->progress();
         const auto payload =
-            player::pack_event_payload(player::operation_fire, std::array<std::uint32_t, 1>{event.target});
+            player::pack_event_payload(player::operation_fire, std::array<std::uint64_t, 1>{event.target});
         require(payload.has_value(), "valid target capture");
         const auto result = own.replica->submit(*payload, now);
         require((result == bayou::Result::Applied) == event.accepted, "canonical local health gates fire");

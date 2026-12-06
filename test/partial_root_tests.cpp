@@ -11,6 +11,7 @@
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/run_control.hpp"
+#include "support/payloads.hpp"
 
 #include <fstream>
 #include <functional>
@@ -26,7 +27,6 @@ namespace partial = bricks::tet::partial;
 using bricks::tet::Airtime;
 using bricks::tet::DeviceJournal;
 using Bytes = std::vector<std::uint8_t>;
-using Words = std::vector<std::uint32_t>;
 using Result = partial::RootPlay::Result;
 
 namespace {
@@ -63,34 +63,52 @@ template <class Source> std::optional<Bytes> sent(Source& source, std::uint64_t 
     return out;
 }
 
+/// Record layouts without a package: request and event 1 carry a u8; timeline event 2 a u8, a u16 and a u8, 3 a u8.
+struct Layouts {
+    using Entry = bayou::SessionGame::Entry;
+
+    std::optional<std::size_t> record_bytes(Entry, std::uint32_t code) const {
+        return code == 1 ? std::optional<std::size_t>(1) : std::nullopt;
+    }
+
+    std::optional<std::size_t> data_bytes(Entry entry, std::uint32_t type) const {
+        return entry == Entry::Request ? record_bytes(entry, type)
+               : type == 2             ? std::optional<std::size_t>(4)
+               : type == 3             ? std::optional<std::size_t>(1)
+                                       : std::nullopt;
+    }
+};
+
 void root_records() {
-    // A request that emitted, a root event, and a snapshot round-trip.
+    // A request that emitted, a root event, and a snapshot round-trip, their values at their widths.
+    const Layouts game;
     partial::RootRecord request{.owner = tet::max_device_id,
-                                .sequence = 0xffffffffu,
+                                .sequence = partial::max_request_sequence,
                                 .code = 1,
-                                .words = {1},
+                                .values = {1},
                                 .reads = {{.slot = 2, .value = 12}},
                                 .applied = true,
                                 .timeline_events = 40};
-    request.emitted = partial::TimelineEvent{.number = 40, .type = 2, .data = {7, 300, 1}};
+    request.emitted = partial::TimelineEvent{.number = 40, .type = 2, .data = tet::test::bytes({{7, 1}, {300, 2}, {1, 1}})};
     const auto bytes = *request.encode();
-    const auto back = partial::RootRecord::decode(bytes);
+    require(bytes.size() == 1 + 6 + 2 + 1 + 1 + 1 + (1 + 4) + 2 + 1 + 1 + 4, "a request record at its widths");
+    const auto back = partial::RootRecord::decode(bytes, game);
     require(partial::RootRecord::is(bytes) && back.owner == request.owner && back.sequence == request.sequence &&
-                back.words == request.words && back.reads == request.reads && back.applied &&
+                back.values == request.values && back.reads == request.reads && back.applied &&
                 back.emitted == request.emitted,
             "a request record");
 
     const partial::RootRecord event{
-        .kind = partial::RootRecord::event_kind, .code = 1, .words = {1}, .applied = true, .timeline_events = 40};
-    const auto decoded = partial::RootRecord::decode(*event.encode());
+        .kind = partial::RootRecord::event_kind, .code = 1, .values = {1}, .applied = true, .timeline_events = 40};
+    const auto decoded = partial::RootRecord::decode(*event.encode(), game);
     require(decoded.kind == event.kind && decoded.code == 1 && !decoded.emitted && decoded.timeline_events == 40,
             "an event");
 
     // A timeline event the timeline refused keeps its data, has no number and does not count.
     auto unpushed = event;
-    unpushed.emitted = partial::TimelineEvent{.type = 2, .data = {5}};
+    unpushed.emitted = partial::TimelineEvent{.type = 3, .data = {5}};
     unpushed.refused = true;
-    const auto kept = partial::RootRecord::decode(*unpushed.encode());
+    const auto kept = partial::RootRecord::decode(*unpushed.encode(), game);
     require(kept.refused && kept.emitted == unpushed.emitted && kept.emitted->number == 0 && !kept.pushed() &&
                 kept.timeline_events == 40,
             "a refused timeline event");
@@ -103,7 +121,7 @@ void root_records() {
             "a snapshot");
 
     // A corrupt owner count is refused before anything is allocated for it.
-    const Bytes corrupt{partial::RootSnapshot::kind, 0xff, 0xff, 0x7f, 0, 0, 0};
+    const Bytes corrupt{partial::RootSnapshot::kind, 0xff, 0xff, 0x1f, 0, 0, 0};
     bool refused = false;
 
     try {
@@ -112,11 +130,23 @@ void root_records() {
         refused = true;
     }
 
-    require(refused, "a snapshot claiming 2 million owners");
+    require(refused, "a snapshot claiming 65,535 owners");
 
-    // Encoding never throws: a record over its bound or with more than 255 words has no bytes.
-    partial::RootRecord huge{.words = Words(256, 1)};
-    require(!huge.encode(), "a record that cannot be encoded");
+    // Encoding never throws: a record past its bounds has no bytes; one with values its layout does not have reads
+    // back as malformed.
+    auto late = request;
+    late.sequence = partial::max_request_sequence + 1;
+    require(!late.encode(), "a sequence past its u16");
+    partial::RootRecord huge{.code = 1, .values = {1, 1}};
+    refused = false;
+
+    try {
+        partial::RootRecord::decode(*huge.encode(), game);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused, "values past the layout's");
 }
 
 constexpr std::uint32_t best = 131073, points = 131075;
@@ -129,15 +159,11 @@ const std::array slots{
 };
 
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
-        return mac;
+    bool has(std::uint64_t) const override {
+        return true;
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return std::nullopt;
-    }
-
-    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t) const override {
         return std::nullopt;
     }
 };
@@ -174,7 +200,7 @@ struct Root {
         partial::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
         frame.add(partial::StateFrame::Component{.owner = from, .slot = 2, .value = blue});
         Bytes bytes(tet::frame_bytes);
-        bytes.resize(*frame.write(bytes));
+        bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
         carrier->receive(from, bytes, 0);
     }
 
@@ -194,7 +220,7 @@ struct Root {
     std::uint32_t beacon() {
         const auto bytes = sent(*carrier, 0);
         require(bytes.has_value(), "a state frame");
-        return partial::StateFrame::read(*bytes)->sequence;
+        return partial::StateFrame::read(*bytes, carrier->lvars().widths())->sequence;
     }
 };
 
@@ -207,35 +233,35 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         Root root(load, flash, true);
         auto& play = *root.play;
         require(play.value(Open) == 1 && play.timeline_events() == 0, "a fresh root");
-        require(play.request_words()[1] == 1 && play.request_words()[2] == partial::undeclared, "claim takes one word");
+        require(play.request_bytes(1) == 1u && !play.request_bytes(2), "claim takes one value");
 
         // Two devices claim the blue win at once: the first wins, the second's guard is false but consumes its
         // sequence.
         root.hear(3, 12);
-        require(play.request(3, 1, 1, std::array{1u}) == Result::Applied, "the first claim");
-        require(play.request(4, 1, 1, std::array{1u}) == Result::Applied, "the second, journaled though refused");
+        require(play.request(3, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied, "the first claim");
+        require(play.request(4, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied, "the second, journaled though refused");
         require(play.value(Open) == 0 && play.timeline_events() == 1 && root.pushed == std::vector<std::uint32_t>{1},
                 "exactly one won");
-        require(play.timeline_event(1)->data == Words{7, 300, 1}, "won with its data");
+        require(play.timeline_event(1)->data == tet::test::bytes({{7, 2}, {300, 2}, {1, 1}}), "won with its data");
         require(root.drain_acks() == Acks{{.owner = 3, .sequence = 1}, {.owner = 4, .sequence = 1}},
                 "both acknowledged after their records");
 
         // Duplicates are acknowledged again; a gap drops the rest; data out of range are journaled as refused.
-        require(play.request(3, 1, 1, std::array{1u}) == Result::Duplicate &&
+        require(play.request(3, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Duplicate &&
                     root.drain_acks() == Acks{{.owner = 3, .sequence = 1}},
                 "a duplicate is acknowledged again");
-        require(play.request(3, 3, 1, std::array{1u}) == Result::Gap && play.applied(3) == 1, "a gap");
-        require(play.request(0, 1, 1, std::array{0u}) == Result::Refused &&
-                    play.request(tet::max_device_id + 1, 1, 1, std::array{0u}) == Result::Refused && root.acks.empty(),
+        require(play.request(3, 3, 1, std::array<std::uint8_t, 1>{1}) == Result::Gap && play.applied(3) == 1, "a gap");
+        require(play.request(0, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Refused &&
+                    play.request(tet::max_device_id + 1, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Refused && root.acks.empty(),
                 "an owner no ack can carry is refused");
-        require(play.request(5, 1, 1, std::array{2u}) == Result::Applied && play.applied(5) == 1 &&
+        require(play.request(5, 1, 1, std::array<std::uint8_t, 1>{2}) == Result::Applied && play.applied(5) == 1 &&
                     play.timeline_events() == 1,
                 "out-of-range data consume the sequence and do nothing");
 
         // A request frame: in order, stopping at a gap.
         partial::RequestFrame frame{.run = 5, .owner = 6, .first = 1};
-        frame.requests.add(1, std::array{0u});
-        frame.requests.add(1, std::array{1u});
+        frame.requests.add(1, std::array<std::uint8_t, 1>{0});
+        frame.requests.add(1, std::array<std::uint8_t, 1>{1});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes));
         require(play.receive(bytes) && play.applied(6) == 2, "a frame's requests in order");
@@ -261,13 +287,13 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     require(play.state() == before && play.timeline_events() == 2 && play.applied(3) == 1 && play.applied(6) == 2,
             "the same root after a restart");
     require(root.pushed.empty(), "replay does not push its timeline events again");
-    require(play.timeline_event(1)->data == Words{7, 300, 1} && play.timeline_event(2)->data == Words{0},
+    require(play.timeline_event(1)->data == tet::test::bytes({{7, 2}, {300, 2}, {1, 1}}) && play.timeline_event(2)->data == Bytes{0},
             "timeline events read back");
     const auto blue = *root.carrier->lvars().slot_of(points, 1);
     require(root.carrier->lvars().value(blue) == 0 && play.lvar(blue) == 12,
             "the winning claim read 12 blue points; the empty table reads no less");
-    require(play.request(4, 1, 1, std::array{1u}) == Result::Duplicate, "a duplicate after a restart");
-    require(play.request(7, 1, 1, std::array{1u}) == Result::Applied && play.timeline_events() == 2, "still closed");
+    require(play.request(4, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Duplicate, "a duplicate after a restart");
+    require(play.request(7, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied && play.timeline_events() == 2, "still closed");
 }
 
 void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
@@ -281,14 +307,14 @@ void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     {
         Root root(load, flash, true);
         root.hear(3, 12);
-        require(root.play->request(3, 1, 1, std::array{1u}) == Result::Applied && root.play->timeline_events() == 1,
+        require(root.play->request(3, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied && root.play->timeline_events() == 1,
                 "won");
 
         for (int i = 0; i < 40; ++i)
             require(root.play->input("award-red", {.now = 1, .game = 1}) == Result::Applied, "an award");
 
         for (std::uint32_t sequence = 1; sequence <= 260; ++sequence)
-            require(root.play->request(7, sequence, 1, std::array{0u}) == Result::Applied, "a refused claim");
+            require(root.play->request(7, sequence, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "a refused claim");
 
         for (int i = 0; i < 20; ++i)
             require(root.play->input("award-red", {.now = 2, .game = 2}) == Result::Applied, "an award after");
@@ -321,10 +347,10 @@ void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     // The floor of the winning claim's read is in the snapshot: the table is empty, the read is still 12.
     const auto blue = *root.carrier->lvars().slot_of(points, 1);
     require(root.carrier->lvars().value(blue) == 0 && play.lvar(blue) == 12, "LVar floors survive in the snapshot");
-    require(play.request(7, 260, 1, std::array{0u}) == Result::Duplicate &&
-                play.request(3, 1, 1, std::array{1u}) == Result::Duplicate,
+    require(play.request(7, 260, 1, std::array<std::uint8_t, 1>{0}) == Result::Duplicate &&
+                play.request(3, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Duplicate,
             "duplicates from before and after the snapshot");
-    require(play.request(7, 261, 1, std::array{0u}) == Result::Applied, "and the next one applies");
+    require(play.request(7, 261, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "and the next one applies");
 }
 
 /// A timeline event the timeline cannot take is refused alone: its record is journaled marked refused, the rule's
@@ -340,7 +366,7 @@ void refused_timeline_events(const std::function<std::unique_ptr<bayou::SessionG
         bool room = true;
         play.fits = [&](const partial::TimelineEvent&) { return room; };
         root.hear(3, 12);
-        require(play.request(3, 1, 1, std::array{1u}) == Result::Applied && play.timeline_events() == 1, "won, pushed");
+        require(play.request(3, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied && play.timeline_events() == 1, "won, pushed");
         root.drain_acks();
 
         room = false;
@@ -348,7 +374,7 @@ void refused_timeline_events(const std::function<std::unique_ptr<bayou::SessionG
         require(play.value(RefereeRed) == 5 && play.timeline_events() == 1 && play.refused() == 1 &&
                     root.pushed == std::vector<std::uint32_t>{1},
                 "the award applies; its timeline event is neither numbered nor pushed");
-        require(play.request(4, 1, 1, std::array{1u}) == Result::Applied &&
+        require(play.request(4, 1, 1, std::array<std::uint8_t, 1>{1}) == Result::Applied &&
                     root.drain_acks() == Acks{{.owner = 4, .sequence = 1}},
                 "requests are still applied and acknowledged");
 
@@ -356,7 +382,7 @@ void refused_timeline_events(const std::function<std::unique_ptr<bayou::SessionG
         require(play.input("award-red", {.now = 2, .game = 2}) == Result::Applied && play.timeline_events() == 2 &&
                     root.pushed.back() == 2 && play.refused() == 1,
                 "the next that fits is numbered next");
-        require(play.timeline_event(1)->data == Words{7, 300, 1} && play.timeline_event(2)->data == Words{0} &&
+        require(play.timeline_event(1)->data == tet::test::bytes({{7, 2}, {300, 2}, {1, 1}}) && play.timeline_event(2)->data == Bytes{0} &&
                     !play.timeline_event(3),
                 "only pushed timeline events read back");
         before = play.state();
@@ -367,14 +393,14 @@ void refused_timeline_events(const std::function<std::unique_ptr<bayou::SessionG
     require(root.play->state() == before && root.play->timeline_events() == 2 && root.play->refused() == 1 &&
                 root.pushed.empty(),
             "replay refuses the same timeline event again from its record, though the timeline would take it now");
-    require(root.play->timeline_event(2)->data == Words{0}, "and numbers the same");
+    require(root.play->timeline_event(2)->data == Bytes{0}, "and numbers the same");
 }
 
 /// Owner 3 sends 255 requests (claims for red, whose guard is false), so the next record is the 256th: a snapshot
 /// follows it.
 void fill_to_snapshot(Root& root) {
     for (std::uint32_t sequence = 1; sequence < partial::RootPlay::snapshot_records; ++sequence)
-        require(root.play->request(3, sequence, 1, std::array{0u}) == Result::Applied, "a request");
+        require(root.play->request(3, sequence, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "a request");
 }
 
 void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
@@ -385,14 +411,14 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         {
             Root root(load, flash, true);
             fill_to_snapshot(root);
-            require(root.play->request(4, 1, 1, std::array{0u}) == Result::Applied, "the 32nd record");
+            require(root.play->request(4, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "the 32nd record");
         }
 
         Root root(load, flash, false);
         require(root.play->replayed() == 0, "boot starts at the snapshot");
         require(root.play->applied(4) == 1, "the snapshotting request survives a restart");
-        require(root.play->request(4, 1, 1, std::array{0u}) == Result::Duplicate, "its retransmission is a duplicate");
-        require(root.play->request(4, 2, 1, std::array{0u}) == Result::Applied, "and the next one applies");
+        require(root.play->request(4, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Duplicate, "its retransmission is a duplicate");
+        require(root.play->request(4, 2, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "and the next one applies");
     }
 
     // Likewise a root event: the snapshot counts it, so recovery seeds the next event as the live root would.
@@ -420,11 +446,11 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
             Root root(load, flash, true);
 
             for (tet::DeviceId owner = first; owner <= tet::max_device_id; ++owner)
-                require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied, "each owner's request");
+                require(root.play->request(owner, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "each owner's request");
 
-            require(root.play->request(first - 1, 1, 1, std::array{0u}) == Result::Applied,
+            require(root.play->request(first - 1, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied,
                     "one owner more is welcome");
-            require(root.play->request(first, 2, 1, std::array{0u}) == Result::Applied, "known owners go on");
+            require(root.play->request(first, 2, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied, "known owners go on");
             state = root.play->state();
         }
 
@@ -435,14 +461,14 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         require(root.play->replayed() == 258 - partial::RootPlay::snapshot_records, "from the snapshot of 256 owners");
     }
 
-    // A snapshot that outgrows one journal record (about 580 devices on 4 KiB sectors, 7 B each) stops the root: the
+    // A snapshot that outgrows one journal record (about 500 devices, 8 B each) stops the root: the
     // journal keeps every record before it, and nothing more is acknowledged.
     {
         esp_partition_t flash(64 * 4096);
         Root root(load, flash, true);
         std::uint32_t owner = 200;
 
-        while (root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied)
+        while (root.play->request(owner, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied)
             ++owner;
 
         const auto owners = owner - 200;
@@ -451,8 +477,8 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         require(root.play->oversized() && root.play->full() && owners % partial::RootPlay::snapshot_records == 0 &&
                     owners > 500 && owners < 1000,
                 "the snapshot outgrew a record");
-        require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Full &&
-                    root.play->request(200, 1, 1, std::array{0u}) == Result::Duplicate && root.acks.empty(),
+        require(root.play->request(owner, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Full &&
+                    root.play->request(200, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Duplicate && root.acks.empty(),
                 "the root acknowledges nothing more, not even duplicates");
     }
 
@@ -466,7 +492,7 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         {
             DeviceJournal journal(&flash);
             const partial::RootRecord forged{
-                .owner = 3, .sequence = 1, .code = 1, .words = {1}, .reads = {{.slot = 2}}, .applied = true};
+                .owner = 3, .sequence = 1, .code = 1, .values = {1}, .reads = {{.slot = 2}}, .applied = true};
             require(journal.append(*forged.encode()).has_value(), "a forged record");
         }
 
@@ -487,13 +513,13 @@ void full_root(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     Root root(load, flash, true);
     std::uint32_t sequence = 1;
 
-    while (root.play->request(3, sequence, 1, std::array{0u}) == Result::Applied)
+    while (root.play->request(3, sequence, 1, std::array<std::uint8_t, 1>{0}) == Result::Applied)
         ++sequence;
 
     root.drain_acks();
     require(root.play->full() && sequence > 10, "the journal fills, and the root says so");
-    require(root.play->request(3, sequence, 1, std::array{0u}) == Result::Full &&
-                root.play->request(3, 1, 1, std::array{0u}) == Result::Duplicate && root.acks.empty(),
+    require(root.play->request(3, sequence, 1, std::array<std::uint8_t, 1>{0}) == Result::Full &&
+                root.play->request(3, 1, 1, std::array<std::uint8_t, 1>{0}) == Result::Duplicate && root.acks.empty(),
             "a full root acknowledges nothing, not even duplicates");
 }
 
@@ -507,7 +533,7 @@ void capacity(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         bool full = false;
 
         for (std::uint32_t owner = 3; owner < 23 && !full; ++owner) {
-            full = root.play->request(owner, sequence, 1, std::array{0u}) != Result::Applied;
+            full = root.play->request(owner, sequence, 1, std::array<std::uint8_t, 1>{0}) != Result::Applied;
             applied += !full;
         }
 
@@ -546,13 +572,13 @@ void ack_batch() {
     require(acks.empty() && !sent(acks, 0), "invalid owners are ignored");
 }
 
-partial::DataWords timeline_event_words() {
-    partial::DataWords out{};
-    out.fill(partial::undeclared);
-    out[1] = 1;
-    out[2] = 3;
-    return out;
+/// Timeline event 1 carries a u8, 2 a u8, a u16 and a u32.
+std::optional<std::size_t> timeline_event_bytes(std::uint8_t type) {
+    return type == 1 ? std::optional<std::size_t>(1) : type == 2 ? std::optional<std::size_t>(7) : std::nullopt;
 }
+
+/// Timeline event 2's data 7, 300 and 70,000 at their widths, little endian.
+const Bytes won_args{7, 44, 1, 112, 17, 1, 0};
 
 using bricks::tet::Register;
 using bricks::tet::RegisterPacket;
@@ -576,7 +602,7 @@ Register with_events(std::size_t events) {
     timeline._entries.push_back({.type = TimelineEntry::start, .time = 1'000});
 
     for (std::size_t i = 0; i < events; ++i)
-        timeline._entries.push_back({.type = 2, .time = 2'000 + i * 1'000, .args = {7, 300, 70'000}});
+        timeline._entries.push_back({.type = 2, .time = 2'000 + i * 1'000, .args = won_args});
 
     return state;
 }
@@ -591,7 +617,7 @@ void register_timeline() {
     const auto bytes = bricks::tet::encode(RegisterPacket{.state = state, .time = 50});
     const auto back = bricks::tet::decode_register_packet(bytes);
     require(back.state == state && back.time == 50, "a timeline with pauses and game events round-trips");
-    require(bytes.size() == 2 + 32 + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
+    require(bytes.size() == 1 + 32 + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
     require(state.timeline.game_events() == 3 && state.timeline.boundaries() == 3 && state.timeline.running(),
             "events and boundaries are counted apart");
     require(state.timeline.elapsed(3'000) == 2'000 && state.timeline.elapsed(5'000) == 2'500,
@@ -602,24 +628,23 @@ void register_timeline() {
         std::cout << "register with " << events << " timeline events (3 arguments each): " << size << " B\n";
     }
 
-    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == 2 + 32 + 1 + 3 + 10 * 10 + 8,
-            "ten events take 10 bytes each: type, a second's difference (2), the count and 1 + 2 + 3 bytes of arguments");
+    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == 1 + 32 + 1 + 3 + 10 * 11 + 8,
+            "ten events take 11 bytes each: type, a second's difference (2), the byte count and 1 + 2 + 4 bytes of "
+            "arguments at their widths");
 
-    // A timeline filled to its capacity is one datagram; one byte more is refused.
+    // A timeline filled to its capacity is one datagram; one byte more is refused. An event at the same time takes its
+    // type, a difference of 0, the byte count and its argument bytes: of six, so that over 127 entries take two bytes
+    // of the count, as the capacity assumes.
     Register full = with_events(0);
-    std::uint32_t pad = 0;
-
-    while (full.timeline.bytes() + 7 + 5 <= Timeline::capacity)
-        full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {0xffffffffu}});
 
     while (full.timeline.bytes() < Timeline::capacity) {
-        full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {pad}});
-        pad = pad * 128 + 127;
+        const auto left = Timeline::capacity - full.timeline.bytes();
+        auto size = std::min<std::size_t>(6, left - 3);
 
-        if (full.timeline.bytes() > Timeline::capacity) {
-            full.timeline._entries.pop_back();
-            full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {}});
-        }
+        if (const auto after = left - 3 - size; after == 1 || after == 2)
+            size -= 3;
+
+        full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = Bytes(size, 0xff)});
     }
 
     const auto widest = bricks::tet::encode(RegisterPacket{.state = full, .time = 1});
@@ -715,7 +740,7 @@ void timeline_flood() {
     root.poll(0);
     root.load_session(9, 1, 0);
     root.start(10);
-    const std::array args{7u, 300u, 70'000u};
+    const auto& args = won_args;
     std::uint64_t now = 20;
 
     for (; now < 2'000; now += 20)
@@ -732,10 +757,10 @@ void timeline_flood() {
     run(1'000);
     root.pause(now);
     run(2'000);
-    require(root.push(1, std::array{4u}, now), "an event while paused");
+    require(root.push(1, Bytes{4}, now), "an event while paused");
     run(2'000);
     root.start(now);
-    require(root.push(1, std::array{9u}, now), "and one right after the resume");
+    require(root.push(1, Bytes{9}, now), "and one right after the resume");
     const auto seq = root.state().seq;
 
     for (const auto end = now + 10'000; now < end; now += 20)
@@ -747,7 +772,7 @@ void timeline_flood() {
 
     Listener listener;
     partial::TimelineEvents events;
-    events.open(0, timeline_event_words(), listener.apply());
+    events.open(0, timeline_event_bytes, listener.apply());
     events.poll(timeline);
     require(listener.applied.size() == 3 && listener.applied[0].first == 1 && listener.applied[2].first == 3,
             "applied in order");
@@ -758,7 +783,7 @@ void timeline_flood() {
     // A replay, or a device that joins late, meets the same events at the same game times.
     Listener replay;
     partial::TimelineEvents again;
-    again.open(0, timeline_event_words(), replay.apply());
+    again.open(0, timeline_event_bytes, replay.apply());
     again.poll(pair.root.state().timeline);
     require(replay.applied == listener.applied, "the same numbers and game times on the root's copy");
 
@@ -766,7 +791,7 @@ void timeline_flood() {
     Listener late;
     late.refuse = true;
     partial::TimelineEvents resumed;
-    resumed.open(1, timeline_event_words(), late.apply());
+    resumed.open(1, timeline_event_bytes, late.apply());
     resumed.poll(timeline);
     late.refuse = false;
     resumed.poll(timeline);
@@ -782,8 +807,7 @@ void timeline_budget() {
     root.poll(0);
     root.load_session(9, 1, 0);
     root.start(10);
-    std::array<std::uint32_t, 40> args{};
-    args.fill(0xffffffffu); // 207 bytes an event at its widest time difference.
+    const Bytes args(200, 0xff); // 207 bytes an event at its widest time difference.
     std::size_t pushed = 0;
     std::uint64_t now = 20;
 
@@ -806,11 +830,11 @@ void timeline_budget() {
     // A push is owed once its record is journaled, so only the capacity refuses it, after a restart's pause too.
     std::size_t owed = 0;
 
-    while (root.push(1, std::array{1u}, now += 20))
+    while (root.push(1, Bytes{1}, now += 20))
         ++owed;
 
     const auto before = root.state();
-    require(!root.push(1, std::array{1u}, now += 20) && root.state() == before, "one over the capacity changes nothing");
+    require(!root.push(1, Bytes{1}, now += 20) && root.state() == before, "one over the capacity changes nothing");
     require(root.state().timeline.bytes() + 4 > Timeline::capacity, "refused only at the capacity");
     std::cout << "timeline budget: " << pushed << " events of 207 B fit, then one organizer pause and resume; then "
               << owed << " owed pushes to the capacity\n";
@@ -856,7 +880,7 @@ void timeline_flash() {
                   << " B, device " << pair.device_flash.bytes_written - device_before << " B\n";
     };
 
-    const std::array args{7u, 300u, 70'000u};
+    const auto& args = won_args;
     measure("50 game events", [&](Pair& pair, std::uint64_t now) {
         return pair.root.state().timeline.game_events() < 50 && pair.root.push(2, args, now);
     });
@@ -873,7 +897,7 @@ void timeline_flash() {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: partial_root_tests <package-v4-partial-golden.hex>");
+    require(argc == 2, "usage: partial_root_tests <package-partial-golden.hex>");
     root_records();
     ack_batch();
     register_timeline();

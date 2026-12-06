@@ -162,10 +162,10 @@ ${footer}`, async (project, dir) => {
 
 test("a pausable package records each event's creation time, refuses stable events and says so in its package byte", async () => {
   const game = scheduled([], [{ name: "full", predicate: 0, timed: true, apply: [], reconcile: [],
-    captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 21, payloadWord: 1 }] }]);
+    captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 87, payloadWord: 1 }] }]);
+  // The code and mark bytes, 87 u8 inputs and the u32 game time; pausable, the u32 creation time too.
   assert.deepEqual(deviceLimitProblems(game), []);
-  assert.match(deviceLimitProblems(game, true)[0].message,
-    /records 21 input words; a device accepts at most 20 \(23 payload words, one of them the event code, one its recorded game time, one its creation time\)/);
+  assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
   // The counter is global: a merge action writes global state only (remoteReconciliation "never").
   const counted = `import { DeviceClass, object, local, global, definePackage } from AUTHORING;
@@ -175,8 +175,8 @@ player.registerEvent("add", player.state.n.atLeast(0), add, add);
 `;
   const stable = `${counted}player.registerEvent("see", player.state.seen.add(1));
 `;
-  // magic, version, u16 name length, name, u32 revision, then the pause byte.
-  const pauseByte = (bytes: Buffer) => bytes[2 + 2 + bytes.readUInt16LE(2) + 4];
+  // magic, u16 name length, name, u32 revision, then the pause byte.
+  const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
 
   // Not pausable by default: no pause byte, and stable events are allowed.
   await scratch(`${stable}export default definePackage({ classes: [player] });\n`, async (project, dir) => {

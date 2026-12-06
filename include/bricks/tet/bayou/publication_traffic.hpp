@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/history_router.hpp"
+#include "bricks/tet/package.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,64 +16,39 @@
 namespace bricks::tet::bayou {
 
 /**
- * @brief One publication frame: values of one owner's fields of one scope, read at one revision of its history.
+ * @brief One publication frame: one owner's values of one scope at one revision, as one block.
  *
- * Global frames carry field values; environment frames carry the owner's history's cumulative
- * contributions to environment fields (its component, revision 0). A global value also carries the owner's game time
- * when it published it, which a rule's `observe.global` read records as the time it was heard. Codes are owner
- * class × 65536 + field code, in ascending order, so a frame holds each field at most once. See
- * tet/docs/publications.md.
+ * A global frame's block is the owner's class's global values, with the owner's game time when it published them; an
+ * environment frame's is one history's components of every environment field. The package lists both layouts
+ * (`PackageIndex::published`, codes ascending, each value at its width); the block runs to the frame's end with no code,
+ * width or count. A resident without the package keeps and passes frames on whole, by owner, kind and revision
+ * (tet/docs/publications.md#frames).
  */
 struct PublicationFrame {
     enum class Kind : std::uint8_t { Global = 2, Environment = 3 };
 
-    struct Entry {
-        std::uint32_t code = 0;
-        std::uint32_t value = 0;
-        std::uint32_t time = 0; ///< A global value's: the owner's game time when it published it; otherwise 0.
-        bool operator==(const Entry&) const = default;
-    };
-
     static constexpr std::uint8_t tag = 0xbc;
-    /// Tag, kind, epoch, owner, revision and count; then code, value and, in a global frame, the owner's game time per
-    /// entry, as varints of at most five bytes.
-    static constexpr std::size_t header_bytes = 1 + 1 + 5 + 5 + 5 + 1;
-    static constexpr std::size_t entry_bytes = 5 + 5 + 5;
-    static constexpr std::size_t max_entries = 16;
-    static_assert(header_bytes + max_entries * entry_bytes <= link_datagram_bytes,
-                  "a publication frame must fit one datagram");
 
     Kind kind = Kind::Global;
     std::uint32_t epoch = 0;
     std::uint32_t owner = 0;
     std::uint32_t revision = 0;
-    std::uint8_t count = 0;
-    std::array<Entry, max_entries> entries{};
-
-    std::span<const Entry> values() const {
-        return {entries.data(), count};
-    }
+    std::uint32_t time = 0; ///< A global frame's: the owner's game time when it published; otherwise 0.
+    std::span<const std::uint8_t> block{};
 
     std::optional<std::size_t> encode(std::span<std::uint8_t> output) const {
         detail::PacketWriter writer(output.first(std::min(output.size(), link_datagram_bytes)));
 
-        if (!valid())
+        if (owner == 0 || (kind != Kind::Global && kind != Kind::Environment))
             return std::nullopt;
 
-        bool fits = writer.byte(tag) && writer.byte(static_cast<std::uint8_t>(kind)) && writer.number(epoch) &&
-                    writer.number(owner) && writer.number(revision) && writer.byte(count);
-
-        for (const auto& entry : values())
-            fits = fits && writer.number(entry.code) && writer.number(entry.value) &&
-                   (kind != Kind::Global || writer.number(entry.time));
-
-        if (!fits)
-            return std::nullopt;
-
-        return writer.size();
+        const auto fits = writer.byte(tag) && writer.byte(static_cast<std::uint8_t>(kind)) && writer.number(epoch) &&
+                          writer.number(owner) && writer.number(revision) &&
+                          (kind != Kind::Global || writer.number(time)) && writer.bytes(block);
+        return fits ? std::optional(writer.size()) : std::nullopt;
     }
 
-    /// Empty for anything malformed: another tag, an unknown kind, too many entries, codes out of order, extra bytes.
+    /// Empty for another tag, an unknown kind or owner 0. The block is a view of `bytes`.
     static std::optional<PublicationFrame> decode(std::span<const std::uint8_t> bytes) {
         PublicationFrame frame;
         detail::PacketReader reader(bytes);
@@ -80,158 +56,17 @@ struct PublicationFrame {
         std::uint8_t kind = 0;
 
         if (!reader.byte(first) || first != tag || !reader.byte(kind) || !reader.number(frame.epoch) ||
-            !reader.number(frame.owner) || !reader.number(frame.revision) || !reader.byte(frame.count) ||
-            frame.count > max_entries)
+            !reader.number(frame.owner) || !reader.number(frame.revision))
             return std::nullopt;
 
         frame.kind = static_cast<Kind>(kind);
 
-        for (auto& entry : std::span(frame.entries).first(frame.count)) {
-            if (!reader.number(entry.code) || !reader.number(entry.value) ||
-                (frame.kind == Kind::Global && !reader.number(entry.time)))
-                return std::nullopt;
-        }
-
-        if (!reader.done() || !frame.valid())
+        if ((frame.kind != Kind::Global && frame.kind != Kind::Environment) || frame.owner == 0 ||
+            (frame.kind == Kind::Global && !reader.number(frame.time)))
             return std::nullopt;
 
+        frame.block = reader.rest();
         return frame;
-    }
-
-  private:
-    bool valid() const {
-        if (kind < Kind::Global || kind > Kind::Environment || owner == 0 || count == 0 || count > max_entries)
-            return false;
-
-        if (kind == Kind::Environment && revision != 0)
-            return false;
-
-        for (std::size_t i = 0; i < count; ++i) {
-            if (entries[i].code == 0 || (i && entries[i - 1].code >= entries[i].code) ||
-                (kind != Kind::Global && entries[i].time != 0))
-                return false;
-        }
-
-        return true;
-    }
-};
-
-/// One owner's field in a publication table.
-struct PublicationEntry {
-    std::uint32_t owner = 0; ///< Zero for a free slot.
-    std::uint32_t code = 0;
-    std::uint32_t value = 0;
-    std::uint32_t revision = 0;
-    std::uint32_t time = 0;  ///< A global value's: the owner's game time when it published it.
-    std::uint32_t heard = 0; ///< Local time it was last learnt, confirmed by a neighbour or sent, modulo 2^32.
-    bool pending = false;    ///< Learnt or found newer than a neighbour's: pass it on.
-};
-
-/// What joining a value into a publication table did.
-enum class PublicationMerge : std::uint8_t {
-    Learned, ///< The entry is new or newer than what was stored.
-    Same,    ///< Equal to what was stored.
-    Behind,  ///< Older than what was stored: whoever sent it lacks this resident's value.
-    Refused, ///< No free slot.
-};
-
-/**
- * @brief Fixed table of published values, one entry per owner and field code.
- *
- * Values join by the larger (revision, value) pair, so frames may be lost, repeated or reordered. Environment
- * components use revision 0 and join by maximum. Entries remember when they were last confirmed and whether they
- * should be passed on. Nothing is allocated. See tet/docs/publications.md for the sizes.
- */
-template <std::size_t Slots> class PublicationTable {
-  public:
-    using Entry = PublicationEntry;
-    using Merge = PublicationMerge;
-
-    /**
-     * @param evict_after_ms When set, an entry not heard for this long is free, and when the table is full the entry
-     * heard longest ago makes room. Otherwise entries stay and a new key is refused when the table is full.
-     */
-    explicit PublicationTable(std::optional<std::uint32_t> evict_after_ms = std::nullopt)
-        : m_evict_after_ms(evict_after_ms) {}
-
-    void clear() {
-        m_entries = {};
-    }
-
-    Merge merge(std::uint32_t owner, std::uint32_t code, std::uint32_t value, std::uint32_t revision,
-                std::uint64_t local_ms, std::uint32_t time = 0) {
-        const auto now = static_cast<std::uint32_t>(local_ms);
-        auto* entry = find(owner, code, local_ms);
-
-        if (!entry) {
-            entry = free_slot(local_ms);
-
-            if (!entry)
-                return Merge::Refused;
-
-            *entry = {.owner = owner, .code = code, .value = value, .revision = revision, .time = time, .heard = now};
-            return Merge::Learned;
-        }
-
-        if (std::pair(revision, value) < std::pair(entry->revision, entry->value))
-            return Merge::Behind;
-
-        const auto learned = std::pair(revision, value) != std::pair(entry->revision, entry->value);
-        entry->revision = revision;
-        entry->value = value;
-        entry->time = std::max(entry->time, time);
-        entry->heard = now;
-        return learned ? Merge::Learned : Merge::Same;
-    }
-
-    /// The live entry of an owner's field, or nothing.
-    const Entry* find(std::uint32_t owner, std::uint32_t code, std::uint64_t local_ms) const {
-        for (const auto& entry : m_entries) {
-            if (entry.owner == owner && entry.code == code && owner && live(entry, local_ms))
-                return &entry;
-        }
-
-        return nullptr;
-    }
-
-    Entry* find(std::uint32_t owner, std::uint32_t code, std::uint64_t local_ms) {
-        return const_cast<Entry*>(std::as_const(*this).find(owner, code, local_ms));
-    }
-
-    bool live(const Entry& entry, std::uint64_t local_ms) const {
-        return entry.owner &&
-               (!m_evict_after_ms || static_cast<std::uint32_t>(local_ms) - entry.heard <= *m_evict_after_ms);
-    }
-
-    std::span<Entry, Slots> entries() {
-        return m_entries;
-    }
-
-    std::span<const Entry, Slots> entries() const {
-        return m_entries;
-    }
-
-    std::size_t size(std::uint64_t local_ms) const {
-        return static_cast<std::size_t>(std::count_if(m_entries.begin(), m_entries.end(),
-                                                      [&](const auto& entry) { return live(entry, local_ms); }));
-    }
-
-  private:
-    std::optional<std::uint32_t> m_evict_after_ms;
-    std::array<Entry, Slots> m_entries{};
-
-    Entry* free_slot(std::uint64_t local_ms) {
-        Entry* oldest = nullptr;
-
-        for (auto& entry : m_entries) {
-            if (!live(entry, local_ms))
-                return &entry;
-
-            if (!oldest || entry.heard < oldest->heard)
-                oldest = &entry;
-        }
-
-        return m_evict_after_ms ? oldest : nullptr;
     }
 };
 
@@ -239,14 +74,16 @@ template <std::size_t Slots> class PublicationTable {
  * @brief Publications of a run: a traffic class of `HistoryRouter` that spreads scoped field values between residents.
  *
  * - **Global:** a resident publishes its own global fields when they change and every `refresh_ms`, with its history's
- *   publication revision. Every resident keeps what it learns and passes on what was new to it, so values cross several
- *   hops and walking residents. The larger revision wins (monotonic fields grow with it).
- * - **Environment:** each history's cumulative contribution to each environment field (its component) spreads like a
- *   global value and joins by maximum. A field's value is the session's start value joined with every component.
+ *   publication revision. Every resident keeps the latest frame of each owner and passes on what was new to it, so
+ *   values cross several hops and walking residents. The larger revision wins (monotonic fields grow with it).
+ * - **Environment:** each history's components of the environment fields spread the same way, at the history's
+ *   committed count, so that the owner's and the full root's copies of one history order alike. A field's value is the
+ *   session's start value joined with every history's component.
  *
- * Neighborhood values are not publications: they travel on each device's advertisement (`partial::StateCarrier`), under
- * either kind of root. Frames go to neighbours only. Time is the resident's local clock. See
- * tet/docs/publications.md.
+ * Frames are kept and passed on as they were heard; only a resident with the package reads values from them
+ * (`Run::layout`). Neighborhood values are not publications: they travel on each device's advertisement
+ * (`partial::StateCarrier`), under either kind of root. Frames go to neighbours only. Time is the resident's local
+ * clock. See tet/docs/publications.md.
  */
 class PublicationTraffic final : public HistoryRouter::Traffic {
   public:
@@ -284,23 +121,24 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         std::uint32_t epoch = 0;
         std::vector<Member> roster{};
         std::vector<SetupEntry> environment{}; ///< Start values the root resolved, by field code.
+        /// The package's published values, the blocks' layout; empty on a resident without the game.
+        std::vector<PackageIndex::Published> layout{};
         /// This resident's game time at a local time, stamped on the global values it publishes; none stamps 0.
         std::function<std::uint32_t(std::uint64_t local_ms)> game_time{};
     };
 
     /**
-     * A published value and the publisher's revision it was read at (0 for environment values); a global value also
-     * carries the owner's game time when it published it, 0 for this resident's own.
+     * A published value and the publisher's revision it was read at; a global value also carries the owner's game
+     * time when it published it, 0 for this resident's own.
      */
     struct Value {
-        std::uint32_t value = 0;
+        std::uint64_t value = 0;
         std::uint32_t revision = 0;
         std::uint32_t time = 0;
         bool operator==(const Value&) const = default;
     };
 
-    static constexpr std::size_t global_slots = 128;
-    static constexpr std::size_t environment_slots = 64;
+    static constexpr std::size_t slots = 128; ///< Frames kept: one per owner and kind.
     static constexpr std::uint32_t refresh_ms = 15'000;
 
     PublicationTraffic() = default;
@@ -318,17 +156,13 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         m_run = {};
         m_sources.clear();
         m_lattices.clear();
-        m_global.clear();
-        m_environment.clear();
-        m_refresh_cursor = 0;
+        m_stored.clear();
+        m_cursor = 0;
         m_next_refresh.reset();
     }
 
     /// Adds a history to publish from; it must outlive the run.
     void add(Source source) {
-        std::sort(source.fields.begin(), source.fields.end(),
-                  [](const auto& a, const auto& b) { return a.code < b.code; });
-
         for (const auto& field : source.fields) {
             if (field.kind == Kind::Environment && !lattice(field.code))
                 m_lattices.push_back({.code = field.code, .lattice = field.lattice});
@@ -339,10 +173,24 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
     /// The latest global value of `owner`'s field this resident knows.
     std::optional<Value> global(std::uint32_t owner, std::uint32_t code) const {
-        if (const auto own = live(owner, code, Kind::Global))
-            return own;
+        if (const auto* publisher = own_source(owner)) {
+            for (const auto& field : publisher->source.fields) {
+                if (field.code == code && field.kind == Kind::Global)
+                    return Value{.value = read(*publisher->source.history, field),
+                                 .revision = publisher->source.history->replica().publication_revision()};
+            }
 
-        return stored(m_global, owner, code, 0);
+            return std::nullopt;
+        }
+
+        const auto* member = find_member(owner);
+        const auto frame = member && code >> 16 == member->class_id ? kept(owner, Kind::Global) : std::nullopt;
+        const auto value = frame ? value_at(*frame, code) : std::nullopt;
+
+        if (!value)
+            return std::nullopt;
+
+        return Value{.value = *value, .revision = frame->revision, .time = frame->time};
     }
 
     /**
@@ -359,9 +207,9 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
         std::uint64_t sum = baseline->value;
 
-        for (const auto& entry : m_environment.entries()) {
-            if (entry.owner && entry.code == code)
-                sum += entry.value;
+        for (const auto& stored : m_stored) {
+            if (stored.kind == Kind::Environment)
+                sum += component(stored.owner, code).value_or(0);
         }
 
         if (*kind == Lattice::Flag)
@@ -372,10 +220,11 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
     /// The environment component of one owner's history this resident knows, or nothing.
     std::optional<std::uint32_t> component(std::uint32_t owner, std::uint32_t code) const {
-        if (const auto* entry = m_environment.find(owner, code, 0))
-            return entry->value;
+        const auto frame = kept(owner, Kind::Environment);
+        const auto value = frame ? value_at(*frame, code) : std::nullopt;
 
-        return std::nullopt;
+        // A component is at most a u32 (`read`).
+        return value ? std::optional(static_cast<std::uint32_t>(*value)) : std::nullopt;
     }
 
     bool receive(std::uint64_t, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) override {
@@ -387,36 +236,26 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         if (!m_open || !frame || frame->epoch != m_run.epoch)
             return true;
 
-        const auto* member = find_member(frame->owner);
-
-        if (!member || !acceptable(*frame, *member)) {
+        if (!find_member(frame->owner)) {
             ++_rejected;
             return true;
         }
 
         ++_received;
 
-        switch (frame->kind) {
-        case Kind::Global:
-            if (auto* own = own_source(frame->owner)) {
-                // A neighbour holds an older view of this resident's own values: publish them again.
-                if (frame->revision < own->source.history->replica().publication_revision())
-                    own->outbox.dirty = true;
+        // A neighbour holds an older view of this resident's own values: publish them again.
+        if (auto* own = own_source(frame->owner); own && frame->kind == Kind::Global) {
+            if (frame->revision < own->source.history->replica().publication_revision())
+                own->outbox.dirty = true;
 
-                break;
-            }
-
-            join(m_global, *frame, local_ms);
-            break;
-        case Kind::Environment:
-            join(m_environment, *frame, local_ms);
-            break;
+            return true;
         }
 
+        keep(*frame, bytes, local_ms);
         return true;
     }
 
-    /// Own changed values first, then values learnt from others, then refreshes.
+    /// Own changed values first, then frames learnt from others, then refreshes.
     std::optional<std::size_t> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
         if (!m_open)
             return std::nullopt;
@@ -440,24 +279,22 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     }
 
     std::size_t _sent = 0;      ///< Frames of this resident's own global values.
-    std::size_t _forwarded = 0; ///< Frames of stored global values and environment components.
+    std::size_t _forwarded = 0; ///< Frames kept from others or of environment components, passed on or refreshed.
     std::size_t _received = 0;  ///< Frames accepted.
-    std::size_t _rejected = 0;  ///< Frames of unknown owners, or of wrong classes or codes.
-    std::size_t _refused = 0;   ///< Values dropped because a table was full.
+    std::size_t _rejected = 0;  ///< Frames of owners not in the setup.
+    std::size_t _refused = 0;   ///< Frames dropped because all `slots` were taken.
 
   private:
-    /// When a group of this resident's own fields was last sent and what it held.
+    /// This resident's own global values as last read, and when they were last sent.
     struct Outbox {
-        std::uint32_t digest = 0;
-        std::uint32_t revision = 0;
+        std::vector<std::uint8_t> block{};
         std::optional<std::uint64_t> sent{};
-        std::size_t cursor = 0; ///< First field of the next frame when the group needs several.
         bool dirty = true;
     };
 
     struct Publisher {
         Source source;
-        Outbox outbox{}; ///< Its global values.
+        Outbox outbox{};
     };
 
     struct EnvironmentLattice {
@@ -465,18 +302,24 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         Lattice lattice;
     };
 
-    using GlobalTable = PublicationTable<global_slots>;
-    using EnvironmentTable = PublicationTable<environment_slots>;
+    /// The latest frame of one owner and kind, as heard.
+    struct Stored {
+        std::uint32_t owner = 0;
+        Kind kind = Kind::Global;
+        std::uint32_t revision = 0;
+        std::uint32_t heard = 0; ///< Local time it was last learnt, confirmed by a neighbour or sent, modulo 2^32.
+        bool pending = false;    ///< Learnt or found newer than a neighbour's: pass it on.
+        std::vector<std::uint8_t> bytes{};
+    };
 
     Run m_run{};
     bool m_open = false;
     std::vector<Publisher> m_sources;
     std::vector<EnvironmentLattice> m_lattices;
-    GlobalTable m_global;
-    EnvironmentTable m_environment;
-    std::size_t m_refresh_cursor = 0;            ///< Stored entry the next refresh looks at first.
-    std::optional<std::uint64_t> m_next_refresh; ///< Local time of the next refresh of stored values.
-    bool m_forward_global = true;                ///< Which table passes on first next time.
+    std::vector<Stored> m_stored;
+    std::vector<std::uint8_t> m_block;           ///< Scratch for a block being read from a history.
+    std::size_t m_cursor = 0;                    ///< Stored frame the next forward or refresh looks at first.
+    std::optional<std::uint64_t> m_next_refresh; ///< Local time of the next refresh of stored frames.
 
     const Member* find_member(std::uint32_t owner) const {
         for (const auto& member : m_run.roster) {
@@ -501,17 +344,9 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
                            [&](const auto& entry) { return entry.key == code; });
     }
 
-    /// Fields belong to the owner's class.
-    bool acceptable(const PublicationFrame& frame, const Member& member) const {
-        for (const auto& entry : frame.values()) {
-            const auto ok = frame.kind == Kind::Environment ? environment_code(entry.code)
-                                                            : !member.class_id || entry.code >> 16 == member.class_id;
-
-            if (!ok)
-                return false;
-        }
-
-        return true;
+    /// Whether published value `code` is in a block of `kind`: the environment's, or class `class_id`'s globals.
+    bool in_block(std::uint32_t code, Kind kind, std::uint32_t class_id) const {
+        return environment_code(code) ? kind == Kind::Environment : kind == Kind::Global && code >> 16 == class_id;
     }
 
     Publisher* own_source(std::uint32_t owner) {
@@ -527,36 +362,44 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return const_cast<PublicationTraffic*>(this)->own_source(owner);
     }
 
-    /// One of this resident's own values, read from its history.
-    std::optional<Value> live(std::uint32_t owner, std::uint32_t code, Kind kind) const {
-        const auto* publisher = own_source(owner);
+    Stored* find(std::uint32_t owner, Kind kind) {
+        const auto at = std::find_if(m_stored.begin(), m_stored.end(),
+                                     [&](const Stored& stored) { return stored.owner == owner && stored.kind == kind; });
+        return at == m_stored.end() ? nullptr : &*at;
+    }
 
-        if (!publisher)
-            return std::nullopt;
+    /// The frame of `owner` and `kind` this resident keeps, decoded.
+    std::optional<PublicationFrame> kept(std::uint32_t owner, Kind kind) const {
+        const auto* stored = const_cast<PublicationTraffic*>(this)->find(owner, kind);
+        return stored ? PublicationFrame::decode(stored->bytes) : std::nullopt;
+    }
 
-        for (const auto& field : publisher->source.fields) {
-            if (field.code == code && field.kind == kind)
-                return Value{.value = read(*publisher->source.history, field),
-                             .revision = publisher->source.history->replica().publication_revision()};
+    /// Value `code` in `frame`'s block, at the package's layout; nothing if the block is not the layout's size.
+    std::optional<std::uint64_t> value_at(const PublicationFrame& frame, std::uint32_t code) const {
+        std::uint16_t offset = 0;
+        std::optional<Placement> at;
+
+        for (const auto& value : m_run.layout) {
+            if (!in_block(value.code, frame.kind, code >> 16))
+                continue;
+
+            if (value.code == code)
+                at = Placement{.offset = offset, .width = value.width};
+
+            offset = static_cast<std::uint16_t>(offset + value.width);
         }
 
-        return std::nullopt;
+        if (!at || offset != frame.block.size())
+            return std::nullopt;
+
+        return load_value(frame.block, *at);
     }
 
-    template <class Table>
-    static std::optional<Value> stored(const Table& table, std::uint32_t owner, std::uint32_t code,
-                                       std::uint64_t local_ms) {
-        if (const auto* entry = table.find(owner, code, local_ms))
-            return Value{.value = entry->value, .revision = entry->revision, .time = entry->time};
-
-        return std::nullopt;
-    }
-
-    static std::uint32_t read(const OwnerSession& history, const Field& field) {
+    static std::uint64_t read(const OwnerSession& history, const Field& field) {
         const auto& replica = history.replica();
 
         if (!field.target)
-            return static_cast<std::uint32_t>(load_value(replica.view(), field.place));
+            return load_value(replica.view(), field.place);
 
         if (field.kind != Kind::Environment)
             return replica.stable_value(field.index).value_or(0);
@@ -570,245 +413,161 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
     }
 
-    template <class Merge> void count(Merge merge) {
-        if (merge == Merge::Refused)
-            ++_refused;
+    /// `source`'s block of `kind` into `m_block`: each value the package lists for it, 0 for one the history lacks.
+    void read_block(const Source& source, Kind kind) {
+        const auto* member = find_member(source.owner);
+        m_block.clear();
+
+        for (const auto& value : m_run.layout) {
+            if (!member || !in_block(value.code, kind, member->class_id))
+                continue;
+
+            const auto field = std::find_if(source.fields.begin(), source.fields.end(),
+                                            [&](const Field& item) { return item.code == value.code; });
+            const auto at = static_cast<std::uint16_t>(m_block.size());
+            m_block.resize(at + value.width);
+            store_value(m_block, {.offset = at, .width = value.width},
+                        field == source.fields.end() ? 0 : read(*source.history, *field));
+        }
     }
 
     /**
-     * Joins a stored kind: news is passed on once and an older frame is answered. An equal one only postpones this
-     * resident's refresh of it: the neighbour who sent it may not reach everyone this resident reaches, so it does not
-     * cancel passing news on.
+     * Keeps a frame newer than the one of its owner and kind: it is passed on once. An older one is answered. An equal
+     * one replaces the kept one, as its game time at publishing may be later, and only postpones this resident's
+     * refresh of it: the neighbour who sent it may not reach everyone this resident reaches, so it does not cancel
+     * passing news on.
      */
-    template <class Table> void join(Table& table, const PublicationFrame& frame, std::uint64_t local_ms) {
-        using Merge = typename Table::Merge;
+    void keep(const PublicationFrame& frame, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        const auto now = static_cast<std::uint32_t>(local_ms);
+        auto* stored = find(frame.owner, frame.kind);
 
-        for (const auto& item : frame.values()) {
-            const auto merge = table.merge(frame.owner, item.code, item.value, frame.revision, local_ms, item.time);
-            count(merge);
-
-            if (merge == Merge::Refused)
-                continue;
-
-            if (merge != Merge::Same)
-                table.find(frame.owner, item.code, local_ms)->pending = true;
+        if (stored && frame.revision < stored->revision) {
+            stored->pending = true;
+            return;
         }
+
+        if (stored && frame.revision == stored->revision) {
+            stored->heard = now;
+            stored->bytes.assign(bytes.begin(), bytes.end());
+            return;
+        }
+
+        if (!stored && m_stored.size() == slots) {
+            ++_refused;
+            return;
+        }
+
+        if (!stored)
+            stored = &m_stored.emplace_back(Stored{.owner = frame.owner, .kind = frame.kind});
+
+        stored->revision = frame.revision;
+        stored->heard = now;
+        stored->pending = true;
+        stored->bytes.assign(bytes.begin(), bytes.end());
     }
 
-    /// Notes changes of this resident's own values and joins its histories' environment components.
+    /// Notes changes of this resident's own global values and keeps its histories' environment components.
     void read_sources(std::uint64_t local_ms) {
         for (auto& publisher : m_sources) {
             const auto& source = publisher.source;
-            const auto revision = source.history->replica().publication_revision();
+            const auto& replica = source.history->replica();
 
-            // A view still being rebuilt is read once it is complete; reading it now would execute the whole
-            // rebuild outside the history's per-poll budget.
-            const bool settled = source.history->replica().current();
+            // A view still being rebuilt is read once it is complete; reading it now would execute the whole rebuild
+            // outside the history's per-poll budget.
+            if (source.own && replica.current()) {
+                read_block(source, Kind::Global);
 
-            if (auto& outbox = publisher.outbox; source.own && settled) {
-                const auto current = digest(source, Kind::Global);
-
-                if (current != outbox.digest) {
-                    outbox.digest = current;
-                    outbox.revision = revision;
-                    outbox.dirty = true;
-                    outbox.cursor = 0;
+                if (m_block != publisher.outbox.block) {
+                    publisher.outbox.block = m_block;
+                    publisher.outbox.dirty = true;
                 }
             }
 
-            for (const auto& field : source.fields) {
-                if (field.kind != Kind::Environment)
-                    continue;
+            const auto* stored = find(source.owner, Kind::Environment);
+            const auto revision = replica.committed_count();
+            const auto publishes = std::any_of(source.fields.begin(), source.fields.end(),
+                                               [](const Field& field) { return field.kind == Kind::Environment; });
 
-                const auto value = read(*source.history, field);
-
-                if (!value)
-                    continue;
-
-                const auto merge = m_environment.merge(source.owner, field.code, value, 0, local_ms);
-                count(merge);
-
-                if (merge == EnvironmentTable::Merge::Learned)
-                    m_environment.find(source.owner, field.code, local_ms)->pending = true;
-            }
-        }
-    }
-
-    /// FNV-1a over the codes and values of one kind; a change marks the group for sending.
-    static std::uint32_t digest(const Source& source, Kind kind) {
-        std::uint32_t value = 0x811c9dc5u;
-        bool any = false;
-
-        for (const auto& field : source.fields) {
-            if (field.kind != kind)
+            // Nothing committed yet: every component is 0.
+            if (!publishes || revision == 0 || (stored && stored->revision >= revision))
                 continue;
 
-            any = true;
+            read_block(source, Kind::Environment);
+            std::array<std::uint8_t, link_datagram_bytes> bytes{};
+            const PublicationFrame frame{
+                .kind = Kind::Environment, .epoch = m_run.epoch, .owner = source.owner, .revision = revision, .block = m_block};
 
-            for (const auto word : {field.code, read(*source.history, field)}) {
-                for (unsigned shift = 0; shift < 32; shift += 8)
-                    value = (value ^ ((word >> shift) & 0xff)) * 0x01000193u;
-            }
+            if (const auto size = frame.encode(bytes))
+                keep(frame, std::span(bytes).first(*size), local_ms);
         }
-
-        return any ? value : 0;
     }
 
-    /// This resident's own global values: `changed` sends groups whose values changed; otherwise they are republished
-    /// every `refresh_ms`.
+    /// This resident's own global values: `changed` sends them when they changed; otherwise they are republished every
+    /// `refresh_ms`.
     std::optional<std::size_t> publish(std::uint64_t local_ms, std::span<std::uint8_t> output, bool changed) {
         for (auto& publisher : m_sources) {
-            // Own values wait while the view is being rebuilt, as in `read_sources`.
-            if (!publisher.source.own || !publisher.source.history->replica().current())
-                continue;
-
-            const auto& outbox = publisher.outbox;
+            const auto& source = publisher.source;
+            auto& outbox = publisher.outbox;
             const auto due = changed ? outbox.dirty : !outbox.sent || local_ms - *outbox.sent >= refresh_ms;
 
-            if (!outbox.digest || !due)
+            // Own values wait while the view is being rebuilt, as in `read_sources`.
+            if (!source.own || !source.history->replica().current() || outbox.block.empty() || !due)
                 continue;
 
-            if (const auto sent = send_own(publisher, local_ms, output)) {
+            const PublicationFrame frame{.kind = Kind::Global,
+                                         .epoch = m_run.epoch,
+                                         .owner = source.owner,
+                                         .revision = source.history->replica().publication_revision(),
+                                         .time = m_run.game_time ? m_run.game_time(local_ms) : 0,
+                                         .block = outbox.block};
+
+            if (const auto bytes = frame.encode(output)) {
+                outbox.dirty = false;
+                outbox.sent = local_ms;
                 ++_sent;
-                return sent;
+                return bytes;
             }
         }
 
         return std::nullopt;
     }
 
-    std::optional<std::size_t> send_own(Publisher& publisher, std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        const auto& source = publisher.source;
-        auto& outbox = publisher.outbox;
-        PublicationFrame frame{.kind = Kind::Global,
-                               .epoch = m_run.epoch,
-                               .owner = source.owner,
-                               .revision = source.history->replica().publication_revision()};
-        std::size_t seen = 0;
-        std::size_t next = 0;
-
-        for (const auto& field : source.fields) {
-            if (field.kind != Kind::Global)
-                continue;
-
-            if (seen++ < outbox.cursor)
-                continue;
-
-            if (frame.count == PublicationFrame::max_entries) {
-                next = seen - 1;
-                break;
-            }
-
-            const auto time = m_run.game_time ? m_run.game_time(local_ms) : 0;
-            frame.entries[frame.count++] = {.code = field.code, .value = read(*source.history, field), .time = time};
-        }
-
-        const auto bytes = frame.encode(output);
-
-        if (!bytes)
-            return std::nullopt;
-
-        // The group is clean once its last frame went out.
-        outbox.cursor = next;
-        outbox.dirty = outbox.dirty && next != 0;
-        outbox.sent = local_ms;
-        return bytes;
-    }
-
-    /// Stored global values and environment components that were new to this resident, or newer than a neighbour's.
+    /// A kept frame that was new to this resident, or newer than a neighbour's.
     std::optional<std::size_t> forward(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        for (const bool global : {m_forward_global, !m_forward_global}) {
-            const auto sent = global ? send_stored(m_global, Kind::Global, local_ms, output, true)
-                                     : send_stored(m_environment, Kind::Environment, local_ms, output, true);
-
-            if (sent) {
-                m_forward_global = !global;
-                ++_forwarded;
-                return sent;
-            }
-        }
-
-        return std::nullopt;
+        return send([](const Stored& stored, std::uint32_t) { return stored.pending; }, local_ms, output);
     }
 
-    /// Every `refresh_ms`, one owner's stored values that no neighbour has confirmed lately, in turn.
+    /// Every `refresh_ms`, one kept frame that no neighbour has confirmed lately, in turn.
     std::optional<std::size_t> refresh(std::uint64_t local_ms, std::span<std::uint8_t> output) {
         if (m_next_refresh && local_ms < *m_next_refresh)
             return std::nullopt;
 
         m_next_refresh = local_ms + refresh_ms;
-        constexpr auto slots = global_slots + environment_slots;
+        return send([](const Stored& stored, std::uint32_t now) { return now - stored.heard >= refresh_ms; }, local_ms,
+                    output);
+    }
 
-        for (std::size_t offset = 0; offset < slots; ++offset) {
-            const auto index = (m_refresh_cursor + offset) % slots;
-            const bool global = index < global_slots;
-            const auto& entry = global ? m_global.entries()[index] : m_environment.entries()[index - global_slots];
-            const auto quiet = static_cast<std::uint32_t>(local_ms) - entry.heard >= refresh_ms;
+    /// The first kept frame from the cursor on that `due` picks, as it was heard; it counts as heard now.
+    template <class Due>
+    std::optional<std::size_t> send(Due&& due, std::uint64_t local_ms, std::span<std::uint8_t> output) {
+        const auto now = static_cast<std::uint32_t>(local_ms);
 
-            if (!entry.owner || !quiet)
+        for (std::size_t offset = 0; offset < m_stored.size(); ++offset) {
+            const auto index = (m_cursor + offset) % m_stored.size();
+            auto& stored = m_stored[index];
+
+            if (!due(stored, now) || stored.bytes.size() > output.size())
                 continue;
 
-            m_refresh_cursor = (index + 1) % slots;
-            const auto sent = global
-                                  ? send_stored(m_global, Kind::Global, local_ms, output, false, entry.owner)
-                                  : send_stored(m_environment, Kind::Environment, local_ms, output, false, entry.owner);
-
-            if (sent) {
-                ++_forwarded;
-                return sent;
-            }
+            std::ranges::copy(stored.bytes, output.begin());
+            stored.pending = false;
+            stored.heard = now;
+            m_cursor = (index + 1) % m_stored.size();
+            ++_forwarded;
+            return stored.bytes.size();
         }
 
         return std::nullopt;
-    }
-
-    /**
-     * One frame of stored entries of one owner at one revision: the first pending entry's owner when `pending`,
-     * otherwise `owner`'s. The entries sent count as heard now.
-     */
-    template <class Table>
-    std::optional<std::size_t> send_stored(Table& table, Kind kind, std::uint64_t local_ms,
-                                           std::span<std::uint8_t> output, bool pending, std::uint32_t owner = 0) {
-        const typename Table::Entry* first = nullptr;
-
-        for (const auto& entry : table.entries()) {
-            if (entry.owner && (pending ? entry.pending : entry.owner == owner)) {
-                first = &entry;
-                break;
-            }
-        }
-
-        if (!first)
-            return std::nullopt;
-
-        PublicationFrame frame{.kind = kind, .epoch = m_run.epoch, .owner = first->owner, .revision = first->revision};
-        std::array<typename Table::Entry*, PublicationFrame::max_entries> chosen{};
-
-        for (auto& entry : table.entries()) {
-            if (frame.count == PublicationFrame::max_entries)
-                break;
-
-            if (entry.owner != frame.owner || entry.revision != frame.revision || (pending && !entry.pending))
-                continue;
-
-            chosen[frame.count] = &entry;
-            frame.entries[frame.count++] = {
-                .code = entry.code, .value = entry.value, .time = kind == Kind::Global ? entry.time : 0};
-        }
-
-        std::sort(frame.entries.begin(), frame.entries.begin() + frame.count,
-                  [](const auto& a, const auto& b) { return a.code < b.code; });
-        const auto bytes = frame.encode(output);
-
-        if (!bytes)
-            return std::nullopt;
-
-        for (auto* entry : std::span(chosen).first(frame.count)) {
-            entry->pending = false;
-            entry->heard = static_cast<std::uint32_t>(local_ms);
-        }
-
-        return bytes;
     }
 };
 

@@ -47,18 +47,14 @@ constexpr std::uint8_t storm = 1;
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
 enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
 
-/// Owners 3 to 5 play chargers; a charger's word 0 is `open`.
+/// Owners 3 to 5 play chargers.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
-        return mac >= 3 && mac <= 5 ? std::optional(mac) : std::nullopt;
+    bool has(std::uint64_t mac) const override {
+        return mac >= 3 && mac <= 5;
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return 1;
-    }
-
-    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t index) const override {
-        return index == 0 ? std::optional(open) : std::nullopt;
     }
 };
 
@@ -94,8 +90,7 @@ struct Resident {
     partial::Outbox outbox;
     std::unique_ptr<Play> play;
 
-    /// Boots the pack; `sensors` null boots it without hardware, so any poll would fail. Its ticks merge if `merging`,
-    /// and a `C` record carries the device clock plus 500 s as the session clock.
+    /// Boots the pack; `sensors` null boots it without hardware, so any poll would fail. Its ticks merge if `merging`.
     Resident(const std::function<std::unique_ptr<bayou::SessionGame>()>& load, esp_partition_t& flash, bool fresh,
              const tet::Sensors* sensors, bool merging = false) {
         game = load();
@@ -104,14 +99,16 @@ struct Resident {
         if (fresh)
             require(journal->start_run(Bytes{1}), "a run starts");
 
-        const partial::Neighborhood::Plan chargers{
-            .capacity = 3, .width = 1, .leave_ms = {0, 4000, 0}, .thresholds = {.touch = -31, .near = -33}};
+        // A charger's beacon is its `open`, here a u32.
+        const partial::Neighborhood::Plan chargers{.capacity = 3,
+                                                   .leave_ms = {0, 4000, 0},
+                                                   .fields = {{}, {{.code = open, .width = 4, .min = 0}}, {}},
+                                                   .thresholds = {.touch = -31, .near = -33}};
         carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
                                                           partial::StateCarrier::Plan{.neighbors = chargers});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         play->interactions().sensors = sensors;
         play->merging = merging;
-        play->clock = [](std::uint64_t now) { return static_cast<std::uint32_t>(now + 500'000); };
         play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
     }
 
@@ -124,15 +121,14 @@ struct Resident {
         return play->value(word);
     }
 
-    /// The code and words of every `E` record, oldest first.
-    std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> events() const {
-        std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> out;
-        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
+    /// The code and values of every `E` record, oldest first.
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> events() const {
+        std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> out;
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] == partial::LocalRecords::event_kind) {
-                const auto event = partial::LocalRecords::event(bytes, words);
-                out.emplace_back(event.code, std::vector<std::uint32_t>(event.words.begin(), event.words.end()));
+                const auto event = partial::LocalRecords::event(bytes, *game);
+                out.emplace_back(event.code, std::vector<std::uint8_t>(event.values.begin(), event.values.end()));
             }
 
             return true;
@@ -153,9 +149,8 @@ struct Resident {
         return out;
     }
 
-    /// A `C` record: its clock, its periods and one period's tick codes.
+    /// A `C` record: its periods and one period's tick codes.
     struct Run {
-        std::uint32_t clock = 0;
         std::uint32_t count = 0;
         std::vector<std::uint32_t> codes{};
     };
@@ -164,14 +159,13 @@ struct Resident {
     std::vector<Run> runs() const {
         std::vector<Run> out;
         std::array<partial::LocalRecords::Firing, 8> firings{};
-        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] != partial::LocalRecords::run_kind)
                 return true;
 
-            const auto run = partial::LocalRecords::run(bytes, firings, words);
-            auto& added = out.emplace_back(Run{.clock = run.clock, .count = run.count});
+            const auto run = partial::LocalRecords::run(bytes, *game, firings);
+            auto& added = out.emplace_back(Run{.count = run.count});
 
             for (const auto& firing : run.firings)
                 added.codes.push_back(firing.code);
@@ -182,17 +176,16 @@ struct Resident {
         return out;
     }
 
-    /// The words of the newest `L` record.
-    std::vector<std::uint32_t> last_timeline_event() const {
-        std::vector<std::uint32_t> out;
-        std::array<std::uint32_t, partial::LocalRecords::max_record_words> words{};
+    /// The values of the newest `L` record.
+    std::vector<std::uint8_t> last_timeline_event() const {
+        std::vector<std::uint8_t> out;
 
         journal->records(
             [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
                 if (bytes[0] != partial::LocalRecords::timeline_event_kind)
                     return true;
 
-                const auto timeline_event = partial::LocalRecords::timeline_event(bytes, words);
+                const auto timeline_event = partial::LocalRecords::timeline_event(bytes, *game);
                 out.assign(timeline_event.data.begin(), timeline_event.data.end());
                 return false;
             },
@@ -204,9 +197,9 @@ struct Resident {
     /// A frame of open charger `from` at signal strength `rssi`.
     void hear(std::uint32_t from, std::int8_t rssi, std::uint64_t now, std::uint32_t sequence = 1) {
         partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
-        frame.add(partial::StateFrame::Value{.index = 0, .value = 1});
+        frame.advertise(Bytes{1, 0, 0, 0});
         Bytes bytes(tet::frame_bytes);
-        bytes.resize(*frame.write(bytes));
+        bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
         require(carrier->receive(from, bytes, now, rssi), "a state frame");
     }
 };
@@ -310,11 +303,11 @@ void polling(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
 
         // The storm warning: its reaction reads the battery, recorded after the timeline event's data.
         sensors.set("battery", 30);
-        const std::array level{std::uint32_t{4}};
+        const std::array<std::uint8_t, 1> level{4};
         require(r.play->timeline_event(1, storm, level, {.now = 7500, .game = 7500}) == Play::Result::Applied,
                 "a timeline event");
         require(r[Shielded] == 1 && r.play->interactions()._polls == 4, "shielded at 30 %");
-        require((r.last_timeline_event() == std::vector<std::uint32_t>{4, 30}),
+        require((r.last_timeline_event() == std::vector<std::uint8_t>{4, 30}),
                 "the L record holds data, then the battery");
     }
 
@@ -324,46 +317,33 @@ void polling(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(again[Cell] == 0 && again[Shots] == 2 && again[Shielded] == 1, "replay uses the recorded values");
 }
 
-/// A recharge tick binds the nearest open charger at each firing; the versions count what a merge would compare.
-void bindings_and_versions(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+/// A recharge tick binds the nearest open charger at each firing.
+void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
     Sensors sensors;
     Resident r(load, flash, true, &sensors);
-
-    require(r.play->control_version() == 1 && r.play->state_version() == 0, "versions at open");
     r.tick(0);
-    require(r.play->physical_version() == 0 && r.play->neighbor_version(1, 0) == 0, "nothing heard or updated");
 
     // A charger far away does not recharge: the binding wants one near.
     r.hear(4, -60, 600);
-    require(r.play->neighbor_version(1, 600) == 1, "a charger entered");
     r.tick(1000);
     require(r[Charge] == 59, "drain alone");
 
     // One near: 10 more each second, recorded as the bound charger's owner.
     r.hear(3, -32, 1500);
-    require(r.play->neighbor_version(1, 1500) == 2, "another entered, near");
     r.tick(2000);
     require(r[Charge] == 59 - 1 + 10, "recharged");
     const auto recharge = r.events().back();
     require(recharge.first == Recharge && recharge.second.front() == 3, "bound to charger 3");
-    require(r.play->state_version() == 5, "five records applied: a drain and an idle, then those and a recharge");
 
-    // Its frames repeat: nothing changes. Then neither is heard for the leave time, and the recharge stops.
+    // Neither is heard for the leave time, and the recharge stops.
     r.hear(3, -32, 2500);
-    require(r.play->neighbor_version(1, 2500) == 2, "an unchanged frame");
-    require(r.play->neighbor_version(1, 6600) == 4, "both left");
     r.tick(7000);
     require(r[Charge] == 68 - 1, "drain alone once it left");
-
-    sensors.set("battery", 20);
-    require(r.play->physical_version() == 1, "the hardware's version");
-    r.play->control(7100);
-    require(r.play->control_version() == 2, "run control");
 }
 
 /// A released pack drains and idles each second: the periods merge in RAM into one run, journaled as one `C` record
-/// when it closes, at its 10 s bound, before any other record, at the clock save and at a pause. Firings with an outward
+/// when it closes, at its 10 s bound, before any other record and at a pause. Firings with an outward
 /// effect, or that change an advertised value, are journaled alone, and a firing that stops applying closes the run.
 void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
@@ -377,11 +357,10 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(r.kinds().empty() && r.play->merged() == 20 && r[Charge] == 50, "ten periods applied in RAM, none journaled");
     require(r.play->sequence() == 21, "each merged firing took its event sequence");
 
-    // The 10 s bound: the eleventh period closes the run as one record, which carries the clock, and opens another.
+    // The 10 s bound: the eleventh period closes the run as one record and opens another.
     require(r.tick(11'000) == 2 && r.kinds() == "C" && r.play->merged() == 2, "closed at its bound");
     const auto first = r.runs().front();
     require(first.count == 10 && (first.codes == std::vector<std::uint32_t>{Drain, Idle}), "ten periods of two ticks");
-    require(first.clock == 11'007 + 500'000, "the C record carries the session clock");
 
     // Any other record closes the run first: the check's E follows the run's C, and a timeline event's L likewise.
     r.tick(12'000);
@@ -390,23 +369,23 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(r.kinds() == "CCE" && r.runs().back().count == 3, "the run, then the check");
     r.tick(14'000);
     r.tick(15'000);
-    const std::array level{std::uint32_t{1}};
+    const std::array<std::uint8_t, 1> level{1};
     require(r.play->timeline_event(1, storm, level, {.now = 15'507, .game = 15'500}) == Play::Result::Applied,
             "a timeline event");
     require(r.kinds() == "CCECL", "the run, then the timeline event");
 
-    // The clock save closes the run and is its C; a run of one period is journaled as its E records, which carry no
-    // clock, so the save is then a T. A pause closes the run.
+    // A pause closes the run; a run of one period is journaled as its E records.
     r.tick(16'000);
     r.tick(17'000);
-    require(r.play->save(17'507) && r.kinds() == "CCECLC", "the clock save is the run's C");
-    require(r.play->saved_clock() == 17'507 + 500'000, "and its clock");
+    r.play->control(17'507);
+    require(r.kinds() == "CCECLC", "a pause closes the run");
     r.tick(18'000);
-    require(!r.play->save(18'507) && r.kinds() == "CCECLCEE", "one period: two E records and no clock");
+    r.play->control(18'507);
+    require(r.kinds() == "CCECLCEE", "one period: two E records");
     r.tick(19'000);
     r.tick(20'000);
     r.play->control(20'507);
-    require(r.kinds() == "CCECLCEEC" && r.play->merged() == 0, "a pause closes the run");
+    require(r.kinds() == "CCECLCEEC" && r.play->merged() == 0, "and again");
 
     // The trigger held: fire adds to the base's shots, an outward effect, so its period is journaled as events. The
     // first idle after the release turns the advertised beam off: alone too. The next period merges again.
@@ -436,7 +415,7 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
 }
 
 /// A power cut loses the firings since the last `C`: the device comes back as if it had been off for them, its
-/// state, sequence and clock those of the last `C`, which replays as its firings.
+/// state and sequence those of the last `C`, which replays as its firings.
 void power_cut(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
     Sensors sensors;
@@ -453,14 +432,14 @@ void power_cut(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
 
     Resident again(load, flash, false, &sensors, true);
     require(again[Charge] == 50 && again.play->sequence() == 21, "as of the C: ten drains, sequences 1 to 20");
-    require(again.play->replayed() == 20 && again.play->saved_clock() == 11'007 + 500'000, "replayed as its firings");
+    require(again.play->replayed() == 20, "replayed as its firings");
     require(again.tick(13'500) == 0 && again.tick(14'000) == 2 && again.play->sequence() == 23,
             "no catch-up; the lost sequences are handed out again");
 }
 
 /// The same random play with and without merging: the states agree at every step, a boot replays the same state from
 /// either journal, and the merged journal holds fewer records. Presses and releases, a charger coming and going,
-/// checks, timeline events, clock saves and pauses close and open runs, mixed ones (drain, idle, recharge) included.
+/// checks, timeline events and pauses close and open runs, mixed ones (drain, idle, recharge) included.
 void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     std::size_t merged_records = 0, plain_records = 0;
 
@@ -505,13 +484,11 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
                     merged.play->input("check", {.now = now, .game = game});
                     plain.play->input("check", {.now = now, .game = game});
                 } else if (action == 3) {
-                    const std::array level{static_cast<std::uint32_t>(random() % 11)};
+                    const std::array level{static_cast<std::uint8_t>(random() % 11)};
                     ++timeline_events;
                     merged.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
                     plain.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
                 } else if (action == 4) {
-                    merged.play->save(now);
-                } else if (action == 5) {
                     merged.play->control(now);
                     plain.play->control(now);
                 }
@@ -520,7 +497,7 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
                 require(merged.play->sequence() == plain.play->sequence(), "the same event sequences");
             }
 
-            merged.play->save(at + 100);
+            merged.play->control(at + 100);
             live = plain.play->state();
             merged_records += merged.kinds().size();
             plain_records += plain.kinds().size();
@@ -555,7 +532,7 @@ int main(int argc, char** argv) {
 
     periods(load);
     polling(load);
-    bindings_and_versions(load);
+    bindings(load);
     merging(load);
     power_cut(load);
     same_as_unmerged(load);

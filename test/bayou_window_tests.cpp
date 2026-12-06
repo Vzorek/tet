@@ -22,21 +22,21 @@ using bayou::WriteResult;
 using bricks::chronicler::Chronicler;
 
 using State = bayou::SessionGame::State;
-using Payload = bayou::WordPayload<limits::payload_words>;
+using Payload = std::array<std::uint8_t, limits::payload_bytes>;
 using Journal = bayou::DeviceJournal;
-using Codec = bayou::PacketCodec<limits::members, limits::payload_words>;
+using Codec = bayou::PacketCodec<limits::members, limits::payload_bytes>;
 using Replica = bayou::Replica<State, Payload, limits::members, bayou::session_window, limits::targets, limits::seals>;
 // One more seal than the device keeps: the extra one is retired by the compaction under test.
 using SealReplica =
     bayou::Replica<State, Payload, limits::members, bayou::session_window, limits::targets, limits::seals + 1>;
-using SetupWords = std::span<std::uint32_t, bayou::SessionGame::setup_words>;
-using SetupValues = std::span<const std::uint32_t, bayou::SessionGame::setup_words>;
+using SetupBytes = std::span<std::uint8_t, bayou::SessionGame::setup_bytes>;
+using SetupValues = std::span<const std::uint8_t, bayou::SessionGame::setup_bytes>;
 
 constexpr std::uint32_t max_word = 0xffff'ffff;
 // Smallest value whose varint takes five bytes.
 constexpr std::uint32_t base = 1u << 28;
 constexpr std::size_t record_header_bytes = 6;
-constexpr std::size_t prefix_bytes = 8 + 4 * limits::members + 2 + 4 * bayou::SessionGame::setup_words;
+constexpr std::size_t prefix_bytes = 8 + 4 * limits::members + 2 + bayou::SessionGame::setup_bytes;
 constexpr std::size_t fields_bytes = Journal::compaction_bytes(limits::state_bytes, limits::targets);
 constexpr bayou::Epoch<2> worst_epoch{.epoch = max_word, .members = {11, 22}, .authority = 0};
 constexpr bayou::Epoch<2> epoch{.epoch = 7, .members = {11, 22}, .authority = 0};
@@ -63,8 +63,8 @@ bool forget(void*, const auto&) {
 template <class Target> bool recover(Journal& journal, Target& replica) {
     return journal.recover(
         replica,
-        [](SetupWords words) {
-            std::ranges::fill(words, max_word);
+        [](SetupBytes bytes) {
+            std::ranges::fill(bytes, 0xff);
             return true;
         },
         [](Target& target, SetupValues) {
@@ -72,6 +72,8 @@ template <class Target> bool recover(Journal& journal, Target& replica) {
             return target.initialize(State{}, stable);
         });
 }
+
+static_assert(Codec::max_payload_bytes == limits::payload_bytes);
 
 std::array<bayou::Lattice, limits::targets> maxima() {
     std::array<bayou::Lattice, limits::targets> targets{};
@@ -144,7 +146,7 @@ Payload small_payload() {
 
 Payload large_payload() {
     Payload payload{};
-    payload.fill(max_word);
+    payload.fill(0xff);
     return payload;
 }
 
@@ -215,8 +217,8 @@ void small_events_fill_the_checkpoint() {
     const auto admitted = fill(device, [](std::size_t) { return small_payload(); });
     const auto small = cost_of(*device.replica().operation({.origin = 1, .sequence = 2}));
     require(admitted == predicted(device, admitted, 1), "admit exactly what the checkpoint holds");
-    require(admitted == 103, "small events: 103 operations");
-    require(small.record == 17 && small.reserve == 15, "a small event costs its 17-byte record and 15-byte commit");
+    require(admitted == 106, "small events: 106 operations");
+    require(small.record == 16 && small.reserve == 15, "a small event costs its 16-byte record and 15-byte commit");
     require(device.replica().retained_operations() == admitted, "every admitted operation is retained");
     require(device.charged() <= limits::checkpoint_bytes &&
                 device.charged() + small.record + small.reserve > limits::checkpoint_bytes,
@@ -248,7 +250,8 @@ void mixed_events_are_counted_at_their_size() {
     const auto large = cost_of(*device.replica().operation({.origin = 1, .sequence = 3}));
     require(large.record > small.record + 30, "large events are larger");
     require(admitted == predicted(device, admitted, 3), "admit exactly what the checkpoint holds of mixed sizes");
-    require(admitted == 47, "mixed events: 47 operations");
+    std::cout << "mixed events: " << admitted << " retained\n";
+    require(admitted == 53, "mixed events: 53 operations");
 
     commit_from_root(device, static_cast<std::uint32_t>(admitted));
     require(device.journal().compact(device.replica(), device.replica().progress().committed,
@@ -357,7 +360,10 @@ void worst_case_events_compact() {
     while (replica.receive(worst_operation(admitted + 1), now) == Result::Applied)
         ++admitted;
 
-    constexpr auto expected = bayou::session_worst_case_operations;
+    // The covered seal takes its record in the image until the compaction retires it.
+    constexpr auto expected =
+        Journal::worst_case_operations(limits::state_bytes, limits::targets, limits::seals + 1);
+    static_assert(expected + 1 == bayou::session_worst_case_operations);
     require(admitted == expected, "admit exactly the worst-case operations");
     require(replica.receive(worst_operation(admitted + 1), now) == Result::Full, "the next one is refused as Full");
     require(journal.reserved_bytes() == expected * Journal::max_commit_reserve_bytes,
@@ -366,13 +372,13 @@ void worst_case_events_compact() {
     const auto result = journal.compact(replica, replica.progress().committed, forget<SealReplica::OperationType>);
     require(result == WriteResult::Accepted, "a full window of worst-case records compacts");
     require(journal.image_bytes() == worst_image(expected), "every record and field takes its worst-case size");
-    require(replica.receive(worst_operation(admitted + 1), now) == Result::Full,
-            "after compaction the next worst-case operation still does not fit");
-
     std::cout << "worst-case events: " << admitted << " retained; compact image " << journal.image_bytes() << " B + "
-              << journal.reserved_bytes() << " B commit reserve of " << limits::checkpoint_bytes
-              << " B; one more needs " << worst_image(expected + 1) + (expected + 1) * Journal::max_commit_reserve_bytes
-              << " B\n";
+              << journal.reserved_bytes() << " B commit reserve of " << limits::checkpoint_bytes << " B\n";
+
+    // The retired seal's room takes one more, the device's worst case, and no more.
+    require(replica.receive(worst_operation(admitted + 1), now) == Result::Applied &&
+                replica.receive(worst_operation(admitted + 2), now) == Result::Full,
+            "after compaction the session's worst case fits and no more");
 }
 
 /*

@@ -1,6 +1,7 @@
 import type ts from "typescript";
 import type { NativeGame } from "./native-model.js";
 import { layoutOf } from "./layout.js";
+import { valueBytes } from "./partial-frames.js";
 
 /**
  * Card capacities of the firmware, as C++ `bayou::device_limits` defines them (`card_*` in
@@ -12,17 +13,20 @@ export const cardLimits = {
   pages: 97,
   /** Ring entries; a slot marks the unconfirmed ones in one 32-bit word. */
   ring: 32,
-  /** Event code plus recorded input words of one card event; a host's report adds three words of its own. */
-  payloadWords: 5,
+  /** Bytes of one card event's ring entry: its code byte and recorded values at their widths, its game time included. */
+  entryBytes: 17,
 } as const;
 
 /** The build refuses a guest class whose ring would hold fewer events between confirmations. */
 export const minimumRing = 4;
 
-/** Words of the card header and the fixed parts of a slot and a ring entry; see tet/docs/guests.md. */
+/**
+ * Pages of the card header and the fixed parts of a slot and a ring entry (a page of event number and host, a checksum
+ * page); see tet/docs/guests.md.
+ */
 const headerWords = 7;
 const slotOverhead = 4;
-const entryOverhead = 3;
+const entryOverhead = 2;
 
 /** A guest class's card layout, as package v4 carries it (class flag b2). */
 export interface CardLayout {
@@ -33,10 +37,10 @@ export interface CardLayout {
   ring: number;
   /** Pages of the class's state bytes (tet/docs/state-layout.md#packing), the last one padded. */
   statePages: number;
-  /** Monotonic fields, a word each after the state. */
+  /** Monotonic fields, a u32 each after the state. */
   targets: number;
-  /** Payload words in a ring entry: the event code and the most recorded input words of any event. */
-  entryWords: number;
+  /** Bytes in a ring entry: the event code byte and the most bytes of recorded values of any event. */
+  entryBytes: number;
   /** Bit e - 1: event e is kept in the card's ring until the root confirms its report. */
   recorded: bigint;
 }
@@ -49,7 +53,7 @@ export interface CardLayoutProblem {
 /** Bytes each part of a card takes, for diagnostics and documentation. */
 export function cardBytes(layout: CardLayout) {
   const slot = (layout.statePages + layout.targets + slotOverhead) * 4;
-  const entry = (layout.entryWords + entryOverhead) * 4;
+  const entry = (Math.ceil(layout.entryBytes / 4) + entryOverhead) * 4;
   return { header: headerWords * 4, slot, entry, ring: layout.ring * entry, total: headerWords * 4 + 2 * slot + layout.ring * entry };
 }
 
@@ -77,15 +81,15 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
   }
 
   const events = new Map(game.operations.map((operation, index) => [operation.name, index]));
-  let entryWords = 1;
+  let entryBytes = 1;
   for (const operation of game.operations) {
-    const inputs = (operation.captures ?? []).reduce((sum, capture) => sum + (capture.payloadWord ? capture.count : 0), 0);
-    const words = 1 + inputs + (operation.timed ? 1 : 0);
-    if (words > cardLimits.payloadWords) {
-      problem(`Event ${name}.${operation.name} records ${words - 1} words; a card event holds at most ` +
-        `${cardLimits.payloadWords - 1} (its game time included)`, operation.sourceNode ?? guest.node);
+    const bytes = 1 + valueBytes((operation.captures ?? []).filter((capture) => capture.payloadWord)) +
+      (operation.timed ? 4 : 0);
+    if (bytes > cardLimits.entryBytes) {
+      problem(`Event ${name}.${operation.name} records ${bytes - 1} bytes; a card event holds at most ` +
+        `${cardLimits.entryBytes - 1} (its game time included)`, operation.sourceNode ?? guest.node);
     }
-    entryWords = Math.max(entryWords, words);
+    entryBytes = Math.max(entryBytes, bytes);
   }
   let recorded = 0n;
   game.operations.forEach((_, index) => { recorded |= 1n << BigInt(index); });
@@ -106,7 +110,7 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
   const statePages = Math.ceil(stateBytes / 4);
   const targets = game.targets.length;
   const fixed = headerWords + 2 * (statePages + targets + slotOverhead);
-  const entry = Math.min(entryWords, cardLimits.payloadWords) + entryOverhead;
+  const entry = Math.ceil(Math.min(entryBytes, cardLimits.entryBytes) / 4) + entryOverhead;
   const ring = Math.max(0, Math.min(cardLimits.ring, Math.floor((cardLimits.pages - fixed) / entry)));
   if (fixed > cardLimits.pages) {
     problem(`Guest class ${name} needs ${fixed} card pages for its header and two state slots of ${stateBytes} B and ` +
@@ -114,14 +118,14 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
       `${cardLimits.firstPage + cardLimits.pages - 1})`);
   } else if (recorded && ring < minimumRing) {
     problem(`Guest class ${name} leaves room for ${ring} ring events of ${entry * 4} bytes; at least ${minimumRing} are needed ` +
-      `between confirmations. Use fewer fields, fewer input words, or stateOnly events`);
+      `between confirmations. Use fewer fields, smaller inputs, or stateOnly events`);
   }
   if (problems.length) return { problems };
   return {
     layout: {
       hosts: guest.hosts.reduce((mask, host) => mask | 1 << host, 0) >>> 0,
       firstPage: cardLimits.firstPage, pages: cardLimits.pages, ring: recorded ? ring : 0,
-      statePages, targets, entryWords, recorded,
+      statePages, targets, entryBytes, recorded,
     },
     problems,
   };

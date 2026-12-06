@@ -14,7 +14,7 @@ constexpr auto initial =
     generated::resolve_initial(bayou::SetupContext{.mac = {0, 0, 0, 0, 0, 1}, .run_seed = 91}).value();
 constexpr auto game = generated::bind_game(initial);
 using State = decltype(game.initial);
-using Replica = bayou::Replica<State, bayou::WordPayload<1>, 2, 16, 1>;
+using Replica = bayou::Replica<State, std::array<std::uint8_t, 1>, 2, 16, 1>;
 using Journal = bayou::NativeJournal<2, 1, 2048>;
 using Codec = bayou::PacketCodec<2, 1>;
 constexpr auto application = bayou::game_application<game>();

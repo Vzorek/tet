@@ -50,7 +50,7 @@ std::string hex(std::string_view text) {
 /// A distinct valid game: the beacon with another revision.
 std::vector<std::uint8_t> beacon(std::uint8_t revision) {
     std::vector<std::uint8_t> out(std::begin(beacon_package::package), std::end(beacon_package::package));
-    out[2 + 2 + std::string_view("beacon").size()] = revision;
+    out[1 + 2 + std::string_view("beacon").size()] = revision;
     return out;
 }
 
@@ -110,13 +110,6 @@ void objects() {
 
     auto plain = session;
     plain.environment.clear();
-    auto old_session = encode(plain);
-    old_session[1] = 2;
-    old_session.pop_back();
-    require(decode_session(old_session) == plain, "v2 sessions have no environment values");
-    old_session[1] = 1;
-    old_session.pop_back();
-    require(decode_session(old_session).root_type == RootType::Partial, "v1 sessions are control-only");
     auto invalid_session = encode(plain);
     invalid_session[invalid_session.size() - 2] = 2;
     require(throws([&] { decode_session(invalid_session); }), "invalid root role rejected");

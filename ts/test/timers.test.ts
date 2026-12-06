@@ -80,14 +80,12 @@ test("generated logic records the time after the inputs and compares only the re
   assert.doesNotMatch(untimed, /eventTime|recordTime/);
 });
 
-test("the timers example builds with stable timers, and its device adapter gets the device clock and game time", async () => {
+test("the timers example builds with timers, and its device adapter gets the device clock and game time", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-timers-example-"));
   try {
     const project = fileURLToPath(new URL("../../native/timers/tsconfig.json", import.meta.url));
     const result = await buildNativeGame(project, output, { backend: "runtime", timeoutMs: 2000 });
     assert.deepEqual(errors(result.diagnostics), []);
-    const open = result.verification?.find(item => item.operation === "open");
-    assert.equal(open?.preconditionStability.status, "proven");
     assert.equal(result.diagnostics.some(d => ts.flattenDiagnosticMessageText(d.messageText, "\n").startsWith("open ")), false);
     const logic = await readFile(join(output, "class-1.js"), "utf8");
     assert.match(logic, /return n\.eventTime\(\) >= 10000;/);
@@ -112,7 +110,7 @@ test("the timers example builds with stable timers, and its device adapter gets 
   }
 });
 
-test("timer durations are build-time constants, take one payload word and need the runtime backend", async () => {
+test("timer durations are build-time constants, take a u32 of the payload and need the runtime backend", async () => {
   const header = `import { DeviceClass, object, local, event, elapsed, seconds, minutes, all, definePackage } from AUTHORING;
 const player = new DeviceClass("player", { state: object({ door: local.number({ min: 0, max: 1 }, 0) }) });
 const open = player.state.door.set(1);
@@ -134,9 +132,9 @@ const open = player.state.door.set(1);
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in minutes must be a literal integer from 0 through 71582/);
   });
-  await scratch(`${header}const inputs = event.capture({ pins: event.list(24, event.u32(0, 9)) });
+  await scratch(`${header}const inputs = event.capture({ pins: event.list(23, event.u32(0, 4294967295)) });
 player.registerEvent("open", inputs, elapsed(1), open, open);\n${footer}`, async (project, dir) => {
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
-    assert.match(errors(result.diagnostics).join("\n"), /records its game time in one payload word; at most 23 recorded input words remain/);
+    assert.match(errors(result.diagnostics).join("\n"), /open takes 98 B as a payload; a device accepts at most 96 B/);
   });
 });

@@ -1,4 +1,4 @@
-// Version 4 packages, version 3 setups and sessions, setup validation and environment start values. No JS engine:
+// Packages, setups and sessions, setup validation and environment start values. No JS engine:
 // node_loading_tests and bayou_node_tests run these packages.
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/setup_validation.hpp"
@@ -59,7 +59,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47 04  0600 676f6c64656e  07000000  00 01 01  44332211
+    47  0600 676f6c64656e  07000000  00 01 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -72,6 +72,7 @@ constexpr std::string_view golden_hex = R"(
     0200
       0000 06 627574746f6e 01000000 41
       0000 06 73637265656e 02000000 4242
+    00
     00
 )";
 
@@ -118,11 +119,11 @@ void golden_package() {
     require(index.classes.size() == 2 && index.classes[1].singleton && !index.classes[0].singleton &&
                 index.classes[0].owner_scoped && index.classes[1].required == std::vector<std::uint16_t>{1},
             "classes");
-    require(index.logic_range(0) == PackageIndex::Range{.offset = 124, .size = 2} &&
-                index.logic_range(1) == PackageIndex::Range{.offset = 140, .size = 3},
+    require(index.logic_range(0) == PackageIndex::Range{.offset = 123, .size = 2} &&
+                index.logic_range(1) == PackageIndex::Range{.offset = 139, .size = 3},
             "logic ranges");
-    require(index.adapter_range(0, "button") == PackageIndex::Range{.offset = 158, .size = 1} &&
-                index.adapter_range(0, "screen") == PackageIndex::Range{.offset = 172, .size = 2},
+    require(index.adapter_range(0, "button") == PackageIndex::Range{.offset = 157, .size = 1} &&
+                index.adapter_range(0, "screen") == PackageIndex::Range{.offset = 171, .size = 2},
             "device adapter ranges, in sorted order");
     require(text(bytes, index.logic_range(1)) == "L2!" && text(bytes, *index.adapter_range(0, "screen")) == "BB",
             "ranges point at the code");
@@ -142,26 +143,21 @@ void malformed_packages() {
     longer.push_back(0);
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
-    auto old = bytes;
-    old[1] = 3;
-    require(refusal([&] { decode_package_index(old); }) == "rebuild this game: package version 3 is no longer playable",
-            "superseded versions must be rebuilt");
-
     // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 1 during a
     // pause, 2 always); other values are invalid.
     auto pausable = bytes;
-    pausable[2 + 2 + 6 + 4] = 1;
+    pausable[1 + 2 + 6 + 4] = 1;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
     require(decode_package_index(pausable).reconciliation == Reconciliation::Never, "never by default");
-    pausable[2 + 2 + 6 + 4] = 3;
+    pausable[1 + 2 + 6 + 4] = 3;
     require(decode_package_index(pausable).allow_pause &&
                 decode_package_index(pausable).reconciliation == Reconciliation::DuringPause,
             "reconciled during a pause");
-    pausable[2 + 2 + 6 + 4] = 4;
+    pausable[1 + 2 + 6 + 4] = 4;
     require(!decode_package_index(pausable).allow_pause &&
                 decode_package_index(pausable).reconciliation == Reconciliation::Always,
             "always reconciled");
-    pausable[2 + 2 + 6 + 4] = 6;
+    pausable[1 + 2 + 6 + 4] = 6;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "pause byte");
 
     const auto rejects = [&](const std::function<void(PackageSpec&)>& change, const std::string& message) {
@@ -170,7 +166,7 @@ void malformed_packages() {
         return refusal([&] { decode_package_index(test::encode_package(spec)); }) == message;
     };
     require(rejects([](PackageSpec& spec) {
-                spec.execution = Package::Execution::Partial;
+                spec.execution = PackageIndex::Execution::Partial;
                 spec.reconciliation = Reconciliation::Always;
             }, "a game with a partial root reconciles nothing"),
             "only a game with a full root may relax remote reconciliation");
@@ -220,7 +216,8 @@ void malformed_packages() {
         "an environment code twice");
 
     // Neighborhood: a class is heard only if it advertises; periods, leave times and thresholds are checked.
-    const PackageIndex::Advertising advertises{.period_ms = 2000, .values = 1};
+    const PackageIndex::Advertising advertises{.period_ms = 2000,
+                                               .values = {{.code = 0x20001, .width = 2, .min = 3}}};
     require(rejects([](auto& s) { s.classes[0].hears = {{.class_index = 1, .leave_ms = 8000}}; },
                     "package class hears a class that does not advertise"),
             "hearing a class that does not advertise");
@@ -231,7 +228,7 @@ void malformed_packages() {
                 },
                 "invalid package leave time"),
             "a leave time of 0");
-    require(rejects([](auto& s) { s.classes[0].advertises = PackageIndex::Advertising{.period_ms = 0, .values = 1}; },
+    require(rejects([](auto& s) { s.classes[0].advertises = PackageIndex::Advertising{.period_ms = 0, .values = {}}; },
                     "invalid package advertisement period"),
             "an advertisement period of 0");
     require(rejects([](auto& s) { s.distances = {{.device_type = "badge", .touch = -70, .near = -70}}; },
@@ -244,6 +241,11 @@ void malformed_packages() {
                 },
                 "package distance thresholds are duplicate or unsorted"),
             "unsorted distances");
+    require(rejects([](auto& s) { s.published = {{.code = 0x20001, .width = 3}}; }, "invalid package published value"),
+            "a width a value does not have");
+    require(rejects([](auto& s) { s.published = {{.code = 0x20002, .width = 4}, {.code = 0x20001, .width = 4}}; },
+                    "invalid package published value"),
+            "unsorted published values");
     auto heard = golden_spec();
     heard.classes[1].advertises = advertises;
     heard.classes[0].hears = {{.class_index = 1, .leave_ms = 8000}};
@@ -253,22 +255,22 @@ void malformed_packages() {
                 heard_index.distance("badge").touch == -45 && heard_index.distance("watch").near == -70,
             "who advertises, who hears, and thresholds with their defaults");
 
-    // Flag b5: a responder's initiators, each a class it hears.
+    // Flag b5: a responder's initiators, resident classes.
     auto responds = heard;
     responds.classes[0].initiators = 1u << 1;
     require(decode_package_index(test::encode_package(responds)).classes[0].initiators == 2u,
             "the classes whose transactions a class answers");
-    responds.classes[0].hears.clear();
+    responds.classes[0].initiators = 1u << 2;
     require(refusal([&] { decode_package_index(test::encode_package(responds)); }) ==
-                "package class responds to a class it does not hear",
-            "a responder hears its initiators");
+                "package class responds to a class that is no resident",
+            "a responder answers resident classes");
 
     auto abi = bytes;
-    abi[16] = 0;
+    abi[15] = 0;
     require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
 
     auto flags = bytes;
-    flags[116] = 64;
+    flags[115] = 64;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -312,15 +314,21 @@ void shared_golden_package(const std::string& path) {
                 text(bytes, *index.adapter_range(0, "generic")) == "g" &&
                 text(bytes, *index.adapter_range(1, "generic")) == "r",
             "device adapters");
-    require(index.classes[0].advertises == PackageIndex::Advertising{.period_ms = 2000, .values = 1} &&
+    require(index.classes[0].advertises ==
+                    PackageIndex::Advertising{.period_ms = 2000,
+                                              .values = {{.code = 0x10001, .width = 2, .min = 3}}} &&
                 index.classes[0].hears == std::vector<PackageIndex::Hearing>{{.class_index = 0, .leave_ms = 8000}} &&
                 !index.classes[1].advertises && index.classes[1].hears.empty(),
             "players advertise every 2 s and hear each other for 8 s");
     require(index.distances == std::vector<PackageIndex::Distance>{{.device_type = "badge", .touch = -45, .near = -65}},
             "distance thresholds per device type");
+    require(index.published == std::vector<PackageIndex::Published>{{.code = 0x10002, .width = 1},
+                                                                    {.code = 0x20001, .width = 4},
+                                                                    {.code = 0x20002, .width = 4}},
+            "publications' layout, by code");
 
     // The key table runs from its count, right after the hash, to the environment count.
-    const auto table = std::span(bytes).subspan(15 + index.name.size());
+    const auto table = std::span(bytes).subspan(14 + index.name.size());
     const auto table_size = 2 + 2 * (4 + 1 + 1 + 4 + 4 + 1) + std::string("armed").size() + std::string("team").size() +
                             (1 + 3 + 4) + (1 + 4 + 4);
     require(fnv1a32(table.first(table_size)) == index.setup_schema_hash, "the schema hash covers the key table");
@@ -373,7 +381,7 @@ void setups_and_sessions() {
                       .entries = {{.mac = 0x10, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}},
                                   {.mac = 0x20, .class_name = "player", .values = {{.key = 0x80000001, .value = 0}}}}};
     const auto bytes = encode(setup);
-    require(bytes[1] == 3 && decode_setup(bytes) == setup, "setup v3 round trip");
+    require(decode_setup(bytes) == setup, "setup round trip");
 
     for (std::size_t size = 0; size < bytes.size(); ++size)
         require(!refusal([&] { decode_setup(std::span(bytes).first(size)); }).empty(), "truncations");
@@ -385,35 +393,12 @@ void setups_and_sessions() {
         crowded.entries[0].values.push_back({.key = key, .value = 0});
 
     require(!refusal([&] { encode(crowded); }).empty(), "a row has at most 64 values");
-
-    // A version 2 setup: one entry with a string choice, a value and an environment value.
-    std::vector<std::uint8_t> v2{'S', 2};
-    detail::put_string(v2, "evening", 2);
-    detail::put(v2, 1, 4);
-    detail::put_string(v2, "golden", 2);
-    detail::put_count(v2, 1);
-    detail::put(v2, 0x20, 8);
-    detail::put_string(v2, "player", 2);
-    detail::put_count(v2, 1);
-    detail::put_string(v2, "team", 2);
-    detail::put_string(v2, "red", 2);
-    detail::put_count(v2, 1);
-    detail::put(v2, 2, 4);
-    detail::put(v2, 1, 4);
-    detail::put_count(v2, 1);
-    detail::put(v2, 65537, 4);
-    detail::put(v2, 5, 4);
-    const auto legacy = decode_setup(v2);
-    require(legacy.version == 2 && legacy.entries[0].values == std::vector<Setup::Value>{{.key = 2, .value = 1}},
-            "a v2 setup keeps its numeric values only");
-    require(decode_setup(encode(legacy)).version == 3, "and is saved again as v3");
 }
 
 struct Case {
     const char* name;
     std::vector<Setup::Entry> entries;
     std::vector<std::pair<Code, std::uint64_t>> expected;
-    std::uint8_t version = Setup::current_version;
 };
 
 void setup_validation() {
@@ -428,7 +413,6 @@ void setup_validation() {
 
     const std::vector<Case> cases{
         {"valid", {root_entry, {.mac = button, .class_name = "player", .values = {team(1)}}}, {}},
-        {"legacy", {root_entry}, {{Code::LegacySetup, 0}}, 2},
         {"unknown class", {root_entry, {.mac = button, .class_name = "ghost"}}, {{Code::UnknownClass, button}}},
         {"missing key", {root_entry, {.mac = button, .class_name = "player"}}, {{Code::MissingKey, button}}},
         {"extra key",
@@ -465,7 +449,7 @@ void setup_validation() {
     };
 
     for (const auto& c : cases) {
-        const Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = c.entries, .version = c.version};
+        const Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = c.entries};
         const auto problems = validate_setup(index, setup, root, seen);
         std::vector<std::pair<Code, std::uint64_t>> found;
 
@@ -552,7 +536,7 @@ void shared_guest_golden_package(const std::string& path) {
                                                            .ring = 12,
                                                            .state_pages = 3,
                                                            .targets = 1,
-                                                           .entry_words = 3,
+                                                           .entry_bytes = 6,
                                                            .recorded = 0b1110},
             "card layout");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
@@ -578,10 +562,10 @@ void shared_guest_golden_package(const std::string& path) {
 /// devices.
 void partial_header() {
     auto spec = golden_spec();
-    spec.execution = Package::Execution::Partial;
+    spec.execution = PackageIndex::Execution::Partial;
     const auto bytes = test::encode_package(spec);
     const auto index = decode_package_index(bytes);
-    require(index.execution == Package::Execution::Partial && test::encode_package(test::decode_spec(bytes)) == bytes &&
+    require(index.execution == PackageIndex::Execution::Partial && test::encode_package(test::decode_spec(bytes)) == bytes &&
                 bytes.size() == test::encode_package(golden_spec()).size(),
             "an ABI 2 header round-trips, as long as ABI 1's");
 
@@ -598,21 +582,19 @@ void partial_header() {
 
     require(validate_setup(index, setup, root, seen).empty(), "301 devices are a valid setup");
 
-    // Players that answer each other's transactions: 60 fit a device's transaction tables, 61 do not (99 and 100 before
-    // 6-byte ids: an escrow names two, a resolved entry one).
-    spec.classes[0].advertises = PackageIndex::Advertising{.period_ms = 1000, .values = 1};
-    spec.classes[0].hears = {{.class_index = 0, .leave_ms = 4000}};
+    // Players that answer each other's transactions: 102 fit a device's transaction tables, 103 do not (60 and 61 with
+    // 6-byte ids in 8-byte aligned words, 99 and 100 with owner ids).
     spec.classes[0].initiators = 1;
     const auto responding = decode_package_index(test::encode_package(spec));
-    setup.entries.resize(1 + 61);
+    setup.entries.resize(1 + 103);
     const auto problems = validate_setup(responding, setup, root, seen);
-    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "61 initiators do not");
-    setup.entries.resize(1 + 60);
-    require(validate_setup(responding, setup, root, seen).empty(), "60 initiators fit");
+    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "103 initiators do not");
+    setup.entries.resize(1 + 102);
+    require(validate_setup(responding, setup, root, seen).empty(), "102 initiators fit");
 }
 
 int main(int argc, char** argv) {
-    require(argc == 3, "usage: package_tests <package-v4-golden.hex> <package-v4-guest-golden.hex>");
+    require(argc == 3, "usage: package_tests <package-golden.hex> <package-guest-golden.hex>");
     partial_header();
     shared_golden_package(argv[1]);
     shared_guest_golden_package(argv[2]);
@@ -623,5 +605,5 @@ int main(int argc, char** argv) {
     setups_and_sessions();
     setup_validation();
     environment_start_values();
-    std::cout << "package v4, setup v3, session v3, validation and environment tests passed\n";
+    std::cout << "package, setup, session, validation and environment tests passed\n";
 }

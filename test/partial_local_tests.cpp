@@ -8,6 +8,7 @@
 #include "bricks/tet/partial/neighborhood.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
+#include "support/payloads.hpp"
 
 #include <fstream>
 #include <functional>
@@ -33,6 +34,16 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
+template <class Call> bool throws(Call&& call) {
+    try {
+        call();
+    } catch (const std::exception&) {
+        return true;
+    }
+
+    return false;
+}
+
 Bytes read_hex(const std::string& path) {
     std::ifstream input(path);
     const std::string text{std::istreambuf_iterator<char>(input), {}};
@@ -44,12 +55,33 @@ Bytes read_hex(const std::string& path) {
     return out;
 }
 
-partial::DataWords request_layout() {
-    partial::DataWords out{};
-    out.fill(partial::undeclared);
-    out[1] = 1; // claim: team
-    return out;
-}
+/// One u8 request value (claim: team), 1 or 0.
+constexpr std::array<std::uint8_t, 1> one{1}, zero{0};
+
+/**
+ * Record layouts without a package: an event, rule or reaction carries 17 bytes (a u8, a u32, a u16, a device id and a
+ * u32 time); transaction 1's initiator sends a u16 and a u8.
+ */
+struct Layouts {
+    using Entry = bayou::SessionGame::Entry;
+    bayou::TransactionSide side{.type = 1, .data_count = 2, .data = {{{.max = 65'535}, {.max = 255}}}};
+
+    std::optional<std::size_t> record_bytes(Entry, std::uint32_t code) const {
+        return code == 0 ? std::nullopt : std::optional<std::size_t>(17);
+    }
+
+    std::optional<std::size_t> input_bytes(Entry entry, std::uint32_t code) const {
+        return record_bytes(entry, code);
+    }
+
+    std::optional<std::size_t> data_bytes(Entry entry, std::uint32_t type) const {
+        return entry == Entry::Respond && type == side.type ? std::optional(side.data_bytes()) : std::nullopt;
+    }
+
+    const bayou::TransactionSide* transaction(std::uint32_t type, bayou::TransactionRole) const {
+        return type == side.type ? &side : nullptr;
+    }
+};
 
 /// The frame an Airtime source wrote, or nothing.
 std::optional<Bytes> sent(partial::Outbox& outbox, std::uint64_t now) {
@@ -65,7 +97,7 @@ std::optional<Bytes> sent(partial::Outbox& outbox, std::uint64_t now) {
 }
 
 std::vector<std::uint32_t> sequences(const Bytes& bytes) {
-    const auto frame = partial::RequestFrame::read(bytes, request_layout());
+    const auto frame = partial::RequestFrame::read(bytes);
     require(frame.has_value(), "a request frame decodes");
     std::vector<std::uint32_t> out;
 
@@ -87,7 +119,7 @@ void outbox() {
     partial::Outbox box;
     box.open(3, 7);
     require(!sent(box, 0), "nothing to send");
-    require(box.push(1, std::array{1u}) == 1u && box.push(1, std::array{0u}) == 2u, "sequences count from 1");
+    require(box.push(1, one) == 1u && box.push(1, zero) == 2u, "sequences count from 1");
     require(sequences(*sent(box, 0)) == std::vector<std::uint32_t>{1, 2}, "the oldest and those after it, at once");
 
     // Retries after 1 s, doubling to 8 s.
@@ -101,7 +133,7 @@ void outbox() {
     require(times == std::vector<std::uint64_t>{1000, 3000, 7000, 15'000, 23'000}, "1 s, 2 s, 4 s, 8 s, 8 s");
 
     // Acks are cumulative and for this owner and run only; what is left goes out again at once.
-    require(box.push(1, std::array{1u}) == 3u, "a third");
+    require(box.push(1, one) == 3u, "a third");
     require(box.receive(ack(4, 7, 3)) && box.requests().size() == 3, "another run's ack is ignored");
     require(box.receive(ack(3, 8, 3)) && box.requests().size() == 3, "another owner's ack is ignored");
     require(box.receive(ack(3, 7, 2)) && box.requests().size() == 1 && box.acked() == 2, "acked up to 2");
@@ -110,9 +142,9 @@ void outbox() {
 
     // At most 8 unacknowledged.
     for (std::uint32_t i = 0; i < 7; ++i)
-        require(box.push(1, std::array{1u}).has_value(), "room");
+        require(box.push(1, one).has_value(), "room");
 
-    require(box.full() && !box.push(1, std::array{1u}), "a ninth is refused");
+    require(box.full() && !box.push(1, one), "a ninth is refused");
 
     // A restart: the journal's counters and unsynced requests, resent from the oldest.
     partial::Outbox restarted;
@@ -123,6 +155,12 @@ void outbox() {
 
     require(!restarted.restore(box.requests()[0]), "a request already restored is refused");
     require(sequences(*sent(restarted, 0)).front() == 3, "after a restart it sends again from the oldest");
+
+    // A record's sequence is a u16: the 65,535th request is the last.
+    partial::Outbox last;
+    last.open(3, 7, partial::max_request_sequence - 1);
+    require(last.push(1, one) == partial::max_request_sequence && !last.push(1, one),
+            "no request past 65,535");
 }
 
 /// A device: one partition and its journal, with a started run.
@@ -134,42 +172,61 @@ DeviceJournal& started(std::optional<DeviceJournal>& journal, esp_partition_t& f
 
 void local_records() {
     using Records = partial::LocalRecords;
+    const Layouts game;
     Records::Bytes bytes;
-    std::array<std::uint32_t, Records::max_record_words> words{};
 
-    // Each record round-trips; words run to the record's end.
-    const std::array data{5u, 70'000u, 1u};
-    const auto event = Records::event(Records::encode(Records::Event{.code = 4, .words = data}, bytes), words);
-    require(event.code == 4 && std::ranges::equal(event.words, data), "an event");
+    // Each record round-trips at its widths, with no counts; values run to the record's end. A device id travels as
+    // its six bytes.
+    const auto data = tet::test::bytes({{5, 1}, {70'000}, {65'535, 2}, {0x0002'0000'1234, 6}, {9000}});
+    const auto encoded_event = Records::encode(Records::Event{.code = 4, .values = data}, bytes);
+    require(encoded_event.size() == 2 + 17, "an event's values take their widths: 1 + 4 + 2 + 6 + 4 bytes");
+    const auto event = Records::event(encoded_event, game);
+    require(event.code == 4 && std::ranges::equal(event.values, data), "an event");
+    require(throws([&] { Records::event(encoded_event.first(encoded_event.size() - 1), game); }),
+            "a record that ends inside its values is malformed");
     const auto timeline_event = Records::timeline_event(
-        Records::encode(Records::TimelineEvent{.number = 3, .type = 2, .game_time = 9000, .data = data}, bytes), words);
+        Records::encode(Records::TimelineEvent{.number = 3, .type = 2, .game_time = 9000, .reacted = true, .data = data},
+                        bytes),
+        game);
     require(timeline_event.number == 3 && timeline_event.type == 2 && timeline_event.game_time == 9000 &&
-                std::ranges::equal(timeline_event.data, data),
+                timeline_event.reacted && std::ranges::equal(timeline_event.data, data),
             "a timeline event");
 
-    auto request = *partial::Outbox::Request::make(1, data);
-    request.sequence = 0xffffffffu;
+    const std::array<Records::Firing, 2> firings{Records::Firing{.code = 1, .values = data},
+                                                 Records::Firing{.code = 2, .values = data}};
+    std::array<Records::Firing, 2> firings_out{};
+    const auto run = Records::run(
+        *Records::encode(Records::Run{.count = Records::max_periods, .firings = firings}, bytes), game, firings_out);
+    require(run.count == Records::max_periods && run.firings.size() == 2 && run.firings[1].code == 2 &&
+                std::ranges::equal(run.firings[1].values, data),
+            "a C record: its firings to the record's end, each its code's bytes");
+
+    require(!Records::encode(Records::Run{.count = Records::max_periods + 1, .firings = firings}, bytes),
+            "a C record's period count is a u16");
+
+    partial::Outbox::Request request{.sequence = partial::max_request_sequence, .type = 1, .data = data};
     const auto back = Records::request(Records::encode(request, bytes));
-    require(back.sequence == request.sequence && back.type == 1 && back.words == 3 &&
-                back.data == request.data,
-            "a request");
+    require(back.sequence == request.sequence && back.type == 1 && back.data == request.data, "a request");
+    request.sequence = partial::max_request_sequence + 1;
+    require(throws([&] { Records::encode(request, bytes); }), "a request's sequence is a u16");
 
     // The worst cases: a request with the most data a frame carries, a snapshot of a whole state's bytes.
     partial::Outbox::Request largest{
-        .sequence = 0xffffffffu, .type = 255, .words = partial::Outbox::max_data_bytes, .data = Bytes(partial::Outbox::max_data_bytes, 0x7f)};
+        .sequence = partial::max_request_sequence, .type = 255, .data = Bytes(partial::Outbox::max_data_bytes, 0x7f)};
     require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
     std::array<std::uint8_t, Records::state_bytes> full{};
     full.fill(0xff);
     const Records::Snapshot worst{.next_sequence = 0xffffffffu,
-                                  .timeline_events = 0xffffffffu,
-                                  .made = 0xffffffffu,
-                                  .clock = 0xffffffffu,
-                                  .exchanges = 0xffffffffu,
+                                  .timeline_events = 0xffffu,
+                                  .made = partial::max_request_sequence,
                                   .state = full};
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
     require(encoded && encoded->size() <= Records::max_snapshot_bytes &&
                 std::ranges::equal(Records::snapshot(*encoded).state, full),
             "the worst-case snapshot round-trips");
+    auto past = worst;
+    past.made = partial::max_request_sequence + 1;
+    require(!Records::encode(past, std::span<std::uint8_t>(bytes)), "a snapshot's request count is a u16");
 
     // A record torn at any write is dropped whole; the records before it survive.
     std::size_t lost = 0, kept = 0;
@@ -178,11 +235,11 @@ void local_records() {
         esp_partition_t torn(16 * 4096);
         {
             std::optional<DeviceJournal> journal;
-            started(journal, torn).append(Records::encode(Records::Event{.code = 1, .words = std::array{1u}}, bytes));
+            started(journal, torn).append(Records::encode(Records::Event{.code = 1, .values = data}, bytes));
             torn.writes_until_failure = writes;
 
             try {
-                journal->append(Records::encode(Records::Event{.code = 2, .words = std::array{2u}}, bytes));
+                journal->append(Records::encode(Records::Event{.code = 2, .values = data}, bytes));
             } catch (const std::exception&) {
             }
 
@@ -192,7 +249,7 @@ void local_records() {
         DeviceJournal journal(&torn);
         std::vector<std::uint8_t> codes;
         journal.records([&](const auto&, std::span<const std::uint8_t> record, std::size_t) {
-            codes.push_back(Records::event(record, words).code);
+            codes.push_back(Records::event(record, game).code);
             return true;
         });
 
@@ -215,24 +272,21 @@ const std::array slots{
     partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Keyed},
 };
 
-/// Residents' MACs are their owner ids; class 1 (player) is owners 1–8, whose word 1 is `carrying`.
+/// Residents' MACs are their owner ids; class 1 (player) is owners 1–8.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
-        return mac >= 1 && mac <= 8 ? std::optional(mac) : std::nullopt;
+    bool has(std::uint64_t mac) const override {
+        return mac >= 1 && mac <= 8;
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return 0;
     }
-
-    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t index) const override {
-        return index == Carrying ? std::optional<std::uint32_t>(65538) : std::nullopt;
-    }
 };
 
-/// A player hears players, which advertise every 5 s and leave after 20 s, as the defaults are.
-partial::Neighborhood::Plan players(std::size_t capacity = 8) {
-    return {.capacity = capacity, .width = 1, .leave_ms = {20'000}};
+/// A player hears players, which advertise every 5 s and leave after 20 s, as the defaults are; a player's beacon is
+/// its `carrying`, `width` bytes.
+partial::Neighborhood::Plan players(std::uint8_t width) {
+    return {.capacity = 8, .leave_ms = {20'000}, .fields = {{{.code = 65538, .width = width, .min = 0}}}};
 }
 
 /// One resident: its class, carrier, outbox and play, over a device journal that outlives restarts.
@@ -254,7 +308,7 @@ struct Resident {
 
         carrier = std::make_unique<partial::StateCarrier>(
             [] { return std::uint64_t{3}; }, setup, slots,
-            partial::StateCarrier::Plan{.advertise_ms = 5000, .neighbors = players()});
+            partial::StateCarrier::Plan{.advertise_ms = 5000, .neighbors = players(game->placement(Carrying).width)});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
         play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row});
@@ -263,10 +317,13 @@ struct Resident {
     /// A frame from owner `from` (heard from its own device) with a carrying value and a points component.
     void hear(std::uint32_t from, std::uint32_t carrying, std::uint32_t blue_points, std::uint64_t now) {
         partial::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
-        frame.add(partial::StateFrame::Value{.index = Carrying, .value = carrying});
+        const auto width = game->placement(Carrying).width;
+        std::array<std::uint8_t, 4> beacon{};
+        bayou::store_value(beacon, {.offset = 0, .width = width}, carrying);
+        frame.advertise(std::span(beacon).first(width));
         frame.add(partial::StateFrame::Component{.owner = from, .slot = 2, .value = blue_points});
         Bytes bytes(tet::frame_bytes);
-        bytes.resize(*frame.write(bytes));
+        bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
         require(carrier->receive(from, bytes, now), "a state frame");
     }
 };
@@ -301,10 +358,10 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
 
         // Timeline events apply in order only; won's reaction finishes and schedules the celebration from its game
         // time.
-        const std::array won{7u, 300u, 1u};
+        const auto won = tet::test::bytes({{7, 2}, {300, 2}, {1, 1}});
         require(play.timeline_event(2, 2, won, {.now = 60, .game = 5000}) == R::Ignored,
                 "timeline event 2 before timeline event 1");
-        require(play.timeline_event(1, 1, std::array{0u}, {.now = 60, .game = 5000}) == R::Applied,
+        require(play.timeline_event(1, 1, zero, {.now = 60, .game = 5000}) == R::Applied,
                 "bonus: no reaction");
         require(play.timeline_event(2, 2, won, {.now = 70, .game = 5000}) == R::Applied, "won");
         require(play.timeline_event(2, 2, won, {.now = 80, .game = 5000}) == R::Ignored, "won again");
@@ -349,30 +406,25 @@ partial::Neighborhood::Heard beacon(Resident& resident, partial::Neighborhood& n
     require(sent.has_value(), "a state frame goes out");
     bytes.resize(sent->bytes);
 
-    const auto frame = partial::StateFrame::read(bytes);
+    const auto frame = partial::StateFrame::read(bytes, resident.carrier->lvars().widths());
     require(frame.has_value(), "a state frame decodes");
-    std::vector<partial::Neighborhood::Value> values;
-
-    for (const auto& value : frame->beacon())
-        values.push_back({.code = *resident.setup.neighborhood_code(frame->owner, value.index), .value = value.value});
-
-    return neighbour.hear(frame->owner, 0, frame->sequence, values, std::nullopt, now);
+    return neighbour.hear(frame->owner, 0, frame->sequence, frame->beacon(), std::nullopt, now);
 }
 
 void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(32 * 4096);
     using R = Play::Result;
     using Heard = partial::Neighborhood::Heard;
-    partial::Neighborhood neighbour(players());
+    partial::Neighborhood neighbour(players(load()->placement(Carrying).width));
     {
         Resident resident(load, flash, true);
         require(beacon(resident, neighbour, 0) == Heard::Entered, "the first beacon");
         require(beacon(resident, neighbour, 5000) == Heard::Same, "nothing changed: still near");
 
         // A reaction changes the state as an event does, so neighbours must take the beacon after it as news.
-        require(resident.play->timeline_event(1, 1, std::array{0u}, {.now = 6000, .game = 6000}) == R::Applied,
+        require(resident.play->timeline_event(1, 1, zero, {.now = 6000, .game = 6000}) == R::Applied,
                 "bonus");
-        require(resident.play->timeline_event(2, 2, std::array{7u, 300u, 1u}, {.now = 6000, .game = 6000}) ==
+        require(resident.play->timeline_event(2, 2, tet::test::bytes({{7, 2}, {300, 2}, {1, 1}}), {.now = 6000, .game = 6000}) ==
                     R::Applied,
                 "won");
         require(beacon(resident, neighbour, 10'000) == Heard::Newer, "the beacon after a reaction is news");
@@ -419,6 +471,39 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
     require(resident.play->value(Picks) == 40 && resident.play->sequence() == 57, "every event replayed");
     resident.hear(3, 1, 10, 0);
     require(resident.play->input("claim", {.now = 200, .game = 0}) == R::Full, "and still no ninth");
+}
+
+/// A device that made the run's 65,535 requests stops at the next one with `Error::Requests`: a record's u16
+/// sequence never wraps. The count comes from a `P` record forged at 65,534.
+void requests_exhausted(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(64 * 4096);
+    {
+        Resident resident(load, flash, true);
+        require(resident.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Applied, "a pick");
+        const auto state = resident.play->state();
+        const partial::LocalRecords::Snapshot snapshot{.next_sequence = resident.play->sequence(),
+                                                       .made = partial::max_request_sequence - 1,
+                                                       .state = std::span(state).first(resident.game->state_bytes())};
+        std::array<std::uint8_t, partial::LocalRecords::max_snapshot_bytes> bytes{};
+        require(resident.journal->append(*partial::LocalRecords::encode(snapshot, bytes)).has_value(), "a forged P");
+    }
+
+    Resident resident(load, flash, false);
+    resident.hear(3, 1, 10, 0);
+    require(resident.outbox.made() == partial::max_request_sequence - 1, "65,534 made");
+    require(resident.play->input("claim", {.now = 1, .game = 0}) == Play::Result::Applied &&
+                resident.outbox.made() == partial::max_request_sequence,
+            "the 65,535th request");
+
+    try {
+        resident.play->input("claim", {.now = 2, .game = 0});
+        require(false, "a 65,536th request");
+    } catch (const tet::HardError& error) {
+        require(error.code() == tet::Error::Requests, "stops with Error::Requests");
+    }
+
+    require(resident.outbox.made() == partial::max_request_sequence && resident.play->value(Picks) == 1,
+            "and changes nothing");
 }
 
 /// Picks until `count` events are journaled.
@@ -516,7 +601,7 @@ void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& lo
         state = resident.play->state();
         require(applied > 100 && resident.play->full(), "the journal fills and the resident says so");
         require(resident.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full &&
-                    resident.play->timeline_event(1, 1, std::array{0u}, {.now = 0, .game = 0}) == Play::Result::Full &&
+                    resident.play->timeline_event(1, 1, zero, {.now = 0, .game = 0}) == Play::Result::Full &&
                     resident.play->state() == state,
                 "no more input or timeline events");
     }
@@ -537,7 +622,7 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     resident.hear(3, 1, 10, 0);
     require(play.input("pick", {.now = 1, .game = 1}) == Play::Result::Applied &&
                 play.input("claim", {.now = 2, .game = 2}) == Play::Result::Applied &&
-                play.timeline_event(1, 1, std::array{0u}, {.now = 3, .game = 3}) == Play::Result::Applied,
+                play.timeline_event(1, 1, zero, {.now = 3, .game = 3}) == Play::Result::Applied,
             "a pick, a claim and a timeline event");
     const auto state = play.state();
 
@@ -569,7 +654,7 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: partial_local_tests <package-v4-partial-golden.hex>");
+    require(argc == 2, "usage: partial_local_tests <package-partial-golden.hex>");
     outbox();
     local_records();
 
@@ -588,6 +673,7 @@ int main(int argc, char** argv) {
     local_play(load);
     beacon_sequence(load);
     outbox_bounds(load);
+    requests_exhausted(load);
     snapshots(load);
     power_cut_before_request(load);
     full_journal(load);

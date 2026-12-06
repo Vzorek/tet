@@ -100,16 +100,16 @@ export declare namespace event {
   function list(length: number, element: EventSpec<number>): EventSpec<readonly number[]>;
   /**
    * Bind recorded event inputs and optional deterministic random draws.
-   * Payload words follow capture-name order, with list elements contiguous.
-   * At most 24 recorded input words fit in one event. Random draws use no payload words.
+   * Recorded values follow capture-name order, list elements contiguous, each at the width its range implies; a
+   * payload holds at most 96 B. Random draws record nothing.
    */
   function capture<const M extends EventCaptureMap>(values: M): Captures<M>;
 }
 
 /**
  * A value of other devices that a rule reads in a game with a partial root: bind it in `event.capture` like a recorded input. The
- * device that creates the event records what it knows when it creates it, in one payload word after the device adapter's
- * inputs; replay reads that word, so the rule's result never changes afterwards. Verification treats it as any value
+ * device that creates the event records what it knows when it creates it, after the device adapter's
+ * inputs; replay reads that value, so the rule's result never changes afterwards. Verification treats it as any value
  * in the field's declared range.
  */
 export interface RecordedRead extends EventSpec<number> { readonly [observedBrand]: true }
@@ -124,7 +124,7 @@ export interface GlobalRead extends RecordedRead { readonly [globalReadBrand]: t
 /**
  * A neighborhood read, which may be old: besides its value, the game time at which this device heard it. For an
  * aggregate that is when the neighbor heard longest ago among those it covers was heard; with nobody in reach, the
- * event's own game time. The time is recorded with the event, one more word, only when a rule tests it.
+ * event's own game time. The time is recorded with the event, one more u32, only when a rule tests it.
  */
 export interface Stale {
   /**
@@ -286,7 +286,7 @@ export interface Predicate { readonly [conditionBrand]: true }
 export declare function all(...dependencies: readonly Predicate[]): Predicate;
 /**
  * Holds when the run had been running at least `ms` of game time when the event was created.
- * The event records its device's game time once (one payload word, after its recorded inputs);
+ * The event records its device's game time once (a u32 after its recorded inputs);
  * replay and reconciliation read that record, never a live clock, so the result never changes.
  * A pause the creating device had not heard of still counts. `ms` is a build-time constant;
  * `seconds(n)` and `minutes(n)` spell it in larger units.
@@ -365,7 +365,7 @@ export interface GCounterField<S extends FieldScope = FieldScope> extends Readab
 }
 /**
  * A threshold on an LVar, directly in a guard of a game with a partial root: it holds once the joined value reaches `value` and then
- * stays true, so the event records no word for it. Root request rules may test it too.
+ * stays true, so the event records nothing for it. Root request rules may test it too.
  */
 export interface LvarThreshold {
   atLeast(value: U32PredicateOperand): Predicate;
@@ -486,7 +486,7 @@ export declare namespace environment {
 /**
  * The device's own hardware state that its events may read (games with a partial root): a button held down, a sensor's
  * reading. The device adapter's poll function (`definePoll`) reports it; the game never writes it. Each value an event
- * reads is recorded with the event, so its range sets the recorded word's size; a polled value outside it is clamped
+ * reads is recorded with the event, so its range sets the recorded value's width; a polled value outside it is clamped
  * to it.
  */
 export declare namespace physical {
@@ -581,7 +581,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
 // hardware events into event payloads and render the class's own fields.
-/** Event payload words: the event code followed by its recorded inputs. */
+/** An event payload: the event code followed by its recorded inputs. */
 export type AdapterInput = readonly number[];
 /** This class's events by name; arguments are recorded inputs in capture-name order. */
 export interface AdapterEvents {

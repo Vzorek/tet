@@ -47,25 +47,27 @@ concept CompactReplica = requires(typename Replica::Compaction compaction) {
  * A failed recovery may have staged a prefix in the caller's fresh replica.
  * Discard that replica; expose it to live callers only after successful recovery.
  */
-template <std::size_t Members, std::size_t Words, std::size_t CheckpointBytes = 4079, std::size_t SetupWords = 0,
+template <std::size_t Members, std::size_t PayloadBytes, std::size_t CheckpointBytes = 4079, std::size_t SetupBytes = 0,
           class Backend = BayouJournal>
 class NativeJournal {
-    using Codec = PacketCodec<Members, Words>;
-    static constexpr std::uint8_t legacy_format = SetupWords == 0 ? 1 : 2;
-    static constexpr std::uint8_t compact_format = SetupWords == 0 ? 3 : 4;
+    using Codec = PacketCodec<Members, PayloadBytes>;
+    /// The image of a journal never compacted; a compacted image is `compact_format`.
+    static constexpr std::uint8_t initial_format = SetupBytes == 0 ? 1 : 2;
+    static constexpr std::uint8_t compact_format = SetupBytes == 0 ? 3 : 4;
     static constexpr std::size_t header_bytes = 6;
     static constexpr std::size_t context_bytes = 8 + 4 * Members;
-    static constexpr std::size_t setup_bytes = SetupWords == 0 ? 0 : 2 + 4 * SetupWords;
+    /// The setup prefix: a u16 count of its 4-byte words, then its bytes.
+    static constexpr std::size_t setup_bytes = SetupBytes == 0 ? 0 : 2 + SetupBytes;
     static constexpr std::size_t prefix_bytes = context_bytes + setup_bytes;
     static constexpr std::size_t record_bytes =
         std::min(CheckpointBytes, Codec::max_packet_bytes + header_bytes + context_bytes);
     // Packet tag and origin are bytes. Epoch, position and sequence are varints.
     static constexpr std::size_t commit_bytes = header_bytes + Codec::max_commit_bytes;
-    static_assert(SetupWords <= 4079 / 4);
+    static_assert(SetupBytes % 4 == 0 && SetupBytes <= 4079);
     static_assert(CheckpointBytes > prefix_bytes + header_bytes && CheckpointBytes <= 4079);
 
   public:
-    using RecordType = Record<WordPayload<Words>, Members>;
+    using RecordType = Record<typename Codec::Payload, Members>;
 
     /// Worst-case image bytes of one retained operation, one retained seal, and the reserve for one pending commit.
     static constexpr std::size_t max_operation_record_bytes = header_bytes + Codec::max_operation_bytes;
@@ -79,16 +81,19 @@ class NativeJournal {
 
     /**
      * Operations admission accepts however large they are: how many worst-case operations one compact checkpoint
-     * holds with the prefix, the compaction fields, `seals` retained seals, and per operation its record plus the
-     * reserve for its future commit. Admission counts real sizes, so smaller operations fit in greater number.
+     * holds with the prefix, the compaction fields, `seals` retained seals, and per operation its record, with a payload
+     * of `payload_bytes`, plus the reserve for its future commit. Admission counts real sizes, so smaller operations fit
+     * in greater number.
      */
     static constexpr std::size_t worst_case_operations(std::size_t state_bytes, std::size_t targets,
-                                                       std::size_t seals) {
+                                                       std::size_t seals,
+                                                       std::size_t payload_bytes = Codec::max_payload_bytes) {
         const auto fixed = prefix_bytes + compaction_bytes(state_bytes, targets) + seals * max_seal_record_bytes;
         if (fixed >= CheckpointBytes)
             return 0;
 
-        return (CheckpointBytes - fixed) / (max_operation_record_bytes + max_commit_reserve_bytes);
+        return (CheckpointBytes - fixed) /
+               (header_bytes + Codec::operation_bytes(payload_bytes) + max_commit_reserve_bytes);
     }
 
     template <class Source>
@@ -112,19 +117,19 @@ class NativeJournal {
 
     template <class ReplicaType>
     bool recover(ReplicaType& replica) noexcept
-        requires(SetupWords == 0)
+        requires(SetupBytes == 0)
     {
         return recover_impl(replica, nullptr, nullptr);
     }
 
     /**
-     * Resolve setup on an empty journal. Install the persisted words before
+     * Resolve setup on an empty journal. Install the persisted bytes before
      * replay on subsequent boots. The caller validates and installs the
      * application-specific layout in the pristine replica.
      */
     template <class ReplicaType, class Resolve, class Install>
     bool recover(ReplicaType& replica, Resolve&& resolve, Install&& install) noexcept
-        requires(SetupWords > 0)
+        requires(SetupBytes > 0)
     {
         return recover_impl(replica, resolve, install);
     }
@@ -155,10 +160,10 @@ class NativeJournal {
                     if (!matches_context(remaining, compact))
                         throw std::runtime_error("Bayou native journal identity mismatch");
 
-                    if constexpr (SetupWords > 0) {
+                    if constexpr (SetupBytes > 0) {
                         if (!checkpoint || !decode_setup(remaining.subspan(context_bytes, setup_bytes)) ||
                             !matches_archived_setup() ||
-                            !install(replica, std::span<const std::uint32_t, SetupWords>(m_setup)))
+                            !install(replica, std::span<const std::uint8_t, SetupBytes>(m_setup)))
                             throw std::runtime_error("Invalid Bayou native setup");
                     } else if (checkpoint && !matches_archived_admission()) {
                         throw std::runtime_error("Invalid initial Bayou archive admission");
@@ -181,7 +186,7 @@ class NativeJournal {
                     }
                 }
 
-                if (remaining.empty() && !compact && (SetupWords == 0 || !checkpoint))
+                if (remaining.empty() && !compact && (SetupBytes == 0 || !checkpoint))
                     throw std::runtime_error("Missing Bayou native record");
                 while (!remaining.empty()) {
                     const auto unread = remaining.size();
@@ -228,10 +233,10 @@ class NativeJournal {
                 if (!fits_image(m_image_bytes, m_reserve_bytes))
                     throw std::runtime_error("Bayou native image lacks pending commit reserve");
             });
-            if constexpr (SetupWords > 0) {
+            if constexpr (SetupBytes > 0) {
                 if (m_image_bytes == 0) {
-                    if (!resolve(std::span<std::uint32_t, SetupWords>(m_setup)) ||
-                        !install(replica, std::span<const std::uint32_t, SetupWords>(m_setup)))
+                    if (!resolve(std::span<std::uint8_t, SetupBytes>(m_setup)) ||
+                        !install(replica, std::span<const std::uint8_t, SetupBytes>(m_setup)))
                         return false;
 
                     write_prefix(m_scratch);
@@ -381,7 +386,7 @@ class NativeJournal {
                 if (!matches_context(bytes, false))
                     throw std::runtime_error("Bayou native archive identity mismatch");
 
-                if constexpr (SetupWords > 0) {
+                if constexpr (SetupBytes > 0) {
                     if (!checkpoint || !matches_setup_frame(bytes))
                         throw std::runtime_error("Invalid initial Bayou archive setup checkpoint");
                 } else {
@@ -446,7 +451,7 @@ class NativeJournal {
     Codec m_codec;
     std::uint32_t m_epoch;
     std::array<std::uint8_t, context_bytes> m_context{};
-    [[no_unique_address]] std::array<std::uint32_t, SetupWords> m_setup{};
+    [[no_unique_address]] std::array<std::uint8_t, SetupBytes> m_setup{};
     std::array<std::uint8_t, CheckpointBytes> m_scratch{};
     const void* m_owner = nullptr;
     std::size_t m_image_bytes = 0;
@@ -466,7 +471,7 @@ class NativeJournal {
 
     static std::array<std::uint8_t, context_bytes> context_for(const Epoch<Members>& epoch, Origin local) {
         std::array<std::uint8_t, context_bytes> bytes{};
-        bytes[0] = legacy_format;
+        bytes[0] = initial_format;
         bytes[1] = static_cast<std::uint8_t>(Members);
         bytes[2] = local;
         bytes[3] = epoch.authority;
@@ -491,7 +496,7 @@ class NativeJournal {
     }
 
     bool matches_context(std::span<const std::uint8_t> bytes, bool compact) const {
-        return bytes.size() >= context_bytes && bytes.front() == (compact ? compact_format : legacy_format) &&
+        return bytes.size() >= context_bytes && bytes.front() == (compact ? compact_format : initial_format) &&
                std::equal(m_context.begin() + 1, m_context.end(), bytes.begin() + 1);
     }
 
@@ -608,33 +613,25 @@ class NativeJournal {
 
     void write_prefix(std::span<std::uint8_t> bytes) const {
         std::copy(m_context.begin(), m_context.end(), bytes.begin());
-        if constexpr (SetupWords > 0) {
-            bytes[context_bytes] = static_cast<std::uint8_t>(SetupWords);
-            bytes[context_bytes + 1] = static_cast<std::uint8_t>(SetupWords >> 8);
-            for (std::size_t i = 0; i < SetupWords; ++i)
-                put_word(bytes.subspan(context_bytes + 2 + 4 * i, 4), m_setup[i]);
+        if constexpr (SetupBytes > 0) {
+            bytes[context_bytes] = static_cast<std::uint8_t>(SetupBytes / 4);
+            bytes[context_bytes + 1] = static_cast<std::uint8_t>(SetupBytes / 4 >> 8);
+            std::ranges::copy(m_setup, bytes.begin() + context_bytes + 2);
         }
     }
 
     bool matches_setup_frame(std::span<const std::uint8_t> bytes) const
-        requires(SetupWords > 0)
+        requires(SetupBytes > 0)
     {
         if (bytes.size() != prefix_bytes || !matches_context(bytes, false))
             return false;
 
         const auto setup = bytes.subspan(context_bytes);
-        if (setup_count(setup) != SetupWords)
-            return false;
-
-        for (std::size_t i = 0; i < SetupWords; ++i)
-            if (word(setup.subspan(2 + 4 * i, 4)) != m_setup[i])
-                return false;
-
-        return true;
+        return setup_count(setup) == SetupBytes / 4 && std::ranges::equal(setup.subspan(2, SetupBytes), m_setup);
     }
 
     bool matches_archived_setup() const
-        requires(SetupWords > 0)
+        requires(SetupBytes > 0)
     {
         bool matches = false;
         const auto verify = [&](bool checkpoint, std::span<const std::uint8_t> bytes) {
@@ -649,7 +646,7 @@ class NativeJournal {
     }
 
     bool matches_archived_admission() const
-        requires(SetupWords == 0)
+        requires(SetupBytes == 0)
     {
         bool matches = false;
         const auto verify = [&](bool checkpoint, std::span<const std::uint8_t> bytes) {
@@ -674,12 +671,10 @@ class NativeJournal {
     }
 
     bool decode_setup(std::span<const std::uint8_t> bytes) {
-        if (setup_count(bytes) != SetupWords)
+        if (setup_count(bytes) != SetupBytes / 4)
             return false;
 
-        for (std::size_t i = 0; i < SetupWords; ++i)
-            m_setup[i] = word(bytes.subspan(2 + 4 * i, 4));
-
+        std::ranges::copy(bytes.subspan(2, SetupBytes), m_setup.begin());
         return true;
     }
 

@@ -397,7 +397,7 @@ static void packet_bound() {
 }
 
 static void publications_share_root_airtime() {
-    using Payload = bayou::WordPayload<1>;
+    using Payload = std::array<std::uint8_t, 1>;
     const bayou::Application<std::uint32_t, Payload> app{
         .initial = 0, .check = nullptr, .apply = [](auto& value, const auto& payload, const auto&) {
             value += payload[0];

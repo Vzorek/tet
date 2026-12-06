@@ -8,6 +8,7 @@
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/partial/transactions.hpp"
+#include "bricks/tet/run_control.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,9 +40,8 @@ namespace bricks::tet::partial {
  * `Error::StorageFull` (`oversized`).
  * A request reuses one record and one buffer, so applying it allocates nothing unless it pushes a timeline event (its
  * data). A request of type 0 is a device's report of how its side of a transaction ended: journaled as a `Q` record
- * like any request, it runs no rule; the root keeps the newest in RAM (`reports`) for the organizer's view, and every
- * one in its journal. See tet/docs/partial-root-games.md#4-root-runtime and
- * tet/docs/neighborhood-interactions.md#reports-to-the-root.
+ * like any request, it runs no rule, as no class declares that type. See tet/docs/partial-root-games.md#4-root-runtime
+ * and tet/docs/neighborhood-interactions.md#reports-to-the-root.
  */
 template <chronicler::Journal Log> class BasicRootPlay final {
   public:
@@ -57,8 +57,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
     /// A `P` snapshot follows this many `Q` and `E` records.
     static constexpr std::size_t snapshot_records = 256;
-    /// Transaction reports kept in RAM, the newest.
-    static constexpr std::size_t kept_reports = 64;
     /// The timeline event index keeps the record of every 16th timeline event.
     static constexpr std::size_t event_stride = 16;
 
@@ -74,15 +72,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         : m_game(game), m_journal(journal), m_carrier(carrier), m_acks(acks) {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
-
-        m_requests.fill(undeclared);
-        m_requests[TransactionReport::type] = TransactionReport::words;
-
-        for (std::uint32_t type = 1; type < 256; ++type) {
-            if (const auto words = game.data_words(Game::Entry::Request, type);
-                words && game.rules(type) && *words < 255)
-                m_requests[type] = static_cast<std::uint8_t>(*words);
-        }
     }
 
     /**
@@ -98,7 +87,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_state = m_game.initial(setup, external);
         m_last.clear();
         m_buffer.resize(m_journal.max_record_size() + 1);
-        m_record.words.reserve(Game::record_words);
+        m_record.values.reserve(Game::max_record_bytes);
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
         m_timeline_events = 0;
@@ -110,15 +99,16 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_replayed = 0;
         m_index.clear();
         m_unindexed.reset();
-        m_reports.clear();
-        m_report_count = 0;
         recover();
         publish();
     }
 
-    /// The request types the root's class has rules for, with their data words: the `0xc1` decoder's layout.
-    const DataWords& request_words() const {
-        return m_requests;
+    /// The bytes of request `type`'s data: a transaction report's, or those of a type the root's class has a rule for.
+    std::optional<std::size_t> request_bytes(std::uint8_t type) const {
+        if (type == Report::type)
+            return Report::bytes;
+
+        return m_game.rules(type) ? m_game.data_bytes(Game::Entry::Request, type) : std::nullopt;
     }
 
     /// Takes a `0xc1` frame; false if it is not one.
@@ -129,8 +119,13 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         // A request this class has no rule for drops the whole frame, so nothing applies past it.
         auto& frame = m_frame;
 
-        if (!RequestFrame::read(bytes, m_requests, frame) || frame.run != m_run)
+        if (!RequestFrame::read(bytes, frame) || frame.run != m_run)
             return true;
+
+        for (std::size_t i = 0; i < frame.requests.count(); ++i) {
+            if (request_bytes(frame.requests.type(i)) != frame.requests.data(i).size())
+                return true;
+        }
 
         for (std::size_t i = 0; i < frame.requests.count(); ++i) {
             const auto result = request(frame.owner, frame.first + static_cast<std::uint32_t>(i),
@@ -144,9 +139,13 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /// One request of the device with id `owner`, numbered `sequence`.
-    Result request(DeviceId owner, std::uint32_t sequence, std::uint8_t type, std::span<const std::uint32_t> data) {
+    Result request(DeviceId owner, std::uint32_t sequence, std::uint8_t type, std::span<const std::uint8_t> data) {
         // An id no ack frame can carry (a `0xc1` frame never holds one) would be applied but never acknowledged.
         if (owner == 0 || owner > max_device_id)
+            return Result::Refused;
+
+        // A device never numbers one past it (`Outbox`), and a record's u16 could not hold it.
+        if (sequence > max_request_sequence)
             return Result::Refused;
 
         const auto last = applied(owner);
@@ -166,12 +165,12 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         if (m_full)
             return Result::Full;
 
-        const Game::Call call{.entry = Game::Entry::Request, .code = type, .words = data};
+        const Game::Call call{.entry = Game::Entry::Request, .code = type, .values = data};
         m_record.kind = RootRecord::request_kind;
         m_record.owner = owner;
         m_record.sequence = sequence;
         m_record.code = type;
-        const auto result = type == TransactionReport::type ? keep(data) : apply(call, context(owner, sequence));
+        const auto result = apply(call, context(owner, sequence));
 
         if (result == Result::Applied)
             m_acks.add(owner, sequence);
@@ -188,7 +187,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.input(event, m_state, time, reads, m_words);
+            call = m_game.input(event, m_state, time, reads, m_values);
         } catch (const std::runtime_error&) {
             return Result::Refused;
         }
@@ -205,7 +204,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             return Result::Full;
 
         Live reads(*this);
-        const auto call = m_game.due(m_state, time.game, reads, m_words);
+        const auto call = m_game.due(m_state, time.game, reads, m_values);
         return call ? event_record(*call) : Result::Ignored;
     }
 
@@ -219,7 +218,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /// Value `index` of the state: a scalar field, or past them an own component (`Game::value`).
-    std::uint32_t value(std::size_t index) const {
+    std::uint64_t value(std::size_t index) const {
         return m_game.value(m_state, index);
     }
 
@@ -232,6 +231,14 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /// Timeline event `number`, read back from the record that emitted it.
+    /// The register's arguments of `timeline_event`: its data at their widths, empty if its type is not the package's.
+    std::vector<std::uint8_t> args(const TimelineEvent& timeline_event) const {
+        if (m_game.data_bytes(Game::Entry::Reaction, timeline_event.type) != timeline_event.data.size())
+            return {};
+
+        return timeline_event.data;
+    }
+
     std::optional<TimelineEvent> timeline_event(std::uint32_t number) const {
         if (number == 0 || number > m_timeline_events)
             return std::nullopt;
@@ -254,7 +261,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             if (!RootRecord::is(bytes))
                 continue;
 
-            const auto record = RootRecord::decode(bytes);
+            const auto record = RootRecord::decode(bytes, m_game);
 
             if (record.pushed() && record.timeline_events == number)
                 return record.emitted;
@@ -292,16 +299,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return m_replayed;
     }
 
-    /// The newest transaction reports since boot (at most `kept_reports`), oldest first, for the organizer's view.
-    std::span<const TransactionReport> reports() const {
-        return m_reports;
-    }
-
-    /// Transaction reports applied since boot, those the last `open` replayed included.
-    std::uint32_t report_count() const {
-        return m_report_count;
-    }
-
   private:
     /// The values a rule reads, into a reused list, and the timeline event it emits.
     struct Recorder final : bayou::Effects {
@@ -314,9 +311,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             reads.clear();
         }
 
-        void request(std::uint32_t, std::span<const std::uint32_t>) override {}
+        void request(std::uint32_t, std::span<const std::uint8_t>) override {}
 
-        void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) override {
+        void push_timeline_event(std::uint32_t type, std::span<const std::uint8_t> data) override {
             twice = twice || emitted.has_value();
             emitted = TimelineEvent{.type = static_cast<std::uint8_t>(type), .data = {data.begin(), data.end()}};
         }
@@ -377,7 +374,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     DeviceJournal& m_journal;
     StateCarrier& m_carrier;
     AckBatch& m_acks;
-    DataWords m_requests{};
     std::uint32_t m_run = 0;
     DeviceId m_owner = 0;
     State m_state{};
@@ -396,14 +392,12 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     mutable std::map<std::uint32_t, std::uint32_t> m_index;
     /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
     mutable std::optional<std::uint32_t> m_unindexed;
-    std::array<std::uint32_t, Game::record_words> m_words{};
+    std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
     /// One journal record: what is appended, and what a timeline event lookup reads back.
     mutable std::vector<std::uint8_t> m_buffer;
-    std::vector<TransactionReport> m_reports; ///< The newest transaction reports, oldest first.
-    std::uint32_t m_report_count = 0;
 
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
     bayou::ExecutionContext context(DeviceId owner, std::uint32_t sequence) const {
@@ -442,7 +436,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         if (record.kind == RootRecord::event_kind && !applied)
             return Result::Refused;
 
-        record.words.assign(call.words.begin(), call.words.end());
+        record.values.assign(call.values.begin(), call.values.end());
         record.applied = applied;
         record.emitted.reset();
         record.refused = false;
@@ -479,46 +473,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return Result::Applied;
     }
 
-    /**
-     * Journals a transaction report as a `Q` record that runs no rule, then keeps it: it changes no root state and
-     * pushes no timeline event. One whose data is not a report's layout is journaled and dropped, as a request whose
-     * guard is false.
-     */
-    Result keep(std::span<const std::uint32_t> data) {
-        auto& record = m_record;
-        record.words.assign(data.begin(), data.end());
-        record.reads.clear();
-        record.applied = TransactionReport::decode(data).has_value();
-        record.timeline_events = m_timeline_events;
-        record.emitted.reset();
-        record.refused = false;
-        const auto bytes = record.encode(std::span(m_buffer).first(m_journal.max_record_size()));
-
-        if (!bytes || !m_journal.append(*bytes)) {
-            m_full = true;
-            return Result::Full;
-        }
-
-        commit(record, nullptr);
-        ++m_since;
-        snapshot();
-        return Result::Applied;
-    }
-
-    /// Keeps report `data`, if it is one, among the newest.
-    void remember(std::span<const std::uint32_t> data) {
-        const auto report = TransactionReport::decode(data);
-
-        if (!report)
-            return;
-
-        if (m_reports.size() == kept_reports)
-            m_reports.erase(m_reports.begin());
-
-        m_reports.push_back(*report);
-        ++m_report_count;
-    }
-
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
     /// event count, root state and the timeline event count.
     void commit(const RootRecord& record, const State* candidate) {
@@ -529,9 +483,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             m_last.at(record.owner) = record.sequence;
         else
             ++m_events;
-
-        if (record.kind == RootRecord::request_kind && record.code == TransactionReport::type)
-            remember(record.words);
 
         if (candidate) {
             m_state = *candidate;
@@ -600,7 +551,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 if (!RootRecord::is(bytes))
                     throw std::runtime_error("an unknown record in a root's journal");
 
-                const auto record = RootRecord::decode(bytes);
+                const auto record = RootRecord::decode(bytes, m_game);
                 replay(record);
                 index_timeline_event(record, entry.handle.entry_id);
                 ++m_replayed;
@@ -648,7 +599,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 return false;
 
             if (RootRecord::is(bytes))
-                index_timeline_event(RootRecord::decode(bytes), entry.handle.entry_id);
+                index_timeline_event(RootRecord::decode(bytes, m_game), entry.handle.entry_id);
 
             return true;
         });
@@ -676,16 +627,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     void replay(const RootRecord& record) {
         const auto request = record.kind == RootRecord::request_kind;
 
-        if (request && record.code == TransactionReport::type) {
-            if (record.applied != TransactionReport::decode(record.words).has_value() || record.emitted)
-                throw std::runtime_error("a journaled report no longer replays the same");
-
-            commit(record, nullptr);
-            return;
-        }
-
         const Game::Call call{
-            .entry = request ? Game::Entry::Request : Game::Entry::Event, .code = record.code, .words = record.words};
+            .entry = request ? Game::Entry::Request : Game::Entry::Event, .code = record.code, .values = record.values};
         Recorded reads(m_carrier, record.reads);
         Recorder recorder(m_carrier, m_replay_reads);
         auto candidate = m_state;
@@ -722,9 +665,10 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 continue;
 
             const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
+            // A component is at most a u32 (`LvarTable::width`).
             m_carrier.contribute({.owner = shared ? 0 : m_owner,
                                   .slot = *slot,
-                                  .value = m_game.value(m_state, m_game.field_count() + i)});
+                                  .value = static_cast<std::uint32_t>(m_game.value(m_state, m_game.field_count() + i))});
         }
 
         m_carrier.beacon(m_events, {});
@@ -750,7 +694,7 @@ void push_timeline(Device& device, const BasicRootPlay<Log>& root, std::uint64_t
     while (device.state().timeline.game_events() < root.count()) {
         const auto timeline_event = root.timeline_event(device.state().timeline.game_events() + 1);
 
-        if (!timeline_event || !device.push(timeline_event->type, timeline_event->data, local_ms))
+        if (!timeline_event || !device.push(timeline_event->type, root.args(*timeline_event), local_ms))
             return;
     }
 }

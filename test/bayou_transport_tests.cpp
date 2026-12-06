@@ -27,8 +27,12 @@ template <class Codec, class Value> void round_trip(const Codec& codec, const Va
     require(packet.has_value() && std::get<Value>(*packet) == value, "round trip retains every field");
     require(!codec.encode(value, std::span(bytes).first(*size - 1)), "short output refuses complete record");
     require(!codec.decode(std::span(bytes).first(*size + 1)), "trailing bytes are invalid");
-    for (std::size_t length = 0; length < *size; ++length)
-        require(!codec.decode(std::span(bytes).first(length)), "truncated records are invalid");
+    // An operation's payload runs to the packet's end, so a cut there can read as a shorter payload: the transport's
+    // length is what frames a datagram. No cut reads as the record itself.
+    for (std::size_t length = 0; length < *size; ++length) {
+        const auto cut = codec.decode(std::span(bytes).first(length));
+        require(!cut || !std::get_if<Value>(&*cut) || std::get<Value>(*cut) != value, "truncated records differ");
+    }
 }
 
 void codec_frames() {
@@ -45,7 +49,7 @@ void codec_frames() {
         .id = {.origin = 1, .sequence = max_u32},
         .timestamp = max_u32,
         .dependencies = {max_u32, max_u32 - 1, 0},
-        .payload = {0, max_u32},
+        .payload = {0, 0xff},
         .stable = {.authorization = Authorization::Stable,
                    .target = 7,
                    .value = max_u32,
@@ -85,7 +89,7 @@ void compiled_contribution_uses_the_operation_code() {
     using Codec = PacketCodec<2, 1>;
     constexpr StableContribution stable{
         .authorization = Authorization::Stable, .target = 7, .value = 32, .threshold = 3, .threshold_value = 5};
-    const auto resolve = [](const WordPayload<1>& payload) -> std::optional<StableContribution> {
+    const auto resolve = [](const std::array<std::uint8_t, 1>& payload) -> std::optional<StableContribution> {
         if (payload[0] == 17)
             return StableContribution{
                 .authorization = Authorization::Stable, .target = 7, .value = 32, .threshold = 3, .threshold_value = 5};
@@ -127,7 +131,7 @@ void compiled_contribution_uses_the_operation_code() {
 }
 
 constexpr Epoch<3> epoch{.epoch = 42, .members = {11, 22, 33}, .authority = 0};
-using Payload = WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using NativeReplica = Replica<unsigned, Payload, 3, 12>;
 using Scheduler = DeltaScheduler<3, 1>;
 using Codec = PacketCodec<3, 1>;

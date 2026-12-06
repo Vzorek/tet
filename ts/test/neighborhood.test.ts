@@ -46,7 +46,7 @@ function neighborhoodOf(bytes: Buffer, name: string) {
   let offset = at + 2 + name.length;
   const flags = bytes[offset++]!;
   const advertise = flags & 8 ? { periodMs: bytes.readUInt32LE(offset), values: bytes[offset + 4] } : undefined;
-  if (advertise) offset += 5;
+  if (advertise) offset += 5 + 9 * advertise.values;
   const listens: { classIndex: number; leaveMs: number }[] = [];
   if (flags & 16) {
     const mask = bytes.readUInt32LE(offset);
@@ -70,7 +70,7 @@ test("by default a class that reads its own neighborhood values advertises every
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
   assert.deepEqual(neighborhoodOf(bytes!, "referee"), { advertise: undefined, listens: [] });
-  assert.equal(bytes!.at(-1), 0, "no distance thresholds: the runtime's defaults");
+  assert.deepEqual([bytes!.at(-2), bytes!.at(-1)], [0, 0], "no distance thresholds, the runtime's defaults; no publications");
 });
 
 test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
@@ -87,7 +87,7 @@ test("timing per pair, distance per device type, and warnings for doubtful timin
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 5000 }] });
   // Thresholds sorted by device type: badge, then generic; touch and near as signed bytes.
-  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 2 + 1 + 7 + 2));
+  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 2 + 1 + 7 + 2) - 1, -1);
   assert.deepEqual([...tail], [2, 5, ...Buffer.from("badge"), 0xd8, 0xc4, 7, ...Buffer.from("generic"), 0xd3, 0xbf]);
 });
 

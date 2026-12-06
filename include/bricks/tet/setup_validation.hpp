@@ -21,7 +21,6 @@ namespace bricks::tet {
  */
 struct SetupProblem {
     enum class Code : std::uint8_t {
-        LegacySetup,        ///< A version 1 or 2 setup: save it again.
         UnknownClass,       ///< The entry names a class the game does not have.
         MissingKey,         ///< A setup key the class requires is not in the entry.
         ExtraKey,           ///< The entry has a key its class does not use.
@@ -71,12 +70,6 @@ class SetupValidator {
         : m_index(index), m_setup(setup), m_root_mac(root_mac), m_seen(seen) {}
 
     std::vector<SetupProblem> run() {
-        if (m_setup.version < Setup::current_version) {
-            add(SetupProblem::Code::LegacySetup, 0,
-                "re-save setup: version " + std::to_string(m_setup.version) + " setups predate numeric setup keys");
-            return std::move(m_problems);
-        }
-
         for (std::size_t i = 0; i < m_setup.entries.size(); ++i)
             check_entry(i);
 
@@ -189,21 +182,21 @@ class SetupValidator {
             const auto entry = std::find_if(m_setup.entries.begin(), m_setup.entries.end(),
                                             [&](const auto& item) { return item.class_name == type.name; });
 
-            if (type.hears.empty() || entry == m_setup.entries.end())
+            if (entry == m_setup.entries.end())
                 continue;
 
             const auto plan = partial::neighborhood_plan(m_index, i, m_setup, entry->mac, {});
 
-            if (!partial::fits(plan))
+            if (!type.hears.empty() && !partial::fits(plan))
                 add(Code::NeighborTable, 0,
                     "class " + type.name + " hears " + std::to_string(plan.capacity) + " devices, a " +
-                        std::to_string(partial::Neighborhood::bytes(plan.capacity, plan.width)) +
+                        std::to_string(partial::Neighborhood::bytes(plan.capacity, plan.width())) +
                         " B neighbor table; a device holds at most " +
                         std::to_string(bayou::device_limits::neighborhood_bytes) + " B");
 
             const auto initiators = partial::transaction_initiators(m_index, i, m_setup);
 
-            if (!partial::Transactions::fits(initiators))
+            if (partial::Transactions::bytes(initiators) > bayou::device_limits::transaction_bytes)
                 add(Code::TransactionTable, 0,
                     "class " + type.name + " answers transactions of " + std::to_string(initiators) +
                         " devices, " + std::to_string(partial::Transactions::bytes(initiators)) +

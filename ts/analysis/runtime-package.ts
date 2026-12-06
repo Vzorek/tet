@@ -1,4 +1,5 @@
 import type { CardLayout } from "./card-layout.js";
+import type { AdvertisedValue } from "./neighborhood.js";
 import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./native-model.js";
 import { fnv1a32 } from "./setup-keys.js";
 
@@ -61,7 +62,7 @@ export interface RuntimePackage {
     /** Set for a guest class: its card layout (class flag b2). */
     guest?: CardLayout;
     /** Set when another class hears this one: its advertisement period and advertised values (class flag b3). */
-    advertise?: { periodMs: number; values: number };
+    advertise?: { periodMs: number; values: readonly AdvertisedValue[] };
     /** The classes this one hears, by class index, ascending, with their leave times (class flag b4). */
     listens?: readonly { classIndex: number; leaveMs: number }[];
     /** Set when the class responds to transactions: the mask of its initiator classes' indexes (class flag b5). */
@@ -70,6 +71,11 @@ export interface RuntimePackage {
   adapters: readonly { className: string; deviceType: string; code: string }[];
   /** Distance thresholds per device type, sorted by device type bytes; others use the runtime's defaults. */
   distance?: readonly DistanceThreshold[];
+  /**
+   * Every global and environment value, by code, with its width: publications carry a class's global values, and a
+   * history's environment components, as one block in this order (tet/docs/publications.md#frames).
+   */
+  published?: readonly { code: number; width: number }[];
 }
 
 class Writer {
@@ -138,7 +144,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const problems = capacityProblems(game);
   if (problems.length) throw Error(problems.join("; "));
   const out = new Writer();
-  out.integer(71, 1, "magic"); out.integer(4, 1, "version");
+  out.integer(71, 1, "magic");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
   // b0 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
   // b1–b2: remote reconciliation, 0 never, 1 during a pause, 2 always.
@@ -173,14 +179,19 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
       for (const [value, label] of [[guest.firstPage, "first page"], [guest.pages, "pages"], [guest.ring, "ring"],
-        [guest.statePages, "state pages"], [guest.targets, "targets"], [guest.entryWords, "entry words"]] as const) {
+        [guest.statePages, "state pages"], [guest.targets, "targets"], [guest.entryBytes, "entry bytes"]] as const) {
         out.integer(value, 1, `guest ${label}`);
       }
       out.u64(guest.recorded, "guest recorded events");
     }
     if (device.advertise) {
       out.integer(device.advertise.periodMs, 4, "advertisement period");
-      out.integer(device.advertise.values, 1, "advertised values");
+      out.integer(device.advertise.values.length, 1, "advertised values");
+      for (const value of device.advertise.values) {
+        out.integer(value.code, 4, "advertised code");
+        out.integer(value.width, 1, "advertised width");
+        out.integer(value.min, 4, "advertised minimum");
+      }
     }
     if (listens.length) {
       const sorted = [...listens].sort((a, b) => a.classIndex - b.classIndex);
@@ -221,6 +232,13 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.string(item.deviceType, 1, "distance device type");
     out.signed(item.touch, "touch threshold");
     out.signed(item.near, "near threshold");
+  }
+
+  const published = [...game.published ?? []].sort((a, b) => a.code - b.code);
+  out.integer(published.length, 1, "published value count");
+  for (const value of published) {
+    out.integer(value.code, 4, "published code");
+    out.integer(value.width, 1, "published width");
   }
 
   const result = out.bytes();

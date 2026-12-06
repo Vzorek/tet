@@ -14,7 +14,7 @@ using bayou::Result;
 using bayou::WriteResult;
 using bricks::chronicler::Chronicler;
 using bricks::tet::BayouJournal;
-using Payload = bayou::WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Replica = bayou::Replica<std::uint32_t, Payload, 1, 2, 1>;
 constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
 constexpr bayou::Application<std::uint32_t, Payload> application{
@@ -124,7 +124,7 @@ void compact_in_the_device_journal() {
 void compact_preserves_setup_clocks_and_append_suffix() {
     using State = std::array<std::uint32_t, 2>;
     using SetupReplica = bayou::Replica<State, Payload, 1, 3, 1>;
-    using Journal = bayou::NativeJournal<1, 1, 192, 3>;
+    using Journal = bayou::NativeJournal<1, 1, 192, 12>;
     constexpr bayou::Application<State, Payload> app{
         .initial = {},
         .check = nullptr,
@@ -134,9 +134,10 @@ void compact_preserves_setup_clocks_and_append_suffix() {
         .admit = nullptr,
         .requires_initialization = true,
     };
-    const auto install = [](SetupReplica& replica, std::span<const std::uint32_t, 3> saved) {
-        return saved[0] == 3 && saved[1] == 10 && saved[2] == 7 &&
-               replica.initialize({saved[0], saved[1]}, saved.last<1>());
+    // One byte of each 4-byte setup value is enough for these.
+    const auto install = [](SetupReplica& replica, std::span<const std::uint8_t, 12> saved) {
+        return saved[0] == 3 && saved[4] == 10 && saved[8] == 7 &&
+               replica.initialize({saved[0], saved[4]}, std::array<std::uint32_t, 1>{saved[8]});
     };
     esp_partition_t flash(4 * 4096);
     {
@@ -145,10 +146,10 @@ void compact_preserves_setup_clocks_and_append_suffix() {
         SetupReplica replica(epoch, 0, app, targets, delayed, Journal::persist, &journal);
         require(journal.recover(
                     replica,
-                    [](auto words) {
-                        words[0] = 3;
-                        words[1] = 10;
-                        words[2] = 7;
+                    [](auto bytes) {
+                        bytes[0] = 3;
+                        bytes[4] = 10;
+                        bytes[8] = 7;
                         return true;
                     },
                     install),

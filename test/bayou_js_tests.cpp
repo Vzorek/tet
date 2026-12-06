@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/journal.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/library.hpp"
+#include "support/payloads.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <fstream>
@@ -12,6 +13,11 @@
 
 namespace bayou = bricks::tet::bayou;
 using Game = bayou::SessionGame;
+
+/// An event payload of `code` with `values` at their widths.
+Game::Payload payload(std::uint8_t code, std::initializer_list<bricks::tet::test::Value> values = {}) {
+    return bricks::tet::test::event_payload<Game::Payload>(code, values);
+}
 using Replica = bayou::SessionReplica;
 using Journal = bayou::DeviceJournal;
 constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {11, 22}, .authority = 0};
@@ -23,7 +29,7 @@ void require(bool ok, std::source_location where = std::source_location::current
     }
 }
 
-/// A version 4 package in a library, loaded class by class from ranges as a device would.
+/// A package in a library, loaded class by class from ranges as a device would.
 struct Stored {
     const bricks::tet::Library& library;
     std::uint64_t id;
@@ -332,7 +338,7 @@ void failures_and_captures() {
     require(app.check(state, {1}, context)); // Bounds apply to the transaction's final state.
     app.apply(state, {1}, context);
     require(state == game.initial());
-    require(!app.check(state, {2}, context)); // u32 overflow is not repaired by a later set.
+    require(!app.check(state, payload(2), context)); // u32 overflow is not repaired by a later set.
     app.apply(state, {2}, context);
     require(state == game.initial());
     for (const auto code : {3u, 5u, 6u}) {
@@ -346,25 +352,25 @@ void failures_and_captures() {
         require(failed && state == game.initial());
     }
 
-    require(!app.resolve_stable({4, 0, 2}));    // Captured observation outside its range.
-    require(!app.resolve_stable({4, 1, 2, 1})); // Noncanonical padding.
-    require(!app.resolve_stable({99}));
-    app.apply(state, {4, 1, 2}, context);
+    require(!app.resolve_stable(payload(4, {{0, 1}, {2, 1}})));    // Captured observation outside its range.
+    require(!app.resolve_stable(payload(4, {{1, 1}, {2, 1}, {1, 1}}))); // Noncanonical padding.
+    require(!app.resolve_stable(payload(99)));
+    app.apply(state, payload(4, {{1, 1}, {2, 1}}), context);
     const auto captured = state;
     auto replay = game.initial();
-    app.apply(replay, {4, 1, 2}, context);
+    app.apply(replay, payload(4, {{1, 1}, {2, 1}}), context);
     require(replay == captured && game.value(replay, 0) == 2);
     require(game.value(replay, 1) ==
             bayou::detail::bounded_capture(bayou::detail::capture_word(context, 4, 1, 0), 0, 0xffffffffu));
     auto other_context = context;
     other_context.owner_identity = 33;
     auto other_owner = game.initial();
-    app.apply(other_owner, {4, 1, 9}, other_context);
+    app.apply(other_owner, payload(4, {{1, 1}, {9, 1}}), other_context);
     require(game.value(other_owner, 0) == 9);
     require(game.value(other_owner, 1) ==
             bayou::detail::bounded_capture(bayou::detail::capture_word(other_context, 4, 1, 0), 0, 0xffffffffu));
     replay = game.initial();
-    app.apply(replay, {4, 1, 2}, context);
+    app.apply(replay, payload(4, {{1, 1}, {2, 1}}), context);
     require(replay == captured); // Switching owners must not retain payload or random context.
     bool failed = false;
     try {
@@ -560,31 +566,32 @@ void recorded_time_boundaries() {
     )" + module;
     Game game(logic, adapter);
     const auto state = game.initial();
-    require(game.input("go", state, {.now = 4, .game = 500}) == Game::Payload{1, 4, 500, 0});
+    require(game.input("go", state, {.now = 4, .game = 500}) == payload(1, {{4, 1}, {500}}));
     require(game.render(state, false, {.now = 3, .game = 600}) == "600/3");
     require(throws([&] { game.input("forge", state, {.now = 4, .game = 500}); },
                    "invalid event payload from the event translation function"));
     require(throws([&] { game.input("peek", state, {}); }, "event time outside event"));
 
     // Every local submission is stamped with this device's game time; other payloads are left alone.
-    require(game.record_time({1, 4, 77, 0}, 9) == Game::Payload{1, 4, 9, 0});
-    require(game.record_time({2}, 9) == Game::Payload{2} &&
-            game.record_time({1, 4, 0, 1}, 9) == Game::Payload{1, 4, 0, 1});
+    require(game.record_time(payload(1, {{4, 1}, {77}}), 9) == payload(1, {{4, 1}, {9}}));
+    require(game.record_time(payload(2), 9) == payload(2) &&
+            game.record_time(payload(1, {{4, 1}, {0}, {1}}), 9) == payload(1, {{4, 1}, {0}, {1}}));
 
     auto app = game.application();
     const bayou::ExecutionContext context{.id = {.origin = 1, .sequence = 1}, .epoch = 42};
     auto applied = state;
-    app.apply(applied, {1, 4, 500, 0}, context);
+    app.apply(applied, payload(1, {{4, 1}, {500}}), context);
     require(game.value(applied, 0) == 504);
-    require(!app.check(state, {1, 4, 500, 1}, context) && !app.resolve_stable({1, 4, 500, 1}));
-    require(throws([&] { app.check(state, {2}, context); }, "game time outside a device adapter"));
-    require(throws([&] { app.check(state, {3}, context); }, "event does not record its time"));
+    require(!app.check(state, payload(1, {{4, 1}, {500}, {1}}), context) &&
+            !app.resolve_stable(payload(1, {{4, 1}, {500}, {1}})));
+    require(throws([&] { app.check(state, payload(2), context); }, "game time outside a device adapter"));
+    require(throws([&] { app.check(state, payload(3), context); }, "event does not record its time"));
 
     const auto registration = [&](const std::string& body) { return header + body + module; };
     require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1);"
                                     "n.captureDefinition(1, 1, 0, 9, 1, 1);"),
                        std::nullopt, "captures must be defined before the recorded time"));
-    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 22, 1);"
+    require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.captureDefinition(1, 1, 0, 9, 91, 1);"
                                     "n.recordTime(1);"),
                        std::nullopt, "invalid recorded time descriptor"));
     require(load_fails(registration("n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1); n.recordTime(1);"),
@@ -612,7 +619,7 @@ void timers(const Stored& package) {
     require(player_game.render(state, false, {.now = 5, .game = 0}) == "t=0 now=5 presses=0 since=5 opened=0 score=0");
     const auto early = player_game.input("open", state, {.now = 1000, .game = 9999});
     const auto scored = player_game.input("score", state, {.now = 1500, .game = 60000});
-    require(early == Game::Payload{open, 9999, 0, 0} && scored == Game::Payload{score, 3, 60000, 0});
+    require(early == payload(open, {{9999}}) && scored == payload(score, {{3, 1}, {60000}}));
     require(player_game.render(state, true, {.now = 1600, .game = 61000}) ==
             "paused t=61000 now=1600 presses=2 since=100 opened=0 score=0");
 
@@ -633,7 +640,7 @@ void timers(const Stored& package) {
         require(player.submit(*early, 10) == bayou::Result::Invalid);
         require(player.submit(player_game.record_time({open}, 10000), 11, {}, &id) == bayou::Result::Applied);
         recorded[0] = *player.operation(id);
-        require(player.submit(player_game.record_time({score, 3}, 59999), 12) == bayou::Result::Invalid);
+        require(player.submit(player_game.record_time(payload(score, {{3, 1}}), 59999), 12) == bayou::Result::Invalid);
         require(player.submit(*scored, 13, {}, &id) == bayou::Result::Applied);
         recorded[1] = *player.operation(id);
         require(player_game.value(player.view(), 0) == 1 && player_game.value(player.view(), 1) == 3);
@@ -645,7 +652,7 @@ void timers(const Stored& package) {
         require(root.receive(recorded[1], 20) == bayou::Result::Applied);
         require(player.receive(recorded[2], 20) == bayou::Result::Applied);
         require(root.view() == player.view() && player_game.value(player.view(), 1) == 3);
-        require(player.operation(recorded[1].id)->payload == recorded[1].payload && recorded[1].payload[2] == 60000);
+        require(player.operation(recorded[1].id)->payload == recorded[1].payload && bayou::load_value(recorded[1].payload, {.offset = 3, .width = 4}) == 60000);
         final = player.view();
     }
 
@@ -749,7 +756,7 @@ void scheduling(const Stored& package) {
         require(submit(ring, 31'000) == bayou::Result::Applied);
         require(game.value(player.view(), rings) == 1 && game.value(player.view(), ring_due) == 0 &&
                 !game.due(player.view(), UINT32_MAX));
-        require(made.back().payload == Game::Payload{ring, 31'000});
+        require(made.back().payload == payload(ring, {{31'000}}));
 
         // Pressing again before the ring moves it.
         require(submit(press, 40'000) == bayou::Result::Applied && submit(press, 50'000) == bayou::Result::Applied);
@@ -804,14 +811,14 @@ void discarding(const Stored& package) {
     const auto root_owned = package.load("player", nullptr);
     auto &game = *owned, &root_game = *root_owned;
     require(game.records_creation() && root_game.records_creation());
-    require(game.input("press", game.initial(), {.now = 1, .game = 2}) == Game::Payload{press, 2});
-    require(game.record({press}, 700, 9000) == Game::Payload{press, 700, 9000});
-    require(game.created(Game::Payload{press, 700, 9000}) == 9000u);
+    require(game.input("press", game.initial(), {.now = 1, .game = 2}) == payload(press, {{2}}));
+    require(game.record(payload(press), 700, 9000) == payload(press, {{700}, {9000}}));
+    require(game.created(payload(press, {{700}, {9000}})) == 9000u);
 
     // The run was paused from 1000 to 1999 of the session clock; nothing is known from 3000 on.
     struct Decision {
         static std::optional<bool> paused(void*, const Replica::OperationType& operation, bayou::TimePoint) {
-            const auto created = operation.payload[2];
+            const auto created = bayou::load_value(operation.payload, {.offset = 6, .width = 4});
             if (created >= 3000)
                 return std::nullopt;
 
@@ -847,7 +854,7 @@ void discarding(const Stored& package) {
         require(root.commit(4000) == bayou::Result::Waiting);
 
         // The flag costs no byte and survives the wire.
-        bayou::PacketCodec<2, bayou::device_limits::payload_words> codec(epoch.epoch);
+        bayou::PacketCodec<2, bayou::device_limits::payload_bytes> codec(epoch.epoch);
         std::array<std::uint8_t, 64> kept{}, skipped{};
         const auto kept_bytes = codec.encode(commits[0], kept);
         const auto skipped_bytes = codec.encode(commits[1], skipped);
@@ -929,10 +936,10 @@ void budgeted_admission(const Stored& package) {
 }
 
 /**
- * Events of all 23 payload words replay as they applied: one recorded input of 22 words, each at its five-byte varint
- * worst case, sets 22 fields. The device's history crosses the link trimmed, the root replays and commits it, and a
- * fresh JS machine recovers it from the journal, all to the same state. An event whose last words are zero is trimmed
- * on the wire and in the journal and replays as it applied too.
+ * Large events replay as they applied: one recorded input of 22 u32 values, 90 payload bytes, sets 22 fields. The
+ * device's history crosses the link trimmed, the root replays and commits it, and a fresh JS machine recovers it from
+ * the journal, all to the same state. An event whose last values are zero is trimmed on the wire and replays as it
+ * applied too.
  */
 void full_payloads_replay() {
     std::string source = R"(
@@ -954,10 +961,11 @@ void full_payloads_replay() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    const auto payload = [](std::uint32_t k, std::size_t words) {
+    const auto payload = [](std::uint32_t k, std::size_t values) {
         Game::Payload out{1};
-        for (std::size_t i = 1; i <= words; ++i)
-            out[i] = (1u << 28) + k * 97 + static_cast<std::uint32_t>(i);
+        for (std::size_t i = 1; i <= values; ++i)
+            bayou::store_value(out, {.offset = static_cast<std::uint16_t>(4 * i - 2), .width = 4},
+                               (1u << 28) + k * 97 + static_cast<std::uint32_t>(i));
 
         return out;
     };
@@ -974,7 +982,7 @@ void full_payloads_replay() {
         require(root.initialize(root_game.initial(), root_game.initial_targets()));
         require(player_game.recover(journal, player, package_id, 1));
 
-        // Ten whole events and one trimmed to its first five words, its other inputs zero.
+        // Ten whole events and one with only its first five values, its other inputs zero.
         for (std::uint32_t k = 1; k <= 10; ++k)
             require(player.submit(payload(k, 22), k) == bayou::Result::Applied);
 
@@ -1025,7 +1033,7 @@ void full_payloads_replay() {
 }
 
 /**
- * Byte state through a checkpoint (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges): a u8, a u16, a
+ * Byte state through a checkpoint (tet/docs/state-layout.md#packing): a u8, a u16, a
  * u32 and a device id field, set from one event's recorded words, committed, compacted into a checkpoint and recovered
  * by a fresh JS machine as the same bytes.
  */
@@ -1057,7 +1065,7 @@ void widths_checkpoint() {
         const bayou::CommitPolicy immediate{.select = bayou::CommitPolicy::timeout_only, .timeout = 0};
         Replica replica(epoch, 0, game.application(), game.targets(), immediate, Journal::persist, &journal);
         require(game.recover(journal, replica, package_id, 1));
-        require(replica.submit({1, 200, 60'000, 100'000, 0x89ab'cdef}, 1) == bayou::Result::Applied);
+        require(replica.submit(payload(1, {{200}, {60'000}, {100'000}, {0x89ab'cdef}}), 1) == bayou::Result::Applied);
         require(replica.commit(2) == bayou::Result::Applied);
         committed = replica.committed_view();
         require(game.value(committed, 0) == 200 && game.value(committed, 1) == 60'000 &&

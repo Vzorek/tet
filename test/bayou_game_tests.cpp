@@ -1,4 +1,5 @@
 #include "bricks/tet/bayou/game.hpp"
+#include "support/u32_game.hpp"
 #include "bricks/tet/bayou/replica.hpp"
 
 #include <array>
@@ -11,6 +12,7 @@
 namespace {
 
 namespace bayou = bricks::tet::bayou;
+namespace test = bricks::tet::test;
 
 constexpr std::array prerequisites{
     bayou::Predicate{.field = 0, .comparison = bayou::Compare::GreaterEqual, .value = 2},
@@ -39,7 +41,8 @@ constexpr std::array operations{
     bayou::OperationDef{.code = 3, .predicates = {}, .apply = underflow, .reconcile = {}},
     bayou::OperationDef{.code = 4, .predicates = {}, .apply = {}, .reconcile = {}, .stable = gated_badge},
 };
-constexpr bayou::Game<3> game{.initial = *bayou::Game<3>::pack({3, 0, 1}), .operations = operations};
+constexpr bayou::Game<3> game{
+    .initial = test::u32_state<3>({3, 0, 1}), .operations = operations, .layout = test::u32_layout<3>};
 static_assert(game.valid());
 static_assert(game.find(1)->stable == badge);
 static_assert(game.find(0) == nullptr);
@@ -48,10 +51,10 @@ static_assert(game.find(5) == nullptr);
 constexpr std::array invalid_fields{bayou::Action{.field = 3, .update = bayou::Update::Set, .value = 1}};
 constexpr std::array invalid_operations{
     bayou::OperationDef{.code = 1, .predicates = {}, .apply = invalid_fields, .reconcile = {}}};
-static_assert(!bayou::Game<3>{.initial = {}, .operations = invalid_operations}.valid());
+static_assert(!bayou::Game<3>{.initial = {}, .operations = invalid_operations, .layout = test::u32_layout<3>}.valid());
 constexpr std::array mixed_guards{
     bayou::OperationDef{.code = 1, .predicates = {}, .apply = reserve, .reconcile = {}, .stable = gated_badge}};
-static_assert(!bayou::Game<3>{.initial = {}, .operations = mixed_guards}.valid());
+static_assert(!bayou::Game<3>{.initial = {}, .operations = mixed_guards, .layout = test::u32_layout<3>}.valid());
 
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
     if (!condition) {
@@ -63,11 +66,10 @@ void require(bool condition, const char* message, std::source_location where = s
 void game_rules_apply_and_reconcile() {
     auto state = game.initial;
     require(game.check(state, 1), "both application conditions initially hold");
-    require(game.apply(state, 1) && state == *bayou::Game<3>::pack({1, 1, 1}),
+    require(game.apply(state, 1) && state == test::u32_state<3>({1, 1, 1}),
             "the accepted operation updates its fields");
     require(!game.check(state, 1), "conditions are checked against the replay state");
-    require(game.reconcile(state, 1) && state == *bayou::Game<3>::pack({1, 1, 2}),
-            "reconciliation runs its own actions");
+    require(game.reconcile(state, 1) && state == test::u32_state<3>({1, 1, 2}), "reconciliation runs its own actions");
     require(game.find(1)->stable == badge, "permanent contribution is independent of the application check");
 }
 
@@ -83,7 +85,7 @@ void failed_actions_are_atomic() {
 }
 
 void native_replica_runs_generated_rules() {
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<bayou::Game<3>::State, Payload, 2, 8, 1>;
     constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {101, 102}, .authority = 0};
     constexpr auto application = bayou::game_application<game>();
@@ -106,7 +108,7 @@ void native_replica_runs_generated_rules() {
             "wire effect must match the generated operation code");
     require(authority.receive(*follower.operation(late), 1) == bayou::Result::Applied,
             "authority receives the late operation");
-    require(authority.view() == *bayou::Game<3>::pack({1, 1, 2}), "late replay runs generated reconciliation");
+    require(authority.view() == test::u32_state<3>({1, 1, 2}), "late replay runs generated reconciliation");
     require(authority.commit(1, &late_commit) == bayou::Result::Applied, "authority commits late reconciliation");
 
     require(follower.receive(*authority.operation(first), 1) == bayou::Result::Applied,
@@ -120,7 +122,7 @@ void native_replica_runs_generated_rules() {
 }
 
 void failed_reconciliation_rejects_only_the_effect() {
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<bayou::Game<3>::State, Payload, 1, 4, 1>;
     constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
     constexpr auto application = bayou::game_application<game>();
@@ -147,10 +149,11 @@ constexpr std::array spend_fallback{
 };
 constexpr std::array stock_operations{
     bayou::OperationDef{.code = 1, .predicates = stock_guard, .apply = spend_batch, .reconcile = spend_fallback}};
-constexpr bayou::Game<2> stock_game{.initial = *bayou::Game<2>::pack({1, 0}), .operations = stock_operations};
+constexpr bayou::Game<2> stock_game{
+    .initial = test::u32_state<2>({1, 0}), .operations = stock_operations, .layout = test::u32_layout<2>};
 
 void partitioned_reconciliation_allows_history_to_converge() {
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<bayou::Game<2>::State, Payload, 2, 4>;
     constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {101, 102}, .authority = 0};
     constexpr auto application = bayou::game_application<stock_game>();
@@ -165,7 +168,7 @@ void partitioned_reconciliation_allows_history_to_converge() {
             "authority retains conflicting spend");
     require(follower.receive(*authority.operation(first), 1) == bayou::Result::Applied,
             "follower retains prior spend and replays its own");
-    require(authority.view() == *bayou::Game<2>::pack({0, 0}) && follower.view() == authority.view(),
+    require(authority.view() == test::u32_state<2>({0, 0}) && follower.view() == authority.view(),
             "failed fallback leaves every field unchanged on both replicas");
     for (const auto id : {first, second}) {
         bayou::Commit commit;
@@ -179,7 +182,7 @@ void partitioned_reconciliation_allows_history_to_converge() {
 }
 
 void stable_threshold_waits_for_permanent_contributions() {
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<bayou::Game<3>::State, Payload, 1, 4, 1>;
     constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
     Replica replica(epoch, 0, bayou::game_application<game>(), {bayou::Lattice::Counter});

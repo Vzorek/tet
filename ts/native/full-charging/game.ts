@@ -1,6 +1,6 @@
 import {
   definePackage, DeviceClass, object, local, neighborhood, physical, event, observe, neighbor, present,
-  all, sequence, seconds,
+  all, sequence, seconds, self,
 } from "../authoring.js";
 
 // The charging and GhostBuster neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
@@ -14,7 +14,8 @@ import {
 // second and recharges ten a second while an open charger is near; holding its trigger (physical) fires the beam each
 // second it has charge, releasing it turns the beam off. `draw` takes charge from the nearest open charger heard in the
 // last 10 s, `survey` notes the best level in reach if every charger it counts was heard in the last 10 s, `check`
-// copies the battery (physical) into the state. The organizer's `warn` pushes a storm, and every pack whose battery holds
+// copies the battery (physical) into the state, `watch` the device id a charger advertises as its warden (`guard`), in
+// six bytes, into a device id field. The organizer's `warn` pushes a storm, and every pack whose battery holds
 // at least 20 % shields itself.
 export const base = new DeviceClass("base", {
   state: object({
@@ -30,8 +31,10 @@ export const charger = new DeviceClass("charger", {
   state: object({
     open: neighborhood.number({ min: 0, max: 1 }, 1),
     level: neighborhood.number({ min: 0, max: 100 }, 10), // charge one draw gives
+    warden: neighborhood.device(), // the charger itself, once it guards
   }),
 });
+charger.registerEvent("guard", charger.state.warden.absent(), charger.state.warden.set(self.id));
 charger.registerEvent("close", charger.state.open.atLeast(1), charger.state.open.set(0));
 charger.registerEvent("open", charger.state.open.atMost(0), charger.state.open.set(1));
 charger.registerEvent("boost", charger.state.level.atMost(90), charger.state.level.add(10));
@@ -51,6 +54,7 @@ export const pack = new DeviceClass("pack", {
     best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
     cell: local.number({ min: 0, max: 100 }, 0),      // the battery when last checked
     shielded: local.number({ min: 0, max: 1 }, 0),
+    ward: local.device(), // the warden a charger advertised
   }),
 });
 
@@ -75,6 +79,8 @@ pack.registerEvent("draw", plug,
 const around = event.capture({ level: observe.neighborhood.max(charger.state.level) });
 pack.registerEvent("survey", around, all(around.level.atLeast(1), around.level.heardWithin(seconds(10))),
   pack.state.best.set(around.level));
+
+pack.registerEvent("watch", plug, all(present(plug), pack.state.ward.absent()), pack.state.ward.set(plug.state.warden));
 
 pack.registerEvent("check", pack.state.cell.atMost(100), pack.state.cell.set(pack.physical.battery));
 pack.on(storm, all(pack.physical.battery.atLeast(20), pack.state.shielded.atMost(0)), pack.state.shielded.set(1));

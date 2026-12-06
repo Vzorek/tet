@@ -638,6 +638,11 @@ class Replica {
         return m_base.committed_count;
     }
 
+    /// Operations committed, compacted ones included: the same on every replica that holds the same committed prefix.
+    std::uint32_t committed_count() const {
+        return compacted_count() + static_cast<std::uint32_t>(m_commit_size);
+    }
+
     bool has_compaction() const {
         return m_base.publication_revision > 1;
     }
@@ -1050,10 +1055,6 @@ class Replica {
 
         m_live = true;
         return Result::Applied;
-    }
-
-    std::uint32_t committed_count() const {
-        return compacted_count() + static_cast<std::uint32_t>(m_commit_size);
     }
 
     bool retired(OperationId id) const {

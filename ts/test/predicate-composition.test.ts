@@ -43,7 +43,7 @@ test("nested scalar conjunction retains every guard in C++ and numeric JavaScrip
     assert.match(header, /std::array<Predicate, 2> predicate_1/);
     assert.match(header, /\.field = 1u, \.comparison = Compare::GreaterEqual, \.value = 0u, \.capture = 1u, \.element = 0u/);
     assert.match(header, /\.field = 0u, \.comparison = Compare::GreaterEqual, \.value = 2u/);
-    assert.match(header, /event_payload_words = 2/);
+    assert.match(header, /event_payload_bytes = 2/);
     const { default: data } = await import(pathToFileURL(result.files[1]).href);
     assert.deepEqual(data.classes[0].operations[0][1], [1, 2]);
     assert.deepEqual(data.classes[0].operations[0][4], [], "mutable guards cannot create a stable contribution");

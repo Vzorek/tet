@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/partial/transactions.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -11,11 +12,11 @@
 
 namespace bricks::tet::partial {
 
-/// A timeline event of the root: its number in the run, type and data.
+/// A timeline event of the root: its number in the run, type and data at their widths.
 struct TimelineEvent {
     std::uint32_t number = 0;
     std::uint8_t type = 0;
-    std::vector<std::uint32_t> data{};
+    std::vector<std::uint8_t> data{};
     bool operator==(const TimelineEvent&) const = default;
 };
 
@@ -26,113 +27,17 @@ struct LvarRead {
     bool operator==(const LvarRead&) const = default;
 };
 
-namespace detail {
-
-/// Varints into a caller's buffer; a value that does not fit, or a count over 255, fails it.
-class RootWriter {
-  public:
-    explicit RootWriter(std::span<std::uint8_t> out) : m_bytes(out), m_writer(out) {}
-
-    void byte(std::uint8_t value) {
-        m_ok = m_ok && m_writer.byte(value);
-    }
-
-    void number(std::uint32_t value) {
-        m_ok = m_ok && m_writer.number(value);
-    }
-
-    void id(DeviceId value) {
-        m_ok = m_ok && m_writer.id(value);
-    }
-
-    void count(std::size_t value) {
-        byte(static_cast<std::uint8_t>(value));
-
-        if (value > 255)
-            m_ok = false;
-    }
-
-    void words(std::span<const std::uint32_t> values) {
-        count(values.size());
-
-        for (const auto value : values)
-            number(value);
-    }
-
-    /// The bytes written, a prefix of the buffer.
-    std::optional<std::span<const std::uint8_t>> done() const {
-        if (!m_ok)
-            return std::nullopt;
-
-        return m_bytes.first(m_writer.size());
-    }
-
-  private:
-    std::span<std::uint8_t> m_bytes;
-    bayou::detail::PacketWriter m_writer;
-    bool m_ok = true;
-};
-
-class RootReader {
-  public:
-    explicit RootReader(std::span<const std::uint8_t> bytes) : m_reader(bytes) {}
-
-    std::uint8_t byte() {
-        std::uint8_t out = 0;
-        m_ok = m_ok && m_reader.byte(out);
-        return out;
-    }
-
-    std::uint32_t number() {
-        std::uint32_t out = 0;
-        m_ok = m_ok && m_reader.number(out);
-        return out;
-    }
-
-    DeviceId id() {
-        DeviceId out = 0;
-        m_ok = m_ok && m_reader.id(out);
-        return out;
-    }
-
-    std::vector<std::uint32_t> words() {
-        std::vector<std::uint32_t> out(byte());
-
-        for (auto& value : out)
-            value = number();
-
-        return out;
-    }
-
-    /// The bytes left, which a record's last part takes whole.
-    std::vector<std::uint8_t> rest() {
-        std::vector<std::uint8_t> out(m_reader.remaining());
-
-        for (auto& value : out)
-            value = byte();
-
-        return out;
-    }
-
-    void finish() const {
-        if (!m_ok || !m_reader.done())
-            throw std::runtime_error("malformed root journal record");
-    }
-
-  private:
-    bayou::detail::PacketReader m_reader;
-    bool m_ok = true;
-};
-
-} // namespace detail
-
 /**
  * @brief A root's `Q` (a device request it consumed) or `E` (a root event) record in the device journal.
  *
  * Each holds the LVar values its rule read, whether it applied, the timeline event count after it and the timeline
  * event it emitted, if any, so the timeline event list is part of the journal. A timeline event the run's timeline
  * could not take is kept, marked `refused`: it has no number and does not count, and replay refuses it again from the
- * mark. See tet/docs/partial-root-games.md#4-root-runtime and tet/docs/distribution.md#the-timeline.
+ * mark. Values are at their widths with no counts, sized by the root class: a request's data by its rule (a
+ * transaction report's `Report::bytes`), a root event's by its captures, the emitted timeline event's by its layout;
+ * the sequence and the timeline count are u16s (tet/docs/state-layout.md#protocol-integers), an LVar value a u32, and
+ * the reads keep their one-byte count. See tet/docs/partial-root-games.md#4-root-runtime and
+ * tet/docs/distribution.md#the-timeline.
  */
 struct RootRecord {
     static constexpr std::uint8_t request_kind = 'Q';
@@ -143,7 +48,7 @@ struct RootRecord {
     DeviceId owner = 0;         ///< `Q` only: the device's 6-byte id.
     std::uint32_t sequence = 0; ///< `Q` only.
     std::uint8_t code = 0;      ///< The request type or the root event's code.
-    std::vector<std::uint32_t> words{};
+    std::vector<std::uint8_t> values{}; ///< The request's data, or the root event's recorded values.
     std::vector<LvarRead> reads{};
     bool applied = false;            ///< Whether its rule applied; a root event's always did.
     std::uint32_t timeline_events = 0;      ///< Timeline events pushed so far, this record's included.
@@ -166,75 +71,84 @@ struct RootRecord {
         return written ? std::optional(std::vector<std::uint8_t>(written->begin(), written->end())) : std::nullopt;
     }
 
-    /// The bytes, into `out_bytes`; nothing if they do not fit it or a count exceeds 255.
+    /// The bytes, into `out_bytes`; nothing if they do not fit it, a value its width or a count exceeds 255.
     std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
-        detail::RootWriter out(out_bytes);
+        bayou::detail::PacketWriter out(out_bytes);
         out.byte(kind);
 
         if (kind == request_kind) {
-            out.id(owner);
-            out.number(sequence);
+            out.value(owner, device_id_bytes);
+            out.value(sequence, request_sequence_width);
         }
 
         out.byte(code);
-        out.words(words);
-        out.count(reads.size());
+        out.bytes(values);
+        out.value(reads.size(), 1);
 
         for (const auto& read : reads) {
             out.byte(read.slot);
-            out.number(read.value);
+            out.value(read.value, 4);
         }
 
-        out.number(timeline_events);
+        out.value(timeline_events, 2);
         out.byte((applied ? applied_flag : 0) | (emitted ? emitted_flag : 0) | (emitted && refused ? refused_flag : 0));
 
         if (emitted) {
             out.byte(emitted->type);
-            out.words(emitted->data);
+            out.bytes(emitted->data);
         }
 
-        return out.done();
+        return out.written();
     }
 
-    /// @throws std::runtime_error If the bytes are not a well-formed `Q` or `E` record.
-    static RootRecord decode(std::span<const std::uint8_t> bytes) {
-        detail::RootReader in(bytes);
-        RootRecord out{.kind = in.byte()};
+    /// @throws std::runtime_error If the bytes are not a well-formed `Q` or `E` record of `game`.
+    template <class Game> static RootRecord decode(std::span<const std::uint8_t> bytes, const Game& game) {
+        bayou::detail::PacketReader in(bytes);
+        RootRecord out;
+        std::uint8_t count = 0;
+        std::uint8_t flags = 0;
+        in.byte(out.kind);
 
         if (out.kind != request_kind && out.kind != event_kind)
             throw std::runtime_error("unknown root journal record");
 
         if (out.kind == request_kind) {
-            out.owner = in.id();
-            out.sequence = in.number();
+            in.value(out.owner, device_id_bytes);
+            in.value(out.sequence, request_sequence_width);
         }
 
-        out.code = in.byte();
-        out.words = in.words();
-        out.reads.resize(in.byte());
+        in.byte(out.code);
+        out.values.resize(values_bytes(game, out.kind, out.code).value_or(0));
+        in.bytes(out.values);
+        in.byte(count);
+        out.reads.resize(count);
 
         for (auto& read : out.reads) {
-            read.slot = in.byte();
-            read.value = in.number();
+            in.byte(read.slot);
+            in.value(read.value, 4);
         }
 
-        out.timeline_events = in.number();
-        const auto flags = in.byte();
+        in.value(out.timeline_events, 2);
+        in.byte(flags);
         out.applied = flags & applied_flag;
+        out.refused = flags & refused_flag;
 
         const auto known = applied_flag | emitted_flag | refused_flag;
 
-        if ((flags & ~known) || ((flags & refused_flag) && !(flags & emitted_flag)))
+        if (!values_bytes(game, out.kind, out.code) || (flags & ~known) ||
+            ((flags & refused_flag) && !(flags & emitted_flag)))
             throw std::runtime_error("malformed root journal record");
 
-        out.refused = flags & refused_flag;
-
         if (flags & emitted_flag) {
-            out.emitted = TimelineEvent{.number = out.refused ? 0 : out.timeline_events, .type = in.byte()};
-            out.emitted->data = in.words();
+            out.emitted = TimelineEvent{.number = out.refused ? 0 : out.timeline_events};
+            in.byte(out.emitted->type);
+            out.emitted->data.resize(game.data_bytes(Game::Entry::Reaction, out.emitted->type).value_or(0));
+            in.bytes(out.emitted->data);
         }
 
-        in.finish();
+        if (!in.done())
+            throw std::runtime_error("malformed root journal record");
+
         return out;
     }
 
@@ -242,15 +156,28 @@ struct RootRecord {
     static constexpr std::uint8_t applied_flag = 1;
     static constexpr std::uint8_t emitted_flag = 2;
     static constexpr std::uint8_t refused_flag = 4;
+
+    /// The bytes of a `kind` record's values for `code`: a request's or a report's data, or a root event's.
+    template <class Game>
+    static std::optional<std::size_t> values_bytes(const Game& game, std::uint8_t kind, std::uint8_t code) {
+        if (kind == request_kind && code == Report::type)
+            return Report::bytes;
+
+        return kind == request_kind ? game.data_bytes(Game::Entry::Request, code)
+                                    : game.record_bytes(Game::Entry::Event, code);
+    }
 };
 
 /**
  * @brief A root's `P` snapshot: the root's own play at one record, a boot-time shortcut only.
  *
- * It grows with the owners heard; one that outgrows a journal record stops the root (`RootPlay::oversized`).
+ * It grows with the owners heard, eight bytes each (a 6-byte id and a u16 sequence) after a u16 count; one that
+ * outgrows a journal record stops the root (`RootPlay::oversized`). Its other counters are u32, but the timeline count
+ * and the count of LVar slots read (at most 256), u16s.
  */
 struct RootSnapshot {
     static constexpr std::uint8_t kind = 'P';
+    static constexpr std::size_t owner_bytes = device_id_bytes + request_sequence_width;
 
     std::vector<std::uint8_t> state{}; ///< The root class's state bytes, last in the record.
     std::vector<std::pair<DeviceId, std::uint32_t>> owners{}; ///< Per device id, the last request sequence applied.
@@ -268,30 +195,27 @@ struct RootSnapshot {
 
     /// The bytes, into `out_bytes`; nothing if they do not fit it.
     std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
-        detail::RootWriter out(out_bytes);
+        bayou::detail::PacketWriter out(out_bytes);
         out.byte(kind);
-        out.number(static_cast<std::uint32_t>(owners.size()));
+        out.value(owners.size(), 2);
 
         for (const auto& [owner, sequence] : owners) {
-            out.id(owner);
-            out.number(sequence);
+            out.value(owner, device_id_bytes);
+            out.value(sequence, request_sequence_width);
         }
 
-        out.number(static_cast<std::uint32_t>(floors.size()));
+        out.value(floors.size(), 2);
 
         for (const auto& floor : floors) {
             out.byte(floor.slot);
-            out.number(floor.value);
+            out.value(floor.value, 4);
         }
 
-        out.number(timeline_events);
-        out.number(events);
-        out.number(refused);
-
-        for (const auto byte : state)
-            out.byte(byte);
-
-        return out.done();
+        out.value(timeline_events, 2);
+        out.value(events, 4);
+        out.value(refused, 4);
+        out.bytes(state);
+        return out.written();
     }
 
     /// @throws std::runtime_error If the bytes are not a well-formed snapshot.
@@ -299,33 +223,38 @@ struct RootSnapshot {
         if (bytes.empty() || bytes[0] != kind)
             throw std::runtime_error("not a root snapshot");
 
-        detail::RootReader in(bytes.subspan(1));
+        bayou::detail::PacketReader in(bytes.subspan(1));
         RootSnapshot out;
-        const auto owners = in.number();
+        std::uint32_t owners = 0;
+        std::uint32_t floors = 0;
+        in.value(owners, 2);
 
-        // Each device takes at least seven bytes: a corrupt count is refused before anything is allocated for it.
-        if (owners > bytes.size() / 7)
+        // Each device takes eight bytes: a corrupt count is refused before anything is allocated for it.
+        if (owners > bytes.size() / owner_bytes)
             throw std::runtime_error("malformed root snapshot");
 
-        for (std::uint32_t i = 0; i < owners; ++i) {
-            const auto owner = in.id();
-            out.owners.emplace_back(owner, in.number());
+        out.owners.resize(owners);
+
+        for (auto& [owner, sequence] : out.owners) {
+            in.value(owner, device_id_bytes);
+            in.value(sequence, request_sequence_width);
         }
 
-        const auto floors = in.number();
+        in.value(floors, 2);
+        out.floors.resize(std::min<std::uint32_t>(floors, 256));
 
-        for (std::uint32_t i = 0; i < floors && i < 256; ++i) {
-            const auto slot = in.byte();
-            out.floors.push_back({slot, in.number()});
+        for (auto& floor : out.floors) {
+            in.byte(floor.slot);
+            in.value(floor.value, 4);
         }
 
-        out.timeline_events = in.number();
-        out.events = in.number();
-        out.refused = in.number();
-        out.state = in.rest();
-        in.finish();
+        in.value(out.timeline_events, 2);
+        in.value(out.events, 4);
+        in.value(out.refused, 4);
+        const auto state = in.rest();
+        out.state.assign(state.begin(), state.end());
 
-        if (out.state.size() > bayou::device_limits::state_bytes)
+        if (!in.done() || floors > 256 || out.state.size() > bayou::device_limits::state_bytes)
             throw std::runtime_error("malformed root snapshot");
 
         return out;

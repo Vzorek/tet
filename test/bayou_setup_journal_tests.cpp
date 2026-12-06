@@ -14,9 +14,9 @@ namespace {
 namespace bayou = bricks::tet::bayou;
 using bricks::chronicler::Chronicler;
 using State = std::array<std::uint32_t, 2>;
-using Payload = bayou::WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Replica = bayou::Replica<State, Payload, 1, 8, 2>;
-using Journal = bayou::NativeJournal<1, 1, 192, 4>;
+using Journal = bayou::NativeJournal<1, 1, 192, 16>;
 constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
 constexpr bayou::Application<State, Payload> application{
     .initial = {0, 0},
@@ -53,11 +53,31 @@ void require(bool condition, const char* message, std::source_location where = s
     }
 }
 
-bool install(Replica& replica, std::span<const std::uint32_t, 4> words) {
+constexpr bayou::Placement word(std::size_t i) {
+    return {.offset = static_cast<std::uint16_t>(4 * i), .width = 4};
+}
+
+/// The fields' setup values, each in 4 bytes.
+bool resolve(const bayou::SetupContext& context, std::span<std::uint8_t, 16> bytes) {
+    std::array<std::uint32_t, 4> words{};
+    if (!bayou::resolve_setup(fields, context, words))
+        return false;
+
+    for (std::size_t i = 0; i < words.size(); ++i)
+        bayou::store_value(bytes, word(i), words[i]);
+
+    return true;
+}
+
+bool install(Replica& replica, std::span<const std::uint8_t, 16> bytes) {
+    std::array<std::uint32_t, 4> words{};
+    for (std::size_t i = 0; i < words.size(); ++i)
+        words[i] = static_cast<std::uint32_t>(bayou::load_value(bytes, word(i)));
+
     if (words[0] < fields[0].bounds.min || words[0] > fields[0].bounds.max || words[1] > fields[1].bounds.max)
         return false;
 
-    return replica.initialize({words[0], words[1]}, words.last<2>());
+    return replica.initialize({words[0], words[1]}, std::span(words).last<2>());
 }
 
 void baseline_survives_without_operations_and_with_a_checkpoint() {
@@ -68,7 +88,7 @@ void baseline_survives_without_operations_and_with_a_checkpoint() {
         Journal journal(log, epoch.epoch);
         Replica replica(epoch, 0, application, targets, policy, Journal::persist, &journal);
         require(journal.recover(
-                    replica, [](auto words) { return bayou::resolve_setup(fields, setup, words); }, install),
+                    replica, [](auto bytes) { return resolve(setup, bytes); }, install),
                 "resolve and persist setup before accepting operations");
         baseline = replica.view();
         require(baseline[0] == 4 && replica.committed_view() == baseline && replica.stable_value(0) == 7 &&
@@ -86,9 +106,9 @@ void baseline_survives_without_operations_and_with_a_checkpoint() {
         const auto original = flash.bytes;
         require(journal.recover(
                     replica,
-                    [&](auto words) {
+                    [&](auto bytes) {
                         resolved = true;
-                        return bayou::resolve_setup(fields, missing_row, words);
+                        return resolve(missing_row, bytes);
                     },
                     install) &&
                     !resolved && flash.bytes == original,
@@ -125,9 +145,10 @@ void rejected_setup_does_not_write_a_baseline() {
         const auto original = flash.bytes;
         require(!journal.recover(
                     replica,
-                    [&](auto words) {
+                    [&](auto bytes) {
                         const std::array values{invalid[0], 0u, 7u, invalid[1]};
-                        std::copy(values.begin(), values.end(), words.begin());
+                        for (std::size_t i = 0; i < values.size(); ++i)
+                            bayou::store_value(bytes, word(i), values[i]);
                         return true;
                     },
                     install),
@@ -147,7 +168,7 @@ void failed_baseline_write_can_be_retried_after_reload() {
         Replica replica(epoch, 0, application, targets, policy, Journal::persist, &journal);
         flash.writes_until_failure = 1;
         require(!journal.recover(
-                    replica, [](auto words) { return bayou::resolve_setup(fields, setup, words); }, install),
+                    replica, [](auto bytes) { return resolve(setup, bytes); }, install),
                 "a torn baseline write does not bind the replica");
         require(replica.submit({1}, 0, increment) == bayou::Result::JournalFault,
                 "no operations are admitted after a torn baseline write");
@@ -161,9 +182,9 @@ void failed_baseline_write_can_be_retried_after_reload() {
     bool resolved = false;
     require(journal.recover(
                 replica,
-                [&](auto words) {
+                [&](auto bytes) {
                     resolved = true;
-                    return bayou::resolve_setup(fields, setup, words);
+                    return resolve(setup, bytes);
                 },
                 install) &&
                 resolved,
@@ -179,9 +200,10 @@ void counter_baseline_reserves_headroom_for_admitted_increments() {
     constexpr auto initial = std::numeric_limits<std::uint32_t>::max() - 8;
     require(journal.recover(
                 replica,
-                [](auto words) {
+                [](auto bytes) {
                     const std::array values{4u, 2u, initial, 0u};
-                    std::copy(values.begin(), values.end(), words.begin());
+                    for (std::size_t i = 0; i < values.size(); ++i)
+                        bayou::store_value(bytes, word(i), values[i]);
                     return true;
                 },
                 install),
@@ -197,13 +219,13 @@ void counter_baseline_reserves_headroom_for_admitted_increments() {
 }
 
 void setup_uses_the_same_checkpoint_budget_as_operations() {
-    using BoundedJournal = bayou::NativeJournal<1, 1, 56, 4>;
+    using BoundedJournal = bayou::NativeJournal<1, 1, 56, 16>;
     esp_partition_t flash(4 * 4096);
     auto log = Chronicler::create(&flash, 1, false);
     BoundedJournal journal(log, epoch.epoch);
     Replica replica(epoch, 0, application, targets, policy, BoundedJournal::persist, &journal);
     require(journal.recover(
-                replica, [](auto words) { return bayou::resolve_setup(fields, setup, words); }, install),
+                replica, [](auto bytes) { return resolve(setup, bytes); }, install),
             "bounded journal can preserve its baseline");
     const auto original = flash.bytes;
     require(replica.submit({1}, 0, increment) == bayou::Result::Full && replica.retained_operations() == 0 &&
@@ -240,7 +262,7 @@ void bootstrap_requires_setup_before_reading_or_writing_state() {
                 !replica.checkpoint_each([](const auto&, auto) { return true; }) && flash.bytes == original,
             "bootstrap rejects all ingress and replay without mutating flash");
     require(journal.recover(
-                replica, [](auto words) { return bayou::resolve_setup(fields, setup, words); }, install) &&
+                replica, [](auto bytes) { return resolve(setup, bytes); }, install) &&
                 replica.ready() && replica.view()[0] == 4 && replica.stable_value(0) == 7 &&
                 replica.submit({1}, 0, increment) == bayou::Result::Applied,
             "durable setup makes state available and enables live ingress");

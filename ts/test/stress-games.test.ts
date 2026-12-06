@@ -14,18 +14,18 @@ function reports(result: NativeBuildResult): string {
 const workloads = [
   {
     name: "survival", owner: 0, event: "explore", milestone: "reportMappedRoute",
-    recorded: [[2, 1, 8, 1, 1], [3, 0, 10, 2, 2]],
-    random: [[1, 2, 6, 3]], words: 4, actions: 7,
+    recorded: [[2, 1, 8, 1, 1], [3, 0, 10, 2, 1]],
+    random: [[1, 2, 6, 3]], bytes: 4, actions: 7,
   },
   {
     name: "territory", owner: 2, event: "fabricate", milestone: "reportShipment",
-    recorded: [[2, 1, 16, 1, 1], [3, 0, 10, 2, 2]],
-    random: [[1, 1, 3, 1]], words: 4, actions: 4,
+    recorded: [[2, 1, 16, 1, 1], [3, 0, 10, 2, 1]],
+    random: [[1, 1, 3, 1]], bytes: 4, actions: 4,
   },
   {
     name: "quest", owner: 0, event: "completeQuest", milestone: "recordQuest",
-    recorded: [[2, 1, 12, 1, 1], [3, 0, 10, 21, 2], [4, 0, 5, 1, 23], [5, 0, 20, 1, 24]],
-    random: [[1, 1, 4, 3]], words: 25, actions: 49,
+    recorded: [[2, 1, 12, 1, 1], [3, 0, 10, 21, 1], [4, 0, 5, 1, 1], [5, 0, 20, 1, 1]],
+    random: [[1, 1, 4, 3]], bytes: 25, actions: 49,
   },
 ] as const;
 
@@ -81,7 +81,7 @@ for (const workload of workloads) {
       assert.deepEqual(operation[5].filter((capture: number[]) => capture.length === 5), workload.recorded);
       assert.deepEqual(operation[5].filter((capture: number[]) => capture.length === 4), workload.random);
       assert.equal(operation[6], 1, "local admission checks dependency");
-      assert.match(header, new RegExp(`event_payload_words = ${workload.words};`));
+      assert.match(header, new RegExp(`event_payload_bytes = ${workload.bytes};`));
 
       const milestone = owner.operations[operationCode(workload.milestone) - 1];
       assert.ok(milestone[4][0] >= 1 && milestone[4][0] <= sharedTargets.length);
@@ -150,7 +150,7 @@ const captureScenario = (members: string, actions = "owner.state.stock.add(1)") 
   export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
 `;
 
-test("accepts 24 recorded words, 32 capture names, 64 elements, and 64 updates together", async () => {
+test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates together", async () => {
   const members = [
     "inputs: event.list(24, event.u32(0, 5))",
     "rolls: random.list(10, random.u32(1, 4))",
@@ -167,9 +167,9 @@ const errors = [
   { title: "33 targets", source: fullClass(1, 1, 33), expected: /32 monotonic fields/ },
   { title: "33 events", source: fullClass(1, 33), expected: /At most 32 events/ },
   {
-    title: "25 recorded words",
-    source: captureScenario("cost: event.u32(1, 12), contents: event.list(23, event.u32(0, 10)), reward: event.u32(0, 20)"),
-    expected: /At most 24 recorded input words/,
+    title: "a payload of 97 bytes",
+    source: captureScenario("contents: event.list(24, event.u32(0, 4294967295))"),
+    expected: /takes 97 B as a payload; a device accepts at most 96 B/,
   },
   {
     title: "33 capture names",
@@ -227,7 +227,7 @@ for (const { title, source, expected } of errors) {
   test(`rejects ${title} before emitting a workload`, async () => {
     await buildScenario(source, result => {
       assert.equal(result.files.length, 0, reports(result));
-      assert.match(reports(result), /error GAME10(03|11)/);
+      assert.match(reports(result), /error GAME10(03|05|11)/);
       assert.match(reports(result), expected);
     });
   });

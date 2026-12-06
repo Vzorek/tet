@@ -531,6 +531,9 @@ void timeline_cap() {
 
     restarted.boot();
     require(!restarted.device->active(), "another restart still pauses");
+    // Whether the start after it still fits the kept room depends on the bytes left; the pause after it does not.
+    const auto start = restarted.refusal();
+    require(start.empty() || start == full_message, "the start after it takes the kept room or is refused");
     require(restarted.refusal() == full_message, "after which the run needs a new run");
 
     std::cout << "timeline cap: " << most << " organizer starts and pauses at " << step_ms

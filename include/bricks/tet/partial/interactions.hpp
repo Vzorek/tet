@@ -78,11 +78,11 @@ class Interactions {
             const auto* found =
                 table.nearest(query.class_index, static_cast<Distance>(query.range), matches, bound, time.now);
 
-            bound = found ? found->owner : 0;
+            bound = found ? DeviceId{found->owner} : 0;
             return bound;
         }
 
-        std::uint32_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
+        std::uint64_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
             const auto& table = m_interactions.m_carrier.neighborhood();
             const auto* neighbor = table.find(owner);
             return neighbor ? table.value(*neighbor, code).value_or(absent) : absent;
@@ -109,7 +109,7 @@ class Interactions {
             return game_time(*oldest);
         }
 
-        std::optional<std::uint32_t> global(std::uint32_t code) const override {
+        std::optional<std::uint64_t> global(std::uint32_t code) const override {
             return m_others ? m_others->global(code) : std::nullopt;
         }
 
@@ -242,11 +242,6 @@ class Interactions {
         }
 
         return 0;
-    }
-
-    /// The physical version: the hardware's count of `update()` calls, 0 without hardware.
-    std::uint32_t physical_version() const {
-        return sensors ? sensors->version() : 0;
     }
 
   private:

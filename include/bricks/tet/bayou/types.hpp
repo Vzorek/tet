@@ -17,12 +17,17 @@ using Target = std::uint8_t;
 using TimePoint = std::uint32_t;
 inline constexpr Target no_target = 0xff;
 
-/// Where a value lies in a class's state bytes: its offset and width, 1, 2, 4 or 6 bytes, little endian
-/// (tet/docs/state-layout.md#packing).
+/// Where a value lies in a class's state bytes or a record's values: its offset and width, 1, 2, 4 or 6 bytes, little
+/// endian (tet/docs/state-layout.md#packing).
 struct Placement {
-    std::uint8_t offset = 0;
+    std::uint16_t offset = 0;
     std::uint8_t width = 0;
 };
+
+/// Bytes of a value whose declared maximum is `max`: 1, 2 or 4, or a device id's 6 (tet/docs/state-layout.md#widths).
+constexpr std::uint8_t value_width(std::uint64_t max) {
+    return max <= 0xff ? 1 : max <= 0xffff ? 2 : max <= 0xffff'ffff ? 4 : device_id_bytes;
+}
 
 /// The value at `at` in `state`.
 constexpr std::uint64_t load_value(std::span<const std::uint8_t> state, Placement at) {
@@ -106,10 +111,20 @@ struct TransactionSide {
     std::uint8_t leg_count = 0;
     std::array<Leg, device_limits::transaction_legs> legs{};
     std::uint8_t data_count = 0;
-    std::array<Datum, device_limits::transaction_data_words> data{};
+    std::array<Datum, device_limits::transaction_data> data{};
 
     std::span<const Leg> leg_list() const {
         return std::span(legs).first(leg_count);
+    }
+
+    /// Bytes of its data, each value at its width.
+    std::size_t data_bytes() const {
+        std::size_t out = 0;
+
+        for (std::size_t i = 0; i < data_count; ++i)
+            out += value_width(data[i].max);
+
+        return out;
     }
 
     /// Whether the other side gives anything, so that it holds an escrow until this side confirms.

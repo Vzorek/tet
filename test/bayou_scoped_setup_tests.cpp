@@ -67,8 +67,8 @@ int main() {
     // An owner history uses the generated runtime adapter and the same Chronicler
     // baseline as recovery. This test does not send private history to a peer.
     using State = player::GameDefinition::State;
-    using Replica = bayou::Replica<State, bayou::WordPayload<1>, 1, 8, 1>;
-    using Journal = bayou::NativeJournal<1, 1, 2048, player::setup_word_count>;
+    using Replica = bayou::Replica<State, std::array<std::uint8_t, 1>, 1, 8, 1>;
+    using Journal = bayou::NativeJournal<1, 1, 2048, player::setup_bytes>;
     const bayou::Epoch<1> epoch{.epoch = 42, .members = {123}, .authority = 0};
     esp_partition_t flash{8 * 4096};
     auto storage = bricks::chronicler::Chronicler::load_or_create(&flash, 1, false);
@@ -79,8 +79,8 @@ int main() {
         Replica replica(epoch, 0, player::bootstrap_application(), player::targets, {}, &Journal::persist, &journal);
         require(journal.recover(
                     replica,
-                    [&](auto words) { return player::resolve_initial_words(first_context, *environment, words); },
-                    [](auto& receiver, auto words) { return player::install_initial_words(receiver, words); }),
+                    [&](auto bytes) { return player::resolve_setup(first_context, *environment, bytes); },
+                    [](auto& receiver, auto bytes) { return player::install_setup(receiver, bytes); }),
                 "generated setup is persisted before accepting events");
         require(replica.submit({player::operation_award}, 1) == bayou::Result::Applied,
                 "runtime initialized application accepts event");
@@ -101,7 +101,7 @@ int main() {
                         resolved_again = true;
                         return false;
                     },
-                    [](auto& receiver, auto words) { return player::install_initial_words(receiver, words); }),
+                    [](auto& receiver, auto bytes) { return player::install_setup(receiver, bytes); }),
                 "reboot restores original setup without needing replacement row");
         require(!resolved_again && replica.view() == saved,
                 "persisted setup overrides different bootstrap values before replay");

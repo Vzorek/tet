@@ -1,5 +1,6 @@
 #include "bricks/tet/bayou/history_router.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
+#include "support/payloads.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
@@ -247,7 +248,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
         require(player.input("open", 12'000) && owner_value(player, 2, 0) == 1);
         recorded_open = player.owner(2)->operation(opened)->payload;
-        require(recorded_open == bayou::SessionGame::Payload{1, 11'000, 0, 0});
+        require(recorded_open == tet::test::event_payload<bayou::SessionGame::Payload>(1, {{11'000}}));
 
         // Reconciliation keeps the result: the root replays the recorded time, not its own timeline.
         partition = false;
@@ -266,7 +267,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(!player.input("score", resumed + 54'999));
         require(player.input("score", resumed + 55'000));
         recorded_score = player.owner(2)->operation(scored)->payload;
-        require(recorded_score == bayou::SessionGame::Payload{2, 3, 60'000, 0});
+        require(recorded_score == tet::test::event_payload<bayou::SessionGame::Payload>(2, {{3, 1}, {60'000}}));
         run(resumed + 100'000);
         require(root.owner(2)->view() == player.owner(2)->view() && owner_value(root, 2, 1) == 3);
         require(root.owner(2)->progress().committed == 2 && player.owner(2)->progress().committed == 2);
@@ -390,7 +391,7 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.player->poll(33'000);
     require(field.value(rings) == 1 && field.value(ring_due) == 0);
     const auto* rang = field.history().operation({.origin = 1, .sequence = 2});
-    require(rang && rang->payload == bayou::SessionGame::Payload{ring, 32'000});
+    require(rang && rang->payload == tet::test::event_payload<bayou::SessionGame::Payload>(ring, {{32'000}}));
 
     // A periodic flow: three ticks, 10 s apart, from game time 34,000.
     field.now = 33'000;
@@ -443,7 +444,9 @@ void unpausable_session_refuses_pause(const std::string& packages, const std::fi
     field.partial.start(field.now);
     field.run(3000);
     require(field.player->input("press", field.now));
-    require(field.history().operation({.origin = 1, .sequence = 1})->payload[2] == 0);
+    // The code and mark bytes and the recorded game time; no creation time after it.
+    const auto& pressed = field.history().operation({.origin = 1, .sequence = 1})->payload;
+    require(std::all_of(pressed.begin() + 6, pressed.end(), [](std::uint8_t byte) { return byte == 0; }));
 
     const auto session = field.partial.device().state().session;
     require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
@@ -513,7 +516,8 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(player.render(8000) == "t=7000 presses=1 rings=0 ticks=0 left=0");
         require(player.input("press", 8000) && owner_value(player, 2, presses) == 2);
         const auto unheard = player.owner(2)->operation(during_pause)->payload;
-        require(unheard[1] == 7000 && unheard[2] == 8001);
+        require(bayou::load_value(unheard, {.offset = 2, .width = 4}) == 7000 &&
+                bayou::load_value(unheard, {.offset = 6, .width = 4}) == 8001);
 
         partition = false;
         now = 8000;
@@ -529,11 +533,12 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         root.start(now);
         run(now + 2000);
         require(player.input("press", now));
-        require(player.owner(2)->operation(after_pause)->payload[1] == 6000);
+        require(bayou::load_value(player.owner(2)->operation(after_pause)->payload, {.offset = 2, .width = 4}) == 6000);
 
         // The root submits into the player's history with its own game time, 6100 a poll later.
         require(root.submit(2, {press}, now) == bayou::Result::Applied);
-        require(root.owner(2)->operation(by_root)->payload[1] == root.device().game_time(now));
+        require(bayou::load_value(root.owner(2)->operation(by_root)->payload, {.offset = 2, .width = 4}) ==
+                root.device().game_time(now));
         run(now + 20'000);
         require(root.owner(2)->progress().committed == 4 && player.owner(2)->view() == root.owner(2)->view());
         require(owner_value(root, 2, presses) == 3);

@@ -238,7 +238,7 @@ struct Field {
     std::size_t fill_timeline() {
         std::size_t toggles = 0;
 
-        for (; node(Root).device().fits(1, std::array{0u}); ++toggles) {
+        for (; node(Root).device().fits(1, std::array<std::uint8_t, 1>{0}); ++toggles) {
             act(Root, [](Node& n, std::uint64_t local) {
                 n.device().state().timeline.running() ? n.pause(local) : n.start(local);
             });
@@ -469,7 +469,7 @@ void full_journal() {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: partial_run_schwi_tests <package-v4-partial-golden.hex>");
+    require(argc == 2, "usage: partial_run_schwi_tests <package-partial-golden.hex>");
     package = read_hex(argv[1]);
     claim_round_trip();
     full_timeline();

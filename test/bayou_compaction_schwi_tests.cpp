@@ -34,11 +34,11 @@ constexpr std::uint32_t send_interval = 3;
 constexpr auto application = player::bootstrap_application();
 constexpr auto commit_policy = bayou::CommitPolicy{.select = bayou::CommitPolicy::timeout_only, .timeout = 0};
 
-using Payload = bayou::WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Replica = bayou::Replica<player::GameDefinition::State, Payload, 2, operation_capacity, 1>;
 using Operation = Replica::OperationType;
-using DeviceJournal = bayou::NativeJournal<2, 1, 1024, player::setup_word_count>;
-using RootJournal = bayou::NativeJournal<2, 1, 1024, player::setup_word_count, bayou::RootArchive>;
+using DeviceJournal = bayou::NativeJournal<2, 1, 1024, player::setup_bytes>;
+using RootJournal = bayou::NativeJournal<2, 1, 1024, player::setup_bytes, bayou::RootArchive>;
 using RootStore = bayou::ArchivedStore<Replica, RootJournal>;
 using Link = bayou::OwnerLink<1>;
 
@@ -50,14 +50,14 @@ static_assert(root_ram < 60 * 1024 && device_ram < 60 * 1024);
 static_assert(Link::max_packet_bytes <= Router::max_payload_size);
 static_assert(Link::max_packet_bytes <= bayou::link_datagram_bytes);
 
-bool resolve_setup(std::span<std::uint32_t, player::setup_word_count> words) {
+bool resolve_setup(std::span<std::uint8_t, player::setup_bytes> bytes) {
     constexpr std::array<bayou::SetupEntry, 1> root_row{{{.key = 1, .value = 2026}}};
     constexpr std::array<bayou::SetupEntry, 1> owner_row{{{.key = 2, .value = 1}}};
     const auto environment =
         generated::resolve_environment({.mac = {0, 0, 0, 0, 0, root}, .run_seed = epoch.epoch, .row = root_row});
     return environment &&
-           player::resolve_initial_words({.mac = {0, 0, 0, 0, 0, owner}, .run_seed = epoch.epoch, .row = owner_row},
-                                         *environment, words);
+           player::resolve_setup({.mac = {0, 0, 0, 0, 0, owner}, .run_seed = epoch.epoch, .row = owner_row},
+                                         *environment, bytes);
 }
 
 bool can_forget(void*, const Operation& operation) {
@@ -103,7 +103,7 @@ struct RootHistory {
           replica(epoch, 0, application, player::targets, commit_policy, &RootJournal::persist, &journal),
           store(replica, journal) {
         replica.bind_archive_lookup(RootStore::lookup, &store);
-        require(journal.recover(replica, resolve_setup, player::install_initial_words<Replica>),
+        require(journal.recover(replica, resolve_setup, player::install_setup<Replica>),
                 "root restores the archive and setup");
     }
 
@@ -160,11 +160,11 @@ struct DeviceHistory {
         replica.emplace(epoch, 1, application, player::targets, commit_policy, &DeviceJournal::persist, &*journal);
         require(journal->recover(
                     *replica,
-                    [&](auto words) {
+                    [&](auto bytes) {
                         ++setup_resolutions;
-                        return resolve_setup(words);
+                        return resolve_setup(bytes);
                     },
-                    player::install_initial_words<Replica>),
+                    player::install_setup<Replica>),
                 "owner restores its flash checkpoint and pending operations");
         require(setup_resolutions == 1, "owner keeps the original setup draw and bundle values");
     }

@@ -39,7 +39,7 @@ export function runtimeGameSource(game: NativeGame): string {
     const stable = operation.contribution;
     lines.push(`  api.event(${index + 1}, ${!!operation.rejectOnSubmit}, ${stable ? threshold ? 2 : 1 : 0}, ${stable ? stable.code - 1 : 255}, ${stable?.value ?? 0}, ${threshold ? threshold.code - 1 : 255}, ${threshold?.value ?? 0});`);
     for (const capture of (operation.captures ?? []).filter(item => !item.observe)) {
-      lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
+      lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${Number(capture.payloadWord !== undefined)});`);
     }
     // The device's reads after the inputs, as under a partial root: neighbors, their values and when they were heard,
     // physical values and global values (neighborhood-interactions.md#both-kinds-of-root).
@@ -48,15 +48,14 @@ export function runtimeGameSource(game: NativeGame): string {
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
     if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2});`);
     if (operation.tick) lines.push(`  api.tick(${index + 1}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
-    if (operation.mergeable) lines.push(`  api.mergeable(${index + 1});`);
   }
   for (const [index, reaction] of reactions.entries()) {
     const entry = game.operations.length + index + 1;
     const data = timelineEvents.find(item => item.code === reaction.timelineEvent)!.data;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
-    lines.push(`  api.captureDefinition(${entry}, ${eventNumberCapture}, 1, ${0xffff_ffff}, 1, 1);`);
+    lines.push(`  api.captureDefinition(${entry}, ${eventNumberCapture}, 1, ${0xffff}, 1, 1);`);
     for (const capture of data) {
-      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord! + 1});`);
+      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, 1);`);
     }
     // The physical values it reads follow the timeline event's data.
     observe(entry, reaction.physical ?? []);
@@ -123,9 +122,8 @@ function placed(layout: Layout, index: number): readonly [number, number] {
 function ids(game: NativeGame): string {
   const operands = [...game.predicates, ...game.operations.flatMap(item => item.apply), ...(game.reactions ?? []).flatMap(item => item.apply),
     ...(game.requests ?? []).flatMap(item => item.apply), ...transactionRules(game).flatMap(item => item.apply)];
-  const recorded = operands.some(item => item.id) || (game.transactions ?? []).some(part => part.role === "initiator");
   return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
-    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}${recorded ? ", captureId: api.captureId" : ""}`;
+    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}`;
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -214,11 +212,11 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);
   }
 
-  // Captures in word order: the device adapter's (and random draws) by name, then the device's reads; then the time
-  // word.
+  // Captures in record order: the device adapter's (and random draws) by name, then the device's reads; then the
+  // time.
   const define = (entry: number, captures: readonly Capture[], timedEntry: boolean) => {
     for (const capture of captures.filter(item => !item.observe)) {
-      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${capture.payloadWord ?? 0});`);
+      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${Number(capture.payloadWord !== undefined)});`);
     }
     const reads = captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!);
     for (const capture of reads) {
@@ -239,7 +237,6 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
     if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2});`);
     if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
-    if (operation.mergeable) lines.push(`  api.mergeable(${entry});`);
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
@@ -277,7 +274,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order.
     if (entry.start) {
-      lines.push(`      n.start(${entry.start.code}, n.captureId(${entry.start.owner}), [${entry.start.args.map(operand).join(", ")}]);`);
+      lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(operand).join(", ")}]);`);
     }
     lines.push('      return true;');
   }
@@ -290,6 +287,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
  * a class sends (kind 0), and every timeline event of the package (kind 1), since a device decodes timeline events of every type
  * from the `0xc4` frames, which carry no data counts. A type without data registers one group of count 0.
  */
+
 export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
   const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
@@ -315,9 +313,9 @@ function slotOperand(slot: Operand | undefined): string {
 function partialGuard(predicate: Predicate): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
-    case "capture": return `${tested(predicate)} >= ${operand(predicate)}`;
+    case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
     case "captureAtMost": return `n.capture(${predicate.code}, 0) <= ${operand(predicate)}`;
-    case "absent": return `${tested(predicate)} === 0`;
+    case "absent": return `n.capture(${predicate.code}, 0) === 0`;
     // A device id field holds, or does not hold, an id (0: none); ids are only ever compared for equality.
     case "equal": return `n.read(${predicate.code - 1}) === ${operand(predicate)}`;
     case "differs": return `n.read(${predicate.code - 1}) !== ${operand(predicate)}`;
@@ -347,14 +345,9 @@ function guard(predicate: Predicate): string {
   return `n.read(${predicate.code - 1}) >= ${operand(predicate)}`;
 }
 
-/** The capture a `capture` or `absent` predicate tests: a word, or a binding's 6-byte id. */
-function tested(predicate: Predicate): string {
-  return predicate.id ? `n.captureId(${predicate.code})` : `n.capture(${predicate.code}, 0)`;
-}
-
 function operand(item: Operand): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
-  if (item.capture) return item.id ? `n.captureId(${item.capture})` : `n.capture(${item.capture}, ${item.element ?? 0})`;
+  if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
   if (item.self) return "n.self()";
   if (item.counterpart) return "n.counterpart()";
   return String(item.value);

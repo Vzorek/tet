@@ -45,22 +45,14 @@ inline std::vector<LvarTable::Slot> lvar_slots(const bayou::SessionGame& game) {
     return out;
 }
 
-/// Every timeline event's data words, which every class registers: what a timeline event of each type carries.
-inline DataWords timeline_event_words(const bayou::SessionGame& game) {
-    DataWords out{};
-    out.fill(undeclared);
+/// Every timeline event's data bytes, which every class registers: what a timeline event of each type carries.
+inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& game) {
+    return [&game](std::uint8_t type) -> std::optional<std::size_t> {
+        if (type == 0 || type > TimelineEntry::last_game_type)
+            return std::nullopt;
 
-    for (std::uint32_t type = 1; type < out.size(); ++type) {
-        if (const auto words = game.data_words(bayou::SessionGame::Entry::Reaction, type); words && *words < undeclared)
-            out[type] = static_cast<std::uint8_t>(*words);
-    }
-
-    return out;
-}
-
-/// Whether a class knows any timeline event, so that its device applies the timeline's events.
-inline bool has_timeline_events(const DataWords& words) {
-    return std::any_of(words.begin(), words.end(), [](std::uint8_t count) { return count != undeclared; });
+        return game.data_bytes(bayou::SessionGame::Entry::Reaction, type);
+    };
 }
 
 /**
@@ -76,11 +68,11 @@ inline bool has_timeline_events(const DataWords& words) {
  * Device input is taken only
  * while the run is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
  * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before
- * them, before any input and before a timeline event is applied (`LocalPlay::tick`). Merged tick firings close at a
- * pause and at the device's clock save, which their `C` record then is (`Device::carry_clock`). An event that reads
+ * them, before any input and before a timeline event is applied (`LocalPlay::tick`). A run of tick firings closes at a
+ * pause (`LocalPlay::control`). An event that reads
  * physical state polls the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers
  * (`0xc5`, `0xc6`) go to `LocalPlay` from the resident whose MAC the setup gives the sender, also while paused, and its
- * frames go out as their own airtime source; every poll gives up the transactions past their time and reports endings.
+ * frames go out as their own airtime source; every poll gives up the transactions past their time.
  * A full journal stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
  * tet/docs/partial-root-games.md#class-split and tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
@@ -117,25 +109,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         const auto plan = carrier_plan(*index, *class_index, setup, m_resident.mac, m_resident.device_type);
 
-        // Before this device's own engine, so that at most one more is loaded at a time.
-        m_roster.learn_heard(*index, code, *class_index);
-
         m_game = bayou::load_class<Game>(*index, code, *class_index,
                                          index->adapter_range(*class_index, m_resident.device_type), Game::arena_bytes);
-        m_roster.learn(own->class_name, *m_game);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
         open(static_cast<std::uint32_t>(control.run), session, setup, *own, *index);
         attach();
-
-        if (m_local)
-            m_device.carry_clock = [this](std::uint64_t local_ms) { return m_local->save(local_ms); };
     }
 
     ~BasicPartialRun() override {
-        if (m_local)
-            m_device.carry_clock = nullptr;
-
         for (auto* source : m_attached)
             m_airtime.detach(*source);
 
@@ -209,10 +191,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_timeline.poll(m_device.state().timeline);
 
         // Transactions go on while paused, so a pause strands nothing; game time stands still then.
-        if (m_local) {
+        if (m_local)
             m_local->expire(time(local_ms));
-            m_local->flush();
-        }
 
         if (!m_device.active())
             return;
@@ -266,6 +246,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// A device's timeline events applied so far.
     const TimelineEvents& timeline() const {
         return m_timeline;
+    }
+
+    /// This device's class, whose layouts read its records; nothing before a run loads.
+    const Game* game() const {
+        return m_game.get();
     }
 
     const Outbox& outbox() const {
@@ -350,38 +335,23 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_local)
             return;
 
-        const auto offers = OfferFrame::read(bytes);
-        const auto answers = offers ? std::nullopt : AnswerFrame::read(bytes);
-        const auto run = offers ? offers->run : answers ? answers->run : 0;
-        const auto sender = offers ? offers->sender : answers ? answers->sender : 0;
+        const auto offer = OfferFrame::read(bytes, [&](std::uint8_t type) { return m_local->offer_bytes(type); });
+        const auto answers = offer ? std::nullopt : AnswerFrame::read(bytes);
+        const auto run = offer ? offer->run : answers ? answers->run : 0;
+        const auto sender = offer ? offer->sender : answers ? answers->sender : 0;
         const auto sender_class = m_roster.class_of(sender);
 
-        if ((!offers && !answers) || run != m_run || m_roster.owner(mac) != sender || !sender_class)
+        if ((!offer && !answers) || run != m_run || mac != sender || !m_roster.has(mac) || !sender_class)
             return;
 
         if (m_device.active())
             m_local->tick(time(local_ms));
 
-        for (const auto& offer : offers ? offers->items() : std::span<const OfferFrame::Offer>{})
-            m_local->offer(sender, *sender_class, offer, time(local_ms));
+        if (offer)
+            m_local->offer(*sender_class, *offer, time(local_ms));
 
         for (const auto& answer : answers ? answers->items() : std::span<const AnswerFrame::Answer>{})
             m_local->answer(sender, answer, time(local_ms));
-    }
-
-    /**
-     * Entries of this device's responder table: the devices of the setup whose classes initiate the transactions its
-     * class responds to. @throws HardError With `Error::Setup` if the tables outgrow
-     * `device_limits::transaction_bytes`.
-     */
-    std::size_t initiators(const PackageIndex& index, std::size_t own, const Setup& setup) const {
-        const auto count = transaction_initiators(index, own, setup);
-
-        if (!Transactions::fits(count))
-            throw HardError(Error::Setup, "the transaction tables for " + std::to_string(count) +
-                                              " initiators outgrow this device's RAM budget");
-
-        return count;
     }
 
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
@@ -405,33 +375,28 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             external.push_back({.key = value.code, .value = value.value});
 
         const bayou::SetupContext context{.mac = mac, .run_seed = run, .row = row};
-        const auto owner = *m_roster.owner(own.mac);
 
         try {
             if (m_resident.is_root) {
                 m_root = std::make_unique<RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
                 m_root->fits = [this](const TimelineEvent& timeline_event) {
-                    return m_device.fits(timeline_event.type, timeline_event.data);
+                    return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
-                m_root->open(run, owner, context, external);
+                m_root->open(run, own.mac, context, external);
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
-                m_local->initiators = initiators(index, *index.find_class(own.class_name), setup);
+                // Setup validation refuses a setup whose tables outgrow `device_limits::transaction_bytes`.
+                m_local->initiators = transaction_initiators(index, *index.find_class(own.class_name), setup);
                 m_local->interactions().game_time = [this](std::uint64_t local_ms) {
                     return m_device.game_time_at(local_ms);
                 };
-                m_local->clock = [this](std::uint64_t local_ms) { return m_device.carried(local_ms); };
                 m_local->interactions().sensors = &m_sensors;
-                m_local->open(run, owner, context, external);
-
-                // The newest `C` may be the newest clock save.
-                if (m_local->saved_clock() != 0)
-                    m_device.recovered_time(m_local->saved_clock());
+                m_local->open(run, own.mac, context, external);
 
                 // Ticks whose period came before the event go first, so the journal holds what happened in order. The
                 // reaction runs at the game time of the event's place in the timeline, the same on every device.
-                m_timeline.open(m_local->timeline_events(), timeline_event_words(*m_game),
+                m_timeline.open(m_local->timeline_events(), timeline_event_bytes(*m_game),
                                 [this](const TimelineEvent& timeline_event, std::uint32_t game_time) {
                                     if (m_device.active())
                                         m_local->tick(time(m_now));

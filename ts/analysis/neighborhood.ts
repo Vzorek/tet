@@ -1,5 +1,7 @@
 import type ts from "typescript";
 import { defaultAdvertiseEvery, defaultLeaveAfter } from "./device-class.js";
+import { fieldWidth, targetWidth } from "./layout.js";
+import { ownComponents } from "./runtime-game.js";
 import type { DistanceThreshold, NativeGame, NeighborhoodDeclaration } from "./native-model.js";
 
 /** Warning: a pair's leave time is under three of its neighbor class's advertisement periods, or names no interaction. */
@@ -7,11 +9,18 @@ export const neighborhoodTimingCode = 1014;
 
 /** What the package records for one class, by class index; see tet/docs/neighborhood-interactions.md. */
 export interface ClassNeighborhood {
-  /** Set when another class hears this one: its advertisement period, and how many values it advertises. */
-  advertise?: { periodMs: number; values: number };
+  /** Set when another class hears this one: its advertisement period, and the values it advertises. */
+  advertise?: { periodMs: number; values: AdvertisedValue[] };
   /** The classes this one hears, by class index, ascending, with the leave time of each. */
   listens: { classIndex: number; leaveMs: number }[];
 }
+
+/**
+ * A value a class's beacon carries: the field code `api.field` and `api.target` register, its width in the state and
+ * its declared minimum. A beacon holds them in the order its logic numbers values (scalar fields, then own LVar
+ * components), so their offsets follow from the widths.
+ */
+export interface AdvertisedValue { code: number; width: number; min: number }
 
 export interface NeighborhoodPlan {
   classes: ClassNeighborhood[];
@@ -19,11 +28,8 @@ export interface NeighborhoodPlan {
   warnings: { node?: ts.Node; message: string }[];
 }
 
-/**
- * Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds, or whose
- * transactions it responds to: a responder hears its initiators so that it resends an accept only while one is near.
- */
-export function heardClasses(game: NativeGame): Set<number> {
+/** Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds. */
+function heardClasses(game: NativeGame): Set<number> {
   const heard = new Set<number>();
   for (const operation of game.operations) {
     for (const capture of operation.captures ?? []) {
@@ -32,15 +38,26 @@ export function heardClasses(game: NativeGame): Set<number> {
       if (kind === "neighbor") heard.add(capture.observe!.code);
     }
   }
-  for (const part of game.transactions ?? []) {
-    if (part.role === "responder") heard.add(part.counterpart);
-  }
   return heard;
 }
 
-/** Neighborhood values a class advertises: its neighborhood-scope state fields, then its monotonic ones. */
-export function advertisedValues(game: NativeGame): number {
-  return [...game.fields, ...game.targets].filter(item => item.scope === "neighborhood").length;
+/**
+ * The values a class advertises: its neighborhood-scope scalar fields and, on the partial-root runtime (`partial`), its
+ * neighborhood LVars' own components, which start at 0. A full root keeps LVars in its stable ledger instead.
+ */
+export function advertisedValues(game: NativeGame, partial: boolean): AdvertisedValue[] {
+  const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" ? [] : [{
+    code: (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1), width: fieldWidth(field),
+    min: field.min ?? 0,
+  }]);
+  (partial ? ownComponents(game) : []).forEach(target => {
+    const item = game.targets[target];
+    if (item.scope === "neighborhood") {
+      values.push({ code: (item.ownerClass ?? 0) * 65536 + (item.fieldCode ?? target + 1),
+        width: targetWidth(item), min: 0 });
+    }
+  });
+  return values;
 }
 
 /**
@@ -49,7 +66,7 @@ export function advertisedValues(game: NativeGame): number {
  * if some class reads or binds it, at the shortest period any pair it is the neighbor in asks for. A pair's leave time is its own, or the
  * game-wide default.
  */
-export function neighborhoodPlan(games: readonly NativeGame[]): NeighborhoodPlan {
+export function neighborhoodPlan(games: readonly NativeGame[], partial: (game: NativeGame) => boolean): NeighborhoodPlan {
   const declared: NeighborhoodDeclaration = games[0]?.package?.neighborhood
     ?? { advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [] };
   const names = games.map(game => game.classInfo?.name ?? "game");
@@ -85,7 +102,7 @@ export function neighborhoodPlan(games: readonly NativeGame[]): NeighborhoodPlan
       return { classIndex: neighbor, leaveMs };
     });
     const every = period[index];
-    return { ...(every !== undefined ? { advertise: { periodMs: every, values: advertisedValues(game) } } : {}), listens };
+    return { ...(every !== undefined ? { advertise: { periodMs: every, values: advertisedValues(game, partial(game)) } } : {}), listens };
   });
 
   return { classes, distance: declared.distance, warnings };

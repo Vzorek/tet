@@ -205,9 +205,9 @@ void frame_recovery() {
 void checkpoints_preserve_original_setup() {
     const TempDirectory dir;
     const auto path = dir.path / "root";
-    using Payload = bayou::WordPayload<1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<std::uint32_t, Payload, 1, 3>;
-    using Journal = bayou::NativeJournal<1, 1, 192, 1, bayou::RootArchive>;
+    using Journal = bayou::NativeJournal<1, 1, 192, 4, bayou::RootArchive>;
     constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
     constexpr bayou::Application<std::uint32_t, Payload> application{
         .initial = 0,
@@ -215,8 +215,8 @@ void checkpoints_preserve_original_setup() {
         .apply = [](std::uint32_t& state, const Payload& payload, const auto&) { state += payload.front(); },
     };
     constexpr bayou::CommitPolicy policy{.select = bayou::CommitPolicy::timeout_only, .timeout = 0};
-    const auto install = [](Replica& replica, auto words) {
-        return words[0] <= 10 && replica.initialize(words[0], std::span<const std::uint32_t, 0>{});
+    const auto install = [](Replica& replica, auto bytes) {
+        return bytes[0] <= 10 && replica.initialize(bytes[0], std::span<const std::uint32_t, 0>{});
     };
     const auto retain = [](void*, const Replica::OperationType&) { return true; };
     {
@@ -225,8 +225,8 @@ void checkpoints_preserve_original_setup() {
         Replica replica(epoch, 0, application, {}, policy, Journal::persist, &journal);
         require(journal.recover(
                     replica,
-                    [](auto words) {
-                        words[0] = 2;
+                    [](auto bytes) {
+                        bytes[0] = 2;
                         return true;
                     },
                     install),
@@ -279,7 +279,7 @@ void checkpoints_preserve_original_setup() {
 void repair_from_cold_history() {
     const TempDirectory dir;
     const auto path = dir.path / "root";
-    using Payload = bayou::WordPayload<1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using RootReplica = bayou::Replica<std::uint32_t, Payload, 2, 3, 1>;
     using PeerReplica = bayou::Replica<std::uint32_t, Payload, 2, 32, 1>;
     using Journal = bayou::NativeJournal<2, 1, 512, 0, bayou::RootArchive>;

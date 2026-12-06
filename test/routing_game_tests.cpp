@@ -1,3 +1,4 @@
+#include "support/payloads.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
@@ -194,11 +195,12 @@ int main(int argc, char** argv) {
     require(c->input("card 7 blue 2 A", now) && card_written(c->render(now)) == "card 7 blue 0 C");
     require(c->input("card 8 green 2 B", now));
     require(owner_value(*c, owner(2), blue) == 1 && owner_value(*c, owner(2), green) == 1);
-    // The game is pausable, so the word after the inputs is the event's creation time on the session clock.
-    auto unloaded = c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload;
-    require(unloaded[4] > 0);
-    unloaded[4] = 0;
-    require(unloaded == bayou::SessionGame::Payload{12, 1, 7, 0, 0, 0, 0, 0});
+    // Inputs in name order at their widths (a u8 amount, a u16 card, a u8 router); the game is pausable, so the u32
+    // after them is the event's creation time on the session clock.
+    const auto& unloaded = c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload;
+    const auto created = bayou::load_value(unloaded, {.offset = 6, .width = 4});
+    require(created > 0 &&
+            unloaded == tet::test::event_payload<bayou::SessionGame::Payload>(12, {{1, 1}, {7, 2}, {0, 1}, {created}}));
 
     // Factory C turns blue + green into two purple.
     require(c->input("tick", now) && owner_value(*c, owner(2), blue) == 0);

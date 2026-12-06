@@ -9,7 +9,7 @@ namespace {
 
 namespace bayou = bricks::tet::bayou;
 using bricks::chronicler::Chronicler;
-using Payload = bayou::WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Replica = bayou::Replica<std::uint32_t, Payload, 1, 8, 1>;
 constexpr bayou::Epoch<1> epoch{.epoch = 42, .members = {101}, .authority = 0};
 constexpr bayou::Application<std::uint32_t, Payload> application{

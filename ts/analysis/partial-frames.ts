@@ -1,10 +1,13 @@
 import type ts from "typescript";
 import type { Capture, NativeGame, RootTimelineEvent } from "./native-model.js";
+import { fieldWidth, targetWidth, valueWidth } from "./layout.js";
+import { deviceLimits } from "./device-limits.js";
 
 /**
  * The one-frame size check: an event, request, reaction or beacon must fit one radio frame, without
- * fragmentation. Sizes are worst cases computed from declared ranges; headers take their worst case
- * (run 5 bytes, owner 2, sequences 5). See tet/docs/partial-root-games.md#one-frame-size-check, whose table these
+ * fragmentation. Sizes are worst cases computed from declared ranges: records, requests and timeline
+ * events, offers' data and beacons carry each value at its width (tet/docs/state-layout.md#values-in-records-payloads-and-frames),
+ * frames' headers are varints at their worst case (run 5 bytes, sequences 5). See tet/docs/partial-root-games.md#one-frame-size-check, whose table these
  * constants are; `partial-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`partial/frames.hpp`).
  */
 export const partialFrames = {
@@ -15,34 +18,33 @@ export const partialFrames = {
   datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u8 event code. */
   eventFixedBytes: 2,
-  /** Journal record `L`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */
-  reactionFixedBytes: 12,
+  /**
+   * Journal record `L`: u8 kind, u16 timeline number, u8 type, u32 game time for a reaction's schedule, u8 whether the
+   * reaction applied.
+   */
+  reactionFixedBytes: 9,
   /**
    * A request alone in a `0xc1` uplink frame: tag, run, the device's 6-byte id, first sequence, u8 count, u8 length,
    * u8 type.
    */
   requestFixedBytes: 20,
   /**
-   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, the 6-byte id, sequence, digest, two
-   * counts.
+   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, the 6-byte id, sequence, digest and
+   * the entry count; the beacon runs to the frame's end.
    */
-  beaconFixedBytes: 23,
+  beaconFixedBytes: 22,
   /**
-   * A `0xc5` offers frame with one offer: tag, run, the sender's 6-byte id, u8 count (13); the responder's 6-byte id,
-   * transaction sequence, u8 type, give-up time, u8 data count (18).
+   * A `0xc5` offer frame: tag, run, the sender's 6-byte id, u8 type (13); the responder's 6-byte id, transaction
+   * sequence and give-up time (16). The data carry no count: the type fixes their layout.
    */
-  offerFixedBytes: 31,
+  offerFixedBytes: 29,
   /**
-   * The responder's journal record `A`: u8 kind, the initiator's 6-byte id, transaction sequence, u8 type, the offer's
-   * give-up time, u8 verdict, its own give-up time; then the data and the physical values its rule read.
+   * The responder's journal record `A`: u8 kind, the initiator's 6-byte id, u32 transaction sequence, u8 type, the
+   * offer's u32 give-up time, u8 accepted, its own u32 give-up time; then the data and the physical values its rule read.
    */
-  answerRecordFixedBytes: 24,
-  /** A transaction's data word or recorded physical value, at its worst. */
-  transactionWordBytes: 5,
-  /** A recorded game time is any u32. */
-  gameTimeBytes: 5,
-  /** Games with a full root: a reaction is a Bayou operation in the 8-word slot (reaction code, timeline event number, data). */
-  slotWords: 8,
+  answerRecordFixedBytes: 21,
+  /** A recorded game time is a u32. */
+  gameTimeBytes: 4,
 } as const;
 
 /** Bytes of a u32 varint holding at most `max`. */
@@ -50,9 +52,14 @@ export function varintBytes(max: number): number {
   return max < 2 ** 7 ? 1 : max < 2 ** 14 ? 2 : max < 2 ** 21 ? 3 : max < 2 ** 28 ? 4 : 5;
 }
 
-/** Worst-case bytes of recorded words: each element of each capture with a payload word, at its declared maximum. */
+/** Bytes of values at their widths: each element of each capture at the width of its declared maximum. */
+export function valueBytes(captures: readonly Pick<Capture, "max" | "count">[]): number {
+  return captures.reduce((sum, capture) => sum + capture.count * valueWidth(capture.max), 0);
+}
+
+/** Bytes of the recorded values: those of each recorded capture, at their widths. */
 function capturedBytes(captures: readonly Capture[]): number {
-  return captures.reduce((sum, capture) => sum + (capture.payloadWord ? capture.count * varintBytes(capture.max) : 0), 0);
+  return valueBytes(captures.filter(capture => capture.payloadWord));
 }
 
 /**
@@ -62,7 +69,7 @@ function capturedBytes(captures: readonly Capture[]): number {
  */
 export const timelineBudget = {
   /** Entry bytes: the datagram less the register's header, four u64 identities, the count and the packet's clock. */
-  capacity: partialFrames.datagramBytes - (2 + 4 * 8 + 2 + 8),
+  capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
   firstStartBytes: 1 + 9,
   /** Kept for a root restart's pause, the start after it and one more restart's pause. */
@@ -118,13 +125,13 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
     for (const game of games) {
       for (const reaction of game.reactions ?? []) {
         const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
-        const dataWords = note.data.reduce((sum, item) => sum + item.count, 0);
-        // A reaction that schedules also records its game time, one more word.
-        const words = 2 + dataWords + (reaction.timed ? 1 : 0);
-        if (words > partialFrames.slotWords) {
+        // Its code and mark bytes, the u16 timeline event number, the data and, if it schedules, its game time.
+        const data = valueBytes(note.data);
+        const bytes = 4 + data + (reaction.timed ? partialFrames.gameTimeBytes : 0);
+        if (bytes > deviceLimits.payloadBytes) {
           problems.push({ node: reaction.sourceNode, code: 1005, message: `The reaction of ${game.classInfo?.name} to ` +
-            `"${note.name}" is a history operation of ${words} words (its code, the timeline event number and ` +
-            `${dataWords} data words${reaction.timed ? ", one its recorded game time" : ""}); in a game with a full root a slot holds ${partialFrames.slotWords}.` });
+            `"${note.name}" takes ${bytes} B as a payload (${data} B of data${reaction.timed ? " and its game time" : ""}); ` +
+            `a device accepts at most ${deviceLimits.payloadBytes} B.` });
         }
       }
     }
@@ -145,14 +152,12 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
     }
     // An initiator's offer carries the data; the responder's A record the data and the physical values its rule reads.
     for (const part of game.transactions ?? []) {
-      const data = part.data.reduce((sum, item) => sum + item.count, 0);
       if (part.role === "initiator") {
-        check(part.sourceNode, `Transaction "${part.name}" in a 0xc5 offers frame`, partialFrames.offerFixedBytes,
-          partialFrames.transactionWordBytes * data, "its data");
+        check(part.sourceNode, `Transaction "${part.name}" in a 0xc5 offer frame`, partialFrames.offerFixedBytes,
+          valueBytes(part.data), "its data");
       } else {
-        const physical = (part.respond?.physical ?? []).length;
         check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its journal record (A record)`,
-          partialFrames.answerRecordFixedBytes, partialFrames.transactionWordBytes * (data + physical),
+          partialFrames.answerRecordFixedBytes, valueBytes(part.data) + valueBytes(part.respond?.physical ?? []),
           "its data and the physical values its rule reads");
       }
     }
@@ -161,14 +166,12 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
         capturedBytes(request.captures), "its data");
     }
     const code = game.classInfo?.code;
+    // The beacon is the advertised values' bytes at their widths, one block (state-layout.md#frames-and-cards).
     const beacon = [...game.fields, ...game.targets]
       .filter(field => field.scope === "neighborhood" && field.section === "state" && field.ownerClass === code)
-      .reduce((sum, field) => {
-        const max = "kind" in field ? (field.kind === "flag" ? 1 : 0xffff_ffff) : field.max ?? 0xffff_ffff;
-        return sum + 1 + varintBytes(max);
-      }, 0);
+      .reduce((sum, field) => sum + ("kind" in field ? targetWidth(field) : fieldWidth(field)), 0);
     if (beacon) check(undefined, `The beacon of class ${name} in a 0xc0 state frame`, partialFrames.beaconFixedBytes, beacon,
-      "a field index and value per neighborhood field");
+      "its neighborhood values");
   }
   return problems;
 }

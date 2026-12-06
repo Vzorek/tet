@@ -106,8 +106,9 @@ class Reads {
         return 0;
     }
 
-    /// The value of field `code` that neighbor `owner` advertised last, or `absent` if it advertised none.
-    virtual std::uint32_t neighbor_value(DeviceId, std::uint32_t, std::uint32_t absent) const {
+    /// The value of field `code` that neighbor `owner` advertised last, a device id field's whole, or `absent` if it
+    /// advertised none.
+    virtual std::uint64_t neighbor_value(DeviceId, std::uint32_t, std::uint32_t absent) const {
         return absent;
     }
 
@@ -126,7 +127,7 @@ class Reads {
      * Global field `code` of a singleton class: on a device, its latest value heard published, or nothing if none
      * was; on the full root judging a commit, its owner's committed value.
      */
-    virtual std::optional<std::uint32_t> global(std::uint32_t) const {
+    virtual std::optional<std::uint64_t> global(std::uint32_t) const {
         return std::nullopt;
     }
 
@@ -150,53 +151,18 @@ class Effects {
   public:
     virtual ~Effects() = default;
 
-    /// A device's request of `type` to the root, its data in capture-name order.
-    virtual void request(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
+    /// A device's request of `type` to the root, its data in capture-name order at their widths.
+    virtual void request(std::uint32_t type, std::span<const std::uint8_t> data) = 0;
 
-    /// The root's timeline event of `type`, its data in capture-name order.
-    virtual void push_timeline_event(std::uint32_t type, std::span<const std::uint32_t> data) = 0;
+    /// The root's timeline event of `type`, its data in capture-name order at their widths.
+    virtual void push_timeline_event(std::uint32_t type, std::span<const std::uint8_t> data) = 0;
 
     /// A read of LVar `code` at `slot` that the rule made through `Reads`.
     virtual void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) = 0;
 
-    /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data`; the
-    /// event recorded `game_time`.
-    virtual void start(std::uint32_t, DeviceId, std::span<const std::uint32_t>, std::uint32_t) {}
-};
-
-/**
- * @brief A timeline event that a device class of a game with a full root has no reaction to, as an operation of the
- * device's own history.
- *
- * A device turns every timeline event it applies into an operation, so its history holds the largest timeline event
- * number applied (`JsGame::timeline_events`). Payload: word 0 is `marker | type`, word 1 the timeline event number, the
- * rest zero. Event codes never set b30, and card reports set b31. See
- * tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root.
- */
-struct TimelineEventMark {
-    static constexpr std::uint32_t marker = 0x4000'0000;
-
-    static bool marks(std::uint32_t first_word) {
-        return (first_word & 0xc000'0000) == marker;
-    }
-};
-
-/**
- * @brief A merged run of tick firings of a device class of a game with a full root, as one operation of the device's
- * own history (tet/docs/neighborhood-interactions.md#tick-merging).
- *
- * Payload: word 0 is `marker | count`, the periods merged (at least 2); word 1 the period in ms; word 2 the session
- * clock at its first period in a game that records creation, else 0; then one period's firings in order, each its
- * tick's code and recorded words, the same every period. The rest is zero. Every replica applies each firing as the
- * operation it stands for, in order. Event codes never set b29, timeline event marks set b30 and card reports b31.
- */
-struct RunMark {
-    static constexpr std::uint32_t marker = 0x2000'0000;
-    static constexpr std::size_t header = 3;
-
-    static bool marks(std::uint32_t first_word) {
-        return (first_word & 0xe000'0000) == marker;
-    }
+    /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data` at their
+    /// widths; the event recorded `game_time`.
+    virtual void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) {}
 };
 
 /**
@@ -209,21 +175,26 @@ struct RunMark {
  * The instance must outlive its applications and is serialized with their
  * replicas. An exception aborts an admission or commit before persistence; one during a rebuild of the view leaves
  * the rebuild where it was.
+ *
+ * A full root's payload (tet/docs/state-layout.md#payloads) is its bytes, in RAM as on the wire: a code byte and a mark
+ * byte (`PayloadMark`), then by mark an event's recorded values at their widths, its game time if timed and its
+ * creation time if it records one; a merged run of tick firings' u16 period count, u32 period and u32 creation time,
+ * then one period's firings, each a code byte and its recorded values (the code byte 0); a timeline event's u16 number,
+ * the code byte its type, for a class without a reaction to it; or a host's `CardReport`. The rest is zero.
  */
-template <std::size_t Fields = device_limits::fields, std::size_t Words = device_limits::payload_words,
-          std::size_t Events = device_limits::events, std::size_t Targets = device_limits::targets,
-          std::size_t Captures = device_limits::captures>
-class JsGame {
+template <std::size_t Fields = device_limits::fields, std::size_t Events = device_limits::events,
+          std::size_t Targets = device_limits::targets, std::size_t Captures = device_limits::captures>
+class JsGame final {
   public:
     /// A class's state: its values at their widths and offsets (tet/docs/state-layout.md#packing).
     using State = std::array<std::uint8_t, device_limits::state_bytes>;
-    using Payload = WordPayload<Words>;
+    using Payload = std::array<std::uint8_t, device_limits::payload_bytes>;
     // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
     // not a claim about whole-device RAM (bindings and replicas add overhead).
     static constexpr std::size_t arena_bytes = 6144 * sizeof(JSWord);
-    /// Words of a partial-root runtime record after its code; see `device_limits::record_words`.
-    static constexpr std::size_t record_words = device_limits::record_words;
-    using RecordWords = std::span<std::uint32_t, record_words>;
+    /// Bytes of a partial-root runtime record's values after its code: at most a datagram.
+    static constexpr std::size_t max_record_bytes = max_datagram_bytes;
+    using RecordBytes = std::span<std::uint8_t, max_record_bytes>;
 
     /// What a partial-root runtime record runs: a class event, the root's rule for a request, a reaction to a
     /// timeline event, or by transaction type the responder's rule and the initiator's actions when it settled or
@@ -232,15 +203,15 @@ class JsGame {
 
     /**
      * @brief One partial-root runtime input: an event code, a request type or a timeline event type, and the record's
-     * words.
+     * values.
      *
-     * `words` are what follows the code in the record: recorded inputs, recorded reads and, for a timed entry, the
-     * game time; exactly as many as the entry declares.
+     * `values` are what follows the code in the record: recorded inputs, recorded reads and, for a timed entry, the
+     * game time, each at its width; exactly the bytes the entry declares (`record_bytes`).
      */
     struct Call {
         Entry entry = Entry::Event;
         std::uint32_t code = 0;
-        std::span<const std::uint32_t> words{};
+        std::span<const std::uint8_t> values{};
     };
 
     /// Applied: `state` changed. Refused: an invalid call or a false guard. Failed: the action broke a bound.
@@ -262,12 +233,11 @@ class JsGame {
     };
 
     /// A tick of the class: its code, made by the runtime every `period` ms of game time; a merged run of its firings
-    /// spans at most `max_merge` ms, and only if the verifier found it `mergeable`.
+    /// spans at most `max_merge` ms.
     struct Tick {
         std::uint32_t code = 0;
         std::uint32_t period = 0;
         std::uint32_t max_merge = 0;
-        bool mergeable = false;
     };
 
     /// A physical field's declared range: a polled value is clamped to it.
@@ -284,18 +254,21 @@ class JsGame {
         }
 
         bool operator()(const State& state, const Payload& payload, const ExecutionContext& context) const {
-            // A card report rides in its host's history and is never executed.
-            if (CardReport::marks(payload[0]))
-                return CardReport::decode(payload).has_value();
-
-            // A timeline event without a reaction only raises the number its history holds.
-            if (TimelineEventMark::marks(payload[0]))
-                return game->valid_timeline_event(payload) && payload[1] > game->timeline_events(state);
-
-            // A merged run's firings were decided as the device made them; `Execute` checks each as the operation it
-            // stands for.
-            if (RunMark::marks(payload[0]))
+            switch (mark(payload)) {
+            case PayloadMark::Event:
+                break;
+            case PayloadMark::Run:
+                // A merged run's firings were decided as the device made them; `Execute` checks each as the operation
+                // it stands for.
                 return game->valid_run(payload);
+            case PayloadMark::TimelineEvent:
+                // A timeline event without a reaction only raises the number its history holds.
+                return game->valid_timeline_event(payload) && number(payload) > game->timeline_events(state);
+            case PayloadMark::CardReport:
+            case PayloadMark::CardState:
+                // A card report rides in its host's history and is never executed.
+                return CardReport::decode(payload).has_value();
+            }
 
             if (!game->valid_payload(payload))
                 return false;
@@ -321,18 +294,18 @@ class JsGame {
         }
 
         void operator()(State& state, const Payload& payload, const ExecutionContext& context) const {
-            if (CardReport::marks(payload[0]))
+            if (CardReport::marks(payload))
                 return;
 
-            if (TimelineEventMark::marks(payload[0])) {
-                if (game->valid_timeline_event(payload) && payload[1] > game->timeline_events(state))
-                    store_value(state, game->timeline_placement(), payload[1]);
+            if (mark(payload) == PayloadMark::TimelineEvent) {
+                if (game->valid_timeline_event(payload) && number(payload) > game->timeline_events(state))
+                    store_value(state, game->timeline_placement(), number(payload));
 
                 return;
             }
 
             // Each firing as the replica runs one operation alone: its merge path when late or its check fails.
-            if (RunMark::marks(payload[0])) {
+            if (mark(payload) == PayloadMark::Run) {
                 const Check check{.game = game};
                 const Execute apply{.game = game};
                 const Execute merge{.game = game, .reconciliation = true};
@@ -376,14 +349,17 @@ class JsGame {
         }
 
         std::optional<StableContribution> operator()(const Payload& payload) const {
-            if (CardReport::marks(payload[0]))
-                return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
-
-            if (TimelineEventMark::marks(payload[0]))
-                return game->valid_timeline_event(payload) ? std::optional(StableContribution{}) : std::nullopt;
-
-            if (RunMark::marks(payload[0]))
+            switch (mark(payload)) {
+            case PayloadMark::Event:
+                break;
+            case PayloadMark::Run:
                 return game->valid_run(payload) ? std::optional(StableContribution{}) : std::nullopt;
+            case PayloadMark::TimelineEvent:
+                return game->valid_timeline_event(payload) ? std::optional(StableContribution{}) : std::nullopt;
+            case PayloadMark::CardReport:
+            case PayloadMark::CardState:
+                return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
+            }
 
             if (!game->valid_payload(payload))
                 return std::nullopt;
@@ -482,13 +458,12 @@ class JsGame {
     }
 
     /**
-     * Value `index` of `state`, read at its width and offset: scalar field `index`, or past the fields own component
-     * `index - field_count()`, the order in which records and frames still carry values as words. An id field's
-     * 6-byte id is cut to its low word here: rules read it whole (`operand`), and its range is its width
-     * (tet/docs/state-layout.md#ids-since-i1a).
+     * Value `index` of `state`, whole at its width and offset: scalar field `index`, or past the fields own component
+     * `index - field_count()`, the order in which frames name values, each at its width
+     * (tet/docs/state-layout.md#frames-and-cards).
      */
-    std::uint32_t value(const State& state, std::size_t index) const {
-        return static_cast<std::uint32_t>(load_value(state, placement(index)));
+    std::uint64_t value(const State& state, std::size_t index) const {
+        return load_value(state, placement(index));
     }
 
     /// Writes value `index` of `state`; false, and nothing written, if `value` does not fit its width.
@@ -528,18 +503,42 @@ class JsGame {
     }
 
     /**
-     * Data words of request `type` (`Entry::Request`) or timeline event `type` (`Entry::Reaction`), or nothing if the
-     * class does not know the type: the root class's rule gives a request's, a sender's layout otherwise; every class
-     * registers every timeline event's (partial-root runtime). What frame decoders need, as frames carry no data
-     * counts.
+     * Bytes of the data of request `type` (`Entry::Request`) or timeline event `type` (`Entry::Reaction`), each value at
+     * its width, or nothing if the class does not know the type: the root class's rule gives a request's, a sender's
+     * layout otherwise; every class registers every timeline event's (partial-root runtime).
      */
-    std::optional<std::size_t> data_words(Entry entry, std::uint32_t type) const {
+    std::optional<std::size_t> data_bytes(Entry entry, std::uint32_t type) const {
         if (entry == Entry::Request) {
             if (const auto rule = find(Entry::Request, type))
-                return m_events[*rule].input_words;
+                return m_events[*rule].input_bytes;
         }
 
-        return entry == Entry::Event ? std::nullopt : message_words(entry, type);
+        if (entry == Entry::Respond) {
+            const auto* side = transaction(type, TransactionRole::Responder);
+            return side ? std::optional(side->data_bytes()) : std::nullopt;
+        }
+
+        return entry == Entry::Event ? std::nullopt : message_bytes(entry, type);
+    }
+
+    /**
+     * Bytes of the values a record of entry `entry` and `code` holds after its code (`Call::values`): its recorded
+     * inputs and reads, then its game time if timed (tet/docs/state-layout.md#records); for an entry the class does
+     * not run, its data. Nothing for no such entry.
+     */
+    std::optional<std::size_t> record_bytes(Entry entry, std::uint32_t code) const {
+        if (const auto index = find(entry, code))
+            return values_bytes(m_events[*index]);
+
+        return data_bytes(entry, code);
+    }
+
+    /// `record_bytes` without the game time a timed entry ends with: the values `inputs` keeps.
+    std::optional<std::size_t> input_bytes(Entry entry, std::uint32_t code) const {
+        if (const auto index = find(entry, code))
+            return m_events[*index].input_bytes;
+
+        return data_bytes(entry, code);
     }
 
     /// Scalar field `index` (a state index): its code and scope.
@@ -574,43 +573,42 @@ class JsGame {
     /**
      * Game with a full root, device: timeline event `number` of `type` with `data` as an operation of the device's own
      * history. With a reaction it is the reaction's code, the number, the data, the physical values it reads from
-     * `reads` and, if the reaction schedules, `game_time`; without one, or when its poll fails, a `TimelineEventMark`.
-     * Nothing if this class does not know the timeline event, `data` does not match its layout, or the reaction reads
+     * `reads` and, if the reaction schedules, `game_time`; without one, or when its poll fails, a `TimelineEvent` mark.
+     * Nothing if this class does not know the timeline event, `data` are not its data's bytes, or the reaction reads
      * and there is no `reads`.
      */
-    std::optional<Payload> timeline_event(std::uint32_t number, std::uint32_t type, std::span<const std::uint32_t> data,
+    std::optional<Payload> timeline_event(std::uint32_t number, std::uint32_t type, std::span<const std::uint8_t> data,
                                           std::uint32_t game_time, const Reads* reads = nullptr) const {
-        const auto words = message_words(Entry::Reaction, type);
+        const auto bytes = message_bytes(Entry::Reaction, type);
 
-        if (m_abi != bayou_abi || number == 0 || !words || *words != data.size())
+        if (m_abi != bayou_abi || number == 0 || number > 0xffff || !bytes || *bytes != data.size())
             return std::nullopt;
 
-        Payload out{};
+        Payload mark{static_cast<std::uint8_t>(type), static_cast<std::uint8_t>(PayloadMark::TimelineEvent)};
+        store_value(mark, {.offset = 2, .width = 2}, number);
         const auto index = find(Entry::Reaction, type);
-        const Payload mark{TimelineEventMark::marker | type, number};
 
         if (!index)
             return mark;
 
         const auto& event = m_events[*index];
 
-        if (event.input_words != data.size() + 1 + event.observed || (event.observed && !reads))
+        if (event.input_bytes != 2 + data.size() + event.observed_bytes || (event.observed_bytes && !reads))
             return std::nullopt;
 
-        out[0] = static_cast<std::uint32_t>(*index + 1);
-        out[1] = number;
-        std::copy(data.begin(), data.end(), out.begin() + 2);
+        Payload out{static_cast<std::uint8_t>(*index + 1)};
+        store_value(out, {.offset = 2, .width = 2}, number);
+        std::ranges::copy(data, out.begin() + 4);
 
         // A failed poll skips the reaction, as under a partial root: the history still holds the timeline event.
         try {
-            record_reads(event, out, {}, game_time, reads);
+            if (!record_reads(event, out, {}, game_time, reads))
+                return std::nullopt;
         } catch (const std::runtime_error&) {
             return mark;
         }
 
-        if (event.timed)
-            out[event.input_words + 1u] = game_time;
-
+        out = record_time(out, game_time);
         return valid_payload(out) ? std::optional(out) : std::nullopt;
     }
 
@@ -654,8 +652,7 @@ class JsGame {
      */
     bool judge(const State& state, const Payload& payload, const ExecutionContext& context, const Reads* reads) {
         // A merged run has no tentative part: its ticks write no global field and have no merge action.
-        if (!m_split || CardReport::marks(payload[0]) || TimelineEventMark::marks(payload[0]) ||
-            RunMark::marks(payload[0]) || !valid_payload(payload))
+        if (!m_split || !valid_payload(payload))
             return false;
 
         auto candidate = state;
@@ -703,11 +700,10 @@ class JsGame {
         return result;
     }
 
-    // Three identity words, the initial state's bytes four a word (little endian) and the monotonic fields' setup
-    // values. Pass this to NativeJournal's SetupWords parameter. The cache's existing 64-bit object identity is local
-    // journal metadata; it is not added to Bayou packets.
-    static constexpr std::size_t state_words = device_limits::state_bytes / 4;
-    static constexpr std::size_t setup_words = 3 + state_words + Targets;
+    // The package id (u64), the class id (u32), the initial state's bytes and the monotonic fields' setup values (u32
+    // each), little endian. Pass this to NativeJournal's SetupBytes parameter. The cache's existing 64-bit object
+    // identity is local journal metadata; it is not added to Bayou packets.
+    static constexpr std::size_t setup_bytes = 8 + 4 + device_limits::state_bytes + 4 * Targets;
 
     template <class Journal, class ReplicaType>
     bool recover(Journal& journal, ReplicaType& replica, std::uint64_t package_id, std::uint32_t class_id,
@@ -715,32 +711,35 @@ class JsGame {
         if (class_id != m_class_id)
             return false;
 
+        constexpr std::uint16_t targets_at = 12 + device_limits::state_bytes;
+        const auto target = [](std::size_t i) { return Placement{.offset = static_cast<std::uint16_t>(targets_at + 4 * i), .width = 4}; };
+
         return journal.recover(
             replica,
-            [&](std::span<std::uint32_t, setup_words> words) {
-                words[0] = static_cast<std::uint32_t>(package_id);
-                words[1] = static_cast<std::uint32_t>(package_id >> 32);
-                words[2] = class_id;
+            [&](std::span<std::uint8_t, setup_bytes> bytes) {
                 const auto state = initial(setup, external);
                 const auto stable = initial_targets(setup, external);
-                for (std::size_t i = 0; i < state_words; ++i)
-                    words[3 + i] = static_cast<std::uint32_t>(
-                        load_value(state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}));
+                store_value(bytes, {.offset = 0, .width = 8}, package_id);
+                store_value(bytes, {.offset = 8, .width = 4}, class_id);
+                std::ranges::copy(state, bytes.begin() + 12);
 
-                std::copy(stable.begin(), stable.end(), words.begin() + 3 + state_words);
+                for (std::size_t i = 0; i < Targets; ++i)
+                    store_value(bytes, target(i), stable[i]);
+
                 return true;
             },
-            [&](ReplicaType& target, std::span<const std::uint32_t, setup_words> words) {
-                if (words[0] != static_cast<std::uint32_t>(package_id) ||
-                    words[1] != static_cast<std::uint32_t>(package_id >> 32) || words[2] != class_id)
+            [&](ReplicaType& replica_to_set, std::span<const std::uint8_t, setup_bytes> bytes) {
+                if (load_value(bytes, {.offset = 0, .width = 8}) != package_id ||
+                    load_value(bytes, {.offset = 8, .width = 4}) != class_id)
                     return false;
 
                 State state{};
                 std::array<std::uint32_t, Targets> stable{};
-                for (std::size_t i = 0; i < state_words; ++i)
-                    store_value(state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}, words[3 + i]);
+                std::copy_n(bytes.begin() + 12, state.size(), state.begin());
 
-                std::copy_n(words.begin() + 3 + state_words, Targets, stable.begin());
+                for (std::size_t i = 0; i < Targets; ++i)
+                    stable[i] = static_cast<std::uint32_t>(load_value(bytes, target(i)));
+
                 for (std::size_t i = 0; i < m_field_count; ++i) {
                     const auto value = load_value(state, placement(i));
                     if (value < m_fields[i].field.bounds.min || value > m_fields[i].field.bounds.max)
@@ -756,10 +755,7 @@ class JsGame {
                         return false;
                 }
 
-                if (!target.initialize(state, stable))
-                    return false;
-
-                return true;
+                return replica_to_set.initialize(state, stable);
             });
     }
 
@@ -786,24 +782,24 @@ class JsGame {
         if (values.length() == 0)
             return std::nullopt;
 
-        if (values.length() > Words)
-            throw std::runtime_error("event translation input exceeds packet capacity");
+        const auto code = word(values.template get<double>(0u));
 
-        Payload payload{};
-        for (std::uint32_t i = 0; i < values.length(); ++i)
-            payload[i] = word(values.template get<double>(i));
-
-        if (payload[0] == 0 || payload[0] > m_event_count)
+        // The event translation function supplies the inputs, not the reads, times or reactions the device records.
+        if (code == 0 || code > m_event_count || m_events[code - 1].entry != Entry::Event ||
+            m_events[code - 1].encounter != Encounter::None || m_events[code - 1].period != 0 ||
+            values.length() - 1 > m_events[code - 1].adapter_inputs)
             throw std::runtime_error("invalid event payload from the event translation function");
 
-        // The device's global reads follow the inputs, which the event translation function cannot supply.
-        const auto& made = m_events[payload[0] - 1];
-        const auto observed = record_reads(made, payload, state, time.game, reads);
+        const auto& made = m_events[code - 1];
+        Payload payload{static_cast<std::uint8_t>(code)};
+        const auto inputs = std::span(payload).subspan(2);
 
-        // Recorded times follow the inputs; the event translation function cannot supply them, nor make a reaction.
-        if (!valid_payload(payload) || made.entry != Entry::Event || made.encounter != Encounter::None ||
-            made.period != 0 ||
-            ((reserved_words(payload) || observed) && values.length() > 1u + made.input_words - made.observed))
+        for (std::uint32_t i = 1; i < values.length(); ++i) {
+            if (!store_value(inputs, input_placement(made, i - 1), id(values.template get<double>(i))))
+                throw std::runtime_error("invalid event payload from the event translation function");
+        }
+
+        if (!record_reads(made, payload, state, time.game, reads) || !valid_payload(payload))
             throw std::runtime_error("invalid event payload from the event translation function");
 
         return record_time(payload, time.game);
@@ -814,8 +810,8 @@ class JsGame {
      * Every local submission passes through `record`, so the recorded time is always the creating device's.
      */
     Payload record_time(Payload payload, std::uint32_t game_time) const {
-        if (const auto index = recorded_time_word(payload); index < Words)
-            payload[index] = game_time;
+        if (valid_payload(payload) && m_events[payload[0] - 1].timed)
+            store_value(payload, {.offset = time_offset(payload), .width = 4}, game_time);
 
         return payload;
     }
@@ -827,22 +823,21 @@ class JsGame {
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
         payload = record_time(payload, game_time);
 
-        if (const auto index = creation_word(payload); index < Words)
-            payload[index] = session_time;
+        if (const auto at = creation_offset(payload))
+            store_value(payload, {.offset = *at, .width = 4}, session_time);
 
         return payload;
     }
 
     /**
-     * Every event records the session clock at its creation, in the word after its inputs and its game time, so an
-     * authority can tell whether the run was paused then. Called once after loading, for pausable games.
-     * @throws std::runtime_error If an event leaves no word for it.
+     * Every event records the session clock at its creation, after its inputs and its game time, so an authority can
+     * tell whether the run was paused then. Called once after loading, for pausable games.
+     * @throws std::runtime_error If an event leaves no room for it.
      */
     void record_creation() {
         for (std::size_t i = 0; i < m_event_count; ++i) {
-            const auto& event = m_events[i];
-            if (event.entry == Entry::Event && event.input_words + 2u + event.timed > Words)
-                throw std::runtime_error("an event leaves no payload word for its creation time");
+            if (m_events[i].entry == Entry::Event && 2 + values_bytes(m_events[i]) + 4 > device_limits::payload_bytes)
+                throw std::runtime_error("an event leaves no payload room for its creation time");
         }
 
         m_creation = true;
@@ -859,14 +854,12 @@ class JsGame {
 
     /// Session clock at which a valid event was created, in a game that records it; a merged run's first period's.
     std::optional<TimePoint> created(const Payload& payload) const {
-        if (RunMark::marks(payload[0]))
-            return m_creation && valid_run(payload) ? std::optional<TimePoint>(payload[2]) : std::nullopt;
+        if (mark(payload) == PayloadMark::Run)
+            return m_creation && valid_run(payload) ? std::optional(run_created(payload)) : std::nullopt;
 
-        const auto index = creation_word(payload);
-        if (index == Words)
-            return std::nullopt;
-
-        return payload[index];
+        const auto at = creation_offset(payload);
+        return at ? std::optional(static_cast<TimePoint>(load_value(payload, {.offset = *at, .width = 4})))
+                  : std::nullopt;
     }
 
     /// Whether any event makes a stable (irreversible) contribution.
@@ -903,31 +896,29 @@ class JsGame {
 
     /**
      * Game with a full root, device: `count` periods of `firings`, ticks of period `period` as `tick` made them, as
-     * one operation of its own history (`RunMark`); `created` is the session clock at the first period. Nothing if
-     * `count` is under 2 or they do not fit one payload, or a firing is no such tick, or records a time.
+     * one operation of its own history (`PayloadMark::Run`); `created` is the session clock at the first period.
+     * Nothing if `count` is under 2 or they do not fit one payload, or a firing is no such tick, or records a time.
      */
     std::optional<Payload> merged(std::uint32_t count, std::uint32_t period, TimePoint created,
                                   std::span<const Payload> firings) const {
         if (count < 2 || count > 0xffff || firings.empty())
             return std::nullopt;
 
-        Payload out{RunMark::marker | count, period, m_creation ? created : 0};
-        std::size_t at = RunMark::header;
+        Payload out{0, static_cast<std::uint8_t>(PayloadMark::Run)};
+        detail::PacketWriter writer{std::span(out).subspan(2)};
+        writer.value(count, 2);
+        writer.value(period, 4);
+        writer.value(m_creation ? created : 0, 4);
 
         for (const auto& firing : firings) {
             if (!valid_payload(firing) || m_events[firing[0] - 1].period != period || m_events[firing[0] - 1].timed)
                 return std::nullopt;
 
-            const auto words = std::size_t{m_events[firing[0] - 1].input_words};
-
-            if (at + 1 + words > Words)
-                return std::nullopt;
-
-            std::copy_n(firing.begin(), 1 + words, out.begin() + static_cast<std::ptrdiff_t>(at));
-            at += 1 + words;
+            writer.byte(firing[0]);
+            writer.bytes(std::span(firing).subspan(2, m_events[firing[0] - 1].input_bytes));
         }
 
-        return valid_run(out) ? std::optional(out) : std::nullopt;
+        return writer.ok() && valid_run(out) ? std::optional(out) : std::nullopt;
     }
 
     /**
@@ -944,7 +935,7 @@ class JsGame {
      */
     std::uint32_t firings(const Payload& payload, std::vector<Payload>& out) const {
         out.clear();
-        return decode_run(payload, out) ? payload[0] & 0xffff : 0;
+        return decode_run(payload, out) ? run_count(payload) : 0;
     }
 
     /**
@@ -976,7 +967,7 @@ class JsGame {
             if (at == 0 || at > game_time || (out && at >= earliest))
                 continue;
 
-            out = Payload{static_cast<std::uint32_t>(i + 1)};
+            out = Payload{static_cast<std::uint8_t>(i + 1)};
             earliest = at;
         }
 
@@ -1016,11 +1007,11 @@ class JsGame {
      * Partial-root runtime: hardware input as a complete event record in `out`, or nothing if the event translation
      * function (the `adapter` export) ignores it. It returns the event code and its inputs as for `input`; the device
      * then records its reads and, for a timed event, its game time. Replay never calls it.
-     * @throws std::runtime_error If the event translation function returns an invalid event or supplies words that
+     * @throws std::runtime_error If the event translation function returns an invalid event or supplies values that
      * the device records.
      */
     std::optional<Call> input(const std::string& event, const State& state, DeviceTime time, const Reads& reads,
-                              RecordWords out) {
+                              RecordBytes out) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -1038,13 +1029,15 @@ class JsGame {
 
             code = word(values.template get<double>(0u));
             if (code == 0 || code > m_event_count || m_events[code - 1].encounter != Encounter::None ||
-                m_events[code - 1].period != 0 || values.length() - 1 > adapter_words(m_events[code - 1]))
+                m_events[code - 1].period != 0 || values.length() - 1 > m_events[code - 1].adapter_inputs)
                 throw std::runtime_error("invalid event payload from the event translation function");
 
-            for (std::uint32_t i = 1; i < values.length(); ++i)
-                out[i - 1] = word(values.template get<double>(i));
+            std::fill_n(out.begin(), m_events[code - 1].input_bytes, 0);
 
-            std::fill(out.begin() + (values.length() - 1), out.begin() + adapter_words(m_events[code - 1]), 0u);
+            for (std::uint32_t i = 1; i < values.length(); ++i) {
+                if (!store_value(out, input_placement(m_events[code - 1], i - 1), id(values.template get<double>(i))))
+                    throw std::runtime_error("invalid event payload from the event translation function");
+            }
         }
 
         // Outside the invocation: the reads may call the poll function.
@@ -1060,7 +1053,7 @@ class JsGame {
      * Partial-root runtime: the scheduled event due at this game time as a complete record in `out`, as `due` finds it.
      * A due event records no inputs from the event translation function, only its reads and its game time.
      */
-    std::optional<Call> due(const State& state, std::uint32_t game_time, const Reads& reads, RecordWords out) const {
+    std::optional<Call> due(const State& state, std::uint32_t game_time, const Reads& reads, RecordBytes out) const {
         const auto payload = due(state, game_time);
         if (!payload)
             return std::nullopt;
@@ -1092,8 +1085,7 @@ class JsGame {
             if (m_events[i].period != 0)
                 out.push_back({.code = static_cast<std::uint32_t>(i + 1),
                                .period = m_events[i].period,
-                               .max_merge = m_events[i].max_merge,
-                               .mergeable = m_events[i].mergeable});
+                               .max_merge = m_events[i].max_merge});
         }
 
         return out;
@@ -1105,7 +1097,7 @@ class JsGame {
      * its range.
      */
     std::optional<Call> tick(std::uint32_t code, const State& state, std::uint32_t game_time, const Reads& reads,
-                             RecordWords out) const {
+                             RecordBytes out) const {
         if (code == 0 || code > m_event_count || m_events[code - 1].period == 0)
             return std::nullopt;
 
@@ -1166,7 +1158,7 @@ class JsGame {
      * any event. Nothing if `code` is no such event or a word is out of its range.
      */
     std::optional<Call> encounter(std::uint32_t code, DeviceId owner, const State& state, std::uint32_t game_time,
-                                  const Reads& reads, RecordWords out) const {
+                                  const Reads& reads, RecordBytes out) const {
         if (code == 0 || code > m_event_count || m_events[code - 1].encounter == Encounter::None)
             return std::nullopt;
 
@@ -1176,31 +1168,31 @@ class JsGame {
 
     /**
      * Partial-root runtime: the reaction to timeline event `type`, as the record its device replays, or nothing if this
-     * class does not react to it. `words` are the timeline event's data, then the physical values the reaction reads: a
-     * device applying the timeline event gives the data alone and `reads`, which supply the physical values; a
+     * class does not react to it. `values` are the timeline event's data, then the physical values the reaction reads:
+     * a device applying the timeline event gives the data alone and `reads`, which supply the physical values; a
      * replaying one gives both, as its `L` record holds them. A reaction that schedules records the device's game time
      * when it applied the timeline event.
      */
-    std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint32_t> words, std::uint32_t game_time,
-                                 RecordWords out, const Reads* reads = nullptr) const {
-        return typed(Entry::Reaction, type, words, game_time, out, reads);
+    std::optional<Call> reaction(std::uint32_t type, std::span<const std::uint8_t> values, std::uint32_t game_time,
+                                 RecordBytes out, const Reads* reads = nullptr) const {
+        return typed(Entry::Reaction, type, values, game_time, out, reads);
     }
 
     /**
      * Partial-root runtime: the responder's rule for an offer of transaction `type`, as the record its device replays,
-     * or nothing if this class does not respond to it. `words` are the offer's data, then the physical values the rule
+     * or nothing if this class does not respond to it. `values` are the offer's data, then the physical values the rule
      * reads, as for `reaction`: data alone with `reads` when the device answers the offer, both when it replays its `A`
      * record.
      */
-    std::optional<Call> respond(std::uint32_t type, std::span<const std::uint32_t> words, RecordWords out,
+    std::optional<Call> respond(std::uint32_t type, std::span<const std::uint8_t> values, RecordBytes out,
                                 const Reads* reads = nullptr) const {
-        return typed(Entry::Respond, type, words, 0, out, reads);
+        return typed(Entry::Respond, type, values, 0, out, reads);
     }
 
     /// Partial-root runtime: the initiator's action when transaction `type` settled (`Entry::Settled`) or failed
     /// (`Entry::Failed`), reading its data; nothing if the class declares none.
-    std::optional<Call> outcome(Entry entry, std::uint32_t type, std::span<const std::uint32_t> data,
-                                RecordWords out) const {
+    std::optional<Call> outcome(Entry entry, std::uint32_t type, std::span<const std::uint8_t> data,
+                                RecordBytes out) const {
         if (entry != Entry::Settled && entry != Entry::Failed)
             return std::nullopt;
 
@@ -1224,42 +1216,41 @@ class JsGame {
 
   private:
     /// A reaction, responder's rule or initiator's outcome action of `type` as a record; see `reaction`.
-    std::optional<Call> typed(Entry entry, std::uint32_t type, std::span<const std::uint32_t> words,
-                              std::uint32_t game_time, RecordWords out, const Reads* reads) const {
+    std::optional<Call> typed(Entry entry, std::uint32_t type, std::span<const std::uint8_t> values,
+                              std::uint32_t game_time, RecordBytes out, const Reads* reads) const {
         const auto index = find(entry, type);
 
         if (!index)
             return std::nullopt;
 
         const auto& event = m_events[*index];
-        const std::size_t data = event.input_words - event.observed;
+        const std::size_t data = event.input_bytes - event.observed_bytes;
 
-        if (words.size() != event.input_words && (words.size() != data || !reads))
+        if (values.size() != event.input_bytes && (values.size() != data || !reads))
             return std::nullopt;
 
-        std::copy(words.begin(), words.end(), out.begin());
+        std::ranges::copy(values, out.begin());
 
-        for (std::size_t i = 0; words.size() == data && i < m_observation_count; ++i) {
+        for (std::size_t i = 0; values.size() == data && i < m_observation_count; ++i) {
             const auto& observation = m_observations[i];
             if (observation.capture >= event.capture_begin &&
                 observation.capture < event.capture_begin + event.capture_count)
-                out[m_captures[observation.capture].payload_word - 1] = reads->physical(observation.code);
+                store_value(out, m_captures[observation.capture].at(0), reads->physical(observation.code));
         }
 
         if (event.timed)
-            out[event.input_words] = game_time;
+            store_value(out, {.offset = event.input_bytes, .width = 4}, game_time);
 
-        const auto recorded = out.first(event.input_words + std::size_t{event.timed});
-        return Call{.entry = entry, .code = type, .words = recorded};
+        return Call{.entry = entry, .code = type, .values = out.first(values_bytes(event))};
     }
 
   public:
-    /// Partial-root runtime: the recorded inputs of a valid `call`, its words without the game time a timed entry ends
-    /// with.
-    std::span<const std::uint32_t> inputs(const Call& call) const {
+    /// Partial-root runtime: the recorded inputs of a valid `call`, its values without the game time a timed entry
+    /// ends with.
+    std::span<const std::uint8_t> inputs(const Call& call) const {
         const auto index = find(call.entry, call.code);
-        return index ? call.words.first(std::min<std::size_t>(call.words.size(), m_events[*index].input_words))
-                     : call.words;
+        return index ? call.values.first(std::min<std::size_t>(call.values.size(), m_events[*index].input_bytes))
+                     : call.values;
     }
 
     /**
@@ -1278,7 +1269,7 @@ class JsGame {
             throw std::runtime_error("not a partial-root runtime class");
 
         const auto index = find(call.entry, call.code);
-        if (!index || !valid_words(m_events[*index], call.words))
+        if (!index || !valid_values(m_events[*index], call.values))
             return Outcome::Refused;
 
         if (m_state)
@@ -1287,7 +1278,7 @@ class JsGame {
         auto candidate = state;
         Invocation active(*this, candidate, std::nullopt, &state);
         m_entry = *index;
-        m_words = call.words;
+        m_values = call.values;
         m_context = context;
         m_reads = &reads;
         m_effects = &effects;
@@ -1353,17 +1344,17 @@ class JsGame {
         StableContribution stable{};
         std::uint16_t capture_begin = 0;
         std::uint16_t capture_count = 0;
-        std::uint16_t input_words = 0;
-        std::uint16_t observed = 0;             ///< Recorded reads among the input words, after the `adapter` export's.
+        std::uint16_t input_bytes = 0;    ///< Its recorded inputs' bytes: the `adapter` export's, then the reads.
+        std::uint16_t observed_bytes = 0; ///< Bytes of the recorded reads among them.
+        std::uint16_t adapter_inputs = 0; ///< Values the `adapter` export supplies.
         std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
         bool reject_on_submit = false;
-        bool timed = false; ///< The word after the recorded inputs holds the game time of its creation.
+        bool timed = false; ///< After the recorded inputs, a u32 holds the game time of its creation.
         Encounter encounter = Encounter::None;
         Entry entry = Entry::Event;
         std::uint8_t type = 0;    ///< The request or timeline event type of a rule or reaction.
         std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
         std::uint32_t max_merge = 0; ///< A tick: the longest game time one merged run of it may span.
-        bool mergeable = false;      ///< The verifier allows merging its consecutive firings into one record.
     };
 
     /// A monotonic field in the partial-root runtime: how it joins, its slots and where this class keeps its own
@@ -1377,7 +1368,7 @@ class JsGame {
     };
 
     /**
-     * A recorded read: the device writes the word of capture `capture` when it creates the event. `code` is the field
+     * A recorded read: the device writes the value of capture `capture` when it creates the event. `code` is the field
      * code read, or for a binding (`Neighbor`) the class index bound. `slot` is a KeyedCounter's key value, a binding's
      * range, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
      */
@@ -1409,7 +1400,7 @@ class JsGame {
             return m_owner;
         }
 
-        std::uint32_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
+        std::uint64_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
             return m_base.neighbor_value(owner, code, absent);
         }
 
@@ -1421,7 +1412,7 @@ class JsGame {
             return m_base.heard(aggregate, code);
         }
 
-        std::optional<std::uint32_t> global(std::uint32_t code) const override {
+        std::optional<std::uint64_t> global(std::uint32_t code) const override {
             return m_base.global(code);
         }
 
@@ -1440,7 +1431,7 @@ class JsGame {
         std::uint8_t type = 0;
         std::uint16_t count = 0;
         std::uint32_t min = 0;
-        std::uint32_t max = 0;
+        std::uint64_t max = 0; ///< Past u32: device ids.
     };
 
     // Clears borrowed transaction pointers even when JS throws or times out.
@@ -1460,7 +1451,7 @@ class JsGame {
             m_game.m_state = nullptr;
             m_game.m_before = nullptr;
             m_game.m_entry = no_entry;
-            m_game.m_words = {};
+            m_game.m_values = {};
             m_game.m_reads = nullptr;
             m_game.m_effects = nullptr;
             m_game.m_mutable = false;
@@ -1490,7 +1481,7 @@ class JsGame {
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
     std::size_t m_component_count = 0;
-    std::size_t m_state_bytes = 0; ///< The layout's bytes so far, checked against `device_limits::state_bytes`.
+    std::size_t m_state_bytes = 0; ///< The bytes the layout places so far.
     std::size_t m_field_bytes = 0; ///< Where the scalar fields end.
     std::size_t m_event_count = 0; ///< Class events, the first entries.
     std::size_t m_entry_count = 0; ///< Events, then request rules and reactions.
@@ -1509,8 +1500,8 @@ class JsGame {
     std::uint32_t m_abi = bayou_abi;
     State* m_state = nullptr;
     const State* m_before = nullptr; ///< The state before the running event: what its operands read (atomic events).
-    std::size_t m_entry = no_entry;           ///< The entry running, while one runs.
-    std::span<const std::uint32_t> m_words{}; ///< Its recorded words, after its code.
+    std::size_t m_entry = no_entry;            ///< The entry running, while one runs.
+    std::span<const std::uint8_t> m_values{}; ///< Its recorded values, after its code (and mark).
     const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
     Effects* m_effects = nullptr;
     ExecutionContext m_context{};
@@ -1544,7 +1535,7 @@ class JsGame {
         return static_cast<std::uint32_t>(value);
     }
 
-    /// A value a field takes: a word, or a 6-byte device id. One wider than the field fails the action when written.
+    /// A value a field or capture takes: a number, or a 6-byte device id. One too wide fails when it is written.
     static std::uint64_t id(double value) {
         if (!std::isfinite(value) || value < 0 || value > 0x1p53 || std::floor(value) != value)
             throw std::runtime_error("expected an integer");
@@ -1588,24 +1579,18 @@ class JsGame {
     }
 
     /**
-     * Places `count` values of `definition` next in the class's state bytes at the width and offset its `data` ends in
-     * (tet/docs/state-layout.md#packing), or none (width 0) for one kept outside the state: packed in order, each a u8,
-     * u16 or u32 wide enough for its declared maximum or a 6-byte id, within the budget. Keeps the offset in
-     * `definition` and returns the width: a scalar field's width is where the next begins, a component's is kept with
-     * its LVar.
+     * Places `count` values of `definition` at the width and offset its `data` ends in
+     * (tet/docs/state-layout.md#packing); width 0 for one kept outside the state. Keeps the offset in `definition` and
+     * returns the width.
      */
     std::uint32_t place(jac::Array data, Definition& definition, std::uint32_t count) {
         const auto width = word(data.get<double>(10u));
         const auto offset = word(data.get<double>(11u));
-        const auto max = definition.field.bounds.max;
-        const auto fits = width == 6 || width == 4 || (width == 2 && max <= 0xffff) || (width == 1 && max <= 0xff);
-
-        if (count == 0 ? width != 0 || offset != 0
-                       : !fits || offset != m_state_bytes || m_state_bytes + width * count > device_limits::state_bytes)
-            throw std::runtime_error("a field's width or offset does not match the class's layout");
+        if (offset + width * count > device_limits::state_bytes)
+            throw std::runtime_error("a field lies outside the class's state");
 
         definition.offset = static_cast<std::uint8_t>(offset);
-        m_state_bytes += width * count;
+        m_state_bytes = std::max<std::size_t>(m_state_bytes, offset + width * count);
         return width;
     }
 
@@ -1772,7 +1757,7 @@ class JsGame {
             add_entry(word(code), Entry::Reaction, word(type));
         }));
         // Game with a full root: the last event is this class's reaction to timeline event `type`, an operation of its
-        // history whose first recorded word is the timeline event number and whose others are the timeline event's
+        // history whose first recorded value is the timeline event number and whose others are the timeline event's
         // data.
         module.addExport("reaction", ff.newFunction([this](double event, double type) {
             registration(Phase::Logic);
@@ -1784,15 +1769,18 @@ class JsGame {
             auto& operation = m_events[m_entry_count - 1];
             const auto first = captures(operation);
             if (operation.entry != Entry::Event || operation.stable.authorization != Authorization::None ||
-                operation.due_field != no_due_field || first.empty() || first[0].payload_word != 1 ||
-                first[0].count != 1 || first[0].min == 0)
+                operation.due_field != no_due_field || first.empty() || !first[0].recorded || first[0].offset != 0 ||
+                first[0].count != 1 || first[0].width() != 2 || first[0].min == 0)
                 throw std::runtime_error("invalid reaction descriptor");
 
             operation.entry = Entry::Reaction;
             operation.type = static_cast<std::uint8_t>(code);
         }));
+        // A capture of the last event: a random draw, or recorded (`recorded` 1) after the event's earlier ones, each
+        // value at the width its maximum needs, a device id six bytes: captureDefinition(event, code, min,
+        // max, count, recorded).
         module.addExport("captureDefinition", ff.newFunction([this](double event, double code, double min, double max,
-                                                                    double count, double offset) {
+                                                                    double count, double recorded) {
             registration(Phase::Logic);
             if (word(event) != m_entry_count || m_entry_count == 0 || m_capture_count == Captures)
                 throw std::runtime_error("capture capacity or ordering");
@@ -1801,19 +1789,21 @@ class JsGame {
             if (operation.timed)
                 throw std::runtime_error("captures must be defined before the recorded time");
 
-            if (operation.observed)
+            if (operation.observed_bytes != 0)
                 throw std::runtime_error("captures must be defined before the recorded reads");
 
-            const RandomCapture capture{.code = word(code),
-                                        .min = word(min),
-                                        .max = word(max),
-                                        .count = word(count),
-                                        .payload_word = word(offset)};
-            define_capture(capture);
+            define_capture({.code = word(code),
+                            .min = word(min),
+                            .max = this->id(max),
+                            .count = word(count),
+                            .recorded = word(recorded) != 0});
+
+            if (word(recorded) != 0)
+                operation.adapter_inputs += static_cast<std::uint16_t>(word(count));
         }));
-        // A capture of the last event that its device records after the inputs of the `adapter` export, in word
-        // order, one word or a binding's two (a 6-byte id): observe(event, code, min, max, kind, field code, slot field
-        // + 1 or 0, literal slot).
+        // A capture of the last event that its device records after the inputs of the `adapter` export, in order, a
+        // binding's or a device id field's six bytes: observe(event, code, min, max, kind, field code, slot field + 1
+        // or 0, literal slot).
         module.addExport("observe", ff.newFunction([this](double event, double code, double min, double max,
                                                           double kind, double field, double slot_field, double slot) {
             registration(Phase::Logic);
@@ -1830,29 +1820,29 @@ class JsGame {
 
             const auto index = word(slot_field);
             auto& operation = m_events[m_entry_count - 1];
+            const auto bound_max = id(max);
+            // Only a binding's id and a bound neighbor's device id field are device ids.
+            const auto wide = bound_max > 0xffff'ffffu;
 
             if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
                 observation > static_cast<std::uint32_t>(Observation::Global) || index > m_field_count ||
                 // Global values only under a full root, LVars only under a partial one.
                 (observation == static_cast<std::uint32_t>(Observation::Global) && m_abi != bayou_abi) ||
                 (observation == static_cast<std::uint32_t>(Observation::Environment) && m_abi == bayou_abi) ||
-                !valid_read(operation, static_cast<Observation>(observation), word(min), word(max), word(field),
+                (wide && observation != static_cast<std::uint32_t>(Observation::NeighborValue) &&
+                 observation != static_cast<std::uint32_t>(Observation::Neighbor)) ||
+                !valid_read(operation, static_cast<Observation>(observation), word(min), bound_max, word(field),
                             word(slot)))
                 throw std::runtime_error("invalid recorded read descriptor");
 
-            const auto count = observation == static_cast<std::uint32_t>(Observation::Neighbor) ? 2u : 1u;
-            define_capture({.code = word(code),
-                            .min = word(min),
-                            .max = word(max),
-                            .count = count,
-                            .payload_word = static_cast<std::uint32_t>(operation.input_words + 1u)});
+            define_capture({.code = word(code), .min = word(min), .max = bound_max, .count = 1, .recorded = true});
             m_observations[m_observation_count++] = {.capture = static_cast<std::uint16_t>(m_capture_count - 1),
                                                      .kind = static_cast<Observation>(observation),
                                                      .slot_field = static_cast<std::uint8_t>(index),
                                                      .where_begin = static_cast<std::uint16_t>(m_condition_count),
                                                      .code = word(field),
                                                      .slot = word(slot)};
-            operation.observed += count;
+            operation.observed_bytes += m_captures[m_capture_count - 1].width();
         }));
         // A test of the last event's binding, the read registered last, on the bound neighbor's advertised value of
         // field `field`: where(event, field code, min, max).
@@ -1881,7 +1871,7 @@ class JsGame {
 
             auto& operation = m_events[m_entry_count - 1];
             if (operation.encounter != Encounter::None || operation.due_field != no_due_field ||
-                operation.input_words != operation.observed || !first_binding(operation))
+                operation.adapter_inputs != 0 || !first_binding(operation))
                 throw std::runtime_error("invalid encounter descriptor");
 
             operation.encounter = static_cast<Encounter>(which);
@@ -1905,20 +1895,11 @@ class JsGame {
 
             auto& operation = m_events[m_entry_count - 1];
             if (operation.period != 0 || operation.encounter != Encounter::None || operation.due_field != no_due_field ||
-                operation.input_words != operation.observed)
+                operation.adapter_inputs != 0)
                 throw std::runtime_error("invalid tick descriptor");
 
             operation.period = word(period);
             operation.max_merge = word(max_merge);
-        }));
-        // The verifier allows the last event's consecutive firings to be merged into one record or operation (stable
-        // and commuting against other devices' operations, no outward effect): mergeable(event).
-        module.addExport("mergeable", ff.newFunction([this](double event) {
-            registration(Phase::Logic);
-            if (word(event) != m_entry_count || m_entry_count != m_event_count || m_entry_count == 0)
-                throw std::runtime_error("invalid mergeable descriptor");
-
-            m_events[m_entry_count - 1].mergeable = true;
         }));
         // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
         // ends in `mode` (0 loss, 1 doubling) when its sides part, waits `giveUpAfter` ms and has the other side in
@@ -1953,8 +1934,8 @@ class JsGame {
             side->legs[side->leg_count++] = {
                 .field = static_cast<std::uint8_t>(index), .amount = word(amount), .gives = word(gives) == 1};
         }));
-        // Partial-root runtime: the next data word of the transaction side registered last, in capture-name order:
-        // transactionData(type, role, min, max, count), one word at a time.
+        // Partial-root runtime: the next data value of the transaction side registered last, in capture-name order:
+        // transactionData(type, role, min, max, count), one value at a time.
         module.addExport("transactionData", ff.newFunction([this](double type, double role, double min, double max,
                                                                   double count) {
             registration(Phase::Logic);
@@ -1988,30 +1969,29 @@ class JsGame {
             registration(Phase::Logic);
             const auto entry = word(kind) == 0 ? Entry::Request : Entry::Reaction;
             const auto code = word(type);
-            const auto words = word(count);
+            const auto values = word(count);
             const auto bayou = m_abi == bayou_abi;
             if (word(kind) > 1 || (bayou && entry == Entry::Request) || m_layout_count == Captures || code == 0 ||
-                code > 0xff || word(min) > word(max) || words > record_words ||
-                message_words(entry, code).value_or(0) + words > record_words ||
+                code > 0xff || word(min) > this->id(max) ||
+                message_bytes(entry, code).value_or(0) + values * value_width(this->id(max)) > max_record_bytes ||
                 (bayou && m_state_bytes + 2 > device_limits::state_bytes))
                 throw std::runtime_error("invalid message layout");
 
             m_layouts[m_layout_count++] = {.entry = entry,
                                            .type = static_cast<std::uint8_t>(code),
-                                           .count = static_cast<std::uint16_t>(words),
+                                           .count = static_cast<std::uint16_t>(values),
                                            .min = word(min),
-                                           .max = word(max)};
+                                           .max = this->id(max)};
         }));
-        // The time word follows the recorded inputs, so an event defines it after its captures.
+        // The time follows the recorded inputs, so an event defines it after its captures.
         module.addExport("recordTime", ff.newFunction([this](double event) {
             registration(Phase::Logic);
             if (word(event) != m_entry_count || m_entry_count == 0)
                 throw std::runtime_error("recorded time ordering");
 
             auto& operation = m_events[m_entry_count - 1];
-            const auto capacity = m_abi == partial_abi ? record_words + 1 : Words;
             if (operation.timed || operation.stable.authorization != Authorization::None ||
-                operation.input_words + 2u > capacity || operation.entry == Entry::Request)
+                operation.input_bytes + 4u > capacity() || operation.entry == Entry::Request)
                 throw std::runtime_error("invalid recorded time descriptor");
 
             operation.timed = true;
@@ -2024,7 +2004,7 @@ class JsGame {
 
             auto& operation = m_events[m_entry_count - 1];
             const auto field = word(code);
-            if (!operation.timed || operation.input_words != operation.observed ||
+            if (!operation.timed || operation.adapter_inputs != 0 ||
                 operation.due_field != no_due_field || operation.encounter != Encounter::None ||
                 operation.entry != Entry::Event || field >= m_field_count || m_fields[field].readonly ||
                 m_fields[field].field.bounds.min != 0 || m_fields[field].field.bounds.max != 0xffffffffu)
@@ -2071,12 +2051,9 @@ class JsGame {
         }));
         // An operand reads the state before the event (atomic events): writes apply in order, reads never see them.
         module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(operand(word(code))); }));
+        // A capture's value, a device id's whole 6 bytes too, exact in a double.
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
-        }));
-        // A recorded device id: two words of a capture, its low 32 bits, then its high 16.
-        module.addExport("captureId", ff.newFunction([this](double code) {
-            return static_cast<double>(capture(word(code), 0) | DeviceId{capture(word(code), 1)} << 32);
         }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
@@ -2108,27 +2085,27 @@ class JsGame {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            if (amount > old || old - amount < outgoing(index)) {
+            if (amount > old) {
                 fail(index);
                 return;
             }
 
             set(index, old - amount);
         }));
-        // Stops at the declared minimum plus the units reserved to give, which the field always holds.
+        // Stops at the declared minimum: a result in the units open transactions reserve fails the action.
         module.addExport("subtractClamped", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            const auto min = m_fields[index].field.bounds.min + outgoing(index);
+            const auto min = m_fields[index].field.bounds.min;
             set(index, old <= min || amount >= old - min ? min : old - amount);
         }));
-        // Stops at the declared maximum less the room reserved for units to come, which the field always keeps.
+        // Stops at the declared maximum: a result in the room open transactions reserve fails the action.
         module.addExport("addClamped", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            const auto max = m_fields[index].field.bounds.max - incoming(index);
+            const auto max = m_fields[index].field.bounds.max;
             set(index, old >= max || amount >= max - old ? max : old + amount);
         }));
         // Partial-root runtime: add to this class's own component of LVar `target` at `slot` (raise a flag, join a
@@ -2180,15 +2157,17 @@ class JsGame {
         if (!side || data.length() != side->data_count)
             throw std::runtime_error("undeclared transaction or wrong data length");
 
-        std::array<std::uint32_t, device_limits::transaction_data_words> words{};
+        std::array<std::uint8_t, device_limits::transaction_data_bytes> bytes{};
+        detail::PacketWriter writer(bytes);
 
         for (std::uint32_t i = 0; i < side->data_count; ++i) {
-            words[i] = word(data.get<double>(i));
-            m_valid = m_valid && words[i] >= side->data[i].min && words[i] <= side->data[i].max;
+            const auto value = word(data.get<double>(i));
+            m_valid = m_valid && value >= side->data[i].min && value <= side->data[i].max &&
+                      writer.value(value, value_width(side->data[i].max));
         }
 
         if (m_valid)
-            m_effects->start(type, owner, std::span(words).first(side->data_count), event_time());
+            m_effects->start(type, owner, *writer.written(), event_time());
     }
 
     /// A partial-root runtime LVar descriptor; `own` keeps this class's components, `width` bytes a slot, in its state
@@ -2204,7 +2183,7 @@ class JsGame {
 
         Lvar out{.kind = kind, .first = first, .slots = static_cast<std::uint16_t>(slots)};
 
-        // Records and frames index a class's values, its scalar fields and then its components, as words.
+        // Frames index a class's values, its scalar fields and then its components.
         if (own) {
             if (m_field_count + m_component_count + slots > Fields)
                 throw std::runtime_error("class value capacity exceeded by LVar components");
@@ -2229,21 +2208,21 @@ class JsGame {
                                      .type = static_cast<std::uint8_t>(type)};
     }
 
-    /// Add a capture to the last entry; a recorded one takes the words right after the entry's previous ones.
-    void define_capture(const RandomCapture& capture) {
-        auto& operation = m_events[m_entry_count - 1];
-        // Bayou payloads hold the code and its inputs in `Words`; a partial-root runtime record holds `record_words`
-        // after it.
-        const auto partial = m_abi == partial_abi;
-        const std::size_t capacity = partial ? record_words + 1 : Words;
-        const std::size_t elements = partial && capture.payload_word ? record_words : 64;
-        const auto random = capture.payload_word == 0;
+    /// The most bytes of an entry's values: a full root's payload after its code and mark, or a partial root's record.
+    std::size_t capacity() const {
+        return m_abi == partial_abi ? max_record_bytes : device_limits::payload_bytes - 2;
+    }
 
-        if (m_capture_count == Captures || capture.code == 0 || capture.count == 0 || capture.count > elements ||
-            capture.min > capture.max || (random && operation.entry != Entry::Event) ||
-            (!random && (capture.payload_word != operation.input_words + 1u || capture.count >= capacity ||
-                         capture.payload_word > capacity - capture.count ||
-                         operation.stable.authorization != Authorization::None)))
+    /// Add a capture to the last entry; a recorded one takes the bytes right after the entry's previous ones.
+    void define_capture(RandomCapture capture) {
+        auto& operation = m_events[m_entry_count - 1];
+        const auto bytes = std::size_t{capture.count} * capture.width();
+
+        if (m_capture_count == Captures || capture.code == 0 || capture.count == 0 ||
+            capture.count > (capture.recorded ? max_record_bytes : 64) || capture.min > capture.max ||
+            (!capture.recorded && (operation.entry != Entry::Event || capture.max > 0xffff'ffffu)) ||
+            (capture.recorded && (operation.input_bytes + bytes > capacity() ||
+                                  operation.stable.authorization != Authorization::None)))
             throw std::runtime_error("invalid capture descriptor");
 
         for (const auto& previous : captures(operation)) {
@@ -2251,24 +2230,26 @@ class JsGame {
                 throw std::runtime_error("duplicate capture code");
         }
 
+        if (capture.recorded) {
+            capture.offset = operation.input_bytes;
+            operation.input_bytes += static_cast<std::uint16_t>(bytes);
+        }
+
         m_captures[m_capture_count++] = capture;
         ++operation.capture_count;
-
-        if (!random)
-            operation.input_words += capture.count;
     }
 
-    /// Data words of request (`Entry::Request`) or timeline event (`Entry::Reaction`) `type` as this class registered
-    /// it, or nothing if it registered no layout for it.
-    std::optional<std::size_t> message_words(Entry entry, std::uint32_t type) const {
-        std::optional<std::size_t> words;
+    /// Bytes of the data of request (`Entry::Request`) or timeline event (`Entry::Reaction`) `type` as this class
+    /// registered it, or nothing if it registered no layout for it.
+    std::optional<std::size_t> message_bytes(Entry entry, std::uint32_t type) const {
+        std::optional<std::size_t> bytes;
 
         for (std::size_t i = 0; i < m_layout_count; ++i) {
             if (m_layouts[i].entry == entry && m_layouts[i].type == type)
-                words = words.value_or(0) + m_layouts[i].count;
+                bytes = bytes.value_or(0) + std::size_t{m_layouts[i].count} * value_width(m_layouts[i].max);
         }
 
-        return words;
+        return bytes;
     }
 
     /// Whether this full-game class knows timeline events, so that its state keeps the hidden timeline event word.
@@ -2277,12 +2258,34 @@ class JsGame {
                                                  [](const Layout& layout) { return layout.entry == Entry::Reaction; });
     }
 
-    /// Whether a `TimelineEventMark` payload names a timeline event this class knows, a number, and nothing else.
-    bool valid_timeline_event(const Payload& payload) const {
-        if (!message_words(Entry::Reaction, payload[0] & ~TimelineEventMark::marker) || payload[1] == 0)
-            return false;
+    static PayloadMark mark(const Payload& payload) {
+        return static_cast<PayloadMark>(payload[1]);
+    }
 
-        return std::all_of(payload.begin() + 2, payload.end(), [](std::uint32_t word) { return word == 0; });
+    /// The u16 number of a timeline event mark.
+    static std::uint32_t number(const Payload& payload) {
+        return static_cast<std::uint32_t>(load_value(payload, {.offset = 2, .width = 2}));
+    }
+
+    /// A merged run's header: its u16 period count, u32 period and u32 creation time; its firings follow.
+    static constexpr std::uint16_t run_header = 12;
+
+    static std::uint32_t run_count(const Payload& run) {
+        return static_cast<std::uint32_t>(load_value(run, {.offset = 2, .width = 2}));
+    }
+
+    static std::uint32_t run_period(const Payload& run) {
+        return static_cast<std::uint32_t>(load_value(run, {.offset = 4, .width = 4}));
+    }
+
+    static TimePoint run_created(const Payload& run) {
+        return static_cast<TimePoint>(load_value(run, {.offset = 8, .width = 4}));
+    }
+
+    /// Whether a timeline event mark names a timeline event this class knows, a number, and nothing else.
+    bool valid_timeline_event(const Payload& payload) const {
+        return message_bytes(Entry::Reaction, payload[0]) && number(payload) != 0 &&
+               std::all_of(payload.begin() + 4, payload.end(), [](std::uint8_t byte) { return byte == 0; });
     }
 
     /// The entry index a call runs: an event by its code, or a rule or reaction by its type.
@@ -2304,24 +2307,36 @@ class JsGame {
         return std::span(m_captures).subspan(event.capture_begin, event.capture_count);
     }
 
-    /// Words the event translation function supplies for an event: its recorded inputs other than the device's reads.
-    static std::size_t adapter_words(const Event& event) {
-        return event.input_words - event.observed;
+    /// Bytes of an entry's recorded values: its inputs, then its game time if timed.
+    static std::size_t values_bytes(const Event& event) {
+        return std::size_t{event.input_bytes} + (event.timed ? 4 : 0);
     }
 
-    /// Whether `words` are an entry's recorded words: its inputs in their ranges, then the time word if timed.
-    bool valid_words(const Event& event, std::span<const std::uint32_t> words) const {
-        if (words.size() != event.input_words + std::size_t{event.timed})
-            return false;
-
-        return valid_inputs(event, words);
-    }
-
-    /// Whether the recorded inputs at the front of `words` are in their declared ranges.
-    bool valid_inputs(const Event& event, std::span<const std::uint32_t> words) const {
+    /// Where the event translation function's input `index` lies among `event`'s recorded values.
+    Placement input_placement(const Event& event, std::size_t index) const {
         for (const auto& descriptor : captures(event)) {
-            for (std::size_t i = 0; descriptor.payload_word && i < descriptor.count; ++i) {
-                const auto value = words[descriptor.payload_word - 1 + i];
+            if (!descriptor.recorded)
+                continue;
+
+            if (index < descriptor.count)
+                return descriptor.at(static_cast<std::uint32_t>(index));
+
+            index -= descriptor.count;
+        }
+
+        throw std::runtime_error("invalid event payload from the event translation function");
+    }
+
+    /// Whether `values` are exactly an entry's recorded values, its inputs in their ranges.
+    bool valid_values(const Event& event, std::span<const std::uint8_t> values) const {
+        return values.size() == values_bytes(event) && valid_inputs(event, values);
+    }
+
+    /// Whether the recorded inputs at the front of `values` are in their declared ranges.
+    bool valid_inputs(const Event& event, std::span<const std::uint8_t> values) const {
+        for (const auto& descriptor : captures(event)) {
+            for (std::uint32_t i = 0; descriptor.recorded && i < descriptor.count; ++i) {
+                const auto value = load_value(values, descriptor.at(i));
                 if (value < descriptor.min || value > descriptor.max)
                     return false;
             }
@@ -2331,99 +2346,76 @@ class JsGame {
     }
 
     /**
-     * Complete event `code`'s record in `out`, whose front holds the event translation function's words: the device's
-     * reads after them, then its game time if timed. Nothing if a word is out of its range.
+     * Complete event `code`'s record in `out`, whose front holds the event translation function's values: the device's
+     * reads after them, then its game time if timed. Nothing if a value is out of its range.
      */
     std::optional<Call> complete(std::uint32_t code, const State& state, std::uint32_t game_time, const Reads& reads,
-                                 RecordWords out) const {
+                                 RecordBytes out) const {
         const auto& event = m_events[code - 1];
 
-        // In registration order: a binding before the values it reads, a read before the time it was heard.
-        for (std::size_t i = 0; i < m_observation_count; ++i) {
-            const auto& observation = m_observations[i];
-            if (observation.capture < event.capture_begin ||
-                observation.capture >= event.capture_begin + event.capture_count)
-                continue;
-
-            record(event, observation, state, game_time, reads, out);
-        }
-
-        if (event.timed)
-            out[event.input_words] = game_time;
-
-        const auto words = out.first(event.input_words + std::size_t{event.timed});
-        if (!valid_inputs(event, words))
+        if (!record_values(event, out, state, game_time, reads))
             return std::nullopt;
 
-        return Call{.entry = Entry::Event, .code = code, .words = words};
+        if (event.timed)
+            store_value(out, {.offset = event.input_bytes, .width = 4}, game_time);
+
+        const auto values = out.first(values_bytes(event));
+        if (!valid_inputs(event, values))
+            return std::nullopt;
+
+        return Call{.entry = Entry::Event, .code = code, .values = values};
     }
 
     /**
      * Bayou event `code`, made by the device rather than its event translation function: its reads from `reads` and
-     * its game time, if timed. Nothing if a word is out of its range, or the event reads and there is no `reads`.
+     * its game time, if timed. Nothing if a value is out of its range, or the event reads and there is no `reads`.
      */
     std::optional<Payload> made(std::uint32_t code, const State& state, std::uint32_t game_time,
                                 const Reads* reads) const {
         const auto& event = m_events[code - 1];
-        Payload payload{code};
+        Payload payload{static_cast<std::uint8_t>(code)};
 
-        if (event.observed && !reads)
+        if ((event.observed_bytes && !reads) || !record_reads(event, payload, state, game_time, reads))
             return std::nullopt;
-
-        record_reads(event, payload, state, game_time, reads);
 
         payload = record_time(payload, game_time);
         return valid_payload(payload) ? std::optional(payload) : std::nullopt;
     }
 
-    /// A Bayou event's reads, written after its inputs from `reads`; whether it has any. Without `reads` an
-    /// event that reads nothing is still made, and one that reads is refused.
+    /// A Bayou event's reads, written after its inputs from `reads`; false if one does not fit its width. Without
+    /// `reads` an event that reads nothing is still made, and one that reads is refused.
     bool record_reads(const Event& event, Payload& payload, const State& state, std::uint32_t game_time,
                       const Reads* reads) const {
-        if (!event.observed)
-            return false;
+        if (!event.observed_bytes)
+            return true;
 
         if (!reads)
             throw std::runtime_error("an event that reads needs what this device heard");
 
-        std::array<std::uint32_t, record_words> words{};
-        std::copy(payload.begin() + 1, payload.end(), words.begin());
+        return record_values(event, std::span(payload).subspan(2), state, game_time, *reads);
+    }
 
+    /**
+     * Records `event`'s reads in `values` in registration order, a binding before the values it reads, a read before
+     * the time it was heard; `values` hold the inputs before them. False if one does not fit its width.
+     */
+    bool record_values(const Event& event, std::span<std::uint8_t> values, const State& state, std::uint32_t game_time,
+                       const Reads& reads) const {
         for (std::size_t i = 0; i < m_observation_count; ++i) {
             const auto& observation = m_observations[i];
-            if (observation.capture < event.capture_begin ||
-                observation.capture >= event.capture_begin + event.capture_count)
-                continue;
-
-            const auto& descriptor = m_captures[observation.capture];
-            record(event, observation, state, game_time, *reads, RecordWords(words));
-            std::copy_n(words.begin() + descriptor.payload_word - 1, descriptor.count,
-                        payload.begin() + descriptor.payload_word);
+            if (observation.capture >= event.capture_begin &&
+                observation.capture < event.capture_begin + event.capture_count &&
+                !store_value(values, m_captures[observation.capture].at(0),
+                             recorded(event, observation, state, game_time, reads, values)))
+                return false;
         }
 
         return true;
     }
 
-    /// Records one read of `event` in `out` as its device creates it: a binding's 6-byte id as two words, its low 32
-    /// bits then its high 16, any other read as one; `out` holds the words recorded before it.
-    void record(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
-                const Reads& reads, RecordWords out) const {
-        const auto at = m_captures[observation.capture].payload_word - 1;
-
-        if (observation.kind != Observation::Neighbor) {
-            out[at] = recorded(event, observation, state, game_time, reads, out);
-            return;
-        }
-
-        const auto id = reads.neighbor(query(observation));
-        out[at] = static_cast<std::uint32_t>(id);
-        out[at + 1] = static_cast<std::uint32_t>(id >> 32);
-    }
-
-    /// The word a device records for one read of `event` other than a binding; `out` holds the words recorded before
-    /// it.
-    std::uint32_t recorded(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
-                           const Reads& reads, RecordWords out) const {
+    /// The value a device records for one read of `event`; `values` hold the values recorded before it.
+    std::uint64_t recorded(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
+                           const Reads& reads, std::span<const std::uint8_t> values) const {
         const auto& descriptor = m_captures[observation.capture];
 
         switch (observation.kind) {
@@ -2434,15 +2426,17 @@ class JsGame {
         case Observation::NeighborhoodSum:
             return reads.neighborhood(observation.kind, observation.code);
         case Observation::Neighbor:
-            break; // Two words, which `record` writes.
+            return reads.neighbor(query(observation));
         case Observation::NeighborValue: {
-            const auto owner = id_of(event, observation.slot, out);
-            return owner ? reads.neighbor_value(owner, observation.code, descriptor.min) : descriptor.min;
+            // A device id field's none (0) for no neighbor, a number field's minimum; a value past the range is cut.
+            const auto owner = bound(event, observation.slot, values);
+            const auto value = owner ? reads.neighbor_value(owner, observation.code, descriptor.min) : descriptor.min;
+            return std::min(value, descriptor.max);
         }
         case Observation::Physical:
             return reads.physical(observation.code);
         case Observation::Global:
-            return reads.global(observation.code).value_or(descriptor.min);
+            return std::min(reads.global(observation.code).value_or(descriptor.min), descriptor.max);
         case Observation::Heard:
             break;
         }
@@ -2450,13 +2444,13 @@ class JsGame {
         // When the value of another read was heard: a binding's neighbor, or the one heard longest ago of those an
         // aggregate covers. With nobody, and never later than, the event's own game time.
         const auto& timed = *read_of(event, observation.slot);
-        const auto bound = timed.kind == Observation::Neighbor ? id_of(event, observation.slot, out) : DeviceId{0};
+        const auto owner = timed.kind == Observation::Neighbor ? bound(event, observation.slot, values) : DeviceId{0};
 
         // A global value carries its owner's game time at publishing; one never heard is as old as the game.
         if (timed.kind == Observation::Global)
             return std::min(reads.heard(Observation::Global, timed.code).value_or(0), game_time);
 
-        const auto heard = timed.kind == Observation::Neighbor ? (bound ? reads.heard(bound) : std::nullopt)
+        const auto heard = timed.kind == Observation::Neighbor ? (owner ? reads.heard(owner) : std::nullopt)
                                                                : reads.heard(timed.kind, timed.code);
         return std::min(heard.value_or(game_time), game_time);
     }
@@ -2474,15 +2468,9 @@ class JsGame {
         return nullptr;
     }
 
-    /// The recorded word of `event`'s capture with code `capture` (one-based), which a valid read names.
-    std::uint32_t word_of(const Event& event, std::uint32_t capture) const {
-        return m_captures[read_of(event, capture)->capture].payload_word;
-    }
-
-    /// The 6-byte id that `event`'s binding with capture code `capture` recorded in `out`: its low word, then its high.
-    DeviceId id_of(const Event& event, std::uint32_t capture, RecordWords out) const {
-        const auto at = word_of(event, capture) - 1;
-        return out[at] | DeviceId{out[at + 1]} << 32;
+    /// The 6-byte id that `event`'s binding with capture code `capture` recorded in `values`.
+    DeviceId bound(const Event& event, std::uint32_t capture, std::span<const std::uint8_t> values) const {
+        return load_value(values, m_captures[read_of(event, capture)->capture].at(0));
     }
 
     /// The first neighbor binding of `event`, if it has one.
@@ -2531,60 +2519,53 @@ class JsGame {
         }
     }
 
-    /// Whether a Bayou payload is a valid event; a partial-root runtime class has none, its records being larger.
+    /// Whether a Bayou payload is a valid event: its recorded values in their ranges, the rest zero.
     bool valid_payload(const Payload& payload) const {
-        if (m_abi != bayou_abi || payload[0] == 0 || payload[0] > m_event_count)
+        if (m_abi != bayou_abi || payload[0] == 0 || payload[0] > m_event_count || mark(payload) != PayloadMark::Event)
             return false;
 
         const auto& event = m_events[payload[0] - 1];
-        if (!valid_inputs(event, std::span(payload).subspan(1)))
-            return false;
+        const auto values = std::span(payload).subspan(2);
+        const auto end = values_bytes(event) + (creates(event) ? 4 : 0);
 
-        for (std::size_t i = event.input_words + 1u + event.timed + creates(event); i < Words; ++i) {
-            if (payload[i] != 0)
-                return false;
-        }
-
-        return true;
+        return valid_inputs(event, values) &&
+               std::all_of(values.begin() + static_cast<std::ptrdiff_t>(end), values.end(),
+                           [](std::uint8_t byte) { return byte == 0; });
     }
 
     /**
      * Visits one period's firings of a merged run in order, each as a tick's payload without a creation time; false,
-     * stopping, at a word that is no such firing. A valid run has at least one firing and zeros after the last.
+     * stopping, at bytes that are no such firing. A valid run has at least one firing and zeros after the last.
      */
     template <class Visit> bool each_period_firing(const Payload& run, Visit&& visit) const {
-        if (!RunMark::marks(run[0]) || (run[0] & 0x1fff'0000) || (run[0] & 0xffff) < 2 || run[1] == 0 ||
-            (!m_creation && run[2] != 0))
+        if (run[0] != 0 || mark(run) != PayloadMark::Run || run_count(run) < 2 || run_period(run) == 0 ||
+            (!m_creation && run_created(run) != 0))
             return false;
 
-        std::size_t at = RunMark::header;
+        std::size_t at = run_header;
         std::size_t count = 0;
 
-        while (at < Words && run[at] != 0) {
+        while (at < run.size() && run[at] != 0) {
             const auto code = run[at];
 
-            if (code > m_event_count || m_events[code - 1].period != run[1] || m_events[code - 1].timed ||
-                m_events[code - 1].entry != Entry::Event)
+            if (code > m_event_count || m_events[code - 1].period != run_period(run) || m_events[code - 1].timed ||
+                m_events[code - 1].entry != Entry::Event || at + 1 + m_events[code - 1].input_bytes > run.size())
                 return false;
 
-            const auto words = std::size_t{m_events[code - 1].input_words};
-
-            if (at + 1 + words > Words)
-                return false;
-
-            Payload firing{};
-            std::copy_n(run.begin() + static_cast<std::ptrdiff_t>(at), 1 + words, firing.begin());
+            Payload firing{code};
+            std::copy_n(run.begin() + static_cast<std::ptrdiff_t>(at + 1), m_events[code - 1].input_bytes,
+                        firing.begin() + 2);
 
             if (!valid_payload(firing))
                 return false;
 
             visit(firing);
-            at += 1 + words;
+            at += 1 + m_events[code - 1].input_bytes;
             ++count;
         }
 
         return count > 0 && std::all_of(run.begin() + static_cast<std::ptrdiff_t>(at), run.end(),
-                                        [](std::uint32_t word) { return word == 0; });
+                                        [](std::uint8_t byte) { return byte == 0; });
     }
 
     bool valid_run(const Payload& run) const {
@@ -2600,19 +2581,14 @@ class JsGame {
         if (!valid_run(run))
             return;
 
-        for (std::uint32_t period = 0; period < (run[0] & 0xffff); ++period) {
+        for (std::uint32_t period = 0; period < run_count(run); ++period) {
             each_period_firing(run, [&](Payload firing) {
-                if (const auto index = creation_word(firing); index < Words)
-                    firing[index] = run[2] + period * run[1];
+                if (const auto at = creation_offset(firing))
+                    store_value(firing, {.offset = *at, .width = 4}, run_created(run) + period * run_period(run));
 
                 visit(firing);
             });
         }
-    }
-
-    /// Index of the first word after a valid event's recorded inputs.
-    std::size_t input_end(const Payload& payload) const {
-        return m_events[payload[0] - 1].input_words + 1u;
     }
 
     /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a
@@ -2621,26 +2597,17 @@ class JsGame {
         return m_creation && event.entry == Entry::Event;
     }
 
-    /// Words a valid event's creating device records after its inputs.
-    std::size_t reserved_words(const Payload& payload) const {
-        const auto& event = m_events[payload[0] - 1];
-        return event.timed + creates(event);
+    /// Where a valid timed event's game time lies in its payload.
+    std::uint16_t time_offset(const Payload& payload) const {
+        return 2 + m_events[payload[0] - 1].input_bytes;
     }
 
-    /// Index of a valid event's creation time word, in a game that records it; `Words` otherwise.
-    std::size_t creation_word(const Payload& payload) const {
+    /// Where a valid event's creation time lies in its payload, in a game that records it.
+    std::optional<std::uint16_t> creation_offset(const Payload& payload) const {
         if (!m_creation || !valid_payload(payload) || !creates(m_events[payload[0] - 1]))
-            return Words;
+            return std::nullopt;
 
-        return input_end(payload) + m_events[payload[0] - 1].timed;
-    }
-
-    /// Index of a valid timed event's time word; `Words` for any other payload.
-    std::size_t recorded_time_word(const Payload& payload) const {
-        if (!valid_payload(payload) || !m_events[payload[0] - 1].timed)
-            return Words;
-
-        return m_events[payload[0] - 1].input_words + 1u;
+        return static_cast<std::uint16_t>(2 + values_bytes(m_events[payload[0] - 1]));
     }
 
     std::uint32_t event_time() const {
@@ -2651,7 +2618,7 @@ class JsGame {
         if (!event.timed)
             throw std::runtime_error("event does not record its time");
 
-        return m_words[event.input_words];
+        return static_cast<std::uint32_t>(load_value(m_values, {.offset = event.input_bytes, .width = 4}));
     }
 
     /// Field `index` as the running event's writes left it, for its arithmetic.
@@ -2703,7 +2670,7 @@ class JsGame {
             m_valid = false;
     }
 
-    std::uint32_t capture(std::uint32_t code, std::uint32_t element) const {
+    std::uint64_t capture(std::uint32_t code, std::uint32_t element) const {
         if (m_entry == no_entry)
             throw std::runtime_error("capture outside event");
 
@@ -2714,7 +2681,7 @@ class JsGame {
             if (element >= descriptor.count)
                 break;
 
-            if (descriptor.payload_word) {
+            if (descriptor.recorded) {
                 // The authority judges a global read against the committed value of its owner's history.
                 if (m_judged) {
                     if (const auto* read = global_read(code); read)
@@ -2722,7 +2689,7 @@ class JsGame {
                             return *committed;
                 }
 
-                return m_words[descriptor.payload_word - 1 + element];
+                return load_value(m_values, descriptor.at(element));
             }
 
             if (m_context.id.sequence == 0)
@@ -2730,7 +2697,7 @@ class JsGame {
 
             return detail::bounded_capture(
                 detail::capture_word(m_context, static_cast<std::uint32_t>(m_entry + 1), code, element),
-                descriptor.min, descriptor.max);
+                descriptor.min, static_cast<std::uint32_t>(descriptor.max));
         }
 
         throw std::runtime_error("invalid event capture");
@@ -2803,14 +2770,9 @@ class JsGame {
         if (!m_mutable || !m_effects)
             throw std::runtime_error("message outside a partial-root runtime action");
 
-        const auto declared = message_words(entry, type);
-        if (!declared || data.length() != *declared)
-            throw std::runtime_error("undeclared message or wrong data length");
-
-        const auto words = *declared;
-
-        std::array<std::uint32_t, record_words> buffer{};
-        std::size_t at = 0;
+        std::array<std::uint8_t, max_record_bytes> buffer{};
+        detail::PacketWriter writer(buffer);
+        std::uint32_t at = 0;
 
         for (std::size_t i = 0; i < m_layout_count; ++i) {
             const auto& layout = m_layouts[i];
@@ -2818,18 +2780,22 @@ class JsGame {
                 continue;
 
             for (std::uint32_t j = 0; j < layout.count; ++j, ++at) {
-                buffer[at] = word(data.get<double>(static_cast<std::uint32_t>(at)));
-                m_valid = m_valid && buffer[at] >= layout.min && buffer[at] <= layout.max;
+                const auto value = at < data.length() ? word(data.get<double>(at)) : 0;
+                m_valid = m_valid && value >= layout.min && value <= layout.max &&
+                          writer.value(value, value_width(layout.max));
             }
         }
+
+        if (!message_bytes(entry, type) || data.length() != at)
+            throw std::runtime_error("undeclared message or wrong data length");
 
         if (!m_valid)
             return;
 
         if (entry == Entry::Request)
-            m_effects->request(type, std::span(buffer).first(words));
+            m_effects->request(type, *writer.written());
         else
-            m_effects->push_timeline_event(type, std::span(buffer).first(words));
+            m_effects->push_timeline_event(type, *writer.written());
     }
 
     /// @param before The state before the event, when `state` already holds a part of it (a merge action after the
@@ -2845,7 +2811,7 @@ class JsGame {
         auto candidate = state;
         Invocation active(*this, candidate, std::nullopt, before ? before : &state);
         m_entry = payload[0] - 1u;
-        m_words = std::span(payload).subspan(1);
+        m_values = std::span(payload).subspan(2);
         m_context = context;
         m_valid = true;
         m_writes = writes;
@@ -2854,9 +2820,10 @@ class JsGame {
         // A reaction applies timeline event n once, after n − 1: its history then holds n, whether its guard holds or
         // not.
         if (m_events[m_entry].entry == Entry::Reaction) {
-            if (payload[1] <= timeline_events(candidate) || !store_value(candidate, timeline_placement(), payload[1]))
-                return false;
+            const auto number = load_value(m_values, {.offset = 0, .width = 2});
 
+            if (number <= timeline_events(candidate) || !store_value(candidate, timeline_placement(), number))
+                return false;
         }
 
         m_machine.resetWatchdog();
@@ -2915,8 +2882,8 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
 
     // The root class of a game with a full root runs the partial-root runtime on the root (`partial::RootPlay`): only
     // the singleton may.
-    const auto root_class = index.execution == Package::Execution::BayouJs && index.classes[class_index].singleton &&
-                            game->abi() == static_cast<std::uint32_t>(Package::Execution::Partial);
+    const auto root_class = index.execution == PackageIndex::Execution::BayouJs && index.classes[class_index].singleton &&
+                            game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial);
 
     if (game->abi() != static_cast<std::uint32_t>(index.execution) && !root_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
@@ -2926,7 +2893,7 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     // A pausable game's events record when they were made, so an authority can skip those made while paused. The
     // partial-root runtime refuses input while paused instead and keeps every event, so its records have no creation
     // word.
-    if (index.allow_pause && index.execution == Package::Execution::BayouJs && !root_class) {
+    if (index.allow_pause && index.execution == PackageIndex::Execution::BayouJs && !root_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 

@@ -15,7 +15,7 @@ namespace bayou = bricks::tet::bayou;
 using bayou::Result;
 using bayou::WriteResult;
 using bricks::chronicler::Chronicler;
-using Payload = bayou::WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Replica = bayou::Replica<std::uint32_t, Payload, 1, 3>;
 using DeviceJournal = bayou::NativeJournal<1, 1, 160>;
 using RootJournal = bayou::NativeJournal<1, 1, 160, 0, bayou::RootArchive>;

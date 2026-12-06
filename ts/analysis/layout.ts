@@ -4,8 +4,8 @@ import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 
 /**
  * A class's state as bytes (tet/docs/state-layout.md): each value has a fixed width, implied by its declared range,
- * and an offset in the class's packed state. Devices still keep one word a value until stage
- * L2; the package carries widths and offsets, and a device checks them against the budget when it loads a class.
+ * and an offset in the class's packed state, in which devices keep it. The package carries widths
+ * and offsets, and a device checks them against the budget when it loads a class.
  */
 export type Width = 1 | 2 | 4 | 6;
 
@@ -19,7 +19,6 @@ export interface LayoutEntry {
   name: string;
   /** A declared scalar field, a hidden scalar field (a due time), an own monotonic component or a hidden value. */
   kind: "field" | "hidden" | "component";
-  type: "bool" | "u8" | "u16" | "u32" | "id";
   width: number;
   offset: number;
 }
@@ -34,6 +33,11 @@ export function numberWidth(max: number | undefined): 1 | 2 | 4 {
   return max === undefined ? 4 : max <= 0xff ? 1 : max <= 0xffff ? 2 : 4;
 }
 
+/** A value's width by its declared maximum: a number's, or six bytes for a device id (any maximum past u32). */
+export function valueWidth(max: number): Width {
+  return max > 0xffff_ffff ? idWidth : numberWidth(max);
+}
+
 /** A scalar field's width: a Flag 1 B, a device id 6 B, a number by its range. */
 export function fieldWidth(field: Field): Width {
   return field.codecKind === "device" ? idWidth : field.codecKind === "flag" ? 1 : numberWidth(field.max);
@@ -42,10 +46,6 @@ export function fieldWidth(field: Field): Width {
 /** One slot of a monotonic field: a Flag 1 B, a Max by its range, a counter's component u32. */
 export function targetWidth(target: Target): 1 | 2 | 4 {
   return target.kind === "flag" ? 1 : target.kind === "max" ? numberWidth(target.max) : 4;
-}
-
-function typeOf(width: number, flag: boolean): LayoutEntry["type"] {
-  return flag ? "bool" : width === 1 ? "u8" : width === 2 ? "u16" : width === idWidth ? "id" : "u32";
 }
 
 /**
@@ -57,27 +57,27 @@ function typeOf(width: number, flag: boolean): LayoutEntry["type"] {
 export function layoutOf(game: NativeGame, partial: boolean): Layout {
   const entries: LayoutEntry[] = [];
   let offset = 0;
-  const add = (name: string, kind: LayoutEntry["kind"], width: number, flag: boolean) => {
-    entries.push({ name, kind, type: typeOf(width, flag), width, offset });
+  const add = (name: string, kind: LayoutEntry["kind"], width: number) => {
+    entries.push({ name, kind, width, offset });
     offset += width;
   };
   for (const field of game.fields) {
-    add(field.name, field.name.endsWith("__due") ? "hidden" : "field", fieldWidth(field), field.codecKind === "flag");
+    add(field.name, field.name.endsWith("__due") ? "hidden" : "field", fieldWidth(field));
   }
   if (partial) {
     for (const index of ownComponents(game)) {
       const target = game.targets[index];
-      add(target.name, "component", targetWidth(target) * targetSlots(target), target.kind === "flag");
+      add(target.name, "component", targetWidth(target) * targetSlots(target));
     }
   } else if (messageLayouts(game, []).length) {
-    add("timeline", "hidden", 2, false);
+    add("timeline", "hidden", 2);
   }
   return { entries, bytes: offset };
 }
 
-/** The build's printout of a class's layout: one line a value. */
+/** The build's printout of a class's layout: one line a value, its offset and width in bytes. */
 export function formatLayout(name: string, layout: Layout): string {
   return [`class ${name}: ${layout.bytes} of ${deviceLimits.stateBytes} B`,
-    ...layout.entries.map(item => `  ${String(item.offset).padStart(3)} ${item.type.padEnd(4)} ${item.name}${
+    ...layout.entries.map(item => `  ${String(item.offset).padStart(3)} ${String(item.width).padStart(2)} B ${item.name}${
       item.kind === "field" ? "" : ` (${item.kind})`}`)].join("\n");
 }

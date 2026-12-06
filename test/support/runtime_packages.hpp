@@ -13,7 +13,7 @@
 namespace bricks::tet::test {
 
 /**
- * @brief Contents of a version 4 package, for encoding test packages.
+ * @brief Contents of a package, for encoding test packages.
  */
 struct PackageSpec {
     struct Class {
@@ -39,18 +39,19 @@ struct PackageSpec {
     bool allow_pause = false;
     Reconciliation reconciliation = Reconciliation::Never;
     RootType required_root = RootType::Partial;
-    Package::Execution execution = Package::Execution::BayouJs;
+    PackageIndex::Execution execution = PackageIndex::Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0;
     std::vector<PackageIndex::Key> keys{};
     std::vector<PackageIndex::Environment> environment{};
     std::vector<Class> classes{};
     std::vector<Adapter> adapters{}; ///< Sorted when encoded.
     std::vector<PackageIndex::Distance> distances{};
+    std::vector<PackageIndex::Published> published{};
 };
 
-/// Version 4 bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
+/// Package bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
 inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
-    std::vector<std::uint8_t> out{detail::package_magic, detail::indexed_package_version};
+    std::vector<std::uint8_t> out{detail::package_magic};
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
     detail::put(out, static_cast<std::uint8_t>(spec.allow_pause | static_cast<unsigned>(spec.reconciliation) << 1), 1);
@@ -96,7 +97,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
             detail::put(out, guest->hosts, 4);
 
             for (const auto byte :
-                 {guest->first_page, guest->pages, guest->ring, guest->state_pages, guest->targets, guest->entry_words})
+                 {guest->first_page, guest->pages, guest->ring, guest->state_pages, guest->targets, guest->entry_bytes})
                 detail::put(out, byte, 1);
 
             detail::put(out, guest->recorded, 8);
@@ -104,7 +105,13 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
         if (const auto& advertises = type.advertises) {
             detail::put(out, advertises->period_ms, 4);
-            detail::put(out, advertises->values, 1);
+            detail::put(out, advertises->values.size(), 1);
+
+            for (const auto& value : advertises->values) {
+                detail::put(out, value.code, 4);
+                detail::put(out, value.width, 1);
+                detail::put(out, value.min, 4);
+            }
         }
 
         if (!type.hears.empty()) {
@@ -150,10 +157,17 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put(out, static_cast<std::uint8_t>(distance.near), 1);
     }
 
+    detail::put(out, spec.published.size(), 1);
+
+    for (const auto& value : spec.published) {
+        detail::put(out, value.code, 4);
+        detail::put(out, value.width, 1);
+    }
+
     return out;
 }
 
-/// The contents of version 4 bytes, code included.
+/// The contents of package bytes, code included.
 inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
     const auto index = decode_package_index(bytes);
     const auto text = [&](PackageIndex::Range range) {
@@ -168,7 +182,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
                     .environment = index.environment,
-                    .distances = index.distances};
+                    .distances = index.distances,
+                    .published = index.published};
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,
@@ -188,37 +203,6 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
     return out;
 }
 
-/**
- * @brief The same game as a superseded version 3 package: one bundle per device adapter, its class's logic followed
- * by the device adapter, as the build used to emit them. Only for checking that such packages are refused.
- */
-inline std::vector<std::uint8_t> encode_version3(const PackageSpec& spec) {
-    std::vector<std::uint8_t> out{detail::package_magic, detail::runtime_package_version};
-    detail::put_string(out, spec.name, 2);
-    detail::put(out, spec.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(spec.allow_pause), 1);
-    detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
-    detail::put(out, static_cast<std::uint8_t>(Package::Execution::BayouJs), 1);
-    detail::put_string(out, "", 4);
-    detail::put_count(out, spec.classes.size());
-
-    for (const auto& type : spec.classes) {
-        detail::put_string(out, type.name, 2);
-        detail::put_count(out, 0);
-    }
-
-    detail::put_count(out, spec.adapters.size());
-
-    for (const auto& adapter : spec.adapters) {
-        const auto& type = spec.classes.at(adapter.class_index);
-        detail::put_string(out, type.name, 2);
-        detail::put_string(out, adapter.device_type, 2);
-        detail::put_string(out, type.logic + adapter.code, 4);
-    }
-
-    return out;
-}
-
 inline std::vector<std::uint8_t> read_file(const std::string& path) {
     std::ifstream input(path, std::ios::binary);
     std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
@@ -229,7 +213,7 @@ inline std::vector<std::uint8_t> read_file(const std::string& path) {
     return bytes;
 }
 
-/// A version 4 runtime package built by CMake from a TypeScript example game.
+/// A runtime package built by CMake from a TypeScript example game.
 inline std::vector<std::uint8_t> read_package(const std::string& directory, const std::string& game) {
     return read_file(directory + "/" + game + "/package.bin");
 }

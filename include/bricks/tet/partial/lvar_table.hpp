@@ -57,6 +57,7 @@ class LvarTable {
             throw std::invalid_argument("too many LVar slots");
 
         std::copy(slots.begin(), slots.end(), m_slots.begin());
+        std::transform(slots.begin(), slots.end(), m_widths.begin(), [](const Slot& slot) { return width(slot); });
         m_slot_count = slots.size();
         m_sums.assign(m_slot_count, 0);
         m_heads.fill(0);
@@ -115,6 +116,26 @@ class LvarTable {
 
     std::size_t slot_count() const {
         return m_slot_count;
+    }
+
+    /// The width of a slot's components in a `0xc0` frame: a Flag one byte, a Max its range's, a counter's u32.
+    static std::uint8_t width(const Slot& slot) {
+        switch (slot.kind) {
+        case bayou::LvarKind::Flag:
+            return 1;
+        case bayou::LvarKind::Max:
+            return bayou::value_width(slot.max);
+        case bayou::LvarKind::Counter:
+        case bayou::LvarKind::Keyed:
+            break;
+        }
+
+        return 4;
+    }
+
+    /// Each slot's width, by slot: what a `StateFrame` writes and reads its components at.
+    std::span<const std::uint8_t> widths() const {
+        return std::span(m_widths).first(m_slot_count);
     }
 
     std::uint32_t digest() const {
@@ -192,6 +213,7 @@ class LvarTable {
     };
 
     std::array<Slot, max_slots> m_slots{};
+    std::array<std::uint8_t, max_slots> m_widths{};
     std::size_t m_slot_count = 0;
     std::deque<Stored> m_entries;
     std::array<std::uint32_t, buckets> m_heads{}; ///< Each bucket's newest entry, plus one; 0 if empty.

@@ -63,12 +63,14 @@ struct TimelineEntry {
     static constexpr std::uint8_t pause = 0xff;
     /// Game types are 1 to this; the build numbers them by name from 1.
     static constexpr std::uint8_t last_game_type = 0xfd;
-    /// Arguments of one game event: one byte counts them.
+    /// Argument bytes of one game event: one byte counts them, a transport length.
     static constexpr std::size_t max_args = 255;
 
     std::uint8_t type = 0;
     std::uint64_t time = 0;
-    std::vector<std::uint32_t> args{};
+    /// A game event's data at the widths its package declares, which a device decodes with the package and a relay
+    /// passes on without it: tet/docs/state-layout.md#values-in-records-payloads-and-frames.
+    std::vector<std::uint8_t> args{};
 
     /// Whether a start or a pause, which decide when the run was running.
     bool boundary() const {
@@ -82,12 +84,7 @@ struct TimelineEntry {
         if (boundary())
             return out;
 
-        out += 1;
-
-        for (const auto arg : args)
-            out += detail::varint_size(arg);
-
-        return out;
+        return out + 1 + args.size();
     }
 
     bool operator==(const TimelineEntry&) const = default;
@@ -103,8 +100,8 @@ struct TimelineEntry {
  */
 struct Timeline {
     /// Entry bytes the register leaves in one datagram: 1,447 less the header, four identities, the count and the
-    /// packet's clock (44).
-    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (2 + 4 * 8 + 2 + 8);
+    /// packet's clock (43).
+    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
     /// Room an organizer's start or pause leaves: a root restart's pause, the start after it and one more restart's
@@ -293,7 +290,7 @@ struct Register {
  */
 struct RegisterPacket {
     /// Bytes of a packet whose timeline is full: one datagram.
-    static constexpr std::size_t max_bytes = 2 + 4 * 8 + 2 + Timeline::capacity + 8;
+    static constexpr std::size_t max_bytes = 1 + 4 * 8 + 2 + Timeline::capacity + 8;
     static_assert(max_bytes == bayou::max_datagram_bytes);
 
     Register state{};
@@ -303,11 +300,11 @@ struct RegisterPacket {
 namespace detail {
 
 constexpr std::uint8_t register_magic = 'R';
-constexpr std::uint8_t register_version = 3;
 
 /**
  * Timeline entries as the register encodes them, without their count: each a u8 type, its time as a varint (the
- * difference from `previous`, absolute when there is none) and for a game event a u8 argument count and the arguments.
+ * difference from `previous`, absolute when there is none) and for a game event a u8 count of argument bytes and the
+ * bytes.
  */
 inline void put_entries(std::vector<std::uint8_t>& out, std::span<const TimelineEntry> events,
                         std::optional<std::uint64_t> previous) {
@@ -320,9 +317,7 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
             continue;
 
         out.push_back(static_cast<std::uint8_t>(event.args.size()));
-
-        for (const auto arg : event.args)
-            put_varint(out, arg);
+        out.insert(out.end(), event.args.begin(), event.args.end());
     }
 }
 
@@ -337,7 +332,7 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
             event.args.resize(in.get(1));
 
             for (auto& arg : event.args)
-                arg = static_cast<std::uint32_t>(get_varint(in, 32));
+                arg = static_cast<std::uint8_t>(in.get(1));
         }
 
         events.push_back(std::move(event));
@@ -347,7 +342,7 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
 } // namespace detail
 
 inline std::vector<std::uint8_t> encode(const Register& state) {
-    std::vector<std::uint8_t> out{detail::register_magic, detail::register_version};
+    std::vector<std::uint8_t> out{detail::register_magic};
     detail::put(out, state.seq, 8);
     detail::put(out, state.session, 8);
     detail::put(out, state.run, 8);
@@ -361,7 +356,7 @@ inline std::vector<std::uint8_t> encode(const Register& state) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Register decode_register(detail::Reader& in) {
-    if (in.get(1) != detail::register_magic || in.get(1) != detail::register_version)
+    if (in.get(1) != detail::register_magic)
         throw std::runtime_error("unknown register format");
 
     Register out;

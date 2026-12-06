@@ -13,7 +13,7 @@ import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
 
 const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, global, environment, setup, event } from ${JSON.stringify(authoring)};\n`;
-const golden = fileURLToPath(new URL("../../../test/fixtures/package-v4-golden.hex", import.meta.url));
+const golden = fileURLToPath(new URL("../../../test/fixtures/package-golden.hex", import.meta.url));
 
 type Files = Record<string, string>;
 
@@ -42,14 +42,13 @@ async function project(files: Files, run: (build: (options?: NativeBuildOptions)
   }
 }
 
-/** Reads the setup sections of a v4 package back, independently of the encoder. */
+/** Reads the setup sections of a package back, independently of the encoder. */
 function decodeSetup(bytes: Uint8Array) {
   const view = Buffer.from(bytes);
   let at = 0;
   const u = (width: 1 | 2 | 4) => { const value = view.readUIntLE(at, width); at += width; return value; };
   const str = (width: 1 | 2 | 4) => { const length = u(width); const text = view.toString("utf8", at, at + length); at += length; return text; };
   assert.equal(u(1), 71);
-  assert.equal(u(1), 4);
   const header = { name: str(2), revision: u(4), paused: u(1), root: u(1), abi: u(1) };
   const hash = u(4);
   const tableStart = at;
@@ -63,7 +62,8 @@ function decodeSetup(bytes: Uint8Array) {
     const name = str(2);
     const flags = u(1);
     assert.equal(flags & 4, 0, "no guest layouts here");
-    const advertise = flags & 8 ? { periodMs: u(4), values: u(1) } : undefined;
+    const advertise = flags & 8 ? { periodMs: u(4), values: Array.from({ length: u(1) },
+      () => ({ code: u(4), width: u(1), min: u(4) })) } : undefined;
     const mask = flags & 16 ? u(4) : 0;
     const listens = Array.from({ length: 32 }, (_, index) => index).filter(index => (mask >>> index) & 1)
       .map(classIndex => ({ classIndex, leaveMs: u(4) }));
@@ -77,8 +77,9 @@ function decodeSetup(bytes: Uint8Array) {
     const near = view.readInt8(at++);
     return { deviceType, touch, near };
   });
+  const published = Array.from({ length: u(1) }, () => ({ code: u(4), width: u(1) }));
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, distance };
+  return { header, keys, environment, classes, adapters, distance, published };
 }
 
 const twoClasses = `
@@ -122,6 +123,10 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
     assert.equal(keyOf(packages[1], name), stableSetupKey(name));
     assert.ok(stableSetupKey(name) >= 0x8000_0000);
   }
+  // Publications' layout: the root's global season and both environment counters' components, a u32 each, under the
+  // environment's own codes.
+  assert.deepEqual(packages[0].published.map(value => value.width), [4, 4, 4]);
+  assert.ok(packages[0].environment.every(item => packages[0].published.some(value => value.code === item.code)));
   // Keys are sorted by value, so adding a key never renumbers another.
   assert.deepEqual(packages[0].keys.map(key => key.key), [...packages[0].keys.map(key => key.key)].sort((a, b) => a - b));
   const team = packages[0].keys.find(key => key.name === "team")!;
@@ -308,7 +313,7 @@ test("the probe accepts exactly one `adapter` and one `renderer`", () => {
   assert.match(probeAdapter(`for (;;) {}`, 50) ?? "", /loading failed/);
 });
 
-/** Golden v4 package shared with the C++ decoder tests (test/fixtures/package-v4-golden.hex). */
+/** Golden package shared with the C++ decoder tests (test/fixtures/package-golden.hex). */
 const goldenPackage: RuntimePackage = {
   name: "golden",
   revision: 7,
@@ -326,7 +331,7 @@ const goldenPackage: RuntimePackage = {
   ],
   classes: [
     { name: "player", singleton: false, ownerScoped: true, requiredKeys: [stableSetupKey("team")], logic: "P",
-      advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 8000 }] },
+      advertise: { periodMs: 2000, values: [{ code: 0x1_0001, width: 2, min: 3 }] }, listens: [{ classIndex: 0, leaveMs: 8000 }] },
     { name: "root", singleton: true, ownerScoped: true, requiredKeys: [stableSetupKey("armed"), stableSetupKey("team")], logic: "R" },
   ],
   adapters: [
@@ -335,9 +340,10 @@ const goldenPackage: RuntimePackage = {
     { className: "player", deviceType: "badge", code: "b" },
   ],
   distance: [{ deviceType: "badge", touch: -45, near: -65 }],
+  published: [{ code: 0x1_0002, width: 1 }, { code: 0x2_0001, width: 4 }, { code: 0x2_0002, width: 4 }],
 };
 
-test("package v4 bytes match the shared golden file", async () => {
+test("package bytes match the shared golden file", async () => {
   const bytes = Buffer.from(encodeRuntimePackage(goldenPackage));
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
@@ -349,8 +355,9 @@ test("package v4 bytes match the shared golden file", async () => {
     [["player", 2 | 8 | 16, ["team"]], ["root", 3, ["armed", "team"].sort((a, b) => stableSetupKey(a) - stableSetupKey(b))]]);
   assert.deepEqual(decoded.adapters.map(item => [item.classIndex, item.deviceType, item.code]),
     [[0, "badge", "b"], [0, "generic", "g"], [1, "generic", "r"]]);
-  assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.distance],
-    [{ periodMs: 2000, values: 1 }, [{ classIndex: 0, leaveMs: 8000 }], [{ deviceType: "badge", touch: -45, near: -65 }]]);
+  assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.distance, decoded.published],
+    [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], [{ deviceType: "badge", touch: -45, near: -65 }],
+      goldenPackage.published]);
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

@@ -14,7 +14,7 @@ struct ReceiptReference {
 
 enum class ReceiptStatus : std::uint8_t { Ready, Missing, Invalid };
 
-// Each reference uses two of the owner link's 24 recorded input words.
+// A bound on the references one owner-link operation carries.
 inline constexpr std::size_t max_receipt_references = 12;
 
 /**

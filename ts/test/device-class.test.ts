@@ -118,11 +118,6 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
     player.registerEvent("rewrite", player.info.limit.atLeast(0), forgedMutable.set(2), forgedMutable.set(0));
     export default definePackage({ root: "full", classes: [player] });`, /Update a number field in this device class's state/],
     [`const player = new DeviceClass("player", { state: object({ points: local.number() }) });
-      const inputs = event.capture({ peers: event.list(25, event.u32(0, 1)) });
-      const action = player.state.points.add(inputs.peers.at(0));
-      player.registerEvent("visit", inputs, player.state.points.atLeast(0), action, action);
-      export default definePackage({ root: "full", classes: [player] });`, /At most 24 recorded input words/],
-    [`const player = new DeviceClass("player", { state: object({ points: local.number() }) });
       const first = event.capture({ limit: event.u32(2, 8) });
       const second = event.capture({ limit: event.u32(2, 8) });
       const action = player.state.points.add(1);

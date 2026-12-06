@@ -16,185 +16,11 @@
 
 namespace bricks::tet {
 
-/**
- * @brief A game version in a superseded format, versions 1 to 3, as still found in caches.
- *
- * Node refuses these for sessions; runtime packages are version 4, read through `PackageIndex`.
- *
- * Version 2 wire format, little endian: 'G', u8 version, str16 name, u32 revision, u8 pause (0 or 1),
- * u8 root requirement, str32 schema,
- * u16 classes x {str16 name, u16 choices x {str16 name, u16 allowed x str16}},
- * u16 bundles x {str16 class, str16 device_type, str32 code}. strN is a uN length
- * followed by that many bytes. Version 3 inserts a u8 execution ABI after the
- * root requirement (0 = legacy, 1 = runtime Bayou JS). Versions 1 and 2 remain supported.
- */
-struct Package {
-    /// Legacy and BayouJs in versions 3 and 4; Partial (the partial-root runtime's generated exports) only in
-    /// version 4.
-    enum class Execution : std::uint8_t { Legacy = 0, BayouJs = 1, Partial = 2 };
-
-    /**
-     * @brief Per-device value a class declares with `configuredChoice`.
-     */
-    struct Choice {
-        std::string name;
-        std::vector<std::string> allowed;
-
-        bool operator==(const Choice&) const = default;
-    };
-
-    /**
-     * @brief Device class descriptor, for offering valid assignments.
-     */
-    struct Class {
-        std::string name;
-        std::vector<Choice> choices;
-    };
-
-    /**
-     * @brief A class bundled with its device adapter for one device type.
-     */
-    struct Bundle {
-        std::string class_name;
-        std::string device_type;
-        std::string code; ///< ES module importing `tet`, the firmware runtime.
-    };
-
-    std::string name;                        ///< Stable across versions.
-    std::uint32_t revision = 0;              ///< Increases per version of the same name.
-    bool allow_pause = false;                ///< Not read by any runtime; versions 1 to 3 cannot be played.
-    Reconciliation reconciliation = Reconciliation::Never; ///< Not read by any runtime.
-    RootType required_root = RootType::Partial; ///< Version 1 packages default to partial.
-    Execution execution = Execution::Legacy; ///< Version 3: select the native runtime binding ABI.
-    std::string schema;                      ///< State definition, as passed to `defineState`.
-    std::vector<Class> classes;
-    std::vector<Bundle> bundles;
-
-    /**
-     * @brief Find the bundle running a class on a device type.
-     * @throws std::runtime_error If the class has no device adapter for that device type.
-     */
-    const Bundle& bundle(std::string_view class_name, std::string_view device_type) const {
-        const auto it = std::find_if(bundles.begin(), bundles.end(), [&](const Bundle& b) {
-            return b.class_name == class_name && b.device_type == device_type;
-        });
-
-        if (it == bundles.end())
-            throw std::runtime_error("class " + std::string(class_name) + " has no device adapter for " +
-                                     std::string(device_type));
-
-        return *it;
-    }
-};
-
 namespace detail {
 
 constexpr std::uint8_t package_magic = 'G';
-constexpr std::uint8_t package_version = 2;
-constexpr std::uint8_t runtime_package_version = 3;
-constexpr std::uint8_t indexed_package_version = 4;
 
 } // namespace detail
-
-/**
- * @brief Parse and validate a game package of version 1 to 3.
- * @throws std::runtime_error If the bytes are malformed or inconsistent.
- */
-inline Package decode_package(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{.bytes = bytes};
-
-    if (in.get(1) != detail::package_magic)
-        throw std::runtime_error("unsupported Tet package");
-
-    const auto version = in.get(1);
-    if (version < 1 || version > detail::runtime_package_version)
-        throw std::runtime_error("unsupported Tet package");
-
-    Package out;
-    out.name = in.get_string(2);
-    out.revision = static_cast<std::uint32_t>(in.get(4));
-
-    const auto pause = in.get(1);
-
-    // b0 pausable, b1–b2 remote reconciliation.
-    if (pause > 5)
-        throw std::runtime_error("invalid package pause flag");
-
-    out.allow_pause = (pause & 1) != 0;
-    out.reconciliation = static_cast<Reconciliation>(pause >> 1);
-    if (version >= 2) {
-        const auto root = in.get(1);
-        if (root > static_cast<std::uint8_t>(RootType::Full))
-            throw std::runtime_error("invalid package root requirement");
-
-        out.required_root = static_cast<RootType>(root);
-    }
-
-    if (version >= 3) {
-        const auto execution = in.get(1);
-        if (execution > static_cast<std::uint8_t>(Package::Execution::BayouJs))
-            throw std::runtime_error("unsupported package execution ABI");
-
-        out.execution = static_cast<Package::Execution>(execution);
-    }
-
-    out.schema = in.get_string(4);
-
-    const auto class_count = in.get(2);
-
-    for (std::uint64_t i = 0; i < class_count; ++i) {
-        Package::Class type{.name = in.get_string(2), .choices = {}};
-        const auto choice_count = in.get(2);
-
-        for (std::uint64_t j = 0; j < choice_count; ++j) {
-            Package::Choice choice{.name = in.get_string(2), .allowed = {}};
-            const auto allowed_count = in.get(2);
-
-            for (std::uint64_t k = 0; k < allowed_count; ++k)
-                choice.allowed.push_back(in.get_string(2));
-
-            if (choice.allowed.empty())
-                throw std::runtime_error("package choice without values");
-
-            type.choices.push_back(std::move(choice));
-        }
-
-        const auto duplicate = std::any_of(out.classes.begin(), out.classes.end(),
-                                           [&](const Package::Class& c) { return c.name == type.name; });
-
-        if (duplicate)
-            throw std::runtime_error("duplicate package class");
-
-        out.classes.push_back(std::move(type));
-    }
-
-    const auto bundle_count = in.get(2);
-
-    for (std::uint64_t i = 0; i < bundle_count; ++i) {
-        Package::Bundle bundle{
-            .class_name = in.get_string(2), .device_type = in.get_string(2), .code = in.get_string(4)};
-
-        const auto known = std::any_of(out.classes.begin(), out.classes.end(),
-                                       [&](const Package::Class& c) { return c.name == bundle.class_name; });
-
-        if (!known)
-            throw std::runtime_error("package bundle for unknown class");
-
-        const auto duplicate = std::any_of(out.bundles.begin(), out.bundles.end(), [&](const Package::Bundle& b) {
-            return b.class_name == bundle.class_name && b.device_type == bundle.device_type;
-        });
-
-        if (duplicate)
-            throw std::runtime_error("duplicate package bundle");
-
-        out.bundles.push_back(std::move(bundle));
-    }
-
-    if (in.remaining() != 0)
-        throw std::runtime_error("trailing bytes in Tet package");
-
-    return out;
-}
 
 /**
  * @brief Ranged access to one stored package, so that its code is never held whole.
@@ -207,30 +33,34 @@ struct PackageSource {
 };
 
 /**
- * @brief Everything in a version 4 package except its code, which stays in storage as ranges.
+ * @brief Everything in a package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', u8 4, str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 partial),
+ * 'G', str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 partial),
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
  * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], u8 required x u16 key index,
  * str32 logic},
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
- * u8 distances x {str8 device_type, i8 touch dBm, i8 near dBm}.
+ * u8 distances x {str8 device_type, i8 touch dBm, i8 near dBm},
+ * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
  * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds. A guest class has its card layout
  * after the flags: u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry
- * payload words, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another
- * class hears (b3) then has u32 advertisement period ms, u8 advertised values; a class that hears others (b4) u32 class
- * mask, then u32 leave ms per class in the mask, ascending; a class that responds to transactions (b5) a u32 mask of
- * the classes that initiate them, each of which it hears. Distances are sorted by device type bytes, unique, touch
- * above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
+ * bytes, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another class hears (b3)
+ * then has u32 advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that
+ * hears others (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to
+ * transactions (b5) a u32 mask of the classes that initiate them. Distances are sorted by device type bytes, unique,
+ * touch above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
  * table, from its count to its last label byte; it is for diagnostics and not checked. See
  * tet/docs/distribution.md#package-format.
  */
 struct PackageIndex {
+    /// The execution ABI: BayouJs, classes on Bayou replicas; Partial, the partial-root runtime's generated exports.
+    enum class Execution : std::uint8_t { BayouJs = 1, Partial = 2 };
+
     static constexpr std::size_t max_keys = 64;
     static constexpr std::size_t max_labels = 128; ///< Across all keys.
     static constexpr std::size_t max_environment = 64;
@@ -291,8 +121,9 @@ struct PackageIndex {
     /**
      * @brief Card layout of a guest class: a card carries its state between hosts of the host classes.
      *
-     * Pages from `first_page`: a header, two state slots of `fields + targets` words and a ring of `ring` events of
-     * `entry_words` payload words each. See tet/docs/guests.md#card-layout.
+     * Pages from `first_page`: a header, two state slots of the state's pages and `targets` u32s and a ring of `ring`
+     * events, each a page of its number and host, `entry_bytes` of payload in whole pages and a checksum page. See
+     * tet/docs/guests.md#card-layout.
      */
     struct Guest {
         std::uint32_t hosts;      ///< Bit i: hosts playing class index i may run this class.
@@ -300,20 +131,25 @@ struct PackageIndex {
         std::uint8_t pages;       ///< Card pages reserved from `first_page`.
         std::uint8_t ring;        ///< Ring entries.
         std::uint8_t state_pages; ///< Card pages of the class's state bytes in a state slot, the last one padded.
-        std::uint8_t targets;     ///< Monotonic fields in a state slot, a word each after the state.
-        std::uint8_t entry_words; ///< Payload words in a ring entry: the event code and recorded inputs.
+        std::uint8_t targets;     ///< Monotonic fields in a state slot, a u32 each after the state.
+        std::uint8_t entry_bytes; ///< Payload bytes in a ring entry: the event code byte, recorded inputs at their widths.
         std::uint64_t recorded;   ///< Bit e - 1: event e is kept in the ring until the root confirms its report.
 
         static constexpr std::size_t header_words = 7;
         static constexpr std::size_t slot_overhead = 4;  ///< Revision, event count, pending mask, checksum.
-        static constexpr std::size_t entry_overhead = 3; ///< Event number, executing host, checksum.
+        static constexpr std::size_t entry_overhead = 2; ///< A page of event number and executing host, a checksum.
 
         std::size_t slot_words() const {
             return std::size_t{state_pages} + targets + slot_overhead;
         }
 
+        /// Pages of a ring entry's payload, the last padded with zeros.
+        std::size_t entry_pages() const {
+            return (std::size_t{entry_bytes} + 3) / 4;
+        }
+
         std::size_t entry_size() const {
-            return std::size_t{entry_words} + entry_overhead;
+            return entry_pages() + entry_overhead;
         }
 
         /// Pages the layout occupies from `first_page`.
@@ -328,8 +164,18 @@ struct PackageIndex {
      * @brief How a class another class hears advertises itself. See tet/docs/neighborhood-interactions.md.
      */
     struct Advertising {
+        /// A neighborhood value on its beacon: a scalar field or, under a partial root, an LVar's own component. A
+        /// beacon holds them in the order the class's logic numbers values (`SessionGame::value`), at their widths.
+        struct Value {
+            std::uint32_t code; ///< Its field code.
+            std::uint8_t width;
+            std::uint32_t min; ///< What its max reads with nobody in reach.
+
+            bool operator==(const Value&) const = default;
+        };
+
         std::uint32_t period_ms; ///< The shortest period any class hearing it asks for.
-        std::uint8_t values;     ///< Neighborhood values it advertises.
+        std::vector<Value> values;
 
         bool operator==(const Advertising&) const = default;
     };
@@ -391,13 +237,23 @@ struct PackageIndex {
     /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
     /// timeline events, reactions, LVars), which firmware before ABI 2 does not have. See
     /// tet/docs/game-build.md#partial-or-full.
-    Package::Execution execution = Package::Execution::BayouJs;
+    Execution execution = Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
     std::vector<Environment> environment;
     std::vector<Class> classes; ///< A class's code is its index plus one.
     std::vector<Adapter> adapters;
     std::vector<Distance> distances; ///< Only the device types the game gives thresholds for.
+
+    /// A value publications carry: its code (owner class × 65536 + field) and width.
+    struct Published {
+        std::uint32_t code;
+        std::uint8_t width;
+
+        bool operator==(const Published&) const = default;
+    };
+
+    std::vector<Published> published; ///< Every global and environment value, by code.
 
     /// The distance thresholds of `device_type`: the package's, or the defaults.
     Distance distance(std::string_view device_type) const {
@@ -630,14 +486,14 @@ inline PackageIndex::Guest read_guest(RangedReader& in) {
                               .ring = static_cast<std::uint8_t>(in.get(1)),
                               .state_pages = static_cast<std::uint8_t>(in.get(1)),
                               .targets = static_cast<std::uint8_t>(in.get(1)),
-                              .entry_words = static_cast<std::uint8_t>(in.get(1)),
+                              .entry_bytes = static_cast<std::uint8_t>(in.get(1)),
                               .recorded = in.get(8)};
 
     const auto fits = guest.first_page >= limits::card_first_page && guest.used_pages() <= guest.pages &&
                       guest.first_page + std::size_t{guest.pages} <= limits::card_first_page + limits::card_pages;
     const auto sized = guest.ring <= limits::card_ring && guest.state_pages <= limits::state_bytes / 4 &&
-                       guest.targets <= limits::targets && guest.entry_words >= 1 &&
-                       guest.entry_words <= limits::card_payload_words;
+                       guest.targets <= limits::targets && guest.entry_bytes >= 1 &&
+                       guest.entry_bytes <= limits::card_entry_bytes;
 
     if (!guest.hosts || !fits || !sized || (guest.recorded && !guest.ring))
         throw std::runtime_error("invalid guest class card layout");
@@ -691,11 +547,21 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             type.guest = read_guest(in);
 
         if (flags & 8) {
-            type.advertises = PackageIndex::Advertising{.period_ms = static_cast<std::uint32_t>(in.get(4)),
-                                                        .values = static_cast<std::uint8_t>(in.get(1))};
+            type.advertises = PackageIndex::Advertising{.period_ms = static_cast<std::uint32_t>(in.get(4)), .values = {}};
 
             if (!type.advertises->period_ms)
                 throw std::runtime_error("invalid package advertisement period");
+
+            for (auto values = in.get(1); values; --values) {
+                const PackageIndex::Advertising::Value value{.code = static_cast<std::uint32_t>(in.get(4)),
+                                                             .width = static_cast<std::uint8_t>(in.get(1)),
+                                                             .min = static_cast<std::uint32_t>(in.get(4))};
+
+                if (value.width != 1 && value.width != 2 && value.width != 4 && value.width != 6)
+                    throw std::runtime_error("invalid package advertised value");
+
+                type.advertises->values.push_back(value);
+            }
         }
 
         if (flags & 16)
@@ -735,7 +601,7 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         out.classes.push_back(std::move(type));
     }
 
-    // A class is heard only if it advertises; a responder hears its initiators, which are residents.
+    // A class is heard only if it advertises; a responder answers residents.
     for (const auto& type : out.classes) {
         for (const auto& heard : type.hears) {
             if (heard.class_index >= out.classes.size() || !out.classes[heard.class_index].advertises)
@@ -743,12 +609,8 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         }
 
         for (std::uint16_t index = 0; index < 32; ++index) {
-            const auto initiates = (type.initiators >> index) & 1;
-            const auto heard = std::any_of(type.hears.begin(), type.hears.end(),
-                                           [&](const auto& hearing) { return hearing.class_index == index; });
-
-            if (initiates && (index >= out.classes.size() || out.classes[index].guest || !heard))
-                throw std::runtime_error("package class responds to a class it does not hear");
+            if (((type.initiators >> index) & 1) && (index >= out.classes.size() || out.classes[index].guest))
+                throw std::runtime_error("package class responds to a class that is no resident");
         }
     }
 
@@ -816,26 +678,30 @@ inline void read_distances(RangedReader& in, PackageIndex& out) {
     }
 }
 
+inline void read_published(RangedReader& in, PackageIndex& out) {
+    for (auto count = in.get(1); count; --count) {
+        const PackageIndex::Published value{.code = static_cast<std::uint32_t>(in.get(4)),
+                                            .width = static_cast<std::uint8_t>(in.get(1))};
+
+        if ((value.width != 1 && value.width != 2 && value.width != 4 && value.width != 6) ||
+            (!out.published.empty() && out.published.back().code >= value.code))
+            throw std::runtime_error("invalid package published value");
+
+        out.published.push_back(value);
+    }
+}
+
 } // namespace detail
 
 /**
- * @brief Decode a version 4 package's index, passing over its code.
+ * @brief Decode a package's index, passing over its code.
  * @param reads If given, receives the number of source reads: the cost of decoding the index.
- * @throws std::runtime_error If the bytes are malformed, or "rebuild this game" for versions 1 to 3.
+ * @throws std::runtime_error If the bytes are malformed.
  */
 inline PackageIndex decode_package_index(const PackageSource& source, std::size_t* reads = nullptr) {
     detail::RangedReader in(source);
 
     if (in.get(1) != detail::package_magic)
-        throw std::runtime_error("unsupported Tet package");
-
-    const auto version = in.get(1);
-
-    if (version >= 1 && version < detail::indexed_package_version)
-        throw std::runtime_error("rebuild this game: package version " + std::to_string(version) +
-                                 " is no longer playable");
-
-    if (version != detail::indexed_package_version)
         throw std::runtime_error("unsupported Tet package");
 
     PackageIndex out;
@@ -860,13 +726,13 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto execution = in.get(1);
 
-    if (execution != static_cast<std::uint8_t>(Package::Execution::BayouJs) &&
-        execution != static_cast<std::uint8_t>(Package::Execution::Partial))
+    if (execution != static_cast<std::uint8_t>(PackageIndex::Execution::BayouJs) &&
+        execution != static_cast<std::uint8_t>(PackageIndex::Execution::Partial))
         throw std::runtime_error("unsupported package execution ABI");
 
-    out.execution = static_cast<Package::Execution>(execution);
+    out.execution = static_cast<PackageIndex::Execution>(execution);
 
-    if (out.execution == Package::Execution::Partial && out.reconciliation != Reconciliation::Never)
+    if (out.execution == PackageIndex::Execution::Partial && out.reconciliation != Reconciliation::Never)
         throw std::runtime_error("a game with a partial root reconciles nothing");
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
@@ -875,6 +741,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     detail::read_classes(in, out);
     detail::read_adapters(in, out);
     detail::read_distances(in, out);
+    detail::read_published(in, out);
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in Tet package");
@@ -887,17 +754,6 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
 inline PackageIndex decode_package_index(std::span<const std::uint8_t> bytes) {
     return decode_package_index(detail::span_source(bytes));
-}
-
-/**
- * @brief Check a package of any version before storing it: caches keep superseded versions.
- * @throws std::runtime_error If it is malformed.
- */
-inline void validate_package(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() >= 2 && bytes[1] >= detail::indexed_package_version)
-        decode_package_index(bytes);
-    else
-        decode_package(bytes);
 }
 
 } // namespace bricks::tet

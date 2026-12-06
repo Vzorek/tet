@@ -2,7 +2,6 @@
 
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/outbox.hpp"
-#include "bricks/tet/partial/transactions.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,24 +14,24 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A device's records in the device journal: `E` events, `B` events that begin a transaction, `C` merged runs of
- * tick firings, `L` timeline events applied, `A` a responder's answer to a transaction's offer, `O` an initiator's
- * outcome of one, `F` a responder's close of one, `D` a boot that abandoned the open transactions, `R` requests and `P`
- * snapshots.
+ * @brief A device's records in the device journal: `E` events, `C` runs of identical tick firings, `L` timeline events
+ * applied, `A` a responder's answer to a transaction's offer, `R` requests and `P` snapshots.
  *
- * An `E` holds an event's code and recorded words, an `L` a timeline event's number, type, the device's game time when
- * it applied it, and its data; neither carries a word count, their words run to the record's end. A `B` is an `E` that
- * also names the transaction its event begins, after the code: type, the event's sequence, counterpart and a u8 count of
- * data words. A `C` holds the session clock when it closed (it is a clock save), the periods it merged and one period's
- * firings, each a code, a word count and its recorded words. An `A` holds the offer (initiator, sequence, type, give-up
- * time), the verdict, the responder's own give-up time and the rule's words (the data, then the physical values it
- * read); an `O` the initiator's sequence and its `Ending`; an `F` the transaction and its `Ending`; a `D` only its kind.
- * So the records that open and end escrows (`B`, `A`, `O`, `F`, `D`) name them without replaying an event, and a boot
- * finds the escrows open at a `P` from the records before it. An `R` holds one request (sequence, type, data) and is
- * the only record pushed with `should_sync`. A `P` holds the device's own play (counters, the newest `C`'s clock and
- * state words: the apparent state, with no transaction tables, which are RAM only, and no LVar table). See
- * tet/docs/partial-root-games.md#local-state-and-journal, tet/docs/neighborhood-interactions.md#tick-merging and
- * #the-transaction-protocol.
+ * Every game value is written at its declared width, little endian, with no length and no word count: the class
+ * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
+ * tet/docs/state-layout.md#records describes. Protocol integers have fixed widths too, each the narrowest its range
+ * allows (tet/docs/state-layout.md#protocol-integers): event sequences, times and counters
+ * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds an event's code and its recorded
+ * values, an `L` a timeline event's number, type, the device's game time when it applied it, whether the class's
+ * reaction applied, and its data, then the physical values its reaction read, if it read them; the values of both run
+ * to the record's end. A `C` holds the periods it encodes and one period's firings to the record's end, each a code and
+ * its recorded values. An `A` holds the offer (initiator, sequence, type, give-up time), whether it was accepted, the
+ * responder's own give-up time and the rule's values (the data, then the physical values it read). An `R` holds one
+ * request (sequence, type, data bytes as they travel) and is the only record pushed with `should_sync`; one of type 0
+ * is a transaction part's ending
+ * (`Report`). A `P` holds the device's own play (counters and state bytes: the apparent state, with no transaction
+ * tables, which are RAM only, and no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
+ * tet/docs/neighborhood-interactions.md#tick-merging and #the-transaction-protocol.
  */
 struct LocalRecords {
     static constexpr std::uint8_t event_kind = 'E';
@@ -41,88 +40,65 @@ struct LocalRecords {
     static constexpr std::uint8_t snapshot_kind = 'P';
     static constexpr std::uint8_t run_kind = 'C';
     static constexpr std::uint8_t answer_kind = 'A';
-    static constexpr std::uint8_t outcome_kind = 'O';
-    static constexpr std::uint8_t close_kind = 'F';
-    static constexpr std::uint8_t abandon_kind = 'D';
-    static constexpr std::uint8_t begin_kind = 'B';
-    static constexpr std::uint8_t snapshot_version = 5;
     static constexpr std::size_t state_bytes = bayou::device_limits::state_bytes;
+    /// Widths of the protocol integers: event sequences, game times and counters of records.
+    static constexpr std::uint8_t number_width = 4;
+    /// A timeline number: the register holds fewer than 500 timeline events.
+    static constexpr std::uint8_t timeline_width = 2;
+    /// A `C`'s period count; a run closes at `max_periods`, and its ticks' merge bound keeps it
+    /// at 10 or fewer today.
+    static constexpr std::uint8_t period_width = 2;
+    static constexpr std::uint32_t max_periods = 0xffff;
     /// A record holds what one datagram carries; Chronicler's records may be larger (about 4 KiB on 4 KiB sectors).
     static constexpr std::size_t max_record_bytes = frame_bytes;
-    /// Words one record decodes to after its fixed fields; `device_limits::record_words`, which the build checks.
-    static constexpr std::size_t max_record_words = bayou::device_limits::record_words;
     /// Kind, sequence, type, then the data as they travel.
-    static constexpr std::size_t max_request_bytes = 1 + 5 + 1 + Outbox::max_data_bytes;
-    /// Kind, version, five counters, the clock and the state bytes.
-    static constexpr std::size_t max_snapshot_bytes = 2 + 6 * 5 + state_bytes;
+    static constexpr std::size_t max_request_bytes = 1 + request_sequence_width + 1 + Outbox::max_data_bytes;
+    /// Kind, the u32 sequence, the u16 timeline number and request count, then the state bytes.
+    static constexpr std::size_t max_snapshot_bytes =
+        1 + number_width + timeline_width + request_sequence_width + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
 
-    /// The transaction an event begins, as its escrow names it.
-    struct Begin {
-        std::uint8_t type = 0;
-        std::uint32_t sequence = 0; ///< The event's own sequence, which names the transaction.
-        DeviceId counterpart = 0;
-        std::span<const std::uint32_t> data{};
-    };
-
-    /// An `E` record, or a `B` record when the event begins a transaction.
     struct Event {
         std::uint8_t code = 0;
-        std::span<const std::uint32_t> words{};
-        std::optional<Begin> begin{};
+        std::span<const std::uint8_t> values{};
     };
 
     struct TimelineEvent {
         std::uint32_t number = 0;
         std::uint8_t type = 0;
         std::uint32_t game_time = 0;
-        std::span<const std::uint32_t> data{};
+        bool reacted = false; ///< Whether the class's reaction applied: replay runs it only then.
+        std::span<const std::uint8_t> data{};
     };
 
-    /// One firing of a merged run: its tick's code and recorded words.
+    /// One firing of a merged run: its tick's code and recorded values.
     struct Firing {
         std::uint8_t code = 0;
-        std::span<const std::uint32_t> words{};
+        std::span<const std::uint8_t> values{};
     };
 
-    /// A merged run: `count` periods, each the same `firings` in order.
+    /// A run: `count` periods, each the same `firings` in order.
     struct Run {
-        std::uint32_t clock = 0; ///< The session clock when it closed, a clock save; 0 if unknown.
         std::uint32_t count = 0;
         std::span<const Firing> firings{};
     };
 
-    /// A responder's answer to an offer: accepted or why not, and the words its rule ran with.
+    /// A responder's answer to an offer: accepted or not, and the values its rule ran with.
     struct Answer {
         DeviceId initiator = 0;
         std::uint32_t sequence = 0;
         std::uint8_t type = 0;
         std::uint32_t give_up = 0;  ///< The offer's: the initiator's game time to give up.
-        Verdict verdict = Verdict::Accepted;
+        bool accepted = false;
         std::uint32_t deadline = 0; ///< The responder's game time to give up its escrow.
-        std::span<const std::uint32_t> words{};
-    };
-
-    /// How an initiator's transaction `sequence` ended.
-    struct Outcome {
-        std::uint32_t sequence = 0;
-        Ending ending = Ending::Settled;
-    };
-
-    /// How a responder's escrow of transaction (`initiator`, `sequence`) ended.
-    struct Close {
-        DeviceId initiator = 0;
-        std::uint32_t sequence = 0;
-        Ending ending = Ending::Settled;
+        std::span<const std::uint8_t> values{};
     };
 
     struct Snapshot {
         std::uint32_t next_sequence = 1; ///< The next local event's sequence.
         std::uint32_t timeline_events = 0; ///< Timeline events applied.
         std::uint32_t made = 0;          ///< Requests made.
-        std::uint32_t clock = 0;         ///< The newest `C` record's clock before it, 0 if none.
-        std::uint32_t exchanges = 0;     ///< `A`, `O` and `F` records applied.
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
@@ -131,231 +107,146 @@ struct LocalRecords {
     /// An event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
     static std::span<const std::uint8_t> encode(const Event& event, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(event.begin ? begin_kind : event_kind) && writer.byte(event.code);
-
-        if (const auto& begin = event.begin) {
-            fits = fits && begin->data.size() <= 255 && writer.byte(begin->type) && writer.number(begin->sequence) &&
-                   writer.id(begin->counterpart) && writer.byte(static_cast<std::uint8_t>(begin->data.size()));
-
-            for (const auto word : begin->data)
-                fits = fits && writer.number(word);
-        }
-
-        for (const auto word : event.words)
-            fits = fits && writer.number(word);
-
-        return done(fits, out, writer.size());
+        writer.byte(event_kind);
+        writer.byte(event.code);
+        writer.bytes(event.values);
+        return done(writer.ok(), out, writer.size());
     }
 
     /// A run's bytes, into `out`; nothing if it exceeds one frame.
     static std::optional<std::span<const std::uint8_t>> encode(const Run& run, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = run.firings.size() <= 255 && writer.byte(run_kind) && writer.number(run.clock) &&
-                    writer.number(run.count) && writer.byte(static_cast<std::uint8_t>(run.firings.size()));
+        writer.byte(run_kind);
+        writer.value(run.count, period_width);
 
         for (const auto& firing : run.firings) {
-            fits = fits && firing.words.size() <= 255 && writer.byte(firing.code) &&
-                   writer.byte(static_cast<std::uint8_t>(firing.words.size()));
-
-            for (const auto word : firing.words)
-                fits = fits && writer.number(word);
+            writer.byte(firing.code);
+            writer.bytes(firing.values);
         }
 
-        if (!fits)
-            return std::nullopt;
-
-        return std::span<const std::uint8_t>(out).first(writer.size());
+        return run.firings.empty() ? std::nullopt : writer.written();
     }
 
     /// An answer's bytes, into `out`; nothing if it exceeds one frame.
     static std::optional<std::span<const std::uint8_t>> encode(const Answer& answer, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(answer_kind) && writer.id(answer.initiator) && writer.number(answer.sequence) &&
-                    writer.byte(answer.type) && writer.number(answer.give_up) &&
-                    writer.byte(static_cast<std::uint8_t>(answer.verdict)) && writer.number(answer.deadline);
-
-        for (const auto word : answer.words)
-            fits = fits && writer.number(word);
-
-        if (!fits)
-            return std::nullopt;
-
-        return std::span<const std::uint8_t>(out).first(writer.size());
-    }
-
-    static std::span<const std::uint8_t> encode(const Outcome& outcome, Bytes& out) {
-        bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        const auto fits = writer.byte(outcome_kind) && writer.number(outcome.sequence) &&
-                          writer.byte(static_cast<std::uint8_t>(outcome.ending));
-        return done(fits, out, writer.size());
-    }
-
-    static std::span<const std::uint8_t> encode(const Close& close, Bytes& out) {
-        bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        const auto fits = writer.byte(close_kind) && writer.id(close.initiator) && writer.number(close.sequence) &&
-                          writer.byte(static_cast<std::uint8_t>(close.ending));
-        return done(fits, out, writer.size());
+        writer.byte(answer_kind);
+        writer.value(answer.initiator, device_id_bytes);
+        writer.value(answer.sequence, number_width);
+        writer.byte(answer.type);
+        writer.value(answer.give_up, number_width);
+        writer.byte(answer.accepted ? 1 : 0);
+        writer.value(answer.deadline, number_width);
+        writer.bytes(answer.values);
+        return writer.written();
     }
 
     /// A timeline event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
     static std::span<const std::uint8_t> encode(const TimelineEvent& timeline_event, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(timeline_event_kind) && writer.number(timeline_event.number) &&
-                    writer.byte(timeline_event.type) && writer.number(timeline_event.game_time);
-
-        for (const auto word : timeline_event.data)
-            fits = fits && writer.number(word);
-
-        return done(fits, out, writer.size());
+        writer.byte(timeline_event_kind);
+        writer.value(timeline_event.number, timeline_width);
+        writer.byte(timeline_event.type);
+        writer.value(timeline_event.game_time, number_width);
+        writer.byte(timeline_event.reacted ? 1 : 0);
+        writer.bytes(timeline_event.data);
+        return done(writer.ok(), out, writer.size());
     }
 
     /// A request's bytes, into `out`.
     template <class Request> static std::span<const std::uint8_t> encode(const Request& request, Bytes& out) {
         bayou::detail::PacketWriter writer(out);
-        bool fits = writer.byte(request_kind) && writer.number(request.sequence) && writer.byte(request.type);
-
-        for (const auto byte : request.data)
-            fits = fits && writer.byte(byte);
-
-        return done(fits, out, writer.size());
+        writer.byte(request_kind);
+        writer.value(request.sequence, request_sequence_width);
+        writer.byte(request.type);
+        writer.bytes(request.data);
+        return done(writer.ok(), out, writer.size());
     }
 
     /// A snapshot's bytes, into `out`; nothing if they exceed it.
     static std::optional<std::span<const std::uint8_t>> encode(const Snapshot& snapshot, std::span<std::uint8_t> out) {
         bayou::detail::PacketWriter writer(out);
-        bool fits = writer.byte(snapshot_kind) && writer.byte(snapshot_version) &&
-                    writer.number(snapshot.next_sequence) && writer.number(snapshot.timeline_events) &&
-                    writer.number(snapshot.made) && writer.number(snapshot.clock) &&
-                    writer.number(snapshot.exchanges) && snapshot.state.size() <= state_bytes;
-
-        for (const auto byte : snapshot.state)
-            fits = fits && writer.byte(byte);
-
-        if (!fits)
-            return std::nullopt;
-
-        return std::span<const std::uint8_t>(out).first(writer.size());
+        writer.byte(snapshot_kind);
+        writer.value(snapshot.next_sequence, number_width);
+        writer.value(snapshot.timeline_events, timeline_width);
+        writer.value(snapshot.made, request_sequence_width);
+        writer.bytes(snapshot.state);
+        return snapshot.state.size() <= state_bytes ? writer.written() : std::nullopt;
     }
 
-    /**
-     * An `E` or `B` record's event; a `B`'s transaction data go into `data`, the words into `words`.
-     * @throws std::runtime_error If malformed.
-     */
-    static Event event(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words,
-                       std::span<std::uint32_t> data = {}) {
-        const auto begins = !bytes.empty() && bytes[0] == begin_kind;
-        bayou::detail::PacketReader reader(body(bytes, begins ? begin_kind : event_kind));
+    /// An `E` record's event; its values view `bytes`. @throws std::runtime_error If malformed.
+    template <class Game> static Event event(std::span<const std::uint8_t> bytes, const Game& game) {
+        bayou::detail::PacketReader reader(body(bytes, event_kind));
         Event out;
 
         if (!reader.byte(out.code))
             throw std::runtime_error("malformed event record");
 
-        if (begins) {
-            Begin begin;
-            std::uint8_t count = 0;
-
-            if (!reader.byte(begin.type) || !reader.number(begin.sequence) || !reader.id(begin.counterpart) ||
-                !reader.byte(count) || count > data.size())
-                throw std::runtime_error("malformed begin record");
-
-            for (std::size_t i = 0; i < count; ++i) {
-                if (!reader.number(data[i]))
-                    throw std::runtime_error("malformed begin record");
-            }
-
-            begin.data = data.first(count);
-            out.begin = begin;
-        }
-
-        out.words = rest(reader, words);
+        out.values = rest(reader, game.record_bytes(Game::Entry::Event, out.code));
         return out;
     }
 
     /**
-     * A `C` record's run: its firings go into `firings`, their words into `words`.
-     * @throws std::runtime_error If malformed or larger than the spans.
+     * A `C` record's run: its firings go into `firings`, their values view `bytes`.
+     * @throws std::runtime_error If malformed or larger than `firings`.
      */
-    static Run run(std::span<const std::uint8_t> bytes, std::span<Firing> firings, std::span<std::uint32_t> words) {
+    template <class Game>
+    static Run run(std::span<const std::uint8_t> bytes, const Game& game, std::span<Firing> firings) {
         bayou::detail::PacketReader reader(body(bytes, run_kind));
         Run out;
-        std::uint8_t count = 0;
-        bool ok = reader.number(out.clock) && reader.number(out.count) && reader.byte(count) && count <= firings.size() &&
-                  out.count != 0 && count != 0;
-        std::size_t used = 0;
+        bool ok = reader.value(out.count, period_width) && out.count != 0;
+        std::size_t count = 0;
 
-        for (std::size_t i = 0; ok && i < count; ++i) {
-            std::uint8_t length = 0;
-            ok = reader.byte(firings[i].code) && reader.byte(length) && used + length <= words.size();
+        for (; ok && reader.remaining() != 0; ++count) {
+            ok = count < firings.size() && reader.byte(firings[count].code);
+            const auto size = ok ? game.record_bytes(Game::Entry::Event, firings[count].code) : std::nullopt;
+            ok = size && *size <= reader.remaining();
 
-            for (std::size_t w = 0; ok && w < length; ++w)
-                ok = reader.number(words[used + w]);
-
-            if (!ok)
-                break;
-
-            firings[i].words = words.subspan(used, length);
-            used += length;
+            if (ok)
+                firings[count].values = reader.take(*size);
         }
 
-        if (!ok || !reader.done())
+        if (!ok || count == 0)
             throw std::runtime_error("malformed run record");
 
         out.firings = firings.first(count);
         return out;
     }
 
-    /// An `A` record's answer; its words go into `words`. @throws std::runtime_error If malformed.
-    static Answer answer(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words) {
+    /// An `A` record's answer; its values view `bytes`. @throws std::runtime_error If malformed.
+    template <class Game> static Answer answer(std::span<const std::uint8_t> bytes, const Game& game) {
         bayou::detail::PacketReader reader(body(bytes, answer_kind));
         Answer out;
-        std::uint8_t verdict = 0;
+        std::uint8_t accepted = 0;
 
-        if (!reader.id(out.initiator) || !reader.number(out.sequence) || !reader.byte(out.type) ||
-            !reader.number(out.give_up) || !reader.byte(verdict) ||
-            verdict > static_cast<std::uint8_t>(Verdict::Late) || !reader.number(out.deadline))
+        if (!reader.value(out.initiator, device_id_bytes) || !reader.value(out.sequence, number_width) ||
+            !reader.byte(out.type) || !reader.value(out.give_up, number_width) || !reader.byte(accepted) ||
+            accepted > 1 || !reader.value(out.deadline, number_width))
             throw std::runtime_error("malformed answer record");
 
-        out.verdict = static_cast<Verdict>(verdict);
-        out.words = rest(reader, words);
+        // The rule's values; the offer's data alone when the rule did not run (a late offer, a failed poll).
+        const auto values = game.record_bytes(Game::Entry::Respond, out.type);
+        out.accepted = accepted == 1;
+        out.values = rest(reader, !out.accepted && reader.remaining() != values
+                                      ? game.data_bytes(Game::Entry::Respond, out.type)
+                                      : values);
         return out;
     }
 
-    /// An `O` record's outcome. @throws std::runtime_error If malformed.
-    static Outcome outcome(std::span<const std::uint8_t> bytes) {
-        bayou::detail::PacketReader reader(body(bytes, outcome_kind));
-        Outcome out;
-        std::uint8_t ending = 0;
-
-        if (!reader.number(out.sequence) || !reader.byte(ending) || ending > 3 || !reader.done())
-            throw std::runtime_error("malformed outcome record");
-
-        out.ending = static_cast<Ending>(ending);
-        return out;
-    }
-
-    /// An `F` record's close. @throws std::runtime_error If malformed.
-    static Close close(std::span<const std::uint8_t> bytes) {
-        bayou::detail::PacketReader reader(body(bytes, close_kind));
-        Close out;
-        std::uint8_t ending = 0;
-
-        if (!reader.id(out.initiator) || !reader.number(out.sequence) || !reader.byte(ending) || ending > 3 ||
-            !reader.done())
-            throw std::runtime_error("malformed close record");
-
-        out.ending = static_cast<Ending>(ending);
-        return out;
-    }
-
-    /// An `L` record's timeline event; its data go into `words`. @throws std::runtime_error If malformed.
-    static TimelineEvent timeline_event(std::span<const std::uint8_t> bytes, std::span<std::uint32_t> words) {
+    /// An `L` record's timeline event; its data view `bytes`. @throws std::runtime_error If malformed.
+    template <class Game> static TimelineEvent timeline_event(std::span<const std::uint8_t> bytes, const Game& game) {
         bayou::detail::PacketReader reader(body(bytes, timeline_event_kind));
         TimelineEvent out;
+        std::uint8_t reacted = 0;
 
-        if (!reader.number(out.number) || !reader.byte(out.type) || !reader.number(out.game_time))
+        if (!reader.value(out.number, timeline_width) || !reader.byte(out.type) ||
+            !reader.value(out.game_time, number_width) || !reader.byte(reacted) || reacted > 1)
             throw std::runtime_error("malformed timeline event record");
 
-        out.data = rest(reader, words);
+        // A reaction's inputs, its game time in the record's; the data alone when it did not react.
+        out.reacted = reacted == 1;
+        out.data = rest(reader, out.reacted ? game.input_bytes(Game::Entry::Reaction, out.type)
+                                            : game.data_bytes(Game::Entry::Reaction, out.type));
         return out;
     }
 
@@ -363,20 +254,14 @@ struct LocalRecords {
     /// malformed.
     template <class Request = Outbox::Request> static Request request(std::span<const std::uint8_t> bytes) {
         bayou::detail::PacketReader reader(body(bytes, request_kind));
-        std::uint32_t sequence = 0;
-        std::uint8_t type = 0;
-        std::array<std::uint32_t, max_record_words> words{};
+        Request out;
 
-        if (!reader.number(sequence) || !reader.byte(type))
+        if (!reader.value(out.sequence, request_sequence_width) || !reader.byte(out.type) ||
+            reader.remaining() > Outbox::max_data_bytes)
             throw std::runtime_error("malformed request record");
 
-        auto out = Request::make(type, rest(reader, words));
-
-        if (!out)
-            throw std::runtime_error("malformed request record");
-
-        out->sequence = sequence;
-        return *out;
+        out.data.assign(bytes.end() - static_cast<std::ptrdiff_t>(reader.remaining()), bytes.end());
+        return out;
     }
 
     /// A `P` record's snapshot; its state views `bytes`. @throws std::runtime_error If malformed.
@@ -384,10 +269,9 @@ struct LocalRecords {
         const auto content = body(bytes, snapshot_kind);
         bayou::detail::PacketReader reader(content);
         Snapshot out;
-        std::uint8_t version = 0;
-        const bool ok = reader.byte(version) && version == snapshot_version && reader.number(out.next_sequence) &&
-                        reader.number(out.timeline_events) && reader.number(out.made) && reader.number(out.clock) &&
-                        reader.number(out.exchanges);
+        const bool ok = reader.value(out.next_sequence, number_width) &&
+                        reader.value(out.timeline_events, timeline_width) &&
+                        reader.value(out.made, request_sequence_width);
 
         if (!ok || reader.remaining() > state_bytes)
             throw std::runtime_error("malformed device snapshot");
@@ -411,15 +295,12 @@ struct LocalRecords {
         return bytes.subspan(1);
     }
 
-    static std::span<const std::uint32_t> rest(bayou::detail::PacketReader& reader, std::span<std::uint32_t> words) {
-        std::size_t count = 0;
+    /// The values to the record's end: `size` bytes.
+    static std::span<const std::uint8_t> rest(bayou::detail::PacketReader& reader, std::optional<std::size_t> size) {
+        if (!size || reader.remaining() != *size)
+            throw std::runtime_error("malformed partial-root journal record");
 
-        while (!reader.done()) {
-            if (count == words.size() || !reader.number(words[count++]))
-                throw std::runtime_error("malformed partial-root journal record");
-        }
-
-        return words.first(count);
+        return reader.rest();
     }
 };
 

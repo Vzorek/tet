@@ -23,7 +23,7 @@ constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {1, 2}, .authority = 0};
 constexpr std::uint32_t commit_timeout_ms = 20;
 constexpr auto application = bayou::game_application<generated::game>();
 using State = decltype(generated::game.initial);
-using Replica = bayou::Replica<State, bayou::WordPayload<1>, 2, 16, 2>;
+using Replica = bayou::Replica<State, std::array<std::uint8_t, 1>, 2, 16, 2>;
 using Journal = bayou::NativeJournal<2, 1, 2048>;
 using Scheduler = bayou::DeltaScheduler<2, 1, 1>;
 using Codec = bayou::PacketCodec<2, 1>;

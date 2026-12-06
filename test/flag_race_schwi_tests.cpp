@@ -412,10 +412,9 @@ struct Field {
     /// The timeline event numbers of resident `i`'s `L` records, in journal order.
     std::vector<std::uint32_t> applied(std::size_t i) {
         std::vector<std::uint32_t> out;
-        std::array<std::uint32_t, 64> words{};
         node(i).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] == partial::LocalRecords::timeline_event_kind)
-                out.push_back(partial::LocalRecords::timeline_event(bytes, words).number);
+                out.push_back(partial::LocalRecords::timeline_event(bytes, *node(i).game()).number);
 
             return true;
         });
@@ -427,7 +426,7 @@ struct Field {
         std::vector<partial::RootRecord> out;
         node(root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (partial::RootRecord::is(bytes))
-                out.push_back(partial::RootRecord::decode(bytes));
+                out.push_back(partial::RootRecord::decode(bytes, *node(root).game()));
 
             return true;
         });

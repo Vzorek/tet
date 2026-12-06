@@ -172,7 +172,7 @@ class Uplink final : public Airtime::Source {
     std::optional<Written> write(std::span<std::uint8_t> output, std::uint32_t first) const {
         bayou::detail::PacketWriter writer(output);
 
-        if (m_owner == 0 || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) || !writer.id(m_owner) ||
+        if (m_owner == 0 || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) || !writer.value(m_owner, device_id_bytes) ||
             !writer.number(first) || !writer.byte(0))
             return std::nullopt;
 

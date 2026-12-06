@@ -1,5 +1,6 @@
 #include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/game.hpp"
+#include "support/u32_game.hpp"
 #include "bricks/tet/bayou/replica.hpp"
 
 #include <array>
@@ -12,6 +13,7 @@
 namespace {
 
 namespace bayou = bricks::tet::bayou;
+namespace test = bricks::tet::test;
 using State = bayou::Game<3>::State;
 
 constexpr auto max_word = std::numeric_limits<std::uint32_t>::max();
@@ -54,8 +56,9 @@ constexpr std::array reordered{
                         .stable = {},
                         .captures = reordered_captures},
 };
-constexpr bayou::Game<3> game{.initial = *bayou::Game<3>::pack({0, 8, max_word}), .operations = operations};
-constexpr bayou::Game<3> reordered_game{.initial = {}, .operations = reordered};
+constexpr bayou::Game<3> game{
+    .initial = test::u32_state<3>({0, 8, max_word}), .operations = operations, .layout = test::u32_layout<3>};
+constexpr bayou::Game<3> reordered_game{.initial = {}, .operations = reordered, .layout = test::u32_layout<3>};
 
 static_assert(game.valid());
 static_assert(reordered_game.valid());
@@ -96,15 +99,20 @@ constexpr std::array bounded_operations{
                         .captures = {},
                         .reject_on_submit = true},
 };
-constexpr bayou::Game<3> bounded_game{
-    .initial = *bayou::Game<3>::pack({100, 10, 7}), .operations = bounded_operations, .bounds = field_bounds};
+constexpr bayou::Game<3> bounded_game{.initial = test::u32_state<3>({100, 10, 7}),
+                                      .operations = bounded_operations,
+                                      .bounds = field_bounds,
+                                      .layout = test::u32_layout<3>};
 static_assert(bounded_game.valid());
-static_assert(!bayou::Game<3>{
-    .initial = *bayou::Game<3>::pack({100, 4, 7}), .operations = bounded_operations, .bounds = field_bounds}
-                   .valid());
-static_assert(!bayou::Game<3>{.initial = *bayou::Game<3>::pack({100, 10, 7}),
+static_assert(!bayou::Game<3>{.initial = test::u32_state<3>({100, 4, 7}),
                               .operations = bounded_operations,
-                              .bounds = std::span{field_bounds}.first(2)}
+                              .bounds = field_bounds,
+                              .layout = test::u32_layout<3>}
+                   .valid());
+static_assert(!bayou::Game<3>{.initial = test::u32_state<3>({100, 10, 7}),
+                              .operations = bounded_operations,
+                              .bounds = std::span{field_bounds}.first(2),
+                              .layout = test::u32_layout<3>}
                    .valid());
 
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
@@ -154,7 +162,7 @@ void invalid_descriptors_are_rejected() {
     const auto rejects = [](std::span<const bayou::RandomCapture> descriptors, std::span<const bayou::Action> apply) {
         const std::array definitions{bayou::OperationDef{
             .code = 10, .predicates = {}, .apply = apply, .reconcile = {}, .stable = {}, .captures = descriptors}};
-        return !bayou::Game<3>{.initial = {}, .operations = definitions}.valid();
+        return !bayou::Game<3>{.initial = {}, .operations = definitions, .layout = test::u32_layout<3>}.valid();
     };
     require(rejects(bad_range, {}), "reversed bounds fail validation");
     require(rejects(duplicate, {}), "duplicate capture codes fail validation");
@@ -165,7 +173,7 @@ void invalid_descriptors_are_rejected() {
 
     const std::array definitions{bayou::OperationDef{
         .code = 10, .predicates = {}, .apply = {}, .reconcile = {}, .stable = {}, .captures = bad_range}};
-    const bayou::Game<3> invalid_game{.initial = {}, .operations = definitions};
+    const bayou::Game<3> invalid_game{.initial = {}, .operations = definitions, .layout = test::u32_layout<3>};
     std::array<std::uint32_t, 1> output{17};
     require(!invalid_game.capture_list(10, 12, output, context) && output[0] == 17,
             "invalid descriptor leaves list output unchanged");
@@ -176,15 +184,15 @@ void captured_actions_are_atomic() {
     require(!game.check(state, 10) && !game.apply(state, 10) && state == game.initial,
             "captured actions need an event identity");
     require(game.check(state, 10, context) && game.apply(state, 10, context) &&
-                state == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}),
+                state == test::u32_state<3>({0xff3e2d3e, 0, max_word}),
             "captured operands drive updates including clamped subtraction");
     require(!game.check(state, 11, context) && !game.apply(state, 11, context) && !game.reconcile(state, 11, context) &&
-                state == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}),
+                state == test::u32_state<3>({0xff3e2d3e, 0, max_word}),
             "overflow rolls back both apply and reconcile batches");
 }
 
 void replicas_use_the_origin_identity_during_replay() {
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<State, Payload, 2, 8, 1>;
     constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {101, 102}, .authority = 0};
     constexpr auto application = bayou::game_application<game>();
@@ -198,7 +206,7 @@ void replicas_use_the_origin_identity_during_replay() {
     require(follower.submit({10}, 0, {}, &remote) == bayou::Result::Applied, "follower submits the early event");
     require(authority.receive(*follower.operation(remote), 1) == bayou::Result::Applied,
             "authority receives the early event and reconciles");
-    require(follower.view() == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}) && authority.view() == follower.view(),
+    require(follower.view() == test::u32_state<3>({0xff3e2d3e, 0, max_word}) && authority.view() == follower.view(),
             "tentative apply and late reconciliation use the same capture");
 }
 
@@ -213,7 +221,7 @@ constexpr bayou::FieldValue scoped_draw(std::uint32_t owner) {
 }
 
 void root_operations_have_owner_scoped_draws() {
-    using Payload = bayou::WordPayload<1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<State, Payload, 2>;
     using Codec = bayou::PacketCodec<2, 1>;
     auto application = bayou::game_application<game>();
@@ -260,10 +268,10 @@ void bounds_apply_atomically_and_failed_submissions_preserve_sequence() {
     require(!bounded_game.check(state, 11) && !bounded_game.apply(state, 11) && !bounded_game.reconcile(state, 11) &&
                 state == bounded_game.initial,
             "out-of-bounds results discard the whole update");
-    require(bounded_game.apply(state, 10) && state == *bayou::Game<3>::pack({90, 5, 7}),
+    require(bounded_game.apply(state, 10) && state == test::u32_state<3>({90, 5, 7}),
             "clamped subtraction stops at the field minimum");
 
-    using Payload = std::array<std::uint32_t, 1>;
+    using Payload = std::array<std::uint8_t, 1>;
     using Replica = bayou::Replica<State, Payload, 1, 8, 1>;
     Replica replica({.epoch = 42, .members = {101}, .authority = 0}, 0, bayou::game_application<bounded_game>(),
                     {bayou::Lattice::Counter});
@@ -272,11 +280,11 @@ void bounds_apply_atomically_and_failed_submissions_preserve_sequence() {
                 replica.view() == bounded_game.initial,
             "out-of-bounds submission preserves the view and accepted identity");
     require(replica.submit({10}, 0, {}, &accepted) == bayou::Result::Applied && accepted.sequence == 1 &&
-                replica.view() == *bayou::Game<3>::pack({90, 5, 7}),
+                replica.view() == test::u32_state<3>({90, 5, 7}),
             "first accepted operation uses sequence one");
     require(replica.submit({10}, 0) == bayou::Result::Invalid, "failed predicate rejects a local submission");
     require(replica.submit({11}, 0, {}, &accepted) == bayou::Result::Applied && accepted.sequence == 2 &&
-                replica.view() == *bayou::Game<3>::pack({100, 5, 1}),
+                replica.view() == test::u32_state<3>({100, 5, 1}),
             "next accepted operation follows the first without a sequence gap");
 }
 

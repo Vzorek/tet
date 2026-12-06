@@ -25,7 +25,7 @@ constexpr std::uint32_t alpha_class = 0xaabbccdd;
 constexpr std::uint32_t beta_class = 0x12345678;
 constexpr DeltaTiming timing{.minimum_ms = 3, .heartbeat_ms = 20, .jitter_ms = 0};
 constexpr CommitPolicy immediate{.select = CommitPolicy::timeout_only, .timeout = 0};
-using Payload = WordPayload<1>;
+using Payload = std::array<std::uint8_t, 1>;
 using Store = Replica<unsigned, Payload, 2, 8>;
 using Link = OwnerLink<1>;
 using Envelope = LinkEnvelope<>;
@@ -39,10 +39,7 @@ constexpr Application<unsigned, Payload> app{
 };
 
 static_assert(link_datagram_bytes == max_datagram_bytes);
-static_assert(OwnerLink<25>::max_packet_bytes <= link_datagram_bytes);
-// With the link envelope, two members' operations of 277 words (and their word count) fit the datagram; 278 would not.
-static_assert(Envelope::header_bytes + PacketCodec<2, 277>::max_packet_bytes <= link_datagram_bytes);
-static_assert(Envelope::header_bytes + PacketCodec<2, 278>::max_operation_bytes > link_datagram_bytes);
+static_assert(OwnerLink<device_limits::payload_bytes>::max_packet_bytes <= link_datagram_bytes);
 
 std::span<const std::uint8_t> frame(Scratch& scratch, const Store::OperationType& operation, LinkAddress address,
                                     std::uint32_t epoch = alpha_epoch.epoch) {
@@ -66,7 +63,8 @@ void reject_mismatched_address_before_replay() {
     const auto valid = frame(scratch, second, {.owner = owner, .class_id = alpha_class});
     require(scratch[1] == 0x44 && scratch[4] == 0x11 && scratch[5] == 0xdd && scratch[8] == 0xaa,
             "numeric owner and class use a fixed little-endian wire representation");
-    for (std::size_t length = 0; length < valid.size(); ++length)
+    // The payload runs to the datagram's end, so only the transport's length frames its last byte.
+    for (std::size_t length = 0; length < valid.size() - 1; ++length)
         require(!link.receive(root, owner, 99, valid.first(length)), "truncated frame rejected");
 
     require(!link.receive(root, beta_epoch.members[1], 99, valid), "wrong physical sender rejected");
@@ -182,12 +180,12 @@ void reject_unusable_poll_inputs() {
 } // namespace
 
 /**
- * A full-root event's payload, 23 words, travels as its word count and its words up to the last that is not zero: it
- * round-trips whole or short, and a frame whose last carried word is zero, or that carries more words than the payload
- * holds, is refused.
+ * A full-root event's payload, 96 bytes, travels up to its last byte that is not zero and ends the packet: it
+ * round-trips whole or short, and a packet whose last byte is zero, or that carries more bytes than the payload holds,
+ * is refused.
  */
 void payloads_travel_trimmed() {
-    using Codec = PacketCodec<2, device_limits::payload_words>;
+    using Codec = PacketCodec<2, device_limits::payload_bytes>;
     using Record = Codec::Record;
     const Codec codec(alpha_epoch.epoch);
     Scratch scratch{};
@@ -206,28 +204,22 @@ void payloads_travel_trimmed() {
     record.payload[0] = 5;
     const auto small = round_trip(record);
 
-    for (std::size_t i = 0; i < device_limits::payload_words; ++i)
-        record.payload[i] = 0xffffffffu - static_cast<std::uint32_t>(i);
+    for (std::size_t i = 0; i < device_limits::payload_bytes; ++i)
+        record.payload[i] = static_cast<std::uint8_t>(0xff - i);
 
     const auto full = round_trip(record);
-    require(full == small + 5 * device_limits::payload_words - 1, "every further word costs its own bytes");
+    require(full == small + device_limits::payload_bytes - 1, "every further byte costs one byte");
 
-    // A last carried word of zero, or a word count past the payload, is no operation.
-    record.payload = {};
-    record.payload[0] = 5;
-    record.payload[1] = 0x55;
+    // A last carried byte of zero, or more bytes than the payload holds, is no operation.
     const auto size = *codec.encode(record, scratch);
     std::vector<std::uint8_t> bytes(scratch.begin(), scratch.begin() + size);
-    const std::array<std::uint8_t, 3> carried{2, 5, 0x55};
-    const auto at = std::search(bytes.begin(), bytes.end(), carried.begin(), carried.end()) - bytes.begin();
-    require(at < static_cast<std::ptrdiff_t>(size), "the count, then the carried words");
     require(codec.decode(bytes).has_value(), "as encoded it decodes");
-    bytes[at + 2] = 0;
-    require(!codec.decode(bytes), "a trailing zero word is refused");
-    bytes[at + 2] = 0x55;
-    bytes[at] = device_limits::payload_words + 1;
-    require(!codec.decode(bytes), "more words than the payload holds are refused");
-    std::cout << "payload " << device_limits::payload_words << " words: " << small << " B with one word, " << full
+    bytes.back() = 0;
+    require(!codec.decode(bytes), "a trailing zero byte is refused");
+    bytes.back() = 1;
+    bytes.push_back(1);
+    require(!codec.decode(bytes), "more bytes than the payload holds are refused");
+    std::cout << "payload " << device_limits::payload_bytes << " B: " << small << " B with one byte, " << full
               << " B whole\n";
 }
 

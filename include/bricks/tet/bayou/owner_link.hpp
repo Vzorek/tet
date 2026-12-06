@@ -79,8 +79,8 @@ struct LinkDatagram {
 // Each owner has a separate two-member epoch roster, with the root at
 // origin zero and the owner at origin one. The caller supplies that link's
 // store and one shared packet buffer.
-template <std::size_t Words, std::size_t DatagramBytes = link_datagram_bytes> class OwnerLink {
-    using Scheduler = DeltaScheduler<2, Words, 1>;
+template <std::size_t PayloadBytes, std::size_t DatagramBytes = link_datagram_bytes> class OwnerLink {
+    using Scheduler = DeltaScheduler<2, PayloadBytes, 1>;
     using Envelope = LinkEnvelope<DatagramBytes>;
     static_assert(Scheduler::max_packet_bytes <= Envelope::max_payload_bytes,
                   "Owner link records must fit one addressed datagram");

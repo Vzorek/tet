@@ -466,7 +466,7 @@ class Library {
         return out;
     }
 
-    /// Games and setups both begin with kind, version, str16 name and u32 revision; only that prefix is read.
+    /// Games and setups both begin with kind, str16 name and u32 revision; only that prefix is read.
     std::optional<std::uint64_t> newest(ObjectKind kind, const std::string& name) const {
         std::optional<std::pair<std::uint32_t, std::uint64_t>> best;
 
@@ -474,10 +474,10 @@ class Library {
             if (item.kind != kind)
                 continue;
 
-            const auto head = read(item.id, 0, 4);
+            const auto head = read(item.id, 0, 3);
             // A two-byte length always fits size_t.
-            const auto length = static_cast<std::size_t>(detail::Reader{.bytes = head, .offset = 2}.get(2));
-            const auto rest = read(item.id, 4, length + 4);
+            const auto length = static_cast<std::size_t>(detail::Reader{.bytes = head, .offset = 1}.get(2));
+            const auto rest = read(item.id, 3, length + 4);
             detail::Reader in{.bytes = rest, .offset = length};
             const std::pair candidate{static_cast<std::uint32_t>(in.get(4)), item.id};
             const auto same = name.size() == length && std::equal(name.begin(), name.end(), rest.begin());

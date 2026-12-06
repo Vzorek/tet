@@ -193,14 +193,13 @@ is the same for the root's own headless part, the loaded classes it replays the 
 through `Node`: four routers, trucks as device adapter card text, a crash and a win,
 with the root's replay of every router equal to the router's own state.
 
-Runtime tests read the v4 `package.bin` that CMake builds with the TypeScript CLI
+Runtime tests read the `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
 are the build's stable hashes, `0xf568ac3c` (season) and `0xdd0e9ae0` (team), and
 its player has a `generic` device adapter; `partial-counter` declares a minimal one, since a
 device needs a device adapter entry for its device type. `support/runtime_packages.hpp` also
-holds an independent v4 test encoder for variants (renamed, padded, extra
-device adapters, another environment initializer) and a v3 encoder, used only to check
-that superseded packages are refused.
+holds an independent test encoder for variants (renamed, padded, extra
+device adapters, another environment initializer).
 
 `partial_carrier_tests` needs no JS engine: the partial-root frames (`0xc0`–`0xc4`) round-trip,
 refuse truncated, trailing and non-canonical bytes, and fit one datagram at their worst;
@@ -224,23 +223,22 @@ gap that fires once at its latest period, a boot that makes up nothing, a false 
 journaled; the poll function polled only after the hardware's `update()`, once for two
 ticks of a period, values clamped to their ranges and recorded, a reaction's battery after
 its timeline event's data, replay with no hardware at all; a recharge tick bound to the nearest
-near charger; the physical, neighbor, own-state and run-control versions. These run with
+near charger. These run with
 merging off, one `E` per firing. With it on ([tick
 merging](../docs/neighborhood-interactions.md#tick-merging)): a released pack's drain and
 idle merged in RAM and closed as one `C` record at the 10 s bound, before a check's `E` and
-a timeline event's `L`, at the clock save (whose clock the `C` carries; a run of one period is its
-`E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
+a timeline event's `L` (a run of one period is its `E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
 idle that turns the advertised beam off journaled as events; a drain whose guard stops
 holding closing its run; a power cut that loses the firings since the last `C` and hands
 their sequences out again; and 12 seeds of 400 random steps (presses, a charger coming
-and going, checks, timeline events, clock saves, pauses) whose states and sequences equal those
+and going, checks, timeline events, pauses) whose states and sequences equal those
 of the same play unmerged at every step, and whose journals replay the same state.
 `ghostbuster_schwi_tests` plays the example over Schwi: packs drain, recharge at a
 charger, fire while a test holds the trigger, read a clamped battery, stop ticking for a
 10 s pause without making it up, and shield themselves from a storm warning when their
 battery holds. With a ghost, packs walk up to the charger and buy, one walks off before
 its offer is heard and loses its points at the give-up time, and a beaming pack traps the
-ghost's ectoplasm; the root keeps each side's report. It then measures a pack's journal
+ghost's ectoplasm; the root journals each side's report. It then measures a pack's journal
 over five minutes of play with its ticks merging and not.
 
 `partial_transaction_tests <ghostbuster/package.bin> <barter/package.bin> [seeds]` checks
@@ -250,17 +248,18 @@ protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the
 whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
 modes; a refusal; a restart after each record and an `A` torn at each of its first four
 flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;
-the responder table's duplicates, stale and busy answers and expiry; the escrow ring
-giving up its oldest; a snapshot carrying the tables; and a randomized property test (20
-seeds by default) of walking, loss, cut links and restarts. On the barter test game
+the responder table's duplicates, stale answers, silence when full and expiry; the escrow
+ring giving up its oldest; and snapshots written mid-transaction, which replay with no
+escrow. On the barter test game
 ([`ts/native/barter`](../ts/native/barter/game.ts): `swap`, doubling, and `sell`, loss,
 each with legs both ways) it checks
 [reservations](../docs/neighborhood-interactions.md#reservations) against the holders' own
 rules: a doubling give-up after the holder's rule filled the field loses nothing;
-`subtract` and a merged tick's `subtractClamped` stop at the reserve, equal in replay; a
-merged tick's `addClamped` stops at the maximum, and with an open swap at the maximum less
-the reserved room, equal in replay; a lost confirm in both modes; and a second property test in which the holders' rules add to
-and take from reserved fields. Every case counts the units on both sides, reserved units
+`subtract` cannot spend reserved units, and a merged tick whose `subtractClamped` or
+`addClamped` would clamp into a reservation is refused, equal in replay; a lost confirm in
+both modes. One randomized harness (20 seeds by default each) runs both games with
+walking, loss, cut links and restarts, the barter holders' rules adding to and taking from
+reserved fields. Every case counts the units on both sides, reserved units
 once: loss never doubles, doubling never loses.
 
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
@@ -291,7 +290,7 @@ full timeline exactly one datagram, malformed timelines refused), its spread bet
 (`timeline_flood`), and its budget: game events refused before the organizer's and a
 restart's reserve, then one more pause and resume (`timeline_budget`).
 
-`partial_js_tests` loads the golden partial-root runtime package (`fixtures/package-v4-partial-golden.hex`,
+`partial_js_tests` loads the golden partial-root runtime package (`fixtures/package-partial-golden.hex`,
 ABI 2, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
 partial-root entry points: recorded reads, LVar thresholds and contributions, requests, the
 root's rule and timeline events, a reaction's schedule, refusals and failures; see
@@ -311,11 +310,11 @@ offers only the concept's API: the device journal and the partial-root runtime c
 on it, so they reach for nothing past the concept.
 
 `package_tests` needs no JS engine. It decodes the golden package shared with the
-TypeScript build (`fixtures/package-v4-golden.hex`) and a hand-assembled one,
+TypeScript build (`fixtures/package-golden.hex`) and a hand-assembled one,
 rejects truncated, trailing, unsorted, duplicate and out-of-range packages and
 pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
-v3 setups and sessions and decodes a v2 setup, runs `validate_setup` over a table
+setups and sessions, runs `validate_setup` over a table
 with every problem code, checks that an ABI 2 header is ABI 1's with another ABI byte and
 that a 301-device setup is valid (no device limit), and checks the environment derivation's
 test vector.
@@ -354,15 +353,14 @@ with the runtime `partial` and `combat` packages:
 
 - An unassigned device reports `unassigned` without the game and runs no JS, yet
   still asks for the game. Unknown classes, missing device adapters, unused setup keys
-  and v2 setups report their reason and are not evaluated again in the same run.
-- A v3 package is refused with `rebuild this game` by a device and by the root.
+  report their reason and are not evaluated again in the same run.
 - Ranged loading: the heap peak while a device loads the partial-root package grows by
   less than 2 KiB when the package gains a 40,000-byte device adapter for another device type.
 - Missing session, setup and game are awaited one by one, evaluated only when
   the library changes, and the part loads when the last one arrives.
 - A bundle that throws fails the load; unrelated library activity does not run it
   again, and a new run is evaluated afresh.
-- The root refuses unknown classes and v2 setups, listing every problem, before
+- The root refuses unknown classes, listing every problem, before
   touching run control, also through `Device::load_session`; duplicate MACs are never stored.
 - A crash storing a new run's register (read-only host flash), and power cut at
   each write of a run switch: the previous run stays in force with its events, or

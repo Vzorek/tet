@@ -8,10 +8,11 @@ defineAdapter<typeof charger>(game => ({
       case "close": return game.events.close();
       case "open": return game.events.open();
       case "boost": return game.events.boost();
+      case "guard": return game.events.guard();
       default: return undefined;
     }
   },
   render() {
-    return `open=${game.state.open.get()} level=${game.state.level.get()}`;
+    return `open=${game.state.open.get()} level=${game.state.level.get()} warden=${game.state.warden.get()}`;
   },
 }));

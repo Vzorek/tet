@@ -14,7 +14,7 @@ import { partialGoldenSource } from "./partial-golden-source.js";
 // execution ABI 2 and the generated exports `rule`, `on`, `observe`, `message`, `contribute`, `lvar`, `request` and
 // `pushTimelineEvent`. The golden package is shared with the C++ tests (`package_tests`, `partial_js_tests`), which decode it and run
 // its classes.
-const golden = fileURLToPath(new URL("../../../test/fixtures/package-v4-partial-golden.hex", import.meta.url));
+const golden = fileURLToPath(new URL("../../../test/fixtures/package-partial-golden.hex", import.meta.url));
 /**
  * A plain JS device adapter: event codes are build order (celebrate 1, claim 2, pick 3, score 4); score's input is its
  * speed.
@@ -72,10 +72,10 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 
-  // Header: 'G', v4, name, revision, not pausable, partial root, ABI 2; no device limit follows.
+  // Header: 'G', name, revision, not pausable, partial root, ABI 2; no device limit follows.
   const name = "partial-golden";
-  assert.deepEqual([...bytes.subarray(0, 2)], [0x47, 4]);
-  const header = 2 + 2 + name.length + 4;
+  assert.equal(bytes[0], 0x47);
+  const header = 1 + 2 + name.length + 4;
   assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
   // Classes in name order: player is class 1, referee class 2. Each line below was checked against the source.
@@ -98,7 +98,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
     "api.observe(4, 1, 0, 4294967295, 3, 65538, 0, 0);",
     "api.observe(4, 2, 0, 4294967295, 1, 131075, 1, 0);");
   // The reaction to won: its data in capture-name order (tally, then team), then the game time its schedule uses.
-  has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 3);",
+  has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 1);",
     "api.recordTime(5);");
   // The claim it sends, then every timeline event of the package, whose timeline events it applies.
   has(player, "api.message(0, 1, 0, 1, 1);", "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);",

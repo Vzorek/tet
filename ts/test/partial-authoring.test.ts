@@ -278,18 +278,9 @@ export default definePackage({ classes: [root, p] });\n`);
   }
 });
 
-test("frame sizes are checked from declared ranges, with exact bytes (GAME1013), and record words (GAME1005)", async () => {
+test("frame sizes are checked from declared ranges, with exact bytes (GAME1013)", async () => {
   assert.deepEqual([0, 127, 128, 16_383, 16_384, 2 ** 21 - 1, 2 ** 21, 2 ** 28 - 1, 2 ** 28, 0xffff_ffff].map(varintBytes),
     [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
-  // A request of 255 u32 words takes 1,275 bytes, within the frame, and as many words as a record holds.
-  const asking = (words: number) => build(`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
-export const ask = root.request("ask", event.capture({ big: event.list(${words}, event.u32(0, 4294967295)) }), root.state.open.set(0));
-${player}export default definePackage({ classes: [root, player] });\n`);
-  assert.deepEqual(errors((await asking(255)).found).map(item => item.text), []);
-  // One more is a word too many, though the bytes would fit.
-  const [tooMany] = errors((await asking(256)).found);
-  assert.equal(tooMany.code, 1005);
-  assert.equal(tooMany.text, "Request \"ask\" records 256 words; a device's record holds at most 255");
   // A class's beacon: an index byte and a worst-case value per neighborhood field. A class has at most 32 scalar
   // fields, 19 + 32 × 6 = 211 bytes, so a beacon always fits the datagram.
   const fields = Array.from({ length: 32 }, (_, i) => `n${i}: neighborhood.number(0)`).join(", ");
@@ -297,16 +288,13 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
 export default definePackage({ classes: [crowd] });\n`);
   assert.deepEqual(errors(beacon.found).map(item => item.text), []);
 
-  // Request and timeline event data are event inputs, lists included, limited only by the frame.
+  // Request and timeline event data are event inputs, lists included, limited by the frame alone: at their widths 290
+  // u32 values take 1,160 bytes, which fit.
   const request = await build(`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
 export const told = root.timelineEvent("told", { big: event.list(290, event.u32(0, 4294967295)) });
 export const ask = root.request("ask", event.capture({ big: event.list(290, event.u32(0, 4294967295)) }), root.state.open.set(0));
 ${player}export default definePackage({ classes: [root, player] });\n`);
-  assert.deepEqual(errors(request.found).filter(item => item.code === 1013).map(item => [item.at.split("(")[0], item.text]), [
-    ["root.timelineEvent", 'Timeline event "told" in the timeline may take 1457 bytes (7 fixed + 1450 for its data); the timeline holds 1363 for game events.'],
-    ["root.timelineEvent", 'Timeline event "told" in a device\'s journal (L record) may take 1462 bytes (12 fixed + 1450 for its data); one radio frame holds 1447.'],
-    ["root.request", 'Request "ask" in a 0xc1 request frame may take 1470 bytes (20 fixed + 1450 for its data); one radio frame holds 1447.'],
-  ]);
+  assert.deepEqual(errors(request.found).filter(item => item.code === 1013 || item.code === 1005), []);
   // Past 32 names, as long as the frame holds them.
   const names = Array.from({ length: 40 }, (_, i) => `d${i}: event.u32(0, 1)`).join(", ");
   const many = await build(`const root = new DeviceClass("root", { state: object({ open: local.number(1) }) }, { singleton: true });
@@ -322,34 +310,34 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
     requests: [{ name: "ask", code: 1, captures: data(n), predicates: [], apply: [] }],
     package: { keys: [], environment: [], adapters: [], timelineEvents: [{ name: "tell", code: 1, data: data(n), once: false }] },
   });
-  // Request data ≤ 1,427 bytes (the device's 6-byte id in the header), a journal L record's data ≤ 1,435 (a timeline
-  // event's, ≤ 1,356, is the timeline's check). Each also says the timeline event cannot fit the timeline, whose game
-  // events share 1,363 bytes.
-  assert.deepEqual(frameProblems([game(285)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1432 bytes (7 fixed + 1425 for its data); the timeline holds 1363 for game events.',
+  // At 4 bytes a u32 value: request data ≤ 1,427 bytes (the device's 6-byte id in the header), a journal L record's
+  // data ≤ 1,438, a timeline event's ≤ 1,356, which the timeline's game events share.
+  assert.deepEqual(frameProblems([game(339)], "partial"), []);
+  assert.deepEqual(frameProblems([game(340)], "partial").map(item => item.message), [
+    'Timeline event "tell" in the timeline may take 1367 bytes (7 fixed + 1360 for its data); the timeline holds 1364 for game events.',
   ]);
-  assert.deepEqual(frameProblems([game(286)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1437 bytes (7 fixed + 1430 for its data); the timeline holds 1363 for game events.',
-    'Request "ask" in a 0xc1 request frame may take 1450 bytes (20 fixed + 1430 for its data); one radio frame holds 1447.',
+  assert.deepEqual(frameProblems([game(357)], "partial").map(item => item.message), [
+    'Timeline event "tell" in the timeline may take 1435 bytes (7 fixed + 1428 for its data); the timeline holds 1364 for game events.',
+    'Request "ask" in a 0xc1 request frame may take 1448 bytes (20 fixed + 1428 for its data); one radio frame holds 1447.',
   ]);
-  assert.deepEqual(frameProblems([game(288)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1447 bytes (7 fixed + 1440 for its data); the timeline holds 1363 for game events.',
-    'Timeline event "tell" in a device\'s journal (L record) may take 1452 bytes (12 fixed + 1440 for its data); one radio frame holds 1447.',
+  assert.deepEqual(frameProblems([game(360)], "partial").map(item => item.message), [
+    'Timeline event "tell" in the timeline may take 1447 bytes (7 fixed + 1440 for its data); the timeline holds 1364 for game events.',
+    'Timeline event "tell" in a device\'s journal (L record) may take 1449 bytes (9 fixed + 1440 for its data); one radio frame holds 1447.',
     'Request "ask" in a 0xc1 request frame may take 1460 bytes (20 fixed + 1440 for its data); one radio frame holds 1447.',
   ]);
-  // In a game with a full root a reaction must fit the 8-word slot (GAME1005).
-  const full = { ...game(7), requests: [] };
+  // In a game with a full root a reaction must fit a device's payload bytes (GAME1005).
+  const full = { ...game(24), requests: [] };
   const device: NativeGame = { classInfo: { name: "player", code: 2, singleton: false }, fields: [], targets: [], predicates: [],
     operations: [], reactions: [{ timelineEvent: 1, predicates: [], apply: [] }], package: full.package };
   assert.deepEqual(frameProblems([full, device], "full").map(item => [item.code, item.message]), [[1005,
-    'The reaction of player to "tell" is a history operation of 9 words (its code, the timeline event number and 7 data ' +
-    "words); in a game with a full root a slot holds 8."]]);
+    'The reaction of player to "tell" takes 100 B as a payload (96 B of data); a device accepts at most 96 B.']]);
+  const fits = { ...game(23), requests: [] };
+  assert.deepEqual(frameProblems([fits, { ...device, package: fits.package }], "full"), []);
   // A reaction that schedules records its game time too.
-  const six = { ...game(6), requests: [] };
+  const six = { ...game(23), requests: [] };
   const timed: NativeGame = { ...device, package: six.package, reactions: [{ timelineEvent: 1, predicates: [], apply: [], timed: true }] };
   assert.deepEqual(frameProblems([six, timed], "full").map(item => item.message), [
-    'The reaction of player to "tell" is a history operation of 9 words (its code, the timeline event number and 6 data ' +
-    "words, one its recorded game time); in a game with a full root a slot holds 8."]);
+    'The reaction of player to "tell" takes 100 B as a payload (92 B of data and its game time); a device accepts at most 96 B.']);
 });
 
 test("the frame budget is the firmware's datagram", async () => {
@@ -469,12 +457,12 @@ test("a partial-root package has no device limit: memory follows the LVar entrie
 
 test("the timeline budget's constants are run_control.hpp's", async () => {
   const header = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/run_control.hpp", import.meta.url)), "utf8");
-  for (const line of ["capacity = bayou::max_datagram_bytes - (2 + 4 * 8 + 2 + 8);", "boundary_bytes = 1 + 5;",
+  for (const line of ["capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 8);", "boundary_bytes = 1 + 5;",
     "restart_reserve = 3 * boundary_bytes;", "organizer_reserve = 2 * boundary_bytes;", "event_fixed_bytes = 1 + 5 + 1;"]) {
     assert.ok(header.includes(line), line);
   }
   assert.deepEqual([timelineBudget.capacity, timelineBudget.restartReserve, timelineBudget.organizerReserve,
-    timelineBudget.eventFixedBytes, timelineShare], [1403, 18, 12, 7, 1363]);
+    timelineBudget.eventFixedBytes, timelineShare], [1404, 18, 12, 7, 1364]);
 });
 
 test("the build reports the timeline's room and warns of overuse (GAME1015)", async () => {
@@ -483,7 +471,7 @@ test("the build reports the timeline's room and warns of overuse (GAME1015)", as
   // flag-race's "won" is proven once: the information line only.
   const once = await build(`${flagRace}export default definePackage({ classes: [referee, player] });\n`);
   assert.deepEqual(timeline(once.found), [[Message, 'The timeline holds at least 170 timeline events of the widest type, "won" ' +
-    "(8 bytes each), in 1363 bytes; each organizer pause and resume takes 12 of them."]]);
+    "(8 bytes each), in 1364 bytes; each organizer pause and resume takes 12 of them."]]);
 
   // A timeline event every claim may push has no bound: a warning at it.
   const root = `const root = new DeviceClass("root", { state: object({ n: local.number({ min: 0, max: 1000 }, 0) }) }, { singleton: true });
@@ -493,26 +481,26 @@ export const req = root.request("req", ask, sequence(root.state.n.add(1), scored
 ${player}export default definePackage({ classes: [root, player] });\n`);
   const unbounded = timeline(every.found);
   assert.equal(unbounded.length, 2);
-  assert.deepEqual(unbounded[0], [Message, 'The timeline holds at least 113 timeline events of the widest type, "scored" ' +
-    "(12 bytes each), in 1363 bytes; each organizer pause and resume takes 12 of them."]);
+  assert.deepEqual(unbounded[0], [Message, 'The timeline holds at least 124 timeline events of the widest type, "scored" ' +
+    "(11 bytes each), in 1364 bytes; each organizer pause and resume takes 12 of them."]);
   assert.equal(unbounded[1][0], Warning);
   assert.match(String(unbounded[1][1]), /^Timeline event "scored" may be pushed an unbounded number of times in one run \(.+\); once the timeline is full the root refuses further pushes and the game goes on without them\.$/);
 
   // Few fit: large data. Two of them, each proven once, may take more than the timeline holds together.
   const list = (n: number) => `event.list(${n}, event.u32(0, 4294967295))`;
-  const wide = await build(`${root}const asked = event.capture({ l: ${list(150)} });
-export const big = root.timelineEvent("big", { l: ${list(150)} }, { once: true });
-export const huge = root.timelineEvent("huge", { l: ${list(150)} }, { once: true });
+  const wide = await build(`${root}const asked = event.capture({ l: ${list(200)} });
+export const big = root.timelineEvent("big", { l: ${list(200)} }, { once: true });
+export const huge = root.timelineEvent("huge", { l: ${list(200)} }, { once: true });
 export const a = root.request("a", asked, root.state.n.atMost(0), sequence(root.state.n.set(1), big.push({ l: asked.l })));
 export const b = root.request("b", asked, root.state.n.atMost(0), sequence(root.state.n.set(1), huge.push({ l: asked.l })));
 ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(wide.found).map(item => item.text), []);
   assert.deepEqual(timeline(wide.found), [
-    [Message, 'The timeline holds at least 1 timeline events of the widest type, "big" (757 bytes each), in 1363 bytes; ' +
+    [Message, 'The timeline holds at least 1 timeline events of the widest type, "big" (807 bytes each), in 1364 bytes; ' +
       "each organizer pause and resume takes 12 of them."],
     [Warning, 'Only 1 timeline events of type "big" are guaranteed to fit the timeline (fewer than 16); ' +
       "once it is full the root refuses further pushes and the game goes on without them."],
-    [Warning, "The timeline events the root may push take up to 1514 bytes in one run; the timeline holds 1363, so the root " +
+    [Warning, "The timeline events the root may push take up to 1614 bytes in one run; the timeline holds 1364, so the root " +
       "may refuse some of them."],
   ]);
 });

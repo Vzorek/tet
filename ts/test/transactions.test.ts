@@ -280,24 +280,24 @@ test("the offer and the responder's A record must fit one frame", () => {
       data: Array.from({ length: data }, (_, i) => datum(`d${i}`)),
       ...(role === "responder" ? { respond: { predicates: [], apply: [], physical: physical(reads) } } : {}) }],
   });
-  assert.equal(partialFrames.offerFixedBytes + 4 * partialFrames.transactionWordBytes, 51, "four data words always fit an offer");
+  assert.equal(partialFrames.offerFixedBytes + 4 * 4, 45, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 24 fixed bytes and 5 a word: 284 words fit 1,447 bytes (1,444), 285 do not (1,449).
-  assert.deepEqual(frameProblems([side("responder", 4, 280)], "partial"), []);
-  const [problem] = frameProblems([side("responder", 4, 281)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1449 bytes \(24 fixed \+ 1425/);
+  // 21 fixed bytes and 4 a u32 value: 356 values fit 1,447 bytes (1,445), 357 do not (1,449).
+  assert.deepEqual(frameProblems([side("responder", 4, 352)], "partial"), []);
+  const [problem] = frameProblems([side("responder", 4, 353)], "partial");
+  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1449 bytes \(21 fixed \+ 1428/);
 });
 
-test("a responder hears its initiators, so they advertise", async () => {
+test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {
   const { games, errors } = await read(game(sale(`pack.registerEvent("buy", shop, present(shop), sale.start(shop));`,
     `onPart: "loss"`)));
   assert.deepEqual(errors, []);
-  const plan = neighborhoodPlan(games!);
-  // Classes: base 0, charger 1, ghost 2, pack 3. The pack binds chargers; the charger hears packs for the sale.
-  assert.deepEqual(plan.classes[1].listens.map(item => item.classIndex), [3]);
+  const plan = neighborhoodPlan(games!, () => true);
+  // Classes: base 0, charger 1, ghost 2, pack 3. The pack binds chargers, so chargers advertise; nobody hears packs.
+  assert.deepEqual(plan.classes[1].listens, []);
   assert.deepEqual(plan.classes[3].listens.map(item => item.classIndex), [1]);
-  assert.equal(plan.classes[3].advertise?.values, 1);
-  assert.equal(plan.classes[2].advertise, undefined);
+  assert.ok(plan.classes[1].advertise);
+  assert.equal(plan.classes[3].advertise, undefined);
 });
 
 test("generated logic: each side registers its part, its rules are entries, and the start is native", async () => {
@@ -307,7 +307,7 @@ sale.onFailed(pack.state.fails.add(1));
 ${buy}`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
-  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start, captureId: api.captureId };")));
+  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start };")));
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
   assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 1);", 4), [
     "  api.transaction(1, 1, 0, 30000, 1);",
@@ -323,7 +323,7 @@ ${buy}`)));
     "  api.captureDefinition(3, 1, 0, 255, 1, 1);",
   ]);
   assert.ok(initiator.includes("  api.recordTime(1);"));
-  assert.ok(initiator.includes("      n.start(1, n.captureId(1), [n.read(4)]);"));
+  assert.ok(initiator.includes("      n.start(1, n.capture(1, 0), [n.read(4)]);"));
   assert.deepEqual(tail(initiator, "    case 2:", 6), [
     "    case 2:", "      if (phase === 0) return true;", "      n.set(4, n.capture(1, 0));", "      return true;",
     "    case 3:", "      if (phase === 0) return true;",
@@ -347,13 +347,13 @@ ${buy}`)));
   ]);
 });
 
-/** Class entries of a v4 package: flags, the b5 mask and the logic. */
+/** Class entries of a package: flags, the b5 mask and the logic. */
 function packageClasses(bytes: Uint8Array) {
   const view = Buffer.from(bytes);
   let at = 0;
   const u = (width: 1 | 2 | 4) => { const value = view.readUIntLE(at, width); at += width; return value; };
   const str = (width: 1 | 2 | 4) => { const length = u(width); const text = view.toString("utf8", at, at + length); at += length; return text; };
-  assert.deepEqual([u(1), u(1)], [71, 4]);
+  assert.equal(u(1), 71);
   str(2); u(4); u(1); u(1); u(1); u(4);
   for (let keys = u(2); keys; --keys) {
     u(4); str(1); u(1); u(4); u(4);
@@ -363,7 +363,10 @@ function packageClasses(bytes: Uint8Array) {
   return Array.from({ length: u(2) }, () => {
     const name = str(2);
     const flags = u(1);
-    if (flags & 8) { u(4); u(1); }
+    if (flags & 8) {
+      u(4);
+      for (let values = u(1); values; --values) { u(4); u(1); u(4); }
+    }
     const heard = flags & 16 ? u(4) : 0;
     for (let i = 0; i < 32; ++i) if ((heard >>> i) & 1) u(4);
     const responds = flags & 32 ? u(4) : 0;
@@ -379,19 +382,12 @@ test("ghostbuster: sale and trap build; the package marks responders; starting e
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
-    const merges = new Map((result.verification ?? []).map(item => [`${item.deviceClass}.${item.operation}`, item.mergeable]));
-    assert.equal(merges.get("pack.buy"), false);
-    assert.equal(merges.get("ghost.release"), false);
-    assert.equal(merges.get("ghost.hit"), true);
-
-    // Classes: base 0, charger 1, ghost 2, pack 3. The charger responds to packs (sale), the pack to ghosts (trap), and
-    // each responder hears its initiators.
+    // Classes: base 0, charger 1, ghost 2, pack 3. The charger responds to packs (sale), the pack to ghosts (trap); a
+    // class hears only the classes it reads or binds.
     const classes = packageClasses(await readFile(join(out, "package.bin")));
     assert.deepEqual(classes.map(item => [item.name, item.flags & 32, item.responds]),
       [["base", 0, 0], ["charger", 32, 1 << 3], ["ghost", 0, 0], ["pack", 32, 1 << 2]]);
-    assert.equal(classes[1].heard, 1 << 3);
-    assert.equal(classes[3].heard, (1 << 1) | (1 << 2));
-    assert.ok(classes[2].flags & 8, "the ghost advertises, with no values, for the pack to hear it");
+    assert.deepEqual(classes.map(item => [item.heard, item.flags & 8]), [[0, 0], [0, 8], [1 << 3, 0], [1 << 1, 8]]);
 
     const files = await readdir(out);
     assert.ok(files.includes("adapter-ghost-generic.js"));
@@ -400,9 +396,9 @@ test("ghostbuster: sale and trap build; the package marks responders; starting e
     assert.deepEqual(lines("charger"), ["  api.transaction(1, 2, 0, 20000, 3);", "  api.leg(1, 2, 2, 10, 0);",
       "  api.leg(1, 2, 1, 100, 1);", "  api.respond(3, 1);"]);
     assert.deepEqual(lines("ghost"), ["  api.transaction(2, 1, 1, 20000, 3);", "  api.leg(2, 1, 1, 1, 1);",
-      "      n.start(2, n.captureId(1), []);"]);
+      "      n.start(2, n.capture(1, 0), []);"]);
     assert.deepEqual(lines("pack"), ["  api.transaction(1, 1, 0, 20000, 1);", "  api.leg(1, 1, 4, 10, 1);",
       "  api.leg(1, 1, 3, 100, 0);", "  api.transaction(2, 2, 1, 20000, 2);", "  api.leg(2, 2, 7, 1, 0);",
-      "  api.respond(9, 2);", "      n.start(1, n.captureId(1), []);"]);
+      "  api.respond(9, 2);", "      n.start(1, n.capture(1, 0), []);"]);
   } finally { await rm(out, { recursive: true, force: true }); }
 });

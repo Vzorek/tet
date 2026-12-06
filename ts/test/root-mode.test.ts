@@ -59,14 +59,14 @@ test("a merge action makes a package full: a game with a partial root refuses an
   assert.match(merged.header, /required_root = bricks::tet::RootType::Full/);
 });
 
-/** The root byte of a v4 runtime package: magic, version, name (u16 length), revision (u32), pause, root. */
+/** The root byte of a runtime package: magic, name (u16 length), revision (u32), pause, root. */
 async function packageRoot(project: string): Promise<"partial" | "full"> {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-class-"));
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
-    return bytes[2 + 2 + bytes.readUInt16LE(2) + 4 + 1] ? "full" : "partial";
+    return bytes[1 + 2 + bytes.readUInt16LE(1) + 4 + 1] ? "full" : "partial";
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 

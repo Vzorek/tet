@@ -15,6 +15,7 @@
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/radio/uplink.hpp"
 #include "bricks/tet/run.hpp"
+#include "bricks/tet/tick_run.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,9 +56,9 @@ class FullRun final : public Run {
   public:
     using Resident = RunResident;
 
-    /// A published value and its publisher's revision.
+    /// A published value, a device id field's whole, and its publisher's revision.
     struct Published {
-        std::uint32_t value = 0;
+        std::uint64_t value = 0;
         std::uint32_t revision = 0;
     };
 
@@ -225,6 +226,11 @@ class FullRun final : public Run {
     /// The root class's play on the root, or null.
     const partial::RootPlay* root() const {
         return m_root.get();
+    }
+
+    /// This device's class, whose layouts read its records; nothing before a run loads.
+    const bayou::SessionGame* game() const {
+        return m_game.get();
     }
 
     /// A device's timeline events applied so far.
@@ -396,7 +402,7 @@ class FullRun final : public Run {
             throw std::runtime_error("a game with a full root reads no neighborhood value");
         }
 
-        std::optional<std::uint32_t> global(std::uint32_t code) const override {
+        std::optional<std::uint64_t> global(std::uint32_t code) const override {
             const auto owner = m_run.singleton(code >> 16);
 
             if (!owner)
@@ -441,13 +447,8 @@ class FullRun final : public Run {
     using Period = std::span<const std::pair<std::uint64_t, std::size_t>>;
 
     /// An open run of merged tick firings: applied in RAM on `state`, one operation of the history when it closes.
-    struct Merge {
-        std::uint32_t first = 0;      ///< Game time of its first period.
-        std::uint32_t period = 0;     ///< Its ticks' period.
-        std::uint32_t span = 0;       ///< The longest game time it may span: the least `max_merge` of its ticks.
-        std::uint32_t count = 0;      ///< Periods merged.
+    struct Merge : TickRun<Payload> {
         bayou::TimePoint created = 0; ///< Session clock at its first period.
-        std::vector<Payload> firings; ///< One period's firings, in order, the same every period.
         State base{};                 ///< The view it opened on.
         State state{};                ///< The view with its firings applied.
     };
@@ -456,15 +457,11 @@ class FullRun final : public Run {
     /// no class and advertises nothing.
     class NoNeighbours final : public partial::StateCarrier::Directory {
       public:
-        std::optional<DeviceId> owner(std::uint64_t) const override {
-            return std::nullopt;
+        bool has(std::uint64_t) const override {
+            return false;
         }
 
         std::optional<std::size_t> class_of(DeviceId) const override {
-            return std::nullopt;
-        }
-
-        std::optional<std::uint32_t> neighborhood_code(DeviceId, std::uint8_t) const override {
             return std::nullopt;
         }
     };
@@ -671,6 +668,9 @@ class FullRun final : public Run {
         for (const auto& value : session.environment)
             run.environment.push_back({.key = value.code, .value = value.value});
 
+        if (index)
+            run.layout = index->published;
+
         // Global values carry the owner's game time at publishing (tet/docs/publications.md).
         run.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(run));
@@ -801,10 +801,10 @@ class FullRun final : public Run {
         m_start = external;
 
         // Before the histories, which then open none for the root class.
-        if (m_resident.is_root && m_game && m_game->abi() == static_cast<std::uint32_t>(Package::Execution::Partial))
+        if (m_resident.is_root && m_game && m_game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial))
             open_root_class(static_cast<std::uint32_t>(control.run), entries, external);
 
-        open_neighbors(static_cast<std::uint32_t>(control.run), session, setup, index, entries);
+        open_neighbors(static_cast<std::uint32_t>(control.run), setup, index, entries);
 
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];
@@ -868,8 +868,10 @@ class FullRun final : public Run {
             open_host(session, index, class_id - 1, control.run, owner_id);
         }
 
-        if (m_resident.is_root)
-            open_card_reports(index);
+        // Root: the view of every card, if the game has guest classes.
+        if (m_resident.is_root && std::any_of(index.classes.begin(), index.classes.end(),
+                                              [](const auto& type) { return type.guest.has_value(); }))
+            m_card_reports = std::make_unique<bayou::CardReports>(index);
 
         if (m_local)
             open_timeline_events();
@@ -931,7 +933,7 @@ class FullRun final : public Run {
                                                             partial::StateCarrier::Plan{});
         m_root = std::make_unique<partial::RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
         m_root->fits = [this](const partial::TimelineEvent& timeline_event) {
-            return m_device.fits(timeline_event.type, timeline_event.data);
+            return m_device.fits(timeline_event.type, m_root->args(timeline_event));
         };
         m_root->on_timeline_event = [this](const partial::TimelineEvent&) { push_timeline(m_now); };
 
@@ -958,7 +960,7 @@ class FullRun final : public Run {
      * its class advertises or hears; its bindings, ticks and physical reads. Owner ids are the histories'. Not for the
      * root class, which has no neighborhood values.
      */
-    void open_neighbors(std::uint32_t run, const Session& session, const Setup& setup, const PackageIndex& index,
+    void open_neighbors(std::uint32_t run, const Setup& setup, const PackageIndex& index,
                         const std::vector<const Setup::Entry*>& entries) {
         const auto* own = setup.find(m_resident.mac);
 
@@ -968,17 +970,6 @@ class FullRun final : public Run {
         const auto own_class = *index.find_class(own->class_name);
         const auto plan = partial::carrier_plan(index, own_class, setup, m_resident.mac, m_resident.device_type);
         m_roster = std::make_unique<partial::Roster>(setup, &index);
-
-        // The root already holds the other classes' engines; a device loads each heard class once, one at a time.
-        for (const auto& heard : index.classes[own_class].hears) {
-            const auto class_id = static_cast<std::uint32_t>(heard.class_index + 1);
-
-            if (heard.class_index != own_class && m_classes && m_classes->contains(class_id))
-                m_roster->learn(index.classes[heard.class_index].name, m_classes->at(class_id));
-        }
-
-        m_roster->learn_heard(index, m_library.package_code(session.game), own_class);
-        m_roster->learn(own->class_name, *m_game);
         m_neighbors = std::make_unique<partial::StateCarrier>(m_resident.random, *m_roster,
                                                               std::span<const partial::LvarTable::Slot>{}, plan);
 
@@ -1079,11 +1070,11 @@ class FullRun final : public Run {
 
     /**
      * Plays one period's ticks in RAM (tet/docs/neighborhood-interactions.md#tick-merging). The firings its history
-     * would admit extend the open run when they are its next period, with its firings and recorded words, within its
+     * would admit extend the open run when they are its next period, with its firings and recorded values, within its
      * merge bound and on the view it opened on; otherwise the open run closes and they open a new one. A period in
      * which none applies closes the run. False, the period played as events, if a firing that applies may not merge:
-     * the verifier did not allow it, it changes an advertised or a global value, its ticks' periods differ, or a run
-     * of them would not fit one operation.
+     * it changes an advertised or a global value, its ticks' periods differ, or a run of them would not fit one
+     * operation.
      */
     bool merge(Period ticks, std::uint32_t game_time, bayou::TimePoint now) {
         if (m_merge && m_merge->base != m_local->replica().view())
@@ -1111,7 +1102,7 @@ class FullRun final : public Run {
             if (!payload || !m_game->applies(after, *payload, {}))
                 continue;
 
-            if (!tick.mergeable || (period != 0 && tick.period != period) || outward(candidate, after))
+            if ((period != 0 && tick.period != period) || outward(candidate, after))
                 return false;
 
             candidate = after;
@@ -1125,23 +1116,18 @@ class FullRun final : public Run {
             return true;
         }
 
-        const auto extends = m_merge && m_merge->firings == firings && m_merge->period == period &&
-                             game_time == m_merge->first + std::uint64_t{m_merge->count} * period &&
-                             std::uint64_t{m_merge->count + 1} * period <= m_merge->span;
-
-        if (!extends) {
+        if (!m_merge || !m_merge->extends(firings, period, game_time)) {
             close();
 
             // The closed run replayed other than in RAM, or a run of these would not fit: they are events.
             if (m_local->replica().view() != start || !m_game->merged(2, period, now, firings))
                 return false;
 
-            m_merge = Merge{.first = game_time,
-                            .period = period,
-                            .span = span,
-                            .created = now,
-                            .firings = std::move(firings),
-                            .base = m_local->replica().view()};
+            m_merge.emplace();
+            static_cast<TickRun<Payload>&>(*m_merge) = {
+                .first = game_time, .period = period, .span = span, .firings = std::move(firings)};
+            m_merge->created = now;
+            m_merge->base = m_local->replica().view();
         }
 
         ++m_merge->count;
@@ -1182,13 +1168,13 @@ class FullRun final : public Run {
 
         if (run.count == 1) {
             for (const auto& firing : run.firings)
-                m_local->submit(firing, run.created, run.first);
+                m_local->submit(firing, run.created, static_cast<std::uint32_t>(run.first));
 
             return;
         }
 
         if (const auto payload = m_game->merged(run.count, run.period, run.created, run.firings))
-            m_local->submit(*payload, run.created, run.first);
+            m_local->submit(*payload, run.created, static_cast<std::uint32_t>(run.first));
     }
 
     /// Device: its own neighborhood fields, as its history's view holds them, on its advertisement; the view's
@@ -1198,25 +1184,34 @@ class FullRun final : public Run {
             return;
 
         const auto& view = m_local->replica().view();
-        std::array<partial::StateFrame::Value, partial::StateFrame::max_values> values{};
-        std::size_t count = 0;
+        std::array<std::uint8_t, partial::StateFrame::max_beacon_bytes> values{};
+        std::uint16_t size = 0;
 
-        for (std::size_t i = 0; i < m_game->field_count() && count < values.size(); ++i) {
-            if (m_game->field(i).scope == bayou::FieldScope::Neighborhood)
-                values[count++] = {.index = static_cast<std::uint8_t>(i), .value = m_game->value(view, i)};
+        // The class's neighborhood fields in field order at their widths, as the package lists them.
+        for (std::size_t i = 0; i < m_game->field_count(); ++i) {
+            if (m_game->field(i).scope != bayou::FieldScope::Neighborhood)
+                continue;
+
+            const auto width = m_game->placement(i).width;
+            bayou::store_value(values, {.offset = size, .width = width}, m_game->value(view, i));
+            size = static_cast<std::uint16_t>(size + width);
         }
 
-        m_neighbors->beacon(m_local->replica().publication_revision(), std::span(values).first(count));
+        m_neighbors->beacon(m_local->replica().publication_revision(), std::span(values).first(size));
     }
 
     /// Device: timeline events this device has not applied, from where its own history stands.
     void open_timeline_events() {
-        const auto words = partial::timeline_event_words(*m_game);
+        auto data_bytes = partial::timeline_event_bytes(*m_game);
+        bool declared = false;
 
-        if (!partial::has_timeline_events(words))
+        for (std::uint32_t type = 1; type <= TimelineEntry::last_game_type; ++type)
+            declared = declared || data_bytes(static_cast<std::uint8_t>(type));
+
+        if (!declared)
             return;
 
-        m_timeline.open(timeline_events(), words,
+        m_timeline.open(timeline_events(), std::move(data_bytes),
                         [this](const partial::TimelineEvent& timeline_event, std::uint32_t game_time) {
                             return apply_timeline_event(timeline_event, game_time);
                         });
@@ -1239,16 +1234,6 @@ class FullRun final : public Run {
         }
 
         m_host = std::move(host);
-    }
-
-    void open_card_reports(const PackageIndex& index) {
-        std::vector<std::uint32_t> hosts;
-
-        for (const auto& type : index.classes)
-            hosts.push_back(type.guest ? type.guest->hosts : 0);
-
-        if (std::any_of(hosts.begin(), hosts.end(), [](auto mask) { return mask != 0; }))
-            m_card_reports = std::make_unique<bayou::CardReports>(std::move(hosts));
     }
 
     void collect_card_reports() {

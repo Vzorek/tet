@@ -170,23 +170,6 @@ void unassigned_devices_need_no_game(const Packages& packages) {
             "the arriving game changes nothing");
 }
 
-/// A version 2 setup, as saved before setup keys: one entry with a string choice.
-std::vector<std::uint8_t> legacy_setup(const std::string& game) {
-    std::vector<std::uint8_t> out{'S', 2};
-    tet::detail::put_string(out, "lineup", 2);
-    tet::detail::put(out, 1, 4);
-    tet::detail::put_string(out, game, 2);
-    tet::detail::put_count(out, 1);
-    tet::detail::put(out, player_mac, 8);
-    tet::detail::put_string(out, "player", 2);
-    tet::detail::put_count(out, 1);
-    tet::detail::put_string(out, "team", 2);
-    tet::detail::put_string(out, "red", 2);
-    tet::detail::put_count(out, 0);
-    tet::detail::put_count(out, 0);
-    return out;
-}
-
 void invalid_assignments_do_not_run(const Packages& packages) {
     const auto game = tet::object_id(packages.partial);
     const auto check = [&](const std::vector<std::uint8_t>& setup_bytes, const std::string& device_type,
@@ -215,7 +198,6 @@ void invalid_assignments_do_not_run(const Packages& packages) {
     check(entry("ghost"), "generic", "unknown class ghost");
     check(entry("player"), "door", "class player has no device adapter for door");
     check(entry("player", {{.key = 9, .value = 1}}), "generic", "class player does not use setup key 9");
-    check(legacy_setup(packages.partial_name), "generic", "re-save setup: version 2 setups predate numeric setup keys");
 }
 
 void missing_objects_are_retried(const Packages& packages) {
@@ -261,11 +243,11 @@ void legacy_partial_packages_are_refused(const Packages& packages) {
         told.push_back({error, run});
     };
     auto legacy = packages.partial;
-    const auto abi = 2 + 2 + packages.partial_name.size() + 4 + 2;
+    const auto abi = 1 + 2 + packages.partial_name.size() + 4 + 2;
     require(legacy[abi] == 2, "the partial-root package is built for the partial-root runtime");
 
     legacy[abi] = 1;
-    require(tet::decode_package_index(legacy).execution != tet::Package::Execution::Partial, "an ABI 1 index");
+    require(tet::decode_package_index(legacy).execution != tet::PackageIndex::Execution::Partial, "an ABI 1 index");
 
     const auto setup_bytes =
         tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "player"}}));
@@ -311,29 +293,6 @@ void deterministic_failures_wait_for_another_run(const Packages& packages) {
             "a new run is evaluated again");
 }
 
-/// A version 3 package still decodes from the cache, but no session plays it.
-void superseded_packages_must_be_rebuilt(const Packages& packages) {
-    const auto old = tet::test::encode_version3(tet::test::decode_spec(packages.partial));
-    const auto name = tet::decode_package(old).name;
-    const std::string rebuild = "rebuild this game: package version 3 is no longer playable";
-
-    Resident resident(player_mac);
-    const auto game = resident.put(old);
-    const auto setup = resident.put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
-    const auto session =
-        resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
-    resident.follow(1, session, 1);
-    require(resident.node->status() == Status::Failed && resident.node->problem() == rebuild, "a resident refuses it");
-
-    Flash flash;
-    Node root(flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; });
-    root.library().put(old);
-    const auto root_setup =
-        root.library().put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
-    require(!root.can_host(game), "the root does not offer it");
-    require(refusal([&] { root.create_session(root_setup, 0); }) == rebuild, "and creates no session of it");
-}
-
 /**
  * A resident reads the package index and then only its class's logic and device adapter, never the whole package. A
  * 40 KiB device adapter for another device type therefore costs it no RAM while loading.
@@ -374,21 +333,17 @@ void the_root_validates_setups(const Packages& packages) {
     const auto items = root.library().items().size();
     const auto ghost =
         root.library().put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "ghost"}})));
-    const auto legacy = root.library().put(legacy_setup(packages.partial_name));
 
     require(refusal([&] { root.create_session(ghost, 0); }) ==
                 "invalid setup: device 00000000002c: unknown class ghost",
             "an unknown class is refused");
-    require(refusal([&] { root.create_session(legacy, 0); }) ==
-                "invalid setup: re-save setup: version 2 setups predate numeric setup keys",
-            "a setup saved before setup keys is refused");
     require(refusal([&] {
                 root.library().put(tet::encode(lineup(
                     packages.partial_name, 3,
                     {{.mac = player_mac, .class_name = "player"}, {.mac = player_mac, .class_name = "player"}})));
             }) == "device listed twice in a setup",
             "a setup listing a device twice is never stored");
-    require(root.library().items().size() == items + 2, "a refused setup creates no session");
+    require(root.library().items().size() == items + 1, "a refused setup creates no session");
 
     const auto stored =
         root.library().put(tet::encode(tet::Session{.nonce = 9, .game = game, .setup = ghost, .root = root_mac}));
@@ -677,7 +632,6 @@ int main(int argc, char** argv) {
     legacy_partial_packages_are_refused(packages);
     deterministic_failures_wait_for_another_run(packages);
     the_root_validates_setups(packages);
-    superseded_packages_must_be_rebuilt(packages);
     loading_reads_only_the_needed_code(packages);
     reloads_and_switches_keep_identities(packages);
     power_cuts_during_a_run_switch(packages);

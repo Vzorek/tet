@@ -21,10 +21,11 @@ enum class Distance : std::uint8_t { Touch, Near, Far };
 
 /**
  * @brief The neighbors a resident hears, in RAM only: per 6-byte id its class, when it was last heard, its smoothed
- * signal strength and distance, and its latest advertised values.
+ * signal strength and distance, and its latest beacon, the bytes as it sent them.
  *
  * Sized once when the run opens, from the setup (`Plan`): one entry per device of the classes this resident's class
- * hears, each with room for the most values one of them advertises. When it is full, the neighbor heard longest ago
+ * hears, each with room for the largest beacon of one of them. A value is read from a beacon at its placement: the
+ * package lists each class's advertised values in beacon order with their widths. When it is full, the neighbor heard longest ago
  * makes room, and is entered again when it is heard again. A neighbor is present until its class's leave time passes
  * without an advertisement; frames of classes not in the plan are ignored. Each owner's latest advertisement replaces
  * its earlier one (a larger sequence wins; the same sequence only says it is still there). See
@@ -38,31 +39,46 @@ class Neighborhood {
         std::int8_t near = -70;  ///< At or above it, near; below it, far.
     };
 
+    using Field = PackageIndex::Advertising::Value;
+
     /// What this resident's class hears, sized from the setup.
     struct Plan {
-        std::size_t capacity = 0;            ///< Neighbors held: the setup's devices of the classes heard.
-        std::size_t width = 0;               ///< Values per neighbor: the most one class heard advertises.
-        std::vector<std::uint32_t> leave_ms; ///< By class index: the leave time, or 0 for a class not heard.
+        std::size_t capacity = 0;                ///< Neighbors held: the setup's devices of the classes heard.
+        std::vector<std::uint32_t> leave_ms;     ///< By class index: the leave time, or 0 for a class not heard.
+        std::vector<std::vector<Field>> fields;  ///< By class index: what a class heard advertises, in beacon order.
         Thresholds thresholds{};
+
+        /// Bytes of a beacon of class `class_index`.
+        std::size_t beacon_bytes(std::size_t class_index) const {
+            std::size_t out = 0;
+
+            for (std::size_t i = 0; class_index < fields.size() && i < fields[class_index].size(); ++i)
+                out += fields[class_index][i].width;
+
+            return out;
+        }
+
+        /// Bytes per neighbor: the largest beacon of a class heard.
+        std::size_t width() const {
+            std::size_t out = 0;
+
+            for (std::size_t i = 0; i < fields.size(); ++i)
+                out = std::max(out, beacon_bytes(i));
+
+            return out;
+        }
     };
 
-    /// A neighborhood field's value in an advertisement, by field code (owner class × 65536 + field).
-    struct Value {
-        std::uint32_t code = 0;
-        std::uint32_t value = 0;
-    };
-
+    /// Ids and the wider numbers are `Packed`, so an entry takes 26 B, not 32.
     struct Neighbor {
-        DeviceId owner = 0;
-        std::uint32_t sequence = 0; ///< Of the advertisement its values come from.
-        std::uint64_t heard_ms = 0; ///< Device clock of the last advertisement heard.
+        PackedId owner = 0;
+        Packed<std::uint32_t> sequence = 0; ///< Of the advertisement its values come from.
+        Packed<std::uint64_t> heard_ms = 0; ///< Device clock of the last advertisement heard.
         std::int16_t signal = 0;    ///< Smoothed signal strength in 1/16 dBm, once `measured`.
         std::uint16_t visit = 0; ///< Which time it entered: a new number each time, so a binding notices it re-entered.
         std::uint8_t class_index = 0;
-        std::uint8_t count = 0; ///< Values held.
         Distance distance = Distance::Far;
-        bool measured : 1 = false; ///< Whether any of its frames came with a signal strength.
-        bool gone : 1 = false;     ///< Whether `version` has counted it leaving (a bit, so an entry stays 24 bytes).
+        bool measured = false; ///< Whether any of its frames came with a signal strength.
     };
 
     /// Change in dB past a threshold before the distance changes, either way, so a neighbor standing at a threshold
@@ -71,9 +87,11 @@ class Neighborhood {
     /// Each frame moves the smoothed signal strength `1 / smoothing` of the way to its own.
     static constexpr int smoothing = 4;
 
-    /// RAM of a table of `capacity` neighbors of `width` values: what the device type's budget bounds.
+    static_assert(sizeof(Neighbor) == 26);
+
+    /// RAM of a table of `capacity` neighbors with beacons of `width` bytes: what the device type's budget bounds.
     static constexpr std::size_t bytes(std::size_t capacity, std::size_t width) {
-        return capacity * (sizeof(Neighbor) + width * sizeof(Value));
+        return capacity * (sizeof(Neighbor) + width);
     }
 
     /// Entered: first heard, or heard again after leaving or being dropped. Newer: the advertisement replaced its
@@ -82,9 +100,9 @@ class Neighborhood {
 
     Neighborhood() = default;
 
-    explicit Neighborhood(Plan plan) : m_plan(std::move(plan)), m_versions(m_plan.leave_ms.size()) {
+    explicit Neighborhood(Plan plan) : m_plan(std::move(plan)), m_width(m_plan.width()) {
         m_neighbors.reserve(m_plan.capacity);
-        m_values.resize(m_plan.capacity * m_plan.width);
+        m_beacons.resize(m_plan.capacity * m_width);
     }
 
     /// Whether this resident's class hears any class at all; if not, it keeps no table.
@@ -98,12 +116,13 @@ class Neighborhood {
     }
 
     /**
-     * Takes `owner`'s advertisement with local sequence `sequence`, heard at `now` with signal strength `rssi` in dBm,
-     * if the radio measured one. `owner` plays class `class_index`.
+     * Takes `owner`'s advertisement with local sequence `sequence` and beacon `beacon`, heard at `now` with signal
+     * strength `rssi` in dBm, if the radio measured one. `owner` plays class `class_index`; a beacon that is not that
+     * class's size is ignored.
      */
-    Heard hear(DeviceId owner, std::size_t class_index, std::uint32_t sequence, std::span<const Value> values,
+    Heard hear(DeviceId owner, std::size_t class_index, std::uint32_t sequence, std::span<const std::uint8_t> beacon,
                std::optional<std::int8_t> rssi, std::uint64_t now) {
-        if (!leave_ms(class_index) || !m_plan.capacity)
+        if (!leave_ms(class_index) || !m_plan.capacity || beacon.size() != m_plan.beacon_bytes(class_index))
             return Heard::Ignored;
 
         auto* known = entry(owner);
@@ -120,73 +139,34 @@ class Neighborhood {
                         .sequence = sequence,
                         .visit = ++m_visits,
                         .class_index = static_cast<std::uint8_t>(class_index)};
-            changed(class_index);
         }
 
-        const auto distance = neighbor.distance;
         measure(neighbor, rssi);
         neighbor.heard_ms = now;
-
-        if (neighbor.distance != distance && !entered)
-            changed(class_index);
 
         if (known && sequence == neighbor.sequence && !entered)
             return Heard::Same;
 
-        const auto count = static_cast<std::uint8_t>(std::min(values.size(), m_plan.width));
-        const auto held = slots(neighbor).first(neighbor.count);
-        const auto same = !entered && count == neighbor.count &&
-                          std::equal(held.begin(), held.end(), values.begin(), [](const Value& a, const Value& b) {
-                              return a.code == b.code && a.value == b.value;
-                          });
-
-        if (!same && !entered)
-            changed(class_index);
-
         neighbor.sequence = sequence;
-        neighbor.count = count;
-        std::copy_n(values.begin(), neighbor.count, slots(neighbor).begin());
+        std::ranges::copy(beacon, slots(neighbor).begin());
         return entered ? Heard::Entered : Heard::Newer;
     }
 
     /**
-     * The version of the neighbors of class `class_index` at `now`: it grows each time one enters, leaves (not heard
-     * for the leave time, or dropped for room), advertises other values or changes distance, so an unchanged version
-     * says a binding of the class resolves and reads as before. Leaving is counted when this is asked. See
-     * tet/docs/neighborhood-interactions.md#what-a-firing-depends-on-and-its-versions.
-     */
-    std::uint32_t version(std::size_t class_index, std::uint64_t now) {
-        if (class_index >= m_versions.size())
-            return 0;
-
-        for (auto& neighbor : m_neighbors) {
-            if (neighbor.class_index != class_index || neighbor.gone || present(neighbor, now))
-                continue;
-
-            neighbor.gone = true;
-            changed(class_index);
-        }
-
-        return m_versions[class_index];
-    }
-
-    /**
      * The max or sum (saturating) of field `code` over the present neighbors of its class at `now`. With none present
-     * a sum is 0 and a max is `minimum`, the field's declared minimum, as the verifier assumes.
+     * a sum is 0 and a max is the field's declared minimum, as the verifier assumes.
      */
-    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now,
-                            std::uint32_t minimum = 0) const {
+    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
         const auto max = kind == bayou::Observation::NeighborhoodMax;
-        std::uint64_t out = max ? minimum : 0;
+        const auto at = placement(code);
+        std::uint64_t out = max && at ? at->second.min : 0;
 
         for (const auto& neighbor : m_neighbors) {
-            if (neighbor.class_index + 1u != code >> 16 || !present(neighbor, now))
+            if (!at || neighbor.class_index + 1u != code >> 16 || !present(neighbor, now))
                 continue;
 
-            for (const auto& value : values(neighbor)) {
-                if (value.code == code)
-                    out = max ? std::max<std::uint64_t>(out, value.value) : out + value.value;
-            }
+            const auto value = bayou::load_value(beacon(neighbor), at->first);
+            out = max ? std::max(out, value) : out + value;
         }
 
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(out, std::numeric_limits<std::uint32_t>::max()));
@@ -230,14 +210,14 @@ class Neighborhood {
         return best;
     }
 
-    /// The value of field `code` that `neighbor` advertised last, if it advertised one.
-    std::optional<std::uint32_t> value(const Neighbor& neighbor, std::uint32_t code) const {
-        for (const auto& value : values(neighbor)) {
-            if (value.code == code)
-                return value.value;
-        }
+    /// The value of field `code` that `neighbor` advertised last, if its class advertises it: a device id field's whole.
+    std::optional<std::uint64_t> value(const Neighbor& neighbor, std::uint32_t code) const {
+        const auto at = placement(code);
 
-        return std::nullopt;
+        if (!at || neighbor.class_index + 1u != code >> 16)
+            return std::nullopt;
+
+        return bayou::load_value(beacon(neighbor), at->first);
     }
 
     /// When the neighbor heard longest ago among the present ones that advertise field `code` was last heard, or
@@ -249,7 +229,7 @@ class Neighborhood {
             if (neighbor.class_index + 1u != code >> 16 || !present(neighbor, now) || !value(neighbor, code))
                 continue;
 
-            out = std::min(out.value_or(neighbor.heard_ms), neighbor.heard_ms);
+            out = std::min<std::uint64_t>(out.value_or(neighbor.heard_ms), neighbor.heard_ms);
         }
 
         return out;
@@ -265,10 +245,10 @@ class Neighborhood {
         return m_neighbors;
     }
 
-    /// The values `neighbor` last advertised.
-    std::span<const Value> values(const Neighbor& neighbor) const {
+    /// The beacon `neighbor` sent last.
+    std::span<const std::uint8_t> beacon(const Neighbor& neighbor) const {
         const auto index = static_cast<std::size_t>(&neighbor - m_neighbors.data());
-        return std::span(m_values).subspan(index * m_plan.width, neighbor.count);
+        return std::span(m_beacons).subspan(index * m_width, m_plan.beacon_bytes(neighbor.class_index));
     }
 
     const Neighbor* find(DeviceId owner) const {
@@ -312,26 +292,40 @@ class Neighborhood {
 
   private:
     Plan m_plan;
-    std::vector<std::uint32_t> m_versions; ///< By class index: see `version`.
+    std::size_t m_width = 0; ///< Beacon bytes per neighbor.
     std::vector<Neighbor> m_neighbors;
-    std::uint16_t m_visits = 0;  ///< Neighbors entered so far, wrapping.
-    std::vector<Value> m_values; ///< `width` per entry of `m_neighbors`, by its index.
+    std::uint16_t m_visits = 0;          ///< Neighbors entered so far, wrapping.
+    std::vector<std::uint8_t> m_beacons; ///< `m_width` per entry of `m_neighbors`, by its index.
 
     Neighbor* entry(DeviceId owner) {
         return const_cast<Neighbor*>(find(owner));
     }
 
-    std::span<Value> slots(const Neighbor& neighbor) {
+    std::span<std::uint8_t> slots(const Neighbor& neighbor) {
         const auto index = static_cast<std::size_t>(&neighbor - m_neighbors.data());
-        return std::span(m_values).subspan(index * m_plan.width, m_plan.width);
+        return std::span(m_beacons).subspan(index * m_width, m_width);
     }
 
-    void changed(std::size_t class_index) {
-        if (class_index < m_versions.size())
-            ++m_versions[class_index];
+    /// Where field `code` (owner class × 65536 + field) lies in its class's beacon, and the field; nothing if that
+    /// class does not advertise it.
+    std::optional<std::pair<bayou::Placement, Field>> placement(std::uint32_t code) const {
+        const auto class_index = std::size_t{code >> 16} - 1;
+        std::uint16_t offset = 0;
+
+        if (class_index >= m_plan.fields.size())
+            return std::nullopt;
+
+        for (const auto& field : m_plan.fields[class_index]) {
+            if (field.code == code)
+                return std::pair{bayou::Placement{.offset = offset, .width = field.width}, field};
+
+            offset = static_cast<std::uint16_t>(offset + field.width);
+        }
+
+        return std::nullopt;
     }
 
-    /// A free entry, or the one heard longest ago, dropped: its leaving counts, if it was not counted yet.
+    /// A free entry, or the one heard longest ago, dropped.
     Neighbor& make_room() {
         if (m_neighbors.size() < m_plan.capacity)
             return m_neighbors.emplace_back();
@@ -339,9 +333,6 @@ class Neighborhood {
         auto& oldest = *std::min_element(m_neighbors.begin(), m_neighbors.end(), [](const Neighbor& a, const Neighbor& b) {
             return a.heard_ms < b.heard_ms;
         });
-
-        if (!oldest.gone)
-            changed(oldest.class_index);
 
         return oldest;
     }
@@ -375,17 +366,18 @@ class Neighborhood {
 
 /**
  * @brief The neighbor table of the device with MAC `mac` playing class `class_index` in `setup`, on `device_type`: an
- * entry for every other device of a class it hears, room for the most values one of those classes advertises, the
- * leave time of each, and the device type's distance thresholds. Empty if the class hears no class.
+ * entry for every other device of a class it hears, what each of those classes advertises and its leave time, and the
+ * device type's distance thresholds. Empty if the class hears no class.
  */
 inline Neighborhood::Plan neighborhood_plan(const PackageIndex& index, std::size_t class_index, const Setup& setup,
                                             std::uint64_t mac, std::string_view device_type) {
     Neighborhood::Plan plan;
     plan.leave_ms.assign(index.classes.size(), 0);
+    plan.fields.resize(index.classes.size());
 
     for (const auto& heard : index.classes.at(class_index).hears) {
         plan.leave_ms[heard.class_index] = heard.leave_ms;
-        plan.width = std::max<std::size_t>(plan.width, index.classes[heard.class_index].advertises->values);
+        plan.fields[heard.class_index] = index.classes[heard.class_index].advertises->values;
     }
 
     for (const auto& entry : setup.entries) {
@@ -402,7 +394,7 @@ inline Neighborhood::Plan neighborhood_plan(const PackageIndex& index, std::size
 
 /// Whether a neighbor table fits the device's RAM budget, `device_limits::neighborhood_bytes`.
 inline bool fits(const Neighborhood::Plan& plan) {
-    return Neighborhood::bytes(plan.capacity, plan.width) <= bayou::device_limits::neighborhood_bytes;
+    return Neighborhood::bytes(plan.capacity, plan.width()) <= bayou::device_limits::neighborhood_bytes;
 }
 
 } // namespace bricks::tet::partial

@@ -79,11 +79,11 @@ player.registerEvent("look", any, absent(any), player.state.seen.clear());`));
   const draw = operation(games!, "draw");
   assert.equal(draw.timed, true, "heardWithin reads the event's game time");
   assert.deepEqual(draw.captures!.map(({ name, code, min, max, payloadWord, observe }) => ({ name, code, min, max, payloadWord, observe })), [
-    // The 6-byte id takes two words, its low 32 bits then its high 16.
-    { name: "id", code: 1, min: 0, max: 0xffff_ffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
+    // The 6-byte id, one value.
+    { name: "id", code: 1, min: 0, max: 2 ** 48 - 1, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
       where: [{ code: 0x1_0002, min: 1, max: 0xffff_ffff }, { code: 0x1_0001, min: 0, max: 50 }] } },
-    { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 3, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
-    { name: "id__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 4, observe: { kind: "heard", code: 0, of: 1 } },
+    { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 2, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
+    { name: "id__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 3, observe: { kind: "heard", code: 0, of: 1 } },
   ]);
   const look = operation(games!, "look");
   assert.equal(look.timed, undefined, "no time word without heardWithin");
@@ -91,14 +91,14 @@ player.registerEvent("look", any, absent(any), player.state.seen.clear());`));
 
   // The generated logic: the binding with its tests, the bound value and the heard time, then the guards.
   const source = partialGameSource(player(games!), []);
-  assert.match(source, /api\.observe\(1, 1, 0, 4294967295, 4, 0, 0, 1\);\n {2}api\.where\(1, 65538, 1, 4294967295\);\n {2}api\.where\(1, 65537, 0, 50\);/);
+  assert.match(source, /api\.observe\(1, 1, 0, 281474976710655, 4, 0, 0, 1\);\n {2}api\.where\(1, 65538, 1, 4294967295\);\n {2}api\.where\(1, 65537, 0, 50\);/);
   assert.match(source, /api\.observe\(1, 2, 0, 100, 5, 65537, 0, 1\);\n {2}api\.observe\(1, 3, 0, 4294967295, 6, 0, 0, 1\);\n {2}api\.recordTime\(1\);/);
-  assert.match(source, /return n\.captureId\(1\) >= 1 && n\.eventTime\(\) <= n\.capture\(3, 0\) \+ 3000;/);
-  assert.match(source, /return n\.captureId\(1\) === 0;/);
+  assert.match(source, /return n\.capture\(1, 0\) >= 1 && n\.eventTime\(\) <= n\.capture\(3, 0\) \+ 3000;/);
+  assert.match(source, /return n\.capture\(1, 0\) === 0;/);
 
   // Binding a class makes the binder listen to it, and so the bound class advertise.
-  const plan = neighborhoodPlan(games!);
-  assert.deepEqual(plan.classes.map(item => [item.advertise?.values, item.listens.map(listen => listen.classIndex)]),
+  const plan = neighborhoodPlan(games!, () => true);
+  assert.deepEqual(plan.classes.map(item => [item.advertise?.values.length, item.listens.map(listen => listen.classIndex)]),
     [[2, []], [undefined, [0]]]);
 });
 
@@ -122,8 +122,8 @@ player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.cha
   const arrive = operation(games!, "arrive");
   assert.equal(arrive.encounter, "enter");
   assert.equal(operation(games!, "depart").encounter, "leave");
-  // Always bound, though one word of a 6-byte id may be 0.
-  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.count, arrive.captures![0]!.observe!.range], [0, 2, 0]);
+  // Always bound: one 6-byte id.
+  assert.deepEqual([arrive.captures![0]!.count, arrive.captures![0]!.observe!.range], [1, 0]);
   assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
 });
 
@@ -163,15 +163,15 @@ test("the frame-size check counts a binding's words", async () => {
   const { games, errors } = await read(game(`const ch = neighbor(charger);
 player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(1000)), player.state.charge.add(ch.state.level));`));
   assert.deepEqual(errors, []);
-  // The 6-byte id (two words, 5 bytes each at their widest), the level (1 at 100), the heard time (5) and the game time
-  // (5), after 2 fixed bytes.
+  // Recorded at their widths: the 6-byte id, the level (a u8 at 100), the heard time (a u32) and the game time (a
+  // u32), after 2 fixed bytes.
   assert.deepEqual(frameProblems(games!, "partial"), []);
   const draw = operation(games!, "draw");
   const wide = { ...draw.captures![1]!, max: 0xffff_ffff };
-  // 287 more u32 values (5 bytes each) are 1,456 bytes of words: eleven over the frame.
-  draw.captures = [...draw.captures!, ...Array.from({ length: 287 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
+  // 358 more u32 values (4 bytes each) after those 15 bytes are 1,447 bytes of values: two over the frame.
+  draw.captures = [...draw.captures!, ...Array.from({ length: 358 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
   assert.deepEqual(frameProblems(games!, "partial").map(item => item.message),
-    ["Event player.draw in its journal record may take 1458 bytes (2 fixed + 1456 for inputs, recorded reads and game time); " +
+    ["Event player.draw in its journal record may take 1449 bytes (2 fixed + 1447 for inputs, recorded reads and game time); " +
       "one radio frame holds 1447."]);
 });
 
@@ -183,7 +183,7 @@ test("the charging example builds, with its encounter events out of the device a
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
-    assert.match(adapter, /"events": \{ "draw": \[3, 0\], "home": \[4, 0\], "survey": \[5, 0\] \}/);
+    assert.match(adapter, /"events": \{ "draw": \[3, 0\], "home": \[4, 0\], "survey": \[5, 0\], "watch": \[6, 0\] \}/);
     assert.doesNotMatch(adapter, /"arrive"|"depart"/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -195,14 +195,13 @@ test("the full-charging example builds under a full root: bindings, encounters, 
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
-    // The pack is a Bayou class (ABI 1) that registers what an ABI 2 class does, its ticks' mergeable flag included
+    // The pack is a Bayou class (ABI 1) that registers what an ABI 2 class does
     // (neighborhood-interactions.md#under-a-full-root).
     const pack = await readFile(join(dir, "class-3.js"), "utf8");
     assert.match(pack, /api\.physical\(0, 0, 100\);/);
     assert.match(pack, /api\.encounter\(1, 1\);/);
     assert.match(pack, /api\.where\(1, 131074, 1, 4294967295\);/);
     assert.match(pack, /api\.tick\(4, 1000, 10000\);/);
-    assert.match(pack, /api\.tick\(4, 1000, 10000\);\n  api\.mergeable\(4\);/);
     assert.doesNotMatch(pack, /api\.abi\(2\)/);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
     assert.doesNotMatch(adapter, /"arrive"|"depart"|"drain"/);

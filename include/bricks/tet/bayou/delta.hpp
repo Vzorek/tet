@@ -18,9 +18,9 @@ struct DeltaTiming {
  * packet scratch. Accepted records remain in the durable store; the scheduler
  * keeps counters only, including across duplicate and reordered datagrams.
  */
-template <std::size_t Members, std::size_t Words, std::size_t PeerSlots = 4> class DeltaScheduler {
+template <std::size_t Members, std::size_t PayloadBytes, std::size_t PeerSlots = 4> class DeltaScheduler {
     static_assert(PeerSlots > 0 && PeerSlots <= 8);
-    using Codec = PacketCodec<Members, Words>;
+    using Codec = PacketCodec<Members, PayloadBytes>;
     static constexpr Origin no_peer = 0xff;
 
     struct Peer {

@@ -1,11 +1,14 @@
+#include "support/payloads.hpp"
 #include "game.hpp"
 
 #include "bricks/tet/bayou/js_game.hpp"
+#include "bricks/tet/bayou/journal.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <source_location>
@@ -34,20 +37,23 @@ struct Both {
     bayou::SessionGame::State runtime_state;
     std::uint32_t sequence = 0;
 
-    /// Event `code` with `inputs` from the device whose id is `self`, on both; whether both took it, and they agree.
-    bool event(std::uint32_t code, std::initializer_list<std::uint32_t> inputs,
+    /**
+     * Event `code` with `inputs` from the device whose id is `self`, on both; whether both took it, and they agree.
+     * The native payload is the code and the inputs, the runtime's the code, the event mark and the inputs.
+     */
+    bool event(std::uint8_t code, std::initializer_list<bricks::tet::test::Value> inputs,
                bricks::tet::DeviceId self = 0x02'00'00'00'12'34) {
-        bayou::SessionGame::Payload payload{code};
-        std::copy(inputs.begin(), inputs.end(), payload.begin() + 1);
+        const auto native_payload = bricks::tet::test::pack<player::event_payload_bytes>({code}, inputs);
+        const auto payload = bricks::tet::test::event_payload<bayou::SessionGame::Payload>(code, inputs);
         const bayou::ExecutionContext context{
             .id = {.origin = 1, .sequence = ++sequence}, .origin_identity = self, .owner_identity = self};
         auto application = runtime->application();
-        const auto native_took = native.check(native_state, code, context, payload);
+        const auto native_took = native.check(native_state, code, context, native_payload);
         const auto runtime_took = application.check(runtime_state, payload, context);
         require(native_took == runtime_took);
 
         if (native_took) {
-            require(native.apply(native_state, code, context, payload));
+            require(native.apply(native_state, code, context, native_payload));
             application.apply(runtime_state, payload, context);
         }
 
@@ -66,6 +72,69 @@ struct Both {
         return native.value(native_state, field);
     }
 };
+
+/**
+ * A full root's payloads at their widths (tet/docs/state-layout.md#payloads): the code and mark bytes, then each value
+ * at its width, in RAM as on the radio; a packet carries them up to the last byte that is not zero. Submitted,
+ * committed, checkpointed and recovered through the journal they stay the same.
+ */
+void payloads(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    using Payload = bayou::SessionGame::Payload;
+    using Codec = bayou::PacketCodec<bayou::device_limits::members, bayou::device_limits::payload_bytes>;
+    using bricks::tet::test::event_payload;
+    constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {11, 22}, .authority = 0};
+    const auto game = load();
+    const Codec codec(epoch.epoch);
+    const auto store = event_payload<Payload>(player::operation_store, {{100'000}, {60'000, 2}, {200, 1}});
+    const auto visit = event_payload<Payload>(player::operation_visit, {{0x01'02'03'04'05'06, 6}});
+    std::array<std::uint8_t, 256> packet{};
+
+    for (const auto& payload : {store, visit}) {
+        const Codec::Record record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = payload};
+        const auto size = codec.encode(record, packet);
+        require(size.has_value());
+        const auto back = codec.decode(std::span(packet).first(*size));
+        require(back && std::get<Codec::Record>(*back) == record);
+    }
+
+    const auto empty = *codec.encode(Codec::Record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9}, packet);
+    require(*codec.encode(Codec::Record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = store}, packet) ==
+            empty + 2 + 4 + 2 + 1); // The code and mark bytes, a u32, a u16 and a u8.
+
+    // Through a journal: submitted, committed, checkpointed, then recovered by a fresh game from the same records.
+    using Journal = bayou::DeviceJournal;
+    esp_partition_t flash(8 * 4096);
+    const bayou::CommitPolicy policy{.select = bayou::CommitPolicy::watermark_then_timeout, .timeout = 10};
+    bayou::SessionGame::State view{}, committed{};
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        bayou::SessionReplica root(epoch, 0, game->application(), game->targets(), policy, Journal::persist, &journal);
+        require(game->recover(journal, root, 7, game->class_id()));
+        require(root.submit(store, 1) == bayou::Result::Applied);
+        require(root.submit(Payload{player::operation_claim}, 2) == bayou::Result::Applied);
+        require(root.submit(visit, 3) == bayou::Result::Applied);
+        require(root.commit(100) == bayou::Result::Applied);
+        require(journal.checkpoint(root) == bayou::WriteResult::Accepted);
+        require(root.submit(event_payload<Payload>(player::operation_store, {{90'000}, {500, 2}, {150, 1}}), 101) == bayou::Result::Applied);
+        view = root.view();
+        committed = root.committed_view();
+    }
+
+    const auto fresh = load();
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    bayou::SessionReplica root(epoch, 0, fresh->application(), fresh->targets(), policy, Journal::persist, &journal);
+    require(fresh->recover(journal, root, 7, fresh->class_id()));
+    require(root.view() == view && root.committed_view() == committed && root.progress().committed == 1);
+    require(fresh->value(root.view(), player::state::field_host - 1) == 0x01'02'03'04'05'06 &&
+            fresh->value(root.view(), player::state::field_small - 1) == 150);
+
+    std::cout << "payloads at their widths: store " << *codec.encode(
+                     Codec::Record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = store}, packet)
+              << " B a packet\n";
+}
 
 } // namespace
 
@@ -99,32 +168,36 @@ int main(int argc, char** argv) {
 
     // Inputs in name order (large, medium, small). Values at each width's edges; one past its declared range fails
     // the event on both.
-    require(both.event(operation_store, {100'000, 60'000, 200}));
+    require(both.event(operation_store, {{100'000}, {60'000, 2}, {200, 1}}));
     require(both.native_state[18] == 200 && both.native_state[10] == 0x60 && both.native_state[11] == 0xea);
-    require(!both.event(operation_store, {1, 1, 201}));
-    require(!both.event(operation_store, {1, 60'001, 1}));
-    require(!both.event(operation_store, {100'001, 1, 1}));
+    require(!both.event(operation_store, {{1}, {1, 2}, {201, 1}}));
+    require(!both.event(operation_store, {{1}, {60'001, 2}, {1, 1}}));
+    require(!both.event(operation_store, {{100'001}, {1, 2}, {1, 1}}));
 
     // Clamps stop at the declared bounds; an add past the u16 field's maximum fails the whole event.
     require(!both.event(operation_grow, {}));
-    require(both.event(operation_store, {90'000, 500, 150}));
+    require(both.event(operation_store, {{90'000}, {500, 2}, {150, 1}}));
     require(both.event(operation_grow, {}));
     require(both.value(field(state::field_small)) == 200 && both.value(field(state::field_medium)) == 1'500 &&
             both.value(field(state::field_large)) == 10'000);
 
-    // Device id guards: absent, is self, isNot an input; set from self and from an input. Ids are 6 bytes: the
-    // device's MAC, and an input as two words, its low 32 bits then its high 16.
+    // Device id guards: absent, is self, isNot an input; set from self and from an input. Ids are 6 bytes, the
+    // device's MAC as an input.
     require(!both.event(operation_release, {}));
     require(both.event(operation_claim, {}));
     require(!both.event(operation_claim, {}));
     require(both.value(field(state::field_owner)) == 0x02'00'00'00'12'34);
     require(both.native_state[12] == 0x34 && both.native_state[17] == 0x02);
-    require(!both.event(operation_visit, {0x03'04'05'06, 0x01'02}, 0x99));
-    require(both.event(operation_visit, {0x03'04'05'06, 0x01'02}));
-    require(!both.event(operation_visit, {0x03'04'05'06, 0x01'02}));
+    require(!both.event(operation_visit, {{0x01'02'03'04'05'06, 6}}, 0x99));
+    require(both.event(operation_visit, {{0x01'02'03'04'05'06, 6}}));
+    require(!both.event(operation_visit, {{0x01'02'03'04'05'06, 6}}));
     require(both.value(field(state::field_host)) == 0x01'02'03'04'05'06);
-    require(!both.event(operation_visit, {0, 0x1'00'00}));
     require(both.event(operation_release, {}));
     require(both.value(field(state::field_owner)) == 0 && both.value(field(state::field_large)) == 10'001);
     std::cout << "native and runtime agree on " << both.sequence << " events\n";
+
+    payloads([&] {
+        return bayou::load_class<bayou::SessionGame>(index, code, class_index, std::nullopt,
+                                                     bayou::SessionGame::arena_bytes);
+    });
 }

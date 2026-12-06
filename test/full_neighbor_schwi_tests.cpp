@@ -264,6 +264,14 @@ void walk() {
     const auto before = field.pack(Pat, "charge");
     require(field.input(Pat, "draw") && field.pack(Pat, "charge") >= before + 10 - 1, "and draws from it");
 
+    // A names itself its warden, a device id it advertises in its six bytes; Pat copies it from the charger it binds.
+    // Under a full root `self.id` is the owner id, so the warden is A's owner id, not its MAC.
+    require(field.input(ChargerA, "guard"), "A guards");
+    field.pass(2000ms);
+    const auto warden = field.pack(ChargerA, "warden");
+    require(warden == owner(ChargerA) && field.input(Pat, "watch") && field.pack(Pat, "ward") == warden,
+            "Pat's device id field holds A's warden, as A advertised it");
+
     // The trigger, polled: the beam fires each second, advertised, and is off once released.
     field.set(Pat, "button", 1);
     field.pass(3000ms);

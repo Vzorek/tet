@@ -21,8 +21,7 @@ export interface ScopedOperationVerification {
   /**
    * Whether a concurrent replay exists: device events of a game with a full root, against every operation of the class
    * (the root may send any of them down into the device's history). Games with a partial root and the root class's
-   * single-writer inputs have none: their stability and commutativity are against other devices' operations only, which
-   * can change nothing of the class's state but the LVars it reads.
+   * single-writer inputs have none, so their stability and commutativity are not checked.
    */
   replayed: boolean;
   predicateMonotonicity: VerificationResult;
@@ -41,13 +40,6 @@ export interface ScopedOperationVerification {
    */
   outputBounds: VerificationResult;
   predicateElided: boolean;
-  /**
-   * Whether a device may store consecutive firings of this event as one run-length record (tick merging,
-   * tet/docs/neighborhood-interactions.md#which-events-may-be-merged): an event of a game with a partial root whose
-   * stability and commutativity are proven and that has no outward effect (no contribution, request, timeline event or
-   * transaction start).
-   */
-  mergeable: boolean;
 }
 
 /**
@@ -236,11 +228,10 @@ function stateVars(game: NativeGame, space: Space, prefix = "s"): Expr[] {
 /**
  * What the class's open transactions may reserve in its fields (tet/docs/neighborhood-interactions.md#the-transaction-protocol):
  * by field, a variable for the units reserved to give (`out`, a field a leg gives from) and for the room reserved for
- * units to come (`in`, a field an initiator's leg receives into), held fixed while an input runs. Its own rules may not
- * spend the one (`subtract` fails, `subtractClamped` stops above it) or fill the other (`add` fails, `addClamped`
- * stops below it); guards and operands read the whole value. Reservations only make an input fail more often, but a
- * clamp's result depends on them, so they are
- * variables over their whole range rather than 0. Empty for a class without transactions.
+ * units to come (`in`, a field an initiator's leg receives into), held fixed while an input runs. An input whose result
+ * would spend the one or fill the other fails; clamps stop at the declared bounds only, and guards and operands read
+ * the whole value. Reservations only make an input fail more often. Empty for a class without
+ * transactions.
  */
 type Reserve = { out: (Expr | undefined)[]; in: (Expr | undefined)[] };
 
@@ -291,8 +282,7 @@ function captureVars(game: NativeGame, input: Input, space: Space, prefix: strin
     }
   }
   if (input.timed) values.set("time", space.int(`${prefix}${index}`, 0, wordMax, [0, wordMax]));
-  // Device ids that are not recorded, fixed for the input: any id, compared only for equality. Until byte state
-  // an id is held in a word.
+  // Device ids that are not recorded, fixed for the input: any id, compared only for equality, so a word models it.
   const operands = [...input.predicates, ...input.apply, ...input.reconcile ?? []];
   for (const key of ["self", "counterpart"] as const) {
     if (operands.some(item => item?.[key])) values.set(key, space.int(`${prefix}${key}`, 0, wordMax, [0, wordMax]));
@@ -340,13 +330,6 @@ class Lvars {
     return and(...[...this.vars].map(([key, entry]) => bin("ge", entry.value, earlier.variable(key, entry.low, entry.high))));
   }
 
-  /** A later value of each LVar this set read, as `later`'s variables: the assignment that moves this set to them. */
-  advance(later: Lvars): Record<string, Expr> {
-    return Object.fromEntries([...this.vars].map(([key, entry]) => {
-      const name = (entry.value as { name: string }).name;
-      return [name, later.variable(key, entry.low, entry.high)];
-    }));
-  }
 }
 
 function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
@@ -492,19 +475,17 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
         valid.push(bin("le", state[index], int(wordMax)));
         break;
       case "subtract":
-        valid.push(bin("ge", before, reserve.out[index] ? bin("add", value, reserve.out[index]!) : value));
+        valid.push(bin("ge", before, value));
         state[index] = bin("sub", before, value);
         break;
       case "subtractClamped": {
-        const floor = int(game.fields[index].min ?? 0);
-        const min = reserve.out[index] ? bin("add", floor, reserve.out[index]!) : floor;
+        const min = int(game.fields[index].min ?? 0);
         const subtracted = bin("sub", before, value);
         state[index] = choose(bin("le", subtracted, min), min, subtracted);
         break;
       }
       case "addClamped": {
-        const ceiling = int(game.fields[index].max ?? wordMax);
-        const max = reserve.in[index] ? bin("sub", ceiling, reserve.in[index]!) : ceiling;
+        const max = int(game.fields[index].max ?? wordMax);
         const added = bin("add", before, value);
         state[index] = choose(bin("ge", added, max), max, added);
         break;
@@ -521,15 +502,6 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   }
   return { state, valid: and(...valid), outputs };
 }
-
-/** Whether an action list reaches beyond the device's own fields: an LVar contribution, a request or a timeline event. */
-const outwardEffect = (items: readonly Action[]) =>
-  items.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push");
-
-/** Whether an action list writes a global field (a game with a full root). */
-const writesGlobal = (game: NativeGame, items: readonly Action[]) => items.some(item =>
-  ["add", "subtract", "subtractClamped", "addClamped", "set", "schedule"].includes(item.kind) &&
-  game.fields[item.code - 1]?.scope === "global");
 
 /** The keys an action list sends to, read without modeling it. */
 function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
@@ -677,7 +649,6 @@ function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedO
     invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
     guaranteedEffectPreservation: unknown("Scalar state has no declared irreversible effect; authorization is a separate property"),
     predicateAlwaysTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, outputBounds: proven, predicateElided: false,
-    mergeable: false,
   };
 }
 
@@ -722,11 +693,6 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   const guard = guardOf(game, input.predicates, values, state, lvars);
   const apply = actionsOf(game, input.apply, values, state, catalog, reserve);
 
-  // The concurrent choice is other devices' operations only (neighborhood-interactions.md#two-changes-to-scoped-verification):
-  // the input's own class has one writer in order, so all they can change here is the LVars it reads, which only grow.
-  const later = lvars && new Lvars(space, "m", game, catalog);
-  const grown = later ? lvars!.advance(later) : {};
-  const growth = later ? later.grows(lvars!) : yes;
   const domain = and(...space.domain);
   const after = and(...game.fields.map((item, index) => bounded(apply.state[index], item.min ?? 0, item.max ?? wordMax)));
   withinBudget([domain, guard, apply.valid, after]);
@@ -738,20 +704,6 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
   result.predicateAlwaysTrue = await implies(space, domain, guard, options);
   result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
     ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
-
-  // The same two queries as for a replayed event, with the concurrent operation the LVars' growth. An input is
-  // journaled only once it applied, so both ask about an applied input.
-  const assignments = Object.fromEntries(game.fields.flatMap((_, index) =>
-    apply.state[index] === state[index] ? [] : [[`s${index}`, apply.state[index]]]));
-  const model: SemanticModel = {
-    fields: space.fields, invariant: and(domain, growth),
-    transitions: {
-      operation: { precondition: and(guard, apply.valid), assignments },
-      concurrent: { assignments: grown },
-    },
-  };
-  result.preconditionStability = await verify({ model, property: "precondition-stability", operation: "operation", concurrentOperation: "concurrent" }, options);
-  result.commutativity = await verify({ model, property: "commutativity", operation: "operation", concurrentOperation: "concurrent" }, options);
 }
 
 /**
@@ -838,7 +790,7 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
   for (const { game, inputs } of plans) {
     const random = usesRandom(inputs.flatMap(item => item.input.operation ? [item.input] : []));
     const results: ScopedOperationVerification[] = [];
-    for (const { input, replayed, merged } of inputs) {
+    for (const { input, replayed } of inputs) {
       const result = emptyResult(game, input, replayed);
       result.outputBounds = outputs.get(input)!;
       try {
@@ -853,15 +805,6 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
             result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
           }
         }
-        // Under either kind of root (neighborhood-interactions.md#which-events-may-be-merged). Under a full root a
-        // global write and a merge action are outward too, a tentative part the root judges per firing, and a random
-        // draw is seeded by its operation's identity, which a merged run's firings share. A merge action runs
-        // when the root finds an event late, and a merged run is late or not as one operation, so its firings could
-        // take a path they would not have taken alone; under "always" every event has one, so none merges.
-        result.mergeable = input.role === "event" && result.preconditionStability.status === "proven" &&
-          result.commutativity.status === "proven" && !input.operation?.contribution && !input.operation?.start &&
-          !outwardEffect(input.apply) &&
-          !(merged && (writesGlobal(game, input.apply) || !!input.reconcile?.length || usesRandom([input])));
       } catch (error) {
         const failed = unknown(error instanceof Error ? error.message : String(error));
         result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
@@ -991,7 +934,6 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
     const needsSeed = operationPredicates(game, operation).some(predicate =>
       predicate.capture && operation.captures?.some(capture =>
         capture.code === predicate.capture && !capture.payloadWord));
-    operation.mergeable = result.mergeable;
     if (operation.predicate && !needsSeed && result.predicateTrueForAllU32Inputs.status === "proven") {
       operation.predicate = 0;
       operation.predicates = [];
