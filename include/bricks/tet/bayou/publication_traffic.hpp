@@ -259,6 +259,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         bool target = false;                ///< A monotonic field in the ledger, else a scalar in the state.
         std::uint8_t index = 0;             ///< Its state or target index.
         Lattice lattice = Lattice::Counter; ///< For a target: how it joins.
+        Placement place{};                  ///< For a scalar: where it lies in the state bytes.
     };
 
     /// A device of the setup. `class_id` 0 when the resident does not have the game to tell.
@@ -555,7 +556,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         const auto& replica = history.replica();
 
         if (!field.target)
-            return replica.view()[field.index];
+            return static_cast<std::uint32_t>(load_value(replica.view(), field.place));
 
         if (field.kind != Kind::Environment)
             return replica.stable_value(field.index).value_or(0);

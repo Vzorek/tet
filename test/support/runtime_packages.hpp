@@ -96,7 +96,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
             detail::put(out, guest->hosts, 4);
 
             for (const auto byte :
-                 {guest->first_page, guest->pages, guest->ring, guest->fields, guest->targets, guest->entry_words})
+                 {guest->first_page, guest->pages, guest->ring, guest->state_pages, guest->targets, guest->entry_words})
                 detail::put(out, byte, 1);
 
             detail::put(out, guest->recorded, 8);

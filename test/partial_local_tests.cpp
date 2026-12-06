@@ -154,17 +154,21 @@ void local_records() {
                 back.data == request.data,
             "a request");
 
-    // The worst cases: a request with the most data a frame carries, a snapshot of 64 words at their widest.
+    // The worst cases: a request with the most data a frame carries, a snapshot of a whole state's bytes.
     partial::Outbox::Request largest{
         .sequence = 0xffffffffu, .type = 255, .words = partial::Outbox::max_data_bytes, .data = Bytes(partial::Outbox::max_data_bytes, 0x7f)};
     require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
-    Records::Snapshot worst{.next_sequence = 0xffffffffu,
-                            .timeline_events = 0xffffffffu,
-                            .made = 0xffffffffu,
-                            .state_count = Records::state_words};
-    worst.state.fill(0xffffffffu);
+    std::array<std::uint8_t, Records::state_bytes> full{};
+    full.fill(0xff);
+    const Records::Snapshot worst{.next_sequence = 0xffffffffu,
+                                  .timeline_events = 0xffffffffu,
+                                  .made = 0xffffffffu,
+                                  .clock = 0xffffffffu,
+                                  .exchanges = 0xffffffffu,
+                                  .state = full};
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
-    require(encoded && encoded->size() <= Records::max_snapshot_bytes && Records::snapshot(*encoded).state == worst.state,
+    require(encoded && encoded->size() <= Records::max_snapshot_bytes &&
+                std::ranges::equal(Records::snapshot(*encoded).state, full),
             "the worst-case snapshot round-trips");
 
     // A record torn at any write is dropped whole; the records before it survive.
@@ -274,18 +278,18 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
     {
         Resident resident(load, flash, true);
         auto& play = *resident.play;
-        require(play.state()[Team] == 1 && play.sequence() == 1, "a fresh start from the setup");
+        require(play.value(Team) == 1 && play.sequence() == 1, "a fresh start from the setup");
 
         // pick: carrying is a neighborhood field, picks a local GCounter, both words of the state.
         require(play.input("pick", {.now = 10, .game = 10}) == R::Applied, "pick");
-        require(play.state()[Carrying] == 1 && play.state()[Picks] == 1 && play.sequence() == 2, "picked");
+        require(play.value(Carrying) == 1 && play.value(Picks) == 1 && play.sequence() == 2, "picked");
 
         // score needs a neighbour carrying; its contribution reaches the carrier's table as this resident's component.
         require(play.input("score", {.now = 20, .game = 20}) == R::Refused, "nobody near carries");
         resident.hear(3, 1, 4, 20);
         require(play.input("score", {.now = 30, .game = 30}) == R::Applied, "scored");
         const auto blue = *resident.carrier->lvars().slot_of(points, 1);
-        require(play.state()[PointsBlue] == 1 && resident.carrier->lvars().value(blue) == 5 &&
+        require(play.value(PointsBlue) == 1 && resident.carrier->lvars().value(blue) == 5 &&
                     resident.carrier->lvars().value(0) == 120,
                 "own components join the table: 4 heard + 1 own, best 120");
 
@@ -304,10 +308,10 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
                 "bonus: no reaction");
         require(play.timeline_event(2, 2, won, {.now = 70, .game = 5000}) == R::Applied, "won");
         require(play.timeline_event(2, 2, won, {.now = 80, .game = 5000}) == R::Ignored, "won again");
-        require(play.state()[Finished] == 1 && play.state()[CelebrateDue] == 6000 && play.timeline_events() == 2,
+        require(play.value(Finished) == 1 && play.value(CelebrateDue) == 6000 && play.timeline_events() == 2,
                 "finished");
         require(play.due({.now = 90, .game = 5999}) == R::Ignored, "not due yet");
-        require(play.due({.now = 100, .game = 6000}) == R::Applied && play.state()[Cheer] == 1, "celebrated");
+        require(play.due({.now = 100, .game = 6000}) == R::Applied && play.value(Cheer) == 1, "celebrated");
 
         // A scored-out resident no longer scores: its own field, atMost.
         require(play.input("score", {.now = 110, .game = 6010}) == R::Refused, "finished residents do not score");
@@ -412,7 +416,7 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
     require(resident.outbox.requests().size() == 8 && resident.outbox.requests()[0].sequence == 9 &&
                 resident.outbox.made() == 16,
             "after a restart: exactly the 8 unsynced claims, not 16");
-    require(resident.play->state()[Picks] == 40 && resident.play->sequence() == 57, "every event replayed");
+    require(resident.play->value(Picks) == 40 && resident.play->sequence() == 57, "every event replayed");
     resident.hear(3, 1, 10, 0);
     require(resident.play->input("claim", {.now = 200, .game = 0}) == R::Full, "and still no ninth");
 }
@@ -440,7 +444,7 @@ void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     }
 
     Resident fresh(load, short_run, false);
-    require(fresh.play->replayed() == 200 && fresh.play->state()[Picks] == 200, "no snapshot: all 200 replayed");
+    require(fresh.play->replayed() == 200 && fresh.play->value(Picks) == 200, "no snapshot: all 200 replayed");
 
     // The claim's E and R records and 254 picks make 256 records; the snapshot follows them.
     Resident resident(load, long_run, false);
@@ -518,7 +522,7 @@ void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& lo
     }
 
     Resident again(load, flash, false);
-    require(again.play->state() == state && again.play->state()[Picks] == applied, "every accepted pick survives");
+    require(again.play->state() == state && again.play->value(Picks) == applied, "every accepted pick survives");
     require(again.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full && again.play->full(),
             "still full after a restart, until a new run");
 }
@@ -553,12 +557,12 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.
     require(resident.journal->start_run(Bytes{2}), "a new run starts");
     play.open(6, 2, setup, row);
-    require(play.sequence() == 1 && play.timeline_events() == 0 && play.replayed() == 0 && play.state()[Picks] == 0 &&
-                play.state()[Team] == 1,
+    require(play.sequence() == 1 && play.timeline_events() == 0 && play.replayed() == 0 && play.value(Picks) == 0 &&
+                play.value(Team) == 1,
             "a fresh play in the new run");
     require(resident.outbox.requests().empty() && resident.outbox.made() == 0 && !sent(resident.outbox, 0),
             "an empty outbox: the previous run's requests stay behind");
-    require(play.input("pick", {.now = 5, .game = 5}) == Play::Result::Applied && play.state()[Picks] == 1,
+    require(play.input("pick", {.now = 5, .game = 5}) == Play::Result::Applied && play.value(Picks) == 1,
             "it plays in the new run");
 }
 

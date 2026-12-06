@@ -1,3 +1,4 @@
+import { formatLayout, layoutOf } from "./layout.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +52,8 @@ export interface NativeBuildResult {
   verification?: readonly ScopedOperationVerification[];
   /** The root class's `once` timeline events and field reports, when the package has a root class. */
   rootVerification?: ScopedRootVerification;
+  /** The runtime backend's printout of each class's state layout (tet/docs/state-layout.md). */
+  layouts?: string;
 }
 
 function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
@@ -213,7 +216,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     files.push(...adapterFiles);
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
-    return { diagnostics, files, verification, rootVerification };
+    const printout = games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))).join("\n");
+    return { diagnostics, files, verification, rootVerification, layouts: printout };
   }
   // The reference backend replays whole events: it has no final local part (neighborhood-interactions.md#remote-reconciliation).
   const shared = classes?.[0]?.package;
@@ -306,6 +310,8 @@ function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string 
   for (const operation of game.operations) {
     const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
       : operationPredicates(game, operation).some(item => item.source === "atMost") ? "an atMost guard"
+      : operationPredicates(game, operation).some(item => item.source === "equal" || item.source === "differs") ? "a device id guard"
+      : game.fields.some(field => field.codecKind === "device") ? "a device id field"
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
       : operation.apply.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push")
         ? "a contribution or request inside its action" : undefined;
@@ -682,7 +688,8 @@ function numericAction(action: Action): number[] {
 
 const scopes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as const;
 const sections = { info: 1, state: 2 } as const;
-const codecs = { number: 1, flag: 2, counter: 3 } as const;
+// A device id is a number field of the reference backend: a word, which today's owner ids fit (state layout L1).
+const codecs = { number: 1, flag: 2, counter: 3, device: 1 } as const;
 
 type ScopedField = Field | Target;
 

@@ -19,6 +19,11 @@ void require(bool ok, std::source_location where = std::source_location::current
     }
 }
 
+/// Value `index` of owner `id`'s history on `node`, read by its class's layout (tet/docs/state-layout.md#packing).
+std::uint32_t owner_value(const tet::test::Node& node, std::uint32_t id, std::size_t index) {
+    return node.owner_game(id)->value(node.owner(id)->view(), index);
+}
+
 // The scoped example's stable setup keys: fnv1a32("tet.setup:" + name) | 0x80000000.
 constexpr std::uint32_t team_key = 0xdd0e9ae0, season_key = 0xf568ac3c;
 
@@ -180,7 +185,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     }
 
     require(root.owner(3)->view() == red.owner(3)->view() && root.owner(3)->stable_value(0) == start + 1);
-    require(root.owner(2)->view()[1] == 100);
+    require(owner_value(root, 2, 1) == 100);
 }
 
 /**
@@ -233,14 +238,14 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(player.render(5000) == "t=4000 now=5000 presses=0 since=5000 opened=0 score=0");
 
         // The door's timer holds from ten seconds of game time on.
-        require(!player.input("open", 10'999) && player.owner(2)->view()[0] == 0);
+        require(!player.input("open", 10'999) && owner_value(player, 2, 0) == 0);
 
         // Cut off, the player device has not heard of the root's pause and keeps counting. The timers game does not
         // allow pausing; Device::pause stands in for the pause a root restart makes, which every game has.
         partition = true;
         root.device().pause(6000);
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
-        require(player.input("open", 12'000) && player.owner(2)->view()[0] == 1);
+        require(player.input("open", 12'000) && owner_value(player, 2, 0) == 1);
         recorded_open = player.owner(2)->operation(opened)->payload;
         require(recorded_open == bayou::SessionGame::Payload{1, 11'000, 0, 0});
 
@@ -248,7 +253,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         partition = false;
         now = 12'000;
         run(50'000);
-        require(root.owner(2)->view()[0] == 1 && root.owner(2)->progress().committed == 1);
+        require(owner_value(root, 2, 0) == 1 && root.owner(2)->progress().committed == 1);
         require(root.owner(2)->operation(opened)->payload == *recorded_open);
 
         // Having heard of the pause, the player device's game time stands still until the root starts again.
@@ -263,7 +268,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         recorded_score = player.owner(2)->operation(scored)->payload;
         require(recorded_score == bayou::SessionGame::Payload{2, 3, 60'000, 0});
         run(resumed + 100'000);
-        require(root.owner(2)->view() == player.owner(2)->view() && root.owner(2)->view()[1] == 3);
+        require(root.owner(2)->view() == player.owner(2)->view() && owner_value(root, 2, 1) == 3);
         require(root.owner(2)->progress().committed == 2 && player.owner(2)->progress().committed == 2);
     }
 
@@ -273,7 +278,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
     root.poll(0);
     player.poll(0);
     require(root.problem().empty() && player.problem().empty());
-    require(root.owner(2)->view() == player.owner(2)->view() && player.owner(2)->view()[1] == 3);
+    require(root.owner(2)->view() == player.owner(2)->view() && owner_value(player, 2, 1) == 3);
     require(root.owner(2)->operation(opened)->payload == *recorded_open);
     require(root.owner(2)->operation(scored)->payload == *recorded_score);
 }
@@ -349,6 +354,10 @@ struct RootField {
         return *player->owner(2);
     }
 
+    std::uint32_t value(std::size_t index) const {
+        return owner_value(*player, 2, index);
+    }
+
     std::vector<std::uint8_t> bytes, session, setup;
     Flash root_flash, player_flash;
     tet::test::Node partial;
@@ -374,21 +383,21 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
 
     // Game time on both devices is the local clock less 1000 ms; the press records 2000 and rings at 32,000.
     require(field.player->input("press", field.now));
-    require(field.history().view()[ring_due] == 32'000);
+    require(field.value(ring_due) == 32'000);
     field.run(32'999);
     field.player->poll(32'999);
-    require(field.history().view()[rings] == 0);
+    require(field.value(rings) == 0);
     field.player->poll(33'000);
-    require(field.history().view()[rings] == 1 && field.history().view()[ring_due] == 0);
+    require(field.value(rings) == 1 && field.value(ring_due) == 0);
     const auto* rang = field.history().operation({.origin = 1, .sequence = 2});
     require(rang && rang->payload == bayou::SessionGame::Payload{ring, 32'000});
 
     // A periodic flow: three ticks, 10 s apart, from game time 34,000.
     field.now = 33'000;
     field.run(35'000);
-    require(field.player->input("start", field.now) && field.history().view()[tick_due] == 44'000);
+    require(field.player->input("start", field.now) && field.value(tick_due) == 44'000);
     field.run(45'100);
-    require(field.history().view()[ticks] == 1 && field.history().view()[tick_due] == 54'000);
+    require(field.value(ticks) == 1 && field.value(tick_due) == 54'000);
 
     // Restarted between ticks, the device recovers the pending time and fires on time.
     const auto before = field.history().view();
@@ -396,16 +405,16 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.player->poll(field.local());
     require(field.history().view() == before);
     field.run(54'900);
-    require(field.history().view()[ticks] == 1);
+    require(field.value(ticks) == 1);
     field.run(55'100);
-    require(field.history().view()[ticks] == 2);
+    require(field.value(ticks) == 2);
     field.run(66'000);
-    require(field.history().view()[ticks] == 3 && field.history().view()[tick_due] == 74'000);
+    require(field.value(ticks) == 3 && field.value(tick_due) == 74'000);
 
     // No ticks are left, so the due tick fails its guard; the device submits nothing more.
     const auto made = field.history().progress().received[1];
     field.run(130'000);
-    require(field.history().view()[ticks] == 3 && field.history().progress().received[1] == made);
+    require(field.value(ticks) == 3 && field.history().progress().received[1] == made);
     require(field.history().progress().committed == made);
 }
 
@@ -502,7 +511,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         partition = true;
         root.pause(5000);
         require(player.render(8000) == "t=7000 presses=1 rings=0 ticks=0 left=0");
-        require(player.input("press", 8000) && player.owner(2)->view()[presses] == 2);
+        require(player.input("press", 8000) && owner_value(player, 2, presses) == 2);
         const auto unheard = player.owner(2)->operation(during_pause)->payload;
         require(unheard[1] == 7000 && unheard[2] == 8001);
 
@@ -513,7 +522,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(history.progress().committed == 2 && player.owner(2)->progress().committed == 2);
         require(history.discarded(during_pause) && !history.discarded(before_pause));
         require(player.owner(2)->discarded(during_pause));
-        require(history.view()[presses] == 1 && player.owner(2)->view() == history.view());
+        require(owner_value(root, 2, presses) == 1 && player.owner(2)->view() == history.view());
 
         // Having heard of the pause, the player device's game time went back from 7000 to 4000, and stays there.
         require(player.render(now) == "paused t=4000 presses=1 rings=0 ticks=0 left=0");
@@ -527,7 +536,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(root.owner(2)->operation(by_root)->payload[1] == root.device().game_time(now));
         run(now + 20'000);
         require(root.owner(2)->progress().committed == 4 && player.owner(2)->view() == root.owner(2)->view());
-        require(root.owner(2)->view()[presses] == 3);
+        require(owner_value(root, 2, presses) == 3);
         final = root.owner(2)->view();
     }
 

@@ -237,9 +237,14 @@ class HistoryRouter {
     }
 
     const OwnerSession* find(std::uint32_t owner) const {
+        const auto* found = entry(owner);
+        return found ? found->history.get() : nullptr;
+    }
+
+    const Owner* entry(std::uint32_t owner) const {
         for (const auto& entry : m_owners) {
             if (entry.id == owner)
-                return entry.history.get();
+                return &entry;
         }
 
         return nullptr;

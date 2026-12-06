@@ -291,6 +291,12 @@ function captureVars(game: NativeGame, input: Input, space: Space, prefix: strin
     }
   }
   if (input.timed) values.set("time", space.int(`${prefix}${index}`, 0, wordMax, [0, wordMax]));
+  // Device ids that are not recorded, fixed for the input: any id, compared only for equality. Until byte state
+  // an id is held in a word.
+  const operands = [...input.predicates, ...input.apply, ...input.reconcile ?? []];
+  for (const key of ["self", "counterpart"] as const) {
+    if (operands.some(item => item?.[key])) values.set(key, space.int(`${prefix}${key}`, 0, wordMax, [0, wordMax]));
+  }
   return values;
 }
 
@@ -354,6 +360,11 @@ function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr
     if (!value) throw new Unsupported("Unknown native field operand");
     return value;
   }
+  if (item.self || item.counterpart) {
+    const value = values.get(item.self ? "self" : "counterpart");
+    if (!value) throw new Unsupported("A device id operand the input does not read");
+    return value;
+  }
   return int(item.value);
 }
 
@@ -404,6 +415,12 @@ function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[
       if (!lvars) throw new Unsupported("An LVar threshold in a reaction or a replayed full-game event");
       const slot = predicate.slot && operand(predicate.slot, state, values);
       return bin("ge", lvars.read(predicate.code, slot), operand(predicate, state, values));
+    }
+    if (predicate?.source === "equal" || predicate?.source === "differs") {
+      const value = state[predicate.code - 1];
+      if (!value) throw new Unsupported("A device id guard on an unknown field");
+      const same = bin("eq", value, operand(predicate, state, values));
+      return predicate.source === "equal" ? same : not(same);
     }
     if (predicate?.source === "atMost") {
       const value = state[predicate.code - 1];

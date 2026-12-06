@@ -203,6 +203,15 @@ struct Field {
         return *replica;
     }
 
+    /// Value `index` of owner `i`'s history on `holder`, read by its class's layout: its view, or its committed view.
+    std::uint32_t value(std::size_t holder, std::size_t i, std::size_t index) {
+        return node(holder).owner_game(owner(i))->value(history(holder, i).view(), index);
+    }
+
+    std::uint32_t committed(std::size_t holder, std::size_t i, std::size_t index) {
+        return node(holder).owner_game(owner(i))->value(history(holder, i).committed_view(), index);
+    }
+
     /// Passes time a second at a time until `done`, for at most `limit`; whether it got done.
     bool settle(const std::function<bool()>& done, std::chrono::milliseconds limit = 120'000ms) {
         for (auto waited = 0ms; !done(); waited += 1000ms) {
@@ -242,7 +251,7 @@ void final_effects(const std::vector<std::uint8_t>& package) {
             "a global value carries the owner's game time at publishing");
     require(field.input(Ann, "bust"), "a bust with the lights on");
     require(field.settle([&] { return field.agreed(Ann); }), "the root commits it");
-    require(field.history(Root, Ann).committed_view()[Ecto] == 1 && field.history(Root, Ann).committed_view()[Score] == 1,
+    require(field.committed(Root, Ann, Ecto) == 1 && field.committed(Root, Ann, Score) == 1,
             "the bust counts for the team");
 
     // Ann is out of reach when the house switches the lights off; she still sees them on and busts.
@@ -251,31 +260,29 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     require(field.input(Root, "off"), "the house switches the lights off");
     field.pass(2000ms);
     require(field.input(Ann, "bust"), "Ann busts with the lights she heard");
-    require(field.history(Ann, Ann).view()[Ecto] == 2 && field.history(Ann, Ann).view()[Score] == 2,
-            "on her device the bust is whole");
+    require(field.value(Ann, Ann, Ecto) == 2 && field.value(Ann, Ann, Score) == 2, "on her device the bust is whole");
 
     // Ben heard the lights go off: his guard fails on his device, and nothing is made.
     require(field.settle([&] { return lights(field, Ben) && lights(field, Ben)->value == 0; }), "Ben heard them go off");
     require(!field.input(Ben, "bust"), "a bust with the lights off is refused on the device");
 
     // The root commits its own operations after the commit timeout, as nothing else seals its history.
-    require(field.settle([&] { return field.history(Root, Root).committed_view()[0] == 0; }), "the root commits the off");
+    require(field.settle([&] { return field.committed(Root, Root, 0) == 0; }), "the root commits the off");
 
     // Back in reach, the root judges Ann's bust against the house's committed lights: off. It keeps the final part
     // (the ectoplasm), drops the tentative one (the score) and runs the merge action (a late bust).
     field.near(Ann);
     require(field.settle([&] { return field.agreed(Ann); }), "the root commits the late bust and Ann adopts it");
-    const auto& committed = field.history(Root, Ann).committed_view();
-    require(committed[Ecto] == 2, "the ectoplasm is final");
-    require(committed[Score] == 1, "the score of the late bust is dropped");
-    require(committed[Late] == 1, "the merge action counts it as late");
+    require(field.committed(Root, Ann, Ecto) == 2, "the ectoplasm is final");
+    require(field.committed(Root, Ann, Score) == 1, "the score of the late bust is dropped");
+    require(field.committed(Root, Ann, Late) == 1, "the merge action counts it as late");
 
     // Under remoteReconciliation "never" the root writes no device's history.
     require(field.reset_from_root(Ann) == bayou::Result::Invalid, "the root may not send an operation down");
     field.pass(3000ms);
-    require(field.history(Ann, Ann).view()[Ecto] == 2, "the player's state stays its own");
-    std::cout << "local effects are final: ecto " << committed[Ecto] << ", score " << committed[Score] << ", late "
-              << committed[Late] << "\n";
+    require(field.value(Ann, Ann, Ecto) == 2, "the player's state stays its own");
+    std::cout << "local effects are final: ecto " << field.committed(Root, Ann, Ecto) << ", score "
+              << field.committed(Root, Ann, Score) << ", late " << field.committed(Root, Ann, Late) << "\n";
 }
 
 void during_pause(const std::vector<std::uint8_t>& package) {
@@ -290,9 +297,9 @@ void during_pause(const std::vector<std::uint8_t>& package) {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     field.pass(2000ms);
     require(field.reset_from_root(Ann) == bayou::Result::Applied, "a root operation while paused");
-    require(field.settle([&] { return field.agreed(Ann) && field.history(Ann, Ann).view()[Ecto] == 0; }),
+    require(field.settle([&] { return field.agreed(Ann) && field.value(Ann, Ann, Ecto) == 0; }),
             "the player adopts the root's correction during the pause");
-    require(field.history(Root, Ann).committed_view()[Score] == 1, "the correction writes only what it writes");
+    require(field.committed(Root, Ann, Score) == 1, "the correction writes only what it writes");
     std::cout << "remote reconciliation during a pause: the root's reset committed\n";
 }
 
@@ -320,19 +327,19 @@ void held_until_the_next_pause(const std::vector<std::uint8_t>& package) {
     // In reach again while the game runs: the reset waits on her device, and she plays on.
     field.near(Ann);
     field.pass(20'000ms);
-    require(field.history(Ann, Ann).view()[Ecto] == 1, "no correction mid-play");
+    require(field.value(Ann, Ann, Ecto) == 1, "no correction mid-play");
     require(field.history(Root, Ann).progress().received[0] == 1, "the root holds its reset");
     require(field.history(Ann, Ann).progress().received[0] == 0, "Ann does not take it while she plays");
     require(field.input(Ann, "bust"), "Ann busts again");
     field.pass(10'000ms);
-    require(field.history(Ann, Ann).view()[Ecto] == 2, "her own bust applies at once");
+    require(field.value(Ann, Ann, Ecto) == 2, "her own bust applies at once");
     require(field.history(Ann, Ann).progress().received[0] == 0, "still no correction");
 
     // The next pause she knows of: she takes the reset, ordered before her second bust.
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     require(field.settle([&] { return field.agreed(Ann) && field.history(Ann, Ann).progress().received[0] == 1; }),
             "Ann adopts the reset at the next pause");
-    require(field.history(Ann, Ann).view()[Ecto] == 1, "the reset, then her second bust");
+    require(field.value(Ann, Ann, Ecto) == 1, "the reset, then her second bust");
     std::cout << "duringPause: a reset heard mid-play waited for the next pause\n";
 }
 

@@ -215,7 +215,7 @@ struct Device {
     }
 
     std::uint32_t operator[](std::size_t word) const {
-        return play->state()[word];
+        return play->value(word);
     }
 
     /// The units of `word` its open transactions reserve to give, and the room they reserve for units to come.

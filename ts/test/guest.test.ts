@@ -25,7 +25,7 @@ export const guestGoldenPackage: RuntimePackage = {
     { name: "box", singleton: false, ownerScoped: true, requiredKeys: [], logic: "B" },
     {
       name: "truck", singleton: false, ownerScoped: true, requiredKeys: [], logic: "T",
-      guest: { hosts: 1, firstPage: 4, pages: 97, ring: 12, fields: 3, targets: 1, entryWords: 3, recorded: 0b1110n },
+      guest: { hosts: 1, firstPage: 4, pages: 97, ring: 12, statePages: 3, targets: 1, entryWords: 3, recorded: 0b1110n },
     },
   ],
   adapters: [
@@ -90,11 +90,11 @@ test("the build computes the card layout and emits it with class flag b2", async
   // str16 name, then flags: owner scoped and guest.
   assert.equal(bytes[name + 5], 0b110);
   const layout = bytes.subarray(name + 6, name + 6 + 18);
-  // Header 7 + two slots of 1 field + 1 target + 4 = 19 pages; entries of 2 payload words + 3 = 5 pages.
+  // Header 7 + two slots of 1 state page + 1 target + 4 = 19 pages; entries of 2 payload words + 3 = 5 pages.
   const ring = Math.min(cardLimits.ring, Math.floor((cardLimits.pages - 19) / 5));
   assert.deepEqual([...layout.subarray(0, 10)], [1, 0, 0, 0, 4, 97, ring, 1, 1, 2]);
   assert.equal(layout.readBigUInt64LE(10), 0b11n);
-  assert.deepEqual(cardBytes({ hosts: 1, firstPage: 4, pages: 97, ring, fields: 1, targets: 1, entryWords: 2, recorded: 3n }),
+  assert.deepEqual(cardBytes({ hosts: 1, firstPage: 4, pages: 97, ring, statePages: 1, targets: 1, entryWords: 2, recorded: 3n }),
     { header: 28, slot: 24, entry: 20, ring: ring * 20, total: 28 + 48 + ring * 20 });
 });
 

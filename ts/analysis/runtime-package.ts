@@ -173,7 +173,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
       for (const [value, label] of [[guest.firstPage, "first page"], [guest.pages, "pages"], [guest.ring, "ring"],
-        [guest.fields, "fields"], [guest.targets, "targets"], [guest.entryWords, "entry words"]] as const) {
+        [guest.statePages, "state pages"], [guest.targets, "targets"], [guest.entryWords, "entry words"]] as const) {
         out.integer(value, 1, `guest ${label}`);
       }
       out.u64(guest.recorded, "guest recorded events");

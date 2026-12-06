@@ -21,6 +21,11 @@ void require(bool ok, std::source_location where = std::source_location::current
     }
 }
 
+/// Value `index` of owner `id`'s history on `node`, read by its class's layout (tet/docs/state-layout.md#packing).
+std::uint32_t owner_value(const tet::test::Node& node, std::uint32_t id, std::size_t index) {
+    return node.owner_game(id)->value(node.owner(id)->view(), index);
+}
+
 struct Flash {
     esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
 
@@ -169,14 +174,14 @@ int main(int argc, char** argv) {
     run(now + 1000);
 
     // Source A runs its process: start on one tick, finish once two seconds of game time have passed.
-    require(a->input("tick", now) && a->owner(owner(0))->view()[busy] == 1);
+    require(a->input("tick", now) && owner_value(*a, owner(0), busy) == 1);
     require(!a->input("tick", now + 1000));
     run(now + 2000);
-    require(a->input("tick", now) && a->owner(owner(0))->view()[blue] == 2);
+    require(a->input("tick", now) && owner_value(*a, owner(0), blue) == 2);
 
     // Truck 7 (blue) starts empty at A and loads both units.
     require(a->input("card 7 blue 0 -", now));
-    require(card_written(a->render(now)) == "card 7 blue 2 A" && a->owner(owner(0))->view()[blue] == 0);
+    require(card_written(a->render(now)) == "card 7 blue 2 A" && owner_value(*a, owner(0), blue) == 0);
 
     // Truck 8 (green) does the same at B.
     require(b->input("tick", now));
@@ -188,7 +193,7 @@ int main(int argc, char** argv) {
     // only as the recorded inputs of the unload: amount, card, previous router.
     require(c->input("card 7 blue 2 A", now) && card_written(c->render(now)) == "card 7 blue 0 C");
     require(c->input("card 8 green 2 B", now));
-    require(c->owner(owner(2))->view()[blue] == 1 && c->owner(owner(2))->view()[green] == 1);
+    require(owner_value(*c, owner(2), blue) == 1 && owner_value(*c, owner(2), green) == 1);
     // The game is pausable, so the word after the inputs is the event's creation time on the session clock.
     auto unloaded = c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload;
     require(unloaded[4] > 0);
@@ -196,20 +201,20 @@ int main(int argc, char** argv) {
     require(unloaded == bayou::SessionGame::Payload{12, 1, 7, 0, 0, 0, 0, 0});
 
     // Factory C turns blue + green into two purple.
-    require(c->input("tick", now) && c->owner(owner(2))->view()[blue] == 0);
+    require(c->input("tick", now) && owner_value(*c, owner(2), blue) == 0);
     run(now + 2000);
-    require(c->input("tick", now) && c->owner(owner(2))->view()[purple] == 2);
+    require(c->input("tick", now) && owner_value(*c, owner(2), purple) == 2);
     require(c->input("card 9 purple 0 -", now) && card_written(c->render(now)) == "card 9 purple 2 C");
 
     // Truck 10 claims to come from A, which has no link to D: it crashes and stays crashed.
     require(d->input("card 10 purple 1 A", now) && card_written(d->render(now)) == "card 10 purple crashed");
-    require(!c->input("card 10 purple crashed", now) && d->owner(owner(3))->view()[crashes] == 1);
+    require(!c->input("card 10 purple crashed", now) && owner_value(*d, owner(3), crashes) == 1);
 
     // Truck 9 delivers to destination D, whose completed process wins the round.
-    require(d->input("card 9 purple 2 C", now) && d->owner(owner(3))->view()[purple] == 1);
+    require(d->input("card 9 purple 2 C", now) && owner_value(*d, owner(3), purple) == 1);
     require(d->input("tick", now));
     run(now + 2000);
-    require(d->input("tick", now) && d->owner(owner(3))->view()[completed] == 1);
+    require(d->input("tick", now) && owner_value(*d, owner(3), completed) == 1);
     require(d->render(now) == "D destination purple=0 idle done=1 WON | card 9 purple 0 D");
 
     // The root replays every router's history to the same state and commits it. Every router's global fields are
@@ -223,7 +228,7 @@ int main(int argc, char** argv) {
         require(replayed->progress().committed == own->progress().committed && replayed->progress().committed > 0);
     }
 
-    require(root.owner(owner(3))->view()[completed] == 1);
+    require(owner_value(root, owner(3), completed) == 1);
     std::filesystem::remove_all(directory);
     std::cout << "routing game round passed\n";
 }

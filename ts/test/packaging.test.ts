@@ -143,7 +143,7 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
   // The generated logic reads stable keys and takes environment values from the session.
   const player = packages[0].classes[0].logic;
   assert.match(player, new RegExp(`api\\.field\\(\\[0,0,3,2,${stableSetupKey("team")},`));
-  assert.match(packages[0].classes[1].logic, /api\.target\(\[0,0,4294967295,2,\d+,0,131074,1,0,4\], 2\)/);
+  assert.match(packages[0].classes[1].logic, /api\.target\(\[0,0,4294967295,2,\d+,0,131074,1,0,4,0,0\], 2\)/);
 });
 
 test("colliding setup keys are rejected with a request to rename", async () => {

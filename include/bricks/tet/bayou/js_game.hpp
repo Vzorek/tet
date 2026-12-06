@@ -215,7 +215,8 @@ template <std::size_t Fields = device_limits::fields, std::size_t Words = device
           std::size_t Captures = device_limits::captures>
 class JsGame {
   public:
-    using State = std::array<std::uint32_t, Fields>;
+    /// A class's state: its values at their widths and offsets (tet/docs/state-layout.md#packing).
+    using State = std::array<std::uint8_t, device_limits::state_bytes>;
     using Payload = WordPayload<Words>;
     // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
     // not a claim about whole-device RAM (bindings and replicas add overhead).
@@ -325,7 +326,7 @@ class JsGame {
 
             if (TimelineEventMark::marks(payload[0])) {
                 if (game->valid_timeline_event(payload) && payload[1] > game->timeline_events(state))
-                    state[game->m_field_count] = payload[1];
+                    store_value(state, game->timeline_placement(), payload[1]);
 
                 return;
             }
@@ -466,26 +467,54 @@ class JsGame {
         return m_abi;
     }
 
-    /// Words of this class's own LVar components, kept in the state right after its scalar fields (partial-root
+    /// This class's own LVar components, one a slot, kept in the state after its scalar fields (partial-root
     /// runtime).
     std::size_t component_count() const {
         return m_component_count;
     }
 
-    /// Component word `index`, which is state word `field_count() + index`.
+    /// Component `index`, in the order the state keeps them.
     ComponentDescription component(std::size_t index) const {
-        for (std::size_t i = 0; i < m_target_count; ++i) {
-            const auto& lvar = m_lvars[i];
-            if (lvar.component == no_component || index < lvar.component - m_field_count ||
-                index >= lvar.component - m_field_count + lvar.slots)
-                continue;
+        const auto [target, slot] = component_of(index);
+        return {.code = m_target_definitions[target].field.code,
+                .kind = m_lvars[target].kind,
+                .slot = m_lvars[target].first + slot};
+    }
 
-            return {.code = m_target_definitions[i].field.code,
-                    .kind = lvar.kind,
-                    .slot = lvar.first + static_cast<std::uint32_t>(index - (lvar.component - m_field_count))};
+    /**
+     * Value `index` of `state`, read at its width and offset: scalar field `index`, or past the fields own component
+     * `index - field_count()`, the order in which records and frames still carry values as words. An id field holds an
+     * owner id, which fits a word, until 6-byte ids
+     * (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges).
+     */
+    std::uint32_t value(const State& state, std::size_t index) const {
+        return static_cast<std::uint32_t>(load_value(state, placement(index)));
+    }
+
+    /// Writes value `index` of `state`; false, and nothing written, if `value` does not fit its width.
+    bool assign(State& state, std::size_t index, std::uint32_t value) const {
+        return store_value(state, placement(index), value);
+    }
+
+    /// Where value `index` lies in the state: a scalar field ends where the next begins, being packed in order.
+    Placement placement(std::size_t index) const {
+        if (index >= m_field_count) {
+            const auto [target, slot] = component_of(index - m_field_count);
+            return component_placement(m_lvars[target], slot);
         }
 
-        throw std::out_of_range("no such LVar component");
+        const std::size_t end = index + 1 < m_field_count ? m_fields[index + 1].offset : m_field_bytes;
+        return {.offset = m_fields[index].offset, .width = static_cast<std::uint8_t>(end - m_fields[index].offset)};
+    }
+
+    /// Bytes of the scalar fields, hidden ones included: the own components or the timeline number start here.
+    std::size_t field_bytes() const {
+        return m_field_bytes;
+    }
+
+    /// Bytes of this class's state; the rest of a `State` stays zero.
+    std::size_t state_bytes() const {
+        return m_state_bytes + (has_timeline_events() ? 2 : 0);
     }
 
     /// Whether this class has a reaction to timeline event `type` (partial-root runtime).
@@ -536,10 +565,10 @@ class JsGame {
                 .max = m_target_definitions[index].field.bounds.max};
     }
 
-    /// Game with a full root: the largest timeline event number a history's `state` holds, a hidden word after the
+    /// Game with a full root: the largest timeline event number a history's `state` holds, a hidden u16 after the
     /// scalar fields.
     std::uint32_t timeline_events(const State& state) const {
-        return has_timeline_events() ? state[m_field_count] : 0;
+        return has_timeline_events() ? static_cast<std::uint32_t>(load_value(state, timeline_placement())) : 0;
     }
 
     /**
@@ -646,7 +675,7 @@ class JsGame {
     State initial(const SetupContext& setup = {}, std::span<const SetupEntry> external = {}) const {
         State result{};
         for (std::size_t i = 0; i < m_field_count; ++i)
-            result[i] = setup_value(m_fields[i], setup, external);
+            store_value(result, placement(i), setup_value(m_fields[i], setup, external));
 
         // A class's own LVar components follow (partial-root runtime). A local monotonic field is its own only
         // component and starts from its setup; a component of an environment field starts at 0, the root's start value
@@ -654,7 +683,8 @@ class JsGame {
         for (std::size_t i = 0; i < m_target_count; ++i) {
             const auto& lvar = m_lvars[i];
             if (lvar.component != no_component && !m_target_definitions[i].external)
-                result[lvar.component] = setup_value(m_target_definitions[i], setup, external);
+                store_value(result, component_placement(lvar, 0),
+                            setup_value(m_target_definitions[i], setup, external));
         }
 
         return result;
@@ -673,10 +703,11 @@ class JsGame {
         return result;
     }
 
-    // Three identity words plus native setup values. Pass this to NativeJournal's
-    // SetupWords parameter. The cache's existing 64-bit object identity is local
+    // Three identity words, the initial state's bytes four a word (little endian) and the monotonic fields' setup
+    // values. Pass this to NativeJournal's SetupWords parameter. The cache's existing 64-bit object identity is local
     // journal metadata; it is not added to Bayou packets.
-    static constexpr std::size_t setup_words = 3 + Fields + Targets;
+    static constexpr std::size_t state_words = device_limits::state_bytes / 4;
+    static constexpr std::size_t setup_words = 3 + state_words + Targets;
 
     template <class Journal, class ReplicaType>
     bool recover(Journal& journal, ReplicaType& replica, std::uint64_t package_id, std::uint32_t class_id,
@@ -692,8 +723,11 @@ class JsGame {
                 words[2] = class_id;
                 const auto state = initial(setup, external);
                 const auto stable = initial_targets(setup, external);
-                std::copy(state.begin(), state.end(), words.begin() + 3);
-                std::copy(stable.begin(), stable.end(), words.begin() + 3 + Fields);
+                for (std::size_t i = 0; i < state_words; ++i)
+                    words[3 + i] = static_cast<std::uint32_t>(
+                        load_value(state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}));
+
+                std::copy(stable.begin(), stable.end(), words.begin() + 3 + state_words);
                 return true;
             },
             [&](ReplicaType& target, std::span<const std::uint32_t, setup_words> words) {
@@ -703,13 +737,19 @@ class JsGame {
 
                 State state{};
                 std::array<std::uint32_t, Targets> stable{};
-                std::copy_n(words.begin() + 3, Fields, state.begin());
-                std::copy_n(words.begin() + 3 + Fields, Targets, stable.begin());
-                for (std::size_t i = 0; i < Fields; ++i) {
-                    if (i < m_field_count ? !detail::within_setup_bounds(state[i], m_fields[i].field.bounds)
-                                          : state[i] != 0)
+                for (std::size_t i = 0; i < state_words; ++i)
+                    store_value(state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}, words[3 + i]);
+
+                std::copy_n(words.begin() + 3 + state_words, Targets, stable.begin());
+                for (std::size_t i = 0; i < m_field_count; ++i) {
+                    const auto value = load_value(state, placement(i));
+                    if (value < m_fields[i].field.bounds.min || value > m_fields[i].field.bounds.max)
                         return false;
                 }
+
+                if (std::any_of(state.begin() + static_cast<std::ptrdiff_t>(m_field_bytes), state.end(),
+                                [](std::uint8_t byte) { return byte != 0; }))
+                    return false;
 
                 for (std::size_t i = m_target_count; i < Targets; ++i) {
                     if (stable[i] != 0)
@@ -932,7 +972,7 @@ class JsGame {
             if (field == no_due_field)
                 continue;
 
-            const auto at = state[field];
+            const auto at = value(state, field);
             if (at == 0 || at > game_time || (out && at >= earliest))
                 continue;
 
@@ -1270,8 +1310,10 @@ class JsGame {
         for (std::size_t i = 0; i < m_field_count; ++i) {
             const auto& bounds = m_fields[i].field.bounds;
 
-            if (!detail::within_setup_bounds(candidate[i], bounds) || candidate[i] - bounds.min < outgoing(i) ||
-                bounds.max - candidate[i] < incoming(i))
+            const auto at = value(candidate, i);
+
+            if (!detail::within_setup_bounds(at, bounds) || at - bounds.min < outgoing(i) ||
+                bounds.max - at < incoming(i))
                 return Outcome::Failed;
         }
 
@@ -1296,6 +1338,7 @@ class JsGame {
         bool external = false;
         bool readonly = false;
         FieldScope scope = FieldScope::Local;
+        std::uint8_t offset = 0; ///< Its first byte in the state; it ends where the next field begins.
     };
 
     static constexpr std::uint16_t no_due_field = 0xffff;
@@ -1327,9 +1370,10 @@ class JsGame {
     /// component.
     struct Lvar {
         LvarKind kind = LvarKind::Counter;
+        std::uint8_t width = 0;                 ///< Bytes of one slot's component.
         std::uint32_t first = 0;                ///< A KeyedCounter's first slot (key value); 0 otherwise.
         std::uint16_t slots = 1;                ///< A KeyedCounter's slots; 1 otherwise.
-        std::uint16_t component = no_component; ///< State index of this class's component at slot `first`.
+        std::uint16_t component = no_component; ///< State offset of this class's component at slot `first`.
     };
 
     /**
@@ -1446,6 +1490,8 @@ class JsGame {
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
     std::size_t m_component_count = 0;
+    std::size_t m_state_bytes = 0; ///< The layout's bytes so far, checked against `device_limits::state_bytes`.
+    std::size_t m_field_bytes = 0; ///< Where the scalar fields end.
     std::size_t m_event_count = 0; ///< Class events, the first entries.
     std::size_t m_entry_count = 0; ///< Events, then request rules and reactions.
     std::size_t m_capture_count = 0;
@@ -1514,7 +1560,7 @@ class JsGame {
     static Definition read_definition(jac::Array data) {
         const auto length = data.length();
 
-        if (length != 9 && length != 10)
+        if (length != 12)
             throw std::runtime_error("invalid field definition");
 
         auto at = [&](unsigned index) { return word(data.get<double>(index)); };
@@ -1522,7 +1568,7 @@ class JsGame {
             .code = at(6),
             .bounds = {.min = at(1), .max = at(2)},
             .initializer = {.kind = static_cast<InitKind>(at(3)), .first = at(4), .last = at(5)}};
-        const auto scope = length == 10 ? at(9) : at(7) != 0 ? 4 : 1;
+        const auto scope = at(9);
 
         if (at(3) > 2 || at(7) > 1 || at(8) > 1 || scope < 1 || scope > 4 || !valid_setup(std::span(&definition, 1)))
             throw std::runtime_error("invalid setup definition");
@@ -1531,6 +1577,54 @@ class JsGame {
                 .external = at(7) != 0,
                 .readonly = at(8) != 0,
                 .scope = static_cast<FieldScope>(scope)};
+    }
+
+    /**
+     * Places `count` values of `definition` next in the class's state bytes at the width and offset its `data` ends in
+     * (tet/docs/state-layout.md#packing), or none (width 0) for one kept outside the state: packed in order, each a u8,
+     * u16 or u32 wide enough for its declared maximum or a 6-byte id, within the budget. Keeps the offset in
+     * `definition` and returns the width: a scalar field's width is where the next begins, a component's is kept with
+     * its LVar.
+     */
+    std::uint32_t place(jac::Array data, Definition& definition, std::uint32_t count) {
+        const auto width = word(data.get<double>(10u));
+        const auto offset = word(data.get<double>(11u));
+        const auto max = definition.field.bounds.max;
+        const auto fits = width == 6 || width == 4 || (width == 2 && max <= 0xffff) || (width == 1 && max <= 0xff);
+
+        if (count == 0 ? width != 0 || offset != 0
+                       : !fits || offset != m_state_bytes || m_state_bytes + width * count > device_limits::state_bytes)
+            throw std::runtime_error("a field's width or offset does not match the class's layout");
+
+        definition.offset = static_cast<std::uint8_t>(offset);
+        m_state_bytes += width * count;
+        return width;
+    }
+
+    /// Where `lvar`'s own component at slot index `slot` lies in the state.
+    static Placement component_placement(const Lvar& lvar, std::uint32_t slot) {
+        return {.offset = static_cast<std::uint8_t>(lvar.component + slot * lvar.width), .width = lvar.width};
+    }
+
+    /// The target and slot index of component `index`: the own components in target order, one a slot.
+    std::pair<std::size_t, std::uint32_t> component_of(std::size_t index) const {
+        for (std::size_t i = 0; i < m_target_count; ++i) {
+            const auto& lvar = m_lvars[i];
+            if (lvar.component == no_component)
+                continue;
+
+            if (index < lvar.slots)
+                return {i, static_cast<std::uint32_t>(index)};
+
+            index -= lvar.slots;
+        }
+
+        throw std::out_of_range("no such LVar component");
+    }
+
+    /// Where a game with a full root keeps the timeline event number a history holds: a u16 after the scalar fields.
+    Placement timeline_placement() const {
+        return {.offset = static_cast<std::uint8_t>(m_field_bytes), .width = 2};
     }
 
     static FieldDescription describe(const Definition& definition) {
@@ -1598,6 +1692,8 @@ class JsGame {
                 throw std::runtime_error("field capacity or ordering");
 
             m_fields[index] = read_definition(data);
+            place(data, m_fields[index], 1);
+            m_field_bytes = m_state_bytes;
             ++m_field_count;
         }));
         // Bayou: target(definition, kind), a flag (0) or counter (2) in the stable ledger. Partial-root runtime:
@@ -1617,9 +1713,16 @@ class JsGame {
             if (kind == 0 && m_target_definitions[index].field.bounds.max > 1)
                 throw std::runtime_error("invalid flag baseline");
 
+            // Only a partial-root class's own components are in its state: a Flag one byte, a Max by its range, a
+            // counter's component a u32, a KeyedCounter's one a slot.
+            const auto in_state = partial && own.to<bool>();
+            const auto width = place(data, m_target_definitions[index], in_state ? word(slots.to<double>()) : 0);
+            if (in_state && (kind == 0 ? width != 1 : kind != 1 && width != 4))
+                throw std::runtime_error("a monotonic field's width does not match its kind");
+
             if (partial)
                 m_lvars[index] = lvar(static_cast<LvarKind>(kind), word(first.to<double>()), word(slots.to<double>()),
-                                      own.to<bool>(), m_target_definitions[index]);
+                                      own.to<bool>(), m_target_definitions[index], width);
             else
                 m_targets[index] = static_cast<Lattice>(kind);
 
@@ -1667,7 +1770,7 @@ class JsGame {
             registration(Phase::Logic);
             const auto code = word(type);
             if (m_abi != bayou_abi || word(event) != m_entry_count || m_entry_count == 0 || code == 0 || code > 0xff ||
-                find(Entry::Reaction, code) || m_field_count + 1 > Fields)
+                find(Entry::Reaction, code) || m_state_bytes + 2 > device_limits::state_bytes)
                 throw std::runtime_error("invalid reaction descriptor");
 
             auto& operation = m_events[m_entry_count - 1];
@@ -1869,8 +1972,8 @@ class JsGame {
         }));
         // One data element group of a request this class sends (kind 0) or of a timeline event of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
-        // no requests and keeps one hidden word after its scalar fields for its timeline events: the timeline event
-        // number its history holds.
+        // no requests and keeps a hidden u16 after its scalar fields for its timeline events: the timeline event number
+        // its history holds.
         module.addExport("message", ff.newFunction([this](double kind, double type, double min, double max,
                                                           double count) {
             registration(Phase::Logic);
@@ -1880,7 +1983,8 @@ class JsGame {
             const auto bayou = m_abi == bayou_abi;
             if (word(kind) > 1 || (bayou && entry == Entry::Request) || m_layout_count == Captures || code == 0 ||
                 code > 0xff || word(min) > word(max) || words > record_words ||
-                message_words(entry, code).value_or(0) + words > record_words || m_field_count + bayou > Fields)
+                message_words(entry, code).value_or(0) + words > record_words ||
+                (bayou && m_state_bytes + 2 > device_limits::state_bytes))
                 throw std::runtime_error("invalid message layout");
 
             m_layouts[m_layout_count++] = {.entry = entry,
@@ -1963,6 +2067,11 @@ class JsGame {
         }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
+        // Device ids that are not recorded (tet/docs/state-layout.md#device-ids-as-values): the device's own, and in a
+        // transaction's rules the other side's. Until byte state an id is an owner id in a word.
+        module.addExport("self", ff.newFunction([this] { return static_cast<double>(m_context.owner_identity); }));
+        module.addExport("counterpart",
+                         ff.newFunction([this] { return static_cast<double>(m_context.counterpart); }));
         // Device adapters, input and renderer, read the device's game time, as part of their read-only snapshot.
         module.addExport("gameTime", ff.newFunction([this] {
             if (!m_game_time)
@@ -2069,8 +2178,10 @@ class JsGame {
             m_effects->start(type, owner, std::span(words).first(side->data_count), event_time());
     }
 
-    /// A partial-root runtime LVar descriptor; `own` allocates this class's component words after its scalar fields.
-    Lvar lvar(LvarKind kind, std::uint32_t first, std::uint32_t slots, bool own, const Definition& definition) {
+    /// A partial-root runtime LVar descriptor; `own` keeps this class's components, `width` bytes a slot, in its state
+    /// at the offset `place` gave `definition`.
+    Lvar lvar(LvarKind kind, std::uint32_t first, std::uint32_t slots, bool own, const Definition& definition,
+              std::uint32_t width) {
         const auto keyed = kind == LvarKind::Keyed;
 
         // A local monotonic field has one writer, this class, so it is its own only component.
@@ -2080,11 +2191,13 @@ class JsGame {
 
         Lvar out{.kind = kind, .first = first, .slots = static_cast<std::uint16_t>(slots)};
 
+        // Records and frames index a class's values, its scalar fields and then its components, as words.
         if (own) {
             if (m_field_count + m_component_count + slots > Fields)
-                throw std::runtime_error("class state capacity exceeded by LVar components");
+                throw std::runtime_error("class value capacity exceeded by LVar components");
 
-            out.component = static_cast<std::uint16_t>(m_field_count + m_component_count);
+            out.width = static_cast<std::uint8_t>(width);
+            out.component = definition.offset;
             m_component_count += slots;
         }
 
@@ -2286,7 +2399,7 @@ class JsGame {
         switch (observation.kind) {
         case Observation::Environment:
             return reads.lvar(observation.code,
-                              observation.slot_field ? state[observation.slot_field - 1u] : observation.slot);
+                              observation.slot_field ? value(state, observation.slot_field - 1u) : observation.slot);
         case Observation::NeighborhoodMax:
         case Observation::NeighborhoodSum:
             return reads.neighborhood(observation.kind, observation.code);
@@ -2510,7 +2623,7 @@ class JsGame {
         if (!m_state || index >= m_field_count)
             throw std::runtime_error("field read outside invocation or bounds");
 
-        return (*m_state)[index];
+        return value(*m_state, index);
     }
 
     /// Field `index` before the running event, as its guards and operands read it.
@@ -2518,7 +2631,7 @@ class JsGame {
         if (!m_before || index >= m_field_count)
             throw std::runtime_error("field read outside invocation or bounds");
 
-        return (*m_before)[index];
+        return value(*m_before, index);
     }
 
     /// The units of field `index` the device's open transactions reserve to give: its own rules may not spend them.
@@ -2541,8 +2654,9 @@ class JsGame {
         if (m_writes == Writes::Global && !global)
             m_valid = false;
 
-        if (m_valid && !(global && (m_writes == Writes::Final || m_global_failed)))
-            (*m_state)[index] = value;
+        // A value its width cannot hold is outside the declared range too: the action fails as it would at the end.
+        if (m_valid && !(global && (m_writes == Writes::Final || m_global_failed)) && !assign(*m_state, index, value))
+            fail(index);
     }
 
     /// An action's arithmetic fails on field `index`: the whole action, or with a split only its global writes.
@@ -2609,7 +2723,7 @@ class JsGame {
         const auto [lvar, index] = lvar_slot(target, slot);
         const auto& definition = m_target_definitions[target];
         if (!definition.external)
-            return (*m_before)[lvar.component + index];
+            return static_cast<std::uint32_t>(load_value(*m_before, component_placement(lvar, index)));
 
         const auto value = m_reads->lvar(definition.field.code, slot);
         m_effects->read(definition.field.code, slot, value);
@@ -2621,7 +2735,8 @@ class JsGame {
         if (!m_mutable || lvar.component == no_component)
             throw std::runtime_error("LVar contribution outside action or without a component");
 
-        auto& component = (*m_state)[lvar.component + index];
+        const auto at = component_placement(lvar, index);
+        const auto component = static_cast<std::uint32_t>(load_value(*m_state, at));
         const auto& bounds = m_target_definitions[target].field.bounds;
 
         switch (lvar.kind) {
@@ -2640,9 +2755,10 @@ class JsGame {
         if (!m_valid)
             return;
 
-        component = lvar.kind == LvarKind::Max ? std::max(component, value)
+        store_value(*m_state, at,
+                    lvar.kind == LvarKind::Max    ? std::max(component, value)
                     : lvar.kind == LvarKind::Flag ? 1u
-                                                  : component + value;
+                                                  : component + value);
     }
 
     /// A request (`Entry::Request`) or timeline event (`Entry::Reaction`) from a partial-root runtime action, in its
@@ -2702,10 +2818,9 @@ class JsGame {
         // A reaction applies timeline event n once, after n − 1: its history then holds n, whether its guard holds or
         // not.
         if (m_events[m_entry].entry == Entry::Reaction) {
-            if (payload[1] <= candidate[m_field_count])
+            if (payload[1] <= timeline_events(candidate) || !store_value(candidate, timeline_placement(), payload[1]))
                 return false;
 
-            candidate[m_field_count] = payload[1];
         }
 
         m_machine.resetWatchdog();
@@ -2721,7 +2836,7 @@ class JsGame {
             return false;
 
         for (std::size_t i = 0; i < m_field_count; ++i) {
-            if (detail::within_setup_bounds(candidate[i], m_fields[i].field.bounds))
+            if (detail::within_setup_bounds(value(candidate, i), m_fields[i].field.bounds))
                 continue;
 
             if (writes == Writes::Whole || writes == Writes::Global || m_fields[i].scope != FieldScope::Global)
@@ -2734,7 +2849,7 @@ class JsGame {
         if (m_global_failed) {
             for (std::size_t i = 0; i < m_field_count; ++i) {
                 if (m_fields[i].scope == FieldScope::Global)
-                    candidate[i] = state[i];
+                    assign(candidate, i, value(state, i));
             }
         }
 

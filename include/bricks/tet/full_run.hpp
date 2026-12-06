@@ -297,6 +297,16 @@ class FullRun final : public Run {
         return history ? &history->replica() : nullptr;
     }
 
+    /// The logic of owner `id`'s history, which reads its views (`SessionGame::value`).
+    const bayou::SessionGame* owner_game(std::uint32_t id) const {
+        const auto* entry = m_histories.entry(id);
+
+        if (!entry)
+            return nullptr;
+
+        return entry->mac == m_resident.mac ? m_game.get() : class_game(entry->class_id);
+    }
+
     bool checkpoint() {
         return m_histories.checkpoint();
     }
@@ -405,7 +415,7 @@ class FullRun final : public Run {
 
             for (std::size_t i = 0; i < game->field_count(); ++i) {
                 if (game->field(i).code == code)
-                    return history->replica().committed_view()[i];
+                    return game->value(history->replica().committed_view(), i);
             }
 
             return std::nullopt;
@@ -700,7 +710,10 @@ class FullRun final : public Run {
             const auto field = game.field(i);
 
             if (const auto published = kind(field.scope); published && *published != Kind::Environment)
-                fields.push_back({.code = field.code, .kind = *published, .index = static_cast<std::uint8_t>(i)});
+                fields.push_back({.code = field.code,
+                                  .kind = *published,
+                                  .index = static_cast<std::uint8_t>(i),
+                                  .place = game.placement(i)});
         }
 
         for (std::size_t i = 0; i < game.target_count(); ++i) {
@@ -1144,19 +1157,19 @@ class FullRun final : public Run {
         return true;
     }
 
-    /// Whether going from `before` to `after` reaches beyond the device: an advertised or global value, or a word
-    /// after the fields.
+    /// Whether going from `before` to `after` reaches beyond the device: an advertised or global value, or a byte
+    /// after the fields (the timeline number).
     bool outward(const State& before, const State& after) const {
-        for (std::size_t i = 0; i < before.size(); ++i) {
-            if (before[i] == after[i])
-                continue;
+        for (std::size_t i = 0; i < m_game->field_count(); ++i) {
+            const auto scope = m_game->field(i).scope;
 
-            if (i >= m_game->field_count() || m_game->field(i).scope == bayou::FieldScope::Neighborhood ||
-                m_game->field(i).scope == bayou::FieldScope::Global)
+            if ((scope == bayou::FieldScope::Neighborhood || scope == bayou::FieldScope::Global) &&
+                m_game->value(before, i) != m_game->value(after, i))
                 return true;
         }
 
-        return false;
+        const auto fields = static_cast<std::ptrdiff_t>(m_game->field_bytes());
+        return !std::equal(before.begin() + fields, before.end(), after.begin() + fields);
     }
 
     /**
@@ -1193,7 +1206,7 @@ class FullRun final : public Run {
 
         for (std::size_t i = 0; i < m_game->field_count() && count < values.size(); ++i) {
             if (m_game->field(i).scope == bayou::FieldScope::Neighborhood)
-                values[count++] = {.index = static_cast<std::uint8_t>(i), .value = view[i]};
+                values[count++] = {.index = static_cast<std::uint8_t>(i), .value = m_game->value(view, i)};
         }
 
         m_neighbors->beacon(m_local->replica().publication_revision(), std::span(values).first(count));

@@ -7,8 +7,8 @@ namespace bricks::tet::bayou {
 
 using RootJournal = NativeJournal<device_limits::members, device_limits::payload_words, device_limits::checkpoint_bytes,
                                   SessionGame::setup_words, RootArchive>;
-static_assert(RootJournal::worst_case_operations(device_limits::fields, device_limits::targets, device_limits::seals) ==
-              session_worst_case_operations);
+static_assert(RootJournal::worst_case_operations(device_limits::state_bytes, device_limits::targets,
+                                                 device_limits::seals) == session_worst_case_operations);
 
 namespace detail {
 class SessionArchive {

@@ -18,7 +18,8 @@ export type Field = FieldMetadata & {
   value: number;
   min?: number;
   max?: number;
-  codecKind?: "number" | "flag" | "counter";
+  /** `device`: a device id (tet/docs/state-layout.md#device-ids-as-values), compared only for equality. */
+  codecKind?: "number" | "flag" | "counter" | "device";
 };
 /**
  * A monotonic field. `max` (an LVar joined by maximum) has a range; `keyed` (a counter per value of setup key `key`)
@@ -27,8 +28,11 @@ export type Field = FieldMetadata & {
 export type Target = FieldMetadata & {
   name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
 };
-/** A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field. */
-export type Operand = { value: number; capture?: number; element?: number; valueField?: number };
+/**
+ * A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field; or a device id that
+ * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`).
+ */
+export type Operand = { value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
  * `time`: the event's recorded game time is at least `value` ms; `code` is 0.
@@ -40,14 +44,18 @@ export type Operand = { value: number; capture?: number; element?: number; value
  * `capture` predicate of at least 1 on the same capture.
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  * `captureAtMost`: the recorded word of capture `code` is at most the operand: a physical value, fixed in the record.
+ * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
  */
 export type Predicate = {
   name: string;
-  source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard";
+  source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
+    | "equal" | "differs";
   code: number; value: number;
   valueField?: number;
   capture?: number;
   element?: number;
+  self?: boolean;
+  counterpart?: boolean;
   slot?: Operand;
 };
 /**
@@ -69,6 +77,8 @@ export type NeighborCondition = { code: number; min: number; max: number };
 export type Capture = {
   name: string; code: number; min: number; max: number; count: number;
   payloadWord?: number;
+  /** A device id (`event.device()`, a binding's `.id`, a bound neighbor's device field): never a number. */
+  id?: boolean;
   /** Declared with `event.list` (request and timeline event data, whose arguments are then arrays). */
   list?: boolean;
   observe?: {
@@ -89,6 +99,8 @@ export type Action = {
   capture?: number;
   element?: number;
   valueField?: number;
+  self?: boolean;
+  counterpart?: boolean;
   slot?: Operand;
   args?: Operand[];
 };

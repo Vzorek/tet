@@ -46,6 +46,7 @@ const minGiveUpAfter = 1000;
 const maxGiveUpAfter = 3_600_000;
 /** Framework calls that are predicates, where an event takes its guard. */
 const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
+  "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
 /** A binding's `range`, by its code in the package (`partial::Distance`). */
 const ranges = ["touch", "near", "far"] as const;
@@ -97,7 +98,7 @@ export function readDeviceClasses(
     if (!module) continue;
     for (const symbol of checker.getExportsOfModule(module)) {
       if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes", "neighbor",
-        "present", "absent", "transaction"].includes(symbol.name)) {
+        "present", "absent", "transaction", "self"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
       if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe", "physical"]
@@ -283,6 +284,9 @@ export function readDeviceClasses(
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.push", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
+    ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
+    ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
+    ["DeviceField.present", 0], ["DeviceField.absent", 0],
   ]);
   const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
@@ -631,10 +635,25 @@ export function readDeviceClasses(
         if (!ts.isCallExpression(codec)) fail(input, "Declare each field with a supported codec.");
         const [scopeName, factory] = callKind(codec)?.split(".") ?? [];
         const lvar = scopeName === "environment" && (factory === "Max" || factory === "KeyedCounter");
-        if (!scopes.has(scopeName) || (!["number", "Flag", "GCounter"].includes(factory) && !lvar)) {
-          fail(codec, "Use a scoped number, Flag, or GCounter codec, or an environment Max or KeyedCounter.");
+        if (!scopes.has(scopeName) || (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar)) {
+          fail(codec, "Use a scoped number, Flag, GCounter or device codec, or an environment Max or KeyedCounter.");
         }
         const scope = scopeName as FieldScope;
+        if (factory === "device") {
+          // A device id (tet/docs/state-layout.md#device-ids-as-values): none at first. Until devices keep byte state
+          // it is held in a state word, which today's owner ids fit.
+          if (scope === "environment" || section === "info") fail(codec, "Declare device id fields in a device class's state.");
+          if (codec.arguments.length) fail(codec, "A device field takes no arguments: it holds none at first.");
+          game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
+            fieldCode: ++fieldCode, codecKind: "device", min: 0, max: maxU32, value: 0 });
+          if (scope === "global") {
+            fullOnly.push({ node: codec, what: `global field "${name}"`, why: "games with a partial root have no global scope" });
+          }
+          if (game.fields.length > maxEntries) {
+            fail(codec, `At most ${maxEntries} scalar fields and ${maxEntries} monotonic fields are supported per class.`);
+          }
+          continue;
+        }
         const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag"
           : factory === "Max" ? "max" : factory === "KeyedCounter" ? "keyed" : "counter";
         if (scope === "environment" && (!singleton || section === "info" || codecKind === "number")) {
@@ -1074,7 +1093,17 @@ export function readDeviceClasses(
       const ref = fieldReference(input);
       if (ref?.owner !== definition) return;
       const code = fieldCodes.get(`${ref.section}.${ref.name}`);
-      if (code !== undefined && game.fields[code - 1].codecKind !== "flag") return code;
+      if (code !== undefined && game.fields[code - 1].codecKind !== "flag" && game.fields[code - 1].codecKind !== "device") {
+        return code;
+      }
+    }
+
+    /** A device id field of this class. */
+    function deviceCode(input: ts.Expression): number | undefined {
+      const ref = fieldReference(input);
+      if (ref?.owner !== definition) return;
+      const code = fieldCodes.get(`${ref.section}.${ref.name}`);
+      if (code !== undefined && game.fields[code - 1].codecKind === "device") return code;
     }
 
     function targetCode(input: ts.Expression): number | undefined {
@@ -1145,7 +1174,7 @@ export function readDeviceClasses(
       const kind = slot.descriptor.observe?.kind;
       if (kind === "neighborValue") {
         const owner = [...captures.slots.values()].find(item => item.descriptor.code === slot.descriptor.observe!.of)!;
-        return extra(captures, "owner__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
+        return extra(captures, "id__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
       }
       if (kind !== "neighborhoodMax" && kind !== "neighborhoodSum" && kind !== "global") {
         fail(node, "Only neighborhood and global reads (observe.neighborhood, a bound neighbor's state, observe.global) are heard at a time.");
@@ -1223,14 +1252,15 @@ export function readDeviceClasses(
       const range = rangeNode ? ranges.indexOf(expr.literal(rangeNode) as typeof ranges[number]) : ranges.length - 1;
       if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
       const where = options.get("where") ? conditions(options.get("where")!, bound, boundDefinition) : [];
+      // Its device id; until devices keep byte state and ids are 6 bytes, an owner id.
       const owner: CaptureSlot = { list: false, descriptor: {
-        name: "owner", code: 1, min: encounter ? 1 : 0, max: maxOwner, count: 1, payloadWord: 1,
+        name: "id", code: 1, min: encounter ? 1 : 0, max: maxOwner, count: 1, payloadWord: 1, id: true,
         observe: { kind: "neighbor", code: bound.classInfo!.code - 1, range, where },
       } };
-      const captures: Binding = { call, slots: new Map([["owner", owner]]), neighbor: { present: false } };
+      const captures: Binding = { call, slots: new Map([["id", owner]]), neighbor: { present: false } };
       captures.resolve = access => {
         const target = expr.resolve(access.expression);
-        if (target === call && access.name.text === "owner") return owner;
+        if (target === call && access.name.text === "id") return owner;
         if (!ts.isPropertyAccessExpression(target) || target.questionDotToken || target.name.text !== "state" ||
             expr.resolve(target.expression) !== call) return;
         const name = access.name.text;
@@ -1246,6 +1276,7 @@ export function readDeviceClasses(
         const low = "kind" in field ? 0 : field.min ?? 0;
         const high = flag ? 1 : counter ? maxU32 : (field as { max?: number }).max ?? maxU32;
         return extra(captures, `state.${name}`, { min: low, max: high,
+          ...("kind" in field || field.codecKind !== "device" ? {} : { id: true }),
           observe: { kind: "neighborValue", code: field.ownerClass! * 0x1_0000 + field.fieldCode!, of: owner.descriptor.code } });
       };
       return captures;
@@ -1339,6 +1370,14 @@ export function readDeviceClasses(
           reads.push(slot);
           continue;
         }
+        if (specKind === "event.device") {
+          // A device id input, such as a card adapter's host; an owner id until layout stage L2 and identity I1a.
+          if (kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
+          if (++elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
+          slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxOwner, count: 1,
+            id: true, payloadWord: ++inputWords } });
+          continue;
+        }
         const recorded = specKind === "event.u32" || specKind === "event.list";
         if (recorded && kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
         const namespace = recorded ? "event" : "random";
@@ -1373,7 +1412,43 @@ export function readDeviceClasses(
       return slot;
     }
 
+    /**
+     * A device id an id field takes or is compared with: a neighbor binding's `.id`, a bound neighbor's device field, a
+     * transaction's `counterpart` in its rules, an `event.device()` input, `self.id`, or a device field of this class.
+     * Undefined for anything else.
+     */
+    function idOperand(input: ts.Expression, captures: Binding | undefined): Operand | undefined {
+      const node = expr.resolve(input);
+      if (!ts.isPropertyAccessExpression(node)) return;
+      const owner = expr.resolve(node.expression);
+      if (node.name.text === "id" && ts.isIdentifier(owner) && factories.get(referenceSymbol(owner)!) === "self") {
+        return { value: 0, self: true };
+      }
+      if (node.name.text === "counterpart" && captures && owner === captures.call &&
+          transactions.some(item => item.call === owner)) return { value: 0, counterpart: true };
+      const code = deviceCode(node);
+      if (code !== undefined) return { value: 0, valueField: code };
+      const bound = captures?.resolve?.(node);
+      if (bound?.descriptor.id) return { value: 0, capture: bound.descriptor.code, element: 0 };
+      if (bound || fieldReference(node)) return;
+      const slot = captures && (captures.matches ? captures.matches(owner) : owner === captures.call)
+        ? captures.slots.get(node.name.text) : undefined;
+      if (slot?.descriptor.id) return { value: 0, capture: slot.descriptor.code, element: 0 };
+    }
+
+    function deviceId(input: ts.Expression, captures: Binding | undefined): Operand {
+      const id = idOperand(input, captures);
+      if (!id) {
+        fail(input, "A device id comes from a neighbor binding's id, a bound neighbor's device field, a transaction's " +
+          "counterpart, an event.device() input, self.id or a device field.");
+      }
+      return id;
+    }
+
     function operand(input: ts.Expression, captures: Binding | undefined): Operand {
+      if (expr.literal(input) === undefined && idOperand(input, captures)) {
+        fail(input, "A device id is no number: it only sets or is compared with a device field.");
+      }
       if (expr.literal(input) !== undefined) return { value: u32(input, "update amount") };
       const node = expr.resolve(input);
       if (ts.isCallExpression(node) && callKind(node) === "CapturedList.at") {
@@ -1535,7 +1610,7 @@ export function readDeviceClasses(
           if (!captures?.neighbor || expr.resolve(guard.arguments[0]) !== captures.call) {
             fail(guard, `${kind}() tests the neighbor binding registered on this event.`);
           }
-          const owner = captures.slots.get("owner")!.descriptor.code;
+          const owner = captures.slots.get("id")!.descriptor.code;
           if (kind === "absent") return push({ source: "absent", code: owner, value: 0 });
           captures.neighbor.present = true;
           return push({ source: "capture", code: owner, value: 1 });
@@ -1551,6 +1626,16 @@ export function readDeviceClasses(
           if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard" });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
+        }
+        if (kind.startsWith("DeviceField.")) {
+          const code = deviceCode(memberOwner(guard));
+          if (code === undefined) {
+            refuseForeign(guard, memberOwner(guard), "read");
+            fail(guard, "Test a device field of this device class.");
+          }
+          if (kind === "DeviceField.present") return push({ source: "differs", code, value: 0 });
+          if (kind === "DeviceField.absent") return push({ source: "equal", code, value: 0 });
+          return push({ source: kind === "DeviceField.is" ? "equal" : "differs", code, ...deviceId(guard.arguments[0], captures) });
         }
         const guardOwner = memberOwner(guard);
         const polled = physicalSlot(guardOwner, captures);
@@ -1648,7 +1733,7 @@ export function readDeviceClasses(
           if (!captures?.neighbor || expr.resolve(call.arguments[0]) !== captures.call) {
             fail(call.arguments[0], "start takes the neighbor binding registered on this event.");
           }
-          const owner = captures.slots.get("owner")!.descriptor;
+          const owner = captures.slots.get("id")!.descriptor;
           const responder = games.find(item => item.definition === tx.responder)!.game;
           if (owner.observe!.code !== responder.classInfo!.code - 1) {
             fail(call.arguments[0], `Transaction "${tx.name}" is between ${className(tx.initiator)} and ${responder.classInfo!.name}: bind a ${responder.classInfo!.name}.`);
@@ -1661,6 +1746,14 @@ export function readDeviceClasses(
           const note = declared(timelineEvents, memberOwner(call), "timeline event").timelineEvent;
           return { code: note.code, kind: "push", value: 0, args: argumentsOf(call.arguments[0], note.data, captures, "timeline event data") };
         }
+      }
+      if (kind === "DeviceField.set" || kind === "DeviceField.clear") {
+        const code = deviceCode(memberOwner(call));
+        if (code === undefined || game.fields[code - 1].section !== "state") {
+          refuseForeign(call, memberOwner(call), "write");
+          fail(call, "Update a device field in this device class's state.");
+        }
+        return kind === "DeviceField.clear" ? { code, kind: "set", value: 0 } : { code, kind: "set", ...deviceId(call.arguments[0], captures) };
       }
       const code = updateCode(call);
       const value = call.arguments[0];

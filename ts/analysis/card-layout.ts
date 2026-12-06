@@ -1,5 +1,6 @@
 import type ts from "typescript";
 import type { NativeGame } from "./native-model.js";
+import { layoutOf } from "./layout.js";
 
 /**
  * Card capacities of the firmware, as C++ `bayou::device_limits` defines them (`card_*` in
@@ -30,7 +31,9 @@ export interface CardLayout {
   firstPage: number;
   pages: number;
   ring: number;
-  fields: number;
+  /** Pages of the class's state bytes (tet/docs/state-layout.md#packing), the last one padded. */
+  statePages: number;
+  /** Monotonic fields, a word each after the state. */
   targets: number;
   /** Payload words in a ring entry: the event code and the most recorded input words of any event. */
   entryWords: number;
@@ -45,7 +48,7 @@ export interface CardLayoutProblem {
 
 /** Bytes each part of a card takes, for diagnostics and documentation. */
 export function cardBytes(layout: CardLayout) {
-  const slot = (layout.fields + layout.targets + slotOverhead) * 4;
+  const slot = (layout.statePages + layout.targets + slotOverhead) * 4;
   const entry = (layout.entryWords + entryOverhead) * 4;
   return { header: headerWords * 4, slot, entry, ring: layout.ring * entry, total: headerWords * 4 + 2 * slot + layout.ring * entry };
 }
@@ -99,14 +102,16 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
     recorded &= ~(1n << BigInt(index));
   }
 
-  const fields = game.fields.length;
+  const stateBytes = layoutOf(game, false).bytes;
+  const statePages = Math.ceil(stateBytes / 4);
   const targets = game.targets.length;
-  const fixed = headerWords + 2 * (fields + targets + slotOverhead);
+  const fixed = headerWords + 2 * (statePages + targets + slotOverhead);
   const entry = Math.min(entryWords, cardLimits.payloadWords) + entryOverhead;
   const ring = Math.max(0, Math.min(cardLimits.ring, Math.floor((cardLimits.pages - fixed) / entry)));
   if (fixed > cardLimits.pages) {
-    problem(`Guest class ${name} needs ${fixed} card pages for its header and two state slots of ${fields + targets} ` +
-      `fields; a card has ${cardLimits.pages} (pages ${cardLimits.firstPage} to ${cardLimits.firstPage + cardLimits.pages - 1})`);
+    problem(`Guest class ${name} needs ${fixed} card pages for its header and two state slots of ${stateBytes} B and ` +
+      `${targets} monotonic fields; a card has ${cardLimits.pages} (pages ${cardLimits.firstPage} to ` +
+      `${cardLimits.firstPage + cardLimits.pages - 1})`);
   } else if (recorded && ring < minimumRing) {
     problem(`Guest class ${name} leaves room for ${ring} ring events of ${entry * 4} bytes; at least ${minimumRing} are needed ` +
       `between confirmations. Use fewer fields, fewer input words, or stateOnly events`);
@@ -116,7 +121,7 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
     layout: {
       hosts: guest.hosts.reduce((mask, host) => mask | 1 << host, 0) >>> 0,
       firstPage: cardLimits.firstPage, pages: cardLimits.pages, ring: recorded ? ring : 0,
-      fields, targets, entryWords, recorded,
+      statePages, targets, entryWords, recorded,
     },
     problems,
   };

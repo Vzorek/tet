@@ -121,7 +121,7 @@ struct Resident {
     }
 
     std::uint32_t operator[](Word word) const {
-        return play->state()[word];
+        return play->value(word);
     }
 
     /// The code and words of every `E` record, oldest first.

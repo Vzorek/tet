@@ -299,8 +299,8 @@ struct PackageIndex {
         std::uint8_t first_page;  ///< First card page used.
         std::uint8_t pages;       ///< Card pages reserved from `first_page`.
         std::uint8_t ring;        ///< Ring entries.
-        std::uint8_t fields;      ///< Scalar fields in a state slot.
-        std::uint8_t targets;     ///< Monotonic fields in a state slot, after the scalars.
+        std::uint8_t state_pages; ///< Card pages of the class's state bytes in a state slot, the last one padded.
+        std::uint8_t targets;     ///< Monotonic fields in a state slot, a word each after the state.
         std::uint8_t entry_words; ///< Payload words in a ring entry: the event code and recorded inputs.
         std::uint64_t recorded;   ///< Bit e - 1: event e is kept in the ring until the root confirms its report.
 
@@ -309,7 +309,7 @@ struct PackageIndex {
         static constexpr std::size_t entry_overhead = 3; ///< Event number, executing host, checksum.
 
         std::size_t slot_words() const {
-            return std::size_t{fields} + targets + slot_overhead;
+            return std::size_t{state_pages} + targets + slot_overhead;
         }
 
         std::size_t entry_size() const {
@@ -628,14 +628,14 @@ inline PackageIndex::Guest read_guest(RangedReader& in) {
                               .first_page = static_cast<std::uint8_t>(in.get(1)),
                               .pages = static_cast<std::uint8_t>(in.get(1)),
                               .ring = static_cast<std::uint8_t>(in.get(1)),
-                              .fields = static_cast<std::uint8_t>(in.get(1)),
+                              .state_pages = static_cast<std::uint8_t>(in.get(1)),
                               .targets = static_cast<std::uint8_t>(in.get(1)),
                               .entry_words = static_cast<std::uint8_t>(in.get(1)),
                               .recorded = in.get(8)};
 
     const auto fits = guest.first_page >= limits::card_first_page && guest.used_pages() <= guest.pages &&
                       guest.first_page + std::size_t{guest.pages} <= limits::card_first_page + limits::card_pages;
-    const auto sized = guest.ring <= limits::card_ring && guest.fields <= limits::fields &&
+    const auto sized = guest.ring <= limits::card_ring && guest.state_pages <= limits::state_bytes / 4 &&
                        guest.targets <= limits::targets && guest.entry_words >= 1 &&
                        guest.entry_words <= limits::card_payload_words;
 

@@ -91,8 +91,9 @@ class Host {
 
             auto game = load_class<SessionGame>(index, code, i, index.adapter_range(i, device_type), arena);
 
-            if (game->field_count() != guest->fields || game->target_count() != guest->targets ||
-                guest->first_page != device_limits::card_first_page)
+            if (game->state_bytes() > 4 * std::size_t{guest->state_pages} ||
+                4 * std::size_t{guest->state_pages} > game->state_bytes() + 3 ||
+                game->target_count() != guest->targets || guest->first_page != device_limits::card_first_page)
                 throw std::runtime_error("guest class code does not match its card layout");
 
             m_classes.push_back(
@@ -117,13 +118,10 @@ class Host {
             return CardStore::Status::WrongLayout;
 
         const SetupContext setup{.mac = card_domain(card_id), .run_seed = m_run};
-        const auto fields = hosted->game->initial(setup);
-        const auto targets = hosted->game->initial_targets(setup);
-        std::array<std::uint32_t, CardImage::max_state> state{};
-        std::copy_n(fields.begin(), hosted->layout.fields, state.begin());
-        std::copy_n(targets.begin(), hosted->layout.targets, state.begin() + hosted->layout.fields);
+        const CardImage::Slot state{.state = hosted->game->initial(setup),
+                                    .targets = hosted->game->initial_targets(setup)};
         CardStore store(card, hosted->layout, class_id, m_run);
-        return store.provision(card_id, std::span(state).first(hosted->layout.fields + hosted->layout.targets), result);
+        return store.provision(card_id, state, result);
     }
 
     /**
@@ -399,8 +397,7 @@ class Host {
                        CardImage::Slot& next, CardImage::Entry& entry, std::optional<CardReport>& report) {
         auto& game = *hosted.game;
         const auto& layout = hosted.layout;
-        SessionGame::State fields{};
-        std::copy_n(next.state.begin(), layout.fields, fields.begin());
+        const auto fields = next.state;
         const auto payload = game.input(input, fields, time, m_host);
 
         if (!payload)
@@ -428,12 +425,12 @@ class Host {
 
         auto after = fields;
         app.apply(after, *payload, context);
-        auto targets = std::span(next.state).subspan(layout.fields, layout.targets);
+        auto targets = std::span(next.targets).first(layout.targets);
 
         if (!contribute(game, app.resolve_stable(*payload), targets))
             return Visit::Outcome::Refused;
 
-        std::copy_n(after.begin(), layout.fields, next.state.begin());
+        next.state = after;
         next.events = number;
         entry = {.number = number, .host = m_host};
         std::copy_n(payload->begin(), layout.entry_words, entry.payload.begin());

@@ -44,6 +44,7 @@ async function main(): Promise<void> {
       adapters: (values.adapter ?? []).map(adapterFlag),
     },
   });
+  if (result.layouts) process.stdout.write(`${result.layouts}\n`);
   for (const diagnostic of result.diagnostics) process.stderr.write(formatDiagnostic(diagnostic));
   if (result.diagnostics.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) process.exitCode = 1;
 }

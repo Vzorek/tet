@@ -321,7 +321,7 @@ void play() {
 
 /// A device's state word `word`, as its own play holds it.
 std::uint32_t word(Field& field, std::size_t i, std::size_t word) {
-    return field.node(i).partial()->local()->state()[word];
+    return field.node(i).partial()->local()->value(word);
 }
 
 /// The reports the root keeps of transaction `type` by `role` that ended with `ending`.

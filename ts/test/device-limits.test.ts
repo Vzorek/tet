@@ -24,6 +24,7 @@ test("the build's device limits are the firmware's", async () => {
     captures: constants.get("captures"),
     recordWords: constants.get("record_words"),
     keyedSlots: constants.get("keyed_slots"),
+    stateBytes: constants.get("state_bytes"),
   }, deviceLimits);
 });
 
@@ -51,7 +52,8 @@ test("a class at every device limit fits, one more of each is refused", () => {
   };
   assert.deepEqual(deviceLimitProblems(game(atLimit)), []);
   const messages = (counts: Parameters<typeof game>[0]) => deviceLimitProblems(game({ ...atLimit, ...counts })).map(p => p.message);
-  assert.deepEqual(messages({ fields: deviceLimits.fields + 1 }), ["Class player has 65 scalar fields; a device accepts at most 64"]);
+  assert.deepEqual(messages({ fields: deviceLimits.fields + 1 }), ["Class player has 65 scalar fields; a device accepts at most 64",
+    "Class player's state takes 260 B; a device holds at most 256 B"]);
   assert.deepEqual(messages({ targets: deviceLimits.targets + 1 }), ["Class player has 9 monotonic fields; a device accepts at most 8"]);
   assert.deepEqual(messages({ events: deviceLimits.events + 1 }), ["Class player has 65 events; a device accepts at most 64"]);
   assert.deepEqual(messages({ captures: deviceLimits.captures }), ["Class player has 65 captures in all events; a device accepts at most 64"]);

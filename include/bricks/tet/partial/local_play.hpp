@@ -57,8 +57,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * the one or fill the other; the protocol does when it settles. Derived from the escrows (`reservations`).
      */
     struct Reserve {
-        State out{};
-        State in{};
+        std::array<std::uint32_t, bayou::device_limits::fields> out{};
+        std::array<std::uint32_t, bayou::device_limits::fields> in{};
 
         bool operator==(const Reserve&) const = default;
     };
@@ -88,7 +88,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_interactions(game, carrier) {
-        if (game.abi() != 2 || game.field_count() + game.component_count() > LocalRecords::state_words)
+        if (game.abi() != 2 || game.field_count() + game.component_count() > bayou::device_limits::fields)
             throw std::invalid_argument("not a partial-root runtime class");
     }
 
@@ -222,6 +222,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     const State& state() const {
         return m_state;
+    }
+
+    /// Value `index` of the state: a scalar field, or past them an own component (`Game::value`).
+    std::uint32_t value(std::size_t index) const {
+        return m_game.value(m_state, index);
     }
 
     /// What the device's open transactions reserve in its fields: units still in `state()` that its own rules may not
@@ -360,11 +365,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             if (call)
                 words = call->words;
 
-            verdict = !call || !admits(*call, reads)            ? Verdict::Refused
-                      : !reserve(candidate, reserved, *side)    ? Verdict::Broke
-                      : !credit(candidate, reserved, *side)     ? Verdict::NoRoom
-                      : !act(candidate, reserved, *call, reads) ? Verdict::Refused
-                                                                : Verdict::Accepted;
+            verdict = !call || !admits(*call, reads, initiator)            ? Verdict::Refused
+                      : !reserve(candidate, reserved, *side)               ? Verdict::Broke
+                      : !credit(candidate, reserved, *side)                ? Verdict::NoRoom
+                      : !act(candidate, reserved, *call, reads, initiator) ? Verdict::Refused
+                                                                           : Verdict::Accepted;
         }
 
         const auto accepted = verdict == Verdict::Accepted;
@@ -698,7 +703,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             play(*call, reads);
     }
 
-    std::size_t words() const {
+    /// The values of the state, the scalar fields and then the own components, as records and frames carry them.
+    std::size_t values() const {
         return m_game.field_count() + m_game.component_count();
     }
 
@@ -708,13 +714,15 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /// The context of a rule run while `reserved` is reserved: units it may not spend, room it may not fill.
-    bayou::ExecutionContext context(const Reserve& reserved, std::uint32_t ahead = 0) const {
+    bayou::ExecutionContext context(const Reserve& reserved, std::uint32_t ahead = 0,
+                                    std::uint32_t counterpart = 0) const {
         return {.id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = m_sequence + ahead},
                 .epoch = m_run,
                 .origin_identity = m_owner,
                 .owner_identity = m_owner,
                 .outgoing = std::span(reserved.out).first(m_game.field_count()),
-                .incoming = std::span(reserved.in).first(m_game.field_count())};
+                .incoming = std::span(reserved.in).first(m_game.field_count()),
+                .counterpart = counterpart};
     }
 
     /// Whether `requests` more fit the outbox's 8 unacknowledged; after a restart the journal holds the same count.
@@ -861,11 +869,12 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         for (const auto& leg : side.leg_list()) {
             const auto min = m_game.field(leg.field).min;
             auto& out = reserved.out[leg.field];
+            const auto at = m_game.value(state, leg.field);
 
             if (!leg.gives)
                 continue;
 
-            if (state[leg.field] < min || state[leg.field] - min < out || state[leg.field] - min - out < leg.amount)
+            if (at < min || at - min < out || at - min - out < leg.amount)
                 return false;
 
             out += leg.amount;
@@ -880,11 +889,12 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         for (const auto& leg : side.leg_list()) {
             const auto max = m_game.field(leg.field).max;
             auto& in = reserved.in[leg.field];
+            const auto at = m_game.value(state, leg.field);
 
             if (leg.gives)
                 continue;
 
-            if (state[leg.field] > max || max - state[leg.field] < in || max - state[leg.field] - in < leg.amount)
+            if (at > max || max - at < in || max - at - in < leg.amount)
                 return false;
 
             in += leg.amount;
@@ -898,7 +908,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     void spend(State& state, Reserve& reserved, const Side& side) const {
         for (const auto& leg : side.leg_list()) {
             if (leg.gives) {
-                state[leg.field] -= leg.amount;
+                m_game.assign(state, leg.field, m_game.value(state, leg.field) - leg.amount);
                 reserved.out[leg.field] -= leg.amount;
             }
         }
@@ -921,7 +931,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             reserved.in[leg.field] -= leg.amount;
 
             if (take)
-                state[leg.field] += leg.amount;
+                m_game.assign(state, leg.field, m_game.value(state, leg.field) + leg.amount);
         }
     }
 
@@ -931,14 +941,15 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         for (const auto& leg : side.leg_list()) {
             const auto max = m_game.field(leg.field).max;
             const auto in = reserved.in[leg.field];
+            const auto at = m_game.value(state, leg.field);
 
             if (leg.gives)
                 continue;
 
-            if (state[leg.field] > max || max - state[leg.field] < in || max - state[leg.field] - in < leg.amount)
+            if (at > max || max - at < in || max - at - in < leg.amount)
                 return false;
 
-            state[leg.field] += leg.amount;
+            m_game.assign(state, leg.field, at + leg.amount);
         }
 
         return true;
@@ -971,17 +982,20 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /// Whether the responder's rule `call` lets the offer in: its guard, on the state before the legs move.
-    bool admits(const Game::Call& call, Live& reads) {
+    bool admits(const Game::Call& call, Live& reads, std::uint32_t initiator) {
         auto probe = m_state;
         m_staged.reset();
-        return m_game.execute(probe, call, context(), reads, m_staged, Game::Phases::Guard) == Game::Outcome::Applied;
+        return m_game.execute(probe, call, context(m_reserved, 0, initiator), reads, m_staged, Game::Phases::Guard) ==
+               Game::Outcome::Applied;
     }
 
     /// Runs the responder's rule's action on `state`, after the legs moved, with `reserved` reserved: false if it broke
     /// a bound or spent reserved units.
-    bool act(State& state, const Reserve& reserved, const Game::Call& call, const bayou::Reads& reads) {
+    bool act(State& state, const Reserve& reserved, const Game::Call& call, const bayou::Reads& reads,
+             std::uint32_t initiator) {
         m_staged.reset();
-        const auto applied = m_game.execute(state, call, context(reserved), reads, m_staged, Game::Phases::Action) ==
+        const auto applied = m_game.execute(state, call, context(reserved, 0, initiator), reads, m_staged,
+                                            Game::Phases::Action) ==
                              Game::Outcome::Applied;
         return applied && m_staged.count == 0 && !m_staged.started && !m_staged.overflow;
     }
@@ -1046,7 +1060,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         const Replayed reads{};
         m_staged.reset();
 
-        if (m_game.execute(candidate, *call, context(reserved), reads, m_staged) == Game::Outcome::Applied &&
+        if (m_game.execute(candidate, *call, context(reserved, 0, escrow.counterpart), reads, m_staged) ==
+                Game::Outcome::Applied &&
             m_staged.count == 0 && !m_staged.started && !m_staged.overflow)
             state = candidate;
 
@@ -1265,8 +1280,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /// Whether going from `before` to `after` reaches beyond the device: an advertised value or an LVar component.
     bool outward(const State& before, const State& after) const {
-        for (std::size_t i = 0; i < words(); ++i) {
-            if (before[i] != after[i] && (i >= m_game.field_count() || neighborhood(i)))
+        for (std::size_t i = 0; i < values(); ++i) {
+            if ((i >= m_game.field_count() || neighborhood(i)) && m_game.value(before, i) != m_game.value(after, i))
                 return true;
         }
 
@@ -1400,8 +1415,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                                         .made = m_outbox.made(),
                                         .clock = m_saved_clock,
                                         .exchanges = m_exchanges,
-                                        .state_count = static_cast<std::uint8_t>(words())};
-        std::copy(m_state.begin(), m_state.begin() + words(), snapshot.state.begin());
+                                        .state = std::span(m_state).first(m_game.state_bytes())};
         std::array<std::uint8_t, LocalRecords::max_snapshot_bytes> bytes{};
         const auto encoded = LocalRecords::encode(snapshot, bytes);
 
@@ -1422,15 +1436,16 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
             const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
             m_carrier.contribute(
-                {.owner = shared ? 0 : m_owner, .slot = *slot, .value = m_state[m_game.field_count() + i]});
+                {.owner = shared ? 0 : m_owner, .slot = *slot, .value = value(m_game.field_count() + i)});
         }
 
-        std::array<StateFrame::Value, LocalRecords::state_words> beacon{};
+        // Until frames carry values at their widths, a beacon value is a word, indexed as `value` indexes.
+        std::array<StateFrame::Value, bayou::device_limits::fields> beacon{};
         std::size_t count = 0;
 
-        for (std::size_t i = 0; i < words(); ++i) {
+        for (std::size_t i = 0; i < values(); ++i) {
             if (neighborhood(i))
-                beacon[count++] = {.index = static_cast<std::uint8_t>(i), .value = m_state[i]};
+                beacon[count++] = {.index = static_cast<std::uint8_t>(i), .value = value(i)};
         }
 
         m_carrier.beacon(beacon_sequence(), std::span(beacon).first(count));
@@ -1445,7 +1460,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return m_sequence + m_timeline_events + m_exchanges;
     }
 
-    /// Whether state word `index` is a neighborhood field or a neighborhood LVar's own component.
+    /// Whether value `index` is a neighborhood field or a neighborhood LVar's own component.
     bool neighborhood(std::size_t index) const {
         if (index < m_game.field_count())
             return m_game.field(index).scope == bayou::FieldScope::Neighborhood;
@@ -1580,11 +1595,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     void restore(const LocalRecords::Snapshot& snapshot, Boot& boot) {
-        if (snapshot.state_count != words())
+        if (snapshot.state.size() != m_game.state_bytes())
             throw std::runtime_error("partial-root snapshot does not match the class");
 
         m_state = {};
-        std::copy(snapshot.state.begin(), snapshot.state.begin() + words(), m_state.begin());
+        std::copy(snapshot.state.begin(), snapshot.state.end(), m_state.begin());
         m_sequence = snapshot.next_sequence;
         m_timeline_events = snapshot.timeline_events;
         m_saved_clock = snapshot.clock;
@@ -1723,7 +1738,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             const Replayed reads{};
 
             if (!call || !reserve(candidate, reserved, *side) || !credit(candidate, reserved, *side) ||
-                !act(candidate, reserved, *call, reads) || (side->gives() && m_book.full()))
+                !act(candidate, reserved, *call, reads, answer.initiator) || (side->gives() && m_book.full()))
                 throw std::runtime_error("a journaled answer no longer applies");
         }
 

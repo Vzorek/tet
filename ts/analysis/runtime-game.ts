@@ -1,3 +1,4 @@
+import { layoutOf, targetWidth, type Layout } from "./layout.js";
 import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
 
 /**
@@ -17,16 +18,19 @@ export function runtimeGameSource(game: NativeGame): string {
     // Untimed games keep their former bytes; only timers need the recorded game time.
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
       clamps ? ", addClamped: api.addClamped" : ""}${
-      game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed) ? ", eventTime: api.eventTime" : ""} };`,
+      game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed) ? ", eventTime: api.eventTime" : ""}${
+      ids(game)} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
   ];
+  // A full root keeps monotonic fields in its stable ledger, not in the state: they have no place in the layout.
+  const layout = layoutOf(game, false);
   for (const [index, field] of game.fields.entries()) {
     // Setup is supplied by the session before a replica is constructed. Literal
     // defaults are also registered, so legacy defineGame needs no setup record.
-    lines.push(`  api.field(${JSON.stringify(definition(game, field, index))});`);
+    lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
   }
   for (const [index, target] of game.targets.entries()) {
-    lines.push(`  api.target(${JSON.stringify(definition(game, target, index))}, ${target.kind === "flag" ? 0 : 2});`);
+    lines.push(`  api.target(${JSON.stringify(definition(game, target, index, [0, 0]))}, ${target.kind === "flag" ? 0 : 2});`);
   }
   // Physical fields by index, with their ranges, as in a partial-root runtime class.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
@@ -102,7 +106,25 @@ const eventNumberCapture = 0xffff;
 /** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
 function bayouGuard(predicate: Predicate): string {
   return predicate.source === "atMost" || predicate.source === "capture" || predicate.source === "captureAtMost" ||
-    predicate.source === "absent" || predicate.source === "heard" ? partialGuard(predicate) : guard(predicate);
+    predicate.source === "absent" || predicate.source === "heard" || predicate.source === "equal" ||
+    predicate.source === "differs" ? partialGuard(predicate) : guard(predicate);
+}
+
+/** The width and offset of layout entry `index`. */
+function placed(layout: Layout, index: number): readonly [number, number] {
+  const entry = layout.entries[index];
+  return [entry.width, entry.offset];
+}
+
+/**
+ * The id exports a class's logic uses, `self` and `counterpart`, so that other logic keeps its bytes
+ * (tet/docs/state-layout.md#device-ids-as-values).
+ */
+function ids(game: NativeGame): string {
+  const operands = [...game.predicates, ...game.operations.flatMap(item => item.apply), ...(game.reactions ?? []).flatMap(item => item.apply),
+    ...(game.requests ?? []).flatMap(item => item.apply), ...transactionRules(game).flatMap(item => item.apply)];
+  return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
+    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}`;
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -164,13 +186,20 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     '(function(api) {',
     `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
       clamps ? ", addClamped: api.addClamped" : ""}${timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, pushTimelineEvent: api.pushTimelineEvent${
-      starts ? ", start: api.start" : ""} };`,
+      starts ? ", start: api.start" : ""}${ids(game)} };`,
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
   ];
-  for (const [index, field] of game.fields.entries()) lines.push(`  api.field(${JSON.stringify(definition(game, field, index))});`);
-  const own = new Set(ownComponents(game));
+  const layout = layoutOf(game, true);
+  for (const [index, field] of game.fields.entries()) {
+    lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
+  }
+  const ownList = ownComponents(game);
+  const own = new Set(ownList);
   for (const [index, target] of game.targets.entries()) {
-    lines.push(`  api.target(${JSON.stringify(definition(game, target, index))}, ${lvarKinds[target.kind]}, ${
+    const at = ownList.indexOf(index);
+    // A component's width is one slot's; a KeyedCounter takes one a slot.
+    const place = at < 0 ? [0, 0] as const : [targetWidth(target), placed(layout, game.fields.length + at)[1]] as const;
+    lines.push(`  api.target(${JSON.stringify(definition(game, target, index, place))}, ${lvarKinds[target.kind]}, ${
       target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
   }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
@@ -288,6 +317,9 @@ function partialGuard(predicate: Predicate): string {
     case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
     case "captureAtMost": return `n.capture(${predicate.code}, 0) <= ${operand(predicate)}`;
     case "absent": return `n.capture(${predicate.code}, 0) === 0`;
+    // A device id field holds, or does not hold, an id (0: none); ids are only ever compared for equality.
+    case "equal": return `n.read(${predicate.code - 1}) === ${operand(predicate)}`;
+    case "differs": return `n.read(${predicate.code - 1}) !== ${operand(predicate)}`;
     // Heard within `value` ms of the event's recorded game time; the device never records a heard time after it.
     case "heard": return `n.eventTime() <= n.capture(${predicate.code}, 0) + ${predicate.value}`;
     // A threshold on a growing value stays true; a replaying device answers it with the largest value.
@@ -317,6 +349,8 @@ function guard(predicate: Predicate): string {
 function operand(item: Operand): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
+  if (item.self) return "n.self()";
+  if (item.counterpart) return "n.counterpart()";
   return String(item.value);
 }
 
@@ -339,7 +373,9 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // in every class, the singleton included: the root resolves them once per session.
 // The last word is the declared scope, which tells a device what to publish
 // (tet/docs/publications.md); a field without one is local.
-function definition(game: NativeGame, field: Field | Target, index: number): number[] {
+// Last, the value's width and offset in the class's state (tet/docs/state-layout.md); a monotonic field kept outside
+// the state (a full root's ledger, another class's component) has width 0.
+function definition(game: NativeGame, field: Field | Target, index: number, place: readonly [number, number]): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
   // A Max LVar has a declared range; a KeyedCounter's min and max are its key's, its slots, not its values.
   const ranged = !("kind" in field) || field.kind === "max";
@@ -351,5 +387,5 @@ function definition(game: NativeGame, field: Field | Target, index: number): num
     (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1),
     Number(field.scope === "environment" || (!!game.classInfo && field.ownerClass !== game.classInfo.code)),
     Number(field.section === "info"),
-    scopeCodes[field.scope ?? "local"]];
+    scopeCodes[field.scope ?? "local"], ...place];
 }

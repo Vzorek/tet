@@ -30,6 +30,9 @@ inline constexpr std::size_t captures = 64;
 inline constexpr std::size_t record_words = 255;
 /// Slots of one KeyedCounter LVar: the values of its setup key.
 inline constexpr std::size_t keyed_slots = 16;
+/// A class's state in bytes, its values at their widths (tet/docs/state-layout.md#budgets): its scalar fields, hidden
+/// ones included, then its own LVar components or a game with a full root's timeline number.
+inline constexpr std::size_t state_bytes = 256;
 /// Members of one owner history: the root and the owner.
 inline constexpr std::size_t members = 2;
 /// Operation slots of one owner history (RAM). Checkpoint bytes, not slots, decide how many are admitted.

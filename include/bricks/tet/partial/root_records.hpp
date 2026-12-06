@@ -94,6 +94,16 @@ class RootReader {
         return out;
     }
 
+    /// The bytes left, which a record's last part takes whole.
+    std::vector<std::uint8_t> rest() {
+        std::vector<std::uint8_t> out(m_reader.remaining());
+
+        for (auto& value : out)
+            value = byte();
+
+        return out;
+    }
+
     void finish() const {
         if (!m_ok || !m_reader.done())
             throw std::runtime_error("malformed root journal record");
@@ -232,7 +242,7 @@ struct RootRecord {
 struct RootSnapshot {
     static constexpr std::uint8_t kind = 'P';
 
-    std::vector<std::uint32_t> state{};
+    std::vector<std::uint8_t> state{}; ///< The root class's state bytes, last in the record.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> owners{}; ///< Per owner, the last request sequence applied.
     std::vector<LvarRead> floors{};                                ///< Per LVar slot, the largest value read.
     std::uint32_t timeline_events = 0;
@@ -250,7 +260,6 @@ struct RootSnapshot {
     std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
         detail::RootWriter out(out_bytes);
         out.byte(kind);
-        out.words(state);
         out.number(static_cast<std::uint32_t>(owners.size()));
 
         for (const auto& [owner, sequence] : owners) {
@@ -268,6 +277,10 @@ struct RootSnapshot {
         out.number(timeline_events);
         out.number(events);
         out.number(refused);
+
+        for (const auto byte : state)
+            out.byte(byte);
+
         return out.done();
     }
 
@@ -277,7 +290,7 @@ struct RootSnapshot {
             throw std::runtime_error("not a root snapshot");
 
         detail::RootReader in(bytes.subspan(1));
-        RootSnapshot out{.state = in.words()};
+        RootSnapshot out;
         const auto owners = in.number();
 
         // Each owner takes at least two bytes: a corrupt count is refused before anything is allocated for it.
@@ -299,7 +312,12 @@ struct RootSnapshot {
         out.timeline_events = in.number();
         out.events = in.number();
         out.refused = in.number();
+        out.state = in.rest();
         in.finish();
+
+        if (out.state.size() > bayou::device_limits::state_bytes)
+            throw std::runtime_error("malformed root snapshot");
+
         return out;
     }
 };

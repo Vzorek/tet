@@ -40,7 +40,7 @@ test("runtime output contains executable guards/actions with no rule tables", ()
   assert.equal(handler(2, 0), false);
 });
 
-test("field definitions end with the declared scope, local when none is declared", () => {
+test("field definitions carry the declared scope, local when none is declared, then a width and an offset", () => {
   const fields: unknown[][] = [];
   const targets: unknown[][] = [];
   const native = {
@@ -54,8 +54,8 @@ test("field definitions end with the declared scope, local when none is declared
     targets: [{ name: "score", kind: "counter", scope: "global" }, { name: "alarm", kind: "flag", scope: "environment" }],
   };
   runInNewContext(runtimeGameSource(scoped), { __mjaculusModules: { "tet-bayou": native } });
-  assert.deepEqual(fields.map(data => [data.length, data[9]]), [[10, 1], [10, 2]]);
-  assert.deepEqual(targets.map(data => data[9]), [3, 4]);
+  assert.deepEqual(fields.map(data => [...data.slice(9)]), [[1, 4, 0], [2, 4, 4]], "no range: a u32 each");
+  assert.deepEqual(targets.map(data => [...data.slice(9)]), [[3, 0, 0], [4, 0, 0]], "a full root keeps them in its ledger");
 });
 
 test("runtime build uses existing analysis and emits no game-specific C++", async () => {

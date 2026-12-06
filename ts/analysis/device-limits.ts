@@ -1,5 +1,6 @@
 import type ts from "typescript";
 import type { Capture, NativeGame, RootRequest } from "./native-model.js";
+import { layoutOf } from "./layout.js";
 import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
 
 /**
@@ -23,6 +24,11 @@ export const deviceLimits = {
   recordWords: 255,
   /** Partial-root runtime: slots of one KeyedCounter. */
   keyedSlots: 16,
+  /**
+   * A class's state in bytes: its scalar fields at their widths, its own monotonic components and hidden values
+   * (tet/docs/state-layout.md#budgets).
+   */
+  stateBytes: 256,
 } as const;
 
 export interface DeviceLimitProblem {
@@ -50,6 +56,10 @@ export function deviceLimitProblems(
   over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
     layouts.length ? "scalar fields (one more state word holds the timeline event number)" : "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
+  const layout = layoutOf(game, !!partial);
+  if (layout.bytes > deviceLimits.stateBytes) {
+    problems.push({ message: `Class ${name}'s state takes ${layout.bytes} B; a device holds at most ${deviceLimits.stateBytes} B` });
+  }
   if (partial) return [...problems, ...partialLimitProblems(game, partial.requests)];
 
   // In a game with a full root, reactions are events of the class, each recording the timeline event number before the timeline event's data.

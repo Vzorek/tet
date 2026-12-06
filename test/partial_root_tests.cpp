@@ -103,7 +103,7 @@ void root_records() {
             "a snapshot");
 
     // A corrupt owner count is refused before anything is allocated for it.
-    const Bytes corrupt{partial::RootSnapshot::kind, 0, 0xff, 0xff, 0x7f, 0, 0, 0};
+    const Bytes corrupt{partial::RootSnapshot::kind, 0xff, 0xff, 0x7f, 0, 0, 0};
     bool refused = false;
 
     try {
@@ -206,7 +206,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
     {
         Root root(load, flash, true);
         auto& play = *root.play;
-        require(play.state()[Open] == 1 && play.timeline_events() == 0, "a fresh root");
+        require(play.value(Open) == 1 && play.timeline_events() == 0, "a fresh root");
         require(play.request_words()[1] == 1 && play.request_words()[2] == partial::undeclared, "claim takes one word");
 
         // Two devices claim the blue win at once: the first wins, the second's guard is false but consumes its
@@ -214,7 +214,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         root.hear(3, 12);
         require(play.request(3, 1, 1, std::array{1u}) == Result::Applied, "the first claim");
         require(play.request(4, 1, 1, std::array{1u}) == Result::Applied, "the second, journaled though refused");
-        require(play.state()[Open] == 0 && play.timeline_events() == 1 && root.pushed == std::vector<std::uint32_t>{1},
+        require(play.value(Open) == 0 && play.timeline_events() == 1 && root.pushed == std::vector<std::uint32_t>{1},
                 "exactly one won");
         require(play.timeline_event(1)->data == Words{7, 300, 1}, "won with its data");
         require(root.drain_acks() == Acks{{.owner = 3, .sequence = 1}, {.owner = 4, .sequence = 1}},
@@ -247,7 +247,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
 
         // The organizer's button: a root event through the device adapter, contributing to the root's own component.
         require(play.input("award-red", {.now = 1, .game = 1}) == Result::Applied, "award");
-        require(play.state()[RefereeRed] == 5 && play.timeline_events() == 2 && root.pushed.back() == 2, "bonus");
+        require(play.value(RefereeRed) == 5 && play.timeline_events() == 2 && root.pushed.back() == 2, "bonus");
         require(play.input("nothing", {.now = 2, .game = 2}) == Result::Ignored, "the device adapter ignores it");
         const auto red = *root.carrier->lvars().slot_of(points, 0);
         require(root.carrier->lvars().value(red) == 5, "the root's component joins its table");
@@ -345,7 +345,7 @@ void refused_timeline_events(const std::function<std::unique_ptr<bayou::SessionG
 
         room = false;
         require(play.input("award-red", {.now = 1, .game = 1}) == Result::Applied, "an award whose bonus is refused");
-        require(play.state()[RefereeRed] == 5 && play.timeline_events() == 1 && play.refused() == 1 &&
+        require(play.value(RefereeRed) == 5 && play.timeline_events() == 1 && play.refused() == 1 &&
                     root.pushed == std::vector<std::uint32_t>{1},
                 "the award applies; its timeline event is neither numbered nor pushed");
         require(play.request(4, 1, 1, std::array{1u}) == Result::Applied &&

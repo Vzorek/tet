@@ -550,7 +550,7 @@ void shared_guest_golden_package(const std::string& path) {
                                                            .first_page = 4,
                                                            .pages = 97,
                                                            .ring = 12,
-                                                           .fields = 3,
+                                                           .state_pages = 3,
                                                            .targets = 1,
                                                            .entry_words = 3,
                                                            .recorded = 0b1110},

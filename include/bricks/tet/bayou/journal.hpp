@@ -21,13 +21,19 @@ namespace bricks::tet::bayou {
 
 namespace journal_detail {
 
-template <class State> struct IsWordState : std::false_type {};
-template <> struct IsWordState<std::uint32_t> : std::true_type {};
-template <std::size_t Size> struct IsWordState<std::array<std::uint32_t, Size>> : std::true_type {};
+/// A state a compact checkpoint stores as it is: a word, words, or a class's state bytes.
+template <class State> struct IsFixedState : std::false_type {};
+template <> struct IsFixedState<std::uint32_t> : std::true_type {};
+template <std::size_t Size> struct IsFixedState<std::array<std::uint32_t, Size>> : std::true_type {};
+template <std::size_t Size> struct IsFixedState<std::array<std::uint8_t, Size>> : std::true_type {};
+
+/// A class's state bytes as `compaction_fields` hands them over: written as they are.
+template <class Field> struct IsStateBytes : std::false_type {};
+template <class Byte, std::size_t Size> struct IsStateBytes<std::span<Byte, Size>> : std::true_type {};
 
 template <class Replica>
 concept CompactReplica = requires(typename Replica::Compaction compaction) {
-    requires IsWordState<decltype(compaction.committed_state)>::value;
+    requires IsFixedState<decltype(compaction.committed_state)>::value;
 };
 
 } // namespace journal_detail
@@ -66,9 +72,9 @@ class NativeJournal {
     static constexpr std::size_t max_seal_record_bytes = header_bytes + Codec::max_watermark_bytes;
     static constexpr std::size_t max_commit_reserve_bytes = commit_bytes;
 
-    /// Bytes of the compact-checkpoint fields for a word-array state, as `compaction_fields` writes them.
-    static constexpr std::size_t compaction_bytes(std::size_t state_words, std::size_t targets) {
-        return 4 * state_words + 4 * 6 + 4 * 5 * Members + targets * (8 + 4 * Members);
+    /// Bytes of the compact-checkpoint fields for a state of `state_bytes`, as `compaction_fields` writes them.
+    static constexpr std::size_t compaction_bytes(std::size_t state_bytes, std::size_t targets) {
+        return state_bytes + 4 * 6 + 4 * 5 * Members + targets * (8 + 4 * Members);
     }
 
     /**
@@ -76,9 +82,9 @@ class NativeJournal {
      * holds with the prefix, the compaction fields, `seals` retained seals, and per operation its record plus the
      * reserve for its future commit. Admission counts real sizes, so smaller operations fit in greater number.
      */
-    static constexpr std::size_t worst_case_operations(std::size_t state_words, std::size_t targets,
+    static constexpr std::size_t worst_case_operations(std::size_t state_bytes, std::size_t targets,
                                                        std::size_t seals) {
-        const auto fixed = prefix_bytes + compaction_bytes(state_words, targets) + seals * max_seal_record_bytes;
+        const auto fixed = prefix_bytes + compaction_bytes(state_bytes, targets) + seals * max_seal_record_bytes;
         if (fixed >= CheckpointBytes)
             return 0;
 
@@ -489,11 +495,17 @@ class NativeJournal {
                std::equal(m_context.begin() + 1, m_context.end(), bytes.begin() + 1);
     }
 
-    // The compact body uses little-endian words in this order. A bound on
+    // The compact body uses little-endian words in this order, a class's state bytes as they are. A bound on
     // every read also covers configurations where the body cannot fit at all.
     template <class Snapshot, class Field> static bool compaction_fields(Snapshot& snapshot, Field&& field) {
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(snapshot.committed_state)>, std::uint32_t>) {
+        using State = std::remove_cvref_t<decltype(snapshot.committed_state)>;
+        if constexpr (std::is_same_v<State, std::uint32_t>) {
             if (!field(snapshot.committed_state))
+                return false;
+
+        } else if constexpr (std::is_same_v<typename State::value_type, std::uint8_t>) {
+            auto bytes = std::span(snapshot.committed_state);
+            if (!field(bytes))
                 return false;
 
         } else {
@@ -536,6 +548,12 @@ class NativeJournal {
                 put_word(output.first(4), field.has_value());
                 put_word(output.subspan(4, 4), field.value_or(0));
                 output = output.subspan(8);
+            } else if constexpr (journal_detail::IsStateBytes<Value>::value) {
+                if (output.size() < field.size())
+                    return false;
+
+                std::copy(field.begin(), field.end(), output.begin());
+                output = output.subspan(field.size());
             } else {
                 if (output.size() < 4)
                     return false;
@@ -551,31 +569,40 @@ class NativeJournal {
     template <class Snapshot> static bool decode_compaction(Snapshot& snapshot, std::span<const std::uint8_t>& input) {
         return compaction_fields(snapshot, [&](auto& field) {
             using Value = std::decay_t<decltype(field)>;
-            if (input.size() < 4)
-                return false;
-
-            const auto value = word(input.first(4));
-            input = input.subspan(4);
-            if constexpr (std::is_same_v<Value, std::optional<std::uint32_t>>) {
-                if (value > 1 || input.size() < 4)
+            if constexpr (journal_detail::IsStateBytes<Value>::value) {
+                if (input.size() < field.size())
                     return false;
 
-                const auto data = word(input.first(4));
-                input = input.subspan(4);
-                if (!value && data != 0)
-                    return false;
-
-                field = value ? std::optional(data) : std::nullopt;
+                std::copy_n(input.begin(), field.size(), field.begin());
+                input = input.subspan(field.size());
+                return true;
             } else {
-                if constexpr (std::is_same_v<Value, Origin>) {
-                    if (value >= Members)
+                if (input.size() < 4)
+                    return false;
+
+                const auto value = word(input.first(4));
+                input = input.subspan(4);
+                if constexpr (std::is_same_v<Value, std::optional<std::uint32_t>>) {
+                    if (value > 1 || input.size() < 4)
                         return false;
+
+                    const auto data = word(input.first(4));
+                    input = input.subspan(4);
+                    if (!value && data != 0)
+                        return false;
+
+                    field = value ? std::optional(data) : std::nullopt;
+                } else {
+                    if constexpr (std::is_same_v<Value, Origin>) {
+                        if (value >= Members)
+                            return false;
+                    }
+
+                    field = static_cast<Value>(value);
                 }
 
-                field = static_cast<Value>(value);
+                return true;
             }
-
-            return true;
         });
     }
 
@@ -675,7 +702,12 @@ class NativeJournal {
         const Snapshot snapshot{};
         std::size_t bytes = 0;
         compaction_fields(snapshot, [&](const auto& field) {
-            bytes += std::is_same_v<std::decay_t<decltype(field)>, std::optional<std::uint32_t>> ? 8 : 4;
+            using Value = std::decay_t<decltype(field)>;
+            if constexpr (journal_detail::IsStateBytes<Value>::value)
+                bytes += field.size();
+            else
+                bytes += std::is_same_v<Value, std::optional<std::uint32_t>> ? 8 : 4;
+
             return true;
         });
 

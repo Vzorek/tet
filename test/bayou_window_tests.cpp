@@ -21,7 +21,7 @@ using bayou::Result;
 using bayou::WriteResult;
 using bricks::chronicler::Chronicler;
 
-using State = std::array<std::uint32_t, limits::fields>;
+using State = bayou::SessionGame::State;
 using Payload = bayou::WordPayload<limits::payload_words>;
 using Journal = bayou::DeviceJournal;
 using Codec = bayou::PacketCodec<limits::members, limits::payload_words>;
@@ -37,7 +37,7 @@ constexpr std::uint32_t max_word = 0xffff'ffff;
 constexpr std::uint32_t base = 1u << 28;
 constexpr std::size_t record_header_bytes = 6;
 constexpr std::size_t prefix_bytes = 8 + 4 * limits::members + 2 + 4 * bayou::SessionGame::setup_words;
-constexpr std::size_t fields_bytes = Journal::compaction_bytes(limits::fields, limits::targets);
+constexpr std::size_t fields_bytes = Journal::compaction_bytes(limits::state_bytes, limits::targets);
 constexpr bayou::Epoch<2> worst_epoch{.epoch = max_word, .members = {11, 22}, .authority = 0};
 constexpr bayou::Epoch<2> epoch{.epoch = 7, .members = {11, 22}, .authority = 0};
 constexpr bayou::Application<State, Payload> application{
@@ -330,7 +330,7 @@ void worst_case_events_compact() {
 
     // A compacted prefix of 2^28 operations from each member puts sequences and timestamps at five bytes.
     SealReplica::Compaction plan{};
-    plan.committed_state.fill(max_word);
+    plan.committed_state.fill(0xff);
     plan.committed_count = 2 * base;
     plan.publication_revision = 1 + 2 * plan.committed_count;
     plan.now = base + 200;

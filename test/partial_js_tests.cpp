@@ -166,8 +166,8 @@ void player_events(const Golden& golden) {
     auto& game = *owned;
     const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
     auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
-    require(state[Team] == 1 && state[Finished] == 0 && state[Best] == 0 && state[PointsBlue] == 0 &&
-            state[Picks] == 0);
+    require(game.value(state, Team) == 1 && game.value(state, Finished) == 0 && game.value(state, Best) == 0 &&
+            game.value(state, PointsBlue) == 0 && game.value(state, Picks) == 0);
     require(game.render(state, false, {}) == "finished 0");
 
     std::array<std::uint32_t, Game::record_words> buffer{};
@@ -191,7 +191,7 @@ void player_events(const Golden& golden) {
     require(made && words(made->words) == Words{120, 1, 4});
     const Words recorded = words(made->words);
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
-    require(state[PointsBlue] == 1 && state[PointsRed] == 0 && state[Best] == 120);
+    require(game.value(state, PointsBlue) == 1 && game.value(state, PointsRed) == 0 && game.value(state, Best) == 120);
 
     // Replay runs the recorded words, never the event translation function: what the resident heard since does not
     // matter.
@@ -213,7 +213,7 @@ void player_events(const Golden& golden) {
 
     // A contribution that would overflow its component fails the event and leaves the state as it was.
     auto full = state;
-    full[PointsBlue] = 0xffffffffu;
+    game.assign(full, PointsBlue, 0xffffffffu);
     const auto kept = full;
     require(game.execute(full, {.entry = Entry::Event, .code = score, .words = recorded}, {}, heard, emitted) ==
                 Outcome::Failed &&
@@ -223,7 +223,7 @@ void player_events(const Golden& golden) {
     made = game.input("pick", state, {.now = 40, .game = 40}, heard, out);
     require(made && made->code == pick && made->words.empty());
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
-    require(state[Carrying] == 1 && state[Picks] == 1);
+    require(game.value(state, Carrying) == 1 && game.value(state, Picks) == 1);
 
     // claim's guard is an LVar threshold: no payload word, a read through Reads that Effects is told about.
     made = game.input("claim", state, {.now = 50, .game = 50}, heard, out);
@@ -258,27 +258,29 @@ void reactions_and_schedules(const Golden& golden) {
     require(reacted && reacted->entry == Entry::Reaction && reacted->code == won &&
             words(reacted->words) == Words{7, 300, 1, 5000});
     require(game.execute(state, *reacted, {}, heard, emitted) == Outcome::Applied);
-    require(state[Finished] == 1 && state[CelebrateDue] == 6000);
+    require(game.value(state, Finished) == 1 && game.value(state, CelebrateDue) == 6000);
 
     // The schedule counts from the game time recorded in the reaction, so the celebration is due at 6000.
     require(!game.due(state, 5999, heard, out));
     const auto due = game.due(state, 6000, heard, out);
     require(due && due->entry == Entry::Event && due->code == celebrate && words(due->words) == Words{6000});
     require(game.execute(state, *due, {}, heard, emitted) == Outcome::Applied);
-    require(state[Cheer] == 1 && state[CelebrateDue] == 0 && !game.due(state, 7000, heard, out));
+    require(game.value(state, Cheer) == 1 && game.value(state, CelebrateDue) == 0 &&
+            !game.due(state, 7000, heard, out));
 
     // A timeline event outside its declared data is refused when run.
     auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
     const std::array wrong{7u, 2000u, 1u};
     const auto refused = game.reaction(won, wrong, 5000, out);
-    require(refused && game.execute(other, *refused, {}, heard, emitted) == Outcome::Refused && other[Finished] == 0);
+    require(refused && game.execute(other, *refused, {}, heard, emitted) == Outcome::Refused &&
+            game.value(other, Finished) == 0);
 }
 
 void referee_rules(const Golden& golden) {
     const auto owned = golden.load("referee");
     auto& game = *owned;
     auto state = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .run_seed = 42});
-    require(state[Open] == 1 && state[RefereeRed] == 0 && state[RefereeBlue] == 0);
+    require(game.value(state, Open) == 1 && game.value(state, RefereeRed) == 0 && game.value(state, RefereeBlue) == 0);
     Heard heard;
     heard.lvars[{points, 1}] = 12;
 
@@ -287,7 +289,7 @@ void referee_rules(const Golden& golden) {
     Emitted emitted;
     require(game.execute(state, {.entry = Entry::Request, .code = claim_request, .words = blue}, {}, heard, emitted) ==
             Outcome::Applied);
-    require(state[Open] == 0);
+    require(game.value(state, Open) == 0);
     require(emitted.timeline_events == std::vector{Emitted::Message{won, {7, 300, 1}}});
     require(emitted.reads == std::vector{std::array{points, 1u, 12u}});
 
@@ -311,7 +313,7 @@ void referee_rules(const Golden& golden) {
     emitted = {};
     require(game.execute(state, {.entry = Entry::Event, .code = award, .words = red}, {}, heard, emitted) ==
             Outcome::Applied);
-    require(state[RefereeRed] == 5 && state[RefereeBlue] == 0);
+    require(game.value(state, RefereeRed) == 5 && game.value(state, RefereeBlue) == 0);
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
@@ -347,8 +349,8 @@ void atomic_events() {
     const std::string logic = R"(
         (function(n) {
             n.configure(false, 1, 2);
-            n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1]);
-            n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 1]);
+            n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1, 1, 0]);
+            n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 1, 1, 1]);
             n.event(1, false, 0, 255, 0, 255, 0);
             n.install(function(event, phase) {
                 if (phase === 0) return n.read(0) >= 3;
@@ -362,11 +364,72 @@ void atomic_events() {
     Heard heard;
     Emitted emitted;
     require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
-    require(state[0] == 5 && state[1] == 3);
+    require(game.value(state, 0) == 5 && game.value(state, 1) == 3);
 
     // The next event reads the 5 this one left.
     require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
-    require(state[0] == 5 && state[1] == 8);
+    require(game.value(state, 0) == 5 && game.value(state, 1) == 8);
+}
+
+/**
+ * Byte state (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges): a u8, a u16, a u32 and a device id
+ * field packed little endian at offsets 0, 1, 3 and 7. A write that does not fit its width fails the action, as one
+ * outside its range does; the clamps stop at the u8 and u16 bounds; an id field takes the device's own id and its guard
+ * compares it.
+ */
+void widths() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(false, 1, 2);
+            n.field([0, 0, 255, 0, 250, 0, 1, 0, 0, 1, 1, 0]);
+            n.field([1, 0, 65535, 0, 65530, 0, 2, 0, 0, 1, 2, 1]);
+            n.field([2, 0, 4294967295, 0, 7, 0, 3, 0, 0, 1, 4, 3]);
+            n.field([3, 0, 4294967295, 0, 0, 0, 4, 0, 0, 1, 6, 7]);
+            n.event(1, false, 0, 255, 0, 255, 0);
+            n.event(2, false, 0, 255, 0, 255, 0);
+            n.event(3, false, 0, 255, 0, 255, 0);
+            n.event(4, false, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return event !== 4 || n.read(3) === n.self();
+                if (event === 1) { n.add(0, 10); n.add(1, 10); }
+                if (event === 2) { n.addClamped(0, 10); n.addClamped(1, 10); n.subtractClamped(2, 10); }
+                if (event === 3) { n.set(3, n.self()); n.set(2, 4294967295); }
+                if (event === 4) n.set(0, 256);
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(logic, std::nullopt);
+    auto state = game.initial();
+    Heard heard;
+    Emitted emitted;
+    const bayou::ExecutionContext own{.owner_identity = 0x89ab'cdef};
+    const auto run = [&](std::uint32_t code, const bayou::ExecutionContext& context = {}) {
+        return game.execute(state, {.entry = Entry::Event, .code = code}, context, heard, emitted);
+    };
+
+    require(game.state_bytes() == 13 && game.placement(1).offset == 1 && game.placement(1).width == 2 &&
+            game.placement(3).offset == 7 && game.placement(3).width == 6);
+    require(state[0] == 250 && state[1] == 0xfa && state[2] == 0xff && state[3] == 7 &&
+            std::all_of(state.begin() + 4, state.end(), [](std::uint8_t byte) { return byte == 0; }));
+
+    // 260 and 65,540 fit no u8 and no u16: the action fails whole.
+    const auto before = state;
+    require(run(1) == Outcome::Failed && state == before);
+
+    // The clamps stop at the bounds, which are the widths' here.
+    require(run(2) == Outcome::Applied && game.value(state, 0) == 255 && game.value(state, 1) == 65'535 &&
+            game.value(state, 2) == 0 && state[0] == 0xff && state[1] == 0xff && state[2] == 0xff);
+    require(run(1) == Outcome::Failed && run(2) == Outcome::Applied && game.value(state, 0) == 255);
+
+    // The device's own id in six bytes, little endian; a u32 at its maximum beside it.
+    require(run(3, own) == Outcome::Applied && game.value(state, 3) == 0x89ab'cdef &&
+            game.value(state, 2) == 0xffff'ffff);
+    require(state[7] == 0xef && state[8] == 0xcd && state[9] == 0xab && state[10] == 0x89 && state[11] == 0 &&
+            state[12] == 0 && state[13] == 0);
+
+    // The id guard compares; 256 in the u8 field fails as the clamps never would.
+    require(run(4) == Outcome::Refused && run(4, own) == Outcome::Failed && game.value(state, 0) == 255);
 }
 
 } // namespace
@@ -385,5 +448,6 @@ int main(int argc, char** argv) {
     referee_rules(golden);
     package_bytes(library, bytes);
     atomic_events();
+    widths();
     std::cout << "partial-root runtime JsGame on the golden package passed\n";
 }

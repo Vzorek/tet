@@ -379,6 +379,11 @@ class Node {
         return m_full ? m_full->owner(id) : nullptr;
     }
 
+    /// The logic of owner `id`'s history, which reads its views.
+    const bayou::SessionGame* owner_game(std::uint32_t id) const {
+        return m_full ? m_full->owner_game(id) : nullptr;
+    }
+
     bool checkpoint() {
         load();
         return !m_full || m_full->checkpoint();

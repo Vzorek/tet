@@ -62,7 +62,7 @@ test("the schedule example builds; scheduled events read a mutable due time and 
 
     const logic = await readFile(join(output, "class-1.js"), "utf8");
     // Due fields follow the declared ones; scheduled events record their time and name their field.
-    assert.match(logic, /api\.field\(\[4,0,4294967295,0,0,0,65541,0,0,1\]\);\n {2}api\.field\(\[5,0,4294967295,0,0,0,65542,0,0,1\]\);/);
+    assert.match(logic, /api\.field\(\[4,0,4294967295,0,0,0,65541,0,0,1,4,\d+\]\);\n {2}api\.field\(\[5,0,4294967295,0,0,0,65542,0,0,1,4,\d+\]\);/);
     assert.match(logic, /api\.recordTime\(2\);\n {2}api\.schedule\(2, 4\);/);
     assert.match(logic, /api\.recordTime\(5\);\n {2}api\.schedule\(5, 5\);/);
     assert.match(logic, /return n\.read\(4\) >= 1 && n\.eventTime\(\) >= n\.read\(4\);/);

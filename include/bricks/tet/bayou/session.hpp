@@ -21,10 +21,10 @@ using SessionLink = OwnerLink<device_limits::payload_words>;
  */
 inline constexpr std::size_t session_window = device_limits::window;
 inline constexpr std::size_t session_worst_case_operations =
-    DeviceJournal::worst_case_operations(device_limits::fields, device_limits::targets, device_limits::seals);
+    DeviceJournal::worst_case_operations(device_limits::state_bytes, device_limits::targets, device_limits::seals);
 static_assert(session_worst_case_operations >= 16, "device limits leave too few worst-case operations");
 static_assert(NativeJournal<device_limits::members, device_limits::payload_words + 1, device_limits::checkpoint_bytes,
-                            SessionGame::setup_words>::worst_case_operations(device_limits::fields,
+                            SessionGame::setup_words>::worst_case_operations(device_limits::state_bytes,
                                                                              device_limits::targets,
                                                                              device_limits::seals) < 16,
               "payload_words is the largest payload that leaves 16 worst-case operations");

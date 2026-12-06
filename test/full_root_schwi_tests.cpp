@@ -33,8 +33,8 @@ using Status = tet::test::Node::Status;
 /// Everyone in reach of everyone, unless moved away.
 enum : std::size_t { Root, Ann, Ben, Cat, Count };
 
-/// The player class's state words: its fields, then the hidden timeline event number.
-enum : std::size_t { Heard, Last, TimelineEvents };
+/// The player class's fields; its hidden timeline event number follows them (`JsGame::timeline_events`).
+enum : std::size_t { Heard, Last };
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive_root;
@@ -247,6 +247,11 @@ struct Field {
         return history->committed_view();
     }
 
+    /// Value `index` of the root's committed state of a player's history, read by its class's layout.
+    std::uint32_t committed(std::size_t i, std::size_t index) {
+        return node(Root).owner_game(owner(i))->value(committed(i), index);
+    }
+
     /// The root's records of the class, in journal order.
     std::vector<partial::RootRecord> records() {
         std::vector<partial::RootRecord> out;
@@ -275,7 +280,7 @@ struct Field {
     void every_device_applied(std::uint32_t timeline_events, const std::string& what) {
         const auto committed_all = [&] {
             return std::ranges::all_of(std::array{Ann, Ben, Cat}, [&](std::size_t i) {
-                return committed(i)[TimelineEvents] == timeline_events &&
+                return node(Root).owner_game(owner(i))->timeline_events(committed(i)) == timeline_events &&
                        node(Root).owner(owner(i))->view() == committed(i);
             });
         };
@@ -286,7 +291,7 @@ struct Field {
                     (what + ": the resident's history holds every timeline event").c_str());
             require(shown(i)->find("heard=" + std::to_string(timeline_events) + " ") != std::string::npos,
                     (what + ": its reaction ran once per timeline event").c_str());
-            require(committed(i)[Heard] == timeline_events, (what + ": the root committed each reaction once").c_str());
+            require(committed(i, Heard) == timeline_events, (what + ": the root committed each reaction once").c_str());
         }
     }
 };

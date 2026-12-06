@@ -47,7 +47,7 @@ export const pack = new DeviceClass("pack", {
     shots: local.number({ min: 0, max: 100_000 }, 0),
     docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
     undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one
-    station: local.number({ min: 0, max: 65535 }, 0), // owner id of the charger last docked at
+    station: local.device(), // the charger last docked at
     best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
     cell: local.number({ min: 0, max: 100 }, 0),      // the battery when last checked
     shielded: local.number({ min: 0, max: 1 }, 0),
@@ -56,7 +56,7 @@ export const pack = new DeviceClass("pack", {
 
 const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
 pack.onEnter("arrive", dock, pack.state.docked.atMost(999),
-  sequence(pack.state.docked.add(1), pack.state.station.set(dock.owner)));
+  sequence(pack.state.docked.add(1), pack.state.station.set(dock.id)));
 pack.onLeave("depart", dock, pack.state.undocked.atMost(999), pack.state.undocked.add(1));
 
 pack.tick("drain", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));

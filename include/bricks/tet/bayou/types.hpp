@@ -16,6 +16,33 @@ using Target = std::uint8_t;
 using TimePoint = std::uint32_t;
 inline constexpr Target no_target = 0xff;
 
+/// Where a value lies in a class's state bytes: its offset and width, 1, 2, 4 or 6 bytes, little endian
+/// (tet/docs/state-layout.md#packing).
+struct Placement {
+    std::uint8_t offset = 0;
+    std::uint8_t width = 0;
+};
+
+/// The value at `at` in `state`.
+inline std::uint64_t load_value(std::span<const std::uint8_t> state, Placement at) {
+    std::uint64_t value = 0;
+    for (std::size_t i = at.width; i-- > 0;)
+        value = value << 8 | state[std::size_t{at.offset} + i];
+
+    return value;
+}
+
+/// Writes `value` at `at` in `state`; false, and nothing written, if it does not fit the width.
+inline bool store_value(std::span<std::uint8_t> state, Placement at, std::uint64_t value) {
+    if (at.width < 8 && value >> (8 * at.width) != 0)
+        return false;
+
+    for (std::size_t i = 0; i < at.width; ++i, value >>= 8)
+        state[std::size_t{at.offset} + i] = static_cast<std::uint8_t>(value);
+
+    return true;
+}
+
 struct OperationId {
     Origin origin = 0;
     std::uint32_t sequence = 0;
@@ -113,6 +140,8 @@ struct ExecutionContext {
     /// (tet/docs/neighborhood-interactions.md#the-transaction-protocol). Empty: none.
     std::span<const std::uint32_t> outgoing{};
     std::span<const std::uint32_t> incoming{};
+    /// Partial-root runtime: in a transaction's rules, the other side's id (`counterpart` in the rules); else 0.
+    std::uint32_t counterpart = 0;
 };
 
 struct Watermark {

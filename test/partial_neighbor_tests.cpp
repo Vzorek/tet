@@ -10,6 +10,7 @@
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -39,8 +40,8 @@ void require(bool ok, const char* what, std::source_location where = std::source
 /// The charging example's codes: class indexes base 0, charger 1, player 2; a charger's `level` and `open`; the
 /// player's state words and events, in name order.
 constexpr std::uint32_t level = 131073, open = 131074, arrivals = 65537;
-enum Word : std::size_t { Best, Charge, Docked, Station, Undocked, Arrivals };
-enum Event : std::uint32_t { Arrive = 1, Depart, Draw, Survey };
+enum Word : std::size_t { Best, Charge, Docked, Drawn, Station, Undocked, Arrivals };
+enum Event : std::uint32_t { Arrive = 1, Depart, Draw, Home, Survey };
 
 /// Owners 3 to 5 play chargers; a charger's word 0 is `level` and word 1 `open`.
 struct Setup final : partial::StateCarrier::Directory {
@@ -107,7 +108,7 @@ struct Resident {
     }
 
     std::uint32_t operator[](Word word) const {
-        return play->state()[word];
+        return play->value(word);
     }
 
     /// The code and words of the newest `E` record.
@@ -310,6 +311,67 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     require(run({0, 0, 20'000, 20'000}) == O::Refused, "absent: no draw");
 }
 
+/**
+ * A device id field on a device (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges): `arrive` sets
+ * `station` from the dock binding's id, six bytes at its offset; `home` compares it with the draw binding's; and the
+ * player's state, a u8, u16s, a u32, the id and its counter component, comes back the same from a `P` snapshot and from
+ * the records after it.
+ */
+void device_ids(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    esp_partition_t flash(32 * 4096);
+    using R = Play::Result;
+    std::optional<Resident> r(std::in_place, load, flash, true);
+    r->play->snapshot_every = 1;
+
+    r->hear(3, 1, 10, -32, 1000);
+    r->meet(1000);
+    require((*r)[Docked] == 1 && (*r)[Station] == 3, "docked at charger 3");
+
+    // best u8, charge, docked u16s, drawn u32, station id, undocked u16, then arrivals' u32 component.
+    const auto& game = *r->game;
+    const auto at = game.placement(Station);
+    const auto& state = r->play->state();
+    require(game.placement(Drawn).offset == 5 && game.placement(Drawn).width == 4 && at.offset == 9 && at.width == 6 &&
+                game.state_bytes() == 21,
+            "the build's layout");
+    require(state[9] == 3 && std::all_of(state.begin() + 10, state.begin() + 15, [](std::uint8_t b) { return b == 0; }),
+            "the id's six bytes, little endian");
+
+    // Charger 3 closes, so the dock leaves it and the draw binding finds charger 4, far but open: not home.
+    r->hear(4, 1, 20, -36, 1200);
+    r->hear(3, 0, 10, -32, 1500, true);
+    r->meet(1500);
+    require((*r)[Undocked] == 1 && (*r)[Station] == 3, "leaving keeps the station");
+    require(r->play->input("home", {.now = 2000, .game = 2000}) == R::Refused, "charger 4 is not home");
+    require(r->play->input("draw", {.now = 2000, .game = 2000}) == R::Applied && (*r)[Charge] == 20 &&
+                (*r)[Drawn] == 20,
+            "any open charger draws");
+
+    // 3 opens again: docked there once more, and nearest, so home draws from it.
+    r->hear(3, 1, 10, -32, 2500, true);
+    r->meet(2500);
+    require(r->play->input("home", {.now = 3000, .game = 3000}) == R::Applied && (*r)[Charge] == 30 &&
+                (*r)[Drawn] == 30 && (*r)[Docked] == 2,
+            "home draws from the charger docked at");
+
+    // A P follows every record here: a restart replays none of them.
+    const auto before = r->play->state();
+    r.reset();
+    r.emplace(load, flash, false);
+    require(r->play->state() == before && r->play->replayed() == 0 && (*r)[Station] == 3,
+            "the same state from the newest P");
+
+    // Without snapshots, the records after the P replay onto it.
+    r->hear(3, 1, 10, -32, 4000);
+    r->meet(4000);
+    require(r->play->input("home", {.now = 4500, .game = 4500}) == R::Applied && (*r)[Charge] == 40,
+            "home after the restart");
+    const auto after = r->play->state();
+    r.reset();
+    r.emplace(load, flash, false);
+    require(r->play->state() == after && r->play->replayed() > 0 && (*r)[Drawn] == 40, "the same state replayed");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -331,5 +393,6 @@ int main(int argc, char** argv) {
 
     entering_and_leaving(load);
     bindings(load);
+    device_ids(load);
     std::cout << "neighbor bindings, stale reads, entering and leaving passed\n";
 }

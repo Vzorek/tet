@@ -219,6 +219,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return m_state;
     }
 
+    /// Value `index` of the state: a scalar field, or past them an own component (`Game::value`).
+    std::uint32_t value(std::size_t index) const {
+        return m_game.value(m_state, index);
+    }
+
     std::uint32_t timeline_events() const {
         return m_timeline_events;
     }
@@ -552,8 +557,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             return;
 
         RootSnapshot snapshot{.timeline_events = m_timeline_events, .events = m_events, .refused = m_refused};
-        const auto words = m_game.field_count() + m_game.component_count();
-        snapshot.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(words));
+        snapshot.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(m_game.state_bytes()));
         m_last.each(
             [&](std::uint32_t owner, std::uint32_t sequence) { snapshot.owners.emplace_back(owner, sequence); });
 
@@ -607,7 +611,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     void restore(const RootSnapshot& snapshot) {
-        if (snapshot.state.size() != m_game.field_count() + m_game.component_count())
+        if (snapshot.state.size() != m_game.state_bytes())
             throw std::runtime_error("root snapshot does not match the class");
 
         m_state = {};
@@ -720,8 +724,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 continue;
 
             const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
-            m_carrier.contribute(
-                {.owner = shared ? 0 : m_owner, .slot = *slot, .value = m_state[m_game.field_count() + i]});
+            m_carrier.contribute({.owner = shared ? 0 : m_owner,
+                                  .slot = *slot,
+                                  .value = m_game.value(m_state, m_game.field_count() + i)});
         }
 
         m_carrier.beacon(m_events, {});

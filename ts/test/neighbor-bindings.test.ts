@@ -30,7 +30,7 @@ export const charger = new DeviceClass("charger", { state: object({
 }) });
 export const player = new DeviceClass("player", { state: object({
   charge: local.number({ min: 0, max: 1000 }, 0),
-  seen: local.number({ min: 0, max: 65535 }, 0),
+  seen: local.device(),
 }) });
 ${body}
 export default definePackage({ classes: [charger, player]${options} });
@@ -68,25 +68,25 @@ async function refused(body: string, options = ""): Promise<string> {
 const player = (games: NativeGame[]) => games.find(item => item.classInfo?.name === "player")!;
 const operation = (games: NativeGame[], name: string) => player(games).operations.find(item => item.name === name)!;
 
-test("a binding records its owner, each value read, and a heard time only when a rule tests it", async () => {
+test("a binding records its id, each value read, and a heard time only when a rule tests it", async () => {
   const { games, errors } = await read(game(`
 const ch = neighbor(charger, { range: "near", where: all(charger.state.open.atLeast(1), charger.state.level.atMost(50)) });
 player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(seconds(3))),
-  sequence(player.state.charge.add(ch.state.level), player.state.seen.set(ch.owner)));
+  sequence(player.state.charge.add(ch.state.level), player.state.seen.set(ch.id)));
 const any = neighbor(charger);
-player.registerEvent("look", any, absent(any), player.state.seen.set(0));`));
+player.registerEvent("look", any, absent(any), player.state.seen.clear());`));
   assert.deepEqual(errors, []);
   const draw = operation(games!, "draw");
   assert.equal(draw.timed, true, "heardWithin reads the event's game time");
   assert.deepEqual(draw.captures!.map(({ name, code, min, max, payloadWord, observe }) => ({ name, code, min, max, payloadWord, observe })), [
-    { name: "owner", code: 1, min: 0, max: 0xffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
+    { name: "id", code: 1, min: 0, max: 0xffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
       where: [{ code: 0x1_0002, min: 1, max: 0xffff_ffff }, { code: 0x1_0001, min: 0, max: 50 }] } },
     { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 2, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
-    { name: "owner__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 3, observe: { kind: "heard", code: 0, of: 1 } },
+    { name: "id__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 3, observe: { kind: "heard", code: 0, of: 1 } },
   ]);
   const look = operation(games!, "look");
   assert.equal(look.timed, undefined, "no time word without heardWithin");
-  assert.deepEqual(look.captures!.map(item => item.name), ["owner"], "only the owner, since nothing else is read");
+  assert.deepEqual(look.captures!.map(item => item.name), ["id"], "only the id, since nothing else is read");
 
   // The generated logic: the binding with its tests, the bound value and the heard time, then the guards.
   const source = partialGameSource(player(games!), []);
@@ -115,13 +115,13 @@ player.registerEvent("survey", near, all(near.best.atLeast(1), near.best.heardWi
 test("onEnter and onLeave: bound to the neighbor that came or went, never made by the device adapter", async () => {
   const { games, errors } = await read(game(`
 const dock = neighbor(charger, { range: "touch" });
-player.onEnter("arrive", dock, player.state.seen.set(dock.owner));
+player.onEnter("arrive", dock, player.state.seen.set(dock.id));
 player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.charge.add(1));`));
   assert.deepEqual(errors, []);
   const arrive = operation(games!, "arrive");
   assert.equal(arrive.encounter, "enter");
   assert.equal(operation(games!, "depart").encounter, "leave");
-  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.observe!.range], [1, 0], "always bound: owner at least 1");
+  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.observe!.range], [1, 0], "always bound: an id at least 1");
   assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
 });
 
@@ -180,7 +180,7 @@ test("the charging example builds, with its encounter events out of the device a
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
-    assert.match(adapter, /"events": \{ "draw": \[3, 0\], "survey": \[4, 0\] \}/);
+    assert.match(adapter, /"events": \{ "draw": \[3, 0\], "home": \[4, 0\], "survey": \[5, 0\] \}/);
     assert.doesNotMatch(adapter, /"arrive"|"depart"/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/limits.hpp"
+#include "bricks/tet/bayou/types.hpp"
 #include "bricks/tet/package.hpp"
 
 #include <array>
@@ -41,7 +42,8 @@ class CardSession {
  * See tet/docs/guests.md#card-layout.
  */
 struct CardImage {
-    static constexpr std::size_t max_state = device_limits::fields + device_limits::targets;
+    /// Words of a slot's state: the class's state bytes four a page, then the monotonic fields.
+    static constexpr std::size_t max_state_words = device_limits::state_bytes / 4 + device_limits::targets;
 
     struct Header {
         std::uint32_t class_id = 0;
@@ -55,7 +57,8 @@ struct CardImage {
         std::uint32_t revision = 0; ///< Grows by one with every commit; the newer valid slot wins.
         std::uint32_t events = 0;   ///< Number of the last event the card committed.
         std::uint32_t pending = 0;  ///< Bit p: ring entry p holds an event the root has not confirmed to a host.
-        std::array<std::uint32_t, max_state> state{}; ///< Scalar fields, then monotonic fields.
+        std::array<std::uint8_t, device_limits::state_bytes> state{}; ///< The class's state bytes.
+        std::array<std::uint32_t, device_limits::targets> targets{};  ///< Its monotonic fields.
 
         bool operator==(const Slot&) const = default;
     };
@@ -134,8 +137,8 @@ class CardStore {
 
     /// Packed layout identity in the header: class code, ring entries, state words and entry words.
     std::uint32_t layout_word() const {
-        return m_class_id | std::uint32_t{m_layout.ring} << 8 |
-               std::uint32_t(m_layout.fields + m_layout.targets) << 16 | std::uint32_t{m_layout.entry_words} << 24;
+        return m_class_id | std::uint32_t{m_layout.ring} << 8 | std::uint32_t(state_words()) << 16 |
+               std::uint32_t{m_layout.entry_words} << 24;
     }
 
     /// Read and validate everything a visit needs.
@@ -182,10 +185,10 @@ class CardStore {
     }
 
     /**
-     * Write a fresh card: invalidate both slots, write the header, then the first slot with `state`.
+     * Write a fresh card: invalidate both slots, write the header, then the first slot with `state` and `targets`.
      * Refuses a card that already holds a header of this run: reinitializing could resurrect consumed state.
      */
-    Status provision(std::uint32_t card_id, std::span<const std::uint32_t> state, Commit& result) {
+    Status provision(std::uint32_t card_id, const CardImage::Slot& state, Commit& result) {
         result = Commit::NotCommitted;
 
         if (const auto status = check_card(); status != Status::Ok)
@@ -217,8 +220,9 @@ class CardStore {
         if (!write_word(header_page() + std::size(words), plain_checksum(words)))
             return Status::Locked;
 
-        CardImage::Slot slot{.revision = 1};
-        std::copy(state.begin(), state.end(), slot.state.begin());
+        auto slot = state;
+        slot.revision = 1;
+        slot.events = slot.pending = 0;
         result = write_slot(0, header, slot);
         return Status::Ok;
     }
@@ -269,7 +273,7 @@ class CardStore {
     }
 
     std::size_t state_words() const {
-        return std::size_t{m_layout.fields} + m_layout.targets;
+        return std::size_t{m_layout.state_pages} + m_layout.targets;
     }
 
     Status check_card() {
@@ -321,7 +325,7 @@ class CardStore {
     }
 
     Status read_slot(std::size_t index, const CardImage::Header& header, CardImage::Slot& slot, bool& valid) {
-        std::array<std::uint32_t, CardImage::max_state + PackageIndex::Guest::slot_overhead> words{};
+        std::array<std::uint32_t, CardImage::max_state_words + PackageIndex::Guest::slot_overhead> words{};
         const auto content = std::span(words).first(m_layout.slot_words());
 
         if (!read_words(slot_page(index), content))
@@ -329,7 +333,12 @@ class CardStore {
 
         valid = checksum(header, content.first(content.size() - 1)) == content.back() && content[0] != 0;
         slot = {.revision = content[0], .events = content[1], .pending = content[2]};
-        std::copy_n(content.begin() + 3, state_words(), slot.state.begin());
+
+        // The state bytes as the pages hold them, little endian; the monotonic fields a word each.
+        for (std::size_t i = 0; i < m_layout.state_pages; ++i)
+            store_value(slot.state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}, content[3 + i]);
+
+        std::copy_n(content.begin() + 3 + m_layout.state_pages, m_layout.targets, slot.targets.begin());
 
         if (valid && m_layout.ring < 32 && (slot.pending >> m_layout.ring))
             valid = false;
@@ -354,8 +363,12 @@ class CardStore {
 
     /// Slot pages, then its checksum page: the commit point.
     Commit write_slot(std::size_t index, const CardImage::Header& header, const CardImage::Slot& slot) {
-        std::array<std::uint32_t, CardImage::max_state + 3> words{slot.revision, slot.events, slot.pending};
-        std::copy_n(slot.state.begin(), state_words(), words.begin() + 3);
+        std::array<std::uint32_t, CardImage::max_state_words + 3> words{slot.revision, slot.events, slot.pending};
+        for (std::size_t i = 0; i < m_layout.state_pages; ++i)
+            words[3 + i] = static_cast<std::uint32_t>(
+                load_value(slot.state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}));
+
+        std::copy_n(slot.targets.begin(), m_layout.targets, words.begin() + 3 + m_layout.state_pages);
         const auto content = std::span(words).first(state_words() + 3);
         const auto page = slot_page(index);
 

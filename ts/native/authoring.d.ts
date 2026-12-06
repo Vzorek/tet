@@ -49,6 +49,7 @@ declare const neighborBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
 declare const timelineEventBrand: unique symbol;
 declare const requestBrand: unique symbol;
+declare const deviceIdBrand: unique symbol;
 
 export interface Action { readonly [actionBrand]: true }
 export interface StableAction extends Action { readonly [stableActionBrand]: true }
@@ -93,6 +94,8 @@ export declare namespace random {
 export declare namespace event {
   /** Inclusive bounds of a u32 supplied when the event is submitted. */
   function u32(min: number, max: number): EventSpec<number>;
+  /** A device id supplied when the event is submitted, such as a card adapter's `host`. */
+  function device(): EventSpec<DeviceId>;
   /** A fixed-length list supplied when the event is submitted. */
   function list(length: number, element: EventSpec<number>): EventSpec<readonly number[]>;
   /**
@@ -164,7 +167,8 @@ export declare namespace observe {
 export type Range = "touch" | "near" | "far";
 /** A bound neighbor's advertised neighborhood fields, as recorded reads. */
 export type NeighborState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends Scoped<"neighborhood"> ? K : never]: NeighborhoodValue;
+  readonly [K in keyof H as H[K] extends Scoped<"neighborhood"> ? K : never]:
+    H[K] extends DeviceField<any> ? Captured<DeviceId> : NeighborhoodValue;
 } : never;
 /**
  * One neighbor of class `C` in an event, a capture binding (`neighbor`). In an `onEnter` or `onLeave` event it is the
@@ -175,8 +179,8 @@ export interface Neighbor<C> extends CaptureBinding {
   readonly [neighborBrand]: C;
   /** Its advertised neighborhood fields; with none bound, each field's declared minimum. */
   readonly state: NeighborState<C>;
-  /** Its owner id, or 0 when none is bound. */
-  readonly owner: Captured<number>;
+  /** Its device id, or none when none is bound. */
+  readonly id: Captured<DeviceId>;
 }
 export interface NeighborOptions {
   /** At most this far; omitted, anywhere in reach. */
@@ -194,7 +198,7 @@ export interface NeighborOptions {
  * makes this class listen to it.
  */
 export declare function neighbor<C extends DeviceClass<any, any>>(cls: C, options?: NeighborOptions): Neighbor<C>;
-/** Holds when the event bound a neighbor. An action that uses a binding's values or owner needs it in its guard. */
+/** Holds when the event bound a neighbor. An action that uses a binding's values or id needs it in its guard. */
 export declare function present(binding: Neighbor<any>): Predicate;
 /** Holds when the event bound no neighbor. */
 export declare function absent(binding: Neighbor<any>): Predicate;
@@ -227,6 +231,8 @@ export interface Transaction<I, R, D extends TransactionDataMap> {
   readonly [transactionBrand]: [I, R];
   /** The data, as captures, for `respond`, `onSettled` and `onFailed`. */
   readonly data: Captures<D>;
+  /** The other side's device id, in `respond`, `onSettled` and `onFailed`. */
+  readonly counterpart: Captured<DeviceId>;
   /**
    * A leg: `amount` units of a `local.number` field of one side to a `local.number` field of the other. The giving side
    * must hold them when it commits its part, the receiving side must have room; otherwise it refuses. One to four legs.
@@ -325,6 +331,30 @@ export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32
    */
   addClamped(value: U32Operand): Action;
 }
+/**
+ * A device's 6-byte id (tet/docs/state-layout.md#device-ids-as-values), or none. It is compared only for equality: no
+ * arithmetic, no ordering, no use as an amount, a slot or any other number.
+ */
+export type DeviceId = number & { readonly [deviceIdBrand]: true };
+/**
+ * Where an id comes from: a neighbor binding's `.id`, a bound neighbor's device field, a transaction's `counterpart`, an
+ * `event.device()` input (a card adapter's host), the device's own (`self.id`), or a device field of this class.
+ */
+export type DeviceIdOperand = Captured<DeviceId> | DeviceField;
+/** A field holding a device id, or none (6 bytes). */
+export interface DeviceField<S extends FieldScope = FieldScope> extends ReadableField<DeviceId>, Scoped<S> {
+  set(id: DeviceIdOperand): Action;
+  /** Holds none. */
+  clear(): Action;
+  is(id: DeviceIdOperand): Predicate;
+  isNot(id: DeviceIdOperand): Predicate;
+  /** Holds some id. */
+  present(): Predicate;
+  /** Holds none. */
+  absent(): Predicate;
+}
+/** The device an event runs on. */
+export declare const self: { readonly id: Captured<DeviceId> };
 export interface FlagField<S extends FieldScope = FieldScope> extends ReadableField<boolean>, Scoped<S> {
   raise(): StableAction;
 }
@@ -373,6 +403,10 @@ export interface NumberCodec<S extends DeviceScope = DeviceScope> extends Codec<
   readonly [scopeBrand]: S;
   readonly kind: "number";
 }
+export interface DeviceCodec<S extends DeviceScope = DeviceScope> extends Codec<DeviceId> {
+  readonly [scopeBrand]: S;
+  readonly kind: "device";
+}
 export interface FlagCodec<S extends FieldScope = FieldScope> extends Codec<boolean> {
   readonly [scopeBrand]: S;
   readonly kind: "flag";
@@ -393,11 +427,16 @@ export type StateHandles<S extends CodecMap> = {
     : S[K] extends GCounterCodec<"environment"> ? EnvironmentGCounterField
     : S[K] extends FlagCodec<infer Sc> ? FlagField<Sc>
     : S[K] extends GCounterCodec<infer Sc> ? GCounterField<Sc>
+    : S[K] extends DeviceCodec<infer Sc> ? DeviceField<Sc>
     : S[K] extends NumberCodec<infer Sc> ? U32Field<Sc> : U32Field;
 };
 export type InfoHandles<I extends CodecMap> = {
   readonly [K in keyof I]: I[K] extends FlagCodec ? ReadableField<boolean> : ReadableU32Field;
 };
+/**
+ * A number's declared range, which also gives its width in the class's state: a u8 up to 255, a u16 up to 65,535, else a
+ * u32, as is a number declared without one (tet/docs/state-layout.md#widths). A class's state holds at most 256 B.
+ */
 export interface NumberRange {
   readonly min: number;
   readonly max: number;
@@ -410,6 +449,8 @@ export declare namespace local {
   function number(initial?: Initializer<number>): NumberCodec<"local">;
   function Flag(initial?: Initializer<boolean>): FlagCodec<"local">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"local">;
+  /** A device id, none at first. */
+  function device(): DeviceCodec<"local">;
 }
 /** Per-device fields visible within the device's neighborhood. */
 export declare namespace neighborhood {
@@ -417,6 +458,7 @@ export declare namespace neighborhood {
   function number(initial?: Initializer<number>): NumberCodec<"neighborhood">;
   function Flag(initial?: Initializer<boolean>): FlagCodec<"neighborhood">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"neighborhood">;
+  function device(): DeviceCodec<"neighborhood">;
 }
 /** Per-device fields visible throughout the game. Games with a full root only (games with a partial root refuse them). */
 export declare namespace global {
@@ -424,6 +466,7 @@ export declare namespace global {
   function number(initial?: Initializer<number>): NumberCodec<"global">;
   function Flag(initial?: Initializer<boolean>): FlagCodec<"global">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"global">;
+  function device(): DeviceCodec<"global">;
 }
 /**
  * Shared monotonic fields declared on the singleton root and contributed to by every class: in a game with a partial root, the
@@ -550,9 +593,9 @@ export interface AdapterValue<T> {
 export type AdapterInfo<C> = C extends { readonly info: infer H } ? {
   readonly [K in keyof H]: AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
 } : never;
-/** Numeric state only: monotonic Flags and GCounters live in the replica's ledger. */
+/** Numeric state and device ids only: monotonic Flags and GCounters live in the replica's ledger. */
 export type AdapterState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends U32Field ? K : never]: AdapterValue<number>;
+  readonly [K in keyof H as H[K] extends U32Field | DeviceField ? K : never]: AdapterValue<number>;
 } : never;
 export interface AdapterGame<C> {
   readonly events: AdapterEvents;

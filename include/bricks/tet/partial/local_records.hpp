@@ -45,16 +45,16 @@ struct LocalRecords {
     static constexpr std::uint8_t close_kind = 'F';
     static constexpr std::uint8_t abandon_kind = 'D';
     static constexpr std::uint8_t begin_kind = 'B';
-    static constexpr std::uint8_t snapshot_version = 4;
-    static constexpr std::size_t state_words = 64;
+    static constexpr std::uint8_t snapshot_version = 5;
+    static constexpr std::size_t state_bytes = bayou::device_limits::state_bytes;
     /// A record holds what one datagram carries; Chronicler's records may be larger (about 4 KiB on 4 KiB sectors).
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Words one record decodes to after its fixed fields; `device_limits::record_words`, which the build checks.
     static constexpr std::size_t max_record_words = bayou::device_limits::record_words;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + 5 + 1 + Outbox::max_data_bytes;
-    /// Kind, version, five counters, the clock, a count and 64 state words.
-    static constexpr std::size_t max_snapshot_bytes = 2 + 6 * 5 + 1 + state_words * 5;
+    /// Kind, version, five counters, the clock and the state bytes.
+    static constexpr std::size_t max_snapshot_bytes = 2 + 6 * 5 + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
 
@@ -123,8 +123,7 @@ struct LocalRecords {
         std::uint32_t made = 0;          ///< Requests made.
         std::uint32_t clock = 0;         ///< The newest `C` record's clock before it, 0 if none.
         std::uint32_t exchanges = 0;     ///< `A`, `O` and `F` records applied.
-        std::uint8_t state_count = 0;
-        std::array<std::uint32_t, state_words> state{};
+        std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
     using Bytes = std::array<std::uint8_t, buffer_bytes>;
@@ -227,10 +226,10 @@ struct LocalRecords {
         bool fits = writer.byte(snapshot_kind) && writer.byte(snapshot_version) &&
                     writer.number(snapshot.next_sequence) && writer.number(snapshot.timeline_events) &&
                     writer.number(snapshot.made) && writer.number(snapshot.clock) &&
-                    writer.number(snapshot.exchanges) && writer.byte(snapshot.state_count);
+                    writer.number(snapshot.exchanges) && snapshot.state.size() <= state_bytes;
 
-        for (std::size_t i = 0; i < snapshot.state_count; ++i)
-            fits = fits && writer.number(snapshot.state[i]);
+        for (const auto byte : snapshot.state)
+            fits = fits && writer.byte(byte);
 
         if (!fits)
             return std::nullopt;
@@ -380,21 +379,20 @@ struct LocalRecords {
         return *out;
     }
 
-    /// A `P` record's snapshot. @throws std::runtime_error If malformed.
+    /// A `P` record's snapshot; its state views `bytes`. @throws std::runtime_error If malformed.
     static Snapshot snapshot(std::span<const std::uint8_t> bytes) {
-        bayou::detail::PacketReader reader(body(bytes, snapshot_kind));
+        const auto content = body(bytes, snapshot_kind);
+        bayou::detail::PacketReader reader(content);
         Snapshot out;
         std::uint8_t version = 0;
-        bool ok = reader.byte(version) && version == snapshot_version && reader.number(out.next_sequence) &&
-                  reader.number(out.timeline_events) && reader.number(out.made) && reader.number(out.clock) &&
-                  reader.number(out.exchanges) && reader.byte(out.state_count) && out.state_count <= state_words;
+        const bool ok = reader.byte(version) && version == snapshot_version && reader.number(out.next_sequence) &&
+                        reader.number(out.timeline_events) && reader.number(out.made) && reader.number(out.clock) &&
+                        reader.number(out.exchanges);
 
-        for (std::size_t i = 0; ok && i < out.state_count; ++i)
-            ok = reader.number(out.state[i]);
-
-        if (!ok || !reader.done())
+        if (!ok || reader.remaining() > state_bytes)
             throw std::runtime_error("malformed device snapshot");
 
+        out.state = content.last(reader.remaining());
         return out;
     }
 
