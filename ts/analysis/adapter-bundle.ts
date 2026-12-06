@@ -19,8 +19,8 @@ export interface AdapterEntry {
 /** What a device adapter can name: its own class's events and readable fields. */
 export interface AdapterTables {
   className: string;
-  /** Event name -> [event code, recorded input words]. */
-  events: Record<string, [number, number]>;
+  /** By event: its code, its input words, and the inputs that are 6-byte ids (argument indices), if any. */
+  events: Record<string, [number, number] | [number, number, number[]]>;
   /** Field name -> [native field index, 1 for a flag]. */
   info: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
@@ -53,10 +53,13 @@ export function adapterTables(game: NativeGame): AdapterTables {
   for (const [index, operation] of game.operations.entries()) {
     // The runtime makes onEnter and onLeave events when neighbors come and go, and ticks; the device adapter cannot.
     if (operation.encounter || operation.tick) continue;
-    // The device records reads (observe) itself, after the inputs the device adapter supplies.
-    const inputs = (operation.captures ?? []).reduce((words, capture) =>
-      words + (capture.payloadWord && !capture.observe ? capture.count : 0), 0);
-    tables.events[operation.name] = [index + 1, inputs];
+    // The device records reads (observe) itself, after the inputs the device adapter supplies. A device id input is
+    // one argument and two words, which the shim splits.
+    const inputs = (operation.captures ?? []).filter(capture => capture.payloadWord && !capture.observe)
+      .sort((a, b) => a.payloadWord! - b.payloadWord!);
+    const words = inputs.reduce((sum, capture) => sum + capture.count, 0);
+    const ids = inputs.flatMap((capture, argument) => capture.id ? [argument] : []);
+    tables.events[operation.name] = ids.length ? [index + 1, words, ids] : [index + 1, words];
   }
   for (const [index, field] of game.fields.entries()) {
     tables[field.section ?? "state"][field.name] = [index, Number(field.codecKind === "flag")];
@@ -72,10 +75,15 @@ var api = __mjaculusModules["tet-bayou"];
 var read = api.read;
 var gameTime = api.gameTime;
 function event(name, entry) {
+  var ids = entry[2] || [];
   return function () {
-    if (arguments.length !== entry[1]) throw new Error("Event " + name + " takes " + entry[1] + " inputs");
+    if (arguments.length !== entry[1] - ids.length) throw new Error("Event " + name + " takes " + (entry[1] - ids.length) + " inputs");
     var words = [entry[0]];
-    for (var i = 0; i < arguments.length; ++i) words.push(arguments[i]);
+    for (var i = 0; i < arguments.length; ++i) {
+      var value = arguments[i];
+      if (ids.indexOf(i) < 0) words.push(value);
+      else words.push(value % 4294967296, Math.floor(value / 4294967296));
+    }
     return words;
   };
 }

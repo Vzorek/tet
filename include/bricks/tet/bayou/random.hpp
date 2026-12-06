@@ -15,12 +15,21 @@ constexpr std::uint32_t mix_random_word(std::uint32_t value) {
     return value ^ (value >> 16);
 }
 
+/// An identity's high bits are mixed in only when set, so a run-local number keys a draw as it did as a word.
+constexpr std::uint32_t mix_identity(std::uint32_t key, DeviceId identity) {
+    key = mix_random_word(key ^ static_cast<std::uint32_t>(identity));
+    return identity >> 32 ? mix_random_word(key ^ static_cast<std::uint32_t>(identity >> 32)) : key;
+}
+
 constexpr std::uint32_t capture_word(const ExecutionContext& context, std::uint32_t operation, std::uint32_t capture,
                                      std::uint32_t element) {
     auto key = mix_random_word(0x9e3779b9u ^ context.epoch);
-    key = mix_random_word(key ^ context.origin_identity);
+    key = mix_identity(key, context.origin_identity);
     // The permutation maps zero to zero, preserving legacy capture keys.
-    key ^= mix_random_word(context.owner_identity);
+    key ^= mix_random_word(static_cast<std::uint32_t>(context.owner_identity));
+    if (context.owner_identity >> 32)
+        key = mix_random_word(key ^ static_cast<std::uint32_t>(context.owner_identity >> 32));
+
     key = mix_random_word(key ^ context.id.sequence);
     key = mix_random_word(key ^ operation);
     key = mix_random_word(key ^ capture);

@@ -175,11 +175,12 @@ struct Field {
     }
 
     /// A player's state word, by its name in the render.
-    std::uint32_t player(std::size_t i, const std::string& word) {
+    /// A rendered value: a word, or a device id field's 6-byte id.
+    std::uint64_t player(std::size_t i, const std::string& word) {
         const auto text = shown(i);
         const auto at = text.find(word + "=");
         require(at != std::string::npos, "the player renders the word");
-        return static_cast<std::uint32_t>(std::stoul(text.substr(at + word.size() + 1)));
+        return std::stoull(text.substr(at + word.size() + 1));
     }
 };
 
@@ -199,7 +200,8 @@ void walk() {
     // Pat walks up to charger A: it enters, at touch and open.
     field.move(Pat, {1, 5});
     field.pass(3000ms);
-    require(field.player(Pat, "docked") == 1 && field.player(Pat, "station") == 3, "Pat docks at charger A");
+    require(field.player(Pat, "docked") == 1 && field.player(Pat, "station") == mac(ChargerA),
+            "Pat docks at charger A, its station the charger's MAC");
     require(field.input(Pat, "draw") && field.player(Pat, "charge") == 10, "and draws from it");
 
     // Pat walks off: still in reach, but far once its smoothed strength passes the hysteresis, so it leaves the dock;
@@ -226,7 +228,7 @@ void walk() {
     require(field.player(Pat, "docked") == 1, "nothing enters while paused");
     field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
     field.pass(3000ms);
-    require(field.player(Pat, "docked") == 2 && field.player(Pat, "station") == 4, "B enters at resume");
+    require(field.player(Pat, "docked") == 2 && field.player(Pat, "station") == mac(ChargerB), "B enters at resume");
 
     // Pat walks out of everyone's reach: B is not heard for the leave time.
     field.move(Pat, {40, 40});

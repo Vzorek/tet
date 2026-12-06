@@ -182,7 +182,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
         }
 
-        // A request counts by the owner it names: Flood relays it, so the sender need not be that resident.
+        // A request counts by the device it names: Flood relays it, so the sender need not be that resident.
         if (bytes[0] != RequestFrame::tag)
             return;
 
@@ -343,7 +343,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /**
-     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident the setup gives the sender's owner id, in
+     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, a setup entry, in
      * this run, by a device with a part. Ticks whose period has come go first, as before any record.
      */
     void exchanged(std::uint64_t mac, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
@@ -455,8 +455,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /**
-     * Joins the session's environment start values into the LVar table as owner 1, which no setup entry has, as a full
-     * root does: every device holds the session, so each joins them itself and none waits for a frame.
+     * Joins the session's environment start values into the LVar table under `environment_id`, which no device has, as
+     * a full root does: every device holds the session, so each joins them itself and none waits for a frame.
      */
     void start_values(const Session& session) {
         const auto& table = m_carrier->lvars();
@@ -471,7 +471,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             const auto& kind = table.slot(*slot);
             const auto counter = kind.kind == bayou::LvarKind::Counter || kind.kind == bayou::LvarKind::Keyed;
             const auto max = kind.kind == bayou::LvarKind::Flag ? 1u : kind.max;
-            m_carrier->contribute({.owner = counter ? 1u : 0u,
+            m_carrier->contribute({.owner = counter ? environment_id : 0,
                                    .slot = *slot,
                                    .value = counter ? start.value : std::min(start.value, max)});
         }

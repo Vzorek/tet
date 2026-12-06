@@ -75,20 +75,19 @@ using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
 
 /// Who plays which class, by owner id, which is also the device's MAC.
 struct Directory final : partial::StateCarrier::Directory {
-    std::map<std::uint32_t, std::size_t> classes;
+    std::map<bricks::tet::DeviceId, std::size_t> classes;
     bool barter = false; ///< The barter test game, not ghostbuster.
 
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return classes.contains(static_cast<std::uint32_t>(mac)) ? std::optional(static_cast<std::uint32_t>(mac))
-                                                                  : std::nullopt;
+    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
+        return classes.contains(mac) ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t owner) const override {
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId owner) const override {
         const auto found = classes.find(owner);
         return found == classes.end() ? std::nullopt : std::optional(found->second);
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t owner, std::uint8_t index) const override {
+    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId owner, std::uint8_t index) const override {
         const auto type = class_of(owner);
 
         if (barter)

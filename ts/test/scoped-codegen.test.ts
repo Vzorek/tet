@@ -45,7 +45,7 @@ test("scoped registration preserves operand indices and owner-qualified field co
     assert.match(header, /\.field = 1u, \.update = Update::Subtract, \.value = 0u, \.value_field = 1u/);
     assert.match(header, /\.owner_class = 1u, \.field_code = 2u, \.scope = 1u, \.section = 2u, \.codec = 1u, \.min = 5u, \.max = 20u/);
     assert.match(header, /\.owner_class = 1u, \.field_code = 4u, \.scope = 3u, \.section = 2u, \.codec = 2u, \.min = 0u, \.max = 1u/);
-    assert.doesNotMatch(header, /inline constexpr Game<\d+> game/);
+    assert.doesNotMatch(header, /inline constexpr Game<\d+, state_bytes> game/);
     assert.match(header, /constexpr auto bind_application\(const InitialValues& initial\) \{[^}]*application.requires_initialization = true;\s+application.owner_scoped = true;/);
     assert.match(header, /constexpr auto bootstrap_application\(\) \{[^}]*State\{\}[^;]*;\s+application.requires_initialization = true;\s+application.owner_scoped = true;/);
     const { default: data } = await import(pathToFileURL(join(temp, "generated-0", "game.js")).href);

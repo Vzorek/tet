@@ -335,10 +335,10 @@ void verify_state(const Replica& replica, std::uint32_t frontier, std::uint32_t 
                 replica.compacted_count() == frontier && replica.retained_operations() == 0,
             "all operation slots are free and absolute positions survived compaction");
     require(replica.view() == replica.committed_view() &&
-                replica.view()[player::info::field_strength - 1] == strength &&
-                replica.view()[player::info::field_team - 1] == 1 &&
-                replica.view()[player::state::field_health - 1] == 100 &&
-                replica.view()[player::state::field_score - 1] == frontier / 2 * strength,
+                player::field_value(replica.view(), player::info::field_strength) == strength &&
+                player::field_value(replica.view(), player::info::field_team) == 1 &&
+                player::field_value(replica.view(), player::state::field_health) == 100 &&
+                player::field_value(replica.view(), player::state::field_score) == frontier / 2 * strength,
             "original setup values and committed score survive compaction and replay");
     require(replica.stable_value(0) == frontier / 2 && replica.stable_component(0, 1) == frontier / 2,
             "stable counter and owner component survive compaction and replay");
@@ -349,7 +349,7 @@ void run_soak(const std::filesystem::path& archive) {
     auto& authority = *field.resident(root).authority;
     auto& owner_resident = field.resident(owner);
     auto& device = *owner_resident.device;
-    const auto strength = device.replica->view()[player::info::field_strength - 1];
+    const auto strength = player::field_value(device.replica->view(), player::info::field_strength);
     Operation first{};
     std::uint32_t now = 0;
     std::uint32_t frontier = 0;

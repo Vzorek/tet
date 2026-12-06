@@ -197,12 +197,12 @@ struct Field {
         return node(i).hardware()._shown.value_or("");
     }
 
-    /// A pack's state word, by its name in the render.
-    std::uint32_t pack(std::size_t i, const std::string& word) {
+    /// A pack's state value, by its name in the render: a word, or a device id field's 6-byte id.
+    std::uint64_t pack(std::size_t i, const std::string& word) {
         const auto text = shown(i);
         const auto at = text.find(word + "=");
         require(at != std::string::npos, "the pack renders the word");
-        return static_cast<std::uint32_t>(std::stoul(text.substr(at + word.size() + 1)));
+        return std::stoull(text.substr(at + word.size() + 1));
     }
 
     const bayou::SessionReplica& history(std::size_t holder, std::size_t i) {
@@ -256,7 +256,8 @@ void walk() {
     // Pat walks up to charger A: it enters, near and open, and recharges ten a second while there.
     field.move(Pat, {1, 5});
     field.pass(3000ms);
-    require(field.pack(Pat, "docked") == 1 && field.pack(Pat, "station") == owner(ChargerA), "Pat docks at A");
+    require(field.pack(Pat, "docked") == 1 && field.pack(Pat, "station") == mac(ChargerA),
+            "Pat docks at A, its station the charger's MAC");
     const auto docked = field.pack(Pat, "charge");
     field.pass(3000ms);
     require(field.pack(Pat, "charge") > docked + 20, "and recharges there");
@@ -295,7 +296,7 @@ void walk() {
     require(field.pack(Pat, "docked") == 1 && field.pack(Pat, "charge") == paused, "nothing happens while paused");
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(3000ms);
-    require(field.pack(Pat, "docked") == 2 && field.pack(Pat, "station") == owner(ChargerB), "B enters at resume");
+    require(field.pack(Pat, "docked") == 2 && field.pack(Pat, "station") == mac(ChargerB), "B enters at resume");
 
     // Pat walks out of everyone's reach but the root's: B is not heard for the leave time.
     field.move(Pat, {5, 0});

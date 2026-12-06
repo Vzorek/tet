@@ -107,7 +107,7 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const source = partialGameSource(player, []);
-  assert.match(source, /return n\.read\(3\) !== n\.capture\(1, 0\);/, "isNot");
+  assert.match(source, /return n\.read\(3\) !== n\.captureId\(1\);/, "isNot: a recorded id, two words");
   assert.match(source, /return n\.read\(3\) === 0;/, "absent");
   assert.match(source, /return n\.read\(3\) !== 0 && n\.read\(3\) === n\.self\(\);/, "present and is self");
   assert.match(source, /n\.set\(3, 0\);/, "clear");
@@ -199,6 +199,25 @@ test("the verifier takes a u8 field over its range", async () => {
     assert.equal(top.predicateAlwaysTrue.status, "proven");
     assert.equal(below.invariantPreservation.status, "proven");
     assert.equal(top.invariantPreservation.status, "proven", "add(1) at 255 fails the action rather than wrapping");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("the native reference backend lays a class out in bytes and takes device id guards", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "tet-layout-native-"));
+  try {
+    const result = await buildNativeGame(join(here, "../../native/widths/tsconfig.json"), temp, { timeoutMs: 0 });
+    assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
+    const header = await readFile(result.files[0], "utf8");
+    assert.match(header, /inline constexpr std::size_t state_bytes = 19;/);
+    // Fields in name order, as the build sorts them: host, large, medium, owner, small.
+    assert.match(header, /\{\.offset = 0u, \.width = 6u\}, \/\/ id host\n {4}\{\.offset = 6u, \.width = 4u\}, \/\/ u32 large\n {4}\{\.offset = 10u, \.width = 2u\}, \/\/ u16 medium\n {4}\{\.offset = 12u, \.width = 6u\}, \/\/ id owner\n {4}\{\.offset = 18u, \.width = 1u\}, \/\/ u8 small/);
+    assert.match(header, /using GameDefinition = Game<5, state_bytes>;/);
+    assert.match(header, /\.comparison = Compare::Equal, \.value = 0u, \.self = true\}/, "is(self.id)");
+    assert.match(header, /\.comparison = Compare::NotEqual, \.value = 0u, \.capture = 1u, \.element = 0u, \.id = true\}/, "isNot(input)");
+    assert.match(header, /\.update = Update::Set, \.value = 0u, \.self = true\}/, "set(self.id)");
+    assert.match(header, /\.codec = 4u/, "a device id field's codec");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

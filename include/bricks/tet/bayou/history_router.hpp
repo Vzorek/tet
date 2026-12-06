@@ -79,9 +79,9 @@ class HistoryRouter {
     std::function<void(const std::vector<std::uint8_t>&)> send;
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
-    /// Root: after each uplink frame for an owner, the owner's operations its history now holds in order, and whether
-    /// the frame repeated any it held already (its ack was lost). See tet/docs/radio.md#uplink.
-    std::function<void(std::uint32_t owner, std::uint32_t holds, bool duplicate)> on_uplink;
+    /// Root: after each uplink frame of a resident, named by its MAC, the operations its history now holds in order,
+    /// and whether the frame repeated any it held already (its ack was lost). See tet/docs/radio.md#uplink.
+    std::function<void(DeviceId mac, std::uint32_t holds, bool duplicate)> on_uplink;
 
     /**
      * @param mac This resident.
@@ -300,8 +300,9 @@ class HistoryRouter {
     }
 
     /**
-     * Root: an uplink frame names its owner, so it is taken from any sender, like a carried datagram. Its events are
-     * admitted in sequence order; the first beyond what the history holds plus one, or one it refuses, ends the frame.
+     * Root: an uplink frame names its resident by MAC, which maps to the history of that resident's owner number, so it
+     * is taken from any sender, like a carried datagram. Its events are admitted in sequence order; the first beyond
+     * what the history holds plus one, or one it refuses, ends the frame.
      */
     template <class Now> bool route_uplink(std::span<const std::uint8_t> bytes, Now&& now) {
         if (bytes.empty() || bytes[0] != UplinkFrame::tag)
@@ -313,7 +314,7 @@ class HistoryRouter {
             return true;
 
         for (auto& owner : m_owners) {
-            if (owner.id != frame->owner)
+            if (owner.mac != frame->owner)
                 continue;
 
             auto& history = *owner.history;
@@ -338,7 +339,7 @@ class HistoryRouter {
             }
 
             if (on_uplink)
-                on_uplink(owner.id, history.holds(), duplicate);
+                on_uplink(owner.mac, history.holds(), duplicate);
 
             break;
         }

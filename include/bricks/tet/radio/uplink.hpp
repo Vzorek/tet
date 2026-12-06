@@ -44,8 +44,8 @@ class Uplink final : public Airtime::Source {
         virtual void acknowledged(std::uint32_t sequence) = 0;
     };
 
-    /// Starts a run for `owner`, whose events up to `acked` the root holds.
-    void open(std::uint32_t run, std::uint32_t owner, Events& events, std::uint32_t acked = 0) {
+    /// Starts a run for the device with id `owner`, whose events up to `acked` the root holds.
+    void open(std::uint32_t run, DeviceId owner, Events& events, std::uint32_t acked = 0) {
         m_run = run;
         m_owner = owner;
         m_events = &events;
@@ -147,14 +147,14 @@ class Uplink final : public Airtime::Source {
         return m_acked;
     }
 
-    std::uint32_t owner() const {
+    DeviceId owner() const {
         return m_owner;
     }
 
   private:
     bool m_open = false;
     std::uint32_t m_run = 0;
-    std::uint32_t m_owner = 0;
+    DeviceId m_owner = 0;
     Events* m_events = nullptr;
     std::uint32_t m_acked = 0;
     std::optional<std::uint64_t> m_due_ms;
@@ -172,8 +172,8 @@ class Uplink final : public Airtime::Source {
     std::optional<Written> write(std::span<std::uint8_t> output, std::uint32_t first) const {
         bayou::detail::PacketWriter writer(output);
 
-        if (m_owner == 0 || m_owner > max_owner || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) ||
-            !writer.number(m_owner) || !writer.number(first) || !writer.byte(0))
+        if (m_owner == 0 || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) || !writer.id(m_owner) ||
+            !writer.number(first) || !writer.byte(0))
             return std::nullopt;
 
         const auto count_at = writer.size() - 1;

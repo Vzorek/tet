@@ -411,7 +411,9 @@ void interpret(const player::GameDefinition& rule, State& state, const bayou::Ep
     if (payload.front() != play)
         return;
 
-    const auto delta = [&](std::uint32_t field) { return state[field - 1] - prior[field - 1]; };
+    const auto delta = [&](std::uint32_t field) {
+        return player::field_value(state, field) - player::field_value(prior, field);
+    };
 #if defined(BAYOU_BENCH_SURVIVAL)
     const auto finds = [&](unsigned index) {
         return rule.capture(play, player::captures_explore::capture_finds, index, context, payload).value();
@@ -457,10 +459,10 @@ void run_owner(std::uint32_t owner, std::uint32_t events, const fixture::Environ
     require(initial && player::valid_initial(*initial), "resolve generated owner-specific setup");
     const auto rules = player::bind_game(*initial);
     Replica root(epoch, 0, app, player::targets, immediate);
-    require(root.initialize(initial->fields, initial->targets), "install generated setup once");
+    require(root.initialize(rules.initial, initial->targets), "install generated setup once");
     Wire wire{.address = {.owner = owner, .class_id = player::class_code},
               .codec = Codec(epoch.epoch, app.resolve_stable)};
-    State expected = initial->fields;
+    State expected = rules.initial;
     std::uint32_t now = 0, timestamp = 0, owner_sequence = 0, root_sequence = 0, reports = 0;
     for (std::uint32_t batch = 0; owner_sequence < events; ++batch) {
         // Vary the starting order across owners so both replay paths reach

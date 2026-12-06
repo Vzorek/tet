@@ -33,7 +33,7 @@ class Interactions {
     /// A neighbor `owner` entered or left the binding of `onEnter` or `onLeave` event `code`.
     struct Change {
         std::uint32_t code = 0;
-        std::uint32_t owner = 0;
+        DeviceId owner = 0;
     };
 
     /**
@@ -71,7 +71,7 @@ class Interactions {
             return m_interactions.m_carrier.aggregate(aggregate, code, time.now);
         }
 
-        std::uint32_t neighbor(const bayou::NeighborQuery& query) const override {
+        DeviceId neighbor(const bayou::NeighborQuery& query) const override {
             const auto& table = m_interactions.m_carrier.neighborhood();
             auto& bound = m_interactions.m_bound.at(query.binding);
             const auto matches = [&](const Neighborhood::Neighbor& neighbor) { return passes(table, neighbor, query); };
@@ -82,13 +82,13 @@ class Interactions {
             return bound;
         }
 
-        std::uint32_t neighbor_value(std::uint32_t owner, std::uint32_t code, std::uint32_t absent) const override {
+        std::uint32_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
             const auto& table = m_interactions.m_carrier.neighborhood();
             const auto* neighbor = table.find(owner);
             return neighbor ? table.value(*neighbor, code).value_or(absent) : absent;
         }
 
-        std::optional<std::uint32_t> heard(std::uint32_t owner) const override {
+        std::optional<std::uint32_t> heard(DeviceId owner) const override {
             const auto* neighbor = m_interactions.m_carrier.neighborhood().find(owner);
 
             if (!neighbor)
@@ -252,7 +252,7 @@ class Interactions {
   private:
     /// A neighbor in an `onEnter` or `onLeave` binding, and which time it entered.
     struct Member {
-        std::uint32_t owner = 0;
+        DeviceId owner = 0;
         std::uint16_t visit = 0;
     };
 
@@ -260,7 +260,7 @@ class Interactions {
     const StateCarrier& m_carrier;
     std::vector<Game::Trigger> m_triggers;      ///< The class's `onEnter` and `onLeave` events.
     std::vector<std::vector<Member>> m_members; ///< By trigger: the neighbors in its binding.
-    std::array<std::uint32_t, bayou::device_limits::captures> m_bound{}; ///< By binding: the neighbor it bound last.
+    std::array<DeviceId, bayou::device_limits::captures> m_bound{}; ///< By binding: the neighbor it bound last.
     std::vector<Game::Tick> m_ticks;
     std::vector<std::uint64_t> m_next; ///< By tick: its next period's game time, 0 until known.
     std::array<std::uint32_t, bayou::device_limits::fields> m_physical{}; ///< The physical values last polled.

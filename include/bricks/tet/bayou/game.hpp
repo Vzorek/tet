@@ -10,6 +10,8 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <tuple>
+#include <type_traits>
 
 namespace bricks::tet::bayou {
 
@@ -30,6 +32,8 @@ struct Predicate {
     std::uint32_t value_field = 0; // One-based field index, or zero to use value.
     std::uint32_t capture = 0;
     std::uint32_t element = 0;
+    bool self = false; ///< The operand is the device's own id (`ExecutionContext::owner_identity`).
+    bool id = false;   ///< The capture is a 6-byte id in two words: its low 32 bits, then its high 16.
 };
 
 struct Action {
@@ -39,6 +43,8 @@ struct Action {
     std::uint32_t capture = 0;
     std::uint32_t element = 0;
     std::uint32_t value_field = 0; // One-based field index, or zero to use value or capture.
+    bool self = false;             ///< The operand is the device's own id (`ExecutionContext::owner_identity`).
+    bool id = false;               ///< The capture is a 6-byte id in two words: its low 32 bits, then its high 16.
 };
 
 inline constexpr std::size_t max_random_captures = 32;
@@ -62,16 +68,54 @@ struct OperationDef {
     bool reject_on_submit = false;
 };
 
-/** Fixed application state and generated tables. Field indices are zero-based. */
-template <std::size_t Fields> struct Game {
-    using State = std::array<FieldValue, Fields>;
+/// A game without a layout: each field a u32 at four times its index.
+inline constexpr std::array<Placement, 0> word_layout{};
+
+/**
+ * Fixed application state and generated tables. Field indices are zero-based. The state is `Bytes` bytes, each field
+ * at the offset and width its `layout` gives (tet/docs/state-layout.md#packing), as the runtime backend keeps it; with
+ * no layout each field is a u32 at four times its index. Arithmetic is in 64 bits, checked against the field's bounds
+ * and width.
+ */
+template <std::size_t Fields, std::size_t Bytes = 4 * Fields> struct Game {
+    using State = std::array<std::uint8_t, Bytes>;
+    using Values = std::array<FieldValue, Fields>;
 
     State initial;
     std::span<const OperationDef> operations;
     std::span<const FieldBounds> bounds{};
+    std::span<const Placement> layout{};
+
+    /// The state holding `values`, one a field, at `layout`'s places; nothing if a value does not fit its width.
+    static constexpr std::optional<State> pack(const Values& values, std::span<const Placement> layout = {}) {
+        if (!valid_layout(layout))
+            return std::nullopt;
+
+        State state{};
+        for (std::size_t field = 0; field < Fields; ++field) {
+            if (!store_value(state, placement(layout, field), values[field]))
+                return std::nullopt;
+        }
+
+        return state;
+    }
+
+    /// `pack` for this game's layout; throws if a value does not fit, as only tests and setup words call it.
+    constexpr State state(const Values& values) const {
+        const auto packed = pack(values, layout);
+        if (!packed)
+            throw std::out_of_range("a field value does not fit its width");
+
+        return *packed;
+    }
+
+    /// Field `field` of `state`.
+    constexpr std::uint64_t value(const State& state, std::size_t field) const {
+        return load_value(state, placement(layout, field));
+    }
 
     constexpr bool valid() const {
-        if (!within_bounds(initial))
+        if (!valid_layout(layout) || !within_bounds(initial))
             return false;
 
         std::uint32_t previous = 0;
@@ -204,6 +248,26 @@ template <std::size_t Fields> struct Game {
     }
 
   private:
+    static constexpr Placement placement(std::span<const Placement> layout, std::size_t field) {
+        return layout.empty() ? Placement{.offset = static_cast<std::uint8_t>(4 * field), .width = 4} : layout[field];
+    }
+
+    /// None, or one place a field within the state, each 1, 2, 4 or 6 bytes wide.
+    static constexpr bool valid_layout(std::span<const Placement> layout) {
+        if (layout.empty())
+            return 4 * Fields <= Bytes;
+
+        if (layout.size() != Fields)
+            return false;
+
+        for (const auto& at : layout) {
+            if ((at.width != 1 && at.width != 2 && at.width != 4 && at.width != 6) || at.offset + at.width > Bytes)
+                return false;
+        }
+
+        return true;
+    }
+
     constexpr bool within_bounds(const State& state) const {
         if (bounds.empty())
             return true;
@@ -212,7 +276,12 @@ template <std::size_t Fields> struct Game {
             return false;
 
         for (std::size_t field = 0; field < Fields; ++field) {
-            if (state[field] < bounds[field].min || state[field] > bounds[field].max)
+            // A device id field's range is its 6 bytes, which its word bounds cannot state.
+            if (placement(layout, field).width == device_id_bytes)
+                continue;
+
+            const auto held = value(state, field);
+            if (held < bounds[field].min || held > bounds[field].max)
                 return false;
         }
 
@@ -222,8 +291,8 @@ template <std::size_t Fields> struct Game {
     constexpr bool check_operation(const State& state, const OperationDef& operation, const ExecutionContext& context,
                                    std::span<const FieldValue> payload) const {
         for (const auto& predicate : operation.predicates) {
-            const auto value = operand(state, operation, predicate, context, payload);
-            if (!value || !matches(state[predicate.field], predicate.comparison, *value))
+            const auto operand_value = operand(state, operation, predicate, context, payload);
+            if (!operand_value || !matches(value(state, predicate.field), predicate.comparison, *operand_value))
                 return false;
         }
 
@@ -312,28 +381,42 @@ template <std::size_t Fields> struct Game {
         if (item.field >= Fields || item.value_field > Fields)
             return false;
 
+        if (item.self)
+            return item.capture == 0 && item.element == 0 && item.value_field == 0;
+
         if (item.capture == 0)
             return item.element == 0;
 
         const auto* descriptor = find_capture(captures, item.capture);
-        return item.value_field == 0 && descriptor && item.element < descriptor->count;
+        return item.value_field == 0 && descriptor && item.element < descriptor->count &&
+               (!item.id || (item.element == 0 && descriptor->count == 2));
     }
 
     template <class Operand>
-    static constexpr std::optional<FieldValue> operand(const State& state, const OperationDef& operation,
-                                                       const Operand& item, const ExecutionContext& context,
-                                                       std::span<const FieldValue> payload) {
+    constexpr std::optional<std::uint64_t> operand(const State& state, const OperationDef& operation,
+                                                   const Operand& item, const ExecutionContext& context,
+                                                   std::span<const FieldValue> payload) const {
         if (!valid_operand(item, operation.captures))
             return std::nullopt;
+
+        if (item.self)
+            return context.owner_identity;
+
+        if (item.capture != 0 && item.id) {
+            const auto& descriptor = *find_capture(operation.captures, item.capture);
+            const auto low = capture_value(operation.code, descriptor, 0, context, payload);
+            const auto high = capture_value(operation.code, descriptor, 1, context, payload);
+            return low && high ? std::optional(*low | std::uint64_t{*high} << 32) : std::nullopt;
+        }
 
         if (item.capture != 0)
             return capture_value(operation.code, *find_capture(operation.captures, item.capture), item.element, context,
                                  payload);
 
-        return item.value_field == 0 ? item.value : state[item.value_field - 1];
+        return item.value_field == 0 ? item.value : value(state, item.value_field - 1);
     }
 
-    static constexpr bool matches(FieldValue field, Compare comparison, FieldValue value) {
+    static constexpr bool matches(std::uint64_t field, Compare comparison, std::uint64_t value) {
         switch (comparison) {
         case Compare::Equal:
             return field == value;
@@ -364,49 +447,52 @@ template <std::size_t Fields> struct Game {
             if (!result)
                 return false;
 
-            const auto value = *result;
-            auto& field = state[action.field];
+            const auto amount = *result;
+            const auto at = placement(layout, action.field);
+            const auto field = load_value(state, at);
+            const auto width_max = std::numeric_limits<std::uint64_t>::max() >> (64 - 8 * at.width);
+            std::uint64_t next = field;
             switch (action.update) {
             case Update::Set:
-                field = value;
+                next = amount;
                 break;
             case Update::Add:
-                if (value > std::numeric_limits<FieldValue>::max() - field)
+                if (amount > width_max - field)
                     return false;
 
-                field += value;
+                next = field + amount;
                 break;
             case Update::Subtract:
-                if (value > field)
+                if (amount > field)
                     return false;
 
-                field -= value;
+                next = field - amount;
                 break;
             case Update::SubtractClamped: {
-                const auto min = bounds.empty() ? FieldValue{0} : bounds[action.field].min;
-                field = field <= min || value >= field - min ? min : field - value;
+                const std::uint64_t min = bounds.empty() ? 0 : bounds[action.field].min;
+                next = field <= min || amount >= field - min ? min : field - amount;
                 break;
             }
 
             case Update::AddClamped: {
-                const auto max = bounds.empty() ? std::numeric_limits<FieldValue>::max() : bounds[action.field].max;
-                field = field >= max || value >= max - field ? max : field + value;
+                const auto max = bounds.empty() ? width_max : bounds[action.field].max;
+                next = field >= max || amount >= max - field ? max : field + amount;
                 break;
             }
 
             case Update::Maximum:
-                if (value > field)
-                    field = value;
-
+                next = std::max(field, amount);
                 break;
             case Update::Minimum:
-                if (value < field)
-                    field = value;
-
+                next = std::min(field, amount);
                 break;
             default:
                 return false;
             }
+
+            // A value its width cannot hold is outside the field's range too.
+            if (!store_value(state, at, next))
+                return false;
         }
 
         return within_bounds(state);
@@ -466,11 +552,16 @@ template <const auto& Definition, std::size_t Words = 1> constexpr auto game_app
         Definition.initial);
 }
 
-/** Bind static tables to an initial state resolved at setup or recovered from the journal. */
-template <const auto& Operations, const auto& Bounds, std::size_t Words = 1, std::size_t Fields>
-constexpr auto game_application(const std::array<FieldValue, Fields>& initial) {
-    return detail::bind_game_application<[](const auto& state) { return Game<Fields>{state, Operations, Bounds}; },
-                                         Words>(initial);
+/**
+ * Bind static tables to an initial state resolved at setup or recovered from the journal: one field a bound, each at
+ * its place in `Layout` (`word_layout`: a u32 a field).
+ */
+template <const auto& Operations, const auto& Bounds, std::size_t Words = 1, const auto& Layout = word_layout,
+          std::size_t Bytes>
+constexpr auto game_application(const std::array<std::uint8_t, Bytes>& initial) {
+    constexpr auto fields = std::tuple_size_v<std::remove_cvref_t<decltype(Bounds)>>;
+    return detail::bind_game_application<
+        [](const auto& state) { return Game<fields, Bytes>{state, Operations, Bounds, Layout}; }, Words>(initial);
 }
 
 } // namespace bricks::tet::bayou

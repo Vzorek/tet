@@ -30,9 +30,12 @@ export type Target = FieldMetadata & {
 };
 /**
  * A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field; or a device id that
- * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`).
+ * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`). With `id`,
+ * the capture is a recorded 6-byte device id, two words: its low 32 bits, then its high 16.
  */
-export type Operand = { value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean };
+export type Operand = {
+  value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean; id?: boolean;
+};
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
  * `time`: the event's recorded game time is at least `value` ms; `code` is 0.
@@ -40,8 +43,8 @@ export type Operand = { value: number; capture?: number; element?: number; value
  * `atMost`: scalar field `code` is at most the operand (single-writer fields only).
  * `capture`: the recorded read with capture code `code` is at least the operand.
  * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; no payload word.
- * `absent`: the neighbor binding whose owner capture has code `code` bound nobody (recorded 0); `present(n)` is a
- * `capture` predicate of at least 1 on the same capture.
+ * `absent`: the neighbor binding whose id capture has code `code` bound nobody (recorded 0); `present(n)` is a
+ * `capture` predicate of at least 1 on the same capture. Both have `id`: the capture is a 6-byte id, two words.
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  * `captureAtMost`: the recorded word of capture `code` is at most the operand: a physical value, fixed in the record.
  * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
@@ -56,11 +59,13 @@ export type Predicate = {
   element?: number;
   self?: boolean;
   counterpart?: boolean;
+  /** The capture, the operand's or for `capture` and `absent` the tested one, is a 6-byte id in two words. */
+  id?: boolean;
   slot?: Operand;
 };
 /**
- * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the owner id a neighbor
- * binding bound (`neighbor`), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
+ * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the 6-byte id a neighbor
+ * binding bound (`neighbor`, two words), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
  * heard (`heard`), or a physical value the device's poll function reported (`physical`).
  */
 export type ObservationKind =
@@ -101,6 +106,8 @@ export type Action = {
   valueField?: number;
   self?: boolean;
   counterpart?: boolean;
+  /** The capture operand is a 6-byte id in two words. */
+  id?: boolean;
   slot?: Operand;
   args?: Operand[];
 };

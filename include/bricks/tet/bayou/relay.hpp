@@ -221,8 +221,9 @@ class Relay final : public HistoryRouter::Traffic {
     };
 
     /**
-     * Starts relaying for a run whose root is `root`. An uplink frame names only its owner, so `roster` says which
-     * resident sends it itself: copies other residents send on are not stored again.
+     * Starts relaying for a run whose root is `root`. Uplink and ack frames name residents by MAC, the ring keeps
+     * owners by their history's number, so `roster` maps one to the other; an uplink frame is stored only from the
+     * resident it names: copies other residents send on are not stored again.
      */
     void open(std::uint64_t root, std::vector<Member> roster = {}) {
         close();
@@ -245,15 +246,19 @@ class Relay final : public HistoryRouter::Traffic {
             return false;
 
         if (const auto uplink = UplinkFrame::read(bytes)) {
-            if (resident(uplink->owner) == sender)
-                up(uplink->owner, sender, bytes, now);
+            const auto owner = owner_of(uplink->owner);
+
+            if (owner && uplink->owner == sender)
+                up(*owner, sender, bytes, now);
 
             return false;
         }
 
         if (const auto acks = AckFrame::read(bytes)) {
             for (const auto& entry : acks->entries()) {
-                if (sender == m_root && down(entry.owner, bytes, now))
+                const auto owner = owner_of(entry.owner);
+
+                if (sender == m_root && owner && down(*owner, bytes, now))
                     break;
             }
 
@@ -424,11 +429,11 @@ class Relay final : public HistoryRouter::Traffic {
                datagram[LinkEnvelope<>::header_bytes] == 0xb0;
     }
 
-    /// The resident of `owner` in the roster, if it has one.
-    std::optional<std::uint64_t> resident(std::uint32_t owner) const {
+    /// The owner whose resident is `mac` in the roster, if it has one.
+    std::optional<std::uint32_t> owner_of(DeviceId mac) const {
         for (const auto& member : m_roster) {
-            if (member.owner == owner)
-                return member.mac;
+            if (member.mac == mac)
+                return member.owner;
         }
 
         return std::nullopt;

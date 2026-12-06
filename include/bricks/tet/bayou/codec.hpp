@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/types.hpp"
+#include "bricks/tet/device_id.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -42,6 +43,19 @@ class PacketWriter {
         return byte(static_cast<std::uint8_t>(value));
     }
 
+    /// A device id as its six bytes, the first most significant; false for one past 48 bits.
+    bool id(DeviceId value) {
+        if (value > max_device_id)
+            return false;
+
+        for (std::size_t i = device_id_bytes; i-- > 0;) {
+            if (!byte(static_cast<std::uint8_t>(value >> (8 * i))))
+                return false;
+        }
+
+        return true;
+    }
+
     std::size_t size() const {
         return m_offset;
     }
@@ -77,6 +91,19 @@ class PacketReader {
         }
 
         return false;
+    }
+
+    bool id(DeviceId& value) {
+        value = 0;
+        for (std::size_t i = 0; i < device_id_bytes; ++i) {
+            std::uint8_t part = 0;
+            if (!byte(part))
+                return false;
+
+            value = value << 8 | part;
+        }
+
+        return true;
     }
 
     bool done() const {

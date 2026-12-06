@@ -13,7 +13,7 @@ using bayou::Predicate;
 using bayou::Update;
 using Game = bayou::Game<3>;
 
-constexpr Game::State initial{4, 3, 5};
+constexpr Game::State initial = *Game::pack({4, 3, 5});
 constexpr std::array bounds{
     bayou::FieldBounds{.min = 0, .max = 9},
     bayou::FieldBounds{.min = 0, .max = 10},
@@ -39,18 +39,18 @@ static_assert(game.valid());
 // Atomic events: the second action's operand reads field 0 before the event (4), not the 5 the first one wrote.
 constexpr bool reads_the_supplied_state() {
     auto state = initial;
-    if (!game.check(state, 1) || state != initial || !game.apply(state, 1) || state != Game::State{5, 7, 5})
+    if (!game.check(state, 1) || state != initial || !game.apply(state, 1) || state != *Game::pack({5, 7, 5}))
         return false;
 
-    if (game.admit(state, 1) || !game.reconcile(state, 1) || state != Game::State{5, 5, 5})
+    if (game.admit(state, 1) || !game.reconcile(state, 1) || state != *Game::pack({5, 5, 5}))
         return false;
 
-    state = {4, 3, 6};
-    return game.admit(state, 1) && game.apply(state, 1) && state == Game::State{6, 7, 6};
+    state = *Game::pack({4, 3, 6});
+    return game.admit(state, 1) && game.apply(state, 1) && state == *Game::pack({6, 7, 6});
 }
 
 constexpr bool rejects_result_outside_bounds() {
-    Game::State state{4, 7, 5};
+    Game::State state = *Game::pack({4, 7, 5});
     const auto original = state;
     return !game.check(state, 1) && !game.apply(state, 1) && state == original;
 }
@@ -85,7 +85,7 @@ constexpr bool rejects_invalid_action_operand(Action invalid) {
 }
 
 constexpr bool binds_runtime_initial_state(bayou::FieldValue source) {
-    const Game::State resolved{4, 3, source};
+    const Game::State resolved = *Game::pack({4, 3, source});
     const auto application = bayou::game_application<operations, bounds>(resolved);
     auto state = application.initial;
     if (state != resolved || !application.admit(state, {1}, {}) || !application.check(state, {1}, {}))
@@ -93,11 +93,11 @@ constexpr bool binds_runtime_initial_state(bayou::FieldValue source) {
 
     application.apply(state, {1}, {});
     // Field 1 adds field 0's value before the event, 4.
-    if (state != Game::State{source, 3 + 4, source} || application.admit(state, {1}, {}))
+    if (state != *Game::pack({source, 3 + 4, source}) || application.admit(state, {1}, {}))
         return false;
 
     application.reconcile(state, {1}, {});
-    return state == Game::State{source, source, source} &&
+    return state == *Game::pack({source, source, source}) &&
            application.resolve_stable({1}) == bayou::StableContribution{} && !application.resolve_stable({2});
 }
 
@@ -127,7 +127,7 @@ constexpr bool seeded_tautology_requires_event_identity() {
                                               .stable = {},
                                               .captures = captures,
                                               .reject_on_submit = true}};
-    const bayou::Game<1> seeded{.initial = {0}, .operations = definitions, .bounds = limits};
+    const bayou::Game<1> seeded{.initial = *bayou::Game<1>::pack({0}), .operations = definitions, .bounds = limits};
     const bayou::ExecutionContext context{.id = {.origin = 0, .sequence = 1}};
     return seeded.valid() && !seeded.check({0}, 1) && !seeded.admit({0}, 1) && seeded.check({0}, 1, context) &&
            seeded.admit({0}, 1, context);
@@ -148,7 +148,7 @@ constexpr bool guard_checks_state_before_a_repair() {
                                               .stable = {},
                                               .captures = {},
                                               .reject_on_submit = true}};
-    const bayou::Game<1> bounded{.initial = {2}, .operations = definitions, .bounds = limits};
+    const bayou::Game<1> bounded{.initial = *bayou::Game<1>::pack({2}), .operations = definitions, .bounds = limits};
     bayou::Game<1>::State invalid{0};
     return bounded.valid() && !bounded.check(invalid, 1) && !bounded.admit(invalid, 1) && bounded.apply(invalid, 1) &&
            invalid[0] == 2 && bounded.check(invalid, 1);
@@ -267,7 +267,8 @@ bool replays_recorded_inputs() {
     const Payload bad_padding{2, 4, 6, 8, 1};
     if (player.submit(malformed, 0) != bayou::Result::Invalid ||
         player.submit(bad_padding, 0) != bayou::Result::Invalid || persisted != 0 ||
-        player.submit(input, 0) != bayou::Result::Applied || player.view()[1] != 9 || persisted != 1)
+        player.submit(input, 0) != bayou::Result::Applied || recorded_game.value(player.view(), 1) != 9 ||
+        persisted != 1)
         return false;
 
     auto operation = *player.operation({.origin = 1, .sequence = 1});
@@ -291,7 +292,7 @@ bool replays_recorded_inputs() {
         player.receive(*root.operation({.origin = 0, .sequence = 1}), 0) != bayou::Result::Applied)
         return false;
 
-    return root.view() == player.view() && player.view() == Game::State{0, 6, 5} &&
+    return root.view() == player.view() && player.view() == *Game::pack({0, 6, 5}) &&
            player.operation({.origin = 1, .sequence = 1})->payload == input;
 }
 
@@ -336,13 +337,13 @@ static_assert(filling.valid());
 
 constexpr bool clamps_at_both_bounds() {
     auto state = initial;
-    if (!filling.apply(state, 1) || state != Game::State{4, 0, 9})
+    if (!filling.apply(state, 1) || state != *Game::pack({4, 0, 9}))
         return false;
 
-    if (!filling.apply(state, 1) || state != Game::State{4, 0, 10})
+    if (!filling.apply(state, 1) || state != *Game::pack({4, 0, 10}))
         return false;
 
-    for (Game::State start : {Game::State{0, 9, 0}, Game::State{0, 7, 3}, Game::State{0, 3, 7}}) {
+    for (Game::State start : {*Game::pack({0, 9, 0}), *Game::pack({0, 7, 3}), *Game::pack({0, 3, 7})}) {
         auto once = start;
         auto twice = start;
         if (!filling.apply(once, 2) || !filling.apply(twice, 1) || !filling.apply(twice, 1) || once != twice)
@@ -360,7 +361,7 @@ bool conjunction_reconciles_as_one_operation() {
     constexpr auto application = bayou::game_application<crafting>();
     Replica player(epoch, 1, application);
     Replica root(epoch, 0, application);
-    if (player.submit({2}, 0) != bayou::Result::Applied || player.view() != Game::State{0, 1, 6})
+    if (player.submit({2}, 0) != bayou::Result::Applied || player.view() != *Game::pack({0, 1, 6}))
         return false;
 
     if (root.submit({1}, 0) != bayou::Result::Applied)
@@ -370,8 +371,8 @@ bool conjunction_reconciles_as_one_operation() {
         player.receive(*root.operation({.origin = 0, .sequence = 1}), 0) != bayou::Result::Applied)
         return false;
 
-    return root.view() == player.view() && player.view() == Game::State{0, 0, 6} && player.retained_operations() == 2 &&
-           player.submit({2}, 0) == bayou::Result::Invalid;
+    return root.view() == player.view() && player.view() == *Game::pack({0, 0, 6}) &&
+           player.retained_operations() == 2 && player.submit({2}, 0) == bayou::Result::Invalid;
 }
 } // namespace
 

@@ -168,17 +168,17 @@ class LvarTable {
         m_digest = 0;
     }
 
-    /// The digest's hash of one entry: FNV-1a over owner, slot and value, little endian.
+    /// The digest's hash of one entry: FNV-1a over the writer's 6-byte id, slot and value, little endian.
     static std::uint32_t hash(const Entry& entry) {
         std::uint32_t out = 0x811c9dc5u;
-        const auto mix = [&](std::uint32_t word, unsigned bytes) {
+        const auto mix = [&](std::uint64_t word, unsigned bytes) {
             for (unsigned i = 0; i < bytes; ++i) {
                 out ^= (word >> (8 * i)) & 0xffu;
                 out *= 0x01000193u;
             }
         };
 
-        mix(entry.owner, 4);
+        mix(entry.owner, device_id_bytes);
         mix(entry.slot, 1);
         mix(entry.value, 4);
         return out;
@@ -202,7 +202,7 @@ class LvarTable {
 
     /// A counter's entry names its writer; a Flag's or Max's names none, and stays within its range.
     bool valid(const Entry& entry) const {
-        if (entry.slot >= m_slot_count || entry.owner > max_owner)
+        if (entry.slot >= m_slot_count || entry.owner > max_device_id)
             return false;
 
         const auto& slot = m_slots[entry.slot];
@@ -220,12 +220,13 @@ class LvarTable {
         return false;
     }
 
-    static std::size_t bucket(std::uint32_t owner, std::uint8_t slot) {
-        return ((owner * 0x9e3779b1u) ^ (slot * 0x85ebca77u)) >> 25;
+    static std::size_t bucket(DeviceId owner, std::uint8_t slot) {
+        const auto folded = static_cast<std::uint32_t>(owner ^ owner >> 32);
+        return ((folded * 0x9e3779b1u) ^ (slot * 0x85ebca77u)) >> 25;
     }
 
     /// The index of the entry of `owner` in `slot`, through its bucket's chain.
-    std::optional<std::size_t> find(std::uint32_t owner, std::uint8_t slot) const {
+    std::optional<std::size_t> find(DeviceId owner, std::uint8_t slot) const {
         for (auto at = m_heads[bucket(owner, slot)]; at; at = m_entries[at - 1].next) {
             const auto& entry = m_entries[at - 1].entry;
 

@@ -49,15 +49,15 @@ enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge 
 
 /// Owners 3 to 5 play chargers; a charger's word 0 is `open`.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return mac >= 3 && mac <= 5 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
+        return mac >= 3 && mac <= 5 ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t) const override {
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return 1;
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t index) const override {
         return index == 0 ? std::optional(open) : std::nullopt;
     }
 };

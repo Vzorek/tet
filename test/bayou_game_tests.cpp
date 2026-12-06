@@ -39,7 +39,7 @@ constexpr std::array operations{
     bayou::OperationDef{.code = 3, .predicates = {}, .apply = underflow, .reconcile = {}},
     bayou::OperationDef{.code = 4, .predicates = {}, .apply = {}, .reconcile = {}, .stable = gated_badge},
 };
-constexpr bayou::Game<3> game{.initial = {3, 0, 1}, .operations = operations};
+constexpr bayou::Game<3> game{.initial = *bayou::Game<3>::pack({3, 0, 1}), .operations = operations};
 static_assert(game.valid());
 static_assert(game.find(1)->stable == badge);
 static_assert(game.find(0) == nullptr);
@@ -63,10 +63,11 @@ void require(bool condition, const char* message, std::source_location where = s
 void game_rules_apply_and_reconcile() {
     auto state = game.initial;
     require(game.check(state, 1), "both application conditions initially hold");
-    require(game.apply(state, 1) && state == bayou::Game<3>::State{1, 1, 1},
+    require(game.apply(state, 1) && state == *bayou::Game<3>::pack({1, 1, 1}),
             "the accepted operation updates its fields");
     require(!game.check(state, 1), "conditions are checked against the replay state");
-    require(game.reconcile(state, 1) && state == bayou::Game<3>::State{1, 1, 2}, "reconciliation runs its own actions");
+    require(game.reconcile(state, 1) && state == *bayou::Game<3>::pack({1, 1, 2}),
+            "reconciliation runs its own actions");
     require(game.find(1)->stable == badge, "permanent contribution is independent of the application check");
 }
 
@@ -105,7 +106,7 @@ void native_replica_runs_generated_rules() {
             "wire effect must match the generated operation code");
     require(authority.receive(*follower.operation(late), 1) == bayou::Result::Applied,
             "authority receives the late operation");
-    require(authority.view() == bayou::Game<3>::State{1, 1, 2}, "late replay runs generated reconciliation");
+    require(authority.view() == *bayou::Game<3>::pack({1, 1, 2}), "late replay runs generated reconciliation");
     require(authority.commit(1, &late_commit) == bayou::Result::Applied, "authority commits late reconciliation");
 
     require(follower.receive(*authority.operation(first), 1) == bayou::Result::Applied,
@@ -146,7 +147,7 @@ constexpr std::array spend_fallback{
 };
 constexpr std::array stock_operations{
     bayou::OperationDef{.code = 1, .predicates = stock_guard, .apply = spend_batch, .reconcile = spend_fallback}};
-constexpr bayou::Game<2> stock_game{.initial = {1, 0}, .operations = stock_operations};
+constexpr bayou::Game<2> stock_game{.initial = *bayou::Game<2>::pack({1, 0}), .operations = stock_operations};
 
 void partitioned_reconciliation_allows_history_to_converge() {
     using Payload = std::array<std::uint32_t, 1>;
@@ -164,7 +165,7 @@ void partitioned_reconciliation_allows_history_to_converge() {
             "authority retains conflicting spend");
     require(follower.receive(*authority.operation(first), 1) == bayou::Result::Applied,
             "follower retains prior spend and replays its own");
-    require(authority.view() == bayou::Game<2>::State{0, 0} && follower.view() == authority.view(),
+    require(authority.view() == *bayou::Game<2>::pack({0, 0}) && follower.view() == authority.view(),
             "failed fallback leaves every field unchanged on both replicas");
     for (const auto id : {first, second}) {
         bayou::Commit commit;

@@ -2,7 +2,7 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/radio/frames.hpp"
-#include "bricks/tet/radio/per_owner.hpp"
+#include "bricks/tet/radio/per_device.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,13 +13,13 @@
 namespace bricks::tet {
 
 /**
- * @brief The root's acknowledgements waiting to go out, one per owner: the highest event sequence it holds.
+ * @brief The root's acknowledgements waiting to go out, one per device: the highest event sequence it holds.
  *
- * The root adds an owner only after the owner's event is durable, and again for a duplicate, so a resident whose ack
- * was lost hears it again. Both game types use it (tet/docs/radio.md). Up to 205 owners go in one `0xc2` frame, by
- * Flood, so residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose
- * fixed blocks never move, and each owner's place in it is a `PerOwner` lookup, so there is no resident limit and no
- * scan. See tet/docs/radio.md#uplink.
+ * The root adds a device only after its event is durable, and again for a duplicate, so a resident whose ack was lost
+ * hears it again. Both game types use it (tet/docs/radio.md). Up to 130 devices go in one `0xc2` frame, by Flood, so
+ * residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose fixed blocks
+ * never move, and each device's place in it is a `PerDevice` lookup, so there is no resident limit and no scan. See
+ * tet/docs/radio.md#uplink.
  */
 class AckBatch final : public Airtime::Source {
   public:
@@ -35,9 +35,9 @@ class AckBatch final : public Airtime::Source {
         clear();
     }
 
-    /// Acknowledges `owner`'s events up to `sequence`; an owner no ack frame can carry is ignored.
-    void add(std::uint32_t owner, std::uint32_t sequence) {
-        if (owner == 0 || owner > max_owner)
+    /// Acknowledges device `owner`'s events up to `sequence`; no device (0) or an id past 48 bits is ignored.
+    void add(DeviceId owner, std::uint32_t sequence) {
+        if (owner == 0 || owner > max_device_id)
             return;
 
         auto& place = m_place.at(owner);
@@ -85,7 +85,7 @@ class AckBatch final : public Airtime::Source {
     std::uint32_t m_run = 0;
     std::deque<AckFrame::Acked> m_pending;
     std::size_t m_sent = 0;         ///< Entries ever taken off `m_pending`'s front.
-    PerOwner<std::size_t> m_place; ///< Per owner, its place in `m_pending` counted from the first ever, plus one.
+    PerDevice<std::size_t> m_place; ///< Per device, its place in `m_pending` counted from the first ever, plus one.
 
     void clear() {
         m_pending.clear();

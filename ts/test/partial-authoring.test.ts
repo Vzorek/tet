@@ -305,7 +305,7 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(request.found).filter(item => item.code === 1013).map(item => [item.at.split("(")[0], item.text]), [
     ["root.timelineEvent", 'Timeline event "told" in the timeline may take 1457 bytes (7 fixed + 1450 for its data); the timeline holds 1363 for game events.'],
     ["root.timelineEvent", 'Timeline event "told" in a device\'s journal (L record) may take 1462 bytes (12 fixed + 1450 for its data); one radio frame holds 1447.'],
-    ["root.request", 'Request "ask" in a 0xc1 request frame may take 1466 bytes (16 fixed + 1450 for its data); one radio frame holds 1447.'],
+    ["root.request", 'Request "ask" in a 0xc1 request frame may take 1470 bytes (20 fixed + 1450 for its data); one radio frame holds 1447.'],
   ]);
   // Past 32 names, as long as the frame holds them.
   const names = Array.from({ length: 40 }, (_, i) => `d${i}: event.u32(0, 1)`).join(", ");
@@ -322,19 +322,20 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
     requests: [{ name: "ask", code: 1, captures: data(n), predicates: [], apply: [] }],
     package: { keys: [], environment: [], adapters: [], timelineEvents: [{ name: "tell", code: 1, data: data(n), once: false }] },
   });
-  // Request data ≤ 1,431 bytes, a journal L record's data ≤ 1,435 (a timeline event's, ≤ 1,356, is the timeline's check).
-  // Each also says the timeline event cannot fit the timeline, whose game events share 1,363 bytes.
+  // Request data ≤ 1,427 bytes (the device's 6-byte id in the header), a journal L record's data ≤ 1,435 (a timeline
+  // event's, ≤ 1,356, is the timeline's check). Each also says the timeline event cannot fit the timeline, whose game
+  // events share 1,363 bytes.
+  assert.deepEqual(frameProblems([game(285)], "partial").map(item => item.message), [
+    'Timeline event "tell" in the timeline may take 1432 bytes (7 fixed + 1425 for its data); the timeline holds 1363 for game events.',
+  ]);
   assert.deepEqual(frameProblems([game(286)], "partial").map(item => item.message), [
     'Timeline event "tell" in the timeline may take 1437 bytes (7 fixed + 1430 for its data); the timeline holds 1363 for game events.',
-  ]);
-  assert.deepEqual(frameProblems([game(287)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1442 bytes (7 fixed + 1435 for its data); the timeline holds 1363 for game events.',
-    'Request "ask" in a 0xc1 request frame may take 1451 bytes (16 fixed + 1435 for its data); one radio frame holds 1447.',
+    'Request "ask" in a 0xc1 request frame may take 1450 bytes (20 fixed + 1430 for its data); one radio frame holds 1447.',
   ]);
   assert.deepEqual(frameProblems([game(288)], "partial").map(item => item.message), [
     'Timeline event "tell" in the timeline may take 1447 bytes (7 fixed + 1440 for its data); the timeline holds 1363 for game events.',
     'Timeline event "tell" in a device\'s journal (L record) may take 1452 bytes (12 fixed + 1440 for its data); one radio frame holds 1447.',
-    'Request "ask" in a 0xc1 request frame may take 1456 bytes (16 fixed + 1440 for its data); one radio frame holds 1447.',
+    'Request "ask" in a 0xc1 request frame may take 1460 bytes (20 fixed + 1440 for its data); one radio frame holds 1447.',
   ]);
   // In a game with a full root a reaction must fit the 8-word slot (GAME1005).
   const full = { ...game(7), requests: [] };

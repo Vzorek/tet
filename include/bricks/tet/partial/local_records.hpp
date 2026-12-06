@@ -62,7 +62,7 @@ struct LocalRecords {
     struct Begin {
         std::uint8_t type = 0;
         std::uint32_t sequence = 0; ///< The event's own sequence, which names the transaction.
-        std::uint32_t counterpart = 0;
+        DeviceId counterpart = 0;
         std::span<const std::uint32_t> data{};
     };
 
@@ -95,7 +95,7 @@ struct LocalRecords {
 
     /// A responder's answer to an offer: accepted or why not, and the words its rule ran with.
     struct Answer {
-        std::uint32_t initiator = 0;
+        DeviceId initiator = 0;
         std::uint32_t sequence = 0;
         std::uint8_t type = 0;
         std::uint32_t give_up = 0;  ///< The offer's: the initiator's game time to give up.
@@ -112,7 +112,7 @@ struct LocalRecords {
 
     /// How a responder's escrow of transaction (`initiator`, `sequence`) ended.
     struct Close {
-        std::uint32_t initiator = 0;
+        DeviceId initiator = 0;
         std::uint32_t sequence = 0;
         Ending ending = Ending::Settled;
     };
@@ -135,7 +135,7 @@ struct LocalRecords {
 
         if (const auto& begin = event.begin) {
             fits = fits && begin->data.size() <= 255 && writer.byte(begin->type) && writer.number(begin->sequence) &&
-                   writer.number(begin->counterpart) && writer.byte(static_cast<std::uint8_t>(begin->data.size()));
+                   writer.id(begin->counterpart) && writer.byte(static_cast<std::uint8_t>(begin->data.size()));
 
             for (const auto word : begin->data)
                 fits = fits && writer.number(word);
@@ -170,7 +170,7 @@ struct LocalRecords {
     /// An answer's bytes, into `out`; nothing if it exceeds one frame.
     static std::optional<std::span<const std::uint8_t>> encode(const Answer& answer, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        bool fits = writer.byte(answer_kind) && writer.number(answer.initiator) && writer.number(answer.sequence) &&
+        bool fits = writer.byte(answer_kind) && writer.id(answer.initiator) && writer.number(answer.sequence) &&
                     writer.byte(answer.type) && writer.number(answer.give_up) &&
                     writer.byte(static_cast<std::uint8_t>(answer.verdict)) && writer.number(answer.deadline);
 
@@ -192,7 +192,7 @@ struct LocalRecords {
 
     static std::span<const std::uint8_t> encode(const Close& close, Bytes& out) {
         bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        const auto fits = writer.byte(close_kind) && writer.number(close.initiator) && writer.number(close.sequence) &&
+        const auto fits = writer.byte(close_kind) && writer.id(close.initiator) && writer.number(close.sequence) &&
                           writer.byte(static_cast<std::uint8_t>(close.ending));
         return done(fits, out, writer.size());
     }
@@ -254,7 +254,7 @@ struct LocalRecords {
             Begin begin;
             std::uint8_t count = 0;
 
-            if (!reader.byte(begin.type) || !reader.number(begin.sequence) || !reader.number(begin.counterpart) ||
+            if (!reader.byte(begin.type) || !reader.number(begin.sequence) || !reader.id(begin.counterpart) ||
                 !reader.byte(count) || count > data.size())
                 throw std::runtime_error("malformed begin record");
 
@@ -310,7 +310,7 @@ struct LocalRecords {
         Answer out;
         std::uint8_t verdict = 0;
 
-        if (!reader.number(out.initiator) || !reader.number(out.sequence) || !reader.byte(out.type) ||
+        if (!reader.id(out.initiator) || !reader.number(out.sequence) || !reader.byte(out.type) ||
             !reader.number(out.give_up) || !reader.byte(verdict) ||
             verdict > static_cast<std::uint8_t>(Verdict::Late) || !reader.number(out.deadline))
             throw std::runtime_error("malformed answer record");
@@ -339,7 +339,7 @@ struct LocalRecords {
         Close out;
         std::uint8_t ending = 0;
 
-        if (!reader.number(out.initiator) || !reader.number(out.sequence) || !reader.byte(ending) || ending > 3 ||
+        if (!reader.id(out.initiator) || !reader.number(out.sequence) || !reader.byte(ending) || ending > 3 ||
             !reader.done())
             throw std::runtime_error("malformed close record");
 

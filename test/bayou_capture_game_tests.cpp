@@ -31,11 +31,11 @@ void require(bool condition, const char* message, std::source_location where = s
 }
 
 std::uint32_t gold(const State& state) {
-    return state[generated::state::field_gold - 1];
+    return static_cast<std::uint32_t>(generated::field_value(state, generated::state::field_gold));
 }
 
 std::uint32_t health(const State& state) {
-    return state[generated::state::field_health - 1];
+    return static_cast<std::uint32_t>(generated::field_value(state, generated::state::field_health));
 }
 
 bayou::ExecutionContext context(const Replica::OperationType& operation) {

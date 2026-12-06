@@ -65,7 +65,7 @@ std::optional<tet::UplinkFrame> sent(tet::Uplink& uplink, std::uint64_t now, Byt
     return tet::UplinkFrame::read(out);
 }
 
-Bytes ack(std::uint32_t run, std::uint32_t owner, std::uint32_t sequence) {
+Bytes ack(std::uint32_t run, tet::DeviceId owner, std::uint32_t sequence) {
     tet::AckFrame frame{.run = run};
     frame.add({.owner = owner, .sequence = sequence});
     Bytes out(tet::frame_bytes);
@@ -155,19 +155,20 @@ void streaming() {
 void frames() {
     Events events(3);
     tet::Uplink uplink;
-    uplink.open(0xffffffffu, tet::max_owner, events, 0xfffffff0u);
+    uplink.open(0xffffffffu, tet::max_device_id, events, 0xfffffff0u);
     events.made_count = 0xfffffff2u;
     Bytes out;
     const auto frame = sent(uplink, 0, out);
-    require(frame && frame->owner == tet::max_owner && frame->first == 0xfffffff1u && frame->count == 2,
+    require(frame && frame->owner == tet::max_device_id && frame->first == 0xfffffff1u && frame->count == 2,
             "the widest header round-trips");
-    require(tet::UplinkFrame::header_bytes == 14 && out.size() == 14 + 2 * 4, "header and length-prefixed events");
+    // Tag, run (5), the 6-byte id, first (5) and the count.
+    require(tet::UplinkFrame::header_bytes == 18 && out.size() == 18 + 2 * 4, "header and length-prefixed events");
 
     for (std::size_t cut = 1; cut < out.size(); ++cut)
         require(!tet::UplinkFrame::read(std::span(out).first(cut)), "a cut frame is refused");
 
     auto bad = out;
-    bad[14] = 0;
+    bad[18] = 0;
     require(!tet::UplinkFrame::read(bad), "an empty event is refused");
 }
 

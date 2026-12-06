@@ -4,7 +4,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/partial/frames.hpp"
-#include "bricks/tet/radio/per_owner.hpp"
+#include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/partial/transactions.hpp"
@@ -25,17 +25,17 @@ namespace bricks::tet::partial {
  * @brief The root's play in a game with a partial root: the root class applies device requests and organizer events in
  * arrival order.
  *
- * Per owner it keeps the last request sequence applied: one at or below it is a duplicate (acknowledged again), the
- * next is applied, a gap drops the rest of the frame. Applying runs the class's rule over root state, the request's
- * data and the LVar values, which are the joined table floored by the largest value any journaled record read, so reads
- * never decrease across a restart. The `Q` or `E` record is journaled in the device journal, a false guard included,
- * before the state changes, the timeline event goes out or the ack is batched; the owner's sequence or the root event
- * count is committed with the state, so a `P` snapshot right after holds it. Boot reads newest first to the newest
- * snapshot and replays forward from it; replay commits the same way but hands out no timeline event. When the journal
- * refuses a record, or a record exceeds its bound, the root stops acknowledging. A timeline event the run's timeline
- * cannot take (`fits`) is refused alone: the record is journaled with it marked refused, the rule's effects apply and
- * the game goes on (`refused`). Its per-owner state grows in blocks as
- * owners first send (`PerOwner`), with no device limit; once a snapshot outgrows one journal record the root stops with
+ * Per device, by its 6-byte id, it keeps the last request sequence applied: one at or below it is a duplicate
+ * (acknowledged again), the next is applied, a gap drops the rest of the frame. Applying runs the class's rule over
+ * root state, the request's data and the LVar values, which are the joined table floored by the largest value any
+ * journaled record read, so reads never decrease across a restart. The `Q` or `E` record is journaled in the device
+ * journal, a false guard included, before the state changes, the timeline event goes out or the ack is batched; the
+ * owner's sequence or the root event count is committed with the state, so a `P` snapshot right after holds it. Boot
+ * reads newest first to the newest snapshot and replays forward from it; replay commits the same way but hands out no
+ * timeline event. When the journal refuses a record, or a record exceeds its bound, the root stops acknowledging. A
+ * timeline event the run's timeline cannot take (`fits`) is refused alone: the record is journaled with it marked
+ * refused, the rule's effects apply and the game goes on (`refused`). Its per-device state grows as devices first send
+ * (`PerDevice`), with no device limit; once a snapshot outgrows one journal record the root stops with
  * `Error::StorageFull` (`oversized`).
  * A request reuses one record and one buffer, so applying it allocates nothing unless it pushes a timeline event (its
  * data). A request of type 0 is a device's report of how its side of a transaction ended: journaled as a `Q` record
@@ -86,10 +86,10 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /**
-     * Starts the root's play in `run` as `owner`, from the journal's current run (whose `S` is durable): replays its
-     * records, or starts from the class's initial state.
+     * Starts the root's play in `run` as the device with id `owner`, from the journal's current run (whose `S` is
+     * durable): replays its records, or starts from the class's initial state.
      */
-    void open(std::uint32_t run, std::uint32_t owner, const bayou::SetupContext& setup = {},
+    void open(std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
               std::span<const bayou::SetupEntry> external = {}) {
         m_run = run;
         m_owner = owner;
@@ -143,11 +143,10 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return true;
     }
 
-    /// One request of `owner`, numbered `sequence`.
-    Result request(std::uint32_t owner, std::uint32_t sequence, std::uint8_t type,
-                   std::span<const std::uint32_t> data) {
-        // An owner no ack frame can carry (a `0xc1` frame never holds one) would be applied but never acknowledged.
-        if (owner == 0 || owner > max_owner)
+    /// One request of the device with id `owner`, numbered `sequence`.
+    Result request(DeviceId owner, std::uint32_t sequence, std::uint8_t type, std::span<const std::uint32_t> data) {
+        // An id no ack frame can carry (a `0xc1` frame never holds one) would be applied but never acknowledged.
+        if (owner == 0 || owner > max_device_id)
             return Result::Refused;
 
         const auto last = applied(owner);
@@ -211,7 +210,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /// The last request sequence applied for `owner`.
-    std::uint32_t applied(std::uint32_t owner) const {
+    std::uint32_t applied(DeviceId owner) const {
         return m_last.get(owner);
     }
 
@@ -380,10 +379,10 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     AckBatch& m_acks;
     DataWords m_requests{};
     std::uint32_t m_run = 0;
-    std::uint32_t m_owner = 0;
+    DeviceId m_owner = 0;
     State m_state{};
-    /// Per owner, the last request sequence applied (0: none yet).
-    PerOwner<std::uint32_t> m_last;
+    /// Per device, the last request sequence applied (0: none yet).
+    PerDevice<std::uint32_t> m_last;
     std::array<std::uint32_t, LvarTable::max_slots> m_floors{};
     std::uint32_t m_timeline_events = 0;
     std::uint32_t m_events = 0;
@@ -407,7 +406,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     std::uint32_t m_report_count = 0;
 
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
-    bayou::ExecutionContext context(std::uint32_t owner, std::uint32_t sequence) const {
+    bayou::ExecutionContext context(DeviceId owner, std::uint32_t sequence) const {
         return {.id = {.origin = static_cast<bayou::Origin>(owner), .sequence = sequence},
                 .epoch = m_run,
                 .origin_identity = owner,
@@ -558,8 +557,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
         RootSnapshot snapshot{.timeline_events = m_timeline_events, .events = m_events, .refused = m_refused};
         snapshot.state.assign(m_state.begin(), m_state.begin() + static_cast<std::ptrdiff_t>(m_game.state_bytes()));
-        m_last.each(
-            [&](std::uint32_t owner, std::uint32_t sequence) { snapshot.owners.emplace_back(owner, sequence); });
+        m_last.each([&](DeviceId owner, std::uint32_t sequence) { snapshot.owners.emplace_back(owner, sequence); });
 
         for (std::size_t slot = 0; slot < m_floors.size(); ++slot) {
             if (m_floors[slot])
@@ -619,8 +617,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_last.clear();
 
         for (const auto& [owner, sequence] : snapshot.owners) {
-            if (owner == 0 || owner > max_owner)
-                throw std::runtime_error("root snapshot holds an owner no frame can carry");
+            if (owner == 0 || owner > max_device_id)
+                throw std::runtime_error("root snapshot holds an id no frame can carry");
 
             m_last.at(owner) = sequence;
         }

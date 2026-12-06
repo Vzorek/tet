@@ -307,11 +307,11 @@ function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string 
   if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} needs ${later}.` };
   const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
   if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs ${later}.` };
+  const transaction = game.transactions?.[0];
+  if (transaction) return { node: transaction.sourceNode, message: `Transaction "${transaction.name}" needs ${later}.` };
   for (const operation of game.operations) {
     const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
       : operationPredicates(game, operation).some(item => item.source === "atMost") ? "an atMost guard"
-      : operationPredicates(game, operation).some(item => item.source === "equal" || item.source === "differs") ? "a device id guard"
-      : game.fields.some(field => field.codecKind === "device") ? "a device id field"
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
       : operation.apply.some(item => item.kind === "contribute" || item.kind === "send" || item.kind === "push")
         ? "a contribution or request inside its action" : undefined;
@@ -538,7 +538,9 @@ function cppHeader(scoped = false, eventInputs = false): string[] {
     "#include <array>",
     ...(scoped ? ["#include <cstddef>"] : []),
     "#include <cstdint>",
-    ...(scoped ? ["#include <optional>", "#include <span>", "#include <string_view>"] : []),
+    ...(scoped ? ["#include <optional>"] : []),
+    "#include <span>",
+    ...(scoped ? ["#include <string_view>"] : []),
     '#include "bricks/tet/bayou/game.hpp"',
     ...(scoped ? ['#include "bricks/tet/bayou/setup.hpp"', '#include "bricks/tet/root_type.hpp"'] : []),
     ...(eventInputs ? ['#include "bricks/tet/bayou/owner_link.hpp"'] : []),
@@ -585,13 +587,20 @@ function cppTables(game: Game): string[] {
       }
       lines.push("}};");
     }
-    const applicationGuards = operationPredicates(game, operation).filter(guard => guard.source === "field");
+    // A field's lower bound, and a device id field holding (`equal`) or not (`differs`) an id: a literal 0 for none,
+    // another id field, an input or the device's own (state-layout.md#device-ids-as-values).
+    const comparisons = { field: "GreaterEqual", equal: "Equal", differs: "NotEqual" } as const;
+    const applicationGuards = operationPredicates(game, operation)
+      .filter(guard => guard.source === "field" || guard.source === "equal" || guard.source === "differs");
     lines.push(`inline constexpr std::array<Predicate, ${applicationGuards.length}> predicate_${number}{{`);
     for (const applicationGuard of applicationGuards) {
+      if (applicationGuard.counterpart) throw Error("a transaction's counterpart requires the runtime backend");
       const operand = applicationGuard.valueField ? `, .value_field = ${applicationGuard.valueField}u` : "";
       const capture = applicationGuard.capture
         ? `, .capture = ${applicationGuard.capture}u, .element = ${applicationGuard.element ?? 0}u` : "";
-      lines.push(`    {.field = ${applicationGuard.code - 1}u, .comparison = Compare::GreaterEqual, .value = ${applicationGuard.value}u${operand}${capture}},`);
+      const self = `${applicationGuard.self ? ", .self = true" : ""}${applicationGuard.id ? ", .id = true" : ""}`;
+      const comparison = comparisons[applicationGuard.source as keyof typeof comparisons];
+      lines.push(`    {.field = ${applicationGuard.code - 1}u, .comparison = Compare::${comparison}, .value = ${applicationGuard.value}u${operand}${capture}${self}},`);
     }
     lines.push("}};");
     for (const key of ["apply", "reconcile"] as const) {
@@ -603,7 +612,9 @@ function cppTables(game: Game): string[] {
         const capture = action.capture
           ? `, .capture = ${action.capture}u, .element = ${action.element ?? 0}u` : "";
         const operand = action.valueField ? `, .value_field = ${action.valueField}u` : "";
-        lines.push(`    {.field = ${action.code - 1}u, .update = Update::${update}, .value = ${action.value}u${capture}${operand}},`);
+        if (action.counterpart) throw Error("a transaction's counterpart requires the runtime backend");
+        const self = `${action.self ? ", .self = true" : ""}${action.id ? ", .id = true" : ""}`;
+        lines.push(`    {.field = ${action.code - 1}u, .update = Update::${update}, .value = ${action.value}u${capture}${operand}${self}},`);
       }
       lines.push("}};");
     }
@@ -634,7 +645,25 @@ function cppTables(game: Game): string[] {
     }
     lines.push("}};");
   }
+  // Each field's place in the state bytes, as the runtime backend lays the class out (state-layout.md#packing).
+  const layout = stateLayout(game);
+  lines.push(`inline constexpr std::size_t state_bytes = ${layout.bytes};`,
+    `inline constexpr std::array<Placement, ${game.fields.length}> layout{{`,
+    ...layout.entries.map(entry => `    {.offset = ${entry.offset}u, .width = ${entry.width}u}, // ${entry.type} ${entry.name}`),
+    "}};",
+    "/// The value of the field with one-based code `code` (a `field_` symbol) in `state`.",
+    "constexpr std::uint64_t field_value(std::span<const std::uint8_t> state, std::uint32_t code) {",
+    "    return load_value(state, layout[code - 1]);",
+    "}");
   return lines;
+}
+
+/** The layout of the scalar fields, the only state the reference backend keeps: it refuses timers and timeline events. */
+function stateLayout(game: Game): { entries: { name: string; type: string; width: number; offset: number }[]; bytes: number } {
+  const layout = layoutOf(game, false);
+  const entries = layout.entries.filter(entry => entry.kind === "field");
+  if (entries.length !== game.fields.length) throw Error("the native reference backend keeps scalar fields only");
+  return { entries, bytes: layout.bytes };
 }
 
 function hasBounds(game: Game): boolean {
@@ -642,7 +671,8 @@ function hasBounds(game: Game): boolean {
 }
 
 function cppLegacyGame(game: Game): string {
-  return `inline constexpr Game<${game.fields.length}> game{.initial = {${game.fields.map(field => `${field.value}u`).join(", ")}}, .operations = operations${hasBounds(game) ? ", .bounds = bounds" : ""}};`;
+  const type = `Game<${game.fields.length}, state_bytes>`;
+  return `inline constexpr ${type} game{.initial = ${type}::pack({${game.fields.map(field => `${field.value}u`).join(", ")}}, layout).value(), .operations = operations${hasBounds(game) ? ", .bounds = bounds" : ""}, .layout = layout};`;
 }
 
 function numericGame(game: Game) {
@@ -654,10 +684,14 @@ function numericGame(game: Game) {
       ? { bounds: game.fields.map(f => [f.min ?? 0, f.max ?? maxU32]) } : {}),
     ...(payloadWords > 1 ? { eventPayloadWords: payloadWords } : {}),
     targets: game.targets.map(target => target.kind === "flag" ? 1 : 2),
+    // Sources: field 1, target 2, a device id field holding an id 3, not holding it 4; then the operand, and 1 last
+    // for the device's own id.
     predicates: game.predicates.map(predicate => [
-      predicate.source === "field" ? 1 : 2, predicate.code, predicate.value,
-      ...(predicate.valueField || predicate.capture ? [predicate.valueField ?? 0] : []),
-      ...(predicate.capture ? [predicate.capture, predicate.element ?? 0] : []),
+      { field: 1, target: 2, equal: 3, differs: 4 }[predicate.source as "field" | "target" | "equal" | "differs"],
+      predicate.code, predicate.value,
+      ...(predicate.valueField || predicate.capture || predicate.self ? [predicate.valueField ?? 0] : []),
+      ...(predicate.capture || predicate.self ? [predicate.capture ?? 0, predicate.element ?? 0] : []),
+      ...(predicate.self ? [1] : []),
     ]),
     operations: game.operations.map((operation, index) => [
       index + 1,
@@ -688,8 +722,7 @@ function numericAction(action: Action): number[] {
 
 const scopes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as const;
 const sections = { info: 1, state: 2 } as const;
-// A device id is a number field of the reference backend: a word, which today's owner ids fit (state layout L1).
-const codecs = { number: 1, flag: 2, counter: 3, device: 1 } as const;
+const codecs = { number: 1, flag: 2, counter: 3, device: 4 } as const;
 
 type ScopedField = Field | Target;
 
@@ -821,7 +854,7 @@ function cppEventPayload(game: Game, words: number): string[] {
 function cppClass(game: Game, environment: readonly Target[], legacy: boolean): string[] {
   const { name, code, singleton } = game.classInfo!;
   const payloadWords = eventPayloadWords(game);
-  const application = payloadWords > 1 ? "operations, bounds, event_payload_words" : "operations, bounds";
+  const application = `operations, bounds, ${payloadWords > 1 ? "event_payload_words" : "1"}, layout`;
   const owned = ownedFields(game);
   const usesEnvironment = environment.some(target => target.ownerClass !== code);
   const from = (field: ScopedField) => field.ownerClass === code
@@ -839,10 +872,11 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
     ...cppBindings("target_bindings", game.targets),
     ...cppSetup("setup_fields", owned),
     ...cppTables(game),
-    `using GameDefinition = Game<${game.fields.length}>;`,
+    `using GameDefinition = Game<${game.fields.length}, state_bytes>;`,
     ...(payloadWords > 1 ? cppEventPayload(game, payloadWords) : []),
+    "// The setup's words, one a field; bind_game lays them out in the state's bytes.",
     "struct InitialValues {",
-    "    GameDefinition::State fields;",
+    "    GameDefinition::Values fields;",
     `    std::array<FieldValue, ${game.targets.length}> targets;`,
     "};",
     "constexpr std::optional<InitialValues> resolve_initial(",
@@ -853,11 +887,12 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
     `    return InitialValues{.fields = {${game.fields.map(from).join(", ")}}, .targets = {${game.targets.map(from).join(", ")}}};`,
     "}",
     "constexpr GameDefinition bind_game(const InitialValues& initial) {",
-    "    return {.initial = initial.fields, .operations = operations, .bounds = bounds};",
+    "    return {.initial = GameDefinition::pack(initial.fields, layout).value_or(GameDefinition::State{}),",
+    "            .operations = operations, .bounds = bounds, .layout = layout};",
     "}",
     "// Install both fields and target baselines before using the replica.",
     "constexpr auto bind_application(const InitialValues& initial) {",
-    `    auto application = game_application<${application}>(initial.fields);`,
+    `    auto application = game_application<${application}>(bind_game(initial).initial);`,
     "    application.requires_initialization = true;",
     "    application.owner_scoped = true;",
     "    return application;",
@@ -874,7 +909,7 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
       `    if (!matches_setup(${describe(field)}, initial.fields[${index}])) return false;`),
     ...game.targets.map((target, index) =>
       `    if (!matches_setup(${describe(target)}, initial.targets[${index}])) return false;`),
-    "    return bind_game(initial).valid();",
+    "    return GameDefinition::pack(initial.fields, layout) && bind_game(initial).valid();",
     "}",
     `inline constexpr std::size_t setup_word_count = ${game.fields.length + game.targets.length};`,
     "constexpr bool resolve_initial_words(",
@@ -892,7 +927,7 @@ function cppClass(game: Game, environment: readonly Target[], legacy: boolean): 
     "    InitialValues initial{};",
     "    std::copy_n(words.begin(), initial.fields.size(), initial.fields.begin());",
     "    std::copy_n(words.begin() + initial.fields.size(), initial.targets.size(), initial.targets.begin());",
-    "    return valid_initial(initial) && replica.initialize(initial.fields, initial.targets);",
+    "    return valid_initial(initial) && replica.initialize(bind_game(initial).initial, initial.targets);",
     "}",
     ...(legacy ? [
       ...game.fields.map(({ name }, index) => cppSymbol("field", name, index + 1)),
@@ -948,7 +983,7 @@ function cppClasses(games: Game[]): string {
     "    std::uint32_t field_code;",
     "    std::uint32_t scope;   // Local, neighborhood, global, environment (1 through 4)",
     "    std::uint32_t section; // Info, state (1 through 2)",
-    "    std::uint32_t codec;   // Number, flag, counter (1 through 3)",
+    "    std::uint32_t codec;   // Number, flag, counter, device id (1 through 4)",
     "    std::uint32_t min = 0;",
     "    std::uint32_t max = 0xffffffffu;",
     "};",

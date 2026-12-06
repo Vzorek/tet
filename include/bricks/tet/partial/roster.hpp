@@ -15,10 +15,8 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief The setup as the state carrier reads it, under either kind of root: owners by MAC, and the neighborhood
- * fields of each owner's class.
- *
- * Owner ids are positions by MAC plus two, as the histories of a game with a full root number them.
+ * @brief The setup as the state carrier reads it, under either kind of root: residents by their 6-byte id, their MAC
+ * (tet/docs/neighborhood-interactions.md#the-6-byte-id), and the neighborhood fields of each one's class.
  */
 class Roster final : public StateCarrier::Directory {
   public:
@@ -32,34 +30,28 @@ class Roster final : public StateCarrier::Directory {
 
         std::sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->mac < b->mac; });
 
-        for (std::size_t i = 0; i < entries.size(); ++i)
-            m_owners.push_back({.mac = entries[i]->mac,
-                                .owner = static_cast<std::uint32_t>(i + 2),
-                                .class_name = entries[i]->class_name,
-                                .class_index = index ? index->find_class(entries[i]->class_name) : std::nullopt});
+        for (const auto* entry : entries)
+            m_owners.push_back({.mac = entry->mac,
+                                .class_name = entry->class_name,
+                                .class_index = index ? index->find_class(entry->class_name) : std::nullopt});
     }
 
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        for (const auto& entry : m_owners) {
-            if (entry.mac == mac)
-                return entry.owner;
-        }
-
-        return std::nullopt;
+    std::optional<DeviceId> owner(std::uint64_t mac) const override {
+        return find(mac) ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t owner) const override {
-        if (owner < 2 || owner - 2 >= m_owners.size())
+    std::optional<std::size_t> class_of(DeviceId owner) const override {
+        const auto* entry = find(owner);
+        return entry ? entry->class_index : std::nullopt;
+    }
+
+    std::optional<std::uint32_t> neighborhood_code(DeviceId owner, std::uint8_t index) const override {
+        const auto* entry = find(owner);
+
+        if (!entry)
             return std::nullopt;
 
-        return m_owners[owner - 2].class_index;
-    }
-
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t owner, std::uint8_t index) const override {
-        if (owner < 2 || owner - 2 >= m_owners.size())
-            return std::nullopt;
-
-        const auto& name = m_owners[owner - 2].class_name;
+        const auto& name = entry->class_name;
 
         for (const auto& field : m_fields) {
             if (field.class_name == name && field.index == index)
@@ -127,8 +119,7 @@ class Roster final : public StateCarrier::Directory {
 
   private:
     struct Owner {
-        std::uint64_t mac;
-        std::uint32_t owner;
+        DeviceId mac;
         std::string class_name;
         std::optional<std::size_t> class_index;
     };
@@ -143,6 +134,13 @@ class Roster final : public StateCarrier::Directory {
     std::vector<Owner> m_owners;
     std::vector<Field> m_fields;
     std::vector<std::string> m_learned;
+
+    /// The setup entry of the resident `mac`, by binary search of the entries sorted by MAC.
+    const Owner* find(DeviceId mac) const {
+        const auto at = std::lower_bound(m_owners.begin(), m_owners.end(), mac,
+                                         [](const Owner& entry, DeviceId key) { return entry.mac < key; });
+        return at != m_owners.end() && at->mac == mac ? &*at : nullptr;
+    }
 };
 
 /**

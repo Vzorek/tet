@@ -65,7 +65,7 @@ template <class Source> std::optional<Bytes> sent(Source& source, std::uint64_t 
 
 void root_records() {
     // A request that emitted, a root event, and a snapshot round-trip.
-    partial::RootRecord request{.owner = tet::max_owner,
+    partial::RootRecord request{.owner = tet::max_device_id,
                                 .sequence = 0xffffffffu,
                                 .code = 1,
                                 .words = {1},
@@ -129,15 +129,15 @@ const std::array slots{
 };
 
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return static_cast<std::uint32_t>(mac);
+    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
+        return mac;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t) const override {
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return std::nullopt;
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t) const override {
+    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t) const override {
         return std::nullopt;
     }
 };
@@ -226,7 +226,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
                 "a duplicate is acknowledged again");
         require(play.request(3, 3, 1, std::array{1u}) == Result::Gap && play.applied(3) == 1, "a gap");
         require(play.request(0, 1, 1, std::array{0u}) == Result::Refused &&
-                    play.request(tet::max_owner + 1, 1, 1, std::array{0u}) == Result::Refused && root.acks.empty(),
+                    play.request(tet::max_device_id + 1, 1, 1, std::array{0u}) == Result::Refused && root.acks.empty(),
                 "an owner no ack can carry is refused");
         require(play.request(5, 1, 1, std::array{2u}) == Result::Applied && play.applied(5) == 1 &&
                     play.timeline_events() == 1,
@@ -414,12 +414,12 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     // of them all lets boot start from it.
     {
         esp_partition_t flash(128 * 4096);
-        constexpr std::uint32_t devices = 256, first = tet::max_owner - devices + 1;
+        constexpr tet::DeviceId devices = 256, first = tet::max_device_id - devices + 1;
         partial::RootPlay::State state{};
         {
             Root root(load, flash, true);
 
-            for (std::uint32_t owner = first; owner <= tet::max_owner; ++owner)
+            for (tet::DeviceId owner = first; owner <= tet::max_device_id; ++owner)
                 require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Applied, "each owner's request");
 
             require(root.play->request(first - 1, 1, 1, std::array{0u}) == Result::Applied,
@@ -429,14 +429,14 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         }
 
         Root root(load, flash, false);
-        require(root.play->applied(tet::max_owner) == 1 && root.play->applied(first) == 2 &&
+        require(root.play->applied(tet::max_device_id) == 1 && root.play->applied(first) == 2 &&
                     root.play->applied(first - 1) == 1 && root.play->state() == state,
                 "every request survives a restart");
         require(root.play->replayed() == 258 - partial::RootPlay::snapshot_records, "from the snapshot of 256 owners");
     }
 
-    // A snapshot that outgrows one journal record (about 1,360 owners on 4 KiB sectors) stops the root: the journal
-    // keeps every record before it, and nothing more is acknowledged.
+    // A snapshot that outgrows one journal record (about 580 devices on 4 KiB sectors, 7 B each) stops the root: the
+    // journal keeps every record before it, and nothing more is acknowledged.
     {
         esp_partition_t flash(64 * 4096);
         Root root(load, flash, true);
@@ -449,7 +449,7 @@ void recovery(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         root.drain_acks();
         std::cout << "root snapshot outgrew a record at " << owners << " owners\n";
         require(root.play->oversized() && root.play->full() && owners % partial::RootPlay::snapshot_records == 0 &&
-                    owners > 1000 && owners < 2000,
+                    owners > 500 && owners < 1000,
                 "the snapshot outgrew a record");
         require(root.play->request(owner, 1, 1, std::array{0u}) == Result::Full &&
                     root.play->request(200, 1, 1, std::array{0u}) == Result::Duplicate && root.acks.empty(),
@@ -525,7 +525,8 @@ void ack_batch() {
     tet::AckBatch acks;
     acks.open(9);
 
-    static_assert(tet::AckFrame::max_owners == 205);
+    // 6-byte ids: 11 bytes an entry at worst, against 7 with two-byte owner ids (205).
+    static_assert(tet::AckFrame::max_owners == 130);
 
     for (std::uint32_t owner = 1; owner <= tet::AckFrame::max_owners + 5; ++owner)
         acks.add(owner, owner);
@@ -535,13 +536,13 @@ void ack_batch() {
     bool nearby = true;
     const auto first = tet::AckFrame::read(*sent(acks, 0, &nearby));
     require(!nearby && first && first->count == tet::AckFrame::max_owners && first->acked[0].sequence == 5,
-            "by Flood, 205 owners, the highest sequence each");
+            "by Flood, 130 devices, the highest sequence each");
     const auto second = tet::AckFrame::read(*sent(acks, 0));
     require(second && second->count == 5 && !sent(acks, 0), "the rest, then nothing");
 
-    // An owner no ack frame can carry is not batched, so it cannot stall the batch.
+    // An id no ack frame can carry is not batched, so it cannot stall the batch.
     acks.add(0, 1);
-    acks.add(tet::max_owner + 1, 1);
+    acks.add(tet::max_device_id + 1, 1);
     require(acks.empty() && !sent(acks, 0), "invalid owners are ignored");
 }
 

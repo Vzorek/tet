@@ -456,15 +456,15 @@ class FullRun final : public Run {
     /// no class and advertises nothing.
     class NoNeighbours final : public partial::StateCarrier::Directory {
       public:
-        std::optional<std::uint32_t> owner(std::uint64_t) const override {
+        std::optional<DeviceId> owner(std::uint64_t) const override {
             return std::nullopt;
         }
 
-        std::optional<std::size_t> class_of(std::uint32_t) const override {
+        std::optional<std::size_t> class_of(DeviceId) const override {
             return std::nullopt;
         }
 
-        std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t) const override {
+        std::optional<std::uint32_t> neighborhood_code(DeviceId, std::uint8_t) const override {
             return std::nullopt;
         }
     };
@@ -542,12 +542,12 @@ class FullRun final : public Run {
 
     /**
      * Joins the root's LVar reads from the histories it holds: each owner's environment components (stable
-     * contributions, which are never skipped, so admitted is final) and the start values, as owner 1, which no setup
-     * entry has. The root class's `RootPlay` floors them by what its records read.
+     * contributions, which are never skipped, so admitted is final) under its resident's MAC, and the start values
+     * under `environment_id`, which no device has. The root class's `RootPlay` floors them by what its records read.
      */
     void refresh_lvars() {
         const auto& table = m_carrier->lvars();
-        const auto join = [&](std::uint32_t owner, std::uint8_t slot, std::uint64_t value) {
+        const auto join = [&](DeviceId owner, std::uint8_t slot, std::uint64_t value) {
             const auto flag = table.slot(slot).kind == bayou::LvarKind::Flag;
             const auto word = static_cast<std::uint32_t>(std::min<std::uint64_t>(value, 0xffffffffu));
             const auto joined = flag ? std::min(word, std::uint32_t{1}) : word;
@@ -555,11 +555,12 @@ class FullRun final : public Run {
         };
 
         for (const auto& [owner, class_index] : m_reporters) {
-            const auto* history = m_histories.find(owner);
+            const auto* entry = m_histories.entry(owner);
 
-            if (!history || !m_classes)
+            if (!entry || !m_classes)
                 continue;
 
+            const auto* history = entry->history.get();
             const auto& game = m_classes->at(static_cast<std::uint32_t>(class_index + 1));
 
             for (std::size_t target = 0; target < game.target_count(); ++target) {
@@ -574,13 +575,13 @@ class FullRun final : public Run {
                 for (bayou::Origin origin = 0; origin < 2; ++origin)
                     sum += history->replica().stable_component(static_cast<bayou::Target>(target), origin).value_or(0);
 
-                join(owner, *slot, sum);
+                join(entry->mac, *slot, sum);
             }
         }
 
         for (const auto& start : m_start) {
             if (const auto slot = table.slot_of(start.key, 0))
-                join(1, *slot, start.value);
+                join(environment_id, *slot, start.value);
         }
     }
 
@@ -883,9 +884,9 @@ class FullRun final : public Run {
         if (m_resident.is_root) {
             m_acks.open(run);
             attach(m_acks, Airtime::Priority::Ack);
-            m_histories.on_uplink = [this](std::uint32_t owner, std::uint32_t holds, bool duplicate) {
+            m_histories.on_uplink = [this](DeviceId mac, std::uint32_t holds, bool duplicate) {
                 if (holds)
-                    m_acks.add(owner, holds);
+                    m_acks.add(mac, holds);
 
                 if (duplicate)
                     m_airtime.flood().missed(m_now);
@@ -893,7 +894,7 @@ class FullRun final : public Run {
         } else if (m_local) {
             m_local->uplinked(true);
             m_uplinked = m_local->own_operations();
-            m_uplink.open(run, m_local_owner, m_own_events, m_local->peer_holds());
+            m_uplink.open(run, m_resident.mac, m_own_events, m_local->peer_holds());
             m_uplink.report(m_airtime.flood());
             attach(m_uplink, Airtime::Priority::Requests);
         }
@@ -922,7 +923,6 @@ class FullRun final : public Run {
                          std::span<const bayou::SetupEntry> external) {
         const auto own = std::find_if(entries.begin(), entries.end(),
                                       [&](const auto* entry) { return entry->mac == m_resident.mac; });
-        const auto owner = static_cast<std::uint32_t>(own - entries.begin() + 2);
         std::vector<bayou::SetupEntry> row;
         const auto setup = context(**own, run, row);
 
@@ -936,7 +936,7 @@ class FullRun final : public Run {
         m_root->on_timeline_event = [this](const partial::TimelineEvent&) { push_timeline(m_now); };
 
         try {
-            m_root->open(run, owner, setup, external);
+            m_root->open(run, m_resident.mac, setup, external);
         } catch (const HardError&) {
             throw;
         } catch (const std::bad_alloc&) {
@@ -982,10 +982,7 @@ class FullRun final : public Run {
         m_neighbors = std::make_unique<partial::StateCarrier>(m_resident.random, *m_roster,
                                                               std::span<const partial::LvarTable::Slot>{}, plan);
 
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            if (entries[i]->mac == m_resident.mac)
-                m_neighbors->open(run, static_cast<std::uint32_t>(i + 2));
-        }
+        m_neighbors->open(run, m_resident.mac);
 
         if (plan.advertise_ms > 0 || !index.classes[own_class].hears.empty()) {
             attach(*m_neighbors, Airtime::Priority::Session);

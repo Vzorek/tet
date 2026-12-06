@@ -45,15 +45,15 @@ enum Event : std::uint32_t { Arrive = 1, Depart, Draw, Home, Survey };
 
 /// Owners 3 to 5 play chargers; a charger's word 0 is `level` and word 1 `open`.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return mac >= 3 && mac <= 5 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
+        return mac >= 3 && mac <= 5 ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t) const override {
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return 1;
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t index) const override {
         return index == 0 ? std::optional(level) : index == 1 ? std::optional(open) : std::nullopt;
     }
 };
@@ -193,8 +193,8 @@ void entering_and_leaving(const std::function<std::unique_ptr<bayou::SessionGame
     r.hear(3, 1, 10, -32, 1500);
     r.meet(1500);
     require(r[Docked] == 1 && r[Station] == 3 && r[Arrivals] == 1, "a near open charger docks, once");
-    require(r.last_event() == std::pair{std::uint32_t{Arrive}, std::vector<std::uint32_t>{3}},
-            "arrive is an E record with the charger's owner id");
+    require(r.last_event() == std::pair{std::uint32_t{Arrive}, std::vector<std::uint32_t>{3, 0}},
+            "arrive is an E record with the charger's 6-byte id, two words");
 
     // Heard again, or silent within the leave time, and heard again: nothing.
     r.hear(3, 1, 10, -32, 3000);
@@ -213,7 +213,7 @@ void entering_and_leaving(const std::function<std::unique_ptr<bayou::SessionGame
     r.meet(12'999);
     require(r[Undocked] == 0, "present until the leave time passes");
     r.meet(13'000);
-    require(r[Undocked] == 1 && r.last_event() == std::pair{std::uint32_t{Depart}, std::vector<std::uint32_t>{3}},
+    require(r[Undocked] == 1 && r.last_event() == std::pair{std::uint32_t{Depart}, std::vector<std::uint32_t>{3, 0}},
             "left when not heard for 4 s");
 
     // Back again, then closed: it leaves the binding, and enters it again when it opens.
@@ -272,8 +272,8 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     r.hear(4, 1, 20, -30, 1500);
     r.hear(5, 0, 90, -30, 1500);
     require(r.play->input("draw", {.now = 2000, .game = 2000}) == R::Applied && r[Charge] == 20, "the nearest open");
-    require(r.last_event() == std::pair{std::uint32_t{Draw}, std::vector<std::uint32_t>{4, 20, 1500, 2000}},
-            "owner id, level, heard time and game time are recorded");
+    require(r.last_event() == std::pair{std::uint32_t{Draw}, std::vector<std::uint32_t>{4, 0, 20, 1500, 2000}},
+            "the id (two words), level, heard time and game time are recorded");
 
     // The table's time in game time, with the device's own conversion.
     r.play->interactions().game_time = [](std::uint64_t local_ms) { return static_cast<std::uint32_t>(local_ms / 2); };
@@ -285,7 +285,7 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     // Chargers 4 and 5 left; 3, heard again, is the one there.
     r.hear(3, 1, 10, -32, 5000);
     require(r.play->input("draw", {.now = 6000, .game = 6000}) == R::Applied && r[Charge] == 30, "the one left");
-    require(r.last_event().second == std::vector<std::uint32_t>{3, 10, 5000, 6000}, "bound to charger 3");
+    require(r.last_event().second == std::vector<std::uint32_t>{3, 0, 10, 5000, 6000}, "bound to charger 3");
 
     // Replayed, the age guard is the record's: heard 10 s before the event or less.
     struct None final : bayou::Effects {
@@ -301,14 +301,15 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
             return 0;
         }
     } nothing;
-    const auto run = [&](std::array<std::uint32_t, 4> words) {
+    const auto run = [&](std::array<std::uint32_t, 5> words) {
         auto state = r.play->state();
         return r.game->execute(state, {.code = Draw, .words = words}, {}, nothing, none);
     };
     using O = bayou::SessionGame::Outcome;
-    require(run({4, 20, 10'000, 20'000}) == O::Applied, "heard 10 s before");
-    require(run({4, 20, 9999, 20'000}) == O::Refused, "heard longer ago");
-    require(run({0, 0, 20'000, 20'000}) == O::Refused, "absent: no draw");
+    require(run({4, 0, 20, 10'000, 20'000}) == O::Applied, "heard 10 s before");
+    require(run({4, 0, 20, 9999, 20'000}) == O::Refused, "heard longer ago");
+    require(run({0, 0, 0, 20'000, 20'000}) == O::Refused, "absent: no draw");
+    require(run({0, 1, 20, 10'000, 20'000}) == O::Applied, "an id whose low word is 0 is bound");
 }
 
 /**

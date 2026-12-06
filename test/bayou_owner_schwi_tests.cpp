@@ -125,7 +125,7 @@ struct History {
     }
 
     std::uint32_t field(std::uint32_t code) const {
-        return replica->view()[code - 1];
+        return static_cast<std::uint32_t>(player::field_value(replica->view(), code));
     }
 
     std::uint32_t health() const {

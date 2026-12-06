@@ -58,7 +58,7 @@ test("class event payloads encode recorded words and deterministic random slots"
     assert.match(header, /\.code = 2u, \.min = 0u, \.max = 7u, \.count = 2u, \.payload_word = 2u/);
     assert.match(header, /\.code = 3u, \.min = 1u, \.max = 6u, \.count = 1u/);
     assert.match(header, /\.field = 0u, \.comparison = Compare::GreaterEqual, \.value = 0u, \.capture = 1u, \.element = 0u/);
-    assert.equal(header.match(/game_application<operations, bounds, event_payload_words>/g)?.length, 2);
+    assert.equal(header.match(/game_application<operations, bounds, event_payload_words, layout>/g)?.length, 2);
     const javascript = await readFile(javascriptFile, "utf8");
     assert.doesNotMatch(javascript, /"damage"|"list"|"roll"|"hit"|"reset"/);
     const { default: data } = await import(pathToFileURL(javascriptFile).href);

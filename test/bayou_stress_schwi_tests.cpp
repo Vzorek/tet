@@ -459,13 +459,14 @@ class Resident {
         const bayou::PublicationSource source{.owner = id, .class_id = player::class_code};
         const auto codec = publication_codec(seed);
         for (auto field : public_fields) {
-            const bayou::Publication publication{.kind = bayou::PublicationKind::Neighborhood,
-                                                 .epoch = seed,
-                                                 .owner = id,
-                                                 .class_id = player::class_code,
-                                                 .revision = replica.publication_revision(),
-                                                 .field_code = wire_field(field),
-                                                 .value = replica.view()[field - 1]};
+            const bayou::Publication publication{
+                .kind = bayou::PublicationKind::Neighborhood,
+                .epoch = seed,
+                .owner = id,
+                .class_id = player::class_code,
+                .revision = replica.publication_revision(),
+                .field_code = wire_field(field),
+                .value = static_cast<std::uint32_t>(player::field_value(replica.view(), field))};
             const auto result = owner->publications.update(publication, codec, source);
             require(result == bayou::PublicationResult::Applied || result == bayou::PublicationResult::Ignored,
                     "publication coalesces in a fixed queue");
@@ -667,7 +668,7 @@ void verify(Resident& resident, RootHistory& root_history, std::uint32_t now) {
                 "stable values converge");
 
     for (std::size_t i = 0; i < public_fields.size(); ++i)
-        require(root_history.publications[i].value == reference.view()[public_fields[i] - 1],
+        require(root_history.publications[i].value == player::field_value(reference.view(), public_fields[i]),
                 "competing publication converges to the replayed state");
 
     const auto revision = owner.publication_revision();

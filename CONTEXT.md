@@ -221,4 +221,6 @@ such as a _station device_ scoring when a carrier is near, or a truck visiting a
 
 **Owner**:
 Ambiguous: in the docs both the project's owner and a _device_'s numeric identity in
-a _run_. Say **owner id** for the identity.
+a _run_. Say **owner id** for a full root's run-local history number (the root 1, a
+resident its setup position plus two), and **device id** for a _device_'s 6-byte id (a
+resident's MAC), which frames, records and the root's tables carry.

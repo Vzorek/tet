@@ -50,9 +50,9 @@ class Transactions {
     struct Escrow {
         std::uint8_t type = 0;
         Role role = Role::Initiator;
-        std::uint32_t initiator = 0; ///< With `sequence`, the transaction's id.
+        DeviceId initiator = 0; ///< With `sequence`, the transaction's id.
         std::uint32_t sequence = 0;
-        std::uint32_t counterpart = 0;
+        DeviceId counterpart = 0;
         std::uint32_t deadline = 0; ///< This side's game time to give up; an initiator's is also its offer's.
         std::uint8_t data_count = 0;
         std::array<std::uint32_t, bayou::device_limits::transaction_data_words> data{};
@@ -74,7 +74,7 @@ class Transactions {
     /// A transaction this device closed as an initiator: whether it credited the responder's legs, so a late accept
     /// gets the confirm again.
     struct Closed {
-        std::uint32_t counterpart = 0;
+        DeviceId counterpart = 0;
         std::uint32_t sequence = 0;
         bool settled = false;
 
@@ -84,7 +84,7 @@ class Transactions {
     /// The last transaction of one initiator that this device resolved as a responder, and until when an offer of it
     /// could still come (the offer's give-up time): before then the entry is kept, so that a resent offer is a duplicate.
     struct Resolved {
-        std::uint32_t initiator = 0;
+        DeviceId initiator = 0;
         std::uint32_t sequence = 0;
         std::uint32_t give_up = 0;
         bool accepted = false;
@@ -155,7 +155,7 @@ class Transactions {
     }
 
     /// The open escrow of transaction (`initiator`, `sequence`) on side `role`.
-    const Escrow* find(Role role, std::uint32_t initiator, std::uint32_t sequence) const {
+    const Escrow* find(Role role, DeviceId initiator, std::uint32_t sequence) const {
         for (const auto& escrow : escrows()) {
             if (escrow.role == role && escrow.initiator == initiator && escrow.sequence == sequence)
                 return &escrow;
@@ -165,7 +165,7 @@ class Transactions {
     }
 
     /// Removes an escrow, keeping the others in order. @throws std::runtime_error If it is not open.
-    void remove(Role role, std::uint32_t initiator, std::uint32_t sequence) {
+    void remove(Role role, DeviceId initiator, std::uint32_t sequence) {
         const auto* escrow = find(role, initiator, sequence);
 
         if (!escrow)
@@ -198,7 +198,7 @@ class Transactions {
 
     /// Whether the initiator closed (`counterpart`, `sequence`) having credited the responder's legs; nothing if it
     /// does not remember it.
-    std::optional<bool> settled(std::uint32_t counterpart, std::uint32_t sequence) const {
+    std::optional<bool> settled(DeviceId counterpart, std::uint32_t sequence) const {
         for (const auto& closed : m_closed) {
             if (closed.counterpart == counterpart && closed.sequence == sequence)
                 return closed.settled;
@@ -208,7 +208,7 @@ class Transactions {
     }
 
     /// The responder table's entry of `initiator`, if it has one.
-    const Resolved* last(std::uint32_t initiator) const {
+    const Resolved* last(DeviceId initiator) const {
         for (const auto& entry : m_resolved) {
             if (entry.initiator == initiator)
                 return &entry;
@@ -299,21 +299,22 @@ class Transactions {
  * @brief A side's report of how its part of a transaction ended, to the root: a request of type 0, which no request
  * type of a game uses, with a fixed layout.
  *
- * Words: type; flags (b0 responder, b1–b2 its `Ending`, b3 doubling); the initiator; the sequence; the counterpart;
- * then the amount of each leg in declaration order, 0 past the last. See
+ * Words: type; flags (b0 responder, b1–b2 its `Ending`, b3 doubling); the initiator's id as two words, its low 32 bits
+ * then its high 16; the sequence; the counterpart's id as two words; then the amount of each leg in declaration order,
+ * 0 past the last. See
  * tet/docs/neighborhood-interactions.md#reports-to-the-root.
  */
 struct TransactionReport {
     static constexpr std::uint8_t type = 0;
-    static constexpr std::size_t words = 5 + bayou::device_limits::transaction_legs;
+    static constexpr std::size_t words = 7 + bayou::device_limits::transaction_legs;
 
     std::uint8_t transaction = 0;
     bayou::TransactionRole role = bayou::TransactionRole::Initiator;
     Ending ending = Ending::Settled;
     bayou::TransactionMode mode = bayou::TransactionMode::Loss;
-    std::uint32_t initiator = 0;
+    DeviceId initiator = 0;
     std::uint32_t sequence = 0;
-    std::uint32_t counterpart = 0;
+    DeviceId counterpart = 0;
     std::array<std::uint32_t, bayou::device_limits::transaction_legs> amounts{};
 
     bool operator==(const TransactionReport&) const = default;
@@ -323,31 +324,36 @@ struct TransactionReport {
                                              static_cast<std::uint32_t>(role == bayou::TransactionRole::Responder) |
                                                  static_cast<std::uint32_t>(ending) << 1 |
                                                  static_cast<std::uint32_t>(mode) << 3,
-                                             initiator, sequence, counterpart};
-        std::copy(amounts.begin(), amounts.end(), out.begin() + 5);
+                                             static_cast<std::uint32_t>(initiator),
+                                             static_cast<std::uint32_t>(initiator >> 32),
+                                             sequence,
+                                             static_cast<std::uint32_t>(counterpart),
+                                             static_cast<std::uint32_t>(counterpart >> 32)};
+        std::copy(amounts.begin(), amounts.end(), out.begin() + 7);
         return out;
     }
 
     /// Nothing if `data` is not a report's layout.
     static std::optional<TransactionReport> decode(std::span<const std::uint32_t> data) {
-        if (data.size() != words || data[0] == 0 || data[0] > 0xff || data[1] > 0xf)
+        if (data.size() != words || data[0] == 0 || data[0] > 0xff || data[1] > 0xf || data[3] > 0xffff ||
+            data[6] > 0xffff)
             return std::nullopt;
 
         TransactionReport out{.transaction = static_cast<std::uint8_t>(data[0]),
-                              .role = data[1] & 1 ? bayou::TransactionRole::Responder
-                                                  : bayou::TransactionRole::Initiator,
+                              .role =
+                                  data[1] & 1 ? bayou::TransactionRole::Responder : bayou::TransactionRole::Initiator,
                               .ending = static_cast<Ending>((data[1] >> 1) & 3),
                               .mode = static_cast<bayou::TransactionMode>((data[1] >> 3) & 1),
-                              .initiator = data[2],
-                              .sequence = data[3],
-                              .counterpart = data[4]};
-        std::copy(data.begin() + 5, data.end(), out.amounts.begin());
+                              .initiator = data[2] | DeviceId{data[3]} << 32,
+                              .sequence = data[4],
+                              .counterpart = data[5] | DeviceId{data[6]} << 32};
+        std::copy(data.begin() + 7, data.end(), out.amounts.begin());
         return out;
     }
 
     /// The report of `side`'s part of the transaction (`initiator`, `sequence`) with `counterpart`.
-    static TransactionReport of(const bayou::TransactionSide& side, Ending ending, std::uint32_t initiator,
-                                std::uint32_t sequence, std::uint32_t counterpart) {
+    static TransactionReport of(const bayou::TransactionSide& side, Ending ending, DeviceId initiator,
+                                std::uint32_t sequence, DeviceId counterpart) {
         TransactionReport out{.transaction = side.type,
                               .role = side.role,
                               .ending = ending,

@@ -97,8 +97,8 @@ void run_survival_benchmark() {
     auto authority = std::make_unique<SurvivalReplica>(owner_epoch, 0, application, survival::targets, policy);
     auto mirror = std::make_unique<SurvivalReplica>(owner_epoch, 1, application, survival::targets, policy);
     const auto heap_used = heap_before - heap_caps_get_free_size(heap_caps);
-    if (!authority->initialize(initial->fields, initial->targets) ||
-        !mirror->initialize(initial->fields, initial->targets)) {
+    if (!authority->initialize(application.initial, initial->targets) ||
+        !mirror->initialize(application.initial, initial->targets)) {
         puts("BAYOU ERROR survival initialization");
         return;
     }
@@ -141,8 +141,8 @@ void run_survival_benchmark() {
 
     const auto commit_us = esp_timer_get_time() - commit_start;
     const auto& state = mirror->committed_view();
-    const auto ore = state[survival::state::field_ore - 1];
-    const auto supplies = state[survival::state::field_campSupplies - 1];
+    const auto ore = static_cast<std::uint32_t>(survival::field_value(state, survival::state::field_ore));
+    const auto supplies = static_cast<std::uint32_t>(survival::field_value(state, survival::state::field_campSupplies));
     if (authority->progress().committed != actions || mirror->progress().committed != actions ||
         authority->committed_view() != state || mirror->view() != state || supplies != 56 || ore < 16 || ore > 48 ||
         authority->submit(*exploration, 100) != bayou::Result::Full) {
@@ -514,9 +514,12 @@ class Firmware {
                mac.data()[0], mac.data()[1], mac.data()[2], mac.data()[3], mac.data()[4], mac.data()[5],
                m_settings ? m_settings->origin : -1, m_connected, now(), boot_millis(), progress.received[0],
                progress.received[1], progress.received[2], progress.received[3], progress.committed, progress.sealed[0],
-               progress.sealed[1], progress.sealed[2], progress.sealed[3], view[generated::field_purchases - 1],
-               view[generated::field_rejected - 1], view[generated::field_resources - 1],
-               committed[generated::field_rejected - 1], m_replica ? m_replica->stable_value(factory).value_or(0) : 0,
+               progress.sealed[1], progress.sealed[2], progress.sealed[3],
+               static_cast<std::uint32_t>(generated::field_value(view, generated::field_purchases)),
+               static_cast<std::uint32_t>(generated::field_value(view, generated::field_rejected)),
+               static_cast<std::uint32_t>(generated::field_value(view, generated::field_resources)),
+               static_cast<std::uint32_t>(generated::field_value(committed, generated::field_rejected)),
+               m_replica ? m_replica->stable_value(factory).value_or(0) : 0,
                m_replica ? m_replica->stable_value(visits).value_or(0) : 0, m_sent, m_received, m_duplicates,
                m_journal ? m_journal->image_bytes() : 0, m_peak_datagram, m_baseline, free, minimum, stack_used,
                sizeof(Firmware), sizeof(Firmware) + stack_used + active_heap, m_before_radio, whole_minimum,

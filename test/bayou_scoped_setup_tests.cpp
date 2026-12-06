@@ -42,17 +42,22 @@ int main() {
     auto first_state = game.initial;
     const auto second_state = player::bind_game(*second).initial;
     require(game.apply(first_state, player::operation_award), "action reads initialized immutable strength");
-    require(first_state[player::state::field_score - 1] == first->fields[player::info::field_strength - 1],
+    require(player::field_value(first_state, player::state::field_score) ==
+                first->fields[player::info::field_strength - 1],
             "info operand affects native execution");
-    require(second_state[player::state::field_score - 1] == 0, "separate player instance is unchanged");
-    require(first_state[player::info::field_strength - 1] == first->fields[player::info::field_strength - 1],
+    require(player::field_value(second_state, player::state::field_score) == 0,
+            "separate player instance is unchanged");
+    require(player::field_value(first_state, player::info::field_strength) ==
+                first->fields[player::info::field_strength - 1],
             "action preserves info");
 
     const auto root_game = root::bind_game(*root_initial);
     auto root_state = root_game.initial;
-    require(root_game.apply(root_state, root::operation_storm) && root_state[root::state::field_storm - 1] == 100,
+    require(root_game.apply(root_state, root::operation_storm) &&
+                root::field_value(root_state, root::state::field_storm) == 100,
             "root-owned global field changes through root action");
-    require(first_state[player::state::field_health - 1] == 100, "root global update does not alias player storage");
+    require(player::field_value(first_state, player::state::field_health) == 100,
+            "root global update does not alias player storage");
     static_assert(player::target_bindings[0].owner_class == root::class_code);
     static_assert(player::target_bindings[0].scope == 4);
     static_assert(player::field_bindings[player::info::field_team - 1].scope == 2);

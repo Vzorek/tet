@@ -54,7 +54,7 @@ constexpr std::array reordered{
                         .stable = {},
                         .captures = reordered_captures},
 };
-constexpr bayou::Game<3> game{.initial = {0, 8, max_word}, .operations = operations};
+constexpr bayou::Game<3> game{.initial = *bayou::Game<3>::pack({0, 8, max_word}), .operations = operations};
 constexpr bayou::Game<3> reordered_game{.initial = {}, .operations = reordered};
 
 static_assert(game.valid());
@@ -97,12 +97,14 @@ constexpr std::array bounded_operations{
                         .reject_on_submit = true},
 };
 constexpr bayou::Game<3> bounded_game{
-    .initial = {100, 10, 7}, .operations = bounded_operations, .bounds = field_bounds};
+    .initial = *bayou::Game<3>::pack({100, 10, 7}), .operations = bounded_operations, .bounds = field_bounds};
 static_assert(bounded_game.valid());
-static_assert(
-    !bayou::Game<3>{.initial = {100, 4, 7}, .operations = bounded_operations, .bounds = field_bounds}.valid());
 static_assert(!bayou::Game<3>{
-    .initial = {100, 10, 7}, .operations = bounded_operations, .bounds = std::span{field_bounds}.first(2)}
+    .initial = *bayou::Game<3>::pack({100, 4, 7}), .operations = bounded_operations, .bounds = field_bounds}
+                   .valid());
+static_assert(!bayou::Game<3>{.initial = *bayou::Game<3>::pack({100, 10, 7}),
+                              .operations = bounded_operations,
+                              .bounds = std::span{field_bounds}.first(2)}
                    .valid());
 
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
@@ -173,10 +175,11 @@ void captured_actions_are_atomic() {
     auto state = game.initial;
     require(!game.check(state, 10) && !game.apply(state, 10) && state == game.initial,
             "captured actions need an event identity");
-    require(game.check(state, 10, context) && game.apply(state, 10, context) && state == State{0xff3e2d3e, 0, max_word},
+    require(game.check(state, 10, context) && game.apply(state, 10, context) &&
+                state == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}),
             "captured operands drive updates including clamped subtraction");
     require(!game.check(state, 11, context) && !game.apply(state, 11, context) && !game.reconcile(state, 11, context) &&
-                state == State{0xff3e2d3e, 0, max_word},
+                state == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}),
             "overflow rolls back both apply and reconcile batches");
 }
 
@@ -195,7 +198,7 @@ void replicas_use_the_origin_identity_during_replay() {
     require(follower.submit({10}, 0, {}, &remote) == bayou::Result::Applied, "follower submits the early event");
     require(authority.receive(*follower.operation(remote), 1) == bayou::Result::Applied,
             "authority receives the early event and reconciles");
-    require(follower.view() == State{0xff3e2d3e, 0, max_word} && authority.view() == follower.view(),
+    require(follower.view() == *bayou::Game<3>::pack({0xff3e2d3e, 0, max_word}) && authority.view() == follower.view(),
             "tentative apply and late reconciliation use the same capture");
 }
 
@@ -216,7 +219,7 @@ void root_operations_have_owner_scoped_draws() {
     auto application = bayou::game_application<game>();
     application.owner_scoped = true;
     application.admit = [](const State& state, const Payload& payload, const bayou::ExecutionContext& execution) {
-        return game.capture(10, 12, 0, execution) == scoped_draw(state[0]) &&
+        return game.capture(10, 12, 0, execution) == scoped_draw(game.value(state, 0)) &&
                game.admit(state, payload.front(), execution);
     };
     const Codec codec(42, application.resolve_stable);
@@ -224,11 +227,11 @@ void root_operations_have_owner_scoped_draws() {
     std::optional<std::size_t> first_size;
     for (const auto owner : {102u, 103u, 0u}) {
         const bayou::Epoch<2> epoch{.epoch = 42, .members = {101, owner}, .authority = 0};
-        application.initial[0] = owner;
+        application.initial = game.state({owner, 8, max_word});
         Replica root(epoch, 0, application);
         Replica follower(epoch, 1, application);
         Replica restored(epoch, 1, application);
-        require(root.submit({10}, 0) == bayou::Result::Applied && root.view()[0] == scoped_draw(owner),
+        require(root.submit({10}, 0) == bayou::Result::Applied && game.value(root.view(), 0) == scoped_draw(owner),
                 "root draw includes the stream owner during admission and apply");
         const auto operation = root.operation({.origin = 0, .sequence = 1});
         require(operation && follower.receive(*operation, 0) == bayou::Result::Applied &&
@@ -257,7 +260,7 @@ void bounds_apply_atomically_and_failed_submissions_preserve_sequence() {
     require(!bounded_game.check(state, 11) && !bounded_game.apply(state, 11) && !bounded_game.reconcile(state, 11) &&
                 state == bounded_game.initial,
             "out-of-bounds results discard the whole update");
-    require(bounded_game.apply(state, 10) && state == State{90, 5, 7},
+    require(bounded_game.apply(state, 10) && state == *bayou::Game<3>::pack({90, 5, 7}),
             "clamped subtraction stops at the field minimum");
 
     using Payload = std::array<std::uint32_t, 1>;
@@ -269,11 +272,11 @@ void bounds_apply_atomically_and_failed_submissions_preserve_sequence() {
                 replica.view() == bounded_game.initial,
             "out-of-bounds submission preserves the view and accepted identity");
     require(replica.submit({10}, 0, {}, &accepted) == bayou::Result::Applied && accepted.sequence == 1 &&
-                replica.view() == State{90, 5, 7},
+                replica.view() == *bayou::Game<3>::pack({90, 5, 7}),
             "first accepted operation uses sequence one");
     require(replica.submit({10}, 0) == bayou::Result::Invalid, "failed predicate rejects a local submission");
     require(replica.submit({11}, 0, {}, &accepted) == bayou::Result::Applied && accepted.sequence == 2 &&
-                replica.view() == State{100, 5, 1},
+                replica.view() == *bayou::Game<3>::pack({100, 5, 1}),
             "next accepted operation follows the first without a sequence gap");
 }
 

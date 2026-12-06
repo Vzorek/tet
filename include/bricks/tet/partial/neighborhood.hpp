@@ -20,7 +20,7 @@ namespace bricks::tet::partial {
 enum class Distance : std::uint8_t { Touch, Near, Far };
 
 /**
- * @brief The neighbors a resident hears, in RAM only: per owner id its class, when it was last heard, its smoothed
+ * @brief The neighbors a resident hears, in RAM only: per 6-byte id its class, when it was last heard, its smoothed
  * signal strength and distance, and its latest advertised values.
  *
  * Sized once when the run opens, from the setup (`Plan`): one entry per device of the classes this resident's class
@@ -53,7 +53,7 @@ class Neighborhood {
     };
 
     struct Neighbor {
-        std::uint32_t owner = 0;
+        DeviceId owner = 0;
         std::uint32_t sequence = 0; ///< Of the advertisement its values come from.
         std::uint64_t heard_ms = 0; ///< Device clock of the last advertisement heard.
         std::int16_t signal = 0;    ///< Smoothed signal strength in 1/16 dBm, once `measured`.
@@ -101,7 +101,7 @@ class Neighborhood {
      * Takes `owner`'s advertisement with local sequence `sequence`, heard at `now` with signal strength `rssi` in dBm,
      * if the radio measured one. `owner` plays class `class_index`.
      */
-    Heard hear(std::uint32_t owner, std::size_t class_index, std::uint32_t sequence, std::span<const Value> values,
+    Heard hear(DeviceId owner, std::size_t class_index, std::uint32_t sequence, std::span<const Value> values,
                std::optional<std::int8_t> rssi, std::uint64_t now) {
         if (!leave_ms(class_index) || !m_plan.capacity)
             return Heard::Ignored;
@@ -195,10 +195,10 @@ class Neighborhood {
     /**
      * The nearest present neighbor of class `class_index` at most `range` away that `matches` accepts: among those at
      * the same distance, `previous` while it is one of them, else the strongest signal (an unmeasured one weakest), and
-     * then the smallest owner id. Null if none matches.
+     * then the smallest id. Null if none matches.
      */
     template <class Matches>
-    const Neighbor* nearest(std::size_t class_index, Distance range, Matches&& matches, std::uint32_t previous,
+    const Neighbor* nearest(std::size_t class_index, Distance range, Matches&& matches, DeviceId previous,
                             std::uint64_t now) const {
         const Neighbor* best = nullptr;
 
@@ -271,7 +271,7 @@ class Neighborhood {
         return std::span(m_values).subspan(index * m_plan.width, neighbor.count);
     }
 
-    const Neighbor* find(std::uint32_t owner) const {
+    const Neighbor* find(DeviceId owner) const {
         const auto it = std::find_if(m_neighbors.begin(), m_neighbors.end(),
                                      [&](const Neighbor& neighbor) { return neighbor.owner == owner; });
         return it == m_neighbors.end() ? nullptr : &*it;
@@ -317,7 +317,7 @@ class Neighborhood {
     std::uint16_t m_visits = 0;  ///< Neighbors entered so far, wrapping.
     std::vector<Value> m_values; ///< `width` per entry of `m_neighbors`, by its index.
 
-    Neighbor* entry(std::uint32_t owner) {
+    Neighbor* entry(DeviceId owner) {
         return const_cast<Neighbor*>(find(owner));
     }
 

@@ -66,8 +66,8 @@ void state_frames() {
     require(frame.add(partial::StateFrame::Component{.owner = 4, .slot = 1, .value = 9}) &&
                 frame.add(partial::StateFrame::Component{.owner = 0, .slot = 0, .value = 1}),
             "components fit");
-    require(!frame.add(partial::StateFrame::Component{.owner = tet::max_owner + 1, .slot = 0, .value = 1}),
-            "an owner past two varint bytes is refused");
+    require(!frame.add(partial::StateFrame::Component{.owner = tet::max_device_id + 1, .slot = 0, .value = 1}),
+            "an id past six bytes is refused");
 
     const auto bytes = encode(frame);
     require(bytes.size() == frame.bytes(), "bytes() is the encoded size");
@@ -78,17 +78,17 @@ void state_frames() {
             "values and components round-trip");
     refuses_cuts(bytes, [](auto span) { return partial::StateFrame::read(span); });
 
-    // Owner 0 is no device; a varint with a redundant zero byte is not the canonical encoding.
+    // Id 0 is no device; a varint with a redundant zero byte is not the canonical encoding.
     auto ownerless = bytes;
-    ownerless[2] = 0;
+    std::fill_n(ownerless.begin() + 2, tet::device_id_bytes, 0);
     require(!partial::StateFrame::read(ownerless), "owner 0 is refused");
     const Bytes padded{partial::StateFrame::tag, 0x87, 0x00, 3};
     require(!partial::StateFrame::read(padded), "a non-canonical varint is refused");
 
     // The worst case: every header number at its widest, as many widest components as fit.
-    partial::StateFrame worst{.run = 0xffffffffu, .owner = tet::max_owner, .sequence = 0xffffffffu, .digest = 1};
+    partial::StateFrame worst{.run = 0xffffffffu, .owner = tet::max_device_id, .sequence = 0xffffffffu, .digest = 1};
     require(worst.bytes() == partial::beacon_fixed_bytes, "the widest header is the build's fixed bytes");
-    const partial::StateFrame::Component widest{.owner = tet::max_owner, .slot = 255, .value = 0xffffffffu};
+    const partial::StateFrame::Component widest{.owner = tet::max_device_id, .slot = 255, .value = 0xffffffffu};
 
     while (worst.bytes() + partial::StateFrame::bytes(widest) <= tet::frame_bytes)
         require(worst.add(widest), "a component that fits is taken");
@@ -117,7 +117,7 @@ void message_frames() {
     require(!partial::RequestFrame::read(bytes, undeclared), "a type the package does not declare is refused");
 
     // Header worst cases are the build's fixed bytes: a lone request with no data.
-    partial::RequestFrame lone{.run = 0xffffffffu, .owner = tet::max_owner, .first = 0xffffffffu};
+    partial::RequestFrame lone{.run = 0xffffffffu, .owner = tet::max_device_id, .first = 0xffffffffu};
     require(lone.requests.add(3, std::span<const std::uint32_t>{}) && lone.bytes() == partial::request_fixed_bytes,
             "a lone request's widest header");
 }
@@ -126,7 +126,7 @@ void ack_frames() {
     tet::AckFrame ack{.run = 0xffffffffu};
 
     for (std::uint32_t i = 0; i < tet::AckFrame::max_owners; ++i)
-        require(ack.add({.owner = tet::max_owner - i, .sequence = 0xffffffffu}), "an ack entry fits");
+        require(ack.add({.owner = tet::max_device_id - i, .sequence = 0xffffffffu}), "an ack entry fits");
 
     require(!ack.add({.owner = 1, .sequence = 1}), "past max_owners an ack entry is refused");
     const auto bytes = encode(ack);
@@ -324,9 +324,10 @@ void neighborhood() {
     partial::Neighborhood deaf;
     require(!deaf.listens() && deaf.hear(1, 0, 1, one, std::nullopt, 0) == Heard::Ignored && deaf.size() == 0,
             "no plan, no table");
-    require(partial::Neighborhood::bytes(204, 2) <= tet::bayou::device_limits::neighborhood_bytes &&
-                partial::Neighborhood::bytes(205, 2) > tet::bayou::device_limits::neighborhood_bytes,
-            "the RAM budget holds 204 neighbors advertising two values");
+    // 170 with a 6-byte id an entry (8 B aligned), where 204 fit with owner ids.
+    require(partial::Neighborhood::bytes(170, 2) <= tet::bayou::device_limits::neighborhood_bytes &&
+                partial::Neighborhood::bytes(171, 2) > tet::bayou::device_limits::neighborhood_bytes,
+            "the RAM budget holds 170 neighbors advertising two values");
 }
 
 /// Distance from a smoothed signal strength, with hysteresis at each threshold.
@@ -434,18 +435,18 @@ void plan_from_setup() {
 
     require(!partial::fits(partial::neighborhood_plan(index, 2, setup, 20, "badge")), "302 neighbors do not");
 }
-/// Residents are their owner ids as MACs; state words 0 and 1 of every class are neighborhood fields of class 1, the
-/// second declaring a minimum of 3.
+/// Residents' MACs are their ids, 1 through 8; state words 0 and 1 of every class are neighborhood fields of class 1,
+/// the second declaring a minimum of 3.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return mac >= 1 && mac <= 8 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    std::optional<tet::DeviceId> owner(std::uint64_t mac) const override {
+        return mac >= 1 && mac <= 8 ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t) const override {
+    std::optional<std::size_t> class_of(tet::DeviceId) const override {
         return 0;
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+    std::optional<std::uint32_t> neighborhood_code(tet::DeviceId, std::uint8_t index) const override {
         return index < 2 ? std::optional<std::uint32_t>(0x10001u + index) : std::nullopt;
     }
 

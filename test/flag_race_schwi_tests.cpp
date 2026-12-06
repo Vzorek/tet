@@ -135,11 +135,6 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
 }
 
-/// Owner ids follow the setup sorted by MAC: the root 2, then the player devices.
-constexpr std::uint32_t owner(std::size_t index) {
-    return static_cast<std::uint32_t>(index + 2);
-}
-
 struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
@@ -507,7 +502,7 @@ void one_winner_and_catching_up() {
     require(records[0].applied && records[0].emitted && records[0].emitted->type == Won, "the first won");
     require(!records[1].applied && !records[1].emitted, "the second was consumed with a false guard");
     const auto winner = records[0].emitted->data.at(0);
-    require(records[0].owner == owner(winner == Red ? 1 : 4), "the winner is the team of the claim that came first");
+    require(records[0].owner == mac(winner == Red ? 1 : 4), "the winner is the team of the claim that came first");
     require(field.referee().timeline_events() == 1 && field.shown(root) == "open=0 awards=0", "exactly one won");
 
     for (std::size_t i = 1; i < field.count; ++i) {
@@ -611,7 +606,7 @@ void root_restart_applies_retries_once() {
     });
     require(drained.has_value(), "every request is acknowledged in the end");
 
-    std::map<std::uint32_t, std::vector<std::uint32_t>> sequences;
+    std::map<std::uint64_t, std::vector<std::uint32_t>> sequences;
 
     for (const auto& record : field.records())
         sequences[record.owner].push_back(record.sequence);
@@ -619,8 +614,8 @@ void root_restart_applies_retries_once() {
     std::size_t frames = 0;
 
     for (std::size_t i = 1; i < field.count; ++i) {
-        require(sequences[owner(i)] == std::vector<std::uint32_t>{1, 2}, "each request journaled once, in order");
-        require(field.referee().applied(owner(i)) == 2, "and applied once");
+        require(sequences[mac(i)] == std::vector<std::uint32_t>{1, 2}, "each request journaled once, in order");
+        require(field.referee().applied(mac(i)) == 2, "and applied once");
         frames += field.resident(i).sent[0xc1];
     }
 
@@ -709,7 +704,7 @@ void pause_keeps_earlier_events() {
     require(!field.press<Score>(5), "and then refuses input too");
     require(field.settle([&] { return field.run(5).outbox().requests().empty(); }).has_value(),
             "its claim from before is sent and acknowledged while paused");
-    require(field.referee().applied(owner(5)) == 1 && field.referee().timeline_events() == 1,
+    require(field.referee().applied(mac(5)) == 1 && field.referee().timeline_events() == 1,
             "the root applied it: won");
     require(field.settle([&] { return field.every_device_applied(1); }).has_value(),
             "and every device applies the timeline event while paused");
@@ -1039,7 +1034,7 @@ void area(std::uint8_t ttl, std::uint8_t start) {
     const auto seconds = static_cast<double>((field.now - measured_from).count()) / 1000.0;
 
     for (std::size_t i = 1; i < field.count; ++i) {
-        const auto applied = field.referee().applied(owner(i));
+        const auto applied = field.referee().applied(mac(i));
         require(applied <= 1, "the root applies a claim at most once");
         require(!claimed[i] || applied == 1, "an acknowledged claim was applied");
     }

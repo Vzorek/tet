@@ -280,12 +280,12 @@ test("the offer and the responder's A record must fit one frame", () => {
       data: Array.from({ length: data }, (_, i) => datum(`d${i}`)),
       ...(role === "responder" ? { respond: { predicates: [], apply: [], physical: physical(reads) } } : {}) }],
   });
-  assert.equal(partialFrames.offerFixedBytes + 4 * partialFrames.transactionWordBytes, 43, "four data words always fit an offer");
+  assert.equal(partialFrames.offerFixedBytes + 4 * partialFrames.transactionWordBytes, 51, "four data words always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 20 fixed bytes and 5 a word: 285 words fit 1,447 bytes (1,445), 286 do not (1,450).
-  assert.deepEqual(frameProblems([side("responder", 4, 281)], "partial"), []);
-  const [problem] = frameProblems([side("responder", 4, 282)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1450 bytes \(20 fixed \+ 1430/);
+  // 24 fixed bytes and 5 a word: 284 words fit 1,447 bytes (1,444), 285 do not (1,449).
+  assert.deepEqual(frameProblems([side("responder", 4, 280)], "partial"), []);
+  const [problem] = frameProblems([side("responder", 4, 281)], "partial");
+  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1449 bytes \(24 fixed \+ 1425/);
 });
 
 test("a responder hears its initiators, so they advertise", async () => {
@@ -307,7 +307,7 @@ sale.onFailed(pack.state.fails.add(1));
 ${buy}`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
-  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start };")));
+  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start, captureId: api.captureId };")));
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
   assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 1);", 4), [
     "  api.transaction(1, 1, 0, 30000, 1);",
@@ -323,7 +323,7 @@ ${buy}`)));
     "  api.captureDefinition(3, 1, 0, 255, 1, 1);",
   ]);
   assert.ok(initiator.includes("  api.recordTime(1);"));
-  assert.ok(initiator.includes("      n.start(1, n.capture(1, 0), [n.read(4)]);"));
+  assert.ok(initiator.includes("      n.start(1, n.captureId(1), [n.read(4)]);"));
   assert.deepEqual(tail(initiator, "    case 2:", 6), [
     "    case 2:", "      if (phase === 0) return true;", "      n.set(4, n.capture(1, 0));", "      return true;",
     "    case 3:", "      if (phase === 0) return true;",
@@ -400,9 +400,9 @@ test("ghostbuster: sale and trap build; the package marks responders; starting e
     assert.deepEqual(lines("charger"), ["  api.transaction(1, 2, 0, 20000, 3);", "  api.leg(1, 2, 2, 10, 0);",
       "  api.leg(1, 2, 1, 100, 1);", "  api.respond(3, 1);"]);
     assert.deepEqual(lines("ghost"), ["  api.transaction(2, 1, 1, 20000, 3);", "  api.leg(2, 1, 1, 1, 1);",
-      "      n.start(2, n.capture(1, 0), []);"]);
+      "      n.start(2, n.captureId(1), []);"]);
     assert.deepEqual(lines("pack"), ["  api.transaction(1, 1, 0, 20000, 1);", "  api.leg(1, 1, 4, 10, 1);",
       "  api.leg(1, 1, 3, 100, 0);", "  api.transaction(2, 2, 1, 20000, 2);", "  api.leg(2, 2, 7, 1, 0);",
-      "  api.respond(9, 2);", "      n.start(1, n.capture(1, 0), []);"]);
+      "  api.respond(9, 2);", "      n.start(1, n.captureId(1), []);"]);
   } finally { await rm(out, { recursive: true, force: true }); }
 });

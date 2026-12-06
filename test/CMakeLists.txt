@@ -394,6 +394,25 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/ghostbuster/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin)
+    # The widths example by both backends: native tables and runtime JS must leave the same state bytes.
+    set(BAYOU_WIDTHS_DIR ${CMAKE_CURRENT_BINARY_DIR}/bayou_widths)
+    add_custom_command(OUTPUT ${BAYOU_WIDTHS_DIR}/native/game.hpp ${BAYOU_WIDTHS_DIR}/widths/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/widths/tsconfig.json
+            --out-dir ${BAYOU_WIDTHS_DIR}/native
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/widths/tsconfig.json
+            --out-dir ${BAYOU_WIDTHS_DIR}/widths
+        DEPENDS bayou_game_package ${bayou_build_sources} ../ts/native/widths/tsconfig.json
+        VERBATIM)
+    add_custom_target(bayou_widths_packages
+        DEPENDS ${BAYOU_WIDTHS_DIR}/native/game.hpp ${BAYOU_WIDTHS_DIR}/widths/package.bin)
+    add_executable(bayou_widths_tests bayou_widths_tests.cpp)
+    add_dependencies(bayou_widths_tests bayou_widths_packages)
+    target_include_directories(bayou_widths_tests PRIVATE ${BAYOU_WIDTHS_DIR}/native)
+    target_link_libraries(bayou_widths_tests PRIVATE tet_runtime)
+    add_test(NAME bayou_widths_tests COMMAND bayou_widths_tests ${BAYOU_WIDTHS_DIR})
+
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)

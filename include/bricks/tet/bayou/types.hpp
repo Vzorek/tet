@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/limits.hpp"
+#include "bricks/tet/device_id.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ struct Placement {
 };
 
 /// The value at `at` in `state`.
-inline std::uint64_t load_value(std::span<const std::uint8_t> state, Placement at) {
+constexpr std::uint64_t load_value(std::span<const std::uint8_t> state, Placement at) {
     std::uint64_t value = 0;
     for (std::size_t i = at.width; i-- > 0;)
         value = value << 8 | state[std::size_t{at.offset} + i];
@@ -33,7 +34,7 @@ inline std::uint64_t load_value(std::span<const std::uint8_t> state, Placement a
 }
 
 /// Writes `value` at `at` in `state`; false, and nothing written, if it does not fit the width.
-inline bool store_value(std::span<std::uint8_t> state, Placement at, std::uint64_t value) {
+constexpr bool store_value(std::span<std::uint8_t> state, Placement at, std::uint64_t value) {
     if (at.width < 8 && value >> (8 * at.width) != 0)
         return false;
 
@@ -133,15 +134,17 @@ struct ExecutionContext {
     /// Committed as skipped (`Commit::discarded`), executed only by an application that keeps final parts.
     bool discarded = false;
     std::uint32_t epoch = 0;
-    std::uint32_t origin_identity = 0;
-    std::uint32_t owner_identity = 0;
+    /// The device that made the event and the one whose state it changes: a full root's histories number them in the
+    /// run (the root 1, owners from 2); a partial root's devices and a host's cards use their 6-byte ids.
+    DeviceId origin_identity = 0;
+    DeviceId owner_identity = 0;
     /// Partial-root runtime, by state field: the units the device's open transactions reserve to give, which its own
     /// rules may not spend, and the room they reserve for units to come, which its own rules may not fill
     /// (tet/docs/neighborhood-interactions.md#the-transaction-protocol). Empty: none.
     std::span<const std::uint32_t> outgoing{};
     std::span<const std::uint32_t> incoming{};
     /// Partial-root runtime: in a transaction's rules, the other side's id (`counterpart` in the rules); else 0.
-    std::uint32_t counterpart = 0;
+    DeviceId counterpart = 0;
 };
 
 struct Watermark {

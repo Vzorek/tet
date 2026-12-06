@@ -17,20 +17,26 @@ export const partialFrames = {
   eventFixedBytes: 2,
   /** Journal record `L`: u8 kind, varint number (5), u8 type, varint game time (5), for a reaction's schedule. */
   reactionFixedBytes: 12,
-  /** A request alone in a `0xc1` uplink frame: tag, run, owner, first sequence, u8 count, u8 length, u8 type. */
-  requestFixedBytes: 16,
-  /** A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, owner, sequence, digest, two counts. */
-  beaconFixedBytes: 19,
   /**
-   * A `0xc5` offers frame with one offer: tag, run, sender, u8 count (9); responder, transaction sequence, u8 type,
-   * give-up time, u8 data count (14).
+   * A request alone in a `0xc1` uplink frame: tag, run, the device's 6-byte id, first sequence, u8 count, u8 length,
+   * u8 type.
    */
-  offerFixedBytes: 23,
+  requestFixedBytes: 20,
   /**
-   * The responder's journal record `A`: u8 kind, initiator, transaction sequence, u8 type, the offer's give-up time,
-   * u8 verdict, its own give-up time; then the data and the physical values its rule read.
+   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, the 6-byte id, sequence, digest, two
+   * counts.
    */
-  answerRecordFixedBytes: 20,
+  beaconFixedBytes: 23,
+  /**
+   * A `0xc5` offers frame with one offer: tag, run, the sender's 6-byte id, u8 count (13); the responder's 6-byte id,
+   * transaction sequence, u8 type, give-up time, u8 data count (18).
+   */
+  offerFixedBytes: 31,
+  /**
+   * The responder's journal record `A`: u8 kind, the initiator's 6-byte id, transaction sequence, u8 type, the offer's
+   * give-up time, u8 verdict, its own give-up time; then the data and the physical values its rule read.
+   */
+  answerRecordFixedBytes: 24,
   /** A transaction's data word or recorded physical value, at its worst. */
   transactionWordBytes: 5,
   /** A recorded game time is any u32. */

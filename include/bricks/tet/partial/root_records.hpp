@@ -41,6 +41,10 @@ class RootWriter {
         m_ok = m_ok && m_writer.number(value);
     }
 
+    void id(DeviceId value) {
+        m_ok = m_ok && m_writer.id(value);
+    }
+
     void count(std::size_t value) {
         byte(static_cast<std::uint8_t>(value));
 
@@ -82,6 +86,12 @@ class RootReader {
     std::uint32_t number() {
         std::uint32_t out = 0;
         m_ok = m_ok && m_reader.number(out);
+        return out;
+    }
+
+    DeviceId id() {
+        DeviceId out = 0;
+        m_ok = m_ok && m_reader.id(out);
         return out;
     }
 
@@ -130,7 +140,7 @@ struct RootRecord {
     static constexpr std::size_t max_bytes = 4000;
 
     std::uint8_t kind = request_kind;
-    std::uint32_t owner = 0;    ///< `Q` only.
+    DeviceId owner = 0;         ///< `Q` only: the device's 6-byte id.
     std::uint32_t sequence = 0; ///< `Q` only.
     std::uint8_t code = 0;      ///< The request type or the root event's code.
     std::vector<std::uint32_t> words{};
@@ -162,7 +172,7 @@ struct RootRecord {
         out.byte(kind);
 
         if (kind == request_kind) {
-            out.number(owner);
+            out.id(owner);
             out.number(sequence);
         }
 
@@ -195,7 +205,7 @@ struct RootRecord {
             throw std::runtime_error("unknown root journal record");
 
         if (out.kind == request_kind) {
-            out.owner = in.number();
+            out.owner = in.id();
             out.sequence = in.number();
         }
 
@@ -243,7 +253,7 @@ struct RootSnapshot {
     static constexpr std::uint8_t kind = 'P';
 
     std::vector<std::uint8_t> state{}; ///< The root class's state bytes, last in the record.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> owners{}; ///< Per owner, the last request sequence applied.
+    std::vector<std::pair<DeviceId, std::uint32_t>> owners{}; ///< Per device id, the last request sequence applied.
     std::vector<LvarRead> floors{};                                ///< Per LVar slot, the largest value read.
     std::uint32_t timeline_events = 0;
     std::uint32_t events = 0;  ///< Root events applied; seeds their random captures.
@@ -263,7 +273,7 @@ struct RootSnapshot {
         out.number(static_cast<std::uint32_t>(owners.size()));
 
         for (const auto& [owner, sequence] : owners) {
-            out.number(owner);
+            out.id(owner);
             out.number(sequence);
         }
 
@@ -293,12 +303,12 @@ struct RootSnapshot {
         RootSnapshot out;
         const auto owners = in.number();
 
-        // Each owner takes at least two bytes: a corrupt count is refused before anything is allocated for it.
-        if (owners > bytes.size() / 2)
+        // Each device takes at least seven bytes: a corrupt count is refused before anything is allocated for it.
+        if (owners > bytes.size() / 7)
             throw std::runtime_error("malformed root snapshot");
 
         for (std::uint32_t i = 0; i < owners; ++i) {
-            const auto owner = in.number();
+            const auto owner = in.id();
             out.owners.emplace_back(owner, in.number());
         }
 

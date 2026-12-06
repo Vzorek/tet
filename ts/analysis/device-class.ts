@@ -35,8 +35,6 @@ export const minTickPeriod = minScheduleDelay;
 export const defaultMaxMerge = 10_000;
 // Package v4 stores key names, labels and device type names as str8.
 const maxShortString = 255;
-/** The largest owner id a binding records: owner ids are a setup's positions by MAC plus two. */
-const maxOwner = 0xffff;
 /** The most legs and data words of one transaction; their escrow is a fixed record in RAM. */
 export const maxTransactionLegs = 4;
 export const maxTransactionData = 4;
@@ -1252,9 +1250,9 @@ export function readDeviceClasses(
       const range = rangeNode ? ranges.indexOf(expr.literal(rangeNode) as typeof ranges[number]) : ranges.length - 1;
       if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
       const where = options.get("where") ? conditions(options.get("where")!, bound, boundDefinition) : [];
-      // Its device id; until devices keep byte state and ids are 6 bytes, an owner id.
+      // Its 6-byte device id, recorded as two words: the low 32 bits, then the high 16.
       const owner: CaptureSlot = { list: false, descriptor: {
-        name: "id", code: 1, min: encounter ? 1 : 0, max: maxOwner, count: 1, payloadWord: 1, id: true,
+        name: "id", code: 1, min: 0, max: maxU32, count: 2, payloadWord: 1, id: true,
         observe: { kind: "neighbor", code: bound.classInfo!.code - 1, range, where },
       } };
       const captures: Binding = { call, slots: new Map([["id", owner]]), neighbor: { present: false } };
@@ -1275,8 +1273,11 @@ export function readDeviceClasses(
         const counter = "kind" in field && field.kind !== "flag";
         const low = "kind" in field ? 0 : field.min ?? 0;
         const high = flag ? 1 : counter ? maxU32 : (field as { max?: number }).max ?? maxU32;
+        // An advertisement carries words until layout stage L4; a 6-byte id does not fit one.
+        if (!("kind" in field) && field.codecKind === "device") {
+          fail(access, `"${name}" is a device id field: a neighbor advertises words until 6-byte values travel in frames.`);
+        }
         return extra(captures, `state.${name}`, { min: low, max: high,
-          ...("kind" in field || field.codecKind !== "device" ? {} : { id: true }),
           observe: { kind: "neighborValue", code: field.ownerClass! * 0x1_0000 + field.fieldCode!, of: owner.descriptor.code } });
       };
       return captures;
@@ -1371,11 +1372,13 @@ export function readDeviceClasses(
           continue;
         }
         if (specKind === "event.device") {
-          // A device id input, such as a card adapter's host; an owner id until layout stage L2 and identity I1a.
+          // A 6-byte device id input, such as a card adapter's host, as two words: the low 32 bits, then the high 16.
           if (kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
-          if (++elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
-          slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxOwner, count: 1,
-            id: true, payloadWord: ++inputWords } });
+          elements += 2;
+          if (elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
+          slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxU32, count: 2,
+            id: true, payloadWord: inputWords + 1 } });
+          inputWords += 2;
           continue;
         }
         const recorded = specKind === "event.u32" || specKind === "event.list";
@@ -1429,11 +1432,11 @@ export function readDeviceClasses(
       const code = deviceCode(node);
       if (code !== undefined) return { value: 0, valueField: code };
       const bound = captures?.resolve?.(node);
-      if (bound?.descriptor.id) return { value: 0, capture: bound.descriptor.code, element: 0 };
+      if (bound?.descriptor.id) return { value: 0, capture: bound.descriptor.code, element: 0, id: true };
       if (bound || fieldReference(node)) return;
       const slot = captures && (captures.matches ? captures.matches(owner) : owner === captures.call)
         ? captures.slots.get(node.name.text) : undefined;
-      if (slot?.descriptor.id) return { value: 0, capture: slot.descriptor.code, element: 0 };
+      if (slot?.descriptor.id) return { value: 0, capture: slot.descriptor.code, element: 0, id: true };
     }
 
     function deviceId(input: ts.Expression, captures: Binding | undefined): Operand {
@@ -1611,9 +1614,9 @@ export function readDeviceClasses(
             fail(guard, `${kind}() tests the neighbor binding registered on this event.`);
           }
           const owner = captures.slots.get("id")!.descriptor.code;
-          if (kind === "absent") return push({ source: "absent", code: owner, value: 0 });
+          if (kind === "absent") return push({ source: "absent", code: owner, value: 0, id: true });
           captures.neighbor.present = true;
-          return push({ source: "capture", code: owner, value: 1 });
+          return push({ source: "capture", code: owner, value: 1, id: true });
         }
         if (kind === "Stale.heardWithin") {
           const slot = captureSlot(memberOwner(guard), captures);

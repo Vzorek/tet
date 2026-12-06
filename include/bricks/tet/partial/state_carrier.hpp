@@ -48,14 +48,14 @@ class StateCarrier final : public Airtime::Source {
       public:
         virtual ~Directory() = default;
 
-        /// The owner whose resident has this MAC, if it plays in the run.
-        virtual std::optional<std::uint32_t> owner(std::uint64_t mac) const = 0;
+        /// The id of the resident with this MAC, its MAC itself, if it plays in the run.
+        virtual std::optional<DeviceId> owner(std::uint64_t mac) const = 0;
 
         /// The class index `owner` plays.
-        virtual std::optional<std::size_t> class_of(std::uint32_t owner) const = 0;
+        virtual std::optional<std::size_t> class_of(DeviceId owner) const = 0;
 
         /// The field code of state word `index` of `owner`'s class, if it is a neighborhood field.
-        virtual std::optional<std::uint32_t> neighborhood_code(std::uint32_t owner, std::uint8_t index) const = 0;
+        virtual std::optional<std::uint32_t> neighborhood_code(DeviceId owner, std::uint8_t index) const = 0;
 
         /// The declared minimum of neighborhood field `code`: what its max reads with nobody in reach.
         virtual std::uint32_t neighborhood_min(std::uint32_t) const {
@@ -69,7 +69,7 @@ class StateCarrier final : public Airtime::Source {
           m_advertise_ms(plan.advertise_ms), m_neighborhood(std::move(plan.neighbors)) {}
 
     /// Starts carrying for this resident as `owner` in `run`, with nothing known.
-    void open(std::uint32_t run, std::uint32_t owner) {
+    void open(std::uint32_t run, DeviceId owner) {
         close();
         m_run = run;
         m_owner = owner;
@@ -228,7 +228,7 @@ class StateCarrier final : public Airtime::Source {
     Neighborhood m_neighborhood;
     bool m_open = false;
     std::uint32_t m_run = 0;
-    std::uint32_t m_owner = 0;
+    DeviceId m_owner = 0;
     std::array<StateFrame::Value, StateFrame::max_values> m_beacon{};
     std::size_t m_beacon_count = 0;
     std::uint32_t m_sequence = 0;

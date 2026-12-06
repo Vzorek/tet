@@ -101,18 +101,18 @@ class Reads {
     /// The max or sum of neighborhood field `code` over the owners in reach, other than this device.
     virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const = 0;
 
-    /// The neighbor `query` binds: its owner id, or 0 if none matches.
-    virtual std::uint32_t neighbor(const NeighborQuery&) const {
+    /// The neighbor `query` binds: its 6-byte id, or 0 if none matches.
+    virtual DeviceId neighbor(const NeighborQuery&) const {
         return 0;
     }
 
     /// The value of field `code` that neighbor `owner` advertised last, or `absent` if it advertised none.
-    virtual std::uint32_t neighbor_value(std::uint32_t, std::uint32_t, std::uint32_t absent) const {
+    virtual std::uint32_t neighbor_value(DeviceId, std::uint32_t, std::uint32_t absent) const {
         return absent;
     }
 
     /// The game time at which this device last heard neighbor `owner`, if it knows.
-    virtual std::optional<std::uint32_t> heard(std::uint32_t) const {
+    virtual std::optional<std::uint32_t> heard(DeviceId) const {
         return std::nullopt;
     }
 
@@ -161,7 +161,7 @@ class Effects {
 
     /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data`; the
     /// event recorded `game_time`.
-    virtual void start(std::uint32_t, std::uint32_t, std::span<const std::uint32_t>, std::uint32_t) {}
+    virtual void start(std::uint32_t, DeviceId, std::span<const std::uint32_t>, std::uint32_t) {}
 };
 
 /**
@@ -483,16 +483,16 @@ class JsGame {
 
     /**
      * Value `index` of `state`, read at its width and offset: scalar field `index`, or past the fields own component
-     * `index - field_count()`, the order in which records and frames still carry values as words. An id field holds an
-     * owner id, which fits a word, until 6-byte ids
-     * (tet/docs/state-layout.md#l2-as-built-byte-state-words-at-the-edges).
+     * `index - field_count()`, the order in which records and frames still carry values as words. An id field's
+     * 6-byte id is cut to its low word here: rules read it whole (`operand`), and its range is its width
+     * (tet/docs/state-layout.md#ids-since-i1a).
      */
     std::uint32_t value(const State& state, std::size_t index) const {
         return static_cast<std::uint32_t>(load_value(state, placement(index)));
     }
 
     /// Writes value `index` of `state`; false, and nothing written, if `value` does not fit its width.
-    bool assign(State& state, std::size_t index, std::uint32_t value) const {
+    bool assign(State& state, std::size_t index, std::uint64_t value) const {
         return store_value(state, placement(index), value);
     }
 
@@ -952,8 +952,8 @@ class JsGame {
      * its binding is that neighbor, whichever is nearest, and its other reads come from `reads`. Nothing if `code` is
      * no such event or a read is out of its range.
      */
-    std::optional<Payload> encounter(std::uint32_t code, std::uint32_t owner, const State& state,
-                                     std::uint32_t game_time, const Reads& reads) const {
+    std::optional<Payload> encounter(std::uint32_t code, DeviceId owner, const State& state, std::uint32_t game_time,
+                                     const Reads& reads) const {
         if (m_abi != bayou_abi || code == 0 || code > m_event_count ||
             m_events[code - 1].encounter == Encounter::None)
             return std::nullopt;
@@ -1165,7 +1165,7 @@ class JsGame {
      * `out`: its binding is that neighbor, whichever is nearest, and its other reads and game time are recorded as for
      * any event. Nothing if `code` is no such event or a word is out of its range.
      */
-    std::optional<Call> encounter(std::uint32_t code, std::uint32_t owner, const State& state, std::uint32_t game_time,
+    std::optional<Call> encounter(std::uint32_t code, DeviceId owner, const State& state, std::uint32_t game_time,
                                   const Reads& reads, RecordWords out) const {
         if (code == 0 || code > m_event_count || m_events[code - 1].encounter == Encounter::None)
             return std::nullopt;
@@ -1395,7 +1395,7 @@ class JsGame {
     /// event reads.
     class Forced final : public Reads {
       public:
-        Forced(const Reads& base, std::uint32_t owner) : m_base(base), m_owner(owner) {}
+        Forced(const Reads& base, DeviceId owner) : m_base(base), m_owner(owner) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             return m_base.lvar(code, slot);
@@ -1405,15 +1405,15 @@ class JsGame {
             return m_base.neighborhood(aggregate, code);
         }
 
-        std::uint32_t neighbor(const NeighborQuery&) const override {
+        DeviceId neighbor(const NeighborQuery&) const override {
             return m_owner;
         }
 
-        std::uint32_t neighbor_value(std::uint32_t owner, std::uint32_t code, std::uint32_t absent) const override {
+        std::uint32_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
             return m_base.neighbor_value(owner, code, absent);
         }
 
-        std::optional<std::uint32_t> heard(std::uint32_t owner) const override {
+        std::optional<std::uint32_t> heard(DeviceId owner) const override {
             return m_base.heard(owner);
         }
 
@@ -1431,7 +1431,7 @@ class JsGame {
 
       private:
         const Reads& m_base;
-        std::uint32_t m_owner;
+        DeviceId m_owner;
     };
 
     /// One data element group of a request this class sends or a timeline event it emits, in capture-name order.
@@ -1542,6 +1542,14 @@ class JsGame {
             throw std::runtime_error("expected u32");
 
         return static_cast<std::uint32_t>(value);
+    }
+
+    /// A value a field takes: a word, or a 6-byte device id. One wider than the field fails the action when written.
+    static std::uint64_t id(double value) {
+        if (!std::isfinite(value) || value < 0 || value > 0x1p53 || std::floor(value) != value)
+            throw std::runtime_error("expected an integer");
+
+        return static_cast<std::uint64_t>(value);
     }
 
     void registration(Phase phase) const {
@@ -1803,9 +1811,9 @@ class JsGame {
                                         .payload_word = word(offset)};
             define_capture(capture);
         }));
-        // A one-word capture of the last event that its device records after the inputs of the
-        // `adapter` export, in word order: observe(event, code, min, max, kind, field code, slot field + 1 or 0,
-        // literal slot).
+        // A capture of the last event that its device records after the inputs of the `adapter` export, in word
+        // order, one word or a binding's two (a 6-byte id): observe(event, code, min, max, kind, field code, slot field
+        // + 1 or 0, literal slot).
         module.addExport("observe", ff.newFunction([this](double event, double code, double min, double max,
                                                           double kind, double field, double slot_field, double slot) {
             registration(Phase::Logic);
@@ -1832,10 +1840,11 @@ class JsGame {
                             word(slot)))
                 throw std::runtime_error("invalid recorded read descriptor");
 
+            const auto count = observation == static_cast<std::uint32_t>(Observation::Neighbor) ? 2u : 1u;
             define_capture({.code = word(code),
                             .min = word(min),
                             .max = word(max),
-                            .count = 1,
+                            .count = count,
                             .payload_word = static_cast<std::uint32_t>(operation.input_words + 1u)});
             m_observations[m_observation_count++] = {.capture = static_cast<std::uint16_t>(m_capture_count - 1),
                                                      .kind = static_cast<Observation>(observation),
@@ -1843,7 +1852,7 @@ class JsGame {
                                                      .where_begin = static_cast<std::uint16_t>(m_condition_count),
                                                      .code = word(field),
                                                      .slot = word(slot)};
-            ++operation.observed;
+            operation.observed += count;
         }));
         // A test of the last event's binding, the read registered last, on the bound neighbor's advertised value of
         // field `field`: where(event, field code, min, max).
@@ -2065,10 +2074,14 @@ class JsGame {
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
         }));
+        // A recorded device id: two words of a capture, its low 32 bits, then its high 16.
+        module.addExport("captureId", ff.newFunction([this](double code) {
+            return static_cast<double>(capture(word(code), 0) | DeviceId{capture(word(code), 1)} << 32);
+        }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
         // Device ids that are not recorded (tet/docs/state-layout.md#device-ids-as-values): the device's own, and in a
-        // transaction's rules the other side's. Until byte state an id is an owner id in a word.
+        // transaction's rules the other side's; 6-byte ids, exact in a double.
         module.addExport("self", ff.newFunction([this] { return static_cast<double>(m_context.owner_identity); }));
         module.addExport("counterpart",
                          ff.newFunction([this] { return static_cast<double>(m_context.counterpart); }));
@@ -2079,7 +2092,7 @@ class JsGame {
 
             return static_cast<double>(*m_game_time);
         }));
-        module.addExport("set", ff.newFunction([this](double code, double value) { set(word(code), word(value)); }));
+        module.addExport("set", ff.newFunction([this](double code, double value) { set(word(code), id(value)); }));
         module.addExport("add", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
@@ -2136,7 +2149,7 @@ class JsGame {
         }));
         // Partial-root runtime: a device's event starts transaction `type` with the neighbor `owner` it bound.
         module.addExport("start", ff.newFunction([this](double type, double owner, jac::Array data) {
-            start(word(type), word(owner), data);
+            start(word(type), id(owner), data);
         }));
     }
 
@@ -2158,7 +2171,7 @@ class JsGame {
     }
 
     /// A transaction the running event starts, its data checked against the side's ranges.
-    void start(std::uint32_t type, std::uint32_t owner, jac::Array data) {
+    void start(std::uint32_t type, DeviceId owner, jac::Array data) {
         if (!m_mutable || !m_effects || m_events[m_entry].entry != Entry::Event)
             throw std::runtime_error("a transaction starts only in a partial-root runtime event's action");
 
@@ -2328,12 +2341,11 @@ class JsGame {
         // In registration order: a binding before the values it reads, a read before the time it was heard.
         for (std::size_t i = 0; i < m_observation_count; ++i) {
             const auto& observation = m_observations[i];
-            const auto& descriptor = m_captures[observation.capture];
             if (observation.capture < event.capture_begin ||
                 observation.capture >= event.capture_begin + event.capture_count)
                 continue;
 
-            out[descriptor.payload_word - 1] = recorded(event, observation, state, game_time, reads, out);
+            record(event, observation, state, game_time, reads, out);
         }
 
         if (event.timed)
@@ -2383,15 +2395,33 @@ class JsGame {
                 observation.capture >= event.capture_begin + event.capture_count)
                 continue;
 
-            const auto index = m_captures[observation.capture].payload_word - 1;
-            words[index] = recorded(event, observation, state, game_time, *reads, RecordWords(words));
-            payload[index + 1] = words[index];
+            const auto& descriptor = m_captures[observation.capture];
+            record(event, observation, state, game_time, *reads, RecordWords(words));
+            std::copy_n(words.begin() + descriptor.payload_word - 1, descriptor.count,
+                        payload.begin() + descriptor.payload_word);
         }
 
         return true;
     }
 
-    /// The word a device records for one read of `event` as it creates it; `out` holds the words recorded before it.
+    /// Records one read of `event` in `out` as its device creates it: a binding's 6-byte id as two words, its low 32
+    /// bits then its high 16, any other read as one; `out` holds the words recorded before it.
+    void record(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
+                const Reads& reads, RecordWords out) const {
+        const auto at = m_captures[observation.capture].payload_word - 1;
+
+        if (observation.kind != Observation::Neighbor) {
+            out[at] = recorded(event, observation, state, game_time, reads, out);
+            return;
+        }
+
+        const auto id = reads.neighbor(query(observation));
+        out[at] = static_cast<std::uint32_t>(id);
+        out[at + 1] = static_cast<std::uint32_t>(id >> 32);
+    }
+
+    /// The word a device records for one read of `event` other than a binding; `out` holds the words recorded before
+    /// it.
     std::uint32_t recorded(const Event& event, const Read& observation, const State& state, std::uint32_t game_time,
                            const Reads& reads, RecordWords out) const {
         const auto& descriptor = m_captures[observation.capture];
@@ -2404,9 +2434,9 @@ class JsGame {
         case Observation::NeighborhoodSum:
             return reads.neighborhood(observation.kind, observation.code);
         case Observation::Neighbor:
-            return reads.neighbor(query(observation));
+            break; // Two words, which `record` writes.
         case Observation::NeighborValue: {
-            const auto owner = out[word_of(event, observation.slot) - 1];
+            const auto owner = id_of(event, observation.slot, out);
             return owner ? reads.neighbor_value(owner, observation.code, descriptor.min) : descriptor.min;
         }
         case Observation::Physical:
@@ -2420,13 +2450,13 @@ class JsGame {
         // When the value of another read was heard: a binding's neighbor, or the one heard longest ago of those an
         // aggregate covers. With nobody, and never later than, the event's own game time.
         const auto& timed = *read_of(event, observation.slot);
-        const auto value = out[word_of(event, observation.slot) - 1];
+        const auto bound = timed.kind == Observation::Neighbor ? id_of(event, observation.slot, out) : DeviceId{0};
 
         // A global value carries its owner's game time at publishing; one never heard is as old as the game.
         if (timed.kind == Observation::Global)
             return std::min(reads.heard(Observation::Global, timed.code).value_or(0), game_time);
 
-        const auto heard = timed.kind == Observation::Neighbor ? (value ? reads.heard(value) : std::nullopt)
+        const auto heard = timed.kind == Observation::Neighbor ? (bound ? reads.heard(bound) : std::nullopt)
                                                                : reads.heard(timed.kind, timed.code);
         return std::min(heard.value_or(game_time), game_time);
     }
@@ -2447,6 +2477,12 @@ class JsGame {
     /// The recorded word of `event`'s capture with code `capture` (one-based), which a valid read names.
     std::uint32_t word_of(const Event& event, std::uint32_t capture) const {
         return m_captures[read_of(event, capture)->capture].payload_word;
+    }
+
+    /// The 6-byte id that `event`'s binding with capture code `capture` recorded in `out`: its low word, then its high.
+    DeviceId id_of(const Event& event, std::uint32_t capture, RecordWords out) const {
+        const auto at = word_of(event, capture) - 1;
+        return out[at] | DeviceId{out[at + 1]} << 32;
     }
 
     /// The first neighbor binding of `event`, if it has one.
@@ -2626,12 +2662,12 @@ class JsGame {
         return value(*m_state, index);
     }
 
-    /// Field `index` before the running event, as its guards and operands read it.
-    std::uint32_t operand(std::uint32_t index) const {
+    /// Field `index` before the running event, as its guards and operands read it; an id field's whole 6-byte id.
+    std::uint64_t operand(std::uint32_t index) const {
         if (!m_before || index >= m_field_count)
             throw std::runtime_error("field read outside invocation or bounds");
 
-        return value(*m_before, index);
+        return load_value(*m_before, placement(index));
     }
 
     /// The units of field `index` the device's open transactions reserve to give: its own rules may not spend them.
@@ -2644,7 +2680,7 @@ class JsGame {
         return index < m_context.incoming.size() ? m_context.incoming[index] : 0;
     }
 
-    void set(std::uint32_t index, std::uint32_t value) {
+    void set(std::uint32_t index, std::uint64_t value) {
         if (!m_mutable || !m_state || index >= m_field_count || m_fields[index].readonly)
             throw std::runtime_error("field mutation outside action or immutable info");
 

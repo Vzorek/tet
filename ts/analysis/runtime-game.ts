@@ -123,8 +123,9 @@ function placed(layout: Layout, index: number): readonly [number, number] {
 function ids(game: NativeGame): string {
   const operands = [...game.predicates, ...game.operations.flatMap(item => item.apply), ...(game.reactions ?? []).flatMap(item => item.apply),
     ...(game.requests ?? []).flatMap(item => item.apply), ...transactionRules(game).flatMap(item => item.apply)];
+  const recorded = operands.some(item => item.id) || (game.transactions ?? []).some(part => part.role === "initiator");
   return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
-    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}`;
+    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}${recorded ? ", captureId: api.captureId" : ""}`;
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -276,7 +277,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order.
     if (entry.start) {
-      lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(operand).join(", ")}]);`);
+      lines.push(`      n.start(${entry.start.code}, n.captureId(${entry.start.owner}), [${entry.start.args.map(operand).join(", ")}]);`);
     }
     lines.push('      return true;');
   }
@@ -314,9 +315,9 @@ function slotOperand(slot: Operand | undefined): string {
 function partialGuard(predicate: Predicate): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
-    case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
+    case "capture": return `${tested(predicate)} >= ${operand(predicate)}`;
     case "captureAtMost": return `n.capture(${predicate.code}, 0) <= ${operand(predicate)}`;
-    case "absent": return `n.capture(${predicate.code}, 0) === 0`;
+    case "absent": return `${tested(predicate)} === 0`;
     // A device id field holds, or does not hold, an id (0: none); ids are only ever compared for equality.
     case "equal": return `n.read(${predicate.code - 1}) === ${operand(predicate)}`;
     case "differs": return `n.read(${predicate.code - 1}) !== ${operand(predicate)}`;
@@ -346,9 +347,14 @@ function guard(predicate: Predicate): string {
   return `n.read(${predicate.code - 1}) >= ${operand(predicate)}`;
 }
 
+/** The capture a `capture` or `absent` predicate tests: a word, or a binding's 6-byte id. */
+function tested(predicate: Predicate): string {
+  return predicate.id ? `n.captureId(${predicate.code})` : `n.capture(${predicate.code}, 0)`;
+}
+
 function operand(item: Operand): string {
   if (item.valueField) return `n.read(${item.valueField - 1})`;
-  if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
+  if (item.capture) return item.id ? `n.captureId(${item.capture})` : `n.capture(${item.capture}, ${item.element ?? 0})`;
   if (item.self) return "n.self()";
   if (item.counterpart) return "n.counterpart()";
   return String(item.value);

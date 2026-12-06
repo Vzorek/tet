@@ -243,7 +243,7 @@ class Field {
 };
 
 std::uint32_t field_value(const State& state, std::uint32_t code) {
-    return state[code - 1];
+    return static_cast<std::uint32_t>(generated::field_value(state, code));
 }
 
 void run_game(std::chrono::milliseconds delay, bool reverse_tick_order) {
@@ -293,7 +293,7 @@ void run_game(std::chrono::milliseconds delay, bool reverse_tick_order) {
     field.run(190);
 
     const auto expected_progress = bayou::Progress<2>{.received = {2, 2}, .committed = 4, .sealed = {12, 12}};
-    const auto expected_state = State{1, 1, 0};
+    const auto expected_state = generated::game.state({1, 1, 0});
     for (auto* resident : {&authority, &follower}) {
         require(resident->replica->progress() == expected_progress,
                 "operations, authority commits and origin seals converge");

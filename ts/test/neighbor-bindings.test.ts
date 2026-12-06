@@ -79,10 +79,11 @@ player.registerEvent("look", any, absent(any), player.state.seen.clear());`));
   const draw = operation(games!, "draw");
   assert.equal(draw.timed, true, "heardWithin reads the event's game time");
   assert.deepEqual(draw.captures!.map(({ name, code, min, max, payloadWord, observe }) => ({ name, code, min, max, payloadWord, observe })), [
-    { name: "id", code: 1, min: 0, max: 0xffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
+    // The 6-byte id takes two words, its low 32 bits then its high 16.
+    { name: "id", code: 1, min: 0, max: 0xffff_ffff, payloadWord: 1, observe: { kind: "neighbor", code: 0, range: 1,
       where: [{ code: 0x1_0002, min: 1, max: 0xffff_ffff }, { code: 0x1_0001, min: 0, max: 50 }] } },
-    { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 2, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
-    { name: "id__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 3, observe: { kind: "heard", code: 0, of: 1 } },
+    { name: "state.level", code: 2, min: 0, max: 100, payloadWord: 3, observe: { kind: "neighborValue", code: 0x1_0001, of: 1 } },
+    { name: "id__heard", code: 3, min: 0, max: 0xffff_ffff, payloadWord: 4, observe: { kind: "heard", code: 0, of: 1 } },
   ]);
   const look = operation(games!, "look");
   assert.equal(look.timed, undefined, "no time word without heardWithin");
@@ -90,10 +91,10 @@ player.registerEvent("look", any, absent(any), player.state.seen.clear());`));
 
   // The generated logic: the binding with its tests, the bound value and the heard time, then the guards.
   const source = partialGameSource(player(games!), []);
-  assert.match(source, /api\.observe\(1, 1, 0, 65535, 4, 0, 0, 1\);\n {2}api\.where\(1, 65538, 1, 4294967295\);\n {2}api\.where\(1, 65537, 0, 50\);/);
+  assert.match(source, /api\.observe\(1, 1, 0, 4294967295, 4, 0, 0, 1\);\n {2}api\.where\(1, 65538, 1, 4294967295\);\n {2}api\.where\(1, 65537, 0, 50\);/);
   assert.match(source, /api\.observe\(1, 2, 0, 100, 5, 65537, 0, 1\);\n {2}api\.observe\(1, 3, 0, 4294967295, 6, 0, 0, 1\);\n {2}api\.recordTime\(1\);/);
-  assert.match(source, /return n\.capture\(1, 0\) >= 1 && n\.eventTime\(\) <= n\.capture\(3, 0\) \+ 3000;/);
-  assert.match(source, /return n\.capture\(1, 0\) === 0;/);
+  assert.match(source, /return n\.captureId\(1\) >= 1 && n\.eventTime\(\) <= n\.capture\(3, 0\) \+ 3000;/);
+  assert.match(source, /return n\.captureId\(1\) === 0;/);
 
   // Binding a class makes the binder listen to it, and so the bound class advertise.
   const plan = neighborhoodPlan(games!);
@@ -121,7 +122,8 @@ player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.cha
   const arrive = operation(games!, "arrive");
   assert.equal(arrive.encounter, "enter");
   assert.equal(operation(games!, "depart").encounter, "leave");
-  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.observe!.range], [1, 0], "always bound: an id at least 1");
+  // Always bound, though one word of a 6-byte id may be 0.
+  assert.deepEqual([arrive.captures![0]!.min, arrive.captures![0]!.count, arrive.captures![0]!.observe!.range], [0, 2, 0]);
   assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
 });
 
@@ -161,14 +163,15 @@ test("the frame-size check counts a binding's words", async () => {
   const { games, errors } = await read(game(`const ch = neighbor(charger);
 player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(1000)), player.state.charge.add(ch.state.level));`));
   assert.deepEqual(errors, []);
-  // The owner (3 bytes at 0xffff), the level (1 at 100), the heard time (5) and the game time (5), after 2 fixed bytes.
+  // The 6-byte id (two words, 5 bytes each at their widest), the level (1 at 100), the heard time (5) and the game time
+  // (5), after 2 fixed bytes.
   assert.deepEqual(frameProblems(games!, "partial"), []);
   const draw = operation(games!, "draw");
   const wide = { ...draw.captures![1]!, max: 0xffff_ffff };
-  // 287 more u32 values (5 bytes each) are 1,449 bytes of words: four over the frame.
+  // 287 more u32 values (5 bytes each) are 1,456 bytes of words: eleven over the frame.
   draw.captures = [...draw.captures!, ...Array.from({ length: 287 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
   assert.deepEqual(frameProblems(games!, "partial").map(item => item.message),
-    ["Event player.draw in its journal record may take 1451 bytes (2 fixed + 1449 for inputs, recorded reads and game time); " +
+    ["Event player.draw in its journal record may take 1458 bytes (2 fixed + 1456 for inputs, recorded reads and game time); " +
       "one radio frame holds 1447."]);
 });
 

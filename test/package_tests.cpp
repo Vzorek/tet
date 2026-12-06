@@ -598,16 +598,17 @@ void partial_header() {
 
     require(validate_setup(index, setup, root, seen).empty(), "301 devices are a valid setup");
 
-    // Players that answer each other's transactions: 99 fit a device's transaction tables, 120 do not.
+    // Players that answer each other's transactions: 60 fit a device's transaction tables, 61 do not (99 and 100 before
+    // 6-byte ids: an escrow names two, a resolved entry one).
     spec.classes[0].advertises = PackageIndex::Advertising{.period_ms = 1000, .values = 1};
     spec.classes[0].hears = {{.class_index = 0, .leave_ms = 4000}};
     spec.classes[0].initiators = 1;
     const auto responding = decode_package_index(test::encode_package(spec));
-    setup.entries.resize(1 + 120);
+    setup.entries.resize(1 + 61);
     const auto problems = validate_setup(responding, setup, root, seen);
-    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "120 initiators do not");
-    setup.entries.resize(1 + 99);
-    require(validate_setup(responding, setup, root, seen).empty(), "99 initiators fit");
+    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "61 initiators do not");
+    setup.entries.resize(1 + 60);
+    require(validate_setup(responding, setup, root, seen).empty(), "60 initiators fit");
 }
 
 int main(int argc, char** argv) {

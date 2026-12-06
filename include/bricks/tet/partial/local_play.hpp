@@ -93,12 +93,12 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /**
-     * Starts this device's play in `run` as `owner`, from the journal's current run (whose `S` is durable): replays its
-     * records, or starts from the class's initial state. Opens the carrier and the outbox, which then holds the run's
-     * unsynced requests. It may run again, as `RootPlay::open` does: everything is rebuilt from the
-     * journal's current run, the same run (the same play) or a new one after a session switch (a fresh play).
+     * Starts this device's play in `run` as the device with 6-byte id `owner`, from the journal's current run (whose
+     * `S` is durable): replays its records, or starts from the class's initial state. Opens the carrier and the outbox,
+     * which then holds the run's unsynced requests. It may run again, as `RootPlay::open` does: everything is rebuilt
+     * from the journal's current run, the same run (the same play) or a new one after a session switch (a fresh play).
      */
-    void open(std::uint32_t run, std::uint32_t owner, const bayou::SetupContext& setup = {},
+    void open(std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
               std::span<const bayou::SetupEntry> external = {}) {
         m_run = run;
         m_owner = owner;
@@ -325,7 +325,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * initiator's), and on accept this side's legs are reserved, the initiator's credited and the rule's action run;
      * only then is the answer owed. Applied when an `A` record was journaled.
      */
-    Result offer(std::uint32_t initiator, std::size_t initiator_class, const OfferFrame::Offer& offer,
+    Result offer(DeviceId initiator, std::size_t initiator_class, const OfferFrame::Offer& offer,
                  bayou::DeviceTime time) {
         const auto* side = m_game.transaction(offer.type, Role::Responder);
 
@@ -423,7 +423,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * responder's legs, else abandoned. To this device's escrow as a responder: confirm closes it (`F`), abandoned
      * settles it by its mode. Applied when a record was journaled.
      */
-    Result answer(std::uint32_t sender, const AnswerFrame::Answer& answer, bayou::DeviceTime time) {
+    Result answer(DeviceId sender, const AnswerFrame::Answer& answer, bayou::DeviceTime time) {
         if (answer.counterpart != m_owner || sender == m_owner)
             return Result::Ignored;
 
@@ -573,7 +573,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// A transaction an event starts: its type, the neighbor, its data and the event's game time.
     struct Start {
         std::uint32_t type = 0;
-        std::uint32_t owner = 0;
+        DeviceId owner = 0;
         std::uint32_t game_time = 0;
         std::uint8_t data_count = 0;
         std::array<std::uint32_t, bayou::device_limits::transaction_data_words> data{};
@@ -608,7 +608,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
 
         /// One transaction per event: a second overflows it.
-        void start(std::uint32_t type, std::uint32_t owner, std::span<const std::uint32_t> data,
+        void start(std::uint32_t type, DeviceId owner, std::span<const std::uint32_t> data,
                    std::uint32_t game_time) override {
             if (started || data.size() > Start{}.data.size()) {
                 overflow = true;
@@ -669,7 +669,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     StateCarrier& m_carrier;
     Outbox& m_outbox;
     std::uint32_t m_run = 0;
-    std::uint32_t m_owner = 0;
+    DeviceId m_owner = 0;
     State m_state{};
     Reserve m_reserved; ///< What its open escrows reserve (`reservations`), kept as each record applies.
     std::uint32_t m_sequence = 1;
@@ -689,7 +689,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     std::vector<TransactionReport> m_reports; ///< Endings to report, waiting for room in the outbox.
 
     /// Makes `onEnter` or `onLeave` event `code` for neighbor `owner`.
-    void encounter(std::uint32_t code, std::uint32_t owner, bayou::DeviceTime time) {
+    void encounter(std::uint32_t code, DeviceId owner, bayou::DeviceTime time) {
         Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
@@ -714,8 +714,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /// The context of a rule run while `reserved` is reserved: units it may not spend, room it may not fill.
-    bayou::ExecutionContext context(const Reserve& reserved, std::uint32_t ahead = 0,
-                                    std::uint32_t counterpart = 0) const {
+    bayou::ExecutionContext context(const Reserve& reserved, std::uint32_t ahead = 0, DeviceId counterpart = 0) const {
         return {.id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = m_sequence + ahead},
                 .epoch = m_run,
                 .origin_identity = m_owner,
@@ -982,7 +981,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     }
 
     /// Whether the responder's rule `call` lets the offer in: its guard, on the state before the legs move.
-    bool admits(const Game::Call& call, Live& reads, std::uint32_t initiator) {
+    bool admits(const Game::Call& call, Live& reads, DeviceId initiator) {
         auto probe = m_state;
         m_staged.reset();
         return m_game.execute(probe, call, context(m_reserved, 0, initiator), reads, m_staged, Game::Phases::Guard) ==
@@ -992,7 +991,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     /// Runs the responder's rule's action on `state`, after the legs moved, with `reserved` reserved: false if it broke
     /// a bound or spent reserved units.
     bool act(State& state, const Reserve& reserved, const Game::Call& call, const bayou::Reads& reads,
-             std::uint32_t initiator) {
+             DeviceId initiator) {
         m_staged.reset();
         const auto applied = m_game.execute(state, call, context(reserved, 0, initiator), reads, m_staged,
                                             Game::Phases::Action) ==
@@ -1764,7 +1763,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         replay(Role::Responder, close.initiator, close.sequence, close.ending, boot);
     }
 
-    void replay(Role role, std::uint32_t initiator, std::uint32_t sequence, Ending ending, Boot& boot) {
+    void replay(Role role, DeviceId initiator, std::uint32_t sequence, Ending ending, Boot& boot) {
         const auto* open = m_book.find(role, initiator, sequence);
 
         if (!open)

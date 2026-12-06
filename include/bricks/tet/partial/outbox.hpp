@@ -72,7 +72,7 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
      * Starts a run for `owner`; `made` and `acked` are the request sequences the journal holds. Acknowledged requests
      * that carry a handle are marked synced in `journal`.
      */
-    void open(std::uint32_t run, std::uint32_t owner, std::uint32_t made = 0, std::uint32_t acked = 0,
+    void open(std::uint32_t run, DeviceId owner, std::uint32_t made = 0, std::uint32_t acked = 0,
               BasicDeviceJournal<Log>* journal = nullptr) {
         m_journal = journal;
         m_made = made;

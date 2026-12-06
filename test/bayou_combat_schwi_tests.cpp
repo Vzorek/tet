@@ -35,7 +35,7 @@ static_assert(Scheduler::max_packet_bytes <= Router::max_payload_size);
 static_assert(Scheduler::max_packet_bytes <= bayou::max_datagram_bytes);
 
 std::uint32_t value(const State& state, std::uint32_t field) {
-    return state[field - 1];
+    return static_cast<std::uint32_t>(generated::field_value(state, field));
 }
 
 // Local presentation only: no clock-dependent replay, extra writes or radio

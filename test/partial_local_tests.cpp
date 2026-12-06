@@ -217,15 +217,15 @@ const std::array slots{
 
 /// Residents' MACs are their owner ids; class 1 (player) is owners 1–8, whose word 1 is `carrying`.
 struct Setup final : partial::StateCarrier::Directory {
-    std::optional<std::uint32_t> owner(std::uint64_t mac) const override {
-        return mac >= 1 && mac <= 8 ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(mac)) : std::nullopt;
+    std::optional<bricks::tet::DeviceId> owner(std::uint64_t mac) const override {
+        return mac >= 1 && mac <= 8 ? std::optional(mac) : std::nullopt;
     }
 
-    std::optional<std::size_t> class_of(std::uint32_t) const override {
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
         return 0;
     }
 
-    std::optional<std::uint32_t> neighborhood_code(std::uint32_t, std::uint8_t index) const override {
+    std::optional<std::uint32_t> neighborhood_code(bricks::tet::DeviceId, std::uint8_t index) const override {
         return index == Carrying ? std::optional<std::uint32_t>(65538) : std::nullopt;
     }
 };
