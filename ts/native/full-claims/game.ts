@@ -4,7 +4,8 @@ import { definePackage, DeviceClass, object, local, environment, event, all, seq
 // is a stable event of its own history that adds to the `claims` LVar. The organizer calls a round at the referee with a
 // root event, which reads that LVar: once the player devices have claimed three times in all, each call counts a round and
 // pushes a timeline event every device. Each device's reaction to the timeline event is an operation of its own history. A game with a full root has no
-// requests: they are partial-root only.
+// requests: they are partial-root only. remoteReconciliation is "always": the game covers a root class
+// beside Bayou histories, which only "always" keeps (tet/docs/neighborhood-interactions.md#remote-reconciliation).
 export const referee = new DeviceClass("referee", {
   state: object({
     claims: environment.GCounter(),
@@ -26,5 +27,5 @@ export const player = new DeviceClass("player", {
 player.registerEvent("claim", referee.state.claims.add(1));
 player.on(round, player.state.heard.atMost(999), sequence(player.state.heard.add(1), player.state.last.set(round.data.n)));
 
-export default definePackage({ classes: [referee, player], root: "full",
+export default definePackage({ classes: [referee, player], root: "full", remoteReconciliation: "always",
   adapters: { player: { generic: "./player-generic.ts" }, referee: { generic: "./referee-generic.ts" } } });

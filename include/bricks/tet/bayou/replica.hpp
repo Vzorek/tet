@@ -101,8 +101,6 @@ class Replica {
     using ArchiveLookup = bool (*)(void*, OperationId, OperationType&);
     /// Authority: whether to skip an operation in the committed history; empty while it cannot decide yet.
     using Discard = std::optional<bool> (*)(void*, const OperationType&, TimePoint now);
-    /// Authority: whether an operation's tentative part fails on the committed state it is committed onto.
-    using Judge = bool (*)(void*, const State&, const OperationType&, const ExecutionContext&);
 
     /** Bind exact historical lookup from the trusted full archive, when available. */
     void bind_archive_lookup(ArchiveLookup lookup, void* context) {
@@ -117,15 +115,6 @@ class Replica {
     void bind_discard(Discard discard, void* context) {
         m_discard = discard;
         m_discard_context = context;
-    }
-
-    /**
-     * Authority: judge each operation it commits and does not skip, on the committed state, and mark its commit
-     * `dropped` when its tentative part fails there; see tet/docs/neighborhood-interactions.md#local-effects-are-final.
-     */
-    void bind_judge(Judge judge, void* context) {
-        m_judge = judge;
-        m_judge_context = context;
     }
 
     /**
@@ -314,8 +303,7 @@ class Replica {
             return std::nullopt;
 
         const auto& entry = m_records[m_commits[position - compacted_count()]];
-        return Commit{
-            .position = position, .id = entry.operation.id, .discarded = entry.discarded, .dropped = entry.dropped};
+        return Commit{.position = position, .id = entry.operation.id, .discarded = entry.discarded};
     }
 
     /// Whether a retained operation was committed as skipped.
@@ -571,10 +559,6 @@ class Replica {
                 next.discarded = *skip && operation.stable.authorization == Authorization::None;
             }
 
-            if (m_judge && !next.discarded)
-                next.dropped = m_judge(m_judge_context, m_committed_state, operation,
-                                       execution_context(operation, order_key(operation) < m_greatest_commit));
-
             const auto result = accept_commit(next, now, false);
             if (result == Result::Applied && accepted)
                 *accepted = next;
@@ -607,8 +591,7 @@ class Replica {
                 const auto& entry = m_records[m_commits[admitted.index]];
                 const Commit commit{.position = compacted_count() + admitted.index,
                                     .id = entry.operation.id,
-                                    .discarded = entry.discarded,
-                                    .dropped = entry.dropped};
+                                    .discarded = entry.discarded};
                 if (!visit(RecordType{commit}, admitted.now))
                     return false;
 
@@ -830,7 +813,6 @@ class Replica {
         bool ready : 1 = false;
         bool committed : 1 = false;
         bool discarded : 1 = false; ///< Committed as skipped: never executed in the committed history.
-        bool dropped : 1 = false;   ///< Committed with its tentative part failed: final part and merge only.
         bool stable : 1 = false;
         // Resolve immutable archive evidence before persistence so ledger growth uses RAM only.
         bool archived_stable_proof : 1 = false;
@@ -854,8 +836,6 @@ class Replica {
     void* m_archive_context = nullptr;
     Discard m_discard = nullptr;
     void* m_discard_context = nullptr;
-    Judge m_judge = nullptr;
-    void* m_judge_context = nullptr;
     std::array<Entry, Capacity> m_records{};
     std::array<Index, Capacity> m_commits{};
     std::array<Watermark, SealCapacity> m_seals{};
@@ -1220,14 +1200,11 @@ class Replica {
                 .owner_identity = m_app.owner_scoped ? m_epoch.members.back() : 0};
     }
 
-    /// Execute one operation in place. Late against `greatest`, the greatest committed operation; `commit` gives the
-    /// authority's verdict on a committed one.
-    void execute(State& state, const OperationType& operation, OrderKey greatest, const Commit* commit = nullptr) const {
+    /// Execute one operation in place. Late against `greatest`, the greatest committed operation.
+    void execute(State& state, const OperationType& operation, OrderKey greatest) const {
         ++m_executions;
         const bool late = order_key(operation) < greatest;
         auto context = execution_context(operation, late);
-        context.dropped = commit && commit->dropped;
-        context.discarded = commit && commit->discarded;
         const bool passes = !m_app.check || m_app.check(state, operation.payload, context);
         if (m_app.reconcile && (late || !passes)) {
             if (!late)
@@ -1625,16 +1602,15 @@ class Replica {
         const auto greatest = std::max(m_greatest_commit, key);
         const bool first = next_tentative(std::nullopt) == index;
         const bool only = first && !next_tentative(key);
-        const bool view_stands = first && !commit.discarded && !commit.dropped;
-        const bool executes = !commit.discarded || m_app.keeps_final;
+        const bool view_stands = first && !commit.discarded;
 
         std::optional<State> state;
-        if (executes) {
+        if (!commit.discarded) {
             if (view_stands && only && !m_rebuild) {
                 state = m_view;
             } else {
                 state = m_committed_state;
-                execute(*state, entry.operation, m_greatest_commit, &commit);
+                execute(*state, entry.operation, m_greatest_commit);
             }
         }
 
@@ -1646,7 +1622,6 @@ class Replica {
             .now = now, .index = static_cast<Index>(m_commit_size), .kind = Kind::Commit};
         m_records[*index].committed = true;
         m_records[*index].discarded = commit.discarded;
-        m_records[*index].dropped = commit.dropped;
         m_commits[m_commit_size++] = *index;
         m_greatest_commit = greatest;
         if (state)

@@ -260,14 +260,17 @@ pack.registerEvent("buy", other, present(other), sale.start(other));`, `onPart: 
   assert.deepEqual(wrong, []);
 });
 
-test("guests and games with a full root have no transactions yet", async () => {
+test("guests have no transactions yet; a game with a full root in the default mode has them", async () => {
   const guest = game(`export const card = new DeviceClass("card", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) },
   { guest: { hosts: ["charger"] } });
 export const t = transaction("t", { initiator: card, responder: charger, onPart: "loss" });
 t.move(card.state.n, charger.state.till, 1);`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
   const { errors } = await read(guest);
   assert.match(errors.join("\n"), /Guest class "card" cannot take part in a transaction yet/);
-  assert.match(await refused(sale(buy), `, root: "full"`), /1003 Transaction "sale" \(transactions in games with a full root are not built yet\) needs a game with a partial root/);
+  // Only the sale's requests to the root are refused under a full root.
+  const full = await refused(sale(buy), `, root: "full"`);
+  assert.match(full, /1003 A request type needs a game with a partial root/);
+  assert.doesNotMatch(full, /Transaction "sale"/);
 });
 
 test("the offer and the responder's A record must fit one frame", () => {

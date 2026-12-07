@@ -123,6 +123,10 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   // partial-root only, refused while reading the classes. The native reference backend emits neither.
   const runtime = options.backend === "runtime";
   const partial = classes?.[0]?.package?.kind === "partial" && runtime;
+  // A game with a full root in the default mode is built for `LocalPlay`: ABI 2 classes with global fields
+  // (tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox). Only "always" stays on Bayou histories.
+  const local = partial || (runtime && classes?.[0]?.package?.kind === "full" &&
+    (classes[0].package.remoteReconciliation ?? "never") === "never");
   const unbuilt = (classes ?? []).map(runtime ? fullRootConstruct : partialRuntimeConstruct).find(item => item);
   if (unbuilt && !partial) {
     const message = `${unbuilt.message} ${runtime
@@ -154,7 +158,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
     const requests = games.flatMap(g => g.requests ?? []);
-    const onPartial = (g: Game) => partial || isRootClass(g);
+    const onPartial = (g: Game) => local || isRootClass(g);
     const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
       ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
     if (limits.length) {
@@ -174,7 +178,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     });
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
-    const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g));
+    const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests, local && !partial && !isRootClass(g))
+      : runtimeGameSource(g));
     // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
     const neighborhood = neighborhoodPlan(games, onPartial);
     diagnostics.push(...neighborhood.warnings.map(warning => warning.node
@@ -185,7 +190,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       ...(!classes ? { remoteReconciliation: "always" as const }
         : shared?.remoteReconciliation && shared.remoteReconciliation !== "never"
           ? { remoteReconciliation: shared.remoteReconciliation } : {}),
-      requiredRoot: requiredRoot(games), ...(partial ? { abi: 2 as const } : {}),
+      requiredRoot: requiredRoot(games), ...(local ? { abi: 2 as const } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
@@ -231,11 +236,11 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       'remoteReconciliation: "always", or with the runtime backend.'));
     return { diagnostics, files: [], verification, rootVerification };
   }
-  // The reference backend has no recorded game time; omitting a timer guard would change the game.
-  const timers = (classes ?? []).flatMap(g => g.operations.filter(operation => operation.timed));
+  // The reference backend has no recorded game time and no ticks; omitting either would change the game.
+  const timers = (classes ?? []).flatMap(g => g.operations.filter(operation => operation.timed || operation.tick));
   if (timers.length) {
     diagnostics.push(...timers.map(operation => {
-      const message = `${operation.name}: timers require the runtime backend; the native reference backend records no game time.`;
+      const message = `${operation.name}: timers and ticks require the runtime backend; the native reference backend records no game time.`;
       return operation.sourceNode ? diagnostic(operation.sourceNode, 1003, message) : packageDiagnostic(message);
     }));
     return { diagnostics, files: [], verification, rootVerification };

@@ -705,7 +705,8 @@ void pause_keeps_earlier_events() {
             "the root applied it: won");
     require(field.settle([&] { return field.every_device_applied(1); }).has_value(),
             "and every device applies the timeline event while paused");
-    require(field.run(2).local()->sequence() == sequence && field.every_device_reads(Red, 12),
+    // The timeline event's `L` record took the one number since.
+    require(field.run(2).local()->sequence() == sequence + 1 && field.every_device_reads(Red, 12),
             "earlier events are kept: sequences and points unchanged");
 
     field.start();

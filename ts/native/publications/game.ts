@@ -16,9 +16,10 @@ export const player = new DeviceClass("player", {
   }),
 });
 
-// A guarded event's neighborhood write is final (remoteReconciliation "never"), so it has no merge action; the global
-// score's merge equals its action.
-player.registerEvent("ping", player.state.beacon.atLeast(0), player.state.beacon.add(1));
+// Publications of Bayou histories, which only remoteReconciliation "always" keeps: each guarded event's merge action
+// equals its action.
+const ping = player.state.beacon.add(1);
+player.registerEvent("ping", player.state.beacon.atLeast(0), ping, ping);
 const score = player.state.score.add(1);
 player.registerEvent("score", player.state.score.atLeast(0), score, score);
 player.registerEvent("trophy", player.state.trophies.add(1));
@@ -29,4 +30,4 @@ player.registerEvent("echo", near, all(near.beacon.atLeast(1), player.state.scor
 player.registerEvent("alarm", root.state.alarms.add(1));
 player.registerEvent("siren", root.state.siren.raise());
 
-export default definePackage({ classes: [root, player], adapters: { player: { generic: "./player-generic.ts" } } });
+export default definePackage({ classes: [root, player], remoteReconciliation: "always", adapters: { player: { generic: "./player-generic.ts" } } });

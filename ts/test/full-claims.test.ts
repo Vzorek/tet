@@ -24,11 +24,11 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
       "adapter-referee-generic.js", "class-1.js", "class-2.js", "package.bin"]);
 
-    // Header: 'G', name, revision, not pausable, full root, ABI 1.
+    // Header: 'G', name, revision, not pausable with remoteReconciliation "always" (bits 1–2), full root, ABI 1.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "full-claims";
     const header = 1 + 2 + name.length + 4;
-    assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 1, 1]);
+    assert.deepEqual([...bytes.subarray(header, header + 3)], [4, 1, 1]);
 
     // Classes in name order: player 1, referee 2. The organizer's call reads the claims LVar and pushes a timeline event.
     const player = await readFile(join(dir, "class-1.js"), "utf8");

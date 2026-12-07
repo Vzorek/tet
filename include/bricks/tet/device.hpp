@@ -249,6 +249,12 @@ class BasicDevice {
         return static_cast<std::uint32_t>(m_event_floor);
     }
 
+    /// The session clock at `local_ms`, as `time` would stamp it, without advancing it.
+    std::uint32_t session_time(std::uint64_t local_ms) const {
+        return static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(std::max(m_event_floor, m_clock.now(local_ms)), UINT32_MAX));
+    }
+
     /**
      * @brief Game time now: how long the run has been running, by the timeline this device knows.
      *

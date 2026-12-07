@@ -45,6 +45,11 @@ export const partialFrames = {
   answerRecordFixedBytes: 21,
   /** A recorded game time is a u32. */
   gameTimeBytes: 4,
+  /**
+   * One event of a `0xc1` uplink frame: the datagram less the frame's 18 header bytes and a two-byte length
+   * (`UplinkFrame::max_event_bytes`). Under a full root every journal record travels as one (neighborhood-interactions.md).
+   */
+  uplinkEventBytes: 1427,
 } as const;
 
 /** Bytes of a u32 varint holding at most `max`. */
@@ -101,15 +106,22 @@ export interface FrameProblem {
   code?: number;
 }
 
-/** Every construct of a package of `kind` that may not fit its frame. */
-export function frameProblems(games: readonly NativeGame[], kind: "partial" | "full"): FrameProblem[] {
+/**
+ * Every construct of a package of `kind` that may not fit its frame. With `uploaded` (a game with a full root in the
+ * default mode, built for `LocalPlay`) every journal record also travels to the root as one uplink event, so it must fit one; in a `pausable`
+ * game an event's record holds the session clock at its creation too, four more bytes.
+ */
+export function frameProblems(games: readonly NativeGame[], kind: "partial" | "full", uploaded = false,
+  pausable = false): FrameProblem[] {
   const problems: FrameProblem[] = [];
-  const { datagramBytes } = partialFrames;
-  const check = (node: ts.Node | undefined, what: string, fixed: number, variable: number, of: string) => {
-    if (fixed + variable <= datagramBytes) return;
+  const { datagramBytes, uplinkEventBytes } = partialFrames;
+  const check = (node: ts.Node | undefined, what: string, fixed: number, variable: number, of: string,
+    limit: number = datagramBytes) => {
+    if (fixed + variable <= limit) return;
     problems.push({ node, message: `${what} may take ${fixed + variable} bytes (${fixed} fixed + ${variable} for ${of}); ` +
-      `one radio frame holds ${datagramBytes}.` });
+      (limit === datagramBytes ? `one radio frame holds ${datagramBytes}.` : `one uplink event holds ${limit}.`) });
   };
+  const record: number = uploaded ? uplinkEventBytes : datagramBytes;
   const timelineEvents = games[0]?.package?.timelineEvents ?? [];
   for (const note of timelineEvents) {
     // One must fit the timeline's room for game events (`timelineDiagnostics` checks how many do).
@@ -119,12 +131,12 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
         `(${timelineBudget.eventFixedBytes} fixed + ${timed - timelineBudget.eventFixedBytes} for its data); the timeline holds ` +
         `${timelineShare} for game events.` });
     }
-    if (kind === "partial") {
+    if (kind === "partial" || uploaded) {
       check(note.sourceNode, `Timeline event "${note.name}" in a device's journal (L record)`, partialFrames.reactionFixedBytes,
-        capturedBytes(note.data), "its data");
+        capturedBytes(note.data), "its data", record);
     }
   }
-  if (kind === "full") {
+  if (kind === "full" && !uploaded) {
     for (const game of games) {
       for (const reaction of game.reactions ?? []) {
         const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
@@ -144,14 +156,16 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
     const name = game.classInfo?.name ?? "game";
     for (const operation of game.operations) {
       const bytes = capturedBytes(operation.captures ?? []) + (operation.timed ? partialFrames.gameTimeBytes : 0);
-      check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`, partialFrames.eventFixedBytes, bytes,
-        "inputs, recorded reads and game time");
+      check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`,
+        partialFrames.eventFixedBytes + (uploaded && pausable ? 4 : 0), bytes,
+        "inputs, recorded reads and game time", record);
     }
     // A reaction that reads physical state records those values in its L record, after the timeline event's data.
     for (const reaction of (game.reactions ?? []).filter(item => item.physical?.length)) {
       const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
       check(reaction.sourceNode, `The reaction of ${name} to "${note.name}" in its journal record (L record)`,
-        partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values");
+        partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values",
+        record);
     }
     // An initiator's offer carries the data; the responder's A record the data and the physical values its rule reads.
     for (const part of game.transactions ?? []) {
@@ -161,7 +175,7 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
       } else {
         check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its journal record (A record)`,
           partialFrames.answerRecordFixedBytes, valueBytes(part.data) + valueBytes(part.respond?.physical ?? []),
-          "its data and the physical values its rule reads");
+          "its data and the physical values its rule reads", record);
       }
     }
     for (const request of game.requests ?? []) {

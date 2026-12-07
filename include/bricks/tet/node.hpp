@@ -49,7 +49,8 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  *
  * Fetches the session that run control names, with its game and setup, joins the run with the class this device
  * declares (tet/docs/distribution.md#joining), and once the register lists it plays that class through a `Run`: a
- * `partial::PartialRun` for a game with a partial root (package ABI 2), a `FullRun` otherwise. A device that declares
+ * `partial::PartialRun` for a package of ABI 2 (a partial root, or a full root in the default mode), a `FullRun` for a
+ * game with a full root under `remoteReconciliation: "always"` (ABI 1). A device that declares
  * no class reports itself unassigned without waiting for the game. The
  * hardware's events reach the run's device adapter by name; each render tick (`tick`) hands the renderer's result to
  * the hardware, or, while a hard error stops the game, the error. The device journal is a `Log`
@@ -999,8 +1000,8 @@ class Node {
     }
 
     /**
-     * A partial-root session or a game with a partial root (package ABI 2) runs as a `PartialRun`, a game with a full
-     * root as a `FullRun`: its routing and, unless this device only routes for the others (`index` null), its
+     * A partial-root session or a package of ABI 2 runs as a `PartialRun`, a game with a full root under "always" as a
+     * `FullRun`: its routing and, unless this device only routes for the others (`index` null), its
      * histories. A device that is not a member, unassigned or joining, does not need the game: in a full-root session
      * it routes for the others, in a partial-root session it plays nothing.
      */

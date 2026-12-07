@@ -56,6 +56,10 @@ class ForwardingJournal {
         return m_log.mark_synced(handle);
     }
 
+    void mark_synced(std::size_t index) {
+        m_log.mark_synced(index);
+    }
+
     bool is_synced(std::size_t index) const {
         return m_log.is_synced(index);
     }

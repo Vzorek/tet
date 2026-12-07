@@ -80,6 +80,9 @@ struct PublicationFrame {
  *   committed count, so that the owner's and the full root's copies of one history order alike. A field's value is the
  *   session's start value joined with every history's component.
  *
+ * In the default mode of a full root the root publishes every device's committed global values instead, at the number
+ * of the device's newest record it committed (`Values`), and devices publish none.
+ *
  * Frames are kept and passed on as they were heard; only a resident with the package reads values from them
  * (`Run::layout`). Neighborhood values are not publications: they travel on each device's advertisement
  * (`partial::StateCarrier`), under either kind of root. Frames go to neighbours only. Time is the resident's local
@@ -107,14 +110,44 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     };
 
     /**
-     * A history this resident publishes from. A resident publishes its own; the full root publishes every owner's
-     * environment components as well, as it holds all their histories.
+     * What a source publishes: one history's values under Bayou (`FullRun`), or in the default mode of a full root the
+     * root's committed values of one device (`partial::RootViews`) or of its own play.
+     */
+    class Values {
+      public:
+        virtual ~Values() = default;
+
+        /// Whether the values may be read now: a history's view being rebuilt is read once it is complete.
+        virtual bool current() const {
+            return true;
+        }
+
+        /// The revision its global values are published at.
+        virtual std::uint32_t revision() const = 0;
+
+        /// The committed count its environment components are read at.
+        virtual std::uint32_t committed() const {
+            return 0;
+        }
+
+        virtual std::uint64_t value(const Field& field) const = 0;
+
+        /// Whether its global values at `revision()` are news though they equal those published at revision `sent`.
+        virtual bool news(std::uint32_t) const {
+            return false;
+        }
+    };
+
+    /**
+     * An owner this resident publishes from. A resident publishes its own history; the full root publishes every
+     * owner's environment components as well, as it holds all their histories, and in the default mode every device's
+     * committed global values.
      */
     struct Source {
         std::uint32_t owner = 0;
-        const OwnerSession* history = nullptr;
+        const Values* values = nullptr;
         std::vector<Field> fields{};
-        bool own = false; ///< This resident plays it: global fields are published too.
+        bool own = false; ///< Its global fields are published too, as this resident's own.
     };
 
     struct Run {
@@ -181,8 +214,8 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         if (const auto* publisher = own_source(owner)) {
             for (const auto& field : publisher->source.fields) {
                 if (field.code == code && field.kind == Kind::Global)
-                    return Value{.value = read(*publisher->source.history, field),
-                                 .revision = publisher->source.history->replica().publication_revision()};
+                    return Value{.value = publisher->source.values->value(field),
+                                 .revision = publisher->source.values->revision()};
             }
 
             return std::nullopt;
@@ -250,7 +283,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
         // A neighbour holds an older view of this resident's own values: publish them again.
         if (auto* own = own_source(frame->owner); own && frame->kind == Kind::Global) {
-            if (frame->revision < own->source.history->replica().publication_revision())
+            if (frame->revision < own->source.values->revision())
                 own->outbox.dirty = true;
 
             return true;
@@ -294,6 +327,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     struct Outbox {
         std::vector<std::uint8_t> block{};
         std::optional<std::uint64_t> sent{};
+        std::uint32_t revision = 0; ///< The revision last sent.
         bool dirty = true;
     };
 
@@ -401,24 +435,6 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         return load_value(frame.block, *at);
     }
 
-    static std::uint64_t read(const OwnerSession& history, const Field& field) {
-        const auto& replica = history.replica();
-
-        if (!field.target)
-            return load_value(replica.view(), field.place);
-
-        if (field.kind != Kind::Environment)
-            return replica.stable_value(field.index).value_or(0);
-
-        // A component excludes the start value and other histories; it sums both writers of this history.
-        std::uint64_t sum = 0;
-
-        for (Origin origin = 0; origin < 2; ++origin)
-            sum += replica.stable_component(field.index, origin).value_or(0);
-
-        return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
-    }
-
     /// `source`'s block of `kind` into `m_block`: each value the package lists for it, 0 for one the history lacks.
     void read_block(const Source& source, Kind kind) {
         const auto* member = find_member(source.owner);
@@ -433,7 +449,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
             const auto at = static_cast<std::uint16_t>(m_block.size());
             m_block.resize(at + value.width);
             store_value(m_block, {.offset = at, .width = value.width},
-                        field == source.fields.end() ? 0 : read(*source.history, *field));
+                        field == source.fields.end() ? 0 : source.values->value(*field));
         }
     }
 
@@ -476,21 +492,21 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     void read_sources(std::uint64_t local_ms) {
         for (auto& publisher : m_sources) {
             const auto& source = publisher.source;
-            const auto& replica = source.history->replica();
+            const auto& values = *source.values;
 
             // A view still being rebuilt is read once it is complete; reading it now would execute the whole rebuild
             // outside the history's per-poll budget.
-            if (source.own && replica.current()) {
+            if (source.own && values.current()) {
                 read_block(source, Kind::Global);
 
-                if (m_block != publisher.outbox.block) {
+                if (m_block != publisher.outbox.block || values.news(publisher.outbox.revision)) {
                     publisher.outbox.block = m_block;
                     publisher.outbox.dirty = true;
                 }
             }
 
             const auto* stored = find(source.owner, Kind::Environment);
-            const auto revision = replica.committed_count();
+            const auto revision = values.committed();
             const auto publishes = std::any_of(source.fields.begin(), source.fields.end(),
                                                [](const Field& field) { return field.kind == Kind::Environment; });
 
@@ -522,19 +538,20 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
             const auto due = changed ? outbox.dirty : !outbox.sent || local_ms - *outbox.sent >= refresh_ms;
 
             // Own values wait while the view is being rebuilt, as in `read_sources`.
-            if (!source.own || !source.history->replica().current() || outbox.block.empty() || !due)
+            if (!source.own || !source.values->current() || outbox.block.empty() || !due)
                 continue;
 
             const PublicationFrame frame{.kind = Kind::Global,
                                          .epoch = m_run.epoch,
                                          .owner = source.owner,
-                                         .revision = source.history->replica().publication_revision(),
+                                         .revision = source.values->revision(),
                                          .time = m_run.game_time ? m_run.game_time(local_ms) : 0,
                                          .block = outbox.block};
 
             if (const auto bytes = frame.encode(output)) {
                 outbox.dirty = false;
                 outbox.sent = local_ms;
+                outbox.revision = frame.revision;
                 ++_sent;
                 return bytes;
             }
@@ -580,6 +597,45 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
         return std::nullopt;
     }
+};
+
+/// A history's values as its publications read them: its view, its stable ledger and its revisions.
+class HistoryValues final : public PublicationTraffic::Values {
+  public:
+    explicit HistoryValues(const OwnerSession& history) : m_history(history) {}
+
+    bool current() const override {
+        return m_history.replica().current();
+    }
+
+    std::uint32_t revision() const override {
+        return m_history.replica().publication_revision();
+    }
+
+    std::uint32_t committed() const override {
+        return m_history.replica().committed_count();
+    }
+
+    std::uint64_t value(const PublicationTraffic::Field& field) const override {
+        const auto& replica = m_history.replica();
+
+        if (!field.target)
+            return load_value(replica.view(), field.place);
+
+        if (field.kind != PublicationTraffic::Kind::Environment)
+            return replica.stable_value(field.index).value_or(0);
+
+        // A component excludes the start value and other histories; it sums both writers of this history.
+        std::uint64_t sum = 0;
+
+        for (Origin origin = 0; origin < 2; ++origin)
+            sum += replica.stable_component(field.index, origin).value_or(0);
+
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
+    }
+
+  private:
+    const OwnerSession& m_history;
 };
 
 } // namespace bricks::tet::bayou

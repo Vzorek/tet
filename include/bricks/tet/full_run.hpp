@@ -15,11 +15,11 @@
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/radio/uplink.hpp"
 #include "bricks/tet/run.hpp"
-#include "bricks/tet/tick_run.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -41,8 +41,8 @@ struct RootSessionServices {
 };
 
 /**
- * @brief A full-root run played through Bayou owner histories: routing, relays, publications, guest classes and
- * card reports.
+ * @brief A full-root run of a game under `remoteReconciliation: "always"`, played through Bayou owner histories:
+ * routing, relays, publications, guest classes and card reports.
  *
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
  * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
@@ -51,7 +51,8 @@ struct RootSessionServices {
  * runtime) runs it on the root in a `partial::RootPlay` instead of a history, which pushes its timeline events into the
  * register's timeline; devices apply them in order (`partial::TimelineEvents`), each becoming an operation of the
  * device's own history. Requests are partial-root only. A
- * game with a partial root plays as a `partial::PartialRun` instead. See tet/docs/runtime.md#class-split and
+ * game with a partial root, or with a full root in the default mode (package ABI 2), plays as a `partial::PartialRun`
+ * instead. See tet/docs/runtime.md#class-split and
  * tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root.
  */
 class FullRun final : public Run {
@@ -120,7 +121,6 @@ class FullRun final : public Run {
 
         const auto time = m_device.time(local_ms);
         live(device_time(local_ms));
-        close();
         return m_local->input(hardware_event, time, device_time(local_ms));
     }
 
@@ -176,11 +176,6 @@ class FullRun final : public Run {
         if (m_device.active()) {
             const auto game_time = m_device.game_time(local_ms);
             live(device_time(local_ms));
-
-            // A scheduled event due now comes after the run open before it.
-            if (m_merge && m_game->due(m_merge->state, game_time))
-                close();
-
             m_local->fire(m_device.time(local_ms), game_time);
         }
 
@@ -205,10 +200,6 @@ class FullRun final : public Run {
             return m_game->has_renderer() ? std::optional(m_game->render(m_root->state(), !m_device.active(),
                                                                          device_time(local_ms), guest))
                                           : std::nullopt;
-
-        // An open run of merged ticks is applied in RAM only.
-        if (m_merge && m_game->has_renderer())
-            return m_game->render(m_merge->state, !m_device.active(), device_time(local_ms), guest);
 
         return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest) : std::nullopt;
     }
@@ -261,7 +252,6 @@ class FullRun final : public Run {
         const auto now = m_device.time(local_ms);
         const auto time = device_time(local_ms);
         auto& own = *m_local;
-        close();
         return m_host->visit(card, input, time, m_device.active(), own.replica(),
                              [&](const bayou::SessionGame::Payload& report) -> std::optional<std::uint32_t> {
                                  if (own.submit(report, now, time.game) != bayou::Result::Applied)
@@ -276,20 +266,14 @@ class FullRun final : public Run {
     }
 
     /**
-     * An event into `owner`'s history, if this device may write it; the run must be active here. The root writes
-     * another owner's history only under `Always` (tet/docs/neighborhood-interactions.md#remote-reconciliation).
+     * An event into `owner`'s history, if this device may write it; the run must be active here. The root may write
+     * another owner's history (tet/docs/neighborhood-interactions.md#remote-reconciliation).
      */
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
         auto* history = m_histories.writable(owner);
 
-        if (owner != m_local_owner && m_reconciliation == Reconciliation::Never)
-            return bayou::Result::Invalid;
-
         if (!m_device.active())
             return bayou::Result::Waiting;
-
-        if (owner == m_local_owner)
-            close();
 
         return history ? history->submit(payload, m_device.time(local_ms), m_device.game_time(local_ms))
                        : bayou::Result::Invalid;
@@ -340,14 +324,6 @@ class FullRun final : public Run {
         return m_interactions.get();
     }
 
-    /// Tick firings held in the open merged run, applied in RAM and not yet an operation of the history.
-    std::size_t merged() const {
-        return m_merge ? m_merge->count * m_merge->firings.size() : 0;
-    }
-
-    /// Whether tick firings may merge; without, each firing is its own operation, as tests compare.
-    bool merging = true;
-
   private:
     /// The router's frames, at its own pace of one per second, as the resident's session airtime source.
     class Sender final : public Airtime::Source {
@@ -382,14 +358,11 @@ class FullRun final : public Run {
         FullRun& m_run;
     };
 
-    /**
-     * Global values of singleton classes (`observe.global`): on a device, the latest each owner published with its
-     * game time then; on the root, as `committed`, each owner's committed value, against which it judges events at
-     * commit (tet/docs/neighborhood-interactions.md#global-reads).
-     */
+    /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
+    /// (tet/docs/neighborhood-interactions.md#global-reads).
     class Globals final : public bayou::Reads {
       public:
-        Globals(const FullRun& run, bool committed) : m_run(run), m_committed(committed) {}
+        explicit Globals(const FullRun& run) : m_run(run) {}
 
         std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
             throw std::runtime_error("a game with a full root reads no LVar");
@@ -400,55 +373,25 @@ class FullRun final : public Run {
         }
 
         std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            const auto owner = m_run.singleton(code >> 16);
-
-            if (!owner)
-                return std::nullopt;
-
-            if (!m_committed) {
-                const auto value = m_run.m_publications.global(*owner, code);
-                return value ? std::optional(value->value) : std::nullopt;
-            }
-
-            const auto* history = m_run.m_histories.find(*owner);
-            const auto* game = m_run.class_game(code >> 16);
-
-            if (!history || !game)
-                return std::nullopt;
-
-            for (std::size_t i = 0; i < game->field_count(); ++i) {
-                if (game->field(i).code == code)
-                    return game->value(history->replica().committed_view(), i);
-            }
-
-            return std::nullopt;
+            const auto value = published(code);
+            return value ? std::optional(value->value) : std::nullopt;
         }
 
         std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code) const override {
-            const auto owner = m_run.singleton(code >> 16);
-
-            if (kind != bayou::Observation::Global || !owner || m_committed)
-                return std::nullopt;
-
-            const auto value = m_run.m_publications.global(*owner, code);
+            const auto value = kind == bayou::Observation::Global ? published(code) : std::nullopt;
             return value ? std::optional(value->time) : std::nullopt;
         }
 
       private:
         const FullRun& m_run;
-        bool m_committed;
+
+        std::optional<bayou::PublicationTraffic::Value> published(std::uint32_t code) const {
+            const auto owner = m_run.singleton(code >> 16);
+            return owner ? m_run.m_publications.global(*owner, code) : std::nullopt;
+        }
     };
 
-    using Payload = bayou::SessionGame::Payload;
-    using State = bayou::SessionGame::State;
     using Period = std::span<const std::pair<std::uint64_t, std::size_t>>;
-
-    /// An open run of merged tick firings: applied in RAM on `state`, one operation of the history when it closes.
-    struct Merge : TickRun<Payload> {
-        bayou::TimePoint created = 0; ///< Session clock at its first period.
-        State base{};                 ///< The view it opened on.
-        State state{};                ///< The view with its firings applied.
-    };
 
     /// The root class reads no neighborhood values and has none (scope rule), so its carrier knows no owners, hears
     /// no class and advertises nothing.
@@ -475,6 +418,7 @@ class FullRun final : public Run {
     bayou::Relay m_relay;
     bayou::PublicationTraffic m_publications;
     bayou::HistoryRouter m_histories;
+    std::deque<bayou::HistoryValues> m_values; ///< What each history publishes, read from it.
     std::unique_ptr<bayou::Host> m_host;                            ///< Guest classes this device hosts.
     std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what hosts reported of cards.
     std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
@@ -499,9 +443,7 @@ class FullRun final : public Run {
     std::optional<Setup> m_setup; ///< On a member, the setup values its histories start from.
     std::uint64_t m_package = 0;  ///< On a member, the game's version id.
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
-    Reconciliation m_reconciliation = Reconciliation::Never;
-    Globals m_heard{*this, false};
-    Globals m_committed{*this, true};
+    Globals m_heard{*this};
     // This device's own class among its neighbors, as under a partial root: the roster names the advertisers, the
     // carrier keeps the neighbor table and sends the advertisement, and what the class reads goes through `m_live`.
     std::unique_ptr<partial::Roster> m_roster;
@@ -510,7 +452,6 @@ class FullRun final : public Run {
     std::unique_ptr<partial::Interactions> m_interactions;
     std::unique_ptr<partial::Interactions::Live> m_live;
     bool m_paused = false; ///< Whether the run was paused at the last `interact`.
-    std::optional<Merge> m_merge; ///< The open run of merged tick firings, if any.
     std::uint64_t m_now =
         0; ///< Local time of the poll or frame being handled: a timeline event applied then is stamped with it.
 
@@ -600,7 +541,6 @@ class FullRun final : public Run {
         if (m_live)
             live({.now = m_now, .game = game_time});
 
-        close();
         const auto payload = m_game->timeline_event(timeline_event.number, timeline_event.type, timeline_event.data,
                                                     game_time, m_live.get());
 
@@ -757,7 +697,6 @@ class FullRun final : public Run {
             throw std::runtime_error("root requires a durable owner-history provider");
 
         load_games(session, control, index);
-        m_reconciliation = index.reconciliation;
         m_setup = setup;
         m_package = session.game;
         m_discard = discard_paused(index);
@@ -818,7 +757,6 @@ class FullRun final : public Run {
             // Replica still pins stable prerequisites independently of this policy.
             .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
             .discard_paused = m_discard,
-            .committed = m_resident.is_root ? &m_committed : nullptr,
             .heard = own && m_live ? static_cast<const bayou::Reads*>(m_live.get()) : &m_heard};
         auto history = m_resident.is_root ? m_services.open_history(game, config)
                                           : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
@@ -830,7 +768,10 @@ class FullRun final : public Run {
         auto& added =
             m_histories.add({.mac = member.id, .id = owner_id, .class_id = class_id, .history = std::move(history)});
         m_reporters.emplace_back(owner_id, class_id - 1);
-        m_publications.add({.owner = owner_id, .history = &added, .fields = published_fields(game, own), .own = own});
+        m_publications.add({.owner = owner_id,
+                            .values = &m_values.emplace_back(added),
+                            .fields = published_fields(game, own),
+                            .own = own});
 
         if (own) {
             m_local = &added;
@@ -954,8 +895,8 @@ class FullRun final : public Run {
      * Device, while the run is active: submits the ticks whose period came, each period's at its game time, then the
      * `onEnter` and `onLeave` events of the neighbors that entered or left a binding, to the device's own history. An
      * event whose guard is false, whose poll fails or that the history refuses is not tried again for the same change
-     * or period, as under a partial root. A period's firings merge into one run when they may (`merge`); a pause
-     * closes the open run.
+     * or period, as under a partial root. Each firing is its own operation: the root replays whole events
+     * (tet/docs/neighborhood-interactions.md#remote-reconciliation).
      */
     void interact(std::uint64_t local_ms) {
         if (!m_interactions || !m_local)
@@ -963,7 +904,6 @@ class FullRun final : public Run {
 
         if (!m_device.active()) {
             m_paused = true;
-            close();
             return;
         }
 
@@ -983,8 +923,6 @@ class FullRun final : public Run {
         live(time);
 
         for (const auto& change : m_interactions->meet(local_ms, resumed)) {
-            close();
-
             try {
                 if (const auto payload =
                         m_game->encounter(change.code, change.owner, m_local->replica().view(), time.game, *m_live))
@@ -994,18 +932,13 @@ class FullRun final : public Run {
         }
     }
 
-    /// One period's ticks, all due at its game time: merged when they may, else each its own operation.
+    /// One period's ticks, all due at its game time, each its own operation.
     void period(Period ticks, std::uint64_t local_ms) {
         const auto game_time = static_cast<std::uint32_t>(ticks.front().first);
         const auto now = m_device.time(local_ms);
         live({.now = local_ms, .game = game_time});
 
-        // Under "always" each firing is its own operation (tet/docs/neighborhood-interactions.md#remote-reconciliation).
-        if (merging && m_reconciliation != Reconciliation::Always && merge(ticks, game_time, now))
-            return;
-
         for (const auto& [at, i] : ticks) {
-            close();
 
             try {
                 if (const auto payload = m_game->tick(m_interactions->ticks()[i].code, m_local->replica().view(),
@@ -1015,115 +948,6 @@ class FullRun final : public Run {
                 // A failed poll: the firing waits for the next period.
             }
         }
-    }
-
-    /**
-     * Plays one period's ticks in RAM (tet/docs/neighborhood-interactions.md#tick-merging). The firings its history
-     * would admit extend the open run when they are its next period, with its firings and recorded values, within its
-     * merge bound and on the view it opened on; otherwise the open run closes and they open a new one. A period in
-     * which none applies closes the run. False, the period played as events, if a firing that applies may not merge:
-     * it changes an advertised or a global value, its ticks' periods differ, or a run of them would not fit one
-     * operation.
-     */
-    bool merge(Period ticks, std::uint32_t game_time, bayou::TimePoint now) {
-        if (m_merge && m_merge->base != m_local->replica().view())
-            close();
-
-        const auto start = m_merge ? m_merge->state : m_local->replica().view();
-        auto candidate = start;
-        std::vector<Payload> firings;
-        std::uint32_t period = 0;
-        std::uint32_t span = UINT32_MAX;
-
-        for (const auto& [at, i] : ticks) {
-            const auto& tick = m_interactions->ticks()[i];
-            std::optional<Payload> payload;
-
-            try {
-                payload = m_game->tick(tick.code, candidate, game_time, *m_live);
-            } catch (const std::runtime_error&) {
-                continue;
-            }
-
-            auto after = candidate;
-
-            // Refused, as its history would refuse it: not in this period.
-            if (!payload || !m_game->applies(after, *payload, {}))
-                continue;
-
-            if ((period != 0 && tick.period != period) || outward(candidate, after))
-                return false;
-
-            candidate = after;
-            period = tick.period;
-            span = std::min(span, tick.max_merge);
-            firings.push_back(*payload);
-        }
-
-        if (firings.empty()) {
-            close();
-            return true;
-        }
-
-        if (!m_merge || !m_merge->extends(firings, period, game_time)) {
-            close();
-
-            // The closed run replayed other than in RAM, or a run of these would not fit: they are events.
-            if (m_local->replica().view() != start || !m_game->merged(2, period, now, firings))
-                return false;
-
-            m_merge.emplace();
-            static_cast<TickRun<Payload>&>(*m_merge) = {
-                .first = game_time, .period = period, .span = span, .firings = std::move(firings)};
-            m_merge->created = now;
-            m_merge->base = m_local->replica().view();
-        }
-
-        ++m_merge->count;
-        m_merge->state = candidate;
-
-        // At its bound no later period extends it.
-        if (std::uint64_t{m_merge->count + 1} * m_merge->period > m_merge->span)
-            close();
-
-        return true;
-    }
-
-    /// Whether going from `before` to `after` reaches beyond the device: an advertised or global value, or a byte
-    /// after the fields (the timeline number).
-    bool outward(const State& before, const State& after) const {
-        for (std::size_t i = 0; i < m_game->field_count(); ++i) {
-            const auto scope = m_game->field(i).scope;
-
-            if ((scope == bayou::FieldScope::Neighborhood || scope == bayou::FieldScope::Global) &&
-                m_game->value(before, i) != m_game->value(after, i))
-                return true;
-        }
-
-        const auto fields = static_cast<std::ptrdiff_t>(m_game->field_bytes());
-        return !std::equal(before.begin() + fields, before.end(), after.begin() + fields);
-    }
-
-    /**
-     * Submits the open run, if any, to the device's own history: one operation for two periods or more, its firings
-     * alone for one, at the session clock of its first period. Every other operation of the device comes after it.
-     */
-    void close() {
-        if (!m_merge)
-            return;
-
-        const auto run = std::move(*m_merge);
-        m_merge.reset();
-
-        if (run.count == 1) {
-            for (const auto& firing : run.firings)
-                m_local->submit(firing, run.created, static_cast<std::uint32_t>(run.first));
-
-            return;
-        }
-
-        if (const auto payload = m_game->merged(run.count, run.period, run.created, run.firings))
-            m_local->submit(*payload, run.created, static_cast<std::uint32_t>(run.first));
     }
 
     /// Device: its own neighborhood fields, as its history's view holds them, on its advertisement; the view's

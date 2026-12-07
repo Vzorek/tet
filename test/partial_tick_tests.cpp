@@ -6,6 +6,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/device_views.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
@@ -192,6 +193,19 @@ struct Resident {
             DeviceJournal::Order::NewestFirst);
 
         return out;
+    }
+
+    /// The full root's actual view of the pack from its records, as a root replays them, and the next number.
+    std::pair<Play::State, std::uint32_t> actual() const {
+        const partial::Replay::Recorded nothing{};
+        partial::DeviceViews views(*game, 5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+
+        journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+            views.admit(bytes, nothing);
+            return true;
+        });
+
+        return {views.actual(), views.sequence()};
     }
 
     /// A frame of open charger `from` at signal strength `rssi`.
@@ -438,7 +452,7 @@ void power_cut(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
 }
 
 /// The same random play with and without merging: the states agree at every step, a boot replays the same state from
-/// either journal, and the merged journal holds fewer records. Presses and releases, a charger coming and going,
+/// either journal, as does a full root's actual view (`DeviceViews`), and the merged journal holds fewer records. Presses and releases, a charger coming and going,
 /// checks, timeline events and pauses close and open runs, mixed ones (drain, idle, recharge) included.
 void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     std::size_t merged_records = 0, plain_records = 0;
@@ -507,6 +521,9 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
         Resident merged(load, a, false, nullptr, true), plain(load, b, false, nullptr, false);
         require(merged.play->state() == live && plain.play->state() == live, "both journals replay the same state");
         require(merged.play->sequence() == plain.play->sequence(), "and the same sequences");
+        require(merged.actual() == std::pair(live, merged.play->sequence()) &&
+                    plain.actual() == std::pair(live, plain.play->sequence()),
+                "a root's actual view of either journal is the same state");
     }
 
     std::cout << "random play: " << merged_records << " records merged, " << plain_records << " unmerged\n";

@@ -6,6 +6,7 @@
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/partial/root_records.hpp"
+#include "bricks/tet/partial/root_views.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/partial/transactions.hpp"
 #include "bricks/tet/run_control.hpp"
@@ -42,6 +43,11 @@ namespace bricks::tet::partial {
  * data). A request of type 0 is a device's report of how its side of a transaction ended: journaled as a `Q` record
  * like any request, it runs no rule, as no class declares that type. See tet/docs/partial-root-games.md#4-root-runtime
  * and tet/docs/neighborhood-interactions.md#reports-to-the-root.
+ *
+ * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
+ * carries its records instead, by upload number (`RecordUplink`). Each next one goes to `views`, then is journaled as
+ * a `D` record, then acknowledged; boot replays the run from its start, `D` records through `views` in their place
+ * among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart).
  */
 template <chronicler::Journal Log> class BasicRootPlay final {
   public:
@@ -66,6 +72,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     /// does not is refused: journaled as refused, never numbered or pushed.
     std::function<bool(const TimelineEvent&)> fits;
     std::size_t _duplicates = 0; ///< Requests received again since boot: their acks were lost.
+    /// A full root's views of its devices, which take their records in place of requests; set before `open`.
+    RootViews* views = nullptr;
 
     /// @throws std::invalid_argument If the class is not a partial-root runtime class.
     BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
@@ -115,6 +123,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     bool receive(std::span<const std::uint8_t> bytes) {
         if (bytes.empty() || bytes[0] != RequestFrame::tag)
             return false;
+
+        if (views) {
+            records(bytes);
+            return true;
+        }
 
         // A request this class has no rule for drops the whole frame, so nothing applies past it.
         auto& frame = m_frame;
@@ -208,6 +221,41 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return call ? event_record(*call) : Result::Ignored;
     }
 
+    /**
+     * A device's records from a `0xc1` frame, under a full root: each next one is admitted to its views, archived as a
+     * `D` record, then acknowledged; one already admitted is acknowledged again. A gap, a record that does not apply
+     * or a full journal stops the frame.
+     */
+    void records(std::span<const std::uint8_t> bytes) {
+        const auto frame = UplinkFrame::read(bytes);
+
+        if (!frame || frame->run != m_run || m_full)
+            return;
+
+        for (std::size_t i = 0; i < frame->count; ++i) {
+            const auto number = frame->first + static_cast<std::uint32_t>(i);
+            const auto result = views->admit(frame->owner, number, frame->events[i]);
+
+            if (result == RootViews::Result::Duplicate) {
+                ++_duplicates;
+                m_acks.add(frame->owner, views->device(frame->owner)->admitted);
+                continue;
+            }
+
+            if (result != RootViews::Result::Admitted)
+                return;
+
+            const auto record = RootViews::encode(frame->owner, frame->events[i], m_buffer);
+
+            if (!record || !m_journal.append(*record)) {
+                m_full = true;
+                return;
+            }
+
+            m_acks.add(frame->owner, number);
+        }
+    }
+
     /// The last request sequence applied for `owner`.
     std::uint32_t applied(DeviceId owner) const {
         return m_last.get(owner);
@@ -224,6 +272,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
     std::uint32_t timeline_events() const {
         return m_timeline_events;
+    }
+
+    /// Root events applied.
+    std::uint32_t events() const {
+        return m_events;
     }
 
     std::uint32_t count() const {
@@ -503,7 +556,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
      * (tet/docs/partial-root-games.md#open-questions).
      */
     void snapshot() {
-        if (m_since < snapshot_records)
+        if (views || m_since < snapshot_records)
             return;
 
         RootSnapshot snapshot{.timeline_events = m_timeline_events, .events = m_events, .refused = m_refused};
@@ -547,6 +600,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
                 if (from && index <= *from)
                     return true;
+
+                if (views && RootViews::is(bytes)) {
+                    views->replay(bytes);
+                    return true;
+                }
 
                 if (!RootRecord::is(bytes))
                     throw std::runtime_error("an unknown record in a root's journal");

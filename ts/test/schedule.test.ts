@@ -156,7 +156,7 @@ ${footer}`, async (project, dir) => {
     const logic = await readFile(join(dir, "runtime", "class-1.js"), "utf8");
     assert.match(logic, /n\.set\(1, 0\);\n {8}n\.add\(0, 1\);\n {8}n\.set\(1, n\.eventTime\(\)\); n\.add\(1, 1000\);/);
     const reference = await buildNativeGame(project, join(dir, "native"));
-    assert.match(errors(reference.diagnostics).join("\n"), /tick: timers require the runtime backend/);
+    assert.match(errors(reference.diagnostics).join("\n"), /tick: timers and ticks require the runtime backend/);
   });
 });
 

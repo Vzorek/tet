@@ -144,10 +144,6 @@ struct ExecutionContext {
     std::uint32_t timestamp = 0;
     bool late = false;
     Reason reason = Reason::None;
-    /// Committed with the authority's verdict that its tentative part failed (`Commit::dropped`).
-    bool dropped = false;
-    /// Committed as skipped (`Commit::discarded`), executed only by an application that keeps final parts.
-    bool discarded = false;
     std::uint32_t epoch = 0;
     /// The device that made the event and the one whose state it changes: a full root's histories number them in the
     /// run (the root 1, owners from 2); a partial root's devices and a host's cards use their 6-byte ids.
@@ -199,8 +195,6 @@ template <class State, class Payload> struct Application {
     bool requires_initialization = false;
     // The final roster member identifies a one-owner or root/owner link.
     bool owner_scoped = false;
-    /// A skipped operation still applies its final part: it executes with `ExecutionContext::discarded`.
-    bool keeps_final = false;
 };
 
 template <class Payload, std::size_t Members> struct Operation {
@@ -222,14 +216,8 @@ template <std::size_t Members> struct Progress {
 struct Commit {
     std::uint32_t position = 0; // zero-based
     OperationId id{};
-    /// The authority skipped the operation: it keeps its position and identity but never executes, or, for an
-    /// application that keeps final parts, executes only its final part.
+    /// The authority skipped the operation: it keeps its position and identity but never executes.
     bool discarded = false;
-    /**
-     * The authority judged the operation's tentative part failed against the committed state: every replica applies
-     * only its final part and runs its merge action. See tet/docs/neighborhood-interactions.md#local-effects-are-final.
-     */
-    bool dropped = false;
     bool operator==(const Commit&) const = default;
 };
 

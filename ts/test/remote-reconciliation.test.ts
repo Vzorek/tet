@@ -75,7 +75,8 @@ test("ticks under always need no merge action: a refused firing does nothing", a
   const ticks = await build(`player.tick("drain", seconds(1), player.state.ecto.atLeast(1), player.state.ecto.subtract(1));
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.equal(ticks.errors, "");
-  assert.match(ticks.logic, /n\.subtract\(0, 1\);\n      } else {\n      }/);
+  // The firing's apply branch, then an empty reconcile branch, whatever the generated layout.
+  assert.ok(ticks.logic.replace(/\s+/g, "").includes("n.subtract(0,1);}else{}"));
 });
 
 test("duringPause is refused; a partial root takes only never", async () => {

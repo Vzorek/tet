@@ -47,19 +47,23 @@ class Interactions {
     /// event that reads physical state is refused.
     const Sensors* sensors = nullptr;
 
+    /// The singleton's global values this device heard published, for `observe.global` (a game with a full root); null
+    /// where none are, when a read records the field's minimum.
+    const bayou::Reads* published = nullptr;
+
     std::size_t _polls = 0; ///< Calls of the poll function, for tests.
 
     /**
      * @brief What a device answers while it makes an event: what it has heard and what its hardware reports.
      *
-     * Global values (`observe.global`, games with a full root) come from `others`, if given.
+     * Global values (`observe.global`, games with a full root) come from `others`, if given, else from `published`.
      */
     class Live final : public bayou::Reads {
       public:
         bayou::DeviceTime time;
 
         Live(Interactions& interactions, bayou::DeviceTime device_time, const bayou::Reads* others = nullptr)
-            : time(device_time), m_interactions(interactions), m_others(others) {}
+            : time(device_time), m_interactions(interactions), m_others(others ? others : interactions.published) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             const auto& table = m_interactions.m_carrier.lvars();

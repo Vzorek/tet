@@ -1090,9 +1090,8 @@ void widths_checkpoint() {
 
 /**
  * Atomic events (tet/docs/neighborhood-interactions.md#atomic-events): every operand of an event reads the state before
- * it, writes apply in order. A class whose local part is final: the device's tentative event, the root's commit of the
- * same event and the root's merge action after the final part all compute the global write from the local field's
- * value before the event.
+ * it, writes apply in order. Both global writes compute from the local field's value before the event, and the merge
+ * action reads the state it runs on.
  */
 void atomic_events() {
     const std::string source = R"(
@@ -1109,7 +1108,6 @@ void atomic_events() {
         })(__mjaculusModules["tet-bayou"]);
     )";
     Game game(source, std::nullopt);
-    game.reconcile_remotely(bricks::tet::Reconciliation::Never);
     auto app = game.application();
     const bayou::ExecutionContext context{.id = {.origin = 1, .sequence = 1}, .epoch = 42};
 
@@ -1119,14 +1117,10 @@ void atomic_events() {
     app.apply(device, {1}, context);
     require(game.value(device, 0) == 8 && game.value(device, 1) == 6);
 
-    auto root = game.initial();
-    app.apply(root, {1}, context);
-    require(root == device);
-
-    // The merge action runs after the final part and still reads the local field's 3, not its 8.
+    // The merge action alone reads the local field's 3 of the state it runs on.
     auto merged = game.initial();
     app.reconcile(merged, {1}, context);
-    require(game.value(merged, 0) == 8 && game.value(merged, 1) == 3);
+    require(game.value(merged, 0) == 3 && game.value(merged, 1) == 3);
 }
 
 int main(int argc, char** argv) {

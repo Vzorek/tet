@@ -122,7 +122,7 @@ const open = player.state.door.set(1);
       assert.deepEqual(errors(runtime.diagnostics), []);
       assert.match(await readFile(join(dir, "runtime", "class-1.js"), "utf8"), /n\.eventTime\(\) >= 120000 && n\.eventTime\(\) >= 3000/);
       const reference = await buildNativeGame(project, join(dir, "native"));
-      assert.match(errors(reference.diagnostics).join("\n"), /open: timers require the runtime backend/);
+      assert.match(errors(reference.diagnostics).join("\n"), /open: timers and ticks require the runtime backend/);
     });
   await scratch(`${header}player.registerEvent("open", elapsed(1.5), open, open);\n${footer}`, async (project, dir) => {
     const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });

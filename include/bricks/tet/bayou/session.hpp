@@ -58,11 +58,6 @@ struct OwnerSessionConfig {
      * time `now`; empty while run control does not yet cover `created`. Unset: nothing is skipped.
      */
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
-    /**
-     * Authority of a class whose local effects are final: the committed values its events' global reads take when
-     * they are judged at commit (`JsGame::judge`). Null: no event reads another owner's global value.
-     */
-    const Reads* committed = nullptr;
     /// The device's own history: the global values it heard published, which its events' global reads record.
     const Reads* heard = nullptr;
 };
@@ -128,12 +123,9 @@ template <class Journal> class JournalSession : public OwnerSession {
           m_link(config.epoch, config.local, config.class_id, config.timing),
           m_can_forget(config.can_forget),
           m_eviction_context(config.eviction_context), m_discard_paused(config.discard_paused),
-          m_committed(config.committed), m_heard(config.heard) {
+          m_heard(config.heard) {
         if (m_game.records_creation() && m_discard_paused)
             m_replica.bind_discard(discard, this);
-
-        if (m_game.splits() && config.local == config.epoch.authority)
-            m_replica.bind_judge(judge, this);
 
         m_replica.bind_room(Journal::room);
 
@@ -271,14 +263,7 @@ template <class Journal> class JournalSession : public OwnerSession {
     void* m_eviction_context;
     std::function<std::optional<bool>(TimePoint, TimePoint)> m_discard_paused;
     std::optional<Refusal> m_refused;
-    const Reads* m_committed;
     const Reads* m_heard;
-
-    static bool judge(void* context, const SessionGame::State& state, const SessionReplica::OperationType& operation,
-                      const ExecutionContext& execution) {
-        auto& session = *static_cast<JournalSession*>(context);
-        return session.m_game.judge(state, operation.payload, execution, session.m_committed);
-    }
 
     static std::optional<bool> discard(void* context, const SessionReplica::OperationType& operation, TimePoint now) {
         auto& session = *static_cast<JournalSession*>(context);

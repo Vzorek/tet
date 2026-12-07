@@ -13,7 +13,7 @@ namespace bricks::tet::bayou {
 
 /// A full root's payload's second byte: what the first is (an event's code, a timeline event's type, a guest class's
 /// code) and what follows (tet/docs/state-layout.md#payloads).
-enum class PayloadMark : std::uint8_t { Event, Run, TimelineEvent, CardReport, CardState };
+enum class PayloadMark : std::uint8_t { Event, TimelineEvent, CardReport, CardState };
 
 /**
  * @brief A host's report of one card event, stored as an operation of the host's own owner history.

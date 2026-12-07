@@ -30,8 +30,9 @@ namespace bricks::tet::bayou {
  * Rules never read it: a timed event records the game time once, and replay reads that record.
  */
 struct DeviceTime {
-    std::uint64_t now = 0;  ///< The device's local clock in ms, a hardware value.
-    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this device's timeline.
+    std::uint64_t now = 0;     ///< The device's local clock in ms, a hardware value.
+    std::uint32_t game = 0;    ///< Game time: how long the run has been running, by this device's timeline.
+    std::uint32_t session = 0; ///< The session clock in ms, which a pausable game's partial-root records hold.
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
@@ -178,9 +179,8 @@ class Effects {
  *
  * A full root's payload (tet/docs/state-layout.md#payloads) is its bytes, in RAM as on the wire: a code byte and a mark
  * byte (`PayloadMark`), then by mark an event's recorded values at their widths, its game time if timed and its
- * creation time if it records one; a merged run of tick firings' u16 period count, u32 period and u32 creation time,
- * then one period's firings, each a code byte and its recorded values (the code byte 0); a timeline event's u16 number,
- * the code byte its type, for a class without a reaction to it; or a host's `CardReport`. The rest is zero.
+ * creation time if it records one; a timeline event's u16 number, the code byte its type, for a class without a
+ * reaction to it; or a host's `CardReport`. The rest is zero.
  */
 template <std::size_t Fields = device_limits::fields, std::size_t Events = device_limits::events,
           std::size_t Targets = device_limits::targets, std::size_t Captures = device_limits::captures>
@@ -218,8 +218,16 @@ class JsGame final {
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
 
     /// What `execute` runs: the guard, then the action; the guard alone (`Applied` when it holds, the state
-    /// unchanged); or the action alone, as a responder runs its rule's action after it moved the legs.
-    enum class Phases : std::uint8_t { Both, Guard, Action };
+    /// unchanged); the action alone, as a responder runs its rule's action after it moved the legs; or the merge action
+    /// alone, as a full root's should view runs it when it drops an event's global writes.
+    enum class Phases : std::uint8_t { Both, Guard, Action, Merge };
+
+    /**
+     * Which writes a partial-root runtime action makes: all of them, all or nothing (`Whole`); its local writes, and its
+     * global writes only while all of them hold (`Split`); or, as a merge action, global writes alone (`Global`). See
+     * tet/docs/neighborhood-interactions.md#local-effects-are-final.
+     */
+    enum class Writes : std::uint8_t { Whole, Split, Global };
 
     /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
     /// event's neighbor binding (`onEnter`, `onLeave`).
@@ -257,10 +265,6 @@ class JsGame final {
             switch (mark(payload)) {
             case PayloadMark::Event:
                 break;
-            case PayloadMark::Run:
-                // A merged run's firings were decided as the device made them; `Execute` checks each as the operation
-                // it stands for.
-                return game->valid_run(payload);
             case PayloadMark::TimelineEvent:
                 // A timeline event without a reaction only raises the number its history holds.
                 return game->valid_timeline_event(payload) && number(payload) > game->timeline_events(state);
@@ -275,11 +279,6 @@ class JsGame final {
 
             if (admission && !game->m_events[payload[0] - 1].reject_on_submit)
                 return true;
-
-            // Local effects are final: the device's guard decided the event when it was made, and a commit carries
-            // the authority's verdict on its tentative part.
-            if (game->m_split && !admission)
-                return !context.dropped && !context.discarded;
 
             auto candidate = state;
             return game->run(candidate, payload, context, 0);
@@ -304,41 +303,7 @@ class JsGame final {
                 return;
             }
 
-            // Each firing as the replica runs one operation alone: its merge path when late or its check fails.
-            if (mark(payload) == PayloadMark::Run) {
-                const Check check{.game = game};
-                const Execute apply{.game = game};
-                const Execute merge{.game = game, .reconciliation = true};
-
-                game->each_firing(payload, [&](const Payload& firing) {
-                    if (context.late || !check(state, firing, context))
-                        merge(state, firing, context);
-                    else
-                        apply(state, firing, context);
-                });
-
-                return;
-            }
-
-            if (!game->m_split) {
-                game->run(state, payload, context, reconciliation ? 2 : 1);
-                return;
-            }
-
-            // Its final part always; its global writes only while they hold, otherwise its merge action, unless the
-            // authority skipped it. A reaction's guard is inside its action, which its phase 2 runs again.
-            if (!reconciliation) {
-                game->run(state, payload, context, 1, Writes::Split);
-                return;
-            }
-
-            // The merge action belongs to the same event: it reads the state before the final part.
-            const auto reaction = game->m_events[payload[0] - 1].entry == Entry::Reaction;
-            const auto before = state;
-            game->run(state, payload, context, 1, Writes::Final);
-
-            if (!context.discarded && !reaction)
-                game->run(state, payload, context, 2, Writes::Global, &before);
+            game->run(state, payload, context, reconciliation ? 2 : 1);
         }
     };
 
@@ -352,8 +317,6 @@ class JsGame final {
             switch (mark(payload)) {
             case PayloadMark::Event:
                 break;
-            case PayloadMark::Run:
-                return game->valid_run(payload) ? std::optional(StableContribution{}) : std::nullopt;
             case PayloadMark::TimelineEvent:
                 return game->valid_timeline_event(payload) ? std::optional(StableContribution{}) : std::nullopt;
             case PayloadMark::CardReport:
@@ -377,7 +340,6 @@ class JsGame final {
         Check admit;
         bool requires_initialization = true;
         bool owner_scoped = false;
-        bool keeps_final = false; ///< See `Application::keeps_final`.
     };
 
     /// Code of one registration phase, read only when that phase is evaluated; empty for none.
@@ -619,52 +581,7 @@ class JsGame final {
                 .reconcile = {.game = this, .reconciliation = true},
                 .resolve_stable = {.game = this},
                 .admit = {.game = this, .admission = true},
-                .owner_scoped = m_owner_scoped,
-                .keeps_final = m_split && m_reconciliation == Reconciliation::Never};
-    }
-
-    /**
-     * How the full root may reconcile this class's local state (the package's `remoteReconciliation`). Except under
-     * `Always` an event's local part is final: replicas apply its local writes once, in the device's order, and its
-     * global writes only while they hold; the authority judges its global part at commit (`judge`). Set once after
-     * loading, before any replica uses the application. See tet/docs/neighborhood-interactions.md#local-effects-are-final.
-     */
-    void reconcile_remotely(Reconciliation reconciliation) {
-        m_reconciliation = reconciliation;
-        m_split = reconciliation != Reconciliation::Always && m_abi == bayou_abi;
-    }
-
-    Reconciliation reconciliation() const {
-        return m_reconciliation;
-    }
-
-    /// Whether an event's local part is final, and only its global writes are judged at commit.
-    bool splits() const {
-        return m_split;
-    }
-
-    /**
-     * The authority's verdict on an event it commits onto `state`, the committed state: whether its tentative part
-     * fails there, so that every replica drops its global writes and runs its merge action. The event's guard is
-     * evaluated again, its global reads (`observe.global`) answered by `reads` with the committed values, and its action
-     * must keep its global writes within bounds. Its local writes were decided when it was made and do not count. Only
-     * an event of a class that splits is judged; anything else is never dropped.
-     */
-    bool judge(const State& state, const Payload& payload, const ExecutionContext& context, const Reads* reads) {
-        // A merged run has no tentative part: its ticks write no global field and have no merge action.
-        if (!m_split || !valid_payload(payload))
-            return false;
-
-        auto candidate = state;
-        m_judged = reads;
-        const struct Reset {
-            JsGame& game;
-            ~Reset() {
-                game.m_judged = nullptr;
-            }
-        } reset{*this};
-
-        return !run(candidate, payload, context, 0, Writes::Split) || m_global_failed;
+                .owner_scoped = m_owner_scoped};
     }
 
     // Resolve each owner's setup independently. The loaded class never retains
@@ -830,12 +747,13 @@ class JsGame final {
     }
 
     /**
-     * Every event records the session clock at its creation, after its inputs and its game time, so an authority can
-     * tell whether the run was paused then. Called once after loading, for pausable games.
-     * @throws std::runtime_error If an event leaves no room for it.
+     * Every event records the session clock at its creation, so an authority can tell whether the run was paused then:
+     * in its payload after its inputs and its game time, or in the partial-root runtime the `E` and `C` records of
+     * `partial::LocalRecords` begin with it. Called once after loading, for pausable games.
+     * @throws std::runtime_error If an event leaves no room for it in its payload.
      */
     void record_creation() {
-        for (std::size_t i = 0; i < m_event_count; ++i) {
+        for (std::size_t i = 0; i < m_event_count && m_abi == bayou_abi; ++i) {
             if (m_events[i].entry == Entry::Event && 2 + values_bytes(m_events[i]) + 4 > device_limits::payload_bytes)
                 throw std::runtime_error("an event leaves no payload room for its creation time");
         }
@@ -852,11 +770,8 @@ class JsGame final {
         return m_logic_calls;
     }
 
-    /// Session clock at which a valid event was created, in a game that records it; a merged run's first period's.
+    /// Session clock at which a valid event was created, in a game that records it.
     std::optional<TimePoint> created(const Payload& payload) const {
-        if (mark(payload) == PayloadMark::Run)
-            return m_creation && valid_run(payload) ? std::optional(run_created(payload)) : std::nullopt;
-
         const auto at = creation_offset(payload);
         return at ? std::optional(static_cast<TimePoint>(load_value(payload, {.offset = *at, .width = 4})))
                   : std::nullopt;
@@ -892,50 +807,6 @@ class JsGame final {
             return std::nullopt;
 
         return made(code, state, game_time, &reads);
-    }
-
-    /**
-     * Game with a full root, device: `count` periods of `firings`, ticks of period `period` as `tick` made them, as
-     * one operation of its own history (`PayloadMark::Run`); `created` is the session clock at the first period.
-     * Nothing if `count` is under 2 or they do not fit one payload, or a firing is no such tick, or records a time.
-     */
-    std::optional<Payload> merged(std::uint32_t count, std::uint32_t period, TimePoint created,
-                                  std::span<const Payload> firings) const {
-        if (count < 2 || count > 0xffff || firings.empty())
-            return std::nullopt;
-
-        Payload out{0, static_cast<std::uint8_t>(PayloadMark::Run)};
-        detail::PacketWriter writer{std::span(out).subspan(2)};
-        writer.value(count, 2);
-        writer.value(period, 4);
-        writer.value(m_creation ? created : 0, 4);
-
-        for (const auto& firing : firings) {
-            if (!valid_payload(firing) || m_events[firing[0] - 1].period != period || m_events[firing[0] - 1].timed)
-                return std::nullopt;
-
-            writer.byte(firing[0]);
-            writer.bytes(std::span(firing).subspan(2, m_events[firing[0] - 1].input_bytes));
-        }
-
-        return writer.ok() && valid_run(out) ? std::optional(out) : std::nullopt;
-    }
-
-    /**
-     * Game with a full root, device: applies `payload` to `state` in RAM as its history would admit it, its guard and
-     * every write within bounds. False, `state` unchanged, if it would be refused.
-     */
-    bool applies(State& state, const Payload& payload, const ExecutionContext& context) {
-        return run(state, payload, context, 0);
-    }
-
-    /**
-     * Game with a full root: one period's firings of a valid merged run, each a tick's payload, into `out`; the number
-     * of periods, or 0 if `payload` is no valid run.
-     */
-    std::uint32_t firings(const Payload& payload, std::vector<Payload>& out) const {
-        out.clear();
-        return decode_run(payload, out) ? run_count(payload) : 0;
     }
 
     /**
@@ -1259,12 +1130,14 @@ class JsGame final {
      *
      * Random captures draw from `context` as in Bayou (owner identity and local sequence). LVar thresholds read
      * `reads`; requests, timeline events and LVar reads go to `effects` while the call runs (see `Effects`). A
-     * contribution changes the class's own component words in `state`, so it is journaled with the record.
+     * contribution changes the class's own component words in `state`, so it is journaled with the record. With
+     * `Writes::Split` (a device under a full root) a global write that breaks a bound drops the global writes alone,
+     * and the action still applies.
      * @throws std::runtime_error If this is not a partial-root runtime class, or the logic throws or times out; `state`
      * is then unchanged.
      */
     Outcome execute(State& state, const Call& call, const ExecutionContext& context, const Reads& reads,
-                    Effects& effects, Phases phases = Phases::Both) {
+                    Effects& effects, Phases phases = Phases::Both, Writes writes = Writes::Whole) {
         if (m_abi != partial_abi)
             throw std::runtime_error("not a partial-root runtime class");
 
@@ -1283,10 +1156,13 @@ class JsGame final {
         m_reads = &reads;
         m_effects = &effects;
         m_valid = true;
+        m_writes = writes;
+        m_global_failed = false;
         m_machine.resetWatchdog();
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
-        if (phases != Phases::Action && !m_handler->template call<bool>(code, 0))
+        const auto guarded = phases == Phases::Both || phases == Phases::Guard;
+        if (guarded && !m_handler->template call<bool>(code, 0))
             return Outcome::Refused;
 
         if (phases == Phases::Guard)
@@ -1294,7 +1170,7 @@ class JsGame final {
 
         m_mutable = true;
         ++m_logic_calls;
-        if (!m_handler->template call<bool>(code, 1) || !m_valid)
+        if (!m_handler->template call<bool>(code, phases == Phases::Merge ? 2 : 1) || !m_valid)
             return Outcome::Failed;
 
         // A field keeps the units and the room its open transactions reserve.
@@ -1303,26 +1179,37 @@ class JsGame final {
 
             const auto at = value(candidate, i);
 
-            if (!detail::within_setup_bounds(at, bounds) || at - bounds.min < outgoing(i) ||
-                bounds.max - at < incoming(i))
+            if (detail::within_setup_bounds(at, bounds) && at - bounds.min >= outgoing(i) &&
+                bounds.max - at >= incoming(i))
+                continue;
+
+            if (writes != Writes::Split || m_fields[i].scope != FieldScope::Global)
                 return Outcome::Failed;
+
+            m_global_failed = true;
+        }
+
+        // Split, its global writes failed: the global fields stay as they were.
+        if (m_global_failed) {
+            for (std::size_t i = 0; i < m_field_count; ++i) {
+                if (m_fields[i].scope == FieldScope::Global)
+                    assign(candidate, i, value(state, i));
+            }
         }
 
         state = candidate;
         return Outcome::Applied;
     }
 
+    /// Whether the last `execute` with `Writes::Split` dropped its global writes, as one broke a bound.
+    bool global_failed() const {
+        return m_global_failed;
+    }
+
   private:
     /// Logic registers first and is sealed before the device adapter runs, so the device adapter cannot add or replace
     /// logic.
     enum class Phase { Logic, Adapter, Sealed };
-
-    /**
-     * Which writes an action makes: all of them, all or nothing (`Whole`); its final part, and its global writes only
-     * while all of them hold (`Split`); its final part alone (`Final`); or, as a merge action, global writes alone
-     * (`Global`). See tet/docs/neighborhood-interactions.md#local-effects-are-final.
-     */
-    enum class Writes : std::uint8_t { Whole, Split, Final, Global };
 
     struct Definition {
         SetupField field{};
@@ -1510,11 +1397,8 @@ class JsGame final {
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
-    Reconciliation m_reconciliation = Reconciliation::Never;
-    bool m_split = false;          ///< An event's local part is final; see `reconcile_remotely`.
     Writes m_writes = Writes::Whole; ///< Which writes the running action makes.
-    bool m_global_failed = false;  ///< The running split action's global writes failed and are dropped.
-    const Reads* m_judged = nullptr; ///< While the authority judges an event: the committed global values.
+    bool m_global_failed = false;    ///< The running split action's global writes failed and are dropped.
     std::uint64_t m_logic_calls = 0;
 
     /// The JS string of `text`, a name with static storage, made the first time it is needed.
@@ -1826,8 +1710,7 @@ class JsGame final {
 
             if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
                 observation > static_cast<std::uint32_t>(Observation::Global) || index > m_field_count ||
-                // Global values only under a full root, LVars only under a partial one.
-                (observation == static_cast<std::uint32_t>(Observation::Global) && m_abi != bayou_abi) ||
+                // LVars only under a partial root; the build emits global reads only under a full one.
                 (observation == static_cast<std::uint32_t>(Observation::Environment) && m_abi == bayou_abi) ||
                 (wide && observation != static_cast<std::uint32_t>(Observation::NeighborValue) &&
                  observation != static_cast<std::uint32_t>(Observation::Neighbor)) ||
@@ -2267,21 +2150,6 @@ class JsGame final {
         return static_cast<std::uint32_t>(load_value(payload, {.offset = 2, .width = 2}));
     }
 
-    /// A merged run's header: its u16 period count, u32 period and u32 creation time; its firings follow.
-    static constexpr std::uint16_t run_header = 12;
-
-    static std::uint32_t run_count(const Payload& run) {
-        return static_cast<std::uint32_t>(load_value(run, {.offset = 2, .width = 2}));
-    }
-
-    static std::uint32_t run_period(const Payload& run) {
-        return static_cast<std::uint32_t>(load_value(run, {.offset = 4, .width = 4}));
-    }
-
-    static TimePoint run_created(const Payload& run) {
-        return static_cast<TimePoint>(load_value(run, {.offset = 8, .width = 4}));
-    }
-
     /// Whether a timeline event mark names a timeline event this class knows, a number, and nothing else.
     bool valid_timeline_event(const Payload& payload) const {
         return message_bytes(Entry::Reaction, payload[0]) && number(payload) != 0 &&
@@ -2533,64 +2401,6 @@ class JsGame final {
                            [](std::uint8_t byte) { return byte == 0; });
     }
 
-    /**
-     * Visits one period's firings of a merged run in order, each as a tick's payload without a creation time; false,
-     * stopping, at bytes that are no such firing. A valid run has at least one firing and zeros after the last.
-     */
-    template <class Visit> bool each_period_firing(const Payload& run, Visit&& visit) const {
-        if (run[0] != 0 || mark(run) != PayloadMark::Run || run_count(run) < 2 || run_period(run) == 0 ||
-            (!m_creation && run_created(run) != 0))
-            return false;
-
-        std::size_t at = run_header;
-        std::size_t count = 0;
-
-        while (at < run.size() && run[at] != 0) {
-            const auto code = run[at];
-
-            if (code > m_event_count || m_events[code - 1].period != run_period(run) || m_events[code - 1].timed ||
-                m_events[code - 1].entry != Entry::Event || at + 1 + m_events[code - 1].input_bytes > run.size())
-                return false;
-
-            Payload firing{code};
-            std::copy_n(run.begin() + static_cast<std::ptrdiff_t>(at + 1), m_events[code - 1].input_bytes,
-                        firing.begin() + 2);
-
-            if (!valid_payload(firing))
-                return false;
-
-            visit(firing);
-            at += 1 + m_events[code - 1].input_bytes;
-            ++count;
-        }
-
-        return count > 0 && std::all_of(run.begin() + static_cast<std::ptrdiff_t>(at), run.end(),
-                                        [](std::uint8_t byte) { return byte == 0; });
-    }
-
-    bool valid_run(const Payload& run) const {
-        return each_period_firing(run, [](const Payload&) {});
-    }
-
-    bool decode_run(const Payload& run, std::vector<Payload>& out) const {
-        return each_period_firing(run, [&](const Payload& firing) { out.push_back(firing); });
-    }
-
-    /// Visits every firing a valid merged run stands for, period by period, each with its period's creation time.
-    template <class Visit> void each_firing(const Payload& run, Visit&& visit) const {
-        if (!valid_run(run))
-            return;
-
-        for (std::uint32_t period = 0; period < run_count(run); ++period) {
-            each_period_firing(run, [&](Payload firing) {
-                if (const auto at = creation_offset(firing))
-                    store_value(firing, {.offset = *at, .width = 4}, run_created(run) + period * run_period(run));
-
-                visit(firing);
-            });
-        }
-    }
-
     /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a
     /// timeline event and is not local input, so a pause never skips it.
     bool creates(const Event& event) const {
@@ -2658,13 +2468,13 @@ class JsGame final {
             m_valid = false;
 
         // A value its width cannot hold is outside the declared range too: the action fails as it would at the end.
-        if (m_valid && !(global && (m_writes == Writes::Final || m_global_failed)) && !assign(*m_state, index, value))
+        if (m_valid && !(global && m_global_failed) && !assign(*m_state, index, value))
             fail(index);
     }
 
     /// An action's arithmetic fails on field `index`: the whole action, or with a split only its global writes.
     void fail(std::uint32_t index) {
-        if (m_writes != Writes::Whole && m_writes != Writes::Global && m_fields[index].scope == FieldScope::Global)
+        if (m_writes == Writes::Split && m_fields[index].scope == FieldScope::Global)
             m_global_failed = true;
         else
             m_valid = false;
@@ -2682,14 +2492,11 @@ class JsGame final {
                 break;
 
             if (descriptor.recorded) {
-                // The authority judges a global read against the committed value of its owner's history.
-                if (m_judged) {
-                    if (const auto* read = global_read(code); read)
-                        if (const auto committed = m_judged->global(read->code))
-                            return *committed;
-                }
-
-                return load_value(m_values, descriptor.at(element));
+                // A global read takes the value its reads answer, where they do: the committed one when a full root's
+                // should view judges the record, else the record's.
+                const auto* read = m_reads ? global_read(code) : nullptr;
+                const auto answered = read ? m_reads->global(read->code) : std::nullopt;
+                return answered ? std::min(*answered, descriptor.max) : load_value(m_values, descriptor.at(element));
             }
 
             if (m_context.id.sequence == 0)
@@ -2798,10 +2605,7 @@ class JsGame final {
             m_effects->push_timeline_event(type, *writer.written());
     }
 
-    /// @param before The state before the event, when `state` already holds a part of it (a merge action after the
-    /// final part); `state` when not given.
-    bool run(State& state, const Payload& payload, const ExecutionContext& context, unsigned phase,
-             Writes writes = Writes::Whole, const State* before = nullptr) {
+    bool run(State& state, const Payload& payload, const ExecutionContext& context, unsigned phase) {
         if (!valid_payload(payload))
             return false;
 
@@ -2809,12 +2613,12 @@ class JsGame final {
             throw std::runtime_error("recursive game invocation");
 
         auto candidate = state;
-        Invocation active(*this, candidate, std::nullopt, before ? before : &state);
+        Invocation active(*this, candidate, std::nullopt, &state);
         m_entry = payload[0] - 1u;
         m_values = std::span(payload).subspan(2);
         m_context = context;
         m_valid = true;
-        m_writes = writes;
+        m_writes = Writes::Whole;
         m_global_failed = false;
 
         // A reaction applies timeline event n once, after n − 1: its history then holds n, whether its guard holds or
@@ -2839,21 +2643,8 @@ class JsGame final {
             return false;
 
         for (std::size_t i = 0; i < m_field_count; ++i) {
-            if (detail::within_setup_bounds(value(candidate, i), m_fields[i].field.bounds))
-                continue;
-
-            if (writes == Writes::Whole || writes == Writes::Global || m_fields[i].scope != FieldScope::Global)
+            if (!detail::within_setup_bounds(value(candidate, i), m_fields[i].field.bounds))
                 return false;
-
-            m_global_failed = true;
-        }
-
-        // A split whose global writes failed keeps only its final part: the global fields stay as they were.
-        if (m_global_failed) {
-            for (std::size_t i = 0; i < m_field_count; ++i) {
-                if (m_fields[i].scope == FieldScope::Global)
-                    assign(candidate, i, value(state, i));
-            }
         }
 
         state = candidate;
@@ -2888,12 +2679,9 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->abi() != static_cast<std::uint32_t>(index.execution) && !root_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
-    game->reconcile_remotely(index.reconciliation);
-
-    // A pausable game's events record when they were made, so an authority can skip those made while paused. The
-    // partial-root runtime refuses input while paused instead and keeps every event, so its records have no creation
-    // word.
-    if (index.allow_pause && index.execution == PackageIndex::Execution::BayouJs && !root_class) {
+    // A pausable game's events record when they were made, so an authority can skip those made while paused. A game
+    // with a partial root is never pausable: its runtime refuses input while paused and keeps every event.
+    if (index.allow_pause && !root_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 

@@ -10,6 +10,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/device_views.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/local_records.hpp"
@@ -1349,6 +1350,24 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
                 3 * give_up_ms),
             "every escrow and its reservation ends once the network heals");
     world.run(2000);
+
+    // A full root's actual view of each device, from its records (answers and endings included), is the device's once
+    // its open run of merged firings is journaled.
+    for (const auto& device : world.devices) {
+        device->play->control(world.now);
+        const partial::Replay::Recorded nothing{};
+        partial::DeviceViews views(*device->game, 5, device->owner,
+                                   {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .run_seed = 9});
+
+        device->journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+            views.admit(bytes, nothing);
+            return true;
+        });
+
+        require(views.actual() == device->play->state() && views.sequence() == device->play->sequence(),
+                "the actual view is the device's");
+    }
+
     return world.conserve();
 }
 

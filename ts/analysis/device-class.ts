@@ -995,7 +995,6 @@ export function readDeviceClasses(
   const transactions = transactionCalls.map((call): DeclaredTransaction => {
     const name = nameOf(call.arguments[0], "transaction name");
     const options = properties(call.arguments[1], ["initiator", "responder", "onPart", "giveUpAfter", "data"], "transaction options");
-    partialOnly.push({ node: call, what: `transaction "${name}" (transactions in games with a full root are not built yet)` });
     const party = (key: "initiator" | "responder") => {
       const node = options.get(key);
       const resolved = node && expr.resolve(node);
@@ -2045,6 +2044,10 @@ export function readDeviceClasses(
         const actionNode = args.length === 2 ? args[1] : args.length === 1 && !guardNode ? args[0] : undefined;
         const predicateCodes = guardNode ? predicates(readGuards(guardNode), captures, "transaction", `${tx.name}${label}`) : [];
         const apply = actionNode ? flatten(actionNode, item => readAction(item, captures, "transaction"), maxElements) : [];
+        const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
+        if (apply.some(item => writes.includes(item.kind) && game.fields[item.code - 1]?.scope === "global")) {
+          fail(input, "A transaction's rules write local fields only: a global write there is refused for now.");
+        }
         const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
         if (polled.length && !physical) fail(input, "onSettled and onFailed read no physical state: the outcome arrives by radio, not by an event.");
         return { predicates: predicateCodes, apply, ...(polled.length ? { physical: polled } : {}) };
@@ -2095,7 +2098,9 @@ export function readDeviceClasses(
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
-  for (const problem of frameProblems(lowered, metadata.kind)) {
+  // In the default mode of a full root every record travels to the root as one uplink event.
+  const uploaded = metadata.kind === "full" && (reconciliation ?? "never") === "never";
+  for (const problem of frameProblems(lowered, metadata.kind, uploaded, allowPause ?? readOptions.allowPause)) {
     report(problem.node ?? definitions[0], problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   return lowered;
@@ -2129,6 +2134,12 @@ export function readDeviceClasses(
       }
       const operation = game.operations.find(item => item.name === name);
       if (operation) operation.reconcile = [];
+    }
+    // Under "always" the root replays whole events in Bayou histories, which hold no transaction (D16).
+    const transaction = lowered.flatMap(game => game.transactions ?? [])[0];
+    if (transaction && setting === "always") {
+      report(transaction.sourceNode ?? definitions[0], reconciliationCode, `Transaction "${transaction.name}" needs ` +
+        'remoteReconciliation: "never": under "always" the root replays whole events in histories, which hold no transaction.', error);
     }
     if (setting === "always") return;
     for (const { node, name, actions, fields, targets } of merges) {

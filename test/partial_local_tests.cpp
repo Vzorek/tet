@@ -70,6 +70,10 @@ struct Layouts {
         return code == 0 ? std::nullopt : std::optional<std::size_t>(17);
     }
 
+    bool records_creation() const {
+        return false;
+    }
+
     std::optional<std::size_t> input_bytes(Entry entry, std::uint32_t code) const {
         return record_bytes(entry, code);
     }
@@ -219,6 +223,8 @@ void local_records() {
     const Records::Snapshot worst{.next_sequence = 0xffffffffu,
                                   .timeline_events = 0xffffu,
                                   .made = partial::max_request_sequence,
+                                  .adopted = 0xffffffffu,
+                                  .covered = 0xffffffffu,
                                   .state = full};
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
     require(encoded && encoded->size() <= Records::max_snapshot_bytes &&
@@ -379,7 +385,8 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
     // `R` record is not synced, so the claim is sent again.
     {
         Resident resident(load, flash, false);
-        require(resident.play->state() == before_restart && resident.play->sequence() == 5 &&
+        // Four events and two timeline events took the numbers 1 to 6.
+        require(resident.play->state() == before_restart && resident.play->sequence() == 7 &&
                     resident.play->timeline_events() == 2,
                 "the same state, sequence and timeline events after a restart");
         require(resident.outbox.requests().size() == 1 && resident.outbox.requests()[0].sequence == 1,
@@ -627,7 +634,7 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     const auto state = play.state();
 
     play.open(5, 2, setup, row);
-    require(play.state() == state && play.sequence() == 3 && play.timeline_events() == 1 && play.replayed() == 3,
+    require(play.state() == state && play.sequence() == 4 && play.timeline_events() == 1 && play.replayed() == 3,
             "the same play after opening again");
     std::size_t journaled = 0;
     resident.journal->records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
@@ -636,7 +643,7 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     });
     require(resident.outbox.requests().size() == 1 && resident.outbox.made() == 1 && journaled == 1,
             "the unacknowledged claim, once, and journaled once");
-    require(play.input("pick", {.now = 4, .game = 4}) == Play::Result::Applied && play.sequence() == 4,
+    require(play.input("pick", {.now = 4, .game = 4}) == Play::Result::Applied && play.sequence() == 5,
             "and it plays on");
 
     // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.

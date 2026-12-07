@@ -36,23 +36,24 @@ reconciliation, loss, duplicates, commitment and offline journal recovery.
 The game is rebuilt from its public TypeScript definition during normal CMake
 builds, and this regression runs in CTest, including with runtime tests disabled.
 
-`full_final_schwi_tests` runs `ts/native/full-ghosts` through `Node` over Schwi: a bust
-read with `observe.global` keeps its local ectoplasm while the root drops its global score
-at commit and runs its merge action, and the root writes a player's history only as
-`remoteReconciliation` allows (`"never"`: not at all; `"duringPause"`, with
-`full-ghosts-paused`: only while paused, and a player out of reach during that pause
-takes the root's reset only at the next pause it knows of, never mid-play). See [local
-effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
+`full_final_schwi_tests` runs `ts/native/full-ghosts` through `Node` over Schwi in the
+default mode: a bust read with `observe.global` keeps its local ectoplasm while the root's
+should view drops its global score and runs its merge action, and the player adopts the
+committed values from the root's publication; a player's power cut before its records
+went out loses none, and a restarted root rebuilds both views from its archive. With
+`full-ghosts-paused`, a bust made in a pause the player did not hear is skipped. See
+[local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
 
 `full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
 charging and GhostBuster walks under a full root. Packs dock and undock by signal
 strength, draw from the nearest open charger heard lately, survey the best level in
 reach, drain, recharge and fire by ticks, read the trigger and battery through the poll
-function, and shield against a storm by the battery; the root commits each pack's
-history as the pack played it, and no publication carries a neighborhood value. Its
-merging cases compare the pack's ticks merged and unmerged: equal after every step of 20
-random seeds, replayed equal by the root, and measured for operations, window use, flash
-written and how long the pack plays out of the root's reach. See
+function, and shield against a storm by the battery; the root's actual view of every
+device is its state as played, and no device publishes. Its merging cases compare the
+pack's ticks merged and unmerged: equal after every step of 20 random seeds, replayed
+equal by the root, and measured for records and flash written; a pack out of the root's
+reach for ten minutes sends every record once back. `always_ticks` plays `full-ticks`
+under `"always"` on Bayou histories. See
 [both kinds of root](../docs/neighborhood-interactions.md#both-kinds-of-root) and [tick
 merging under a full root](../docs/neighborhood-interactions.md#under-a-full-root).
 

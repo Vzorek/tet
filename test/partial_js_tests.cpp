@@ -5,6 +5,8 @@
 #include "bricks/tet/bayou/js_game.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/device_views.hpp"
+#include "bricks/tet/partial/local_play.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <random>
 #include <source_location>
 #include <vector>
 
@@ -319,7 +322,7 @@ void referee_rules(const Golden& golden) {
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
-/// A pausable partial-root package keeps its records free of a creation word; logic and package must agree on the ABI.
+/// A pausable package's partial-root class records its events' creation times; logic and package must agree on the ABI.
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
     constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
     constexpr std::size_t abi = pause + 2;
@@ -330,7 +333,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
     const auto paused = store(library, pausable);
     require(paused.index.allow_pause);
     const auto player = paused.load("player");
-    require(!player->records_creation());
+    require(player->records_creation());
 
     auto bayou_abi = bytes;
     bayou_abi[abi] = 1;
@@ -434,6 +437,401 @@ void widths() {
     require(run(4) == Outcome::Refused && run(4, own) == Outcome::Failed && game.value(state, 0) == 255);
 }
 
+/// Committed global values as the root published them, by field code.
+struct Published final : bricks::tet::partial::Replay::Recorded {
+    std::map<std::uint32_t, std::uint64_t> values;
+
+    std::optional<std::uint64_t> global(std::uint32_t code) const override {
+        const auto found = values.find(code);
+        return found == values.end() ? std::nullopt : std::optional(found->second);
+    }
+};
+
+/// Nobody else plays.
+struct Alone final : bricks::tet::partial::StateCarrier::Directory {
+    bool has(std::uint64_t) const override {
+        return false;
+    }
+
+    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
+        return std::nullopt;
+    }
+};
+
+/**
+ * A device of a game with a full root in the default mode on `LocalPlay`
+ * (tet/docs/neighborhood-interactions.md#global-state-on-the-device): local `ecto`, global `score` (at most 3) and
+ * `late`. `bust` adds to ecto and score; `copy`, guarded on score, sets late to score, adds to score and to ecto. A
+ * global write that breaks a bound drops the event's global writes whole and keeps its local part; the device adopts
+ * newer published values that cover its own global writes, journaled as `G`, so a restart shows what it showed.
+ */
+void split_device() {
+    namespace partial = bricks::tet::partial;
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(true, 1, 2);
+            n.field([0, 0, 100, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
+            n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 1]);
+            n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 2]);
+            n.event(1, true, 0, 255, 0, 255, 0);
+            n.event(2, true, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return event === 1 || n.read(1) >= 1;
+                if (event === 1) { n.add(0, 1); n.add(1, 1); }
+                if (event === 2) { n.set(2, n.read(1)); n.add(1, 1); n.add(0, 1); }
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const std::string adapter = R"(
+        (function(n) {
+            n.adapter(function(event) { return event === "bust" ? [1] : event === "copy" ? [2] : []; });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    enum Word : std::size_t { Ecto, Score, Late };
+    constexpr std::uint32_t score = 65538, late = 65539;
+
+    Game game(logic, adapter);
+    esp_partition_t flash(16 * 4096);
+    bricks::tet::DeviceJournal journal(&flash);
+    require(journal.start_run(Bytes{1}));
+    const Alone alone;
+    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+    partial::Outbox outbox;
+    partial::LocalPlay play(game, journal, carrier, outbox);
+    play.open(5, 2);
+    const auto at = [&](std::uint64_t now) {
+        return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
+    };
+    using Result = partial::LocalPlay::Result;
+    Published published;
+
+    play.snapshot_every = 5;
+
+    // Bust raises ecto and score; copy's guard holds on score 1 and sets late to it.
+    require(play.input("bust", at(1)) == Result::Applied && play.input("copy", at(2)) == Result::Applied);
+    require(play.value(Ecto) == 2 && play.value(Score) == 2 && play.value(Late) == 1);
+
+    // The second bust would raise score to 4: its global write is dropped, its ecto kept.
+    require(play.input("bust", at(3)) == Result::Applied && play.input("bust", at(4)) == Result::Applied);
+    require(play.value(Ecto) == 4 && play.value(Score) == 3);
+
+    // Copy's late would fit, its score not: the global writes go whole, late included. Its record is the fifth: a `P`
+    // follows it.
+    require(play.input("copy", at(5)) == Result::Applied && play.value(Ecto) == 5 && play.value(Score) == 3 &&
+            play.value(Late) == 1);
+
+    // Record 3 was the last to change a global field: a publication of revision 2 lags it and is not adopted.
+    published.values = {{score, 0}, {late, 9}};
+    require(play.covered() == 3 && !play.adopt(2, published, 6) && play.value(Score) == 3 && play.adopted() == 0);
+
+    // Revision 3 covers it; only a newer revision after it, and only the fields it answers in range.
+    require(play.adopt(3, published, 6) && play.value(Score) == 0 && play.value(Late) == 9 && play.value(Ecto) == 5);
+    require(!play.adopt(3, published, 6));
+    published.values = {{score, 4}};
+    require(play.adopt(4, published, 6) && play.value(Score) == 0 && play.adopted() == 4);
+
+    // A restart shows what the device showed: the `P`, then the `G` of revision 3; revision 4 changed nothing and
+    // journaled nothing.
+    play.open(5, 2);
+    require(play.replayed() == 0 && play.value(Ecto) == 5 && play.value(Score) == 0 && play.value(Late) == 9 &&
+            play.adopted() == 3 && play.covered() == 3);
+
+    // Copy's guard holds on an adopted score, live and again in replay, which applies the `G` before it.
+    published.values = {{score, 1}};
+    require(play.adopt(5, published, 7) && play.input("copy", at(8)) == Result::Applied);
+    require(play.value(Late) == 1 && play.value(Score) == 2 && play.value(Ecto) == 6 && play.covered() == 6);
+    play.open(5, 2);
+    require(play.replayed() == 1 && play.value(Ecto) == 6 && play.value(Score) == 2 && play.value(Late) == 1 &&
+            play.adopted() == 5 && play.covered() == 6);
+
+    // A full journal refuses an adoption, and the device takes nothing more.
+    for (const std::size_t size : {200, 1}) {
+        while (journal.append(Bytes(size, 'Z')))
+            ;
+    }
+
+    published.values = {{score, 0}};
+    require(!play.adopt(6, published, 9) && play.full() && play.value(Score) == 2 && play.adopted() == 5);
+    require(!play.adopt(7, published, 9));
+}
+
+
+/**
+ * The full-root class of `views`: local `ecto` (a u16), global `score` (at most 3) and `late`. `bust` reads the
+ * singleton's `lights` with `observe.global`, guarded on it, and adds to ecto and score, its merge action to late;
+ * `copy`, guarded on score, sets late to score and adds to score and ecto; the `drain` tick adds to ecto and late every
+ * second. Its reaction to timeline event 1 adds to score; its rule as the responder of transaction 1, whose leg brings
+ * it one ecto, adds 30,000 ecto for each point of score.
+ */
+const std::string views_logic = R"(
+    (function(n) {
+        n.configure(true, 1, 2);
+        n.field([0, 0, 65535, 0, 0, 0, 65537, 0, 0, 1, 2, 0]);
+        n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
+        n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 3]);
+        n.transaction(1, 2, 0, 5000, 0);
+        n.leg(1, 2, 0, 1, 0);
+        n.event(1, true, 0, 255, 0, 255, 0);
+        n.observe(1, 1, 0, 1, 8, 131073, 0, 0);
+        n.event(2, true, 0, 255, 0, 255, 0);
+        n.event(3, true, 0, 255, 0, 255, 0);
+        n.tick(3, 1000, 10000);
+        n.on(4, 1);
+        n.respond(5, 1);
+        n.message(1, 1, 0, 0, 0);
+        n.install(function(event, phase) {
+            if (phase === 0) return event === 1 ? n.capture(1, 0) === 1 : event !== 2 || n.read(1) >= 1;
+            if (phase === 2) { if (event === 1) n.add(2, 1); return true; }
+            if (event === 1) { n.add(0, 1); n.add(1, 1); }
+            if (event === 2) { n.set(2, n.read(1)); n.add(1, 1); n.add(0, 1); }
+            if (event === 3) { n.add(0, 1); n.add(2, 1); }
+            if (event === 4) n.add(1, 1);
+            if (event === 5) n.add(0, n.read(1) * 30000);
+            return true;
+        });
+    })(__mjaculusModules["tet-bayou"]);
+)";
+const std::string views_adapter = R"(
+    (function(n) {
+        n.adapter(function(event) { return event === "bust" ? [1] : event === "copy" ? [2] : []; });
+    })(__mjaculusModules["tet-bayou"]);
+)";
+
+/// A device of `views_logic` on its own journal.
+struct Viewed {
+    esp_partition_t flash{64 * 4096};
+    bricks::tet::DeviceJournal journal{&flash};
+    bricks::tet::partial::StateCarrier carrier;
+    bricks::tet::partial::Outbox outbox;
+    bricks::tet::partial::LocalPlay play;
+
+    Viewed(Game& game, const bricks::tet::partial::StateCarrier::Directory& directory)
+        : carrier([] { return std::uint64_t{3}; }, directory, {}, {}), play(game, journal, carrier, outbox) {
+        require(journal.start_run(Bytes{1}));
+        play.open(5, 2);
+    }
+
+    /// The device's records in its order into `views`, `each` told every record's index first; the verdicts.
+    std::vector<bricks::tet::partial::DeviceViews::Judged>
+    admit(bricks::tet::partial::DeviceViews& views, const bayou::Reads& committed,
+          std::span<const bricks::tet::partial::DeviceViews::Pause> unheard = {},
+          const std::function<void(std::size_t)>& each = {}) {
+        std::vector<bricks::tet::partial::DeviceViews::Judged> out;
+        std::size_t index = 0;
+
+        journal.records(
+            [&](const bricks::tet::DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+                if (each)
+                    each(index++);
+
+                const auto judged = views.admit(bytes, committed, unheard);
+                out.insert(out.end(), judged.begin(), judged.end());
+                return true;
+            });
+
+        return out;
+    }
+};
+
+/**
+ * The root's views of a device of `views_logic` (tet/docs/neighborhood-interactions.md#the-root-ordering-commit-and-
+ * the-two-views). Random play (busts and copies while the lights go on and off, merged drain runs, timeline events,
+ * adoptions of random committed values, restarts) replays into an actual view equal to the device's state. An
+ * adoption while a merged run is open journals the run first. A device that only reacts adopts once its `L` is
+ * covered. Then verdicts, in a pausable game: a bust applied; one dropped as the committed lights are off, whose merge
+ * action runs; one skipped, made during a pause the device did not hear, by the session clock; one the device split on
+ * score's bound applied in the should view, which has room; a merged run across an unheard pause, judged firing by
+ * firing; and a responder's rule judged, dropped where the committed score makes its local write break a bound.
+ */
+void views() {
+    namespace partial = bricks::tet::partial;
+    using Verdict = partial::DeviceViews::Verdict;
+    using Judged = partial::DeviceViews::Judged;
+    using Result = partial::LocalPlay::Result;
+    enum Word : std::size_t { Ecto, Score, Late };
+    constexpr std::uint32_t score = 65538, late = 65539, lights = 131073;
+
+    Game game(views_logic, views_adapter);
+    const Alone alone;
+    const auto at = [](std::uint64_t now) {
+        return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
+    };
+
+    for (std::uint32_t seed = 1; seed <= 6; ++seed) {
+        Viewed device(game, alone);
+        auto& play = device.play;
+        Published heard, published;
+        play.interactions().published = &heard;
+        play.snapshot_every = 7;
+        play.open(5, 2);
+        std::mt19937 random(seed);
+        std::uint64_t now = 0;
+
+        for (int step = 0; step < 300; ++step) {
+            now += 200 + random() % 1300;
+            play.tick(at(now));
+            const auto action = random() % 10;
+
+            if (action == 0) {
+                heard.values[lights] = random() % 2;
+            } else if (action <= 3) {
+                play.input("bust", at(now));
+            } else if (action == 4) {
+                play.input("copy", at(now));
+            } else if (action == 5) {
+                published.values = {{score, random() % 5}, {late, random() % 300}};
+                const auto revision = std::max(play.adopted() + 1, play.covered()) + random() % 2;
+                require(play.adopt(revision, published, now));
+            } else if (action == 6) {
+                play.control(now);
+            } else if (action == 7 && random() % 4 == 0) {
+                play.open(5, 2); // A restart: the open run is lost with the RAM.
+            } else if (action == 8) {
+                require(play.timeline_event(play.timeline_events() + 1, 1, {}, at(now)) == Result::Applied);
+            }
+        }
+
+        play.control(now);
+        const auto live = play.state();
+        const auto sequence = play.sequence();
+        partial::DeviceViews views(game, 5, 2);
+        device.admit(views, published);
+
+        // An adoption that changed nothing journaled nothing: the device's restart and the view agree on the revision.
+        play.open(5, 2);
+        require(views.actual() == live && play.state() == live && views.sequence() == sequence &&
+                views.adopted() == play.adopted());
+    }
+
+    // Drain at 1 to 3 s, one open run; an adoption of a new late journals the run first, then its `G`, and the run
+    // goes on in a new one.
+    {
+        Viewed device(game, alone);
+        auto& play = device.play;
+        Published published;
+        published.values = {{late, 200}};
+        require(play.tick(at(500)) == 0);
+
+        for (std::uint64_t second = 1; second <= 3; ++second)
+            require(play.tick(at(second * 1000)) == 1);
+
+        require(play.merged() == 3 && play.covered() == 3 && play.adopt(3, published, 3'500) && play.merged() == 0);
+        require(play.tick(at(4'000)) == 1 && play.tick(at(5'000)) == 1);
+        play.control(5'500);
+        require(play.value(Late) == 202 && play.value(Ecto) == 5);
+
+        const auto live = play.state();
+        partial::DeviceViews views(game, 5, 2);
+        device.admit(views, published);
+        play.open(5, 2);
+        require(play.state() == live && views.actual() == live && views.sequence() == 6);
+    }
+
+    // A device that only reacts: each `L` takes its number, so a publication of the second covers it.
+    {
+        Viewed device(game, alone);
+        auto& play = device.play;
+        Published published;
+        published.values = {{score, 1}};
+        require(play.timeline_event(1, 1, {}, at(1'000)) == Result::Applied &&
+                play.timeline_event(2, 1, {}, at(2'000)) == Result::Applied);
+        require(play.value(Score) == 2 && play.covered() == 2 && play.sequence() == 3);
+        require(!play.adopt(1, published, 3'000) && play.adopt(2, published, 3'000) && play.value(Score) == 1);
+
+        partial::DeviceViews views(game, 5, 2);
+        require(device.admit(views, published) == std::vector<Judged>{{1, Verdict::Applied}, {2, Verdict::Applied}});
+        require(views.actual() == play.state() && views.sequence() == 3);
+    }
+
+    // A pausable game: its `E` and `C` records hold the session clock, here 100 s ahead of the game time.
+    Game paused(views_logic, views_adapter);
+    paused.record_creation();
+    const auto later = [](std::uint64_t now) {
+        return bayou::DeviceTime{
+            .now = now, .game = static_cast<std::uint32_t>(now), .session = static_cast<std::uint32_t>(now + 100'000)};
+    };
+    Viewed device(paused, alone);
+    auto& play = device.play;
+    Published heard;
+    heard.values[lights] = 1;
+    play.interactions().published = &heard;
+
+    // Busts at 1, 2, 3 and 4 s; the device's lights stay on. The fourth would raise score to 4 on the device.
+    for (std::uint64_t second = 1; second <= 4; ++second)
+        require(play.input("bust", later(second * 1000)) == Result::Applied);
+
+    require(play.value(Ecto) == 4 && play.value(Score) == 3);
+
+    // Drain at 10 to 14 s, one merged run.
+    require(play.tick(later(9'500)) == 0);
+
+    for (std::uint64_t second = 10; second <= 14; ++second)
+        require(play.tick(later(second * 1000)) == 1);
+
+    play.control(15'000);
+    require(play.value(Ecto) == 9 && play.value(Late) == 5);
+
+    // The committed lights: on for the first bust, off for the second. The device did not hear a pause from 102.5 s to
+    // 103.5 s of the session clock nor one from 112 s to 113.5 s.
+    struct Switching final : partial::Replay::Recorded {
+        const std::size_t* index;
+
+        explicit Switching(const std::size_t* index) : index(index) {}
+
+        std::optional<std::uint64_t> global(std::uint32_t) const override {
+            return *index == 1 ? 0 : 1;
+        }
+    };
+
+    std::size_t index = 0;
+    const Switching switching(&index);
+    const std::array unheard{partial::DeviceViews::Pause{.from = 102'500, .to = 103'500},
+                             partial::DeviceViews::Pause{.from = 112'000, .to = 113'500}};
+    partial::DeviceViews views(paused, 5, 2);
+    const auto judged = device.admit(views, switching, unheard, [&](std::size_t record) { index = record; });
+
+    require(judged == std::vector<Judged>{{1, Verdict::Applied},
+                                          {2, Verdict::Dropped},
+                                          {3, Verdict::Skipped},
+                                          {4, Verdict::Applied},
+                                          {5, Verdict::Applied},
+                                          {6, Verdict::Applied},
+                                          {7, Verdict::Skipped},
+                                          {8, Verdict::Skipped},
+                                          {9, Verdict::Applied}});
+
+    // The actual view is the device's; the should view counts two busts, the dropped one's merge and three drains.
+    require(views.actual() == play.state());
+    require(paused.value(views.should(), Score) == 2 && paused.value(views.should(), Late) == 4);
+
+    // A responder's rule is judged under its `A`'s number: applied on the committed score 0, then, after the device
+    // adopted a score of 0 while 3 stays committed, dropped as 90,000 more ecto breaks its bound there; the device kept
+    // its own local writes.
+    partial::DeviceViews answers(game, 5, 2);
+    partial::LocalRecords::Bytes bytes;
+    const partial::LocalRecords::Answer answer{.initiator = 7, .sequence = 1, .type = 1, .accepted = true};
+    const Bytes accepted = copy(*partial::LocalRecords::encode(answer, bytes));
+    const Bytes bust =
+        copy(partial::LocalRecords::encode(partial::LocalRecords::Event{.code = 1, .values = Bytes{1}}, bytes));
+    const Bytes zero = copy(
+        partial::LocalRecords::encode(partial::LocalRecords::Adoption{.revision = 3, .values = Bytes{0, 0}}, bytes));
+    std::vector<Judged> verdicts;
+
+    for (const auto& record : {accepted, bust, bust, bust, zero, accepted}) {
+        const auto out = answers.admit(record, heard);
+        verdicts.insert(verdicts.end(), out.begin(), out.end());
+    }
+
+    require(verdicts == std::vector<Judged>{{1, Verdict::Applied},
+                                            {2, Verdict::Applied},
+                                            {3, Verdict::Applied},
+                                            {4, Verdict::Applied},
+                                            {5, Verdict::Dropped}});
+    require(game.value(answers.actual(), Score) == 0 && game.value(answers.actual(), Ecto) == 5 &&
+            game.value(answers.should(), Score) == 3);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -451,5 +849,7 @@ int main(int argc, char** argv) {
     package_bytes(library, bytes);
     atomic_events();
     widths();
+    split_device();
+    views();
     std::cout << "partial-root runtime JsGame on the golden package passed\n";
 }
