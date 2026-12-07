@@ -143,16 +143,14 @@ void malformed_packages() {
     longer.push_back(0);
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
-    // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 1 during a
-    // pause, 2 always); other values are invalid.
+    // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 2 always);
+    // other values are invalid.
     auto pausable = bytes;
     pausable[1 + 2 + 6 + 4] = 1;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
     require(decode_package_index(pausable).reconciliation == Reconciliation::Never, "never by default");
     pausable[1 + 2 + 6 + 4] = 3;
-    require(decode_package_index(pausable).allow_pause &&
-                decode_package_index(pausable).reconciliation == Reconciliation::DuringPause,
-            "reconciled during a pause");
+    require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "no third setting");
     pausable[1 + 2 + 6 + 4] = 4;
     require(!decode_package_index(pausable).allow_pause &&
                 decode_package_index(pausable).reconciliation == Reconciliation::Always,
@@ -270,7 +268,7 @@ void malformed_packages() {
     require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
 
     auto flags = bytes;
-    flags[115] = 64;
+    flags[115] = 128;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -527,14 +525,13 @@ void shared_guest_golden_package(const std::string& path) {
     require(index.classes.size() == 2 && !index.classes[0].guest && index.classes[1].guest,
             "the truck is a guest class");
     require(*index.classes[1].guest == PackageIndex::Guest{.hosts = 1,
-                                                           .first_page = 4,
-                                                           .pages = 97,
-                                                           .ring = 12,
+                                                           .ring = {0, 25, 32},
                                                            .state_pages = 3,
                                                            .targets = 1,
-                                                           .entry_bytes = 6,
+                                                           .entry_bytes = 8,
                                                            .recorded = 0b1110},
             "card layout");
+    require(index.classes[0].provisions == 1, "the box provisions trucks");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
 
     // A guest class cannot be the singleton: it runs on no resident of its own.

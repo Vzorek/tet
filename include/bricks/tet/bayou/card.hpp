@@ -40,6 +40,20 @@ class CardSession {
 };
 
 /**
+ * @brief A card's persistent page (page 4): physical properties an organizer gives it, kept across runs. See
+ * tet/docs/guests.md#the-persistent-page.
+ */
+struct CardLabel {
+    static constexpr std::size_t page = 4;
+    static constexpr std::uint8_t marker = 0x50;
+
+    std::uint8_t colour = 0;
+    std::uint16_t marking = 0;
+
+    bool operator==(const CardLabel&) const = default;
+};
+
+/**
  * @brief A guest class's data on one card: the header, the newer valid state slot and its pending ring entries.
  *
  * See tet/docs/guests.md#card-layout.
@@ -49,10 +63,13 @@ struct CardImage {
     static constexpr std::size_t max_state_words = device_limits::state_bytes / 4 + device_limits::targets;
 
     struct Header {
-        std::uint32_t class_id = 0;
+        std::uint32_t layout = 0; ///< Class code, ring entries, state words and entry bytes (`CardStore::layout_word`).
         std::uint32_t run = 0;
-        std::uint32_t card = 0;
-        std::uint32_t uid_hash = 0;
+        DeviceId card = 0;
+
+        std::uint32_t class_id() const {
+            return layout & 0xff;
+        }
     };
 
     /// One committed state: the newer of the two slots.
@@ -70,7 +87,6 @@ struct CardImage {
     /// the card. Only the guest class reads them.
     struct Entry {
         std::uint32_t number = 0; ///< Card event number, at most `CardStore::max_events`.
-        std::uint16_t host = 0;   ///< Owner id of the host that executed it.
         std::array<std::uint8_t, device_limits::card_entry_bytes> bytes{};
 
         bool operator==(const Entry&) const = default;
@@ -83,12 +99,12 @@ struct CardImage {
 };
 
 /**
- * @brief Reads and commits one guest class's data on one card, following the layout in its package.
+ * @brief Reads, provisions and commits one guest class's data on one card, following its layout for the card's model.
  *
- * Every word is little endian in one page. A ring entry is a page of its u16 event number and u16 host, the layout's
- * `entry_bytes` of its event (code byte and recorded values) in whole pages, and a checksum page. A commit
- * writes the ring entry, if any, then the inactive slot, its checksum page last: that page is the commit point. Every
- * page is read back. See tet/docs/guests.md#a-visit and #card-layout.
+ * Every word is little endian in one page. A ring entry is a page of its u16 event number, the layout's `entry_bytes`
+ * of its event (code byte and recorded values) in whole pages, and a checksum page. A commit writes the ring entry, if
+ * any, then the inactive slot, its checksum page last: that page is the commit point. Every page is read back. See
+ * tet/docs/guests.md#a-visit and #card-layout.
  */
 class CardStore {
   public:
@@ -97,18 +113,15 @@ class CardStore {
 
     enum class Status {
         Ok,
-        Unsupported, ///< The reader does not know the card type.
-        Undersized,  ///< The card has fewer pages than the layout.
+        Unsupported, ///< Not an NXP NTAG213, 215 or 216.
+        Undersized,  ///< The class has no layout for the card's model.
         Locked,      ///< Lock bits protect pages the layout uses, or a write was refused.
         Unreadable,  ///< A read failed: the card left or the field is weak.
-        Blank,       ///< No Tet header: the card was never provisioned.
         WrongLayout, ///< Another class or another layout of this class.
-        WrongRun,    ///< Provisioned for another run.
         WrongCard,   ///< The header belongs to a card with another UID.
-        NoState,     ///< No valid slot: the card must not be reinitialized silently.
+        NoState,     ///< No valid slot under a whole header of this run; a damaged header counts as none.
         Conflict,    ///< Both slots claim one revision with different contents.
         Corrupt,     ///< A pending ring entry fails its checksum.
-        Provisioned, ///< Provisioning refused: the card already belongs to this run.
     };
 
     /// Outcome of a write sequence.
@@ -122,43 +135,123 @@ class CardStore {
     static constexpr unsigned attempts = 4;
 
     CardStore(CardSession& card, const PackageIndex::Guest& layout, std::uint32_t class_id, std::uint32_t run)
-        : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {}
-
-    /// Class code in the card's header, before the class is known; 0 if there is no readable Tet header.
-    static std::uint32_t header_class(CardSession& card) {
-        std::uint32_t words[2];
-
-        for (std::size_t i = 0; i < 2; ++i) {
-            if (!read_word(card, device_limits::card_first_page + i, words[i]))
-                return 0;
-        }
-
-        return words[0] == magic ? (words[1] & 0xff) : 0;
+        : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {
+        if (const auto found = model(card))
+            m_ring = layout.ring[*found];
     }
 
-    static std::uint32_t uid_hash(std::span<const std::uint8_t> uid) {
+    /// The card's id, its UID's six serial bytes; none unless the UID is NXP's seven bytes.
+    static std::optional<DeviceId> id(const CardSession& card) {
+        const auto uid = card.uid();
+
+        if (uid.size() != 7 || uid[0] != 0x04)
+            return std::nullopt;
+
+        DeviceId out = 0;
+
+        for (const auto byte : uid.subspan(1))
+            out = out << 8 | byte;
+
+        return out;
+    }
+
+    /// The card's model, an index into `device_limits::card_model_pages`.
+    static std::optional<std::size_t> model(const CardSession& card) {
+        const auto& pages = device_limits::card_model_pages;
+        const auto found = std::find(pages.begin(), pages.end(), card.page_count());
+        return found == pages.end() ? std::nullopt : std::optional(std::size_t(found - pages.begin()));
+    }
+
+    /// A run's tag on cards: FNV-1a 32 over the session id, which names the root, and the run, little endian.
+    static std::uint32_t run_tag(std::uint64_t session, std::uint64_t run) {
         std::uint32_t hash = 0x811c'9dc5;
 
-        for (const auto byte : uid)
-            hash = (hash ^ byte) * 0x0100'0193;
+        for (unsigned byte = 0; byte < 16; ++byte)
+            hash = (hash ^ static_cast<std::uint8_t>((byte < 8 ? session : run) >> (8 * (byte % 8)))) * 0x0100'0193u;
 
         return hash;
     }
 
+    /// Read the header into `out` if it is whole (magic and checksum), of whichever run; false if a read failed.
+    static bool read_header(CardSession& card, std::optional<CardImage::Header>& out) {
+        std::array<std::uint32_t, PackageIndex::Guest::header_words> words{};
+        out.reset();
+
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            if (!read_word(card, device_limits::card_first_page + i, words[i]))
+                return false;
+        }
+
+        if (words[0] == magic && plain_checksum(std::span(words).first(5)) == words[5] && words[4] <= 0xffff)
+            out = CardImage::Header{.layout = words[1], .run = words[2], .card = DeviceId{words[4]} << 32 | words[3]};
+
+        return true;
+    }
+
+    /// Read the persistent page into `out` if it is labelled; false if the read failed.
+    static bool read_label(CardSession& card, std::optional<CardLabel>& out) {
+        std::uint32_t word = 0;
+        out.reset();
+
+        if (!read_word(card, CardLabel::page, word))
+            return false;
+
+        if ((word & 0xff) == CardLabel::marker)
+            out = CardLabel{.colour = static_cast<std::uint8_t>(word >> 8), .marking = static_cast<std::uint16_t>(word >> 16)};
+
+        return true;
+    }
+
+    /// Write the persistent page, unless it holds `label` already; run provisioning never does.
+    static Status write_label(CardSession& card, const CardLabel& label) {
+        if (!id(card) || !model(card))
+            return Status::Unsupported;
+
+        if (std::optional<CardLabel> current; read_label(card, current) && current == label)
+            return Status::Ok;
+
+        const auto word = CardLabel::marker | std::uint32_t{label.colour} << 8 | std::uint32_t{label.marking} << 16;
+        return write_word(card, CardLabel::page, word) ? Status::Ok : Status::Locked;
+    }
+
     /// Packed layout identity in the header: class code, ring entries, state words and entry payload bytes.
     std::uint32_t layout_word() const {
-        return m_class_id | std::uint32_t{m_layout.ring} << 8 | std::uint32_t(state_words()) << 16 |
+        return m_class_id | std::uint32_t(m_ring) << 8 | std::uint32_t(state_words()) << 16 |
                std::uint32_t{m_layout.entry_bytes} << 24;
     }
 
-    /// Read and validate everything a visit needs.
-    Status load(CardImage& image) {
-        if (const auto status = check_card(); status != Status::Ok)
-            return status;
+    /// Whether the class can use a card with an id and a model, before `load` or `provision`: dynamic lock bits (pages
+    /// 40, 130, 226) are not checked.
+    Status check() {
+        if (!m_ring)
+            return Status::Undersized;
 
-        if (const auto status = read_header(image.header); status != Status::Ok)
-            return status;
+        // Static lock bits (page 2, bytes 2 and 3) cover pages 3 to 15; any set over our pages refuses the card.
+        CardSession::Page locks{};
 
+        if (!read_page(m_card, 2, locks))
+            return Status::Unreadable;
+
+        const std::uint16_t bits = static_cast<std::uint16_t>(locks[2] | locks[3] << 8);
+        const auto end = header_page() + m_layout.used_pages(m_ring);
+
+        for (std::size_t page = header_page(); page < 16 && page < end; ++page) {
+            if ((bits >> page) & 1)
+                return Status::Locked;
+        }
+
+        return Status::Ok;
+    }
+
+    /// Read and validate everything a visit needs, under `header`, a header of this run.
+    Status load(const CardImage::Header& header, CardImage& image) {
+        if (header.layout != layout_word())
+            return Status::WrongLayout;
+
+        if (header.card != id(m_card))
+            return Status::WrongCard;
+
+        image.header = header;
         std::array<CardImage::Slot, 2> slots{};
         std::array<bool, 2> valid{};
 
@@ -178,7 +271,7 @@ class CardStore {
         image.active = valid[0] && (!valid[1] || slots[0].revision >= slots[1].revision) ? 0 : 1;
         image.slot = slots[image.active];
 
-        for (std::size_t p = 0; p < m_layout.ring; ++p) {
+        for (std::size_t p = 0; p < m_ring; ++p) {
             if (!((image.slot.pending >> p) & 1))
                 continue;
 
@@ -195,46 +288,34 @@ class CardStore {
     }
 
     /**
-     * Write a fresh card: invalidate both slots, write the header, then the first slot with `state` and `targets`.
-     * Refuses a card that already holds a header of this run: reinitializing could resurrect consumed state.
+     * Provision the card for this run with the initial `state` and `targets`: invalidate both slots, write slot A,
+     * then the header, its checksum page last, the commit point. Until it lands the card holds no header of this run;
+     * a write that fails leaves the card to be provisioned again.
      */
-    Status provision(std::uint32_t card_id, const CardImage::Slot& state, Commit& result) {
-        result = Commit::NotCommitted;
-
-        if (const auto status = check_card(); status != Status::Ok)
-            return status;
-
-        CardImage::Header existing;
-        const auto current = read_header(existing);
-
-        if (current == Status::Unreadable)
-            return current;
-
-        if (current != Status::Blank && existing.run == m_run)
-            return Status::Provisioned;
-
-        const CardImage::Header header{
-            .class_id = m_class_id, .run = m_run, .card = card_id, .uid_hash = uid_hash(m_card.uid())};
-        const std::uint32_t words[] = {magic, layout_word(), header.run, header.card, header.uid_hash, 0};
+    Commit provision(const CardImage::Slot& state, CardImage::Header& header) {
+        header = {.layout = layout_word(), .run = m_run, .card = *id(m_card)};
+        const std::uint32_t words[] = {magic, header.layout, header.run, static_cast<std::uint32_t>(header.card),
+                                       static_cast<std::uint32_t>(header.card >> 32)};
 
         for (std::size_t i = 0; i < 2; ++i) {
-            if (!write_word(slot_page(i) + m_layout.slot_words() - 1, 0))
-                return Status::Locked;
+            if (!write_word(m_card, slot_page(i) + m_layout.slot_words() - 1, 0))
+                return Commit::NotCommitted;
         }
-
-        for (std::size_t i = 0; i < std::size(words); ++i) {
-            if (!write_word(header_page() + i, words[i]))
-                return Status::Locked;
-        }
-
-        if (!write_word(header_page() + std::size(words), plain_checksum(words)))
-            return Status::Locked;
 
         auto slot = state;
         slot.revision = 1;
         slot.events = slot.pending = 0;
-        result = write_slot(0, header, slot);
-        return Status::Ok;
+
+        if (write_slot(0, header, slot) != Commit::Committed)
+            return Commit::NotCommitted;
+
+        for (std::size_t i = 0; i < std::size(words); ++i) {
+            if (!write_word(m_card, header_page() + i, words[i]))
+                return Commit::NotCommitted;
+        }
+
+        return write_word(m_card, header_page() + std::size(words), plain_checksum(words)) ? Commit::Committed
+                                                                                           : Commit::Ambiguous;
     }
 
     /**
@@ -247,22 +328,27 @@ class CardStore {
         if (entry) {
             std::array<std::uint32_t, max_entry_pages> words{};
 
-            if (position >= m_layout.ring || ((image.slot.pending >> position) & 1) || !encode(*entry, words))
+            if (position >= m_ring || ((image.slot.pending >> position) & 1) || !encode(*entry, words))
                 return Commit::NotCommitted;
 
             const auto content = std::span(words).first(1 + m_layout.entry_pages());
             const auto page = entry_page(position);
 
             for (std::size_t i = 0; i < content.size(); ++i) {
-                if (!write_word(page + i, content[i]))
+                if (!write_word(m_card, page + i, content[i]))
                     return Commit::NotCommitted;
             }
 
-            if (!write_word(page + content.size(), checksum(image.header, content)))
+            if (!write_word(m_card, page + content.size(), checksum(image.header, content)))
                 return Commit::NotCommitted;
         }
 
         return write_slot(1 - image.active, image.header, next);
+    }
+
+    /// Ring entries on this card.
+    std::size_t ring() const {
+        return m_ring;
     }
 
   private:
@@ -273,8 +359,9 @@ class CardStore {
     PackageIndex::Guest m_layout;
     std::uint32_t m_class_id;
     std::uint32_t m_run;
+    std::size_t m_ring = 0; ///< The layout's ring for the card's model; 0 for an unknown model or one it does not fit.
 
-    /// An entry's pages: its number and host, then its bytes, padded with zeros.
+    /// An entry's pages: its number, then its bytes, padded with zeros.
     bool encode(const CardImage::Entry& entry, std::span<std::uint32_t, max_entry_pages> out) const {
         std::array<std::uint8_t, 4 * (max_entry_pages - 1)> bytes{};
 
@@ -284,7 +371,7 @@ class CardStore {
             return false;
 
         std::ranges::copy(entry.bytes, bytes.begin());
-        out[0] = entry.number | std::uint32_t{entry.host} << 16;
+        out[0] = entry.number;
 
         for (std::size_t i = 0; i < m_layout.entry_pages(); ++i)
             out[1 + i] = load_page(std::span(bytes).subspan(4 * i, 4));
@@ -301,7 +388,7 @@ class CardStore {
                 bytes[4 * i + b] = static_cast<std::uint8_t>(pages[1 + i] >> (8 * b));
         }
 
-        entry = {.number = pages[0] & 0xffff, .host = static_cast<std::uint16_t>(pages[0] >> 16)};
+        entry = {.number = pages[0]};
         std::copy_n(bytes.begin(), m_layout.entry_bytes, entry.bytes.begin());
         return entry.bytes[0] != 0 && std::all_of(bytes.begin() + m_layout.entry_bytes, bytes.end(),
                                                   [](std::uint8_t byte) { return byte == 0; });
@@ -311,8 +398,8 @@ class CardStore {
         return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | static_cast<std::uint32_t>(bytes[3]) << 24;
     }
 
-    std::size_t header_page() const {
-        return m_layout.first_page;
+    static constexpr std::size_t header_page() {
+        return device_limits::card_first_page;
     }
 
     std::size_t slot_page(std::size_t slot) const {
@@ -325,54 +412,6 @@ class CardStore {
 
     std::size_t state_words() const {
         return std::size_t{m_layout.state_pages} + m_layout.targets;
-    }
-
-    Status check_card() {
-        const auto pages = m_card.page_count();
-
-        if (pages == 0)
-            return Status::Unsupported;
-
-        if (pages < header_page() + m_layout.used_pages())
-            return Status::Undersized;
-
-        // Static lock bits (page 2, bytes 2 and 3) cover pages 3 to 15; any set over our pages refuses the card.
-        CardSession::Page locks{};
-
-        if (!read_page(m_card, 2, locks))
-            return Status::Unreadable;
-
-        const std::uint16_t bits = static_cast<std::uint16_t>(locks[2] | locks[3] << 8);
-
-        for (std::size_t page = header_page(); page < 16 && page < header_page() + m_layout.used_pages(); ++page) {
-            if ((bits >> page) & 1)
-                return Status::Locked;
-        }
-
-        return Status::Ok;
-    }
-
-    Status read_header(CardImage::Header& header) {
-        std::array<std::uint32_t, PackageIndex::Guest::header_words> words{};
-
-        if (!read_words(header_page(), words))
-            return Status::Unreadable;
-
-        if (words[0] != magic || plain_checksum(std::span(words).first(6)) != words[6])
-            return Status::Blank;
-
-        header = {.class_id = words[1] & 0xff, .run = words[2], .card = words[3], .uid_hash = words[4]};
-
-        if (words[1] != layout_word() || words[5] != 0)
-            return Status::WrongLayout;
-
-        if (header.run != m_run)
-            return Status::WrongRun;
-
-        if (header.uid_hash != uid_hash(m_card.uid()))
-            return Status::WrongCard;
-
-        return Status::Ok;
     }
 
     Status read_slot(std::size_t index, const CardImage::Header& header, CardImage::Slot& slot, bool& valid) {
@@ -391,7 +430,7 @@ class CardStore {
 
         std::copy_n(content.begin() + 3 + m_layout.state_pages, m_layout.targets, slot.targets.begin());
 
-        if (valid && m_layout.ring < 32 && (slot.pending >> m_layout.ring))
+        if (valid && m_ring < 32 && (slot.pending >> m_ring))
             valid = false;
 
         return Status::Ok;
@@ -423,11 +462,12 @@ class CardStore {
         const auto page = slot_page(index);
 
         for (std::size_t i = 0; i < content.size(); ++i) {
-            if (!write_word(page + i, content[i]))
+            if (!write_word(m_card, page + i, content[i]))
                 return Commit::NotCommitted;
         }
 
-        return write_word(page + content.size(), checksum(header, content)) ? Commit::Committed : Commit::Ambiguous;
+        return write_word(m_card, page + content.size(), checksum(header, content)) ? Commit::Committed
+                                                                                     : Commit::Ambiguous;
     }
 
     bool read_words(std::size_t page, std::span<std::uint32_t> out) {
@@ -454,19 +494,19 @@ class CardStore {
         if (!read_page(card, page, bytes))
             return false;
 
-        out = bytes[0] | bytes[1] << 8 | bytes[2] << 16 | static_cast<std::uint32_t>(bytes[3]) << 24;
+        out = load_page(bytes);
         return true;
     }
 
     /// Write and read back, retrying as the routing game's card readers do.
-    bool write_word(std::size_t page, std::uint32_t value) {
+    static bool write_word(CardSession& card, std::size_t page, std::uint32_t value) {
         const CardSession::Page bytes{static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
                                       static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)};
 
         for (unsigned attempt = 0; attempt < attempts; ++attempt) {
             CardSession::Page back{};
 
-            if (m_card.write(page, bytes) && m_card.read(page, back) && back == bytes)
+            if (card.write(page, bytes) && card.read(page, back) && back == bytes)
                 return true;
         }
 
@@ -497,44 +537,18 @@ class CardStore {
 
     /// Slots and entries are bound to the run and card, so a stale slot of another run or card never validates.
     static std::uint32_t checksum(const CardImage::Header& header, std::span<const std::uint32_t> content) {
-        return plain_checksum(content, {header.run, header.card});
+        return plain_checksum(content, {header.run, static_cast<std::uint32_t>(header.card),
+                                        static_cast<std::uint32_t>(header.card >> 32)});
     }
 };
 
 /// A status's name, as a renderer learns why a card was refused (`Guest::refused`); "Ok" for `Ok`.
 constexpr std::string_view name(CardStore::Status status) {
-    using Status = CardStore::Status;
-
-    switch (status) {
-    case Status::Ok:
-        return "Ok";
-    case Status::Unsupported:
-        return "Unsupported";
-    case Status::Undersized:
-        return "Undersized";
-    case Status::Locked:
-        return "Locked";
-    case Status::Unreadable:
-        return "Unreadable";
-    case Status::Blank:
-        return "Blank";
-    case Status::WrongLayout:
-        return "WrongLayout";
-    case Status::WrongRun:
-        return "WrongRun";
-    case Status::WrongCard:
-        return "WrongCard";
-    case Status::NoState:
-        return "NoState";
-    case Status::Conflict:
-        return "Conflict";
-    case Status::Corrupt:
-        return "Corrupt";
-    case Status::Provisioned:
-        break;
-    }
-
-    return "Provisioned";
+    // In the enumerators' order.
+    constexpr std::array<std::string_view, 10> names{"Ok",         "Unsupported", "Undersized", "Locked",
+                                                     "Unreadable", "WrongLayout", "WrongCard",  "NoState",
+                                                     "Conflict",   "Corrupt"};
+    return names[static_cast<std::size_t>(status)];
 }
 
 } // namespace bricks::tet::bayou

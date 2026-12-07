@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 
 /**
@@ -35,10 +36,13 @@ inline constexpr std::size_t seals = 8;
 /// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
 inline constexpr std::size_t checkpoint_bytes = 4079;
 
-/// First card page a guest class may use: the first user page of MIFARE Ultralight and NTAG21x cards.
-inline constexpr std::size_t card_first_page = 4;
-/// Card pages a guest class may use from `card_first_page`: pages 4 to 100, as the routing game's cards.
-inline constexpr std::size_t card_pages = 97;
+/// First card page a guest class uses: the user page after page 4, the persistent page (tet/docs/guests.md#card-layout).
+inline constexpr std::size_t card_first_page = 5;
+/// Card models a guest class has a layout for: NTAG213, NTAG215 and NTAG216, told apart by their page counts.
+inline constexpr std::size_t card_models = 3;
+/// Each model's page count, as GET_VERSION gives it; its last five pages are configuration, not user memory.
+inline constexpr std::array<std::size_t, card_models> card_model_pages{45, 135, 231};
+inline constexpr std::size_t card_config_pages = 5;
 /// Ring entries on one card; a slot marks the unconfirmed ones in one 32-bit word.
 inline constexpr std::size_t card_ring = 32;
 /// Bytes of one card event in a ring entry: its code byte and its recorded values at their widths

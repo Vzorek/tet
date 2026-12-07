@@ -229,10 +229,12 @@ export interface GuestClass {
   stateOnly: string[];
   node: ts.Node;
 }
-export type RemoteReconciliation = "never" | "duringPause" | "always";
+export type RemoteReconciliation = "never" | "always";
 export interface NativeGame {
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;
+  /** A host class's `provisions(guest)` calls: the guest class (by index) it gives a card no setup row names. */
+  provisions?: { guest: number; node: ts.Node }[];
   classInfo?: { name: string; code: number; singleton: boolean };
   legacyObject?: true;
   /** Sorted setup key names; positions are the native reference backend's keys. */

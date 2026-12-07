@@ -3,9 +3,8 @@
 // root and two player devices. A bust reads the lights as the player last heard them published (`observe.global`,
 // with the owner's game time at publishing); its ectoplasm is final, its score tentative. A player out of reach busts
 // after the house switched the lights off: the root keeps the ectoplasm, drops the score at commit and runs the merge
-// action. The root may not send an operation into a player's history under remoteReconciliation "never"; under
-// "duringPause" (full-ghosts-paused) only while the game is paused, and a device takes it only while it knows the game
-// is paused.
+// action. The root may not send an operation into a player's history under remoteReconciliation "never", paused or
+// not (full-ghosts-paused).
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -283,6 +282,7 @@ void final_effects(const std::vector<std::uint8_t>& package) {
               << field.committed(Root, Ann, Score) << ", late " << field.committed(Root, Ann, Late) << "\n";
 }
 
+/// In the pausable game too the root writes no device's history, paused or not; pause corrections are to come.
 void during_pause(const std::vector<std::uint8_t>& package) {
     Field field(archive_root / "during-pause", package);
     field.open();
@@ -290,55 +290,12 @@ void during_pause(const std::vector<std::uint8_t>& package) {
     require(field.input(Ann, "bust"), "a bust");
     require(field.settle([&] { return field.agreed(Ann); }), "the root commits it");
 
-    // While the game runs the root may not correct a player; while it is paused it may, and the player takes it.
-    require(field.reset_from_root(Ann) == bayou::Result::Invalid, "no root operation while the game runs");
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     field.pass(2000ms);
-    require(field.reset_from_root(Ann) == bayou::Result::Applied, "a root operation while paused");
-    require(field.settle([&] { return field.agreed(Ann) && field.value(Ann, Ann, Ecto) == 0; }),
-            "the player adopts the root's correction during the pause");
-    require(field.committed(Root, Ann, Score) == 1, "the correction writes only what it writes");
-    std::cout << "remote reconciliation during a pause: the root's reset committed\n";
-}
-
-/**
- * Under "duringPause" a device takes the root's operations only while it is paused. Ann is out of
- * reach for the whole of a pause in which the root resets her: she never learns of that pause. Back in reach while the
- * game runs, she holds the reset unacknowledged and plays on; at the next pause she knows of she adopts it.
- */
-void held_until_the_next_pause(const std::vector<std::uint8_t>& package) {
-    Field field(archive_root / "held", package);
-    field.open();
-    require(field.settle([&] { return lights(field, Ann) && lights(field, Ann)->value == 1; }), "Ann heard the lights");
-    require(field.input(Ann, "bust"), "a bust");
-    require(field.settle([&] { return field.agreed(Ann); }), "the root commits it");
-
-    field.away(Ann);
+    require(field.reset_from_root(Ann) == bayou::Result::Invalid, "no root operation while paused");
     field.pass(2000ms);
-    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
-    field.pass(2000ms);
-    require(field.reset_from_root(Ann) == bayou::Result::Applied, "the root resets Ann while paused");
-    field.pass(2000ms);
-    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
-    field.pass(2000ms);
-
-    // In reach again while the game runs: the reset waits on her device, and she plays on.
-    field.near(Ann);
-    field.pass(20'000ms);
-    require(field.value(Ann, Ann, Ecto) == 1, "no correction mid-play");
-    require(field.history(Root, Ann).progress().received[0] == 1, "the root holds its reset");
-    require(field.history(Ann, Ann).progress().received[0] == 0, "Ann does not take it while she plays");
-    require(field.input(Ann, "bust"), "Ann busts again");
-    field.pass(10'000ms);
-    require(field.value(Ann, Ann, Ecto) == 2, "her own bust applies at once");
-    require(field.history(Ann, Ann).progress().received[0] == 0, "still no correction");
-
-    // The next pause she knows of: she takes the reset, ordered before her second bust.
-    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
-    require(field.settle([&] { return field.agreed(Ann) && field.history(Ann, Ann).progress().received[0] == 1; }),
-            "Ann adopts the reset at the next pause");
-    require(field.value(Ann, Ann, Ecto) == 1, "the reset, then her second bust");
-    std::cout << "duringPause: a reset heard mid-play waited for the next pause\n";
+    require(field.value(Ann, Ann, Ecto) == 1, "the player's state stays its own");
+    std::cout << "a pausable game: the root writes no device's history during a pause\n";
 }
 
 } // namespace
@@ -351,7 +308,6 @@ int main(int argc, char** argv) {
     archive_root = directory;
     final_effects(read_package(argv[1], "full-ghosts"));
     during_pause(read_package(argv[1], "full-ghosts-paused"));
-    held_until_the_next_pause(read_package(argv[1], "full-ghosts-paused"));
     std::filesystem::remove_all(archive_root);
     std::cout << "Final local effects under a full root passed\n";
 }

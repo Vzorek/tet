@@ -520,12 +520,11 @@ export type PausedEvents = "discard";
  * (tet/docs/neighborhood-interactions.md#remote-reconciliation). `"never"`, the default: an event's local part (local
  * and neighborhood fields, transaction legs) is final, applied once on the device; the root judges only its global
  * writes, drops them when the guard fails against committed global state and runs the merge action, which writes
- * global fields only; the root reaches devices only through timeline events. `"duringPause"`: the same while the game
- * runs, and the root's own operations and corrections reach devices only while paused (needs `allowPause`).
- * `"always"`: the root replays whole events in commit order, local writes included. A game with a partial root has
- * only `"never"`.
+ * global fields only; the root reaches devices only through timeline events, paused or not. `"always"`: the root
+ * replays whole events in commit order, local writes included; a tick needs no merge action, and a refused firing does
+ * nothing. A game with a partial root has only `"never"`.
  */
-export type RemoteReconciliation = "never" | "duringPause" | "always";
+export type RemoteReconciliation = "never" | "always";
 /** Game-wide package policy. A singleton class is independent of the root's device type. */
 /**
  * Device adapter entry files by class name, then device type, relative to this file:
@@ -627,15 +626,15 @@ export interface Adapter {
   /**
    * Return an event payload, or undefined to ignore the hardware event. `now` is the
    * device's local clock in ms, a hardware value that differs between devices. For a guest
-   * class, the device adapter runs on the host during a visit and `host` is the host's owner id.
+   * class, the device adapter runs on the host during a visit and `host` is the host's MAC as a device id.
    */
-  input(event: string, now: number, host?: number): AdapterInput | undefined;
+  input(event: string, now: number, host?: DeviceId): AdapterInput | undefined;
   /**
    * Presentation only; `paused` is the run's pause status and `now` the device's local clock in ms. On a host,
-   * `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id once the host has
-   * read the card, and `guestRefused` why the host refused it. Game rules never see them.
+   * `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its UID's six serial
+   * bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it. Game rules never see them.
    */
-  render(paused: boolean, now: number, guestType?: GuestType, guestId?: number, guestRefused?: GuestRefusal): string;
+  render(paused: boolean, now: number, guestType?: GuestType, guestId?: DeviceId, guestRefused?: GuestRefusal): string;
 }
 /** A kind of guest on a host's reader; each new kind adds a member. */
 export type GuestType = "card";
@@ -644,8 +643,8 @@ export type GuestType = "card";
  * a card of a class this host does not run.
  */
 export type GuestRefusal =
-  | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "Blank" | "WrongLayout" | "WrongRun" | "WrongCard"
-  | "NoState" | "Conflict" | "Corrupt" | "NotHosted";
+  | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "WrongLayout" | "WrongCard" | "NoState" | "Conflict"
+  | "Corrupt" | "NotHosted";
 /** The hardware's current readings, by the names its device type gives them; a name it lacks throws. */
 export interface HardwareReadings {
   read(name: string): number;
@@ -791,6 +790,12 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
+  /**
+   * On a host class: give a card that no setup card row names the guest class `guest` when this class's host
+   * provisions it, with its literal and random initial values. At most one per host class; `guest` must list this
+   * class among its hosts and read no setup row.
+   */
+  provisions(guest: DeviceClass<any, any, any>): void;
   /**
    * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the run, with no drift
    * (games with a partial root). `period` is a build-time constant of at least one second. Its captures may be a

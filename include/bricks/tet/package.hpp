@@ -5,6 +5,7 @@
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -40,17 +41,19 @@ struct PackageSource {
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
- * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], u8 required x u16 key index,
- * str32 logic},
+ * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], [provisions],
+ * u8 required x u16 key index, str32 logic},
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
- * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds. A guest class has its card layout
- * after the flags: u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry
- * bytes, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another class hears (b3)
+ * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class
+ * has its card layout after the flags: u32 host class mask, u8 ring entries per card model (0: the model does not fit),
+ * u8 state pages, u8 targets, u8 entry bytes, u64 recorded event mask (bit e - 1 for event e). See
+ * tet/docs/guests.md#card-layout. A class another class hears (b3)
  * then has u32 advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that
  * hears others (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to
- * transactions (b5) a u32 mask of the classes that initiate them. Device types are sorted by their bytes, unique,
+ * transactions (b5) a u32 mask of the classes that initiate them; a host class that provisions cards (b6) the u8 index of
+ * the guest class it gives a card no setup row names (tet/docs/guests.md#provisioning). Device types are sorted by their bytes, unique,
  * touch above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
@@ -121,40 +124,39 @@ struct PackageIndex {
     /**
      * @brief Card layout of a guest class: a card carries its state between hosts of the host classes.
      *
-     * Pages from `first_page`: a header, two state slots of the state's pages and `targets` u32s and a ring of `ring`
-     * events, each a page of its number and host, `entry_bytes` of payload in whole pages and a checksum page. See
-     * tet/docs/guests.md#card-layout.
+     * Pages from `device_limits::card_first_page`: a header, two state slots of the state's pages and `targets` u32s
+     * and a ring of `ring` events for the card's model, each a page of its number, `entry_bytes` of payload in whole
+     * pages and a checksum page. See tet/docs/guests.md#card-layout.
      */
     struct Guest {
-        std::uint32_t hosts;      ///< Bit i: hosts playing class index i may run this class.
-        std::uint8_t first_page;  ///< First card page used.
-        std::uint8_t pages;       ///< Card pages reserved from `first_page`.
-        std::uint8_t ring;        ///< Ring entries.
+        std::uint32_t hosts; ///< Bit i: hosts playing class index i may run this class.
+        /// Ring entries on each card model (NTAG213, 215, 216); 0: the class does not fit the model.
+        std::array<std::uint8_t, bayou::device_limits::card_models> ring;
         std::uint8_t state_pages; ///< Card pages of the class's state bytes in a state slot, the last one padded.
         std::uint8_t targets;     ///< Monotonic fields in a state slot, a u32 each after the state.
         std::uint8_t entry_bytes; ///< Payload bytes in a ring entry: the event code byte, recorded inputs at their widths.
         std::uint64_t recorded;   ///< Bit e - 1: event e is kept in the ring until the root confirms its report.
 
-        static constexpr std::size_t header_words = 7;
+        static constexpr std::size_t header_words = 6;
         static constexpr std::size_t slot_overhead = 4;  ///< Revision, event count, pending mask, checksum.
-        static constexpr std::size_t entry_overhead = 2; ///< A page of event number and executing host, a checksum.
+        static constexpr std::size_t entry_overhead = 2; ///< A page of the event number, a checksum.
 
-        std::size_t slot_words() const {
+        constexpr std::size_t slot_words() const {
             return std::size_t{state_pages} + targets + slot_overhead;
         }
 
         /// Pages of a ring entry's payload, the last padded with zeros.
-        std::size_t entry_pages() const {
+        constexpr std::size_t entry_pages() const {
             return (std::size_t{entry_bytes} + 3) / 4;
         }
 
-        std::size_t entry_size() const {
+        constexpr std::size_t entry_size() const {
             return entry_pages() + entry_overhead;
         }
 
-        /// Pages the layout occupies from `first_page`.
-        std::size_t used_pages() const {
-            return header_words + 2 * slot_words() + std::size_t{ring} * entry_size();
+        /// Pages the layout occupies with a ring of `entries`.
+        constexpr std::size_t used_pages(std::size_t entries) const {
+            return header_words + 2 * slot_words() + entries * entry_size();
         }
 
         bool operator==(const Guest&) const = default;
@@ -215,6 +217,8 @@ struct PackageIndex {
         std::optional<Advertising> advertises{}; ///< Set when another class hears this one.
         std::vector<Hearing> hears{};            ///< The classes it hears, ascending; empty: it keeps no neighbors.
         std::uint32_t initiators = 0;            ///< Mask of the classes whose transactions it responds to.
+        /// A host class: the index of the guest class it gives a card that no setup row names.
+        std::optional<std::uint8_t> provisions{};
 
         bool operator==(const Class&) const = default;
     };
@@ -481,22 +485,37 @@ inline void read_environment(RangedReader& in, PackageIndex& out) {
 /// A guest class's card layout; its host mask is checked once every class is known.
 inline PackageIndex::Guest read_guest(RangedReader& in) {
     namespace limits = bayou::device_limits;
-    PackageIndex::Guest guest{.hosts = static_cast<std::uint32_t>(in.get(4)),
-                              .first_page = static_cast<std::uint8_t>(in.get(1)),
-                              .pages = static_cast<std::uint8_t>(in.get(1)),
-                              .ring = static_cast<std::uint8_t>(in.get(1)),
-                              .state_pages = static_cast<std::uint8_t>(in.get(1)),
-                              .targets = static_cast<std::uint8_t>(in.get(1)),
-                              .entry_bytes = static_cast<std::uint8_t>(in.get(1)),
-                              .recorded = in.get(8)};
+    const auto hosts = static_cast<std::uint32_t>(in.get(4));
+    std::array<std::uint8_t, limits::card_models> rings{};
 
-    const auto fits = guest.first_page >= limits::card_first_page && guest.used_pages() <= guest.pages &&
-                      guest.first_page + std::size_t{guest.pages} <= limits::card_first_page + limits::card_pages;
-    const auto sized = guest.ring <= limits::card_ring && guest.state_pages <= limits::state_bytes / 4 &&
-                       guest.targets <= limits::targets && guest.entry_bytes >= 1 &&
-                       guest.entry_bytes <= limits::card_entry_bytes;
+    for (auto& ring : rings)
+        ring = static_cast<std::uint8_t>(in.get(1));
 
-    if (!guest.hosts || !fits || !sized || (guest.recorded && !guest.ring))
+    const PackageIndex::Guest guest{.hosts = hosts,
+                                    .ring = rings,
+                                    .state_pages = static_cast<std::uint8_t>(in.get(1)),
+                                    .targets = static_cast<std::uint8_t>(in.get(1)),
+                                    .entry_bytes = static_cast<std::uint8_t>(in.get(1)),
+                                    .recorded = in.get(8)};
+
+    const auto sized = guest.state_pages <= limits::state_bytes / 4 && guest.targets <= limits::targets &&
+                       guest.entry_bytes >= 1 && guest.entry_bytes <= limits::card_entry_bytes;
+
+    // The largest class holds the build's four ring entries on an NTAG216, so every class fits a model.
+    constexpr PackageIndex::Guest largest{0, {}, limits::state_bytes / 4, limits::targets, limits::card_entry_bytes, 0};
+    static_assert(largest.used_pages(4) <=
+                  limits::card_model_pages[2] - limits::card_config_pages - limits::card_first_page);
+
+    // Each model's ring fits its user memory after the persistent page.
+    for (std::size_t model = 0; model < limits::card_models; ++model) {
+        const auto pages = limits::card_model_pages[model] - limits::card_config_pages - limits::card_first_page;
+        const auto ring = guest.ring[model];
+
+        if (ring > limits::card_ring || (ring && guest.used_pages(ring) > pages))
+            throw std::runtime_error("invalid guest class card layout");
+    }
+
+    if (!guest.hosts || !sized)
         throw std::runtime_error("invalid guest class card layout");
 
     return guest;
@@ -537,8 +556,8 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         const auto flags = in.get(1);
 
         // A guest class runs on no resident of its own, so it cannot be the singleton, and has no radio to advertise,
-        // hear or answer transactions with.
-        if (flags > 63 || (flags & 5) == 5 || ((flags & 4) && (flags & 56)))
+        // hear or answer transactions with, nor hosts cards.
+        if (flags > 127 || (flags & 5) == 5 || ((flags & 4) && (flags & 120)))
             throw std::runtime_error("invalid package class flags");
 
         type.singleton = (flags & 1) != 0;
@@ -574,6 +593,9 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             if (!type.initiators)
                 throw std::runtime_error("invalid package initiator mask");
         }
+
+        if (flags & 64)
+            type.provisions = static_cast<std::uint8_t>(in.get(1));
 
         const auto required = in.get(1);
 
@@ -613,6 +635,19 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
             if (((type.initiators >> index) & 1) && (index >= out.classes.size() || out.classes[index].guest))
                 throw std::runtime_error("package class responds to a class that is no resident");
         }
+    }
+
+    // A host class provisions a guest class it hosts, one that needs no setup row.
+    for (std::size_t index = 0; index < out.classes.size(); ++index) {
+        const auto provisions = out.classes[index].provisions;
+
+        if (!provisions)
+            continue;
+
+        const auto* guest = *provisions < out.classes.size() ? &out.classes[*provisions] : nullptr;
+
+        if (!guest || !guest->guest || !((guest->guest->hosts >> index) & 1) || !guest->required.empty())
+            throw std::runtime_error("invalid package provisioned class");
     }
 
     // A card runs on hosts that play a class of their own, never on another guest class's cards.
@@ -713,8 +748,8 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto pause = in.get(1);
 
-    // b0 pausable, b1–b2 remote reconciliation, which only a game with a full root may relax.
-    if (pause > 5)
+    // b0 pausable, b1–b2 remote reconciliation (0 never, 2 always), which only a game with a full root may relax.
+    if (pause > 5 || (pause >> 1) == 1)
         throw std::runtime_error("invalid package pause flag");
 
     out.allow_pause = (pause & 1) != 0;

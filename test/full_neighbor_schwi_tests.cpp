@@ -39,7 +39,7 @@ std::optional<std::int8_t> dbm(double rssi) {
 enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
 
 /// The class each device declares.
-constexpr const char* classes[] = {"base", "charger", "charger", "pack", "pack"};
+std::array<const char*, Count> classes{"base", "charger", "charger", "pack", "pack"};
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive_root;
@@ -574,6 +574,43 @@ void measured_runs() {
     require(merged_s > 4 * plain_s, "merging keeps a pack playing far longer without the root");
 }
 
+/**
+ * Ticks under remoteReconciliation "always" (full-ticks; tet/docs/neighborhood-interactions.md#remote-reconciliation):
+ * each firing is its own operation, replayed by the root in commit order. Pat fires out of the root's reach while the
+ * root empties its charge in Pat's history: the firings after the empty are refused at commit and do nothing, and Pat
+ * adopts the committed state.
+ */
+void always_ticks(const std::vector<std::uint8_t>& ticks) {
+    const auto charging = std::exchange(package, ticks);
+    const auto kinds = std::exchange(classes, {"base", "pack", "pack", "pack", "pack"});
+    archive = archive_root / "always";
+    Field field;
+    open(field, true);
+    field.set(Pat, "button", 1);
+    field.pass(5000ms);
+    require(field.node(Pat).full()->merged() == 0 && field.history(Pat, Pat).progress().received[1] >= 8,
+            "each firing is its own operation");
+
+    field.move(Pat, {0, 35});
+    field.pass(2000ms);
+    auto emptied = bayou::Result::Invalid;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        emptied = n.submit(field.owner(Pat), bayou::SessionGame::Payload{2}, local);
+    });
+    require(emptied == bayou::Result::Applied, "the root empties Pat's charge in its history");
+    field.pass(5000ms);
+    const auto shots = field.pack(Pat, "shots");
+
+    field.move(Pat, {5, 0});
+    require(field.settle([&] { return field.agreed(Pat); }), "the root commits Pat's history and Pat adopts it");
+    require(field.pack(Pat, "charge") == 0, "the empty holds");
+    require(field.pack(Pat, "shots") < shots, "a firing refused at commit does nothing");
+    std::cout << "ticks under always: " << shots << " shots on the pack, " << field.pack(Pat, "shots")
+              << " committed\n";
+    package = charging;
+    classes = kinds;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -583,6 +620,7 @@ int main(int argc, char** argv) {
     require(directory != nullptr, "a temporary archive directory");
     archive_root = directory;
     package = read_package(argv[1], "full-charging");
+    always_ticks(read_package(argv[1], "full-ticks"));
     walk();
     merged_runs();
     measured_runs();

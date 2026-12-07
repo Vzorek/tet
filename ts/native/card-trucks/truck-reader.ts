@@ -1,12 +1,12 @@
 import { defineAdapter } from "../authoring.js";
 import type { truck } from "./game.js";
 
-// Runs on a box during a visit; `host` is that box's owner id. Inputs are in capture-name order.
+// Runs on a box during a visit; `host` is that box's id. Inputs are in capture-name order.
 defineAdapter<typeof truck>(game => ({
   input(event, now, host) {
-    const box = host ?? 1;
-    if (event === "load") return game.events.load(2, box);
-    if (event === "unload") return game.events.unload(2, box);
+    if (host === undefined) return undefined;
+    if (event === "load") return game.events.load(2, host);
+    if (event === "unload") return game.events.unload(2, host);
     if (event === "visit") return game.events.visit();
     return event === "inspect" ? game.events.inspect() : undefined;
   },

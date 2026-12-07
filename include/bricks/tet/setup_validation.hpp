@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@ struct SetupProblem {
         SingletonPlacement, ///< A device other than the root declares the singleton class.
         NoAdapter,          ///< The class has no device adapter for the device's type.
         GuestClass,         ///< A resident declares a guest class, whose devices visit hosts.
+        CardRow,            ///< A card row matches nothing, repeats a UID, or names a class that is no guest class.
     };
 
     Code code;
@@ -54,6 +56,40 @@ namespace detail {
 inline std::string key_name(const PackageIndex& index, std::uint32_t key) {
     const auto* known = index.find_key(key);
     return known ? known->name : std::to_string(key);
+}
+
+/// The values of a setup entry or card row against the keys `type` requires: each present once, in range.
+template <class Add>
+void value_problems(const PackageIndex& index, const PackageIndex::Class& type, const std::vector<Setup::Value>& values,
+                    const Add& add) {
+    using Code = SetupProblem::Code;
+
+    for (const auto required : type.required) {
+        const auto& key = index.keys[required];
+
+        if (std::none_of(values.begin(), values.end(), [&](const auto& value) { return value.key == key.key; }))
+            add(Code::MissingKey, "class " + type.name + " requires setup key " + key.name);
+    }
+
+    for (const auto& value : values) {
+        const auto used = std::find_if(type.required.begin(), type.required.end(),
+                                       [&](auto required) { return index.keys[required].key == value.key; });
+
+        if (used == type.required.end()) {
+            add(Code::ExtraKey, "class " + type.name + " does not use setup key " + detail::key_name(index, value.key));
+            continue;
+        }
+
+        const auto& key = index.keys[*used];
+        const auto labelled = std::any_of(key.labels.begin(), key.labels.end(),
+                                          [&](const auto& label) { return label.value == value.value; });
+        const auto text = "setup key " + key.name + " value " + std::to_string(value.value);
+
+        if (value.value < key.min || value.value > key.max)
+            add(Code::OutOfRange, text + " is outside " + std::to_string(key.min) + ".." + std::to_string(key.max));
+        else if (!key.labels.empty() && !labelled)
+            add(Code::LabelNotAllowed, text + " is not one of its labels");
+    }
 }
 
 } // namespace detail
@@ -92,50 +128,25 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, const 
 
     static const std::vector<Setup::Value> none;
     const auto* entry = setup.find(mac);
-    const auto& values = entry ? entry->values : none;
-
-    for (const auto required : type.required) {
-        const auto& key = index.keys[required];
-
-        if (std::none_of(values.begin(), values.end(), [&](const auto& value) { return value.key == key.key; }))
-            add(Code::MissingKey, "class " + type.name + " requires setup key " + key.name);
-    }
-
-    for (const auto& value : values) {
-        const auto used = std::find_if(type.required.begin(), type.required.end(),
-                                       [&](auto required) { return index.keys[required].key == value.key; });
-
-        if (used == type.required.end()) {
-            add(Code::ExtraKey, "class " + type.name + " does not use setup key " + detail::key_name(index, value.key));
-            continue;
-        }
-
-        const auto& key = index.keys[*used];
-        const auto labelled = std::any_of(key.labels.begin(), key.labels.end(),
-                                          [&](const auto& label) { return label.value == value.value; });
-        const auto text = "setup key " + key.name + " value " + std::to_string(value.value);
-
-        if (value.value < key.min || value.value > key.max)
-            add(Code::OutOfRange, text + " is outside " + std::to_string(key.min) + ".." + std::to_string(key.max));
-        else if (!key.labels.empty() && !labelled)
-            add(Code::LabelNotAllowed, text + " is not one of its labels");
-    }
-
+    detail::value_problems(index, type, entry ? entry->values : none, add);
     return out;
 }
 
 /**
  * @brief Every problem that keeps a setup from being played with a game by root `root_mac`, which declares
- * `root_class` (empty: none): every singleton class must be the root's, and the environment's setup keys must be in
- * the root's entry. Classes are each device's own to check, the root's included, with `join_problems`.
+ * `root_class` (empty: none): every singleton class must be the root's, the environment's setup keys must be in
+ * the root's entry, and each card row must match by UID alone or by its persistent page, name a guest class and hold
+ * exactly its keys; no UID may be listed twice. Classes are each device's own to check, the root's included, with
+ * `join_problems`.
  */
 inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
                                                 const std::string& root_class) {
+    using Code = SetupProblem::Code;
     std::vector<SetupProblem> out;
 
     for (const auto& type : index.classes) {
         if (type.singleton && type.name != root_class)
-            out.push_back({.code = SetupProblem::Code::SingletonNotOnRoot,
+            out.push_back({.code = Code::SingletonNotOnRoot,
                            .mac = 0,
                            .text = "singleton class " + type.name + " must be declared by the root"});
     }
@@ -147,10 +158,44 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
                                                  [&](const auto& v) { return v.key == initializer.a; });
 
         if (initializer.kind == PackageIndex::InitKind::RootRow && !present)
-            out.push_back({.code = SetupProblem::Code::MissingKey,
+            out.push_back({.code = Code::MissingKey,
                            .mac = root_mac,
                            .text = "the environment needs setup key " + detail::key_name(index, initializer.a) +
                                    " in the root's entry"});
+    }
+
+    for (std::size_t row = 0; row < setup.cards.size(); ++row) {
+        const auto& card = setup.cards[row];
+        const auto uid = (card.match & Setup::Card::uid_match) != 0;
+        const auto add = [&](Code code, std::string text) {
+            out.push_back({.code = code, .mac = uid ? card.uid : 0, .text = "card row " + std::to_string(row) + ": " + text});
+        };
+        const auto earlier = std::span(setup.cards).first(row);
+        const auto repeated = uid && std::any_of(earlier.begin(), earlier.end(), [&](const auto& other) {
+            return (other.match & Setup::Card::uid_match) && other.uid == card.uid;
+        });
+
+        if (!card.match || (uid && card.match != Setup::Card::uid_match))
+            add(Code::CardRow, "a row matches by UID alone or by colour and marking");
+
+        if (repeated)
+            add(Code::CardRow, "the UID is listed twice");
+
+        const auto class_index = index.find_class(card.class_name);
+
+        if (!class_index) {
+            add(Code::UnknownClass, "unknown class " + card.class_name);
+            continue;
+        }
+
+        const auto& type = index.classes[*class_index];
+
+        if (!type.guest) {
+            add(Code::CardRow, "class " + card.class_name + " is no guest class");
+            continue;
+        }
+
+        detail::value_problems(index, type, card.values, add);
     }
 
     return out;

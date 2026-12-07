@@ -17,12 +17,15 @@ export const truck = new DeviceClass("truck", {
   }),
 }, { guest: { hosts: ["box"], stateOnly: ["inspect"] } });
 
-// Cargo moves between boxes; the host box records which box and how much.
-const load = event.capture({ amount: event.u32(1, 5), box: event.u32(1, 65535) });
+// A card that no setup row names becomes a truck at the first box it visits.
+box.provisions(truck);
+
+// Cargo moves between boxes; the host box records which box, by its id, and how much.
+const load = event.capture({ amount: event.u32(1, 5), box: event.device() });
 const loaded = truck.state.cargo.add(load.amount);
 truck.registerEvent("load", load, truck.state.cargo.atLeast(0), loaded, loaded);
 
-const unload = event.capture({ amount: event.u32(1, 5), box: event.u32(1, 65535) });
+const unload = event.capture({ amount: event.u32(1, 5), box: event.device() });
 const unloaded = sequence(truck.state.cargo.subtract(unload.amount), truck.state.delivered.add(unload.amount));
 truck.registerEvent("unload", unload, truck.state.cargo.atLeast(unload.amount), unloaded, unloaded);
 

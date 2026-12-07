@@ -13,7 +13,7 @@ import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
 import { deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
-import { cardLayout } from "./card-layout.js";
+import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
@@ -156,7 +156,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     const requests = games.flatMap(g => g.requests ?? []);
     const onPartial = (g: Game) => partial || isRootClass(g);
     const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
-      ...layouts.flatMap(layout => layout.problems)];
+      ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
     if (limits.length) {
       diagnostics.push(...limits.map(problem =>
         problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
@@ -191,6 +191,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
         requiredKeys: g.requiredKeys ?? [], logic: sources[i],
         ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
+        ...(g.provisions?.length ? { provisions: g.provisions[0].guest } : {}),
         ...neighborhood.classes[i],
         ...responds(g) ? { responds: responds(g) } : {},
       })),

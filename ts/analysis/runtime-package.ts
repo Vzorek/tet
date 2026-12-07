@@ -49,7 +49,7 @@ export interface RuntimePackage {
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
   /** Whether the full root may reconcile local state; absent means "never" (neighborhood-interactions.md). */
-  remoteReconciliation?: "never" | "duringPause" | "always";
+  remoteReconciliation?: "never" | "always";
   requiredRoot: "partial" | "full";
   /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;
@@ -70,6 +70,8 @@ export interface RuntimePackage {
     listens?: readonly { classIndex: number; leaveMs: number }[];
     /** Set when the class responds to transactions: the mask of its initiator classes' indexes (class flag b5). */
     responds?: number;
+    /** Set for a host class: the index of the guest class it gives a card no setup row names (class flag b6). */
+    provisions?: number;
   }[];
   adapters: readonly { className: string; deviceType: string; code: string }[];
   /**
@@ -153,8 +155,8 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(71, 1, "magic");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
   // b0 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
-  // b1–b2: remote reconciliation, 0 never, 1 during a pause, 2 always.
-  const reconciliation = { never: 0, duringPause: 1, always: 2 }[game.remoteReconciliation ?? "never"];
+  // b1–b2: remote reconciliation, 0 never, 2 always.
+  const reconciliation = { never: 0, always: 2 }[game.remoteReconciliation ?? "never"];
   out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
@@ -180,12 +182,14 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.string(device.name, 2, "class name");
     const listens = device.listens ?? [];
     out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2 |
-      Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4 | Number(!!device.responds) << 5, 1, "class flags");
+      Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4 | Number(!!device.responds) << 5 |
+      Number(device.provisions !== undefined) << 6, 1, "class flags");
     if (device.guest) {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
-      for (const [value, label] of [[guest.firstPage, "first page"], [guest.pages, "pages"], [guest.ring, "ring"],
-        [guest.statePages, "state pages"], [guest.targets, "targets"], [guest.entryBytes, "entry bytes"]] as const) {
+      for (const ring of guest.ring) out.integer(ring, 1, "guest ring");
+      for (const [value, label] of [[guest.statePages, "state pages"], [guest.targets, "targets"],
+        [guest.entryBytes, "entry bytes"]] as const) {
         out.integer(value, 1, `guest ${label}`);
       }
       out.u64(guest.recorded, "guest recorded events");
@@ -205,6 +209,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
       for (const item of sorted) out.integer(item.leaveMs, 4, "leave time");
     }
     if (device.responds) out.integer(device.responds, 4, "initiator classes");
+    if (device.provisions !== undefined) out.integer(device.provisions, 1, "provisioned class");
     out.integer(device.requiredKeys.length, 1, "required key count");
     for (const key of device.requiredKeys) {
       const position = index.get(key);

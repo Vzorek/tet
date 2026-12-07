@@ -89,7 +89,8 @@ class FullRun final : public Run {
         join_members();
 
         if (m_local) {
-            open_host(session, *index, control.member(m_resident.mac)->class_index, control.run, m_local_owner);
+            open_host(session, *index, control.member(m_resident.mac)->class_index,
+                      bayou::CardStore::run_tag(control.session, control.run));
             open_timeline_events();
         }
 
@@ -139,7 +140,6 @@ class FullRun final : public Run {
         if (m_local && !m_resident.is_root)
             m_uplink.receive(bytes);
 
-        hold();
         m_histories.receive(sender, bytes, local_ms, [&] { return m_device.time(local_ms); });
     }
 
@@ -167,7 +167,6 @@ class FullRun final : public Run {
             return;
 
         // The view keeps rebuilding on every poll, within the execution budget; the router polls only linked histories.
-        hold();
         m_local->maintain(m_device.time(local_ms));
 
         // Only the owner's device submits its scheduled events, ticks and encounters, and only while the run is running
@@ -272,35 +271,22 @@ class FullRun final : public Run {
                              });
     }
 
-    /// See `Node::provision_card`.
-    bayou::CardStore::Status provision_card(bayou::CardSession& card, const std::string& class_name,
-                                            std::uint32_t card_id, bayou::CardStore::Commit& result) {
-        const auto index = m_guest_classes.find(class_name);
-
-        if (!m_host || index == m_guest_classes.end())
-            throw std::runtime_error("this resident hosts no guest class " + class_name);
-
-        return m_host->provision(card, index->second, card_id, result);
-    }
-
     const bayou::CardReports* card_reports() const {
         return m_card_reports.get();
     }
 
     /**
      * An event into `owner`'s history, if this device may write it; the run must be active here. The root writes
-     * another owner's history only as the game's remote reconciliation allows: never under `Never`, only while the run
-     * is paused under `DuringPause` (tet/docs/neighborhood-interactions.md#remote-reconciliation).
+     * another owner's history only under `Always` (tet/docs/neighborhood-interactions.md#remote-reconciliation).
      */
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
         auto* history = m_histories.writable(owner);
 
-        if (!m_device.active() && (owner == m_local_owner || m_reconciliation != Reconciliation::DuringPause))
-            return bayou::Result::Waiting;
-
-        if (owner != m_local_owner && (m_reconciliation == Reconciliation::Never ||
-                                       (m_reconciliation == Reconciliation::DuringPause && m_device.active())))
+        if (owner != m_local_owner && m_reconciliation == Reconciliation::Never)
             return bayou::Result::Invalid;
+
+        if (!m_device.active())
+            return bayou::Result::Waiting;
 
         if (owner == m_local_owner)
             close();
@@ -490,7 +476,6 @@ class FullRun final : public Run {
     bayou::PublicationTraffic m_publications;
     bayou::HistoryRouter m_histories;
     std::unique_ptr<bayou::Host> m_host;                            ///< Guest classes this device hosts.
-    std::map<std::string, std::uint32_t> m_guest_classes;           ///< Their class codes by name.
     std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what hosts reported of cards.
     std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
     bayou::OwnerSession* m_local = nullptr;
@@ -959,16 +944,6 @@ class FullRun final : public Run {
         m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
     }
 
-    /**
-     * Device: under remote reconciliation `duringPause` its history takes the root's operations only while the run is
-     * paused here; one heard while it plays waits, unacknowledged, and the root sends it again, so the device adopts it
-     * at the next pause it knows of, never mid-play (tet/docs/neighborhood-interactions.md#remote-reconciliation).
-     */
-    void hold() {
-        if (m_local && !m_resident.is_root)
-            m_local->hold_peers(m_reconciliation == Reconciliation::DuringPause && m_device.active());
-    }
-
     /// Sets the device time of what the class reads next.
     void live(bayou::DeviceTime time) {
         if (m_live)
@@ -1025,7 +1000,8 @@ class FullRun final : public Run {
         const auto now = m_device.time(local_ms);
         live({.now = local_ms, .game = game_time});
 
-        if (merging && merge(ticks, game_time, now))
+        // Under "always" each firing is its own operation (tet/docs/neighborhood-interactions.md#remote-reconciliation).
+        if (merging && m_reconciliation != Reconciliation::Always && merge(ticks, game_time, now))
             return;
 
         for (const auto& [at, i] : ticks) {
@@ -1191,22 +1167,14 @@ class FullRun final : public Run {
     }
 
     /// Guest classes this device's own class may host, with their device adapters for this device's device type.
-    void open_host(const Session& session, const PackageIndex& index, std::size_t own_class, std::uint64_t run,
-                   std::uint32_t owner_id) {
+    void open_host(const Session& session, const PackageIndex& index, std::size_t own_class, std::uint32_t run_tag) {
         const auto arena = m_resident.is_root ? m_services.memory.class_arena_bytes : bayou::Host::arena_bytes;
         auto host =
             std::make_unique<bayou::Host>(index, m_library.package_code(session.game), own_class,
-                                          m_resident.device_type, static_cast<std::uint32_t>(run), owner_id, arena);
+                                          m_resident.device_type, run_tag, m_resident.mac, m_setup->cards, arena);
 
-        if (host->empty())
-            return;
-
-        for (std::size_t i = 0; i < index.classes.size(); ++i) {
-            if (index.classes[i].guest)
-                m_guest_classes.emplace(index.classes[i].name, static_cast<std::uint32_t>(i + 1));
-        }
-
-        m_host = std::move(host);
+        if (!host->empty())
+            m_host = std::move(host);
     }
 
     void collect_card_reports() {

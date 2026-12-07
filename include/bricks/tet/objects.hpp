@@ -24,10 +24,13 @@ enum class ObjectKind : std::uint8_t {
 
 /**
  * @brief A reusable lineup: a game and the setup values of the devices it lists. A device declares its class itself
- * when it joins a run (tet/docs/distribution.md#joining); one the setup does not list has no setup values.
+ * when it joins a run (tet/docs/distribution.md#joining); one the setup does not list has no setup values. A card's
+ * class and values come from the first card row that matches it (tet/docs/guests.md#provisioning).
  *
  * Wire format, little endian: 'S', str16 name, u32 revision, str16 game,
- * u16 entries x {u64 mac, u8 values x {u32 key, u32 value}}.
+ * u16 entries x {u64 mac, values}, u16 cards x {u8 match, [6 B UID], [u8 colour], [u16 marking], str8 class, values};
+ * values are u8 x {u32 key, u32 value}. A card row's match bits say which of UID (b0), colour (b1) and marking (b2)
+ * follow, in that order.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per entry, as `bayou::max_setup_entries`.
@@ -49,10 +52,27 @@ struct Setup {
         bool operator==(const Entry&) const = default;
     };
 
+    /**
+     * @brief A card row: the class and values of the cards it matches, by UID or by their persistent page.
+     */
+    struct Card {
+        static constexpr std::uint8_t uid_match = 1, colour_match = 2, marking_match = 4;
+
+        std::uint8_t match = 0;
+        std::uint64_t uid = 0; ///< The card's id, its UID's six serial bytes.
+        std::uint8_t colour = 0;
+        std::uint16_t marking = 0;
+        std::string class_name{};
+        std::vector<Value> values{};
+
+        bool operator==(const Card&) const = default;
+    };
+
     std::string name;           ///< Stable across revisions.
     std::uint32_t revision = 0; ///< Increases per revision of the same name.
     std::string game;           ///< Game name, not a version.
     std::vector<Entry> entries;
+    std::vector<Card> cards{}; ///< In the order a host tries them, after a row naming the card's UID.
 
     const Entry* find(std::uint64_t mac) const {
         const auto it = std::find_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.mac == mac; });
@@ -104,6 +124,22 @@ inline ObjectKind object_kind(std::span<const std::uint8_t> bytes) {
     throw std::runtime_error("unknown object kind");
 }
 
+namespace detail {
+
+inline void put_setup_values(std::vector<std::uint8_t>& out, const std::vector<Setup::Value>& values) {
+    if (values.size() > Setup::max_values)
+        throw std::runtime_error("setup value capacity exceeded");
+
+    put(out, values.size(), 1);
+
+    for (const auto& value : values) {
+        put(out, value.key, 4);
+        put(out, value.value, 4);
+    }
+}
+
+} // namespace detail
+
 /**
  * @throws std::runtime_error If a field is too long.
  */
@@ -116,16 +152,25 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
 
     for (const auto& entry : setup.entries) {
         detail::put(out, entry.mac, 8);
+        detail::put_setup_values(out, entry.values);
+    }
 
-        if (entry.values.size() > Setup::max_values)
-            throw std::runtime_error("setup value capacity exceeded");
+    detail::put_count(out, setup.cards.size());
 
-        detail::put(out, entry.values.size(), 1);
+    for (const auto& card : setup.cards) {
+        detail::put(out, card.match, 1);
 
-        for (const auto& value : entry.values) {
-            detail::put(out, value.key, 4);
-            detail::put(out, value.value, 4);
-        }
+        if (card.match & Setup::Card::uid_match)
+            detail::put(out, card.uid, 6);
+
+        if (card.match & Setup::Card::colour_match)
+            detail::put(out, card.colour, 1);
+
+        if (card.match & Setup::Card::marking_match)
+            detail::put(out, card.marking, 2);
+
+        detail::put_string(out, card.class_name, 1);
+        detail::put_setup_values(out, card.values);
     }
 
     return out;
@@ -205,6 +250,26 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
             throw std::runtime_error("device listed twice in a setup");
 
         out.entries.push_back(std::move(entry));
+    }
+
+    for (auto count = in.get(2); count; --count) {
+        Setup::Card card{.match = static_cast<std::uint8_t>(in.get(1))};
+
+        if (card.match > 7)
+            throw std::runtime_error("invalid setup card match");
+
+        if (card.match & Setup::Card::uid_match)
+            card.uid = in.get(6);
+
+        if (card.match & Setup::Card::colour_match)
+            card.colour = static_cast<std::uint8_t>(in.get(1));
+
+        if (card.match & Setup::Card::marking_match)
+            card.marking = static_cast<std::uint16_t>(in.get(2));
+
+        card.class_name = in.get_string(1);
+        card.values = detail::read_setup_values(in);
+        out.cards.push_back(std::move(card));
     }
 
     if (in.remaining() != 0)

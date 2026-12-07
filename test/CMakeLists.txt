@@ -362,8 +362,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/flag-race/referee-generic.ts ../ts/native/flag-race/player-console.ts
             ../ts/native/flag-race/referee-console.ts
         VERBATIM)
-    # A full root whose local effects are final (remoteReconciliation "never"), and the same game reconciled during a
-    # pause.
+    # A full root whose local effects are final (remoteReconciliation "never"), and the same game pausable.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-ghosts/package.bin ${BAYOU_JS_DIR}/full-ghosts-paused/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-ghosts/tsconfig.json
@@ -384,8 +383,16 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/full-charging/game.ts ../ts/native/full-charging/base-generic.ts
             ../ts/native/full-charging/pack-generic.ts ../ts/native/charging/charger-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-ticks/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-ticks/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/full-ticks
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/full-ticks/game.ts ../ts/native/full-ticks/base-generic.ts
+            ../ts/native/full-ticks/pack-generic.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
-        ${BAYOU_JS_DIR}/full-charging/package.bin
+        ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/full-ghosts/package.bin ${BAYOU_JS_DIR}/full-ghosts-paused/package.bin
         ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
@@ -577,7 +584,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
-    # root operations by remote reconciliation setting (full-ghosts, full-ghosts-paused).
+    # no root operations, paused or not (full-ghosts, full-ghosts-paused).
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE
@@ -589,7 +596,8 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME full_final_schwi_tests COMMAND full_final_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_final_schwi_tests PROPERTIES TIMEOUT 600)
 
-    # Neighbor bindings, entering and leaving, ticks and physical state under a full root (full-charging).
+    # Neighbor bindings, entering and leaving, ticks and physical state under a full root (full-charging); ticks under
+    # remoteReconciliation "always" (full-ticks).
     add_executable(full_neighbor_schwi_tests full_neighbor_schwi_tests.cpp)
     add_dependencies(full_neighbor_schwi_tests bayou_js_packages)
     target_include_directories(full_neighbor_schwi_tests PRIVATE

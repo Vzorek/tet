@@ -71,16 +71,18 @@ test("always is the old rule: whole events, local merges, every guarded event ne
   assert.match(unmerged.errors, /GAME1003: Event "plain" without a merge action needs remoteReconciliation: "never"/);
 });
 
-test("duringPause needs a pausable game; a partial root takes only never", async () => {
-  const unpausable = await build(`export default definePackage({ root: "full", remoteReconciliation: "duringPause",
-    classes: [house, player] });`);
-  assert.match(unpausable.errors, /GAME1016: remoteReconciliation: "duringPause" needs a pausable game/);
+test("ticks under always need no merge action: a refused firing does nothing", async () => {
+  const ticks = await build(`player.tick("drain", seconds(1), player.state.ecto.atLeast(1), player.state.ecto.subtract(1));
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
+  assert.equal(ticks.errors, "");
+  assert.match(ticks.logic, /n\.subtract\(0, 1\);\n      } else {\n      }/);
+});
 
-  const paused = await build(`player.registerEvent("plain", player.state.ecto.atLeast(1), player.state.ecto.subtract(1));
-    export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
-      remoteReconciliation: "duringPause", classes: [house, player] });`);
-  assert.equal(paused.errors, "");
-  assert.equal(pauseByte(paused.bytes!), 1 | 1 << 1);
+test("duringPause is refused; a partial root takes only never", async () => {
+  const paused = await build(`export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
+    remoteReconciliation: "duringPause", classes: [house, player] });`);
+  assert.match(paused.errors, /Type '"duringPause"' is not assignable to type 'RemoteReconciliation/);
+  assert.equal(paused.bytes, undefined);
 
   const partial = await build(`export default definePackage({ root: "partial", remoteReconciliation: "always",
     classes: [house, player] });`);

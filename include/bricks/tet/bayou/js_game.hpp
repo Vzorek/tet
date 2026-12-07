@@ -763,10 +763,10 @@ class JsGame final {
      * Device adapters record input words once; replay never invokes them. The event translation function (the
      * `adapter` export) is called as `adapter(event, now)` and can read the device's game time; a timed event records
      * that game time. A guest class's event translation function runs on a host during a visit and is called as
-     * `adapter(event, now, host)`, where `host` is the host's owner id.
+     * `adapter(event, now, host)`, where `host` is the host's MAC as a device id.
      */
     std::optional<Payload> input(const std::string& event, const State& state, DeviceTime time,
-                                 std::optional<std::uint32_t> host = std::nullopt, const Reads* reads = nullptr) {
+                                 std::optional<DeviceId> host = std::nullopt, const Reads* reads = nullptr) {
         if (!m_adapter)
             return std::nullopt;
 

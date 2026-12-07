@@ -183,13 +183,13 @@ def string(text):
 
 
 def setup(name, revision, game, entries):
-    """A setup, as `tet::encode(const Setup&)`: entries of (mac, {key code: value}). Boards declare their classes."""
+    """A setup, as `tet::encode(const Setup&)`: entries of (mac, {key code: value}), no card rows. Boards declare their classes."""
     out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
     for mac, values in entries:
         out += struct.pack('<Q', mac) + struct.pack('<B', len(values))
         for key, value in values.items():
             out += struct.pack('<II', key, value)
-    return out
+    return out + struct.pack('<H', 0)  # No card rows.
 
 
 def leased_boards(log):

@@ -72,7 +72,7 @@ export default definePackage({ root: "full", remoteReconciliation: "always", all
   classes: [house, pack] });
 `;
 
-test("a tick, which has no merge action, is refused under remoteReconciliation \"always\"", async () => {
+test("ticks build under remoteReconciliation \"always\" without a merge action", async () => {
   const always = await buildSource(alwaysTicks);
-  assert.equal(always.errors.length, 4);
+  assert.equal(always.errors.length, 0);
 });

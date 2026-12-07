@@ -26,6 +26,7 @@ struct PackageSpec {
         std::optional<PackageIndex::Advertising> advertises{};
         std::vector<PackageIndex::Hearing> hears{};
         std::uint32_t initiators = 0;
+        std::optional<std::uint8_t> provisions{};
     };
 
     struct Adapter {
@@ -90,14 +91,17 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put_string(out, type.name, 2);
         detail::put(out,
                     (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0) |
-                        (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16) | (type.initiators ? 32 : 0),
+                        (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16) | (type.initiators ? 32 : 0) |
+                        (type.provisions ? 64 : 0),
                     1);
 
         if (const auto& guest = type.guest) {
             detail::put(out, guest->hosts, 4);
 
-            for (const auto byte :
-                 {guest->first_page, guest->pages, guest->ring, guest->state_pages, guest->targets, guest->entry_bytes})
+            for (const auto ring : guest->ring)
+                detail::put(out, ring, 1);
+
+            for (const auto byte : {guest->state_pages, guest->targets, guest->entry_bytes})
                 detail::put(out, byte, 1);
 
             detail::put(out, guest->recorded, 8);
@@ -128,6 +132,9 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
         if (type.initiators)
             detail::put(out, type.initiators, 4);
+
+        if (type.provisions)
+            detail::put(out, *type.provisions, 1);
 
         detail::put(out, type.required.size(), 1);
 
@@ -196,7 +203,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                                .guest = type.guest,
                                .advertises = type.advertises,
                                .hears = type.hears,
-                               .initiators = type.initiators});
+                               .initiators = type.initiators,
+                               .provisions = type.provisions});
 
     for (const auto& adapter : index.adapters)
         out.adapters.push_back(

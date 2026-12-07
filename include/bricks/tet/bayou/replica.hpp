@@ -508,10 +508,6 @@ class Replica {
         if (operation.id.origin == m_local && !retired(operation.id) && !find(operation.id, m_size))
             return Result::Invalid;
 
-        // Held: not stored and not acknowledged, so its sender keeps it and sends it again once this replica takes it.
-        if (m_holding && operation.id.origin != m_local && !retired(operation.id) && !find(operation.id, m_size))
-            return Result::Waiting;
-
         return accept_operation(operation, now, false);
     }
 
@@ -535,16 +531,6 @@ class Replica {
             return Result::NotAuthority;
 
         return accept_commit(commit, now, false);
-    }
-
-    /**
-     * While `on`, another member's new operations are held: `receive` answers `Waiting` and neither stores nor
-     * acknowledges them, and commits after them wait too. A device of a game whose remote reconciliation is
-     * `duringPause` holds the root's operations while it plays (tet/docs/neighborhood-interactions.md#remote-reconciliation
-     * ).
-     */
-    void hold_peers(bool on) {
-        m_holding = on;
     }
 
     /** Acknowledge a duplicate whose exact content the caller verified in its archive. */
@@ -904,7 +890,6 @@ class Replica {
     bool m_live = false;
     bool m_writing = false;
     bool m_fault = false;
-    bool m_holding = false; ///< Another member's new operations wait; see `hold_peers`.
 
     bool retire_admission(const Compaction& plan, Admission admitted) const noexcept {
         switch (admitted.kind) {

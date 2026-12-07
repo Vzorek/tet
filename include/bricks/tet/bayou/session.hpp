@@ -111,8 +111,6 @@ class OwnerSession {
     virtual std::uint32_t holds() const {
         return 0;
     }
-    /// While `on`, the peer's new operations wait unacknowledged (`Replica::hold_peers`).
-    virtual void hold_peers(bool) {}
     virtual std::optional<std::string> render(bool paused, DeviceTime, const std::optional<Guest>& guest) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
@@ -210,10 +208,6 @@ template <class Journal> class JournalSession : public OwnerSession {
         m_link.optimistic(on);
     }
 
-    void hold_peers(bool on) override {
-        m_replica.hold_peers(on);
-    }
-
     void uplinked(bool on) override {
         m_link.uplinked(on);
     }
@@ -288,13 +282,6 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     static std::optional<bool> discard(void* context, const SessionReplica::OperationType& operation, TimePoint now) {
         auto& session = *static_cast<JournalSession*>(context);
-
-        // The root's own operations in a device's history are made only while paused, under remoteReconciliation
-        // "duringPause" (tet/docs/neighborhood-interactions.md#remote-reconciliation): a pause does not skip them.
-        if (operation.id.origin == session.m_replica.local_origin() &&
-            session.m_game.reconciliation() == Reconciliation::DuringPause)
-            return false;
-
         const auto created = session.m_game.created(operation.payload);
         return created ? session.m_discard_paused(*created, now) : std::optional(false);
     }

@@ -352,28 +352,30 @@ class Node {
     /**
      * @brief Run one visit of a card to this host: the card's class executes `input` against the card's state.
      *
-     * While paused no event runs; confirmed ring entries are still cleared and pending ones reported. See
+     * While paused no event runs; a card is still provisioned, confirmed ring entries cleared and pending ones
+     * reported. In labelling mode the card's persistent page is written instead, and no game runs. See
      * tet/docs/guests.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
-        load();
-        auto result = m_full ? m_full->visit(card, input, local_ms) : bayou::Host::Visit{};
+        auto result = m_label ? write_label(card) : bayou::Host::Visit{};
+
+        if (!m_label) {
+            load();
+
+            if (m_full)
+                result = m_full->visit(card, input, local_ms);
+        }
+
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
         return result;
     }
 
     /**
-     * @brief Provision a card of a guest class for this run, with logical id `card_id`.
-     * @throws std::runtime_error If this device hosts no such class.
+     * @brief Labelling mode: each card a visit reads gets `next` on its persistent page, its marking one more than the
+     * last card's; none ends the mode. Needs no session. See tet/docs/guests.md#the-persistent-page.
      */
-    bayou::CardStore::Status provision_card(bayou::CardSession& card, const std::string& class_name,
-                                            std::uint32_t card_id, bayou::CardStore::Commit& result) {
-        load();
-
-        if (!m_full)
-            throw std::runtime_error("this resident hosts no guest class " + class_name);
-
-        return m_full->provision_card(card, class_name, card_id, result);
+    void label(std::optional<bayou::CardLabel> next) {
+        m_label = next;
     }
 
     /// The loaded run of a game with a partial root, or null: its plays, timeline events and carrier, for diagnostics
@@ -628,6 +630,7 @@ class Node {
     std::optional<Error> m_error; ///< The hard error that stopped the run `m_run_id`.
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
     std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
+    std::optional<bayou::CardLabel> m_label; ///< Labelling mode: what the next card's persistent page gets.
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
     Replicator m_replicator;
@@ -786,6 +789,18 @@ class Node {
 
         m_library.pin({ids.begin(), ids.end()});
         m_replicator.require(std::move(ids));
+    }
+
+    /// Label the card on the reader, `NoEvent` once it holds the label; the next card gets the next marking.
+    bayou::Host::Visit write_label(bayou::CardSession& card) {
+        using Outcome = bayou::Host::Visit::Outcome;
+        const auto status = bayou::CardStore::write_label(card, *m_label);
+
+        if (status != bayou::CardStore::Status::Ok)
+            return {.outcome = Outcome::Rejected, .card = status};
+
+        ++m_label->marking;
+        return {.outcome = Outcome::NoEvent, .card_id = *bayou::CardStore::id(card)};
     }
 
     void load() {

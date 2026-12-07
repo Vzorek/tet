@@ -70,7 +70,7 @@ export const frameSizeCode = 1013;
  * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
  */
 export const reconciliationCode = 1016;
-const reconciliations: readonly RemoteReconciliation[] = ["never", "duringPause", "always"];
+const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
 type Construct = { node: ts.Node; what: string; why?: string };
@@ -211,7 +211,7 @@ export function readDeviceClasses(
     reconciliationNode = options.get("remoteReconciliation");
     const remote = reconciliationNode && expr.literal(reconciliationNode);
     if (reconciliationNode && !reconciliations.includes(remote as RemoteReconciliation)) {
-      throw new InvalidDefinition(reconciliationNode, 'Package remoteReconciliation must be "never", "duringPause" or "always".');
+      throw new InvalidDefinition(reconciliationNode, 'Package remoteReconciliation must be "never" or "always".');
     }
     reconciliation = remote as RemoteReconciliation | undefined;
     adaptersNode = options.get("adapters");
@@ -276,7 +276,7 @@ export function readDeviceClasses(
 
   const arities = new Map([
     ["object", 1], ["definePackage", 1], ["setup.random.u32", 2], ["elapsed", 1], ["due", 0], ["seconds", 1], ["minutes", 1],
-    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1], ["physical.number", 1], ["physical.Flag", 0],
+    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
@@ -300,6 +300,8 @@ export function readDeviceClasses(
   const transactionCalls: ts.CallExpression[] = [];
   const transactionMembers: ts.CallExpression[] = [];
   const transactionStatements = ["Transaction.move", "Transaction.respond", "Transaction.onSettled", "Transaction.onFailed"];
+  // `host.provisions(guest)` statements; card-layout.ts checks them once every class is known.
+  const provisionCalls: ts.CallExpression[] = [];
 
   function register(call: ts.CallExpression): void {
     const owner = memberOwner(call);
@@ -363,6 +365,7 @@ export function readDeviceClasses(
       if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
         declareRootMember(node, kind);
       }
+      if (kind === "DeviceClass.provisions") provisionCalls.push(node);
       if (kind === "transaction") {
         const declaration = node.parent;
         if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== node ||
@@ -441,7 +444,7 @@ export function readDeviceClasses(
         staticExpression(statement.expression);
       } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
                  ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave", "DeviceClass.tick",
-                   ...transactionStatements].includes(callKind(statement.expression)!)) {
+                   "DeviceClass.provisions", ...transactionStatements].includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
         fail(statement, "Native device classes require top-level const declarations and event registrations.");
@@ -614,6 +617,11 @@ export function readDeviceClasses(
         hosts: guest.hosts.map(host => classes.findIndex(item => item.name === host)),
         stateOnly: guest.stateOnly, node: guest.node,
       };
+    }
+    for (const call of provisionCalls.filter(call => memberOwner(call) === definition)) {
+      const guest = classes.findIndex(item => item.definition === expr.resolve(call.arguments[0]));
+      if (guest < 0) fail(call.arguments[0], "provisions names an exported device class.");
+      (game.provisions ??= []).push({ guest, node: call });
     }
     const resolved = expr.resolve(schemaNode);
     const legacy = ts.isCallExpression(resolved) && callKind(resolved) === "object";
@@ -1922,7 +1930,7 @@ export function readDeviceClasses(
         if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
-      } else unmerged.push({ node: event, name, game });
+      } else unmerged.push({ node: event, name, game, tick: !!tickNode });
       // Without captures an event still gets a binding of its own, which holds the physical values it reads.
       const captures: Binding = capturesNode ? binding(capturesNode, !!encounter) : { call: event, slots: new Map() };
       const { guards } = dependencies.get(name) ?? { guards: [] };
@@ -2064,7 +2072,7 @@ export function readDeviceClasses(
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
   const merges: { node: ts.Node; name: string; actions: Action[]; fields: NativeGame["fields"]; targets: Target[] }[] = [];
 
-  const unmerged: { node: ts.Node; name: string; game: NativeGame }[] = [];
+  const unmerged: { node: ts.Node; name: string; game: NativeGame; tick: boolean }[] = [];
   const globalReads: ts.CallExpression[] = [];
   const lowered = games.map(({ definition, game }) => {
     game.bundleKeys = bundleKeys;
@@ -2093,18 +2101,15 @@ export function readDeviceClasses(
   return lowered;
 
   /**
-   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` and
-   * `"duringPause"` an event's local part is final and the root judges only its global writes, so a merge action, which
-   * runs when the root drops them, writes global fields only, and an event needs none. Under `"always"` the root replays
-   * whole events, local writes included, so every guarded event keeps its merge action, as before.
+   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` an
+   * event's local part is final and the root judges only its global writes, so a merge action, which runs when the root
+   * drops them, writes global fields only, and an event needs none. Under `"always"` the root replays whole events,
+   * local writes included, so every guarded event keeps its merge action, as before, but a tick: a refused firing does
+   * nothing.
    */
   function reconciliationRules(): void {
     const error = ts.DiagnosticCategory.Error;
     const setting = reconciliation ?? "never";
-    if (setting === "duringPause" && !(allowPause ?? readOptions.allowPause)) {
-      report(reconciliationNode ?? definitions[0], reconciliationCode,
-        'remoteReconciliation: "duringPause" needs a pausable game (allowPause: true): devices take the root\'s corrections only while paused.', error);
-    }
     if (globalReads.length && (metadata.timelineEvents?.length ?? 0) > 0) {
       report(globalReads[0], reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
         "its root class, whose state is the root's own play and is not published.", error);
@@ -2115,18 +2120,17 @@ export function readDeviceClasses(
       report(reconciliationNode ?? definitions[0], reconciliationCode, `Guest class "${guest.classInfo?.name}" needs ` +
         'remoteReconciliation: "always" in a game with a full root: the root replays its visits whole in the host\'s history.', error);
     }
-    if (setting === "always") {
-      for (const { node, name } of unmerged) {
+    // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing.
+    for (const { node, name, game, tick } of unmerged) {
+      if (setting === "always" && !tick) {
         report(node, 1003, `Event "${name}" without a merge action needs remoteReconciliation: "never" or a game with a partial root: ` +
           'under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.', error);
+        continue;
       }
-      return;
-    }
-    // Without a merge action nothing runs when the root drops the event's global writes.
-    for (const { name, game } of unmerged) {
       const operation = game.operations.find(item => item.name === name);
       if (operation) operation.reconcile = [];
     }
+    if (setting === "always") return;
     for (const { node, name, actions, fields, targets } of merges) {
       const local = actions.find(item => {
         const field = item.kind === "contribute" ? targets[item.code - 1] : fields[item.code - 1];

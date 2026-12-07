@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/card.hpp"
 #include "bricks/tet/bayou/card_report.hpp"
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/objects.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -19,13 +20,14 @@ namespace bricks::tet::bayou {
 /**
  * @brief Runs guest classes on a host: one card per visit, executed against the card's own state.
  *
- * A visit loads the card, clears ring entries whose reports the root has committed in this host's history, reports
- * pending entries this host has not reported, runs the class's device adapter and logic for the visit's input, commits
- * the card and only then journals the new event's report in this host's history. See tet/docs/guests.md.
+ * A visit provisions a card that holds no header of this run, loads the card, clears ring entries whose reports the
+ * root has committed in this host's history, reports pending entries this host has not reported, runs the class's
+ * device adapter and logic for the visit's input, commits the card and only then journals the new event's report in
+ * this host's history. See tet/docs/guests.md.
  */
 class Host {
   public:
-    /// JS arena of one hosted class: guest logic and its device adapter are small. 8 KiB on a 32-bit board.
+    /// JS arena of one hosted class: guest logic and its device adapter are small. 12 KiB on a 32-bit board.
     static constexpr std::size_t arena_bytes = SessionGame::arena_bytes / 2;
     /// Reports this host remembers, to clear confirmed ring entries and to avoid reporting an event twice itself.
     static constexpr std::size_t remembered_reports = 64;
@@ -40,13 +42,13 @@ class Host {
             NotCommitted, ///< The card left before the commit page: its previous state stands, nothing is reported.
             Ambiguous,    ///< The commit page may or may not have landed: not reported; the next host sees which.
             Rejected,     ///< The card cannot be used: see `card`.
-            NotHosted,    ///< This host runs no class of the card, or no guest class at all.
+            NotHosted,    ///< This host runs no class of the card, or no guest class at all; or nothing gave it one.
         };
 
         Outcome outcome = Outcome::NotHosted;
         CardStore::Status card = CardStore::Status::Ok;
         std::uint32_t class_id = 0;
-        std::uint32_t card_id = 0;
+        DeviceId card_id = 0;
         std::uint32_t number = 0;    ///< Card event number of the committed event.
         bool reported = false;       ///< The committed event's report is in this host's journal.
         std::size_t confirmed = 0;   ///< Ring entries cleared because the root committed their reports.
@@ -61,8 +63,8 @@ class Host {
             return outcome == Outcome::NotHosted ? "NotHosted" : "";
         }
 
-        /// The card id, once its header was read.
-        std::optional<std::uint32_t> id() const {
+        /// The card id, once the card was read.
+        std::optional<DeviceId> id() const {
             if (outcome == Outcome::Rejected || outcome == Outcome::NotHosted)
                 return std::nullopt;
 
@@ -75,14 +77,17 @@ class Host {
 
     /**
      * Load every guest class that `host_class` (a class index) may host, with its device adapter for `device_type`.
-     * @param host Owner id of this host, recorded in the events it executes.
+     * @param run The run's tag on cards (`CardStore::run_tag`).
+     * @param host This host's MAC, the device adapter's `host` argument.
+     * @param cards The setup's card rows, kept by reference, which give a provisioned card its class and values.
      * @throws std::runtime_error If a class's code disagrees with its card layout, or too many classes are hosted.
      */
     Host(const PackageIndex& index, const PackageCode& code, std::size_t host_class, std::string_view device_type,
-         std::uint32_t run, std::uint32_t host, std::size_t arena = arena_bytes)
-        : m_run(run), m_host(static_cast<std::uint16_t>(host)) {
-        if (host > 0xffff)
-            throw std::runtime_error("a host's owner id must fit a ring entry's u16");
+         std::uint32_t run, DeviceId host, std::span<const tet::Setup::Card> cards = {},
+         std::size_t arena = arena_bytes)
+        : m_run(run), m_host(host), m_cards(cards) {
+        if (const auto provisions = index.classes[host_class].provisions)
+            m_default = *provisions + 1u;
 
         for (std::size_t i = 0; i < index.classes.size(); ++i) {
             const auto& guest = index.classes[i].guest;
@@ -96,35 +101,18 @@ class Host {
             auto game = load_class<SessionGame>(index, code, i, index.adapter_range(i, device_type), arena);
 
             if (game->state_bytes() > 4 * std::size_t{guest->state_pages} ||
-                4 * std::size_t{guest->state_pages} > game->state_bytes() + 3 ||
-                game->target_count() != guest->targets || guest->first_page != device_limits::card_first_page)
+                4 * std::size_t{guest->state_pages} > game->state_bytes() + 3 || game->target_count() != guest->targets)
                 throw std::runtime_error("guest class code does not match its card layout");
 
-            m_classes.push_back(
-                {.class_id = static_cast<std::uint32_t>(i + 1), .layout = *guest, .game = std::move(game)});
+            m_classes.push_back({.class_id = static_cast<std::uint32_t>(i + 1),
+                                 .name = index.classes[i].name,
+                                 .layout = *guest,
+                                 .game = std::move(game)});
         }
     }
 
     bool empty() const {
         return m_classes.empty();
-    }
-
-    /**
-     * Write a fresh card for a new run. Mutable initializers run only here; missing or damaged state on a provisioned
-     * card is an error, never a reason to reinitialize.
-     */
-    CardStore::Status provision(CardSession& card, std::uint32_t class_id, std::uint32_t card_id,
-                                CardStore::Commit& result) {
-        result = CardStore::Commit::NotCommitted;
-        auto* hosted = find(class_id);
-
-        if (!hosted)
-            return CardStore::Status::WrongLayout;
-
-        const SetupContext setup{.mac = card_domain(card_id), .run_seed = m_run};
-        const CardImage::Slot state{.state = hosted->game->initial(setup),
-                                    .targets = hosted->game->initial_targets(setup)};
-        return store(card, *hosted).provision(card_id, state, result);
     }
 
     /**
@@ -136,24 +124,16 @@ class Host {
         remember_history(own);
 
         Visit result;
-        const auto class_id = CardStore::header_class(card);
-        auto* hosted = find(class_id);
+        CardImage::Header header;
+        auto* hosted = m_classes.empty() ? nullptr : open(card, header, result);
 
-        if (!hosted) {
-            if (m_classes.empty() || class_id)
-                return result;
-
-            // Report why the card is unusable: unreadable, blank, unsupported or undersized.
-            CardImage image;
-            result.card = store(card, m_classes[0]).load(image);
-            result.outcome = Visit::Outcome::Rejected;
+        if (!hosted)
             return result;
-        }
 
-        result.class_id = class_id;
+        result.class_id = hosted->class_id;
         auto store = this->store(card, *hosted);
         CardImage image;
-        result.card = store.load(image);
+        result.card = store.load(header, image);
 
         if (result.card != CardStore::Status::Ok) {
             result.outcome = Visit::Outcome::Rejected;
@@ -163,8 +143,8 @@ class Host {
         result.card_id = image.header.card;
         result.slot = image.slot;
         auto next = image.slot;
-        clear_confirmed(image, *hosted, own, next, result);
-        report_pending(image, next, class_id, submit, result);
+        clear_confirmed(image, store.ring(), own, next, result);
+        report_pending(image, next, hosted->class_id, submit, result);
 
         CardImage::Entry entry{};
         std::optional<CardReport> report;
@@ -184,7 +164,7 @@ class Host {
 
         // A ring position freed in this visit still holds a reported entry in the active slot: publish the
         // confirmations first, so no write ever overwrites an entry the active slot references.
-        auto position = free_position(*hosted, image.slot.pending | next.pending);
+        auto position = free_position(store.ring(), image.slot.pending | next.pending);
 
         if (report->recorded && !position && next.pending != image.slot.pending) {
             auto freed = image.slot;
@@ -198,7 +178,7 @@ class Host {
             }
 
             next.revision = image.slot.revision + 1;
-            position = free_position(*hosted, image.slot.pending | next.pending);
+            position = free_position(store.ring(), image.slot.pending | next.pending);
         }
 
         if (report->recorded && !position) {
@@ -224,6 +204,7 @@ class Host {
   private:
     struct Hosted {
         std::uint32_t class_id;
+        std::string name;
         PackageIndex::Guest layout;
         std::unique_ptr<SessionGame> game;
     };
@@ -234,29 +215,22 @@ class Host {
 
     /// A report in this host's history: its sequence tells when the root has committed it.
     struct Remembered {
-        std::uint32_t card;
-        std::uint32_t number;
+        PackedId card;
+        std::uint16_t number; ///< At most `CardStore::max_events`.
         std::uint32_t sequence;
         Origin origin;
     };
+    static_assert(sizeof(Remembered) == 16);
 
     std::uint32_t m_run;
-    std::uint16_t m_host;
+    DeviceId m_host;
+    std::span<const tet::Setup::Card> m_cards;
+    std::uint32_t m_default = 0; ///< The class a card gets that no card row names; 0: none.
     std::vector<Hosted> m_classes;
     std::array<Remembered, remembered_reports> m_remembered{};
     std::size_t m_remembered_count = 0;
     bool m_history_read = false;
     Origin m_origin = 1; ///< This host's origin in its own history.
-
-    /// Setup domain of a card for `setup.random`: a locally administered address 02:00 and the card id.
-    static std::array<std::uint8_t, 6> card_domain(std::uint32_t card) {
-        return {0x02,
-                0x00,
-                static_cast<std::uint8_t>(card >> 24),
-                static_cast<std::uint8_t>(card >> 16),
-                static_cast<std::uint8_t>(card >> 8),
-                static_cast<std::uint8_t>(card)};
-    }
 
     static Visit::Outcome outcome(CardStore::Commit commit) {
         switch (commit) {
@@ -280,8 +254,101 @@ class Host {
         return nullptr;
     }
 
-    static std::optional<std::size_t> free_position(const Hosted& hosted, std::uint32_t taken) {
-        for (std::size_t p = 0; p < hosted.layout.ring; ++p) {
+    Hosted* find(const std::string& name) {
+        for (auto& hosted : m_classes) {
+            if (hosted.name == name)
+                return &hosted;
+        }
+
+        return nullptr;
+    }
+
+    /// The first card row that matches: one naming the card's UID, else the first matching its persistent page.
+    const tet::Setup::Card* matching_row(DeviceId id, const std::optional<CardLabel>& label) const {
+        using Card = tet::Setup::Card;
+
+        for (const auto& row : m_cards) {
+            if (row.match == Card::uid_match && row.uid == id)
+                return &row;
+        }
+
+        for (const auto& row : m_cards) {
+            const auto page = row.match && !(row.match & Card::uid_match);
+
+            if (label && page && (!(row.match & Card::colour_match) || row.colour == label->colour) &&
+                (!(row.match & Card::marking_match) || row.marking == label->marking))
+                return &row;
+        }
+
+        return nullptr;
+    }
+
+    /**
+     * The class of the card under its header of this run; a card that has none is provisioned first with the class
+     * and values of its first matching row or this host's default. None, with `result` saying why, if the card cannot
+     * be used here.
+     */
+    Hosted* open(CardSession& card, CardImage::Header& header, Visit& result) {
+        const auto reject = [&](CardStore::Status status) -> Hosted* {
+            result.outcome = Visit::Outcome::Rejected;
+            result.card = status;
+            return nullptr;
+        };
+        const auto id = CardStore::id(card);
+        std::optional<CardImage::Header> found;
+        std::optional<CardLabel> label;
+
+        if (!id || !CardStore::model(card))
+            return reject(CardStore::Status::Unsupported);
+
+        result.card_id = *id;
+
+        if (!CardStore::read_header(card, found))
+            return reject(CardStore::Status::Unreadable);
+
+        const auto current = found && found->run == m_run;
+
+        if (!current && !CardStore::read_label(card, label))
+            return reject(CardStore::Status::Unreadable);
+
+        // First match decides: a row naming a class this host does not run leaves the card unhosted here.
+        const auto* matched = current ? nullptr : matching_row(*id, label);
+        auto* hosted = current ? find(found->class_id()) : matched ? find(matched->class_name) : find(m_default);
+
+        if (!hosted)
+            return nullptr;
+
+        if (const auto status = store(card, *hosted).check(); status != CardStore::Status::Ok)
+            return reject(status);
+
+        if (current) {
+            header = *found;
+            return hosted;
+        }
+
+        std::vector<SetupEntry> values;
+
+        for (const auto& value : matched ? std::span(matched->values) : std::span<const tet::Setup::Value>{})
+            values.push_back({.key = value.key, .value = value.value});
+
+        SetupContext setup{.mac = {}, .run_seed = m_run, .row = values};
+
+        for (unsigned byte = 0; byte < 6; ++byte)
+            setup.mac[byte] = static_cast<std::uint8_t>(*id >> (8 * (5 - byte)));
+
+        const CardImage::Slot state{.state = hosted->game->initial(setup), .targets = hosted->game->initial_targets(setup)};
+        const auto commit = store(card, *hosted).provision(state, header);
+
+        if (commit != CardStore::Commit::Committed) {
+            result.outcome = outcome(commit);
+            return nullptr;
+        }
+
+        return hosted;
+    }
+
+    static std::optional<std::size_t> free_position(std::size_t ring, std::uint32_t taken) {
+        for (std::size_t p = 0; p < ring; ++p) {
             if (!((taken >> p) & 1))
                 return p;
         }
@@ -322,7 +389,7 @@ class Host {
         }
     }
 
-    void remember(std::uint32_t card, std::uint32_t number, std::uint32_t sequence, Origin origin) {
+    void remember(DeviceId card, std::uint16_t number, std::uint32_t sequence, Origin origin) {
         if (m_remembered_count == m_remembered.size()) {
             // Forget the oldest; at worst a pending entry is reported again and the root drops the duplicate.
             std::move(m_remembered.begin() + 1, m_remembered.end(), m_remembered.begin());
@@ -332,7 +399,7 @@ class Host {
         m_remembered[m_remembered_count++] = {.card = card, .number = number, .sequence = sequence, .origin = origin};
     }
 
-    const Remembered* remembered(std::uint32_t card, std::uint32_t number) const {
+    const Remembered* remembered(DeviceId card, std::uint32_t number) const {
         for (std::size_t i = 0; i < m_remembered_count; ++i) {
             if (m_remembered[i].card == card && m_remembered[i].number == number)
                 return &m_remembered[i];
@@ -342,11 +409,11 @@ class Host {
     }
 
     /// Clear ring entries whose reports the root has committed in this host's history.
-    void clear_confirmed(const CardImage& image, const Hosted& hosted, const SessionReplica& own, CardImage::Slot& next,
+    void clear_confirmed(const CardImage& image, std::size_t ring, const SessionReplica& own, CardImage::Slot& next,
                          Visit& result) const {
         next.revision = image.slot.revision + 1;
 
-        for (std::size_t p = 0; p < hosted.layout.ring; ++p) {
+        for (std::size_t p = 0; p < ring; ++p) {
             if (!((image.slot.pending >> p) & 1))
                 continue;
 
@@ -372,7 +439,6 @@ class Host {
                 continue;
 
             const CardReport report{.class_id = static_cast<std::uint8_t>(class_id),
-                                    .host = entry.host,
                                     .card = image.header.card,
                                     .number = entry.number,
                                     .entry = entry.bytes};
@@ -444,9 +510,8 @@ class Host {
 
         next.state = after;
         next.events = number;
-        entry = {.number = number, .host = m_host, .bytes = bytes};
+        entry = {.number = number, .bytes = bytes};
         report = CardReport{.class_id = static_cast<std::uint8_t>(hosted.class_id),
-                            .host = m_host,
                             .card = image.header.card,
                             .number = number,
                             .recorded = ((layout.recorded >> (payload->front() - 1)) & 1) != 0,
@@ -501,7 +566,7 @@ class CardReports {
   public:
     struct Event {
         CardReport report;
-        std::uint32_t reporter; ///< Owner id of the first host whose history carried it.
+        std::uint32_t reporter; ///< Owner number of the first host whose history carried it.
     };
 
     struct Counts {
@@ -537,7 +602,7 @@ class CardReports {
     }
 
     /// One card's events in event order.
-    std::vector<Event> card(std::uint32_t card) const {
+    std::vector<Event> card(DeviceId card) const {
         std::vector<Event> out;
 
         for (auto it = m_events.lower_bound({card, 0}); it != m_events.end() && it->first.first == card; ++it)
@@ -552,7 +617,7 @@ class CardReports {
 
   private:
     std::vector<std::optional<PackageIndex::Guest>> m_guests; ///< By class index.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, Event> m_events;
+    std::map<std::pair<DeviceId, std::uint32_t>, Event> m_events;
     std::map<std::uint32_t, std::array<std::uint32_t, 2>> m_scanned;
     Counts m_counts;
 
@@ -571,7 +636,7 @@ class CardReports {
         if (added)
             return;
 
-        // The executing host travels in the report, so every honest copy is identical.
+        // A report carries the card's ring entry as the card holds it, so every honest copy is identical.
         if (it->second.report == report)
             ++m_counts.duplicates;
         else

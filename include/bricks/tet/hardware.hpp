@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/events/concepts.hpp"
+#include "bricks/tet/device_id.hpp"
 #include "bricks/utility/typelist.hpp"
 
 #include <concepts>
@@ -84,7 +85,7 @@ constexpr std::string_view name(GuestType) {
  */
 struct Guest {
     GuestType type = GuestType::Card;
-    std::optional<std::uint32_t> id; ///< The card id from its header, once the host has read it.
+    std::optional<DeviceId> id; ///< The card id, once the host has read the card.
     std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
 };
 
