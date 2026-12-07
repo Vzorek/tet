@@ -58,8 +58,7 @@ Setup lineup(std::uint32_t revision) {
     return {.name = "evening",
             .revision = revision,
             .game = "beacon",
-            .entries = {{.mac = 1, .class_name = "beacon"},
-                        {.mac = 2, .class_name = "beacon", .values = {{.key = 0x80000001u, .value = 1}}}}};
+            .entries = {{.mac = 1}, {.mac = 2, .values = {{.key = 0x80000001u, .value = 1}}}}};
 }
 
 struct Flash {

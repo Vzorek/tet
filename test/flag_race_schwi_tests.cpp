@@ -56,7 +56,8 @@ enum : std::uint8_t { Bonus = 1, Won };
 std::vector<std::uint8_t> package;
 
 /// A TTL every resident gives Flood instead of the one `Airtime::flood` adapts, as a fixed-TTL firmware would; 0 for
-/// the adapted one.
+/// the adapted one. Joins keep the adapted TTL, so that a device farther than the fixed TTL from the root still joins
+/// and the run's traffic is what is compared.
 std::uint8_t flood_ttl = 0;
 
 /// Schwi's transport, counting what the resident puts on the air, Flood's rebroadcasts included.
@@ -171,12 +172,13 @@ struct Resident {
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Flood::max_payload_size, index == root, [this] { return random(); });
+            "generic", index == root ? "referee" : "player", Flood::max_payload_size, index == root,
+            [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
             ++sent[bytes[0]];
             ++frames;
-            router->send(packet(bytes), flood_ttl ? flood_ttl : ttl);
+            router->send(packet(bytes), flood_ttl && bytes[0] != tet::JoinFrame::tag ? flood_ttl : ttl);
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
@@ -246,14 +248,10 @@ struct Field {
         const auto key =
             std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
         require(key != index.keys.end(), "flag-race has a team key");
-        tet::Setup plan{.name = "race",
-                        .revision = 1,
-                        .game = index.name,
-                        .entries = {{.mac = mac(root), .class_name = "referee"}}};
+        tet::Setup plan{.name = "race", .revision = 1, .game = index.name, .entries = {}};
 
         for (std::size_t i = 1; i < count; ++i)
-            plan.entries.push_back(
-                {.mac = mac(i), .class_name = "player", .values = {{.key = key->key, .value = team(i)}}});
+            plan.entries.push_back({.mac = mac(i), .values = {{.key = key->key, .value = team(i)}}});
 
         for (std::size_t i = 0; i < count; ++i) {
             if (std::find(blank.begin(), blank.end(), i) == blank.end())
@@ -392,7 +390,7 @@ struct Field {
     /// Whether every device reads at least `value` in `slot`.
     bool every_device_reads(std::uint8_t slot, std::uint32_t value) {
         for (std::size_t i = 0; i < count; ++i) {
-            if (i != excluded && (!node(i).partial() || lvar(i, slot) < value))
+            if (i != excluded && (node(i).status() != Status::Loaded || lvar(i, slot) < value))
                 return false;
         }
 
@@ -402,7 +400,7 @@ struct Field {
     /// Whether every device has applied at least `number` timeline events.
     bool every_device_applied(std::uint32_t number) {
         for (std::size_t i = 1; i < count; ++i) {
-            if (i != excluded && (!node(i).partial() || timeline_events(i) < number))
+            if (i != excluded && (node(i).status() != Status::Loaded || timeline_events(i) < number))
                 return false;
         }
 
@@ -644,7 +642,7 @@ void lvars_along_a_line() {
     require(field
                 .settle([&] {
                     for (std::size_t i = 1; i <= 4; ++i) {
-                        if (!field.node(i).partial() || !field.node(i).device().active())
+                        if (field.node(i).status() != Status::Loaded || !field.node(i).device().active())
                             return false;
                     }
 
@@ -735,7 +733,7 @@ void congestion() {
     require(field
                 .settle([&] {
                     for (std::size_t i = 1; i < residents; ++i) {
-                        if (!field.node(i).partial() || !field.node(i).device().active())
+                        if (field.node(i).status() != Status::Loaded || !field.node(i).device().active())
                             return false;
                     }
 
@@ -954,7 +952,7 @@ void area(std::uint8_t ttl, std::uint8_t start) {
         return out;
     };
 
-    const auto active = watch([&](std::size_t i) { return field.node(i).partial() && field.node(i).device().active(); },
+    const auto active = watch([&](std::size_t i) { return field.node(i).status() == Status::Loaded && field.node(i).device().active(); },
                               field.now, field.now + limit);
 
     // Measure the air from here: every resident plays.
@@ -977,7 +975,7 @@ void area(std::uint8_t ttl, std::uint8_t start) {
         const auto at = field.now;
         given.push_back(at);
         // Watch each award for 2 s before the next; the last one until every resident has applied it.
-        awards.push_back(watch([&](std::size_t i) { return field.node(i).partial() && field.timeline_events(i) >= k; },
+        awards.push_back(watch([&](std::size_t i) { return field.node(i).status() == Status::Loaded && field.timeline_events(i) >= k; },
                                at, k < 4 ? at + 2000ms : at + limit));
 
         if (k < 4)

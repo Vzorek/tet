@@ -185,6 +185,8 @@ export type NeighborhoodPair = {
 };
 /** Distance thresholds of one device type, in dBm. */
 export type DistanceThreshold = { deviceType: string; touch: number; near: number };
+/** `definePackage({ deviceTypes })`: one device type's table budgets in bytes, the defaults filled in. */
+export type DeviceTypeBudget = { deviceType: string; neighborhoodBytes: number; transactionBytes: number; node?: ts.Node };
 /** `definePackage({ neighborhood })`, with the game-wide defaults filled in; distances sorted by device type bytes. */
 export interface NeighborhoodDeclaration {
   advertiseEvery: number;
@@ -200,6 +202,8 @@ export interface PackageMetadata {
   adapters: AdapterDeclaration[];
   /** Neighborhood timing and distances; the defaults when the package declares none. */
   neighborhood?: NeighborhoodDeclaration;
+  /** Table budgets of the device types the package names; others have the defaults. */
+  deviceTypes?: DeviceTypeBudget[];
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";

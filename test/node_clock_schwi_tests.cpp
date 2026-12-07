@@ -24,13 +24,8 @@ enum : std::size_t { Root, North, South, Count };
 constexpr std::uint64_t lost_clock_ms = 7ULL * 24 * 3600 * 1000;
 constexpr std::uint64_t save_period_ms = 10'000;
 
-// Owner IDs follow the setup sorted by MAC: root 2, north 3, south 4.
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
-}
-
-constexpr std::uint32_t owner(std::size_t index) {
-    return static_cast<std::uint32_t>(index + 2);
 }
 
 std::vector<std::uint8_t> package_bytes;
@@ -75,7 +70,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Router::max_payload_size, index == Root, [this] { return random(); }, tet::RootType::Full,
+            "generic", "game", Router::max_payload_size, index == Root, [this] { return random(); }, tet::RootType::Full,
             std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
@@ -146,9 +141,7 @@ class Field {
         const tet::Setup setup{.name = "clock",
                                .revision = 1,
                                .game = tet::decode_package_index(package_bytes).name,
-                               .entries = {{.mac = mac(Root), .class_name = "game"},
-                                           {.mac = mac(North), .class_name = "game"},
-                                           {.mac = mac(South), .class_name = "game"}}};
+                               .entries = {}};
         for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package_bytes);
             m_setup = node(i).library().put(tet::encode(setup));
@@ -169,6 +162,11 @@ class Field {
 
     tet::test::Node& node(std::size_t i) {
         return *resident(i).node;
+    }
+
+    /// Owner `i`'s number: its position among the members the root lists, plus two.
+    std::uint32_t owner(std::size_t i) {
+        return tet::test::owner_of(node(Root).device().state(), mac(i));
     }
 
     const tet::Register& state(std::size_t i) {
@@ -292,8 +290,8 @@ void restarted_root_resumes_its_clock() {
     field.restart(Root);
     require(!field.synchronized(Root), "a restart loses the clock");
     require(!field.node(Root).device().active() && !field.input(Root), "no root input before the pause");
-    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
-        require(n.submit(owner(Root), {1}, local) == bayou::Result::Waiting, "nor a root submission");
+    field.act(Root, [owner_id = field.owner(Root)](tet::test::Node& n, std::uint64_t local) {
+        require(n.submit(owner_id, {1}, local) == bayou::Result::Waiting, "nor a root submission");
     });
     require(field.node(Root).render(0)->starts_with("paused "), "the device adapter shows the root as paused");
 
@@ -410,7 +408,7 @@ void repeated_restarts() {
     }
 
     field.converge(North, events);
-    const auto view = field.node(Root).owner(owner(North))->view();
+    const auto view = field.node(Root).owner(field.owner(North))->view();
     const auto boundaries = field.state(Root).timeline.boundaries();
     const auto before = field.clock(Root);
     for (std::size_t i = 0; i < Count; ++i)
@@ -423,8 +421,8 @@ void repeated_restarts() {
     require(!field.state(Root).timeline.running() && field.state(Root).timeline.boundaries() == boundaries + 1,
             "restarting everything pauses the game once");
     require(field.clock(Root) >= before + lost_clock_ms - save_period_ms, "nobody knew the time");
-    require(field.node(North).owner(owner(North))->view() == view &&
-                field.node(Root).owner(owner(North))->view() == view,
+    require(field.node(North).owner(field.owner(North))->view() == view &&
+                field.node(Root).owner(field.owner(North))->view() == view,
             "restarting everything loses no event");
     field.start();
     require(field.input(North), "play goes on");
@@ -472,7 +470,7 @@ void session_clock_exhaustion() {
     require(field.node(North).hardware()._error == tet::Error::Clock, "and indicates it each render tick");
     field.pass(5000ms);
     require(field.node(Root).error() == tet::Error::Clock, "the root stops on the exhausted clock too");
-    require(!field.input(North) && field.node(North).owner(owner(North)) == nullptr,
+    require(!field.input(North) && field.node(North).owner(field.owner(North)) == nullptr,
             "no event is stamped with a wrapped time: the run is unloaded until a new one");
 }
 

@@ -45,7 +45,7 @@ struct PackageSpec {
     std::vector<PackageIndex::Environment> environment{};
     std::vector<Class> classes{};
     std::vector<Adapter> adapters{}; ///< Sorted when encoded.
-    std::vector<PackageIndex::Distance> distances{};
+    std::vector<PackageIndex::DeviceType> device_types{};
     std::vector<PackageIndex::Published> published{};
 };
 
@@ -149,12 +149,14 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put_string(out, adapter.code, 4);
     }
 
-    detail::put(out, spec.distances.size(), 1);
+    detail::put(out, spec.device_types.size(), 1);
 
-    for (const auto& distance : spec.distances) {
-        detail::put_string(out, distance.device_type, 1);
-        detail::put(out, static_cast<std::uint8_t>(distance.touch), 1);
-        detail::put(out, static_cast<std::uint8_t>(distance.near), 1);
+    for (const auto& type : spec.device_types) {
+        detail::put_string(out, type.device_type, 1);
+        detail::put(out, static_cast<std::uint8_t>(type.touch), 1);
+        detail::put(out, static_cast<std::uint8_t>(type.near), 1);
+        detail::put(out, type.neighborhood_bytes, 2);
+        detail::put(out, type.transaction_bytes, 2);
     }
 
     detail::put(out, spec.published.size(), 1);
@@ -182,7 +184,7 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
                     .environment = index.environment,
-                    .distances = index.distances,
+                    .device_types = index.device_types,
                     .published = index.published};
 
     for (const auto& type : index.classes)

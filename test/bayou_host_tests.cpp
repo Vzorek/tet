@@ -187,10 +187,7 @@ class Field {
         boot_root();
         boot(_a, _a_flash, a_mac);
         boot(_b, _b_flash, b_mac);
-        const tet::Setup setup{.name = "trucks",
-                               .revision = 1,
-                               .game = _index.name,
-                               .entries = {{.mac = a_mac, .class_name = "box"}, {.mac = b_mac, .class_name = "box"}}};
+        const tet::Setup setup{.name = "trucks", .revision = 1, .game = _index.name, .entries = {}};
         _setup = _root->library().put(tet::encode(setup));
         _root->library().put(_bytes);
 
@@ -273,7 +270,7 @@ class Field {
         auto services = bayou::file_root_services(_directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                                .total_arena_bytes = bayou::SessionGame::arena_bytes});
         _root = std::make_unique<tet::test::Node>(
-            _root_flash.storage(), root_mac, "laptop", tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; }, tet::RootType::Full,
+            _root_flash.storage(), root_mac, "laptop", "", tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; }, tet::RootType::Full,
             services);
         wire(*_root, [this](const auto& packet) {
             if (_a_linked)
@@ -285,7 +282,8 @@ class Field {
     }
 
     void boot(std::unique_ptr<tet::test::Node>& host, Flash& flash, std::uint64_t mac) {
-        host = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", tet::bayou::link_datagram_bytes, false, [mac] { return mac; });
+        host = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", "box", tet::bayou::link_datagram_bytes,
+                                                 false, [mac] { return mac; });
         wire(*host, [this, mac](const auto& packet) {
             if (mac == a_mac ? _a_linked : _b_linked)
                 _root->receive(mac, packet, _now);
@@ -334,10 +332,9 @@ void package_carries_the_card_layout(const std::string& packages) {
     require(refused([](auto& s) { s.classes[1].singleton = true; }));
     require(!refused([](auto& s) { s.classes[1].guest->ring = 23; }));
 
-    // A setup cannot assign a guest class to a resident.
-    const tet::Setup setup{
-        .name = "wrong", .revision = 1, .game = index.name, .entries = {{.mac = 5, .class_name = "truck"}}};
-    const auto problems = tet::validate_setup(index, setup, 1, {});
+    // A resident cannot join with a guest class.
+    const tet::Setup setup{.name = "wrong", .revision = 1, .game = index.name, .entries = {}};
+    const auto problems = tet::join_problems(index, setup, 1, 5, "reader", "truck");
     require(problems.size() == 1 && problems[0].code == tet::SetupProblem::Code::GuestClass);
 }
 

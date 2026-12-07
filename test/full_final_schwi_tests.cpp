@@ -41,11 +41,6 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
 }
 
-/// Owner ids follow the setup sorted by MAC: the root (the house) 2, the players 3 and 4.
-constexpr std::uint32_t owner(std::size_t index) {
-    return static_cast<std::uint32_t>(index + 2);
-}
-
 struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
@@ -74,7 +69,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); },
+            mac(index), "generic", index == Root ? "house" : "player", Router::max_payload_size, index == Root, [this] { return random(); },
             tet::RootType::Full, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
@@ -129,9 +124,7 @@ struct Field {
         const tet::Setup plan{.name = "ghosts",
                               .revision = 1,
                               .game = index.name,
-                              .entries = {{.mac = mac(Root), .class_name = "house"},
-                                          {.mac = mac(Ann), .class_name = "player"},
-                                          {.mac = mac(Ben), .class_name = "player"}}};
+                              .entries = {}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -150,6 +143,11 @@ struct Field {
 
     tet::test::Node& node(std::size_t i) {
         return *resident(i).node;
+    }
+
+    /// Owner `i`'s number: its position among the members the root lists, plus two.
+    std::uint32_t owner(std::size_t i) {
+        return tet::test::owner_of(node(Root).device().state(), mac(i));
     }
 
     void near(std::size_t i) {
@@ -238,7 +236,7 @@ struct Field {
 std::optional<bayou::PublicationTraffic::Value> lights(Field& field, std::size_t i) {
     const auto* run = field.node(i).full();
     require(run != nullptr, "a full run is loaded");
-    return run->publications().global(owner(Root), 0x1'0000 + 1);
+    return run->publications().global(field.owner(Root), 0x1'0000 + 1);
 }
 
 void final_effects(const std::vector<std::uint8_t>& package) {

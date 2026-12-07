@@ -161,7 +161,8 @@ to or read.
 _Avoid_: shared state
 
 **Setup**:
-A _game_ and the assignment of _devices_ to its _device classes_.
+A _game_ and the setup values of its _devices_, by MAC. A _device_ declares its own
+_device class_ when it joins a _run_.
 _Avoid_: lineup, plan
 
 **Session**:
@@ -222,5 +223,5 @@ such as a _station device_ scoring when a carrier is near, or a truck visiting a
 **Owner**:
 Ambiguous: in the docs both the project's owner and a _device_'s numeric identity in
 a _run_. Say **owner id** for a full root's run-local history number (the root 1, a
-resident its setup position plus two), and **device id** for a _device_'s 6-byte id (a
+resident its position among the run's members plus two), and **device id** for a _device_'s 6-byte id (a
 resident's MAC), which frames, records and the root's tables carry.

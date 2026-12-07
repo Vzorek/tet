@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
 
     constexpr std::array<const char*, 8> colours{"Gray", "Blue", "Purple", "Pink", "Red", "Orange", "Yellow", "Green"};
     const auto row = [&](const RouterRow& router) {
-        tet::Setup::Entry entry{.mac = router.mac, .class_name = "router"};
+        tet::Setup::Entry entry{.mac = router.mac};
         entry.values = {{.key = key("router"), .value = router.letter},
                         {.key = key("links"), .value = router.links},
                         {.key = key("duration"), .value = router.duration}};
@@ -117,14 +117,16 @@ int main(int argc, char** argv) {
                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
     Flash root_flash;
     std::array<Flash, 4> flash;
-    tet::test::Node root(root_flash.storage(), 11, "laptop", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
+    tet::test::Node root(root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; },
+                         tet::RootType::Full, services);
     std::array<std::unique_ptr<tet::test::Node>, 4> routers;
 
     for (std::size_t i = 0; i < routers.size(); ++i)
-        routers[i] = std::make_unique<tet::test::Node>(flash[i].storage(), 21 + i, "generic", tet::bayou::link_datagram_bytes, false, [i] { return i; });
+        routers[i] = std::make_unique<tet::test::Node>(flash[i].storage(), 21 + i, "generic", "router",
+                                                       tet::bayou::link_datagram_bytes, false, [i] { return i; });
 
     auto& [a, b, c, d] = routers;
-    const auto owner = [](std::size_t router) { return static_cast<std::uint32_t>(2 + router); };
+    const auto owner = [&](std::size_t router) { return tet::test::owner_of(root.device().state(), 21 + router); };
 
     // Every resident hears every other: the game's links are rules, not radio range.
     std::uint64_t now = 0;

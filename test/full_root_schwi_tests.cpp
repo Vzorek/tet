@@ -43,11 +43,6 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
 }
 
-/// Owner ids follow the setup sorted by MAC: the root 2, the player devices 3 to 5.
-constexpr std::uint32_t owner(std::size_t index) {
-    return static_cast<std::uint32_t>(index + 2);
-}
-
 struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
@@ -88,7 +83,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); },
+            mac(index), "generic", index == Root ? "referee" : "player", Router::max_payload_size, index == Root, [this] { return random(); },
             tet::RootType::Full, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
@@ -144,10 +139,7 @@ struct Field {
         const tet::Setup plan{.name = "claims",
                               .revision = 1,
                               .game = index.name,
-                              .entries = {{.mac = mac(Root), .class_name = "referee"},
-                                          {.mac = mac(Ann), .class_name = "player"},
-                                          {.mac = mac(Ben), .class_name = "player"},
-                                          {.mac = mac(Cat), .class_name = "player"}}};
+                              .entries = {}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -166,6 +158,11 @@ struct Field {
 
     tet::test::Node& node(std::size_t i) {
         return *resident(i).node;
+    }
+
+    /// Owner `i`'s number: its position among the members the root lists, plus two.
+    std::uint32_t owner(std::size_t i) {
+        return tet::test::owner_of(node(Root).device().state(), mac(i));
     }
 
     const tet::FullRun& run(std::size_t i) {
@@ -313,7 +310,7 @@ void claims(const std::filesystem::path& directory) {
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).status() == Status::Loaded && field.node(i).full(), "every device plays a full run");
 
-    require(field.node(Root).owner(owner(Root)) == nullptr, "the root class is no history");
+    require(field.node(Root).owner(field.owner(Root)) == nullptr, "the root class is no history");
     field.start();
 
     // The organizer's call reads the claims LVar, joined from the histories' contributions: refused below three.

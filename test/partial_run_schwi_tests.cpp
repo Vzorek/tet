@@ -92,7 +92,8 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Router::max_payload_size, index == Root, [this] { return random(); });
+            "generic", index == Root ? "referee" : "player", Router::max_payload_size, index == Root,
+            [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++sent[bytes[0]];
             router->send(packet(bytes), ttl);
@@ -151,14 +152,13 @@ struct Field {
             std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
         require(key != index.keys.end(), "the golden package has a team key");
         const auto player = [&](std::size_t i, std::uint32_t team) {
-            return tet::Setup::Entry{
-                .mac = mac(i), .class_name = "player", .values = {{.key = key->key, .value = team}}};
+            return tet::Setup::Entry{.mac = mac(i), .values = {{.key = key->key, .value = team}}};
         };
         const tet::Setup plan{
             .name = "flags",
             .revision = 1,
             .game = index.name,
-            .entries = {{.mac = mac(Root), .class_name = "referee"}, player(Red, 0), player(Rose, 0), player(Blue, 1)}};
+            .entries = {player(Red, 0), player(Rose, 0), player(Blue, 1)}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);

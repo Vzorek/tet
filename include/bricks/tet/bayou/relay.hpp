@@ -222,14 +222,19 @@ class Relay final : public HistoryRouter::Traffic {
 
     /**
      * Starts relaying for a run whose root is `root`. Uplink and ack frames name residents by MAC, the ring keeps
-     * owners by their history's number, so `roster` maps one to the other; an uplink frame is stored only from the
-     * resident it names: copies other residents send on are not stored again.
+     * owners by their history's number, so the roster (`join`) maps one to the other; an uplink frame is stored only
+     * from the resident it names: copies other residents send on are not stored again.
      */
-    void open(std::uint64_t root, std::vector<Member> roster = {}) {
+    void open(std::uint64_t root) {
         close();
         m_root = root;
-        m_roster = std::move(roster);
+        m_roster.clear();
         m_open = true;
+    }
+
+    /// A member of the run, also one that joins mid-run.
+    void join(Member member) {
+        m_roster.push_back(member);
     }
 
     void close() {

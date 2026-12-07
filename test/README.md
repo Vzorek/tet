@@ -103,8 +103,8 @@ streaming, and the `0xc1` frame's bounds.
 For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
 the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
 scenario includes full-capacity admission, actual ESP-NOW duplicate delivery,
-checkpoint/reboot recovery and measured packet/RAM bounds. The legacy physical
-regression remains `tet/firmware/bench_test.py`.
+checkpoint/reboot recovery and measured packet/RAM bounds. The board run of a game
+with a partial root is `tet/firmware/partial_bench_test.py`.
 
 `finite_set_tests` covers lattice laws, positive thresholds, invalid input,
 and runtime universe sizes from 1 to 257 members. The universe size is supplied

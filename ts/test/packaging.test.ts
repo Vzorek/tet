@@ -71,15 +71,15 @@ function decodeSetup(bytes: Uint8Array) {
     return { name, flags, advertise, listens, responds, required: Array.from({ length: u(1) }, () => u(2)), logic: str(4) };
   });
   const adapters = Array.from({ length: u(2) }, () => ({ classIndex: u(2), deviceType: str(1), code: str(4) }));
-  const distance = Array.from({ length: u(1) }, () => {
+  const deviceTypes = Array.from({ length: u(1) }, () => {
     const deviceType = str(1);
     const touch = view.readInt8(at++);
     const near = view.readInt8(at++);
-    return { deviceType, touch, near };
+    return { deviceType, touch, near, neighborhoodBytes: u(2), transactionBytes: u(2) };
   });
   const published = Array.from({ length: u(1) }, () => ({ code: u(4), width: u(1) }));
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, distance, published };
+  return { header, keys, environment, classes, adapters, deviceTypes, published };
 }
 
 const twoClasses = `
@@ -339,7 +339,7 @@ const goldenPackage: RuntimePackage = {
     { className: "player", deviceType: "generic", code: "g" },
     { className: "player", deviceType: "badge", code: "b" },
   ],
-  distance: [{ deviceType: "badge", touch: -45, near: -65 }],
+  deviceTypes: [{ deviceType: "badge", touch: -45, near: -65, neighborhoodBytes: 4096, transactionBytes: 2048 }],
   published: [{ code: 0x1_0002, width: 1 }, { code: 0x2_0001, width: 4 }, { code: 0x2_0002, width: 4 }],
 };
 
@@ -355,9 +355,8 @@ test("package bytes match the shared golden file", async () => {
     [["player", 2 | 8 | 16, ["team"]], ["root", 3, ["armed", "team"].sort((a, b) => stableSetupKey(a) - stableSetupKey(b))]]);
   assert.deepEqual(decoded.adapters.map(item => [item.classIndex, item.deviceType, item.code]),
     [[0, "badge", "b"], [0, "generic", "g"], [1, "generic", "r"]]);
-  assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.distance, decoded.published],
-    [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], [{ deviceType: "badge", touch: -45, near: -65 }],
-      goldenPackage.published]);
+  assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.deviceTypes, decoded.published],
+    [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], goldenPackage.deviceTypes, goldenPackage.published]);
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

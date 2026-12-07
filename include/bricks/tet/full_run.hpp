@@ -44,8 +44,10 @@ struct RootSessionServices {
  * @brief A full-root run played through Bayou owner histories: routing, relays, publications, guest classes and
  * card reports.
  *
- * Opened by `Node` once the register's session (and, on an assigned device, its game) is stored; it opens the run's
- * routing and its histories. A game with a root class (a singleton with timeline events, built for the partial-root
+ * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
+ * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
+ * added at the next poll: every resident learns its owner number and class, and the root opens its history
+ * (tet/docs/distribution.md#joining). A game with a root class (a singleton with timeline events, built for the partial-root
  * runtime) runs it on the root in a `partial::RootPlay` instead of a history, which pushes its timeline events into the
  * register's timeline; devices apply them in order (`partial::TimelineEvents`), each becoming an operation of the
  * device's own history. Requests are partial-root only. A
@@ -64,7 +66,7 @@ class FullRun final : public Run {
 
     /**
      * @param airtime The resident's radio budget; the router's frames are its session source until the run ends.
-     * @param index The game, or null on a device the setup leaves unassigned: it only routes for the others.
+     * @param index The game, or null on a device that is not a member: it only routes for the others.
      * @param sensors The device's hardware, which the poll function reads; it outlives the run.
      * @throws std::runtime_error If the session is not a full-root one, or the run's classes or histories cannot be
      * opened.
@@ -79,10 +81,17 @@ class FullRun final : public Run {
 
         m_histories.attach(m_relay);
         m_histories.attach(m_publications);
-        open_routing(control, session, setup, index);
+        open_routing(control, session, index);
 
         if (index)
             open_histories(control, session, setup, *index);
+
+        join_members();
+
+        if (m_local) {
+            open_host(session, *index, control.member(m_resident.mac)->class_index, control.run, m_local_owner);
+            open_timeline_events();
+        }
 
         open_uplink(static_cast<std::uint32_t>(control.run));
         attach(m_sender, Airtime::Priority::Session);
@@ -118,6 +127,7 @@ class FullRun final : public Run {
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
                  std::optional<std::int8_t> rssi) override {
         m_now = local_ms;
+        join_members();
 
         if (m_neighbors && m_neighbors->receive(sender, bytes, local_ms, rssi)) {
             interact(local_ms);
@@ -140,6 +150,7 @@ class FullRun final : public Run {
     /// Frames go out when the resident's airtime asks the router; see `Sender`.
     void poll(std::uint64_t local_ms) override {
         m_now = local_ms;
+        join_members();
 
         // Before the histories commit and compact what arrived since the last poll.
         collect_card_reports();
@@ -498,7 +509,11 @@ class FullRun final : public Run {
     std::unique_ptr<partial::RootPlay> m_root;
     std::vector<bayou::SetupEntry> m_start; ///< Environment start values the root resolved for the session.
     std::vector<Airtime::Source*> m_attached;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_owners; ///< Owner ids and class codes (0: unknown).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_owners; ///< Owner ids and class codes, of every member.
+    std::size_t m_members = 0;    ///< Members of the register added so far.
+    std::optional<Setup> m_setup; ///< On a member, the setup values its histories start from.
+    std::uint64_t m_package = 0;  ///< On a member, the game's version id.
+    std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
     Reconciliation m_reconciliation = Reconciliation::Never;
     Globals m_heard{*this, false};
     Globals m_committed{*this, true};
@@ -643,27 +658,15 @@ class FullRun final : public Run {
 
     /**
      * Routing for a run, with its traffic classes: every resident but the root relays other owners' histories (see
-     * relays.md), and every resident passes publications on (see publications.md). Without the game, `index` is null
-     * and owners' classes are unknown.
+     * relays.md), and every resident passes publications on (see publications.md). Members are added by
+     * `join_members`. Without the game, `index` is null.
      */
-    void open_routing(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
+    void open_routing(const Register& control, const Session& session, const PackageIndex* index) {
         m_histories.open(control.root, true, static_cast<std::uint32_t>(control.run));
         bayou::PublicationTraffic::Run run{.epoch = static_cast<std::uint32_t>(control.run)};
-        std::vector<bayou::Relay::Member> members;
-        const auto entries = sorted_entries(setup);
-
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const auto type = index ? index->find_class(entries[i]->class_name) : std::nullopt;
-            const auto owner = static_cast<std::uint32_t>(i + 2);
-            run.roster.push_back({.owner = owner,
-                                  .mac = entries[i]->mac,
-                                  .class_id = type ? static_cast<std::uint32_t>(*type + 1) : 0});
-            m_owners.emplace_back(owner, type ? static_cast<std::uint32_t>(*type + 1) : 0);
-            members.push_back({.owner = owner, .mac = entries[i]->mac});
-        }
 
         if (!m_resident.is_root)
-            m_relay.open(control.root, std::move(members));
+            m_relay.open(control.root);
 
         for (const auto& value : session.environment)
             run.environment.push_back({.key = value.code, .value = value.value});
@@ -674,17 +677,6 @@ class FullRun final : public Run {
         // Global values carry the owner's game time at publishing (tet/docs/publications.md).
         run.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(run));
-    }
-
-    /// Setup entries by MAC: owner ids are their positions plus two.
-    static std::vector<const Setup::Entry*> sorted_entries(const Setup& setup) {
-        std::vector<const Setup::Entry*> entries;
-
-        for (const auto& entry : setup.entries)
-            entries.push_back(&entry);
-
-        std::sort(entries.begin(), entries.end(), [](const auto* a, const auto* b) { return a->mac < b->mac; });
-        return entries;
     }
 
     /**
@@ -732,33 +724,22 @@ class FullRun final : public Run {
     }
 
     /**
-     * Class code for this run. A device loads its class's logic and its device adapter. The root loads logic only for
-     * the classes other devices play, and loads its own class again with its device adapter, if it has one, for its
-     * own part.
+     * Class code for this run. A device loads its class's logic and its device adapter. The root loads logic for every
+     * class another device may join with, a resident class but a singleton, and loads its own class again with its
+     * device adapter, if it has one, for its own part.
      */
-    void load_games(const Session& session, const Setup& setup, const PackageIndex& index) {
+    void load_games(const Session& session, const Register& control, const PackageIndex& index) {
         const auto code = m_library.package_code(session.game);
-        const auto* own = setup.find(m_resident.mac);
-        const auto own_class = own ? index.find_class(own->class_name) : std::nullopt;
-
-        if (own && !own_class)
-            throw std::runtime_error("unknown assigned class");
+        const auto* own = control.member(m_resident.mac);
 
         if (m_resident.is_root) {
             bayou::LoadedGames<>::Selection replayed;
 
-            for (const auto& entry : setup.entries) {
-                const auto selected = index.find_class(entry.class_name);
-
-                if (!selected)
-                    throw std::runtime_error("unknown assigned class");
-
-                if (entry.mac != m_resident.mac)
-                    replayed.set(*selected);
-            }
+            for (std::size_t i = 0; i < index.classes.size(); ++i)
+                replayed.set(i, !index.classes[i].guest && !index.classes[i].singleton);
 
             const auto& limits = m_services.memory;
-            const auto hosted = own ? hosted_count(index, *own_class) : 0;
+            const auto hosted = own ? hosted_count(index, own->class_index) : 0;
             const auto engines = replayed.count() + (own ? 1 : 0) + hosted;
 
             if (!limits.class_arena_bytes || engines > limits.total_arena_bytes / limits.class_arena_bytes)
@@ -772,8 +753,9 @@ class FullRun final : public Run {
             return;
 
         const auto arena = m_resident.is_root ? m_services.memory.class_arena_bytes : bayou::SessionGame::arena_bytes;
-        m_game = bayou::load_class<bayou::SessionGame>(index, code, *own_class,
-                                                       index.adapter_range(*own_class, m_resident.device_type), arena);
+        m_game = bayou::load_class<bayou::SessionGame>(index, code, own->class_index,
+                                                       index.adapter_range(own->class_index, m_resident.device_type),
+                                                       arena);
     }
 
     /// Guest classes a host of class index `host` runs, each in its own engine.
@@ -782,99 +764,93 @@ class FullRun final : public Run {
                              [&](const auto& type) { return type.guest && ((type.guest->hosts >> host) & 1); });
     }
 
-    /// The root commits and archives every history, and each device links its own to the root.
+    /// The root commits and archives every history, and each device links its own to the root: their classes and what
+    /// they start from. `join_members` opens the histories.
     void open_histories(const Register& control, const Session& session, const Setup& setup,
                         const PackageIndex& index) {
         if (m_resident.is_root && !m_services.open_history)
             throw std::runtime_error("root requires a durable owner-history provider");
 
-        load_games(session, setup, index);
+        load_games(session, control, index);
         m_reconciliation = index.reconciliation;
-        const auto entries = sorted_entries(setup);
+        m_setup = setup;
+        m_package = session.game;
+        m_discard = discard_paused(index);
 
         // Every owner starts from the environment values the root resolved for this session.
-        std::vector<bayou::SetupEntry> external;
-
         for (const auto& value : session.environment)
-            external.push_back({.key = value.code, .value = value.value});
-
-        m_start = external;
+            m_start.push_back({.key = value.code, .value = value.value});
 
         // Before the histories, which then open none for the root class.
         if (m_resident.is_root && m_game && m_game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial))
-            open_root_class(static_cast<std::uint32_t>(control.run), entries, external);
+            open_root_class(static_cast<std::uint32_t>(control.run));
 
-        open_neighbors(static_cast<std::uint32_t>(control.run), setup, index, entries);
-
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            const auto& entry = *entries[i];
-
-            if (!m_resident.is_root && entry.mac != m_resident.mac)
-                continue;
-
-            // The root class's state is the root's own play, not a history.
-            if (m_root && entry.mac == m_resident.mac)
-                continue;
-
-            const auto class_id = static_cast<std::uint32_t>(*index.find_class(entry.class_name) + 1);
-            const auto owner_id = static_cast<std::uint32_t>(i + 2);
-            auto& game = entry.mac == m_resident.mac ? *m_game : m_classes->at(class_id);
-            std::vector<bayou::SetupEntry> row;
-
-            for (const auto& value : entry.values)
-                row.push_back({.key = value.key, .value = value.value});
-
-            std::array<std::uint8_t, 6> mac{};
-
-            for (unsigned byte = 0; byte < 6; ++byte)
-                mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
-
-            const bayou::OwnerSessionConfig config{
-                .epoch = {.epoch = static_cast<std::uint32_t>(control.run), .members = {1, owner_id}, .authority = 0},
-                .local = static_cast<bayou::Origin>(m_resident.is_root ? 0 : 1),
-                .class_id = class_id,
-                .package_id = session.game,
-                .setup = {.mac = mac, .run_seed = static_cast<std::uint32_t>(control.run), .row = row},
-                .external = external,
-                .commitment = m_services.commitment,
-                // Node exposes owner-local submissions, with no pending cross-owner outbox.
-                // Replica still pins stable prerequisites independently of this policy.
-                .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
-                .discard_paused = discard_paused(index),
-                .committed = m_resident.is_root ? &m_committed : nullptr,
-                .heard = entry.mac == m_resident.mac && m_live ? static_cast<const bayou::Reads*>(m_live.get())
-                                                               : &m_heard};
-            auto history = m_resident.is_root
-                               ? m_services.open_history(game, config)
-                               : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
-
-            if (!history)
-                throw std::runtime_error("owner-history provider returned no history");
-
-            m_device.recovered_time(history->recovered_time());
-            auto& added = m_histories.add(
-                {.mac = entry.mac, .id = owner_id, .class_id = class_id, .history = std::move(history)});
-            m_reporters.emplace_back(owner_id, class_id - 1);
-            m_publications.add({.owner = owner_id,
-                                .history = &added,
-                                .fields = published_fields(game, entry.mac == m_resident.mac),
-                                .own = entry.mac == m_resident.mac});
-
-            if (entry.mac != m_resident.mac)
-                continue;
-
-            m_local = &added;
-            m_local_owner = owner_id;
-            open_host(session, index, class_id - 1, control.run, owner_id);
-        }
+        open_neighbors(static_cast<std::uint32_t>(control.run), control, index);
 
         // Root: the view of every card, if the game has guest classes.
         if (m_resident.is_root && std::any_of(index.classes.begin(), index.classes.end(),
                                               [](const auto& type) { return type.guest.has_value(); }))
             m_card_reports = std::make_unique<bayou::CardReports>(index);
+    }
 
-        if (m_local)
-            open_timeline_events();
+    /// The register's members not added yet; see `add_member`.
+    void join_members() {
+        for (const auto& members = m_device.state().members; m_members < members.size(); ++m_members)
+            add_member(m_members);
+    }
+
+    /**
+     * A member of the register, whose owner number is its position plus two: every resident learns its owner number
+     * and class, for relaying and publications; on a member, the root opens its history, a device only its own.
+     */
+    void add_member(std::size_t position) {
+        const auto member = m_device.state().members[position];
+        const auto owner_id = static_cast<std::uint32_t>(position + 2);
+        const auto class_id = static_cast<std::uint32_t>(member.class_index + 1);
+        const auto own = member.id == m_resident.mac;
+
+        m_owners.emplace_back(owner_id, class_id);
+        m_publications.join({.owner = owner_id, .mac = member.id, .class_id = class_id});
+
+        if (!m_resident.is_root)
+            m_relay.join({.owner = owner_id, .mac = member.id});
+
+        // The root class's state is the root's own play, not a history.
+        if (!m_setup || (!m_resident.is_root && !own) || (own && m_root))
+            return;
+
+        auto& game = own ? *m_game : m_classes->at(class_id);
+        std::vector<bayou::SetupEntry> row;
+        const bayou::OwnerSessionConfig config{
+            .epoch = {.epoch = static_cast<std::uint32_t>(m_device.state().run), .members = {1, owner_id}, .authority = 0},
+            .local = static_cast<bayou::Origin>(m_resident.is_root ? 0 : 1),
+            .class_id = class_id,
+            .package_id = m_package,
+            .setup = context(member.id, row),
+            .external = m_start,
+            .commitment = m_services.commitment,
+            // Node exposes owner-local submissions, with no pending cross-owner outbox.
+            // Replica still pins stable prerequisites independently of this policy.
+            .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
+            .discard_paused = m_discard,
+            .committed = m_resident.is_root ? &m_committed : nullptr,
+            .heard = own && m_live ? static_cast<const bayou::Reads*>(m_live.get()) : &m_heard};
+        auto history = m_resident.is_root ? m_services.open_history(game, config)
+                                          : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
+
+        if (!history)
+            throw std::runtime_error("owner-history provider returned no history");
+
+        m_device.recovered_time(history->recovered_time());
+        auto& added =
+            m_histories.add({.mac = member.id, .id = owner_id, .class_id = class_id, .history = std::move(history)});
+        m_reporters.emplace_back(owner_id, class_id - 1);
+        m_publications.add({.owner = owner_id, .history = &added, .fields = published_fields(game, own), .own = own});
+
+        if (own) {
+            m_local = &added;
+            m_local_owner = owner_id;
+        }
     }
 
     /**
@@ -904,29 +880,28 @@ class FullRun final : public Run {
         m_airtime.flood().adapt(true);
     }
 
-    /// Setup values a class resolves for the owner of `entry` in run `run`; `row` keeps them.
-    static bayou::SetupContext context(const Setup::Entry& entry, std::uint32_t run,
-                                       std::vector<bayou::SetupEntry>& row) {
-        std::array<std::uint8_t, 6> mac{};
+    /// Setup values a class resolves for device `mac` in this run, from its setup entry if it has one; `row` keeps
+    /// them.
+    bayou::SetupContext context(DeviceId mac, std::vector<bayou::SetupEntry>& row) const {
+        std::array<std::uint8_t, 6> bytes{};
 
         for (unsigned byte = 0; byte < 6; ++byte)
-            mac[byte] = static_cast<std::uint8_t>(entry.mac >> (8 * (5 - byte)));
+            bytes[byte] = static_cast<std::uint8_t>(mac >> (8 * (5 - byte)));
 
         row.clear();
 
-        for (const auto& value : entry.values)
-            row.push_back({.key = value.key, .value = value.value});
+        if (const auto* entry = m_setup->find(mac)) {
+            for (const auto& value : entry->values)
+                row.push_back({.key = value.key, .value = value.value});
+        }
 
-        return {.mac = mac, .run_seed = run, .row = row};
+        return {.mac = bytes, .run_seed = static_cast<std::uint32_t>(m_device.state().run), .row = row};
     }
 
     /// Root: the root class's play, replayed from the device journal, and the timeline events it serves.
-    void open_root_class(std::uint32_t run, const std::vector<const Setup::Entry*>& entries,
-                         std::span<const bayou::SetupEntry> external) {
-        const auto own = std::find_if(entries.begin(), entries.end(),
-                                      [&](const auto* entry) { return entry->mac == m_resident.mac; });
+    void open_root_class(std::uint32_t run) {
         std::vector<bayou::SetupEntry> row;
-        const auto setup = context(**own, run, row);
+        const auto setup = context(m_resident.mac, row);
 
         m_slots = partial::lvar_slots(*m_game);
         m_carrier = std::make_unique<partial::StateCarrier>(m_resident.random, m_directory, m_slots,
@@ -938,7 +913,7 @@ class FullRun final : public Run {
         m_root->on_timeline_event = [this](const partial::TimelineEvent&) { push_timeline(m_now); };
 
         try {
-            m_root->open(run, m_resident.mac, setup, external);
+            m_root->open(run, m_resident.mac, setup, m_start);
         } catch (const HardError&) {
             throw;
         } catch (const std::bad_alloc&) {
@@ -956,20 +931,18 @@ class FullRun final : public Run {
 
     /**
      * This device's own class among its neighbors, as under a partial root (tet/docs/neighborhood-interactions.md#both-
-     * kinds-of-root): its neighbor table, sized from the setup, and its advertisement, attached to the airtime only if
-     * its class advertises or hears; its bindings, ticks and physical reads. Owner ids are the histories'. Not for the
-     * root class, which has no neighborhood values.
+     * kinds-of-root): its neighbor table and its advertisement, attached to the airtime only if its class advertises or
+     * hears; its bindings, ticks and physical reads. Not for the root class, which has no neighborhood values.
      */
-    void open_neighbors(std::uint32_t run, const Setup& setup, const PackageIndex& index,
-                        const std::vector<const Setup::Entry*>& entries) {
-        const auto* own = setup.find(m_resident.mac);
+    void open_neighbors(std::uint32_t run, const Register& control, const PackageIndex& index) {
+        const auto* own = control.member(m_resident.mac);
 
         if (!m_game || !own || m_root)
             return;
 
-        const auto own_class = *index.find_class(own->class_name);
-        const auto plan = partial::carrier_plan(index, own_class, setup, m_resident.mac, m_resident.device_type);
-        m_roster = std::make_unique<partial::Roster>(setup, &index);
+        const auto own_class = own->class_index;
+        const auto plan = partial::carrier_plan(index, own_class, m_resident.device_type);
+        m_roster = std::make_unique<partial::Roster>(control);
         m_neighbors = std::make_unique<partial::StateCarrier>(m_resident.random, *m_roster,
                                                               std::span<const partial::LvarTable::Slot>{}, plan);
 

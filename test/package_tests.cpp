@@ -231,16 +231,15 @@ void malformed_packages() {
     require(rejects([](auto& s) { s.classes[0].advertises = PackageIndex::Advertising{.period_ms = 0, .values = {}}; },
                     "invalid package advertisement period"),
             "an advertisement period of 0");
-    require(rejects([](auto& s) { s.distances = {{.device_type = "badge", .touch = -70, .near = -70}}; },
-                    "invalid package distance thresholds"),
+    require(rejects([](auto& s) { s.device_types = {{.device_type = "badge", .touch = -70, .near = -70}}; },
+                    "invalid package device type"),
             "touch not above near");
     require(rejects(
                 [](auto& s) {
-                    s.distances = {{.device_type = "watch", .touch = -40, .near = -60},
-                                   {.device_type = "badge", .touch = -40, .near = -60}};
+                    s.device_types = {{.device_type = "watch"}, {.device_type = "badge"}};
                 },
-                "package distance thresholds are duplicate or unsorted"),
-            "unsorted distances");
+                "package device types are duplicate or unsorted"),
+            "unsorted device types");
     require(rejects([](auto& s) { s.published = {{.code = 0x20001, .width = 3}}; }, "invalid package published value"),
             "a width a value does not have");
     require(rejects([](auto& s) { s.published = {{.code = 0x20002, .width = 4}, {.code = 0x20001, .width = 4}}; },
@@ -249,11 +248,12 @@ void malformed_packages() {
     auto heard = golden_spec();
     heard.classes[1].advertises = advertises;
     heard.classes[0].hears = {{.class_index = 1, .leave_ms = 8000}};
-    heard.distances = {{.device_type = "badge", .touch = -45, .near = -65}};
+    heard.device_types = {{.device_type = "badge", .touch = -45, .near = -65, .neighborhood_bytes = 4096}};
     const auto heard_index = decode_package_index(test::encode_package(heard));
     require(heard_index.classes[1].advertises == advertises && heard_index.classes[0].hears == heard.classes[0].hears &&
-                heard_index.distance("badge").touch == -45 && heard_index.distance("watch").near == -70,
-            "who advertises, who hears, and thresholds with their defaults");
+                heard_index.device_type("badge") == heard.device_types[0] &&
+                heard_index.device_type("watch") == PackageIndex::DeviceType{.device_type = "watch"},
+            "who advertises, who hears, and device types with their defaults");
 
     // Flag b5: a responder's initiators, resident classes.
     auto responds = heard;
@@ -320,8 +320,10 @@ void shared_golden_package(const std::string& path) {
                 index.classes[0].hears == std::vector<PackageIndex::Hearing>{{.class_index = 0, .leave_ms = 8000}} &&
                 !index.classes[1].advertises && index.classes[1].hears.empty(),
             "players advertise every 2 s and hear each other for 8 s");
-    require(index.distances == std::vector<PackageIndex::Distance>{{.device_type = "badge", .touch = -45, .near = -65}},
-            "distance thresholds per device type");
+    require(index.device_types ==
+                std::vector<PackageIndex::DeviceType>{
+                    {.device_type = "badge", .touch = -45, .near = -65, .neighborhood_bytes = 4096}},
+            "distance thresholds and budgets per device type");
     require(index.published == std::vector<PackageIndex::Published>{{.code = 0x10002, .width = 1},
                                                                     {.code = 0x20001, .width = 4},
                                                                     {.code = 0x20002, .width = 4}},
@@ -378,8 +380,8 @@ void setups_and_sessions() {
     const Setup setup{.name = "evening",
                       .revision = 2,
                       .game = "golden",
-                      .entries = {{.mac = 0x10, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}},
-                                  {.mac = 0x20, .class_name = "player", .values = {{.key = 0x80000001, .value = 0}}}}};
+                      .entries = {{.mac = 0x10, .values = {{.key = 0x80000002, .value = 1}}},
+                                  {.mac = 0x20, .values = {{.key = 0x80000001, .value = 0}}}}};
     const auto bytes = encode(setup);
     require(decode_setup(bytes) == setup, "setup round trip");
 
@@ -395,96 +397,90 @@ void setups_and_sessions() {
     require(!refusal([&] { encode(crowded); }).empty(), "a row has at most 64 values");
 }
 
+/// A device's join: its device type, the class it declares and its setup values.
 struct Case {
     const char* name;
-    std::vector<Setup::Entry> entries;
+    std::uint64_t mac;
+    const char* device_type;
+    const char* class_name;
+    std::vector<Setup::Value> values;
     std::vector<std::pair<Code, std::uint64_t>> expected;
 };
+
+void expect(const char* name, const std::vector<SetupProblem>& problems,
+            const std::vector<std::pair<Code, std::uint64_t>>& expected) {
+    std::vector<std::pair<Code, std::uint64_t>> found;
+
+    for (const auto& problem : problems)
+        found.emplace_back(problem.code, problem.mac);
+
+    if (found != expected) {
+        std::cerr << name << ":";
+
+        for (const auto& problem : problems)
+            std::cerr << " [" << problem.describe() << "]";
+
+        std::cerr << '\n';
+    }
+
+    require(found == expected, name);
+}
 
 void setup_validation() {
     auto spec = golden_spec();
     spec.keys[0].max = 3; // Labels allow 0 and 1 of 0..3.
     const auto index = decode_package_index(test::encode_package(spec));
-    constexpr std::uint64_t root = 0x10, button = 0x20, lamp = 0x30, unheard = 0x40;
-    const SeenDeviceTypes seen{{root, "laptop"}, {button, "button"}, {lamp, "lamp"}};
+    constexpr std::uint64_t root = 0x10, button = 0x20, lamp = 0x30;
     const auto team = [](std::uint32_t value) { return Setup::Value{.key = 0x80000001, .value = value}; };
     const auto armed = [](std::uint32_t value) { return Setup::Value{.key = 0x80000002, .value = value}; };
-    const Setup::Entry root_entry{.mac = root, .class_name = "root", .values = {armed(1)}};
+    const Setup::Entry root_entry{.mac = root, .values = {armed(1)}};
 
-    const std::vector<Case> cases{
-        {"valid", {root_entry, {.mac = button, .class_name = "player", .values = {team(1)}}}, {}},
-        {"unknown class", {root_entry, {.mac = button, .class_name = "ghost"}}, {{Code::UnknownClass, button}}},
-        {"missing key", {root_entry, {.mac = button, .class_name = "player"}}, {{Code::MissingKey, button}}},
-        {"extra key",
-         {root_entry, {.mac = button, .class_name = "player", .values = {team(0), armed(0)}}},
-         {{Code::ExtraKey, button}}},
-        {"out of range",
-         {root_entry, {.mac = button, .class_name = "player", .values = {team(4)}}},
-         {{Code::OutOfRange, button}}},
-        {"label not allowed",
-         {root_entry, {.mac = button, .class_name = "player", .values = {team(2)}}},
-         {{Code::LabelNotAllowed, button}}},
-        {"no singleton",
-         {{.mac = button, .class_name = "player", .values = {team(0)}}},
-         {{Code::SingletonCount, 0}, {Code::MissingKey, root}}},
+    const std::vector<Case> joins{
+        {"valid", button, "button", "player", {team(1)}, {}},
+        {"unknown class", button, "button", "ghost", {}, {{Code::UnknownClass, button}}},
+        {"missing key", button, "button", "player", {}, {{Code::MissingKey, button}}},
+        {"extra key", button, "button", "player", {team(0), armed(0)}, {{Code::ExtraKey, button}}},
+        {"out of range", button, "button", "player", {team(4)}, {{Code::OutOfRange, button}}},
+        {"label not allowed", button, "button", "player", {team(2)}, {{Code::LabelNotAllowed, button}}},
         {"singleton elsewhere",
-         {{.mac = button, .class_name = "root", .values = {armed(0)}}},
-         {{Code::NoAdapter, button}, {Code::SingletonPlacement, button}, {Code::MissingKey, root}}},
-        {"singleton twice",
-         {root_entry, {.mac = unheard, .class_name = "root", .values = {armed(0)}}},
-         {{Code::UnseenDeviceType, unheard}, {Code::SingletonPlacement, unheard}, {Code::SingletonCount, 0}}},
-        {"duplicate device",
-         {root_entry,
-          {.mac = button, .class_name = "player", .values = {team(0)}},
-          {.mac = button, .class_name = "player", .values = {team(1)}}},
-         {{Code::DuplicateMac, button}}},
-        {"no device adapter",
-         {root_entry, {.mac = lamp, .class_name = "player", .values = {team(0)}}},
-         {{Code::NoAdapter, lamp}}},
-        {"never heard",
-         {root_entry, {.mac = unheard, .class_name = "player", .values = {team(0)}}},
-         {{Code::UnseenDeviceType, unheard}}},
-        // Reported once: the singleton requires the key its environment reads.
-        {"environment key missing", {{.mac = root, .class_name = "root"}}, {{Code::MissingKey, root}}},
+         button,
+         "button",
+         "root",
+         {armed(0)},
+         {{Code::SingletonPlacement, button}, {Code::NoAdapter, button}}},
+        {"no device adapter", lamp, "lamp", "player", {team(0)}, {{Code::NoAdapter, lamp}}},
     };
 
-    for (const auto& c : cases) {
-        const Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = c.entries};
-        const auto problems = validate_setup(index, setup, root, seen);
-        std::vector<std::pair<Code, std::uint64_t>> found;
+    for (const auto& c : joins) {
+        Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
 
-        for (const auto& problem : problems)
-            found.emplace_back(problem.code, problem.mac);
+        if (!c.values.empty())
+            setup.entries.push_back({.mac = c.mac, .values = c.values});
 
-        if (found != c.expected) {
-            std::cerr << c.name << ":";
-
-            for (const auto& problem : problems)
-                std::cerr << " [" << problem.describe() << "]";
-
-            std::cerr << '\n';
-        }
-
-        require(found == c.expected, c.name);
+        expect(c.name, join_problems(index, setup, root, c.mac, c.device_type, c.class_name), c.expected);
     }
+
+    const Setup with_root{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
+    const Setup empty{.name = "s", .revision = 1, .game = "golden", .entries = {}};
+    expect("valid setup", validate_setup(index, with_root, root, "root"), {});
+    expect("no singleton", validate_setup(index, empty, root, ""),
+           {{Code::SingletonNotOnRoot, 0}, {Code::MissingKey, root}});
+    // The root's own class is its own join's to check, as any device's.
+    expect("environment key missing", validate_setup(index, empty, root, "root"), {{Code::MissingKey, root}});
 
     // The root may play a class without a device adapter for its device type: it runs headless.
     auto headless = golden_spec();
     headless.classes[1].singleton = false;
     headless.environment.pop_back();
-    const Setup root_plays{.name = "s",
-                           .revision = 1,
-                           .game = "golden",
-                           .entries = {{.mac = root, .class_name = "player", .values = {team(0)}}}};
-    require(validate_setup(decode_package_index(test::encode_package(headless)), root_plays, root, seen).empty(),
+    const Setup root_plays{.name = "s", .revision = 1, .game = "golden", .entries = {{.mac = root, .values = {team(0)}}}};
+    require(join_problems(decode_package_index(test::encode_package(headless)), root_plays, root, root, "lamp", "player")
+                .empty(),
             "a headless root");
 
     const SetupProblem problem{
         .code = Code::NoAdapter, .mac = lamp, .text = "class player has no device adapter for lamp"};
-    require(problem.describe() == "device 000000000030: class player has no device adapter for lamp" &&
-                !problem.warning(),
+    require(problem.describe() == "device 000000000030: class player has no device adapter for lamp",
             "problems name their device");
-    require(SetupProblem{.code = Code::UnseenDeviceType, .mac = unheard, .text = ""}.warning(), "unheard is a warning");
 }
 
 void environment_start_values() {
@@ -492,7 +488,7 @@ void environment_start_values() {
     const Setup setup{.name = "s",
                       .revision = 1,
                       .game = "golden",
-                      .entries = {{.mac = 0x10, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}}}};
+                      .entries = {{.mac = 0x10, .values = {{.key = 0x80000002, .value = 1}}}}};
     const auto values = resolve_environment(index, setup, 0x10, 0x0123456789abcdefull);
     require(values.size() == 2 && values[0].code == 131074 && values[1].code == 131075, "one value per initializer");
     require(values[0].value >= 1 && values[0].value <= 10, "a random value in its range");
@@ -558,8 +554,7 @@ void shared_guest_golden_package(const std::string& path) {
     require(refused, "a guest singleton is refused");
 }
 
-/// An ABI 2 header is an ABI 1 header with another ABI byte: no device limit, so a setup may list any number of
-/// devices.
+/// An ABI 2 header is an ABI 1 header with another ABI byte: no device limit, so any number of devices may join.
 void partial_header() {
     auto spec = golden_spec();
     spec.execution = PackageIndex::Execution::Partial;
@@ -571,26 +566,14 @@ void partial_header() {
 
     constexpr std::uint64_t root = 0x10;
     const auto team = Setup::Value{.key = 0x80000001, .value = 1};
-    const Setup::Entry root_entry{.mac = root, .class_name = "root", .values = {{.key = 0x80000002, .value = 1}}};
-    SeenDeviceTypes seen{{root, "laptop"}};
-    Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
+    Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {{.mac = root, .values = {{.key = 0x80000002, .value = 1}}}}};
 
-    for (std::uint64_t mac = 0x100; mac < 0x100 + 300; ++mac) {
-        seen.emplace(mac, "button");
-        setup.entries.push_back({.mac = mac, .class_name = "player", .values = {team}});
-    }
+    for (std::uint64_t mac = 0x100; mac < 0x100 + 300; ++mac)
+        setup.entries.push_back({.mac = mac, .values = {team}});
 
-    require(validate_setup(index, setup, root, seen).empty(), "301 devices are a valid setup");
-
-    // Players that answer each other's transactions: 102 fit a device's transaction tables, 103 do not (60 and 61 with
-    // 6-byte ids in 8-byte aligned words, 99 and 100 with owner ids).
-    spec.classes[0].initiators = 1;
-    const auto responding = decode_package_index(test::encode_package(spec));
-    setup.entries.resize(1 + 103);
-    const auto problems = validate_setup(responding, setup, root, seen);
-    require(problems.size() == 1 && problems[0].code == Code::TransactionTable, "103 initiators do not");
-    setup.entries.resize(1 + 102);
-    require(validate_setup(responding, setup, root, seen).empty(), "102 initiators fit");
+    require(validate_setup(index, setup, root, "root").empty() &&
+                join_problems(index, setup, root, 0x100 + 299, "button", "player").empty(),
+            "a setup of 301 devices, each of which may join");
 }
 
 int main(int argc, char** argv) {

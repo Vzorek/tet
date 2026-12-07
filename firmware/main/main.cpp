@@ -1,4 +1,4 @@
-// One image for every board: what a device plays follows from the setup and its MAC. Inputs, outputs
+// One image for every board: a device plays the class it declares (`class`, kept in NVS) once it joins. Inputs, outputs
 // and root commands go over the serial console, one command per line: the console is the board's
 // `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
@@ -203,6 +203,30 @@ bool load_is_root() {
     }
 
     return value != 0;
+}
+
+/// The class this device declares when it joins a run; empty: none.
+std::string load_class() {
+    nvs_handle_t nvs;
+    char text[64] = "";
+    std::size_t size = sizeof(text);
+
+    if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
+        if (nvs_get_str(nvs, "class", text, &size) != ESP_OK)
+            text[0] = 0;
+
+        nvs_close(nvs);
+    }
+
+    return text;
+}
+
+void store_class(const std::string& name) {
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_set_str(nvs, "class", name.c_str()));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
 }
 
 void store_is_root(bool is_root) {
@@ -517,6 +541,15 @@ class Console {
             result = m_node.checkpoint();
         } else if (name == "root") {
             store_is_root(read_hex(in) != 0);
+        } else if (name == "class") {
+            std::string class_name;
+            in >> class_name;
+
+            // load_class reads at most 63 bytes back.
+            if (class_name.size() > 63)
+                throw std::runtime_error("class name over 63 bytes");
+
+            store_class(class_name);
         } else if (name == "isolate") {
             reach.isolated = read_hex(in) != 0;
         } else if (name == "hear") {
@@ -576,7 +609,7 @@ class Console {
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<ConsoleHardware>();
-    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), device_type,
+    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), device_type, load_class(),
                                               Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 

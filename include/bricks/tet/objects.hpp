@@ -23,10 +23,11 @@ enum class ObjectKind : std::uint8_t {
 };
 
 /**
- * @brief A reusable lineup: a game and which device plays which class with which setup values.
+ * @brief A reusable lineup: a game and the setup values of the devices it lists. A device declares its class itself
+ * when it joins a run (tet/docs/distribution.md#joining); one the setup does not list has no setup values.
  *
  * Wire format, little endian: 'S', str16 name, u32 revision, str16 game,
- * u16 entries x {u64 mac, str16 class, u8 values x {u32 key, u32 value}}.
+ * u16 entries x {u64 mac, u8 values x {u32 key, u32 value}}.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per entry, as `bayou::max_setup_entries`.
@@ -39,11 +40,10 @@ struct Setup {
     };
 
     /**
-     * @brief One device's part.
+     * @brief One device's setup values.
      */
     struct Entry {
         std::uint64_t mac;
-        std::string class_name;
         std::vector<Value> values{};
 
         bool operator==(const Entry&) const = default;
@@ -116,7 +116,6 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
 
     for (const auto& entry : setup.entries) {
         detail::put(out, entry.mac, 8);
-        detail::put_string(out, entry.class_name, 2);
 
         if (entry.values.size() > Setup::max_values)
             throw std::runtime_error("setup value capacity exceeded");
@@ -199,7 +198,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     const auto entry_count = in.get(2);
 
     for (std::uint64_t i = 0; i < entry_count; ++i) {
-        Setup::Entry entry{.mac = in.get(8), .class_name = in.get_string(2), .values = {}};
+        Setup::Entry entry{.mac = in.get(8), .values = {}};
         entry.values = detail::read_setup_values(in);
 
         if (out.find(entry.mac))

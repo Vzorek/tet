@@ -99,7 +99,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         Placement place{};                  ///< For a scalar: where it lies in the state bytes.
     };
 
-    /// A device of the setup. `class_id` 0 when the resident does not have the game to tell.
+    /// A member of the run.
     struct Member {
         std::uint32_t owner = 0;
         std::uint64_t mac = 0;
@@ -159,6 +159,11 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
         m_stored.clear();
         m_cursor = 0;
         m_next_refresh.reset();
+    }
+
+    /// A member of the run, also one that joins mid-run.
+    void join(Member member) {
+        m_run.roster.push_back(member);
     }
 
     /// Adds a history to publish from; it must outlive the run.
@@ -295,6 +300,7 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
     struct Publisher {
         Source source;
         Outbox outbox{};
+        std::uint32_t environment_read = 0; ///< The committed count its environment components were last read at.
     };
 
     struct EnvironmentLattice {
@@ -488,11 +494,16 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
             const auto publishes = std::any_of(source.fields.begin(), source.fields.end(),
                                                [](const Field& field) { return field.kind == Kind::Environment; });
 
-            // Nothing committed yet: every component is 0.
-            if (!publishes || revision == 0 || (stored && stored->revision >= revision))
+            if (!publishes || revision <= publisher.environment_read || (stored && stored->revision >= revision))
                 continue;
 
+            publisher.environment_read = revision;
             read_block(source, Kind::Environment);
+
+            // Only changed components are news: most commits change none, and no frame reads as all zero.
+            if (stored ? std::ranges::equal(PublicationFrame::decode(stored->bytes)->block, m_block)
+                       : std::ranges::all_of(m_block, [](std::uint8_t byte) { return byte == 0; }))
+                continue;
             std::array<std::uint8_t, link_datagram_bytes> bytes{};
             const PublicationFrame frame{
                 .kind = Kind::Environment, .epoch = m_run.epoch, .owner = source.owner, .revision = revision, .block = m_block};

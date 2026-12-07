@@ -183,19 +183,10 @@ def string(text):
 
 
 def setup(name, revision, game, entries):
-    out = b'S\x01' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
-    for mac, class_name, choices in entries:
-        out += struct.pack('<Q', mac) + string(class_name) + struct.pack('<H', len(choices))
-        for key, value in choices.items():
-            out += string(key) + string(value)
-    return out
-
-
-def setup3(name, revision, game, entries):
-    """A version 3 setup, as `tet::encode(const Setup&)`: entries of (mac, class, {key code: value})."""
-    out = b'S\x03' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
-    for mac, class_name, values in entries:
-        out += struct.pack('<Q', mac) + string(class_name) + struct.pack('<B', len(values))
+    """A setup, as `tet::encode(const Setup&)`: entries of (mac, {key code: value}). Boards declare their classes."""
+    out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
+    for mac, values in entries:
+        out += struct.pack('<Q', mac) + struct.pack('<B', len(values))
         for key, value in values.items():
             out += struct.pack('<II', key, value)
     return out

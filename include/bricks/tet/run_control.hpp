@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/device_id.hpp"
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace bricks::tet {
@@ -99,9 +101,9 @@ struct TimelineEntry {
  * a device applies the entries in order, so whether a game event came before or after a pause is the same everywhere.
  */
 struct Timeline {
-    /// Entry bytes the register leaves in one datagram: 1,447 less the header, four identities, the count and the
-    /// packet's clock (43).
-    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 8);
+    /// Bytes the register packet leaves in one datagram for its entries: 1,447 less the header, four identities, the
+    /// member and entry counts and the packet's clock (45). The members themselves travel in their own packet.
+    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
     /// Room an organizer's start or pause leaves: a root restart's pause, the start after it and one more restart's
@@ -267,34 +269,70 @@ struct Timeline {
 };
 
 /**
- * @brief What the network plays. Written only by the root; the highest `seq` wins.
+ * @brief A device that joined the run, with the class it declared (tet/docs/distribution.md#joining). Under a full
+ * root its owner number is its position among the members plus two.
+ */
+struct Member {
+    static constexpr std::size_t bytes = device_id_bytes + 1;
+
+    DeviceId id = 0;
+    std::uint8_t class_index = 0;
+
+    bool operator==(const Member&) const = default;
+};
+
+/**
+ * @brief What the network plays. Written only by the root: the highest `seq` wins, and within a run the longer member
+ * list, which only grows.
  *
- * Wire format, little endian: 'R', u8 version 3, u64 seq, u64 session, u64 run, u64 root, a varint count of timeline
- * entries, then each: u8 type, the time as a varint (the first absolute, the others the difference from the one
- * before), and for a game event a u8 argument count and the arguments as varints.
+ * Journal format, little endian: 'R', u64 seq, u64 session, u64 run, u64 root, a varint count of members, each a 6-byte
+ * id and a u8 class index, then a varint count of timeline entries, each: u8 type, the time as a varint (the first
+ * absolute, the others the difference from the one before), and for a game event a u8 argument count and the
+ * arguments. On the air the members go in their own `MembersPacket`, so they take nothing from `Timeline::capacity`.
  */
 struct Register {
     std::uint64_t seq = 0; ///< Zero before the first command.
     std::uint64_t session = 0;
     std::uint64_t run = 0;  ///< One loading of the session.
     std::uint64_t root = 0; ///< The root the session is bound to, the only one that may command it.
+    std::vector<Member> members{}; ///< In the order they joined; none leaves within a run.
     Timeline timeline{};
+
+    const Member* member(DeviceId id) const {
+        const auto found = std::ranges::find(members, id, &Member::id);
+        return found == members.end() ? nullptr : &*found;
+    }
 
     bool operator==(const Register&) const = default;
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock.
+ * @brief A register as sent to other devices, with the sender's clock and its count of members, but not the members.
  *
- * Wire format: the register, then u64 time, little endian, 0 if unknown.
+ * Wire format: the register's journal format with the members left out, then u64 time, little endian, 0 if unknown.
  */
 struct RegisterPacket {
     /// Bytes of a packet whose timeline is full: one datagram.
-    static constexpr std::size_t max_bytes = 1 + 4 * 8 + 2 + Timeline::capacity + 8;
+    static constexpr std::size_t max_bytes = 1 + 4 * 8 + 2 + 2 + Timeline::capacity + 8;
     static_assert(max_bytes == bayou::max_datagram_bytes);
 
-    Register state{};
+    Register state{}; ///< Without members when decoded.
     std::uint64_t time = 0;
+    std::size_t members = 0; ///< The sender's count of members, when decoded.
+};
+
+/**
+ * @brief The run's members, all of them, as the root and every device pass them on (tet/docs/distribution.md#joining).
+ *
+ * Wire format, little endian: 'M', u32 run, then each member's 6-byte id and u8 class index.
+ */
+struct MembersPacket {
+    static constexpr std::uint8_t magic = 'M';
+    /// Members one datagram holds.
+    static constexpr std::size_t max_members = (bayou::max_datagram_bytes - 1 - 4) / Member::bytes;
+
+    std::uint32_t run = 0;
+    std::vector<Member> members{};
 };
 
 namespace detail {
@@ -321,6 +359,18 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
     }
 }
 
+inline void put_members(std::vector<std::uint8_t>& out, std::span<const Member> members) {
+    for (const auto& member : members) {
+        put(out, member.id, device_id_bytes);
+        out.push_back(member.class_index);
+    }
+}
+
+inline void get_members(Reader& in, std::uint64_t count, std::vector<Member>& members) {
+    for (std::uint64_t i = 0; i < count; ++i)
+        members.push_back({.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))});
+}
+
 /// Appends `count` entries to `events`, the first's time after the last one there, or absolute if there is none.
 inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEntry>& events) {
     for (std::uint64_t i = 0; i < count; ++i) {
@@ -339,24 +389,29 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
     }
 }
 
-} // namespace detail
+/// The register, with its members or only their count.
+inline std::vector<std::uint8_t> put_register(const Register& state, bool members) {
+    std::vector<std::uint8_t> out{register_magic};
+    put(out, state.seq, 8);
+    put(out, state.session, 8);
+    put(out, state.run, 8);
+    put(out, state.root, 8);
+    put_varint(out, state.members.size());
 
-inline std::vector<std::uint8_t> encode(const Register& state) {
-    std::vector<std::uint8_t> out{detail::register_magic};
-    detail::put(out, state.seq, 8);
-    detail::put(out, state.session, 8);
-    detail::put(out, state.run, 8);
-    detail::put(out, state.root, 8);
-    detail::put_varint(out, state.timeline._entries.size());
-    detail::put_entries(out, state.timeline._entries, std::nullopt);
+    if (members)
+        put_members(out, state.members);
+
+    put_varint(out, state.timeline._entries.size());
+    put_entries(out, state.timeline._entries, std::nullopt);
     return out;
 }
 
 /**
+ * The register, with its members or only their count, which `count` receives.
  * @throws std::runtime_error If the bytes are malformed.
  */
-inline Register decode_register(detail::Reader& in) {
-    if (in.get(1) != detail::register_magic)
+inline Register get_register(Reader& in, bool members, std::size_t& count) {
+    if (in.get(1) != register_magic)
         throw std::runtime_error("unknown register format");
 
     Register out;
@@ -364,30 +419,36 @@ inline Register decode_register(detail::Reader& in) {
     out.session = in.get(8);
     out.run = in.get(8);
     out.root = in.get(8);
+    count = get_varint(in, 14);
 
-    detail::get_entries(in, detail::get_varint(in, 14), out.timeline._entries);
+    if (members)
+        get_members(in, count, out.members);
 
-    if (out.seq == 0 || out.root == 0 || !out.timeline.valid())
+    get_entries(in, get_varint(in, 14), out.timeline._entries);
+
+    if (out.seq == 0 || out.root == 0 || count > MembersPacket::max_members || !out.timeline.valid())
         throw std::runtime_error("invalid register");
 
     return out;
 }
 
+} // namespace detail
+
+/// The register as the device journal stores it, with its members.
+inline std::vector<std::uint8_t> encode(const Register& state) {
+    return detail::put_register(state, true);
+}
+
 /**
  * @throws std::runtime_error If the bytes are malformed.
  */
-inline Register decode_register(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{.bytes = bytes};
-    auto out = decode_register(in);
-
-    if (in.remaining() != 0)
-        throw std::runtime_error("trailing bytes in a register");
-
-    return out;
+inline Register decode_register(detail::Reader& in) {
+    std::size_t count = 0;
+    return detail::get_register(in, true, count);
 }
 
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
-    auto out = encode(packet.state);
+    auto out = detail::put_register(packet.state, false);
     detail::put(out, packet.time, 8);
     return out;
 }
@@ -397,7 +458,8 @@ inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
  */
 inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes) {
     detail::Reader in{.bytes = bytes};
-    RegisterPacket out{.state = decode_register(in)};
+    RegisterPacket out;
+    out.state = detail::get_register(in, false, out.members);
     out.time = in.get(8);
 
     if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)
@@ -405,5 +467,57 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
 
     return out;
 }
+
+inline std::vector<std::uint8_t> encode(const MembersPacket& packet) {
+    std::vector<std::uint8_t> out{MembersPacket::magic};
+    detail::put(out, packet.run, 4);
+    detail::put_members(out, packet.members);
+    return out;
+}
+
+/// Nothing if the bytes are malformed.
+inline std::optional<MembersPacket> decode_members_packet(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < 5 || bytes[0] != MembersPacket::magic || (bytes.size() - 5) % Member::bytes != 0 ||
+        bytes.size() > bayou::max_datagram_bytes)
+        return std::nullopt;
+
+    detail::Reader in{.bytes = bytes, .offset = 1};
+    MembersPacket out{.run = static_cast<std::uint32_t>(in.get(4))};
+    detail::get_members(in, in.remaining() / Member::bytes, out.members);
+    return out;
+}
+
+/**
+ * @brief `0xc3`: a device asks the root to join the run with the class it declares, by Flood until the register lists
+ * it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining).
+ *
+ * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index.
+ */
+struct JoinFrame {
+    static constexpr std::uint8_t tag = 0xc3;
+    static constexpr std::size_t bytes = 1 + 4 + device_id_bytes + 1;
+
+    std::uint32_t run = 0;
+    DeviceId id = 0;
+    std::uint8_t class_index = 0;
+
+    std::vector<std::uint8_t> encode() const {
+        std::vector<std::uint8_t> out{tag};
+        detail::put(out, run, 4);
+        detail::put(out, id, device_id_bytes);
+        out.push_back(class_index);
+        return out;
+    }
+
+    static std::optional<JoinFrame> read(std::span<const std::uint8_t> frame) {
+        if (frame.size() != bytes || frame[0] != tag)
+            return std::nullopt;
+
+        detail::Reader in{.bytes = frame, .offset = 1};
+        JoinFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+        out.class_index = static_cast<std::uint8_t>(in.get(1));
+        return out.id != 0 ? std::optional(out) : std::nullopt;
+    }
+};
 
 } // namespace bricks::tet

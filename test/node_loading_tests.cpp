@@ -110,6 +110,11 @@ std::vector<std::uint8_t> command(std::uint64_t seq, std::uint64_t session, std:
         tet::RegisterPacket{.state = {.seq = seq, .session = session, .run = run, .root = root_mac}, .time = 1000});
 }
 
+/// The members of a run: the player device, which declares the partial game's class 0, `player`.
+std::vector<std::uint8_t> listing(std::uint64_t run) {
+    return tet::encode(tet::MembersPacket{.run = static_cast<std::uint32_t>(run), .members = {{.id = player_mac}}});
+}
+
 tet::Setup lineup(const std::string& game, std::uint32_t revision, std::vector<tet::Setup::Entry> entries) {
     return {.name = "lineup", .revision = revision, .game = game, .entries = std::move(entries)};
 }
@@ -130,8 +135,9 @@ struct Resident {
     std::unique_ptr<Node> node;
     std::vector<std::vector<std::uint8_t>> nearby;
 
-    explicit Resident(std::uint64_t mac, std::string device_type = "generic") {
-        node = std::make_unique<Node>(flash.storage(), mac, std::move(device_type), tet::bayou::link_datagram_bytes, false, [] { return 5; });
+    explicit Resident(std::uint64_t mac, std::string device_type = "generic", std::string class_name = "player") {
+        node = std::make_unique<Node>(flash.storage(), mac, std::move(device_type), std::move(class_name),
+                                      tet::bayou::link_datagram_bytes, false, [] { return 5; });
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { nearby.push_back(bytes); };
     }
 
@@ -139,23 +145,28 @@ struct Resident {
         return node->library().put(bytes);
     }
 
-    void follow(std::uint64_t seq, std::uint64_t session, std::uint64_t run, std::uint64_t now = 0) {
+    /// @param listed Whether the run's members list the player device.
+    void follow(std::uint64_t seq, std::uint64_t session, std::uint64_t run, std::uint64_t now = 0,
+                bool listed = true) {
         node->receive(root_mac, command(seq, session, run), now);
+
+        if (listed)
+            node->receive(root_mac, listing(run), now);
+
         node->poll(now);
     }
 };
 
 void unassigned_devices_need_no_game(const Packages& packages) {
-    Resident spare(spare_mac);
+    Resident spare(spare_mac, "generic", "");
     const auto game = tet::object_id(packages.partial);
-    const auto setup =
-        spare.put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "player"}})));
+    const auto setup = spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
     const auto session =
         spare.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
     spare.follow(1, session, 1);
 
     require(spare.node->status() == Status::Unassigned && spare.node->problem() == "unassigned",
-            "a device without an entry is unassigned as soon as it has the session and the setup");
+            "a device that declares no class is unassigned as soon as it has the session and the setup");
     require(!spare.node->library().contains(game), "it does not wait for the game");
     require(!spare.node->render(0) && !spare.node->input("kill", 1) && spare.node->owner(2) == nullptr,
             "and runs no game code");
@@ -172,39 +183,36 @@ void unassigned_devices_need_no_game(const Packages& packages) {
 
 void invalid_assignments_do_not_run(const Packages& packages) {
     const auto game = tet::object_id(packages.partial);
-    const auto check = [&](const std::vector<std::uint8_t>& setup_bytes, const std::string& device_type,
-                           const std::string& problem) {
-        Resident resident(player_mac, device_type);
+    const auto check = [&](const std::string& class_name, std::vector<tet::Setup::Value> values,
+                           const std::string& device_type, const std::string& problem) {
+        Resident resident(player_mac, device_type, class_name);
         resident.put(packages.partial);
-        const auto setup = resident.put(setup_bytes);
+        const auto setup =
+            resident.put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .values = values}})));
         const auto session =
             resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
-        resident.follow(1, session, 1);
+        resident.follow(1, session, 1, 0, false);
 
-        require(resident.node->status() == Status::Invalid, "an unusable entry is invalid");
+        require(resident.node->status() == Status::Invalid, "a device that cannot join with its class is invalid");
         require(resident.node->problem() == problem, "with the reason");
         require(resident.node->owner(2) == nullptr && !resident.node->render(0), "and instantiates no game");
 
         const auto attempts = resident.node->_load_attempts;
         resident.put(tet::encode(lineup(packages.partial_name, 2, {})));
         resident.node->poll(100);
-        require(resident.node->_load_attempts == attempts, "an invalid entry is not evaluated again in the same run");
-    };
-    const auto entry = [&](const std::string& class_name, std::vector<tet::Setup::Value> values = {}) {
-        return tet::encode(
-            lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = class_name, .values = values}}));
+        require(resident.node->_load_attempts == attempts, "it is not evaluated again in the same run");
     };
 
-    check(entry("ghost"), "generic", "unknown class ghost");
-    check(entry("player"), "door", "class player has no device adapter for door");
-    check(entry("player", {{.key = 9, .value = 1}}), "generic", "class player does not use setup key 9");
+    check("ghost", {}, "generic", "unknown class ghost");
+    check("player", {}, "door", "class player has no device adapter for door");
+    check("player", {{.key = 9, .value = 1}}, "generic", "class player does not use setup key 9");
 }
 
 void missing_objects_are_retried(const Packages& packages) {
     Resident resident(player_mac);
     const auto game = tet::object_id(packages.partial);
     const auto setup_bytes =
-        tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "player"}}));
+        tet::encode(lineup(packages.partial_name, 1, {}));
     const auto session_bytes =
         tet::encode(tet::Session{.nonce = 1, .game = game, .setup = tet::object_id(setup_bytes), .root = root_mac});
     const auto session = tet::object_id(session_bytes);
@@ -250,7 +258,7 @@ void legacy_partial_packages_are_refused(const Packages& packages) {
     require(tet::decode_package_index(legacy).execution != tet::PackageIndex::Execution::Partial, "an ABI 1 index");
 
     const auto setup_bytes =
-        tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "player"}}));
+        tet::encode(lineup(packages.partial_name, 1, {}));
     const auto session_bytes = tet::encode(
         tet::Session{.nonce = 1, .game = resident.put(legacy), .setup = resident.put(setup_bytes), .root = root_mac});
     resident.follow(1, resident.put(session_bytes), 1);
@@ -268,7 +276,7 @@ void deterministic_failures_wait_for_another_run(const Packages& packages) {
         packages.partial, {.name = packages.partial_name, .revision = 2, .code = "throw new Error('broken bundle');"});
     const auto broken_id = resident.put(broken);
     const auto setup =
-        resident.put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "player"}})));
+        resident.put(tet::encode(lineup(packages.partial_name, 1, {})));
     const auto bad =
         resident.put(tet::encode(tet::Session{.nonce = 1, .game = broken_id, .setup = setup, .root = root_mac}));
     resident.follow(1, bad, 1);
@@ -307,7 +315,7 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
     const auto peak = [&](const std::vector<std::uint8_t>& bytes, const std::string& name) {
         Resident resident(player_mac);
         const auto game = resident.put(bytes);
-        const auto setup = resident.put(tet::encode(lineup(name, 1, {{.mac = player_mac, .class_name = "player"}})));
+        const auto setup = resident.put(tet::encode(lineup(name, 1, {})));
         const auto session =
             resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
         const auto before = heap::held;
@@ -328,27 +336,24 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
 
 void the_root_validates_setups(const Packages& packages) {
     Flash flash;
-    Node root(flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; });
+    Node root(flash.storage(), root_mac, "generic", "ghost", tet::bayou::link_datagram_bytes, true, [] { return 7; });
     const auto game = root.library().put(packages.partial);
     const auto items = root.library().items().size();
-    const auto ghost =
-        root.library().put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .class_name = "ghost"}})));
+    const auto ghost = root.library().put(tet::encode(lineup(packages.partial_name, 1, {})));
 
     require(refusal([&] { root.create_session(ghost, 0); }) ==
-                "invalid setup: device 00000000002c: unknown class ghost",
-            "an unknown class is refused");
+                "invalid setup: device 000000000021: unknown class ghost",
+            "a root declaring an unknown class is refused");
     require(refusal([&] {
-                root.library().put(tet::encode(lineup(
-                    packages.partial_name, 3,
-                    {{.mac = player_mac, .class_name = "player"}, {.mac = player_mac, .class_name = "player"}})));
+                root.library().put(
+                    tet::encode(lineup(packages.partial_name, 3, {{.mac = player_mac}, {.mac = player_mac}})));
             }) == "device listed twice in a setup",
             "a setup listing a device twice is never stored");
     require(root.library().items().size() == items + 1, "a refused setup creates no session");
 
     const auto stored =
         root.library().put(tet::encode(tet::Session{.nonce = 9, .game = game, .setup = ghost, .root = root_mac}));
-    require(!refusal([&] { root.load_session(stored, 0); }).empty(), "loading a session with a bad setup is refused");
-    require(!refusal([&] { root.device().load_session(stored, 1, 0); }).empty(), "also through Device");
+    require(!refusal([&] { root.load_session(stored, 0); }).empty(), "loading a session it cannot play is refused");
     require(root.device().state().seq == 0, "run control is unchanged");
 }
 
@@ -390,7 +395,7 @@ struct Pair {
                                                            .total_arena_bytes = bayou::SessionGame::arena_bytes});
 
         root = std::make_unique<Node>(
-            root_flash.storage(), root_mac, "generic", tet::bayou::link_datagram_bytes, true, [] { return 7; },
+            root_flash.storage(), root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; },
             full ? tet::RootType::Full : tet::RootType::Partial, services);
         root->library().put(game);
         wire(*root, [this](const std::vector<std::uint8_t>& bytes) {
@@ -400,7 +405,8 @@ struct Pair {
 
     void boot_player() {
         player.reset();
-        player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 9; });
+        player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", class_name,
+                                        tet::bayou::link_datagram_bytes, false, [] { return 9; });
         wire(*player, [this](const std::vector<std::uint8_t>& bytes) {
             if (root)
                 root->receive(player_mac, bytes, now);
@@ -421,8 +427,7 @@ struct Pair {
 
     /// A new setup revision and a session of it, created and loaded by the root.
     std::uint64_t create() {
-        const auto setup = root->library().put(
-            tet::encode(lineup(game_name, ++revision, {{.mac = player_mac, .class_name = class_name}})));
+        const auto setup = root->library().put(tet::encode(lineup(game_name, ++revision, {})));
         return root->create_session(setup, now);
     }
 
@@ -567,6 +572,70 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     require(pair.root->owner(2)->view() == pair.player->owner(2)->view(), "and both agree");
 }
 
+/**
+ * A device joins a run already under way, under either kind of root: the root lists it in the register and takes its
+ * events. After a reboot it is listed already and does not join again; a join with a class the game lacks is not listed.
+ */
+void devices_join_mid_run(const Packages& packages, bool full) {
+    Pair pair(packages, full);
+    pair.player.reset();
+    pair.create();
+    pair.root->start(pair.now);
+    pair.run(2000);
+    require(pair.root->device().state().members.empty(), "the run goes on without members");
+
+    pair.boot_player();
+    pair.run(15'000);
+    const auto& control = pair.root->device().state();
+    require(control.members.size() == 1 && control.members[0].id == player_mac &&
+                pair.player->status() == Status::Loaded && pair.player->device().active(),
+            "the device joined the running run and loads its part");
+    require(pair.play(pair.now) && pair.sent() == 1, "and plays");
+
+    pair.run(full ? 40'000 : 2000);
+    require(!full || pair.root->owner(2)->progress().committed == 1, "the root commits its event");
+
+    const auto seq = control.seq;
+    pair.boot_player();
+    pair.run(5000);
+    require(control.seq == seq && control.members.size() == 1 && pair.player->status() == Status::Loaded &&
+                pair.sent() == 1,
+            "a rebooted device is listed already: it does not join again");
+
+    pair.class_name = "ghost";
+    pair.boot_player();
+    pair.run(5000);
+    require(pair.player->status() == Status::Loaded && pair.play(pair.now) && pair.sent() == 2,
+            "a listed device whose declared class changed keeps playing the class it is listed with");
+
+    pair.root->receive(
+        spare_mac, tet::JoinFrame{.run = static_cast<std::uint32_t>(control.run), .id = spare_mac, .class_index = 7}.encode(),
+        pair.now);
+    require(control.seq == seq && control.members.size() == 1, "a join with a class the game lacks is not listed");
+}
+
+/// A device the root does not list gives up after `Joiner::max_tries` joins and reports why.
+void refused_joins_stop(const Packages& packages) {
+    Resident spare(spare_mac);
+    std::size_t joins = 0;
+    spare.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
+        joins += bytes[0] == tet::JoinFrame::tag;
+    };
+    const auto game = spare.put(packages.partial);
+    const auto setup = spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
+    const auto session =
+        spare.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
+    spare.follow(1, session, 1);
+    require(spare.node->status() == Status::Waiting && spare.node->problem() == "joining", "the device joins");
+
+    for (std::uint64_t now = 0; now <= 70'000; now += 100)
+        spare.node->poll(now);
+
+    require(joins == 30 && spare.node->status() == Status::Invalid && spare.node->problem() == "join refused" &&
+                spare.node->error() == tet::Error::Setup,
+            "after 30 unanswered joins it stops and shows the refusal");
+}
+
 void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     Flash flash;
     {
@@ -584,7 +653,9 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
         std::copy(control.bytes.begin(), control.bytes.end(), flash.journal.bytes.begin());
     }
 
-    const auto boot = [&] { Node(flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 1; }); };
+    const auto boot = [&] {
+        Node(flash.storage(), player_mac, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 1; });
+    };
     require(refusal(boot) == "unsupported run-control journal; clear legacy storage explicitly",
             "legacy storage is refused, not wiped");
 
@@ -606,7 +677,8 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     flash.journal.readonly = false;
     Node::clear_legacy_run_control(flash.storage(), false);
     {
-        Node node(flash.storage(), player_mac, "generic", tet::bayou::link_datagram_bytes, false, [] { return 1; });
+        Node node(flash.storage(), player_mac, "generic", "player", tet::bayou::link_datagram_bytes, false,
+                  [] { return 1; });
         require(node.device().state().seq == 0 && node.status() == Status::Idle, "cleared storage boots blank");
         require(node.library().contains(game), "the library is kept");
         node.receive(root_mac, command(4, 99, 4), 0);
@@ -636,6 +708,9 @@ int main(int argc, char** argv) {
     reloads_and_switches_keep_identities(packages);
     power_cuts_during_a_run_switch(packages);
     restarts_never_reuse_event_identities(packages);
+    devices_join_mid_run(packages, false);
+    devices_join_mid_run(packages, true);
+    refused_joins_stop(packages);
     legacy_control_storage_is_cleared_explicitly(packages);
     std::cout << "Node loading, retry, validation and restart tests passed\n";
 }

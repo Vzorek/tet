@@ -3,6 +3,9 @@ import type { AdvertisedValue } from "./neighborhood.js";
 import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./native-model.js";
 import { fnv1a32 } from "./setup-keys.js";
 
+/** What a package sets for one device type. */
+export type DeviceTypeSettings = DistanceThreshold & { neighborhoodBytes: number; transactionBytes: number };
+
 /** The cache's largest object (`Library::max_object_size`). */
 export const maxPackageSize = 64 * 1024;
 
@@ -69,8 +72,11 @@ export interface RuntimePackage {
     responds?: number;
   }[];
   adapters: readonly { className: string; deviceType: string; code: string }[];
-  /** Distance thresholds per device type, sorted by device type bytes; others use the runtime's defaults. */
-  distance?: readonly DistanceThreshold[];
+  /**
+   * Distance thresholds and table budgets per device type, sorted by device type bytes; others use the runtime's
+   * defaults.
+   */
+  deviceTypes?: readonly DeviceTypeSettings[];
   /**
    * Every global and environment value, by code, with its width: publications carry a class's global values, and a
    * history's environment components, as one block in this order (tet/docs/publications.md#frames).
@@ -226,12 +232,14 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.string(adapter.code, 4, "device adapter code");
   }
 
-  const distance = [...game.distance ?? []].sort((a, b) => compareBytes(a.deviceType, b.deviceType));
-  out.integer(distance.length, 1, "distance count");
-  for (const item of distance) {
-    out.string(item.deviceType, 1, "distance device type");
+  const deviceTypes = [...game.deviceTypes ?? []].sort((a, b) => compareBytes(a.deviceType, b.deviceType));
+  out.integer(deviceTypes.length, 1, "device type count");
+  for (const item of deviceTypes) {
+    out.string(item.deviceType, 1, "device type");
     out.signed(item.touch, "touch threshold");
     out.signed(item.near, "near threshold");
+    out.integer(item.neighborhoodBytes, 2, "neighborhood bytes");
+    out.integer(item.transactionBytes, 2, "transaction bytes");
   }
 
   const published = [...game.published ?? []].sort((a, b) => a.code - b.code);

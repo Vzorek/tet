@@ -7,17 +7,17 @@ import type { Expr, VerificationQuery, VerificationResult } from "../verificatio
 import { verify } from "../verification/verifier.js";
 import { expressions, type Literal } from "./expressions.js";
 import { loadProject } from "./project.js";
-import { capacityProblems, encodeRuntimePackage, type RuntimePackage } from "./runtime-package.js";
+import { capacityProblems, encodeRuntimePackage, type DeviceTypeSettings, type RuntimePackage } from "./runtime-package.js";
 import { adapterTables, bundleAdapters, type AdapterEntry } from "./adapter-bundle.js";
 import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
-import { deviceLimitProblems, deviceLimits } from "./device-limits.js";
+import { deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer, type Capture } from "./native-model.js";
+import { InvalidDefinition, operationPredicates, type NativeGame as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type Initializer, type Capture, type DeviceTypeBudget, type DistanceThreshold } from "./native-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -195,9 +195,11 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         ...responds(g) ? { responds: responds(g) } : {},
       })),
       // Publications run under a full root only (publications.md).
-      adapters: bundled.adapters, distance: neighborhood.distance, ...(partial ? {} : { published: publishedValues(games) }),
+      adapters: bundled.adapters, deviceTypes: deviceTypes(neighborhood.distance, shared?.deviceTypes ?? []),
+      ...(partial ? {} : { published: publishedValues(games) }),
     };
-    const capacity = capacityProblems(runtimePackage);
+    const budgets = tableBudgets(runtimePackage);
+    const capacity = [...capacityProblems(runtimePackage), ...budgets.problems];
     if (capacity.length) {
       diagnostics.push(...capacity.map(packageDiagnostic));
       return { diagnostics, files: [], verification, rootVerification };
@@ -217,7 +219,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     files.push(...adapterFiles);
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
-    const printout = games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))).join("\n");
+    const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))),
+      ...budgets.printout ? [budgets.printout] : []].join("\n");
     return { diagnostics, files, verification, rootVerification, layouts: printout };
   }
   // The reference backend replays whole events: it has no final local part (neighborhood-interactions.md#remote-reconciliation).
@@ -1042,6 +1045,17 @@ function isUpdate(action: Action): action is Action & { kind: "add" | "subtract"
  * layout of publication frames' blocks (publications.md#frames): a class's own global fields and monotonic globals,
  * and the environment's monotonic fields, which every class that writes one declares alike.
  */
+/** Each device type's distance thresholds and table budgets, from `neighborhood.distance` and `deviceTypes`. */
+function deviceTypes(distance: readonly DistanceThreshold[], budgets: readonly DeviceTypeBudget[]): DeviceTypeSettings[] {
+  const names = [...new Set([...distance, ...budgets].map(item => item.deviceType))];
+  return names.map(deviceType => {
+    const { touch = -50, near = -70 } = distance.find(item => item.deviceType === deviceType) ?? {};
+    const budget = budgets.find(item => item.deviceType === deviceType);
+    return { deviceType, touch, near, neighborhoodBytes: budget?.neighborhoodBytes ?? deviceLimits.neighborhoodBytes,
+      transactionBytes: budget?.transactionBytes ?? deviceLimits.transactionBytes };
+  });
+}
+
 function publishedValues(games: readonly Game[]): { code: number; width: number }[] {
   const values = new Map<number, number>();
   const add = (code: number, width: number) => {

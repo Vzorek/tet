@@ -23,8 +23,8 @@ enum class Distance : std::uint8_t { Touch, Near, Far };
  * @brief The neighbors a resident hears, in RAM only: per 6-byte id its class, when it was last heard, its smoothed
  * signal strength and distance, and its latest beacon, the bytes as it sent them.
  *
- * Sized once when the run opens, from the setup (`Plan`): one entry per device of the classes this resident's class
- * hears, each with room for the largest beacon of one of them. A value is read from a beacon at its placement: the
+ * Sized once when the run opens (`Plan`): as many entries as the device type's neighborhood budget holds,
+ * each with room for the largest beacon of a class this resident's class hears. A value is read from a beacon at its placement: the
  * package lists each class's advertised values in beacon order with their widths. When it is full, the neighbor heard longest ago
  * makes room, and is entered again when it is heard again. A neighbor is present until its class's leave time passes
  * without an advertisement; frames of classes not in the plan are ignored. Each owner's latest advertisement replaces
@@ -41,9 +41,9 @@ class Neighborhood {
 
     using Field = PackageIndex::Advertising::Value;
 
-    /// What this resident's class hears, sized from the setup.
+    /// What this resident's class hears, sized from its device type's budget.
     struct Plan {
-        std::size_t capacity = 0;                ///< Neighbors held: the setup's devices of the classes heard.
+        std::size_t capacity = 0;                ///< Neighbors held: as many as the budget holds, or 0 if it hears nobody.
         std::vector<std::uint32_t> leave_ms;     ///< By class index: the leave time, or 0 for a class not heard.
         std::vector<std::vector<Field>> fields;  ///< By class index: what a class heard advertises, in beacon order.
         Thresholds thresholds{};
@@ -87,7 +87,7 @@ class Neighborhood {
     /// Each frame moves the smoothed signal strength `1 / smoothing` of the way to its own.
     static constexpr int smoothing = 4;
 
-    static_assert(sizeof(Neighbor) == 26);
+    static_assert(sizeof(Neighbor) == bayou::device_limits::neighbor_bytes);
 
     /// RAM of a table of `capacity` neighbors with beacons of `width` bytes: what the device type's budget bounds.
     static constexpr std::size_t bytes(std::size_t capacity, std::size_t width) {
@@ -365,12 +365,12 @@ class Neighborhood {
 };
 
 /**
- * @brief The neighbor table of the device with MAC `mac` playing class `class_index` in `setup`, on `device_type`: an
- * entry for every other device of a class it hears, what each of those classes advertises and its leave time, and the
- * device type's distance thresholds. Empty if the class hears no class.
+ * @brief The neighbor table of a device playing class `class_index` on `device_type`: what each class it hears advertises
+ * and its leave time, the device type's distance thresholds, and as many entries as its neighborhood budget holds.
+ * Empty if the class hears no class.
  */
-inline Neighborhood::Plan neighborhood_plan(const PackageIndex& index, std::size_t class_index, const Setup& setup,
-                                            std::uint64_t mac, std::string_view device_type) {
+inline Neighborhood::Plan neighborhood_plan(const PackageIndex& index, std::size_t class_index,
+                                            std::string_view device_type) {
     Neighborhood::Plan plan;
     plan.leave_ms.assign(index.classes.size(), 0);
     plan.fields.resize(index.classes.size());
@@ -380,21 +380,13 @@ inline Neighborhood::Plan neighborhood_plan(const PackageIndex& index, std::size
         plan.fields[heard.class_index] = index.classes[heard.class_index].advertises->values;
     }
 
-    for (const auto& entry : setup.entries) {
-        const auto other = index.find_class(entry.class_name);
+    const auto type = index.device_type(device_type);
+    plan.thresholds = {.touch = type.touch, .near = type.near};
 
-        if (entry.mac != mac && other && plan.leave_ms[*other])
-            ++plan.capacity;
-    }
+    if (!index.classes.at(class_index).hears.empty())
+        plan.capacity = type.neighborhood_bytes / Neighborhood::bytes(1, plan.width());
 
-    const auto distance = index.distance(device_type);
-    plan.thresholds = {.touch = distance.touch, .near = distance.near};
     return plan;
-}
-
-/// Whether a neighbor table fits the device's RAM budget, `device_limits::neighborhood_bytes`.
-inline bool fits(const Neighborhood::Plan& plan) {
-    return Neighborhood::bytes(plan.capacity, plan.width()) <= bayou::device_limits::neighborhood_bytes;
 }
 
 } // namespace bricks::tet::partial

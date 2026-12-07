@@ -13,7 +13,7 @@ import statistics
 import sys
 import time
 
-from bench import Bench, BoardError, leased_boards, make_log, setup3
+from bench import Bench, BoardError, leased_boards, make_log, setup
 
 build, package_dir, out_dir = sys.argv[1:4]
 flash = '--no-flash' not in sys.argv
@@ -215,9 +215,12 @@ def run():
         check(f'{board.name} prints TET READY after a wipe',
               any(line.startswith('TET READY') for line in boot_lines(board, since)))
     command(root, 'root 1')
+    command(root, 'class referee')
     bench.restart(root)
     for board in panels:
         command(board, 'root 0')
+        command(board, 'class panel')
+        bench.restart(board)
     states = [status(b) for b in boards]
     check('blank boards', all(s['items'] == 0 and s['seq'] == 0 for s in states), states)
     check('one root', [s['root'] for s in states] == [1, 0, 0])
@@ -229,8 +232,7 @@ def run():
     wait(5)
     game_id = bench.put(root, game)
     measure('package bytes', len(game))
-    entries = [(root.mac, 'referee', {}), (left.mac, 'panel', {}), (right.mac, 'panel', {})]
-    first = bench.put(root, setup3('bench', 1, 'partial-bench', entries))
+    first = bench.put(root, setup('bench', 1, 'partial-bench', []))
     began = time.monotonic()
     sent_before = {b.name: status(b)['sent'] for b in boards}
     session = command(root, f'create {first:x}')
@@ -366,16 +368,12 @@ def run():
     check('counted once', wait(until=lambda: shows(root, rings=total), limit=15), shown(root))
     check('applied everywhere', wait(until=all_show(panels, heard=total), limit=15), [shown(b) for b in panels])
 
-    # 7. A hard error and the failure log: right is assigned a class the console has no device adapter for, which the root
-    # accepts only because it has not heard right since its restart.
+    # 7. A hard error and the failure log: right declares a class the console has no device adapter for, so it cannot
+    # join the next run.
+    command(right, 'class sensor')
+    bench.restart(right)
     command(right, 'isolate 1')
-    bench.restart(root)
-    wait(3)
-    command(root, 'peers')
-    check('the restarted root has not heard right',
-          not any(line.startswith(f'TET PEER {right.mac:012x}') for line in root.lines[-10:]))
-    second = bench.put(root, setup3('bench', 2, 'partial-bench',
-                                    [(root.mac, 'referee', {}), (left.mac, 'panel', {}), (right.mac, 'sensor', {})]))
+    second = bench.put(root, setup('bench', 2, 'partial-bench', []))
     command(root, f'create {second:x}')
     began = time.monotonic()
     command(right, 'isolate 0')
@@ -394,6 +392,8 @@ def run():
     count = command(right, 'failures')
     listed = [line for line in right.lines[start:] if line.startswith('TET FAILURE ')]
     check('failures lists it once', count == 1 and len(listed) == 1, listed)
+    command(right, 'class panel')
+    bench.restart(right)
     third = command(root, f'create {first:x}')
     check('a new run clears it', wait(until=lambda: shown(right) is not None and right.error is None, limit=60),
           (right.error, right.output))

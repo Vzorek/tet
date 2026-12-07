@@ -47,7 +47,7 @@ struct Resident {
     double loss = 0;
     std::vector<std::uint8_t> sent; ///< First byte of every frame sent, in order.
 
-    Resident(std::size_t i, bool full_root, std::filesystem::path directory)
+    Resident(std::size_t i, bool full_root, std::filesystem::path directory, std::string class_name)
         : index(i), full(full_root), archive(std::move(directory)), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
@@ -59,7 +59,8 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == 0, [this] { return random(); },
+            mac(index), "generic", std::move(class_name), Router::max_payload_size, index == 0,
+            [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
@@ -99,8 +100,11 @@ class Field {
           const std::vector<std::uint8_t>* game = nullptr)
         : m_directory(archive_root / std::to_string(m_next_field++)) {
         const auto type = m_sim.add_device_class(
-            [this, full, index = std::size_t{0}]() mutable {
-                return State{.resident = std::make_unique<Resident>(index++, full, m_directory)};
+            [this, full, players, index = std::size_t{0}]() mutable {
+                const auto plays = std::ranges::find(players, index) != players.end();
+                const auto i = index++;
+                return State{.resident = std::make_unique<Resident>(i, full, m_directory,
+                                                                    plays ? (full ? "game" : "player") : "")};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -123,17 +127,10 @@ class Field {
         tet::Setup setup{
             .name = "relay", .revision = 1, .game = tet::decode_package_index(package).name, .entries = {}};
 
-        for (const auto player : players)
-            setup.entries.push_back({.mac = mac(player), .class_name = full ? "game" : "player"});
-
         for (std::size_t i = 0; i < count; ++i) {
             node(i).library().put(package);
             m_setup = node(i).library().put(tet::encode(setup));
         }
-
-        // Owner ids follow the setup sorted by MAC, from 2.
-        for (std::size_t i = 0; i < players.size(); ++i)
-            m_owner_ids.push_back({players[i], static_cast<std::uint32_t>(i + 2)});
     }
 
     ~Field() {
@@ -152,14 +149,8 @@ class Field {
         return *resident(i).node;
     }
 
-    std::uint32_t owner(std::size_t i) const {
-        for (const auto& [index, id] : m_owner_ids) {
-            if (index == i)
-                return id;
-        }
-
-        require(false, "the resident has a part");
-        return 0;
+    std::uint32_t owner(std::size_t i) {
+        return tet::test::owner_of(node(0).device().state(), mac(i));
     }
 
     void place(std::size_t i, double x) {
@@ -229,7 +220,6 @@ class Field {
                                        .reachability_threshold = -36.0,
                                        .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
-    std::vector<std::pair<std::size_t, std::uint32_t>> m_owner_ids;
     std::uint64_t m_setup = 0;
     std::mt19937_64 m_random{42};
 

@@ -458,8 +458,9 @@ void distance() {
     require(at(3) == Distance::Touch && heard.find(3)->signal == -40 * 16, "re-entering forgets the old strength");
 }
 
-/// The plan from a package and a setup: which classes are heard, their leave times, the table's size and thresholds.
-void plan_from_setup() {
+/// The plan from a package and a device type: which classes are heard, their leave times, the table's size and
+/// thresholds.
+void plan_from_package() {
     using Value = tet::PackageIndex::Advertising::Value;
     tet::PackageIndex index;
     index.classes = {
@@ -483,30 +484,18 @@ void plan_from_setup() {
          .logic = {},
          .hears = {{.class_index = 0, .leave_ms = 8000}, {.class_index = 1, .leave_ms = 20'000}}},
     };
-    index.distances = {{.device_type = "badge", .touch = -45, .near = -65}};
-    tet::Setup setup;
+    index.device_types = {{.device_type = "badge", .touch = -45, .near = -65, .neighborhood_bytes = 4096}};
 
-    for (std::uint64_t mac = 1; mac <= 3; ++mac)
-        setup.entries.push_back({.mac = mac, .class_name = "charger"});
-
-    for (std::uint64_t mac = 10; mac <= 11; ++mac)
-        setup.entries.push_back({.mac = mac, .class_name = "ghost"});
-
-    for (std::uint64_t mac = 20; mac <= 24; ++mac)
-        setup.entries.push_back({.mac = mac, .class_name = "player"});
-
-    const auto plan = partial::neighborhood_plan(index, 2, setup, 20, "badge");
-    require(plan.capacity == 5 && plan.width() == 12 && plan.leave_ms == std::vector<std::uint32_t>{8000, 20'000, 0},
-            "a player holds every charger and ghost, with room for a ghost's three u32s");
+    // An entry is 26 B and room for a ghost's three u32s.
+    const auto plan = partial::neighborhood_plan(index, 2, "badge");
+    require(plan.capacity == 4096 / 38 && plan.width() == 12 &&
+                plan.leave_ms == std::vector<std::uint32_t>{8000, 20'000, 0},
+            "a player's table holds what the device type's budget holds, with room for a ghost's three u32s");
     require(plan.thresholds.touch == -45 && plan.thresholds.near == -65, "the device type's thresholds");
-    require(partial::neighborhood_plan(index, 2, setup, 20, "other").thresholds.touch == -50, "or the defaults");
-    require(partial::neighborhood_plan(index, 0, setup, 1, "badge").capacity == 0, "a charger hears nobody");
-    require(partial::fits(plan), "a small table fits the budget");
 
-    for (std::uint64_t mac = 100; mac < 400; ++mac)
-        setup.entries.push_back({.mac = mac, .class_name = "ghost"});
-
-    require(!partial::fits(partial::neighborhood_plan(index, 2, setup, 20, "badge")), "302 neighbors do not");
+    const auto other = partial::neighborhood_plan(index, 2, "other");
+    require(other.thresholds.touch == -50 && other.capacity == 8192 / 38, "or the defaults");
+    require(partial::neighborhood_plan(index, 0, "badge").capacity == 0, "a charger hears nobody");
 }
 /// Residents' MACs are their ids, 1 through 8, each playing class index 0 (`hearing`).
 struct Setup final : partial::StateCarrier::Directory {
@@ -721,7 +710,7 @@ int main() {
     lvar_table();
     neighborhood();
     distance();
-    plan_from_setup();
+    plan_from_package();
     carrier_line();
     carrier_checks();
     who_advertises();

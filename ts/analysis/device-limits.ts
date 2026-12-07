@@ -3,6 +3,7 @@ import type { Capture, NativeGame, RootRequest } from "./native-model.js";
 import { layoutOf } from "./layout.js";
 import { valueBytes } from "./partial-frames.js";
 import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
+import type { RuntimePackage } from "./runtime-package.js";
 
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
@@ -28,6 +29,15 @@ export const deviceLimits = {
    * (tet/docs/state-layout.md#budgets).
    */
   stateBytes: 256,
+  /**
+   * Default table budgets per device type: a neighbor entry takes `neighborBytes` and its beacon's
+   * bytes; the transaction tables take `transactionTableBytes` and `initiatorBytes` per initiator.
+   */
+  neighborhoodBytes: 8192,
+  neighborBytes: 26,
+  transactionBytes: 2048,
+  transactionTableBytes: 508,
+  initiatorBytes: 15,
 } as const;
 
 export interface DeviceLimitProblem {
@@ -81,6 +91,45 @@ export function deviceLimitProblems(
     }
   }
   return problems;
+}
+
+/**
+ * What each device type's table budgets hold for each class that runs on it (has a device adapter for it; any class on
+ * a device type the package does not name): neighbors at the widest beacon the class hears, and initiators. A budget
+ * holding none is a problem. See tet/docs/neighborhood-interactions.md#limits.
+ */
+export function tableBudgets(pkg: RuntimePackage): { problems: string[]; printout: string } {
+  const problems: string[] = [];
+  const lines: string[] = [];
+  const types = [...pkg.deviceTypes ?? [], {
+    deviceType: "", neighborhoodBytes: deviceLimits.neighborhoodBytes, transactionBytes: deviceLimits.transactionBytes,
+  }];
+  for (const type of types) {
+    const parts: string[] = [];
+    const where = type.deviceType ? `device type ${type.deviceType}` : "other device types";
+    for (const device of pkg.classes) {
+      if (type.deviceType && !pkg.adapters.some(item => item.className === device.name && item.deviceType === type.deviceType)) continue;
+      const held: string[] = [];
+      if (device.listens?.length) {
+        const width = Math.max(...device.listens.map(heard =>
+          (pkg.classes[heard.classIndex].advertise?.values ?? []).reduce((sum, value) => sum + value.width, 0)));
+        const neighbors = Math.floor(type.neighborhoodBytes / (deviceLimits.neighborBytes + width));
+        held.push(`${neighbors} neighbors (${width} B beacons)`);
+        if (!neighbors) problems.push(`Class ${device.name}'s neighbor table on ${where} holds no neighbor in ${type.neighborhoodBytes} B`);
+      }
+      if (device.responds) {
+        const initiators = Math.max(0, Math.floor(
+          (type.transactionBytes - deviceLimits.transactionTableBytes) / deviceLimits.initiatorBytes));
+        held.push(`${initiators} initiators`);
+        if (!initiators) problems.push(`Class ${device.name}'s transaction tables on ${where} hold no initiator in ${type.transactionBytes} B`);
+      }
+      if (held.length) parts.push(`${device.name} ${held.join(", ")}`);
+    }
+    if (parts.length) {
+      lines.push(`${where} (${type.neighborhoodBytes} B neighbors, ${type.transactionBytes} B transactions): ${parts.join("; ")}`);
+    }
+  }
+  return { problems, printout: lines.join("\n") };
 }
 
 /**

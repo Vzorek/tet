@@ -3,47 +3,37 @@
 #include "bricks/tet/bayou/setup.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
-#include "bricks/tet/partial/neighborhood.hpp"
-#include "bricks/tet/partial/transactions.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bricks::tet {
 
 /**
- * @brief Why a setup cannot be played with a game, or a warning about it. See tet/docs/scoped-setup.md.
+ * @brief Why a device cannot join a run with the class it declares, or a setup cannot be played with a game. See
+ * tet/docs/distribution.md#joining and tet/docs/scoped-setup.md.
  */
 struct SetupProblem {
     enum class Code : std::uint8_t {
-        UnknownClass,       ///< The entry names a class the game does not have.
-        MissingKey,         ///< A setup key the class requires is not in the entry.
+        UnknownClass,       ///< The device declares a class the game does not have.
+        MissingKey,         ///< A setup key the class requires is not in the device's entry.
         ExtraKey,           ///< The entry has a key its class does not use.
         OutOfRange,         ///< A value outside the key's range.
         LabelNotAllowed,    ///< A value in range, but not one of the key's labels.
-        SingletonCount,     ///< The singleton class is not assigned exactly once.
-        SingletonPlacement, ///< The singleton class is assigned to a device other than the root.
-        DuplicateMac,       ///< A device is listed twice.
-        NoAdapter,          ///< The device was heard with a device type its class has no device adapter for.
-        UnseenDeviceType,   ///< Warning: the device was never heard, so its device adapter cannot be checked.
-        GuestClass,         ///< The entry assigns a guest class, whose devices visit hosts, to a resident.
-        NeighborTable,      ///< A class hears more devices than a device's neighbor table can hold.
-        TransactionTable,   ///< A class answers more initiators than a device's transaction tables can hold.
+        SingletonNotOnRoot, ///< The root does not declare the singleton class.
+        SingletonPlacement, ///< A device other than the root declares the singleton class.
+        NoAdapter,          ///< The class has no device adapter for the device's type.
+        GuestClass,         ///< A resident declares a guest class, whose devices visit hosts.
     };
 
     Code code;
-    std::uint64_t mac; ///< The entry's device, or 0 for the whole setup.
+    std::uint64_t mac; ///< The device, or 0 for the whole setup.
     std::string text;
-
-    /// Warnings do not prevent a session.
-    bool warning() const {
-        return code == Code::UnseenDeviceType;
-    }
 
     /// The text, naming the device.
     std::string describe() const {
@@ -59,224 +49,111 @@ struct SetupProblem {
     bool operator==(const SetupProblem&) const = default;
 };
 
-/// Device type of every device heard, by MAC, including the root itself.
-using SeenDeviceTypes = std::map<std::uint64_t, std::string>;
-
 namespace detail {
 
-class SetupValidator {
-  public:
-    SetupValidator(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac, const SeenDeviceTypes& seen)
-        : m_index(index), m_setup(setup), m_root_mac(root_mac), m_seen(seen) {}
-
-    std::vector<SetupProblem> run() {
-        for (std::size_t i = 0; i < m_setup.entries.size(); ++i)
-            check_entry(i);
-
-        check_singleton();
-        check_environment();
-        check_neighbors();
-        return std::move(m_problems);
-    }
-
-  private:
-    using Code = SetupProblem::Code;
-
-    const PackageIndex& m_index;
-    const Setup& m_setup;
-    std::uint64_t m_root_mac;
-    const SeenDeviceTypes& m_seen;
-    std::vector<SetupProblem> m_problems;
-
-    void add(Code code, std::uint64_t mac, std::string text) {
-        m_problems.push_back({.code = code, .mac = mac, .text = std::move(text)});
-    }
-
-    void check_entry(std::size_t position) {
-        const auto& entry = m_setup.entries[position];
-        const auto earlier = std::any_of(m_setup.entries.begin(), m_setup.entries.begin() + position,
-                                         [&](const auto& other) { return other.mac == entry.mac; });
-
-        if (earlier)
-            add(Code::DuplicateMac, entry.mac, "device listed twice");
-
-        const auto class_index = m_index.find_class(entry.class_name);
-
-        if (!class_index) {
-            add(Code::UnknownClass, entry.mac, "unknown class " + entry.class_name);
-            return;
-        }
-
-        const auto& type = m_index.classes[*class_index];
-
-        if (type.guest) {
-            add(Code::GuestClass, entry.mac,
-                "class " + entry.class_name + " is a guest class: its devices visit hosts and are not in the setup");
-            return;
-        }
-
-        check_values(entry, type);
-        check_adapter(entry, *class_index);
-    }
-
-    void check_values(const Setup::Entry& entry, const PackageIndex::Class& type) {
-        for (const auto required : type.required) {
-            const auto& key = m_index.keys[required];
-            const auto present = std::any_of(entry.values.begin(), entry.values.end(),
-                                             [&](const auto& value) { return value.key == key.key; });
-
-            if (!present)
-                add(Code::MissingKey, entry.mac, "class " + type.name + " requires setup key " + key.name);
-        }
-
-        for (const auto& value : entry.values) {
-            const auto used = std::find_if(type.required.begin(), type.required.end(),
-                                           [&](auto required) { return m_index.keys[required].key == value.key; });
-
-            if (used == type.required.end()) {
-                add(Code::ExtraKey, entry.mac, "class " + type.name + " does not use setup key " + key_name(value.key));
-                continue;
-            }
-
-            check_value(entry.mac, m_index.keys[*used], value.value);
-        }
-    }
-
-    void check_value(std::uint64_t mac, const PackageIndex::Key& key, std::uint32_t value) {
-        if (value < key.min || value > key.max) {
-            add(Code::OutOfRange, mac,
-                "setup key " + key.name + " value " + std::to_string(value) + " is outside " + std::to_string(key.min) +
-                    ".." + std::to_string(key.max));
-            return;
-        }
-
-        const auto labelled =
-            std::any_of(key.labels.begin(), key.labels.end(), [&](const auto& label) { return label.value == value; });
-
-        if (!key.labels.empty() && !labelled)
-            add(Code::LabelNotAllowed, mac,
-                "setup key " + key.name + " value " + std::to_string(value) + " is not one of its labels");
-    }
-
-    /// The root may play a class without a device adapter for its device type: it then runs headless.
-    void check_adapter(const Setup::Entry& entry, std::size_t class_index) {
-        if (entry.mac == m_root_mac)
-            return;
-
-        const auto seen = m_seen.find(entry.mac);
-
-        if (seen == m_seen.end()) {
-            add(Code::UnseenDeviceType, entry.mac, "device was never heard, so its device adapter cannot be checked");
-            return;
-        }
-
-        if (!m_index.adapter_range(class_index, seen->second))
-            add(Code::NoAdapter, entry.mac, "class " + entry.class_name + " has no device adapter for " + seen->second);
-    }
-
-    /// A device's neighbor table holds every other device of the classes its class hears, and its transaction tables
-    /// every device of the classes whose transactions it answers, each within its RAM budget.
-    void check_neighbors() {
-        for (std::size_t i = 0; i < m_index.classes.size(); ++i) {
-            const auto& type = m_index.classes[i];
-            const auto entry = std::find_if(m_setup.entries.begin(), m_setup.entries.end(),
-                                            [&](const auto& item) { return item.class_name == type.name; });
-
-            if (entry == m_setup.entries.end())
-                continue;
-
-            const auto plan = partial::neighborhood_plan(m_index, i, m_setup, entry->mac, {});
-
-            if (!type.hears.empty() && !partial::fits(plan))
-                add(Code::NeighborTable, 0,
-                    "class " + type.name + " hears " + std::to_string(plan.capacity) + " devices, a " +
-                        std::to_string(partial::Neighborhood::bytes(plan.capacity, plan.width())) +
-                        " B neighbor table; a device holds at most " +
-                        std::to_string(bayou::device_limits::neighborhood_bytes) + " B");
-
-            const auto initiators = partial::transaction_initiators(m_index, i, m_setup);
-
-            if (partial::Transactions::bytes(initiators) > bayou::device_limits::transaction_bytes)
-                add(Code::TransactionTable, 0,
-                    "class " + type.name + " answers transactions of " + std::to_string(initiators) +
-                        " devices, " + std::to_string(partial::Transactions::bytes(initiators)) +
-                        " B of transaction tables; a device holds at most " +
-                        std::to_string(bayou::device_limits::transaction_bytes) + " B");
-        }
-    }
-
-    void check_singleton() {
-        for (const auto& type : m_index.classes) {
-            if (!type.singleton)
-                continue;
-
-            std::size_t count = 0;
-
-            for (const auto& entry : m_setup.entries) {
-                if (entry.class_name != type.name)
-                    continue;
-
-                ++count;
-
-                if (entry.mac != m_root_mac)
-                    add(Code::SingletonPlacement, entry.mac,
-                        "singleton class " + type.name + " must be played by the root");
-            }
-
-            if (count != 1)
-                add(Code::SingletonCount, 0,
-                    "singleton class " + type.name + " is assigned " + std::to_string(count) + " times, not once");
-        }
-    }
-
-    /// Environment values taken from the root's setup row need that row to have the key.
-    void check_environment() {
-        const auto* root = m_setup.find(m_root_mac);
-
-        for (const auto& initializer : m_index.environment) {
-            if (initializer.kind != PackageIndex::InitKind::RootRow)
-                continue;
-
-            const auto present = root && std::any_of(root->values.begin(), root->values.end(),
-                                                     [&](const auto& v) { return v.key == initializer.a; });
-
-            if (!present && !reported_for_root_class(root, initializer.a))
-                add(Code::MissingKey, m_root_mac,
-                    "the environment needs setup key " + key_name(initializer.a) + " in the root's entry");
-        }
-    }
-
-    /// The build makes the singleton require the keys its environment reads, so the row check already reported it.
-    bool reported_for_root_class(const Setup::Entry* root, std::uint32_t key) const {
-        const auto class_index = root ? m_index.find_class(root->class_name) : std::nullopt;
-
-        if (!class_index)
-            return false;
-
-        const auto& required = m_index.classes[*class_index].required;
-        return std::any_of(required.begin(), required.end(),
-                           [&](auto index) { return m_index.keys[index].key == key; });
-    }
-
-    std::string key_name(std::uint32_t key) const {
-        if (const auto* known = m_index.find_key(key))
-            return known->name;
-
-        return std::to_string(key);
-    }
-};
+inline std::string key_name(const PackageIndex& index, std::uint32_t key) {
+    const auto* known = index.find_key(key);
+    return known ? known->name : std::to_string(key);
+}
 
 } // namespace detail
 
 /**
- * @brief Every problem that keeps a setup from being played with a game, and warnings.
- * @param root_mac The root that creates or runs the session; only it may play the singleton class, and it may play
- * a class without a device adapter for its device type.
- * @param seen_device_types Device types heard, by MAC; a device that was never heard gets a warning.
+ * @brief Why device `mac` of type `device_type` cannot join a run with class `class_name`: the class must be the
+ * game's, a resident class, the singleton only on the root, have a device adapter for the type (the root may run
+ * headless), and the device's setup entry, or none, must hold exactly the keys the class requires, in range. Each
+ * device checks itself before it joins, the root when it lists itself (tet/docs/distribution.md#joining).
+ */
+inline std::vector<SetupProblem> join_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
+                                               std::uint64_t mac, std::string_view device_type,
+                                               const std::string& class_name) {
+    using Code = SetupProblem::Code;
+    std::vector<SetupProblem> out;
+    const auto add = [&](Code code, std::string text) { out.push_back({.code = code, .mac = mac, .text = std::move(text)}); };
+    const auto class_index = index.find_class(class_name);
+
+    if (!class_index) {
+        add(Code::UnknownClass, "unknown class " + class_name);
+        return out;
+    }
+
+    const auto& type = index.classes[*class_index];
+
+    if (type.guest) {
+        add(Code::GuestClass, "class " + class_name + " is a guest class: its devices visit hosts");
+        return out;
+    }
+
+    if (type.singleton && mac != root_mac)
+        add(Code::SingletonPlacement, "singleton class " + class_name + " must be played by the root");
+
+    if (mac != root_mac && !index.adapter_range(*class_index, device_type))
+        add(Code::NoAdapter, "class " + class_name + " has no device adapter for " + std::string(device_type));
+
+    static const std::vector<Setup::Value> none;
+    const auto* entry = setup.find(mac);
+    const auto& values = entry ? entry->values : none;
+
+    for (const auto required : type.required) {
+        const auto& key = index.keys[required];
+
+        if (std::none_of(values.begin(), values.end(), [&](const auto& value) { return value.key == key.key; }))
+            add(Code::MissingKey, "class " + type.name + " requires setup key " + key.name);
+    }
+
+    for (const auto& value : values) {
+        const auto used = std::find_if(type.required.begin(), type.required.end(),
+                                       [&](auto required) { return index.keys[required].key == value.key; });
+
+        if (used == type.required.end()) {
+            add(Code::ExtraKey, "class " + type.name + " does not use setup key " + detail::key_name(index, value.key));
+            continue;
+        }
+
+        const auto& key = index.keys[*used];
+        const auto labelled = std::any_of(key.labels.begin(), key.labels.end(),
+                                          [&](const auto& label) { return label.value == value.value; });
+        const auto text = "setup key " + key.name + " value " + std::to_string(value.value);
+
+        if (value.value < key.min || value.value > key.max)
+            add(Code::OutOfRange, text + " is outside " + std::to_string(key.min) + ".." + std::to_string(key.max));
+        else if (!key.labels.empty() && !labelled)
+            add(Code::LabelNotAllowed, text + " is not one of its labels");
+    }
+
+    return out;
+}
+
+/**
+ * @brief Every problem that keeps a setup from being played with a game by root `root_mac`, which declares
+ * `root_class` (empty: none): every singleton class must be the root's, and the environment's setup keys must be in
+ * the root's entry. Classes are each device's own to check, the root's included, with `join_problems`.
  */
 inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
-                                                const SeenDeviceTypes& seen_device_types) {
-    return detail::SetupValidator(index, setup, root_mac, seen_device_types).run();
+                                                const std::string& root_class) {
+    std::vector<SetupProblem> out;
+
+    for (const auto& type : index.classes) {
+        if (type.singleton && type.name != root_class)
+            out.push_back({.code = SetupProblem::Code::SingletonNotOnRoot,
+                           .mac = 0,
+                           .text = "singleton class " + type.name + " must be declared by the root"});
+    }
+
+    const auto* root = setup.find(root_mac);
+
+    for (const auto& initializer : index.environment) {
+        const auto present = root && std::any_of(root->values.begin(), root->values.end(),
+                                                 [&](const auto& v) { return v.key == initializer.a; });
+
+        if (initializer.kind == PackageIndex::InitKind::RootRow && !present)
+            out.push_back({.code = SetupProblem::Code::MissingKey,
+                           .mac = root_mac,
+                           .text = "the environment needs setup key " + detail::key_name(index, initializer.a) +
+                                   " in the root's entry"});
+    }
+
+    return out;
 }
 
 /**

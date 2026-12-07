@@ -562,6 +562,15 @@ export interface NeighborhoodOptions extends NeighborhoodTiming {
   readonly distance?: Readonly<Record<string, DistanceThresholds>>;
 }
 /**
+ * RAM budgets of one device type's tables, in bytes: `neighborhoodBytes` (default 8192) for its neighbor table, a ring
+ * that drops the neighbor heard longest ago, and `transactionBytes` (default 2048) for its transaction tables, which do
+ * not answer a new initiator when full.
+ */
+export interface DeviceTypeBudget {
+  readonly neighborhoodBytes?: number;
+  readonly transactionBytes?: number;
+}
+/**
  * `allowPause` (default false): whether the root may pause a run of this game. A pausable game must also declare
  * `pausedEvents: "discard"` and cannot have stable (Flag, GCounter) events.
  */
@@ -573,10 +582,12 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly classes: C;
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
+  readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
   readonly remoteReconciliation?: RemoteReconciliation;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
+  readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn

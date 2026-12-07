@@ -617,7 +617,7 @@ void register_timeline() {
     const auto bytes = bricks::tet::encode(RegisterPacket{.state = state, .time = 50});
     const auto back = bricks::tet::decode_register_packet(bytes);
     require(back.state == state && back.time == 50, "a timeline with pauses and game events round-trips");
-    require(bytes.size() == 1 + 32 + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
+    require(bytes.size() == 1 + 32 + 1 + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
     require(state.timeline.game_events() == 3 && state.timeline.boundaries() == 3 && state.timeline.running(),
             "events and boundaries are counted apart");
     require(state.timeline.elapsed(3'000) == 2'000 && state.timeline.elapsed(5'000) == 2'500,
@@ -628,13 +628,13 @@ void register_timeline() {
         std::cout << "register with " << events << " timeline events (3 arguments each): " << size << " B\n";
     }
 
-    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == 1 + 32 + 1 + 3 + 10 * 11 + 8,
+    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == 1 + 32 + 1 + 1 + 3 + 10 * 11 + 8,
             "ten events take 11 bytes each: type, a second's difference (2), the byte count and 1 + 2 + 4 bytes of "
             "arguments at their widths");
 
-    // A timeline filled to its capacity is one datagram; one byte more is refused. An event at the same time takes its
-    // type, a difference of 0, the byte count and its argument bytes: of six, so that over 127 entries take two bytes
-    // of the count, as the capacity assumes.
+    // A timeline filled to its capacity is one datagram but the byte the capacity keeps for a member count past 127;
+    // one byte more is refused. An event at the same time takes its type, a difference of 0, the byte count and its
+    // argument bytes: of six, so that over 127 entries take two bytes of the count, as the capacity assumes.
     Register full = with_events(0);
 
     while (full.timeline.bytes() < Timeline::capacity) {
@@ -648,9 +648,9 @@ void register_timeline() {
     }
 
     const auto widest = bricks::tet::encode(RegisterPacket{.state = full, .time = 1});
-    require(full.timeline.bytes() == Timeline::capacity && widest.size() == RegisterPacket::max_bytes &&
-                widest.size() == tet::frame_bytes,
-            "a full timeline fills one datagram exactly");
+    require(full.timeline.bytes() == Timeline::capacity && widest.size() + 1 == RegisterPacket::max_bytes &&
+                widest.size() + 1 == tet::frame_bytes,
+            "a full timeline fills one datagram but a member count's second byte");
     require(bricks::tet::decode_register_packet(widest).state == full, "and decodes");
     full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {}});
     require(refused(bricks::tet::encode(RegisterPacket{.state = full, .time = 1})), "past the capacity it is refused");
@@ -800,13 +800,18 @@ void timeline_flood() {
 }
 
 /// Budget: game events stop leaving room for an organizer pause and resume and a root restart's boundaries; the root's
-/// `fits` refuses before anything changes.
+/// `fits` refuses before anything changes. A full member list takes none of it.
 void timeline_budget() {
     Pair pair;
     auto& root = pair.root;
     root.poll(0);
     root.load_session(9, 1, 0);
     root.start(10);
+
+    for (std::uint64_t id = 1; id <= bricks::tet::MembersPacket::max_members; ++id)
+        require(root.join({.id = id}, 15), "a member is listed");
+
+    require(!root.join({.id = 1'000}, 15), "the members fill one datagram");
     const Bytes args(200, 0xff); // 207 bytes an event at its widest time difference.
     std::size_t pushed = 0;
     std::uint64_t now = 20;

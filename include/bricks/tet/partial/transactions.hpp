@@ -27,8 +27,8 @@ enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abando
  * Only data, and RAM only: no record or snapshot carries
  * it, and a boot starts with every table empty. `LocalPlay` changes it as it journals the records that decide each
  * change (an `E` with a start, an `A`, an ending). Capacities are fixed:
- * escrows `device_limits::escrows`, the initiators table one entry per device of the
- * setup's initiator classes. See tet/docs/neighborhood-interactions.md#the-transaction-protocol.
+ * escrows `device_limits::escrows`, the initiators table as many entries as the device
+ * type's transaction budget holds. See tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
 class Transactions {
   public:
@@ -86,7 +86,7 @@ class Transactions {
 
     static_assert(sizeof(Escrow) == 52 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
 
-    /// RAM of the tables for `initiators` entries in the responder table, as the setup check counts it.
+    /// RAM of the tables for `initiators` entries in the responder table, as the device type's budget counts it.
     static constexpr std::size_t bytes(std::size_t initiators) {
         return escrow_capacity * sizeof(Escrow) + closed_capacity * sizeof(Closed) + initiators * sizeof(Resolved) +
                answer_capacity * sizeof(AnswerFrame::Answer);
@@ -343,22 +343,22 @@ struct Report {
     }
 };
 
+static_assert(Transactions::bytes(0) == bayou::device_limits::transaction_table_bytes &&
+              sizeof(Transactions::Resolved) == bayou::device_limits::initiator_bytes);
+
 /**
- * Entries of the responder table of a device of class `class_index` in `setup`: one for every device of a class whose
- * transactions its class responds to.
+ * Entries of the responder table of a device of class `class_index` on `device_type`: as many as its transaction budget
+ * holds, or none if the class responds to no transaction. When it is full, an offer from a new
+ * initiator is not answered.
  */
-inline std::size_t transaction_initiators(const PackageIndex& index, std::size_t class_index, const Setup& setup) {
-    const auto mask = index.classes.at(class_index).initiators;
-    std::size_t count = 0;
+inline std::size_t transaction_initiators(const PackageIndex& index, std::size_t class_index,
+                                          std::string_view device_type) {
+    const auto budget = index.device_type(device_type).transaction_bytes;
 
-    for (const auto& entry : setup.entries) {
-        const auto other = index.find_class(entry.class_name);
+    if (!index.classes.at(class_index).initiators || budget < Transactions::bytes(0))
+        return 0;
 
-        if (other && *other < 32 && ((mask >> *other) & 1))
-            ++count;
-    }
-
-    return count;
+    return (budget - Transactions::bytes(0)) / sizeof(Transactions::Resolved);
 }
 
 } // namespace bricks::tet::partial

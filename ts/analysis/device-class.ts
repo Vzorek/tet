@@ -2,11 +2,12 @@ import { dirname, resolve } from "node:path";
 import ts from "typescript";
 import { expressions } from "./expressions.js";
 import {
-  InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
 } from "./native-model.js";
+import { deviceLimits } from "./device-limits.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
@@ -187,11 +188,14 @@ export function readDeviceClasses(
   let reconciliationNode: ts.Expression | undefined;
   let adaptersNode: ts.Expression | undefined;
   let neighborhoodNode: ts.Expression | undefined;
+  let deviceTypesNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
     const options = properties(wrapper.arguments[0],
-      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood"], "package");
+      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood", "deviceTypes"],
+      "package");
     neighborhoodNode = options.get("neighborhood");
+    deviceTypesNode = options.get("deviceTypes");
     const root = options.get("root");
     const value = root ? expr.literal(root) : "partial";
     if (value !== "partial" && value !== "full") throw new InvalidDefinition(root ?? wrapper, "Package root must be partial or full.");
@@ -758,7 +762,7 @@ export function readDeviceClasses(
   }
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(),
+    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(),
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
   };
@@ -827,6 +831,25 @@ export function readDeviceClasses(
     }
     declared.distance.sort((a, b) => Buffer.compare(Buffer.from(a.deviceType, "utf8"), Buffer.from(b.deviceType, "utf8")));
     return declared;
+  }
+
+  // RAM budgets of the neighbor and transaction tables per device type.
+  function budgets(): DeviceTypeBudget[] {
+    const byType = deviceTypesNode && expr.properties(deviceTypesNode);
+    if (deviceTypesNode && !byType) fail(deviceTypesNode, "Declare deviceTypes as a static object of device types.");
+    return [...byType ?? []].map(([deviceType, node]) => {
+      shortString(node, deviceType, "device type");
+      const entries = properties(node, ["neighborhoodBytes", "transactionBytes"], "device type");
+      const bytes = (key: "neighborhoodBytes" | "transactionBytes", fallback: number) => {
+        const value = entries.has(key) ? expr.literal(entries.get(key)!) : fallback;
+        if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 0xffff) {
+          fail(entries.get(key)!, `${key} must be a literal integer from 1 through 65535.`);
+        }
+        return value;
+      };
+      return { deviceType, neighborhoodBytes: bytes("neighborhoodBytes", deviceLimits.neighborhoodBytes),
+        transactionBytes: bytes("transactionBytes", deviceLimits.transactionBytes), node };
+    });
   }
 
   // A key's allowed values satisfy every field that reads it; values are never clamped.

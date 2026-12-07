@@ -33,6 +33,7 @@ struct Act {
 
 struct Resident {
     std::size_t index;
+    std::string class_name; ///< What it declares: Near and Far play, Root and Spare have no part.
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
@@ -46,7 +47,7 @@ struct Resident {
     std::size_t frames_sent = 0;
 
     Resident(std::size_t i, std::size_t library_sectors)
-        : index(i), skew(1000 + 333'333 * i), first(library_sectors * 4096), second(library_sectors * 4096), random(i),
+        : index(i), class_name(i == Near || i == Far ? "player" : ""), skew(1000 + 333'333 * i), first(library_sectors * 4096), second(library_sectors * 4096), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
@@ -61,7 +62,7 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Router::max_payload_size, index == Root, [this] { return random(); });
+            "generic", class_name, Router::max_payload_size, index == Root, [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++frames_sent;
             router->send(packet(bytes), ttl);
@@ -209,19 +210,15 @@ struct Games {
     }
 };
 
-Setup lineup(const std::string& game, std::uint32_t revision, std::vector<std::size_t> players) {
-    Setup out{.name = game + "-lineup", .revision = revision, .game = game, .entries = {}};
-    for (const auto player : players)
-        out.entries.push_back({.mac = mac(player), .class_name = "player"});
-
-    return out;
+Setup lineup(const std::string& game, std::uint32_t revision) {
+    return {.name = game + "-lineup", .revision = revision, .game = game, .entries = {}};
 }
 
 void blank_residents_fetch_everything(const Games& games, double loss) {
     Field field;
     field.set_loss(loss);
     const auto game = field.put(Root, games.named("alpha"));
-    const auto setup = field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far})));
+    const auto setup = field.put(Root, tet::encode(lineup("alpha", 1)));
     field.create(setup);
     field.pass(loss > 0 ? 180'000ms : 60'000ms);
 
@@ -232,7 +229,7 @@ void blank_residents_fetch_everything(const Games& games, double loss) {
     require(field.node(Near).status() == Status::Loaded && field.node(Far).status() == Status::Loaded,
             "assigned residents take their parts");
     require(field.node(Spare).status() == Status::Unassigned && field.node(Spare).problem() == "unassigned",
-            "a resident without an entry is unassigned");
+            "a resident that declares no class is unassigned");
     require(field.resident(Spare).chunks_sent > 0, "and served the game to the resident beyond it");
 
     require(!field.plays(Far), "the session loads paused");
@@ -246,7 +243,7 @@ void blank_residents_fetch_everything(const Games& games, double loss) {
 void neighbours_serve_without_the_root(const Games& games) {
     Field field;
     const auto game = field.put(Root, games.named("alpha"));
-    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
     field.start();
     field.isolate(Root);
@@ -270,7 +267,7 @@ void neighbours_serve_without_the_root(const Games& games) {
 void restarts_during_a_transfer(const Games& games) {
     Field field;
     const auto game = field.put(Root, games.named("alpha", 12'000));
-    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
 
     field.pass(600ms);
     require(!field.node(Near).library().contains(game), "the transfer is under way");
@@ -286,19 +283,22 @@ void restarts_during_a_transfer(const Games& games) {
             "a restart only starts the unfinished object over");
 }
 
-void late_assignment(const Games& games) {
+/// Far declares no class at first; once it declares one and restarts, it joins the run under way and plays.
+void late_join(const Games& games) {
     Field field;
+    field.resident(Far).class_name = "";
+    field.restart(Far);
     field.put(Root, games.named("alpha"));
-    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near}))));
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
-    require(field.node(Far).status() == Status::Unassigned, "Far has no part at first");
-
-    // The organizer assigns Far in a new revision of the setup; a session of it puts Far into its role.
-    field.create(field.put(Root, tet::encode(lineup("alpha", 2, {Near, Far}))));
-    field.pass(10'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.node(Near).status() == Status::Loaded,
-            "the new session assigns Far");
     field.start();
+    require(field.node(Far).status() == Status::Unassigned && field.plays(Near), "Far has no part at first");
+
+    field.resident(Far).class_name = "player";
+    field.restart(Far);
+    field.pass(10'000ms);
+    require(field.node(Far).status() == Status::Loaded && field.node(Root).device().state().members.size() == 2,
+            "Far joins the running run");
     require(field.plays(Far), "and Far plays");
 }
 
@@ -310,7 +310,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
 
     for (const auto* name : {"alpha", "beta", "gamma"}) {
         ids.push_back(field.put(Root, games.named(name, padding)));
-        setups.push_back(field.put(Root, tet::encode(lineup(name, 1, {Near, Far}))));
+        setups.push_back(field.put(Root, tet::encode(lineup(name, 1))));
     }
 
     for (std::size_t i = 0; i < ids.size(); ++i) {
@@ -340,14 +340,14 @@ void cache_pressure_drops_unused_games(const Games& games) {
 void a_game_uploaded_during_play(const Games& games) {
     Field field;
     field.put(Root, games.named("alpha"));
-    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
     field.start();
     require(field.plays(Far), "the first game runs");
 
     const auto attempts = field.node(Far)._load_attempts;
     const auto next = field.put(Root, games.named("delta", 12'000));
-    const auto setup = field.put(Root, tet::encode(lineup("delta", 1, {Far})));
+    const auto setup = field.put(Root, tet::encode(lineup("delta", 1)));
     // Five events: partial-root sessions keep at most eight per device.
     for (int i = 0; i < 5; ++i) {
         field.pass(3000ms);
@@ -360,8 +360,7 @@ void a_game_uploaded_during_play(const Games& games) {
 
     field.create(setup);
     field.pass(120'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.node(Near).status() == Status::Unassigned,
-            "the next session loads with its own assignments");
+    require(field.node(Far).status() == Status::Loaded, "the next session loads");
 }
 
 /// A game of nearly the largest object size, from the root along the line: when each resident first holds it.
@@ -370,7 +369,7 @@ void download_time(const Games& games) {
     const auto padding = tet::Library::max_object_size - games.partial.size() - 1024;
     const auto game = field.put(Root, games.named("alpha", padding));
     const auto size = field.node(Root).library().find(game)->size;
-    field.create(field.put(Root, tet::encode(lineup("alpha", 1, {Near, Far}))));
+    field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
 
     std::vector<std::chrono::milliseconds> held(Count, 0ms);
     const auto from = field.now;
@@ -411,7 +410,7 @@ int main(int argc, char** argv) {
     blank_residents_fetch_everything(games, 0.3);
     neighbours_serve_without_the_root(games);
     restarts_during_a_transfer(games);
-    late_assignment(games);
+    late_join(games);
     cache_pressure_drops_unused_games(games);
     a_game_uploaded_during_play(games);
     download_time(games);

@@ -33,8 +33,10 @@ namespace tet = bricks::tet;
 using Node = tet::test::BasicNode<>;
 using Status = Node::Status;
 
-/// Owner ids are positions by MAC plus two: the base 2, chargers 3 and 4, players 5 and 6.
 enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
+
+/// The class each device declares.
+constexpr const char* classes[] = {"base", "charger", "charger", "player", "player"};
 
 std::vector<std::uint8_t> package;
 
@@ -62,7 +64,7 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", Router::max_payload_size, index == Root, [this] { return random(); });
+            "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
@@ -117,14 +119,7 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "charging",
-                              .revision = 1,
-                              .game = index.name,
-                              .entries = {{.mac = mac(Root), .class_name = "base"},
-                                          {.mac = mac(ChargerA), .class_name = "charger"},
-                                          {.mac = mac(ChargerB), .class_name = "charger"},
-                                          {.mac = mac(Pat), .class_name = "player"},
-                                          {.mac = mac(Quin), .class_name = "player"}}};
+        const tet::Setup plan{.name = "charging", .revision = 1, .game = index.name, .entries = {}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);

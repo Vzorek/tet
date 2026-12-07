@@ -59,9 +59,9 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * @brief A run of a game with a partial root (package ABI 2): the device's or the root's play, timeline events and the
  * state carrier.
  *
- * The plan picks components by role. A device with a part: `LocalPlay` with its `Outbox`, `TimelineEvents` that apply
- * the register's timeline events through it in order, and the `StateCarrier`. The root, when the setup gives it the
- * root class: `RootPlay` with its `AckBatch`, which pushes each timeline event into the register's timeline
+ * The plan picks components by role, for the class the register lists this device with. A device with a part:
+ * `LocalPlay` with its `Outbox`, `TimelineEvents` that apply the register's timeline events through it in order, and
+ * the `StateCarrier`. The root, which declares the root class: `RootPlay` with its `AckBatch`, which pushes each timeline event into the register's timeline
  * (`Device::push`), and the `StateCarrier`. Anything else plays nothing. A timeline event the timeline cannot take is
  * refused and the game goes on (`warning`); after a restart, the root pushes those its records hold and the register
  * lacks.
@@ -71,7 +71,7 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * them, before any input and before a timeline event is applied (`LocalPlay::tick`). A run of tick firings closes at a
  * pause (`LocalPlay::control`). An event that reads
  * physical state polls the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers
- * (`0xc5`, `0xc6`) go to `LocalPlay` from the resident whose MAC the setup gives the sender, also while paused, and its
+ * (`0xc5`, `0xc6`) go to `LocalPlay` from a member that is the frame's sender, also while paused, and its
  * frames go out as their own airtime source; every poll gives up the transactions past their time.
  * A full journal stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
  * tet/docs/partial-root-games.md#class-split and tet/docs/neighborhood-interactions.md#the-transaction-protocol.
@@ -86,7 +86,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     using Game = bayou::SessionGame;
 
     /**
-     * @param index The game, or null on a device the setup leaves unassigned.
+     * @param index The game, or null on a device that plays no part.
      * @param sensors The device's hardware, which the poll function reads; it outlives the run.
      * @throws HardError With `Error::Journal` if the run's records no longer replay; other exceptions if the class
      * cannot be loaded.
@@ -95,25 +95,21 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                     const Register& control, const Session& session, const Setup& setup, const PackageIndex* index,
                     const Sensors& sensors)
         : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_sensors(sensors),
-          m_roster(setup, index) {
-        const auto* own = setup.find(m_resident.mac);
+          m_roster(control) {
+        const auto* own = control.member(m_resident.mac);
 
         if (!index || !own)
             return;
 
         const auto code = library.package_code(session.game);
-        const auto class_index = index->find_class(own->class_name);
+        const auto plan = carrier_plan(*index, own->class_index, m_resident.device_type);
 
-        if (!class_index)
-            throw HardError(Error::Setup, "unknown assigned class");
-
-        const auto plan = carrier_plan(*index, *class_index, setup, m_resident.mac, m_resident.device_type);
-
-        m_game = bayou::load_class<Game>(*index, code, *class_index,
-                                         index->adapter_range(*class_index, m_resident.device_type), Game::arena_bytes);
+        m_game = bayou::load_class<Game>(*index, code, own->class_index,
+                                         index->adapter_range(own->class_index, m_resident.device_type),
+                                         Game::arena_bytes);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
-        open(static_cast<std::uint32_t>(control.run), session, setup, *own, *index);
+        open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index);
         attach();
     }
 
@@ -328,7 +324,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /**
-     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, a setup entry, in
+     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, a member, in
      * this run, by a device with a part. Ticks whose period has come go first, as before any record.
      */
     void exchanged(std::uint64_t mac, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
@@ -355,19 +351,21 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
-    void open(std::uint32_t run, const Session& session, const Setup& setup, const Setup::Entry& own,
+    void open(std::uint32_t run, const Session& session, const Setup& setup, std::size_t own,
               const PackageIndex& index) {
         m_run = run;
 
         std::array<std::uint8_t, 6> mac{};
 
         for (unsigned byte = 0; byte < 6; ++byte)
-            mac[byte] = static_cast<std::uint8_t>(own.mac >> (8 * (5 - byte)));
+            mac[byte] = static_cast<std::uint8_t>(m_resident.mac >> (8 * (5 - byte)));
 
         std::vector<bayou::SetupEntry> row;
 
-        for (const auto& value : own.values)
-            row.push_back({.key = value.key, .value = value.value});
+        if (const auto* entry = setup.find(m_resident.mac)) {
+            for (const auto& value : entry->values)
+                row.push_back({.key = value.key, .value = value.value});
+        }
 
         std::vector<bayou::SetupEntry> external;
 
@@ -383,16 +381,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
-                m_root->open(run, own.mac, context, external);
+                m_root->open(run, m_resident.mac, context, external);
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
-                // Setup validation refuses a setup whose tables outgrow `device_limits::transaction_bytes`.
-                m_local->initiators = transaction_initiators(index, *index.find_class(own.class_name), setup);
+                m_local->initiators = transaction_initiators(index, own, m_resident.device_type);
                 m_local->interactions().game_time = [this](std::uint64_t local_ms) {
                     return m_device.game_time_at(local_ms);
                 };
                 m_local->interactions().sensors = &m_sensors;
-                m_local->open(run, own.mac, context, external);
+                m_local->open(run, m_resident.mac, context, external);
 
                 // Ticks whose period came before the event go first, so the journal holds what happened in order. The
                 // reaction runs at the game time of the event's place in the timeline, the same on every device.

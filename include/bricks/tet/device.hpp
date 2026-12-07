@@ -24,8 +24,10 @@ namespace bricks::tet {
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
  * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new run, or a timeline event the
- * game's root pushes (`push`): all are entries of the register's timeline. See distribution.md, run control and the
- * timeline. Frames go out through the resident's `Airtime`, from two sources: `commands` and `neighbours`.
+ * game's root pushes (`push`): all are entries of the register's timeline. The run's members (`join`) travel in their
+ * own packet, pushed when they change and passed on at a Trickle turn to a neighbour that has fewer. See
+ * distribution.md, run control, the timeline and joining. Frames go out through the resident's `Airtime`, from two
+ * sources: `commands` and `neighbours`.
  */
 template <chronicler::Journal Log>
 class BasicDevice {
@@ -83,7 +85,9 @@ class BasicDevice {
         Log::create(journal, 0, false);
     }
 
-    void load_session(std::uint64_t session, std::uint64_t run, std::uint64_t local_ms) {
+    /// @param self The root's own membership, listed in the same command if it is not listed yet.
+    void load_session(std::uint64_t session, std::uint64_t run, std::uint64_t local_ms,
+                      std::optional<Member> self = std::nullopt) {
         m_authorize_root_session(session);
         if (m_register.seq && m_register.session == session)
             require_binding();
@@ -98,10 +102,14 @@ class BasicDevice {
             next.session = session;
             next.run = run;
             next.root = m_writer;
+            next.members = {};
             next.timeline = {};
         } else if (next.timeline.running()) {
             organizer_toggle(next.timeline, local_ms);
         }
+
+        if (self && !next.member(self->id))
+            next.members.push_back(*self);
 
         if (!command(std::move(next), local_ms))
             throw std::runtime_error(_error);
@@ -116,13 +124,16 @@ class BasicDevice {
     }
 
     /**
-     * @brief A register packet.
+     * @brief A register or members packet.
      * @param sender Original transport sender, if known.
      */
     Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now,
                     std::optional<std::uint64_t> sender = std::nullopt) {
         if (bytes.size() > m_limit || bytes.empty())
             return Receive::Rejected;
+
+        if (bytes[0] == MembersPacket::magic)
+            return receive_members(bytes, now);
 
         if (bytes[0] != detail::register_magic)
             return Receive::Rejected;
@@ -175,7 +186,22 @@ class BasicDevice {
         const auto bytes = Timeline::event_fixed_bytes + args.size();
         const auto& timeline = m_register.timeline;
         return type >= 1 && type <= TimelineEntry::last_game_type && args.size() <= TimelineEntry::max_args &&
-               timeline.bytes() + bytes + Timeline::restart_reserve + Timeline::organizer_reserve <= Timeline::capacity;
+               timeline.bytes() + bytes + reserve() <= Timeline::capacity;
+    }
+
+    /**
+     * @brief The root lists a device that joined the run (tet/docs/distribution.md#joining). The members are pushed
+     * again, also for a device already listed, which asks again because it missed them; the register's `seq` stays.
+     * @return False if no run is loaded, the members fill their packet, or the journal refused it.
+     */
+    bool join(Member member, std::uint64_t local_ms) {
+        require_binding();
+
+        if (m_register.seq == 0 || (!m_register.member(member.id) && !add_member(member, local_ms)))
+            return false;
+
+        m_members_push_due = true;
+        return true;
     }
 
     /**
@@ -286,7 +312,7 @@ class BasicDevice {
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
-    static constexpr std::uint32_t control_format = 0x34435942;
+    static constexpr std::uint32_t control_format = 0x35435942;
     std::function<void(std::uint64_t)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
@@ -306,6 +332,8 @@ class BasicDevice {
     bool m_full = false;           ///< The journal refused a control or clock record in this run.
     bool m_push_due = false;       ///< A command not pushed yet.
     bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
+    bool m_members_push_due = false; ///< The members changed on the root and are not pushed yet.
+    bool m_members_due = false;      ///< A neighbour has fewer members; they go at the next Trickle turn.
     Sender<true> m_commands;
     Sender<false> m_neighbours;
 
@@ -326,6 +354,11 @@ class BasicDevice {
             &format, Log::IterationScope::AllSessions, BasicDeviceJournal<Log>::Order::NewestFirst);
 
         return format;
+    }
+
+    /// Room a game event leaves: an organizer pause and resume, and a root restart's.
+    static constexpr std::size_t reserve() {
+        return Timeline::restart_reserve + Timeline::organizer_reserve;
     }
 
     /// Whether this device is the root that the loaded session is bound to.
@@ -365,7 +398,8 @@ class BasicDevice {
     /// tet/docs/distribution.md#the-timeline.
     void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
         const bool after_restart = m_restart_paused && !timeline.running();
-        timeline.toggle(m_clock.now(local_ms), after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve);
+        const auto reserve = after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve;
+        timeline.toggle(m_clock.now(local_ms), reserve);
     }
 
     /// A restarted root first asks its neighbours, so that it resumes the clock it defined before.
@@ -455,13 +489,58 @@ class BasicDevice {
      */
     bool command(Register next, std::uint64_t local_ms, bool restart_pause = false) {
         ++next.seq;
+        const bool members = next.members != m_register.members;
 
         if (!adopt(std::move(next), restart_pause))
             return false;
 
         m_trickle.reset(local_ms);
         m_push_due = true;
+        m_members_push_due = m_members_push_due || members;
         return true;
+    }
+
+    /// One more member in this run.
+    bool add_member(Member member, std::uint64_t local_ms) {
+        if (m_register.members.size() >= MembersPacket::max_members)
+            return false;
+
+        auto next = m_register;
+        next.members.push_back(member);
+        return extend(std::move(next), local_ms);
+    }
+
+    /// More members in this run, at the same `seq`; spread like a new register.
+    bool extend(Register next, std::uint64_t local_ms) {
+        if (!adopt(std::move(next), m_restart_paused))
+            return false;
+
+        m_trickle.reset(local_ms);
+        return true;
+    }
+
+    /// A neighbour's members of this run: adopted if they extend this device's, answered at the next turn if fewer.
+    Receive receive_members(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        const auto packet = decode_members_packet(bytes);
+
+        if (!packet || m_register.seq == 0 || packet->run != m_register.run)
+            return Receive::Rejected;
+
+        const auto& known = m_register.members;
+        const auto& received = packet->members;
+        const auto shared = std::min(known.size(), received.size());
+
+        if (!std::equal(known.begin(), known.begin() + shared, received.begin()))
+            return Receive::Rejected;
+
+        if (received.size() <= known.size()) {
+            m_members_due = m_members_due || received.size() < known.size();
+            return Receive::Duplicate;
+        }
+
+        auto next = m_register;
+        next.members = received;
+        return extend(std::move(next), local_ms) ? Receive::Accepted : Receive::Rejected;
     }
 
     Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
@@ -486,6 +565,10 @@ class BasicDevice {
         const bool is_new = received.seq > m_register.seq;
 
         if (is_new) {
+            // The members come in their own packet; those of this run are kept.
+            if (received.run == m_register.run)
+                received.members = m_register.members;
+
             if (!adopt(received))
                 return Receive::Rejected;
 
@@ -512,26 +595,34 @@ class BasicDevice {
         return Airtime::Frame{.bytes = bytes.size(), .nearby = nearby};
     }
 
-    std::optional<Airtime::Frame> transmit_command(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        if (!m_push_due)
-            return std::nullopt;
-
-        m_push_due = false;
-        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}),
-                     output, false);
+    std::vector<std::uint8_t> members_packet() const {
+        return encode(MembersPacket{.run = static_cast<std::uint32_t>(m_register.run), .members = m_register.members});
     }
 
-    /// The register at its turn.
-    std::optional<Airtime::Frame> transmit_nearby(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        if (m_register.seq == 0)
+    /// The register, then the members if they changed.
+    std::optional<Airtime::Frame> transmit_command(std::uint64_t local_ms, std::span<std::uint8_t> output) {
+        if (m_push_due) {
+            m_push_due = false;
+            return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}), output, false);
+        }
+
+        if (!m_members_push_due)
             return std::nullopt;
 
-        if (!m_register_due)
+        m_members_push_due = false;
+        return write(members_packet(), output, false);
+    }
+
+    /// At its turn the register, after the members if a neighbour has fewer.
+    std::optional<Airtime::Frame> transmit_nearby(std::uint64_t local_ms, std::span<std::uint8_t> output) {
+        if (m_register.seq == 0 || !m_register_due)
             return std::nullopt;
+
+        if (std::exchange(m_members_due, false))
+            return write(members_packet(), output, true);
 
         m_register_due = false;
-        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}),
-                     output, true);
+        return write(encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms)}), output, true);
     }
 
     /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
@@ -550,29 +641,38 @@ class BasicDevice {
             return;
         }
 
-        if (packet.time == 0 && m_clock._synchronized)
+        // A neighbour with fewer members gets them at the next turn; one with more sends them on hearing this.
+        if (packet.members != m_register.members.size()) {
+            m_members_due = m_members_due || packet.members < m_register.members.size();
+            m_trickle.inconsistent(local_ms);
+        } else if (packet.time == 0 && m_clock._synchronized)
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);
     }
 
     /**
-     * A change of the register within its run, an `I` record's payload, if `next` only adds timeline entries to the
-     * stored register: the new seq as a varint, whether its last pause was a root restart's, a varint count of the new
-     * entries and the entries as the register encodes them, the first's time after the stored last. Nothing if `next`
-     * changes anything else, which a `K` of the whole state then stores.
+     * A change of the register within its run, an `I` record's payload, if `next` only adds members and timeline
+     * entries to the stored register: the new seq as a varint, whether its last pause was a root restart's, a varint
+     * count of the new members and the members, a varint count of the new entries and the entries, as the register
+     * encodes them, the first entry's time after the stored last. Nothing if `next` changes anything else, which a `K`
+     * of the whole state then stores.
      */
     std::optional<std::vector<std::uint8_t>> increment_record(const Register& next, bool restart_paused) const {
         const auto& before = m_register.timeline._entries;
         const auto& after = next.timeline._entries;
+        const auto& members = m_register.members;
 
-        if (next.session != m_register.session || next.root != m_register.root || next.seq <= m_register.seq ||
-            after.size() < before.size() || !std::equal(before.begin(), before.end(), after.begin()))
+        if (next.session != m_register.session || next.root != m_register.root || next.seq < m_register.seq ||
+            after.size() < before.size() || !std::equal(before.begin(), before.end(), after.begin()) ||
+            next.members.size() < members.size() || !std::equal(members.begin(), members.end(), next.members.begin()))
             return std::nullopt;
 
         std::vector<std::uint8_t> bytes;
         detail::put_varint(bytes, next.seq);
         detail::put(bytes, restart_paused, 1);
+        detail::put_varint(bytes, next.members.size() - members.size());
+        detail::put_members(bytes, std::span(next.members).subspan(members.size()));
         detail::put_varint(bytes, after.size() - before.size());
         detail::put_entries(bytes, std::span(after).subspan(before.size()),
                             before.empty() ? std::nullopt : std::optional(before.back().time));
@@ -584,9 +684,11 @@ class BasicDevice {
         detail::Reader in{.bytes = bytes};
         const auto seq = detail::get_varint(in, 64);
         m_restart_paused = in.get(1) != 0;
+        detail::get_members(in, detail::get_varint(in, 14), m_register.members);
         detail::get_entries(in, detail::get_varint(in, 14), m_register.timeline._entries);
 
-        if (in.remaining() != 0 || seq <= m_register.seq || !m_register.timeline.valid())
+        if (in.remaining() != 0 || seq < m_register.seq || !m_register.timeline.valid() ||
+            m_register.members.size() > MembersPacket::max_members)
             throw std::runtime_error("invalid run-control increment");
 
         m_register.seq = seq;
@@ -639,7 +741,7 @@ class BasicDevice {
      * @return False if the journal refused it; nothing changed.
      */
     bool adopt(Register next, bool restart_pause = false) {
-        if (next.run == 0 || next.run > UINT32_MAX ||
+        if (next.run == 0 || next.run > UINT32_MAX || next.members.size() > MembersPacket::max_members ||
             encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
             throw std::runtime_error("run register exceeds packet or identity limit");
 

@@ -17,6 +17,7 @@
 #include <new>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -46,9 +47,10 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * @brief Everything a device runs: run control, the object library and its replication, and the loaded run, on one
  * kind of `Hardware`.
  *
- * Fetches the session that run control names, with its game and setup, and plays the part that the
- * setup gives to this device's MAC through a `Run`: a `partial::PartialRun` for a game with a partial root (package ABI
- * 2), a `FullRun` otherwise. A device without a part reports itself unassigned without waiting for the game. The
+ * Fetches the session that run control names, with its game and setup, joins the run with the class this device
+ * declares (tet/docs/distribution.md#joining), and once the register lists it plays that class through a `Run`: a
+ * `partial::PartialRun` for a game with a partial root (package ABI 2), a `FullRun` otherwise. A device that declares
+ * no class reports itself unassigned without waiting for the game. The
  * hardware's events reach the run's device adapter by name; each render tick (`tick`) hands the renderer's result to
  * the hardware, or, while a hard error stops the game, the error. The device journal is a `Log`
  * (`chronicler::Journal`); games with a full root need `chronicler::Chronicler`, as their Bayou histories write to it
@@ -66,9 +68,9 @@ class Node {
      */
     enum class Status {
         Idle,       ///< No session is loaded.
-        Waiting,    ///< A needed object is not stored yet; retried whenever the library changes.
-        Unassigned, ///< The setup has no entry for this MAC; the game is not needed.
-        Invalid,    ///< This device's entry cannot run here (`Error::Setup`); kept until the run changes.
+        Waiting,    ///< A needed object is not stored yet, or the register does not list this device yet (joining).
+        Unassigned, ///< This device declares no class; the game is not needed.
+        Invalid,    ///< This device cannot join with its class (`Error::Setup`); kept until the run changes.
         Failed,     ///< A hard error stopped the run, loading included; kept until the run changes.
         Loaded,     ///< Playing this device's part, or controlling the session on the root.
     };
@@ -90,16 +92,18 @@ class Node {
      * @param hardware The device's hardware: its events are bound here, and it is handed every render tick's result.
      * @param mac Identity of this device.
      * @param device_type Device type, which selects the device adapter.
+     * @param class_name The class this device declares when it joins a run; empty: it plays no part.
      * @param limit Largest packet the transport can carry, at least `bayou::link_datagram_bytes`; the same on all
      * residents.
      * @param random Source of random numbers.
      * @param root_capability Local hardware capability; affects only root commands, never peer admission.
      */
-    Node(H& hardware, Storage storage, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
-         std::function<std::uint64_t()> random, RootType root_capability = RootType::Partial,
-         RootServices services = {})
+    Node(H& hardware, Storage storage, std::uint64_t mac, std::string device_type, std::string class_name,
+         std::size_t limit, bool is_root, std::function<std::uint64_t()> random,
+         RootType root_capability = RootType::Partial, RootServices services = {})
         : m_hardware(hardware), m_sensors(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
-          m_device_type(std::move(device_type)), m_random(std::move(random)), m_services(std::move(services)),
+          m_device_type(std::move(device_type)), m_class_name(std::move(class_name)), m_random(std::move(random)),
+          m_services(std::move(services)),
           m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
           m_device(storage.journal, mac, limit, is_root, m_random,
@@ -122,6 +126,7 @@ class Node {
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
+        m_airtime.attach(m_joiner, Airtime::Priority::Requests);
         bind(static_cast<const typename H::Events*>(nullptr));
     }
 
@@ -167,7 +172,7 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        validate(index, setup, seen_device_types());
+        require_none(root_problems(index, setup));
 
         // Environment start values are resolved once, here, so that every device starts from the same ones.
         const auto nonce = m_random();
@@ -182,7 +187,7 @@ class Node {
     }
 
     /**
-     * @brief Root: every problem and warning of a setup with the newest version of its game, for offering setups.
+     * @brief Root: every problem of a setup with the newest version of its game, for offering setups.
      * @throws std::runtime_error If the setup or its game is not stored, or the game must be rebuilt.
      */
     std::vector<SetupProblem> check_setup(std::uint64_t setup_id) const {
@@ -192,29 +197,39 @@ class Node {
         if (!game)
             throw std::runtime_error("game " + setup.game + " is not in the library");
 
-        return validate_setup(decode_package_index(m_library.package_source(*game)), setup, m_mac, seen_device_types());
+        return root_problems(decode_package_index(m_library.package_source(*game)), setup);
     }
 
     /**
-     * @brief Root: load a session, paused. Reloading the loaded session keeps its run.
+     * @brief Root: load a session, paused, with the root listed as a member in the same command if it declares a class
+     * and is not listed yet. Reloading the loaded session keeps its run and its members.
      * @throws std::runtime_error If it, its setup or its game is not stored, it is bound to another root, the
-     * setup is invalid for the game, or reloading would pause a running game that does not allow pausing. Run
-     * control is unchanged then.
+     * setup is invalid for the game or the root's class, or reloading would pause a running game that does not allow
+     * pausing. Run control is unchanged then.
      */
     void load_session(std::uint64_t id, std::uint64_t local_ms) {
-        if (decode_session(m_library.read(id)).root != m_mac)
+        const auto session = decode_session(m_library.read(id));
+
+        if (session.root != m_mac)
             throw std::runtime_error("the session is bound to another root");
 
         const auto& control = m_device.state();
+        const bool loaded = control.seq != 0 && control.session == id;
 
-        if (control.seq != 0 && control.session == id && control.timeline.running())
+        if (loaded && control.timeline.running())
             require_pausable(id);
 
         const auto run = m_device.state().seq + 1;
         if (!run || run > UINT32_MAX)
             throw std::runtime_error("run identity space exhausted");
 
-        m_device.load_session(id, run, local_ms);
+        std::optional<Member> self;
+
+        if (!loaded || !control.member(m_mac))
+            self = self_member(decode_package_index(m_library.package_source(session.game)),
+                               decode_setup(m_library.read(session.setup)));
+
+        m_device.load_session(id, run, local_ms, self);
         follow_register();
         push(local_ms);
     }
@@ -280,7 +295,14 @@ class Node {
             return;
         }
 
-        if (!bytes.empty() && bytes[0] == detail::register_magic) {
+        if (!bytes.empty() && bytes[0] == JoinFrame::tag) {
+            if (const auto frame = JoinFrame::read(bytes))
+                join(*frame, local_ms);
+
+            return;
+        }
+
+        if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == MembersPacket::magic)) {
             m_device.receive(bytes, local_ms, sender);
             heard(sender, local_ms);
             return;
@@ -302,6 +324,11 @@ class Node {
 
         if (m_device.full() && !m_error && m_run)
             fail(Error::StorageFull, m_device._error);
+
+        if (m_joining && m_joiner.refused()) {
+            stop_joining();
+            fail(Error::Setup, "join refused");
+        }
 
         if (m_run)
             guard([&] { m_run->poll(local_ms); });
@@ -531,17 +558,72 @@ class Node {
     }
 
   private:
+    /**
+     * A device's join, by Flood every `period_ms` while it is joining and the register does not list it, at most
+     * `max_tries` times. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
+     * joins, as an uplink's retries are.
+     */
+    class Joiner final : public Airtime::Source {
+      public:
+        static constexpr std::uint64_t period_ms = 2000;
+        static constexpr std::size_t max_tries = 30;
+
+        explicit Joiner(Node& node) : m_node(node) {}
+
+        std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
+            const auto& control = m_node.m_device.state();
+
+            if (!m_node.m_joining || control.member(m_node.m_mac) || local_ms < m_next || refused())
+                return std::nullopt;
+
+            if (m_next)
+                m_node.m_airtime.flood().missed(local_ms);
+
+            m_next = local_ms + period_ms;
+
+            if (++m_tries > max_tries)
+                return std::nullopt;
+
+            const auto bytes =
+                JoinFrame{.run = static_cast<std::uint32_t>(control.run), .id = m_node.m_mac, .class_index = m_class}
+                    .encode();
+            std::copy(bytes.begin(), bytes.end(), output.begin());
+            return Airtime::Frame{.bytes = bytes.size(), .nearby = false};
+        }
+
+        /// Joins with `class_index` from now on, as a new run's first try.
+        void start(std::uint8_t class_index) {
+            m_class = class_index;
+            m_next = 0;
+            m_tries = 0;
+        }
+
+        /// The last try went unanswered for a period: the root did not list this device.
+        bool refused() const {
+            return m_tries > max_tries;
+        }
+
+      private:
+        Node& m_node;
+        std::uint8_t m_class = 0;
+        std::uint64_t m_next = 0;
+        std::size_t m_tries = 0;
+    };
+
     H& m_hardware;
     HardwareSensors<H> m_sensors; ///< The hardware's physical side, which a partial-root run polls.
     std::uint64_t m_mac;
     bool m_is_root;
     RootType m_root_capability;
     std::string m_device_type;
+    std::string m_class_name;
     std::function<std::uint64_t()> m_random;
     RootServices m_services;
     std::uint64_t m_run_id = 0; ///< Run that m_status describes.
     Status m_status = Status::Idle;
-    std::optional<std::uint64_t> m_attempted; ///< Library version of the last attempt that waited.
+    /// Library version of the last attempt that waited, and whether the register listed this device then.
+    std::optional<std::pair<std::uint64_t, bool>> m_attempted;
+    bool m_joining = false; ///< This device passed its own checks and asks the root to list it.
     std::string m_problem;
     std::optional<Error> m_error; ///< The hard error that stopped the run `m_run_id`.
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
@@ -551,6 +633,7 @@ class Node {
     Replicator m_replicator;
     Device m_device;
     Airtime m_airtime;
+    Joiner m_joiner{*this};
     // Declared last so it is destroyed first: the run borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Run> m_run;
     FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
@@ -566,15 +649,14 @@ class Node {
             throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
-    /// Before every command naming a session; checks device adapters against every device type heard so far.
+    /// Before every command naming a session.
     void authorize_root_session(std::uint64_t session_id) const {
         const auto session = decode_session(m_library.read(session_id));
         const auto index = decode_package_index(m_library.package_source(session.game));
-        check_root_session(session, index, decode_setup(m_library.read(session.setup)), seen_device_types());
+        check_root_session(session, index, decode_setup(m_library.read(session.setup)));
     }
 
-    void check_root_session(const Session& session, const PackageIndex& index, const Setup& setup,
-                            const SeenDeviceTypes& seen) const {
+    void check_root_session(const Session& session, const PackageIndex& index, const Setup& setup) const {
         if (!m_is_root)
             throw std::runtime_error("only the root issues commands");
 
@@ -587,7 +669,7 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        validate(index, setup, seen);
+        require_none(validate_setup(index, setup, m_mac, m_class_name));
         check_environment(index, session);
     }
 
@@ -647,32 +729,30 @@ class Node {
         settle(error == Error::Setup ? Status::Invalid : Status::Failed, std::move(problem));
     }
 
-    /// Device types heard in advertisements, and this device's own.
-    SeenDeviceTypes seen_device_types() const {
-        SeenDeviceTypes out{{m_mac, m_device_type}};
-
-        for (const auto& [mac, peer] : m_replicator._peers)
-            out.emplace(mac, peer.device_type);
-
-        return out;
-    }
-
     /**
-     * @throws std::runtime_error Listing every problem of the setup, if any is not a warning.
+     * @throws std::runtime_error Listing every problem of the setup.
      */
-    void validate(const PackageIndex& index, const Setup& setup, const SeenDeviceTypes& seen) const {
+    static void require_none(const std::vector<SetupProblem>& problems) {
         std::string errors;
 
-        for (const auto& problem : validate_setup(index, setup, m_mac, seen)) {
-            if (problem.warning())
-                continue;
-
+        for (const auto& problem : problems) {
             errors += errors.empty() ? "invalid setup: " : "; ";
             errors += problem.describe();
         }
 
         if (!errors.empty())
             throw std::runtime_error(errors);
+    }
+
+    /// The setup's problems for this root, its own class's included.
+    std::vector<SetupProblem> root_problems(const PackageIndex& index, const Setup& setup) const {
+        auto out = validate_setup(index, setup, m_mac, m_class_name);
+
+        if (!m_class_name.empty())
+            std::ranges::move(join_problems(index, setup, m_mac, m_mac, m_device_type, m_class_name),
+                              std::back_inserter(out));
+
+        return out;
     }
 
     /// The session must carry exactly the environment values the game declares.
@@ -716,11 +796,14 @@ class Node {
         if (control.run != m_run_id)
             switch_run(control.run);
 
-        // A stored id never changes content: only a missing object is worth another attempt.
-        if (m_status != Status::Waiting || m_attempted == m_library._version)
+        // A stored id never changes content: only a missing object, or this device being listed, is worth another
+        // attempt.
+        const std::pair attempt_key{m_library._version, control.member(m_mac) != nullptr};
+
+        if (m_status != Status::Waiting || m_attempted == attempt_key)
             return;
 
-        m_attempted = m_library._version;
+        m_attempted = attempt_key;
         ++_load_attempts;
 
         // A load that fails for no reason it names is the package's: it cannot be loaded here.
@@ -743,6 +826,12 @@ class Node {
         m_status = Status::Waiting;
         m_problem.clear();
         m_error.reset();
+        stop_joining();
+    }
+
+    void stop_joining() {
+        if (std::exchange(m_joining, false))
+            m_airtime.flood().adapt(false);
     }
 
     void unload() {
@@ -778,16 +867,11 @@ class Node {
         return false;
     }
 
-    /// Why this device's own entry cannot run here, or empty. Whole-setup problems are the root's to report.
+    /// Why this device cannot join with its class, or empty. Whole-setup problems are the root's to report.
     std::string own_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root) const {
         std::string out;
 
-        for (const auto& problem : validate_setup(index, setup, root, {{m_mac, m_device_type}})) {
-            const auto own = problem.mac == m_mac;
-
-            if (problem.warning() || !own)
-                continue;
-
+        for (const auto& problem : join_problems(index, setup, root, m_mac, m_device_type, m_class_name)) {
             out += out.empty() ? "" : "; ";
             out += problem.text;
         }
@@ -795,7 +879,39 @@ class Node {
         return out;
     }
 
-    /// Session, then setup, then game: an unassigned device stops before it needs the game.
+    /// Root: its own membership, once its class passes the checks every device runs on itself; none without a class.
+    std::optional<Member> self_member(const PackageIndex& index, const Setup& setup) const {
+        if (m_class_name.empty())
+            return std::nullopt;
+
+        require_none(join_problems(index, setup, m_mac, m_mac, m_device_type, m_class_name));
+
+        return Member{.id = m_mac, .class_index = static_cast<std::uint8_t>(*index.find_class(m_class_name))};
+    }
+
+    /**
+     * Root: lists a device whose join names this run and a class another device may play: a resident class, not the
+     * singleton. Devices are trusted to have checked the rest themselves. A refused device is not listed and gives up
+     * after `Joiner::max_tries`. The members' push is the device's acknowledgement, pushed again to a listed device.
+     */
+    void join(const JoinFrame& frame, std::uint64_t local_ms) {
+        const auto& control = m_device.state();
+
+        if (!m_is_root || control.seq == 0 || control.root != m_mac || frame.run != control.run)
+            return;
+
+        const auto session = decode_session(m_library.read(control.session));
+        const auto index = decode_package_index(m_library.package_source(session.game));
+
+        if (frame.class_index >= index.classes.size() || index.classes[frame.class_index].guest ||
+            index.classes[frame.class_index].singleton)
+            return;
+
+        if (m_device.join({.id = frame.id, .class_index = frame.class_index}, local_ms))
+            push(local_ms);
+    }
+
+    /// Session, then setup, then game: a device that declares no class stops before it needs the game.
     void attempt(const Register& control) {
         if (!available(control.session, "session"))
             return;
@@ -809,10 +925,10 @@ class Node {
             return;
 
         const auto setup = decode_setup(m_library.read(session.setup));
-        const auto* entry = setup.find(m_mac);
+        const bool listed = control.member(m_mac) != nullptr;
 
         // A resident without a part still relays and passes publications on for the others in a full-root session.
-        if (!m_is_root && !entry) {
+        if (!m_is_root && !listed && m_class_name.empty()) {
             open_run(control, session, setup, nullptr);
             settle(Status::Unassigned, "unassigned");
             return;
@@ -836,17 +952,31 @@ class Node {
 
         // Loading never depends on what the root has heard; commands check device adapters against that.
         if (m_is_root)
-            check_root_session(session, index, setup, {{m_mac, m_device_type}});
+            check_root_session(session, index, setup);
+        else
+            check_environment(index, session);
 
-        if (!m_is_root) {
+        // Until the register lists it, a device checks its own class, asks to join and routes for the others
+        // meanwhile. Once listed, it plays the class it is listed with, whatever it declares now.
+        if (!m_is_root && !listed) {
             if (const auto problem = own_problems(index, setup, session.root); !problem.empty()) {
                 fail(Error::Setup, problem);
                 return;
             }
 
-            check_environment(index, session);
+            if (!m_run)
+                open_run(control, session, setup, nullptr);
+
+            if (!std::exchange(m_joining, true)) {
+                m_joiner.start(static_cast<std::uint8_t>(*index.find_class(m_class_name)));
+                m_airtime.flood().adapt(true);
+            }
+
+            settle(Status::Waiting, "joining");
+            return;
         }
 
+        m_joining = false;
         open_run(control, session, setup, &index);
 
         m_library.touch(session.game);
@@ -856,8 +986,8 @@ class Node {
     /**
      * A partial-root session or a game with a partial root (package ABI 2) runs as a `PartialRun`, a game with a full
      * root as a `FullRun`: its routing and, unless this device only routes for the others (`index` null), its
-     * histories. An unassigned device does not know the game: in a full-root session it routes for the others, in a
-     * partial-root session it plays nothing.
+     * histories. A device that is not a member, unassigned or joining, does not need the game: in a full-root session
+     * it routes for the others, in a partial-root session it plays nothing.
      */
     void open_run(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
         // The old run goes first: it detaches its sources and resets the Flood TTL, which the new one then sets.

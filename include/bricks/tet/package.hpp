@@ -43,14 +43,14 @@ struct PackageSource {
  * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], u8 required x u16 key index,
  * str32 logic},
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
- * u8 distances x {str8 device_type, i8 touch dBm, i8 near dBm},
+ * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
  * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds. A guest class has its card layout
  * after the flags: u32 host class mask, u8 first page, u8 pages, u8 ring entries, u8 fields, u8 targets, u8 entry
  * bytes, u64 recorded event mask (bit e - 1 for event e). See tet/docs/guests.md#card-layout. A class another class hears (b3)
  * then has u32 advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that
  * hears others (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to
- * transactions (b5) a u32 mask of the classes that initiate them. Distances are sorted by device type bytes, unique,
+ * transactions (b5) a u32 mask of the classes that initiate them. Device types are sorted by their bytes, unique,
  * touch above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
@@ -191,17 +191,18 @@ struct PackageIndex {
     };
 
     /**
-     * @brief Signal strengths in dBm separating a neighbor's distances on one device type.
+     * @brief What a game sets per device type: the signal strengths in dBm separating a neighbor's distances, and the
+     * RAM budgets of its neighbor and transaction tables. A device type the package does not name
+     * has the defaults.
      */
-    struct Distance {
-        static constexpr std::int8_t default_touch = -50; ///< For a device type the package gives no thresholds.
-        static constexpr std::int8_t default_near = -70;
-
+    struct DeviceType {
         std::string device_type;
-        std::int8_t touch = default_touch;
-        std::int8_t near = default_near;
+        std::int8_t touch = -50;
+        std::int8_t near = -70;
+        std::uint16_t neighborhood_bytes = bayou::device_limits::neighborhood_bytes;
+        std::uint16_t transaction_bytes = bayou::device_limits::transaction_bytes;
 
-        bool operator==(const Distance&) const = default;
+        bool operator==(const DeviceType&) const = default;
     };
 
     struct Class {
@@ -243,7 +244,7 @@ struct PackageIndex {
     std::vector<Environment> environment;
     std::vector<Class> classes; ///< A class's code is its index plus one.
     std::vector<Adapter> adapters;
-    std::vector<Distance> distances; ///< Only the device types the game gives thresholds for.
+    std::vector<DeviceType> device_types; ///< Only the device types the game sets anything for.
 
     /// A value publications carry: its code (owner class × 65536 + field) and width.
     struct Published {
@@ -255,9 +256,9 @@ struct PackageIndex {
 
     std::vector<Published> published; ///< Every global and environment value, by code.
 
-    /// The distance thresholds of `device_type`: the package's, or the defaults.
-    Distance distance(std::string_view device_type) const {
-        for (const auto& item : distances) {
+    /// What the game sets for `device_type`, or the defaults.
+    DeviceType device_type(std::string_view device_type) const {
+        for (const auto& item : device_types) {
             if (item.device_type == device_type)
                 return item;
         }
@@ -659,22 +660,24 @@ inline void read_adapters(RangedReader& in, PackageIndex& out) {
     }
 }
 
-inline void read_distances(RangedReader& in, PackageIndex& out) {
+inline void read_device_types(RangedReader& in, PackageIndex& out) {
     const auto count = in.get(1);
 
     for (std::uint64_t i = 0; i < count; ++i) {
-        PackageIndex::Distance distance{.device_type = in.get_string(1),
-                                        .touch = static_cast<std::int8_t>(in.get(1)),
-                                        .near = static_cast<std::int8_t>(in.get(1))};
+        PackageIndex::DeviceType type{.device_type = in.get_string(1),
+                                      .touch = static_cast<std::int8_t>(in.get(1)),
+                                      .near = static_cast<std::int8_t>(in.get(1)),
+                                      .neighborhood_bytes = static_cast<std::uint16_t>(in.get(2)),
+                                      .transaction_bytes = static_cast<std::uint16_t>(in.get(2))};
 
-        if (distance.device_type.empty() || distance.touch <= distance.near)
-            throw std::runtime_error("invalid package distance thresholds");
+        if (type.device_type.empty() || type.touch <= type.near)
+            throw std::runtime_error("invalid package device type");
 
-        // Unique and in order, so that a device type has one pair of thresholds.
-        if (!out.distances.empty() && !(out.distances.back().device_type < distance.device_type))
-            throw std::runtime_error("package distance thresholds are duplicate or unsorted");
+        // Unique and in order, so that a device type has one entry.
+        if (!out.device_types.empty() && !(out.device_types.back().device_type < type.device_type))
+            throw std::runtime_error("package device types are duplicate or unsorted");
 
-        out.distances.push_back(std::move(distance));
+        out.device_types.push_back(std::move(type));
     }
 }
 
@@ -740,7 +743,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     detail::read_environment(in, out);
     detail::read_classes(in, out);
     detail::read_adapters(in, out);
-    detail::read_distances(in, out);
+    detail::read_device_types(in, out);
     detail::read_published(in, out);
 
     if (in.remaining() != 0)

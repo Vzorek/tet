@@ -68,8 +68,11 @@ function capturedBytes(captures: readonly Capture[]): number {
  * tet/include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
  */
 export const timelineBudget = {
-  /** Entry bytes: the datagram less the register's header, four u64 identities, the count and the packet's clock. */
-  capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 8),
+  /**
+   * Entry bytes: the datagram less the register's header, four u64 identities, the member and entry counts and the
+   * packet's clock. The members themselves travel in their own packet (tet/docs/distribution.md#joining).
+   */
+  capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
   firstStartBytes: 1 + 9,
   /** Kept for a root restart's pause, the start after it and one more restart's pause. */

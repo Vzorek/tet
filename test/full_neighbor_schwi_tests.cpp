@@ -35,12 +35,11 @@ std::optional<std::int8_t> dbm(double rssi) {
     return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
 }
 
-/// Owner ids are positions by MAC plus two: the base 2, chargers 3 and 4, packs 5 and 6.
+
 enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
 
-constexpr std::uint32_t owner(std::size_t index) {
-    return static_cast<std::uint32_t>(index + 2);
-}
+/// The class each device declares.
+constexpr const char* classes[] = {"base", "charger", "charger", "pack", "pack"};
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive_root;
@@ -78,7 +77,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", Router::max_payload_size, index == Root, [this] { return random(); },
+            mac(index), "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); },
             tet::RootType::Full, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
@@ -137,11 +136,7 @@ struct Field {
         const tet::Setup plan{.name = "full-charging",
                               .revision = 1,
                               .game = index.name,
-                              .entries = {{.mac = mac(Root), .class_name = "base"},
-                                          {.mac = mac(ChargerA), .class_name = "charger"},
-                                          {.mac = mac(ChargerB), .class_name = "charger"},
-                                          {.mac = mac(Pat), .class_name = "pack"},
-                                          {.mac = mac(Quin), .class_name = "pack"}}};
+                              .entries = {}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -160,6 +155,11 @@ struct Field {
 
     tet::test::Node& node(std::size_t i) {
         return *resident(i).node;
+    }
+
+    /// Owner `i`'s number: its position among the members the root lists, plus two.
+    std::uint32_t owner(std::size_t i) {
+        return tet::test::owner_of(node(Root).device().state(), mac(i));
     }
 
     void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
@@ -269,7 +269,7 @@ void walk() {
     require(field.input(ChargerA, "guard"), "A guards");
     field.pass(2000ms);
     const auto warden = field.pack(ChargerA, "warden");
-    require(warden == owner(ChargerA) && field.input(Pat, "watch") && field.pack(Pat, "ward") == warden,
+    require(warden == field.owner(ChargerA) && field.input(Pat, "watch") && field.pack(Pat, "ward") == warden,
             "Pat's device id field holds A's warden, as A advertised it");
 
     // The trigger, polled: the beam fires each second, advertised, and is off once released.
