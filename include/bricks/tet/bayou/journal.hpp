@@ -1,8 +1,8 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/replica.hpp"
 #include "bricks/tet/bayou_journal.hpp"
+#include "bricks/tet/codec.hpp"
 
 #include <algorithm>
 #include <array>

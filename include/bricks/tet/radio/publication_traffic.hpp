@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/history_router.hpp"
-#include "bricks/tet/package.hpp"
+#include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/radio/traffic_class.hpp"
 
 #include <algorithm>
 #include <array>
@@ -109,7 +109,7 @@ struct PublicationFrame {
 };
 
 /**
- * @brief Publications of a run: a traffic class of `HistoryRouter` that spreads scoped field values between residents.
+ * @brief Publications of a run: a traffic class (`TrafficClass`) that spreads scoped field values between residents.
  *
  * - **Global:** a resident publishes its own global fields when they change, at most every `batch_ms`, and every
  *   `refresh_ms`, with its history's publication revision. Every resident keeps the latest frame of each owner and
@@ -129,7 +129,7 @@ struct PublicationFrame {
  * (`partial::StateCarrier`), under either kind of root. Frames go to neighbours only. Time is the resident's local
  * clock. See tet/docs/publications.md.
  */
-class PublicationTraffic final : public HistoryRouter::Traffic {
+class PublicationTraffic final : public TrafficClass {
   public:
     using Kind = PublicationFrame::Kind;
 
@@ -754,45 +754,6 @@ class PublicationTraffic final : public HistoryRouter::Traffic {
 
         return bytes;
     }
-};
-
-/// A history's values as its publications read them: its view, its stable ledger and its revisions.
-class HistoryValues final : public PublicationTraffic::Values {
-  public:
-    explicit HistoryValues(const OwnerSession& history) : m_history(history) {}
-
-    bool current() const override {
-        return m_history.replica().current();
-    }
-
-    std::uint32_t revision() const override {
-        return m_history.replica().publication_revision();
-    }
-
-    std::uint32_t committed() const override {
-        return m_history.replica().committed_count();
-    }
-
-    std::uint64_t value(const PublicationTraffic::Field& field) const override {
-        const auto& replica = m_history.replica();
-
-        if (!field.target)
-            return load_value(replica.view(), field.place);
-
-        if (field.kind != PublicationTraffic::Kind::Environment)
-            return replica.stable_value(field.index).value_or(0);
-
-        // A component excludes the start value and other histories; it sums both writers of this history.
-        std::uint64_t sum = 0;
-
-        for (Origin origin = 0; origin < 2; ++origin)
-            sum += replica.stable_component(field.index, origin).value_or(0);
-
-        return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
-    }
-
-  private:
-    const OwnerSession& m_history;
 };
 
 } // namespace bricks::tet::bayou

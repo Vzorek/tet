@@ -13,7 +13,7 @@ import { deviceLimits } from "./device-limits.js";
 export const partialFrames = {
   /**
    * One datagram: ESP-NOW v2's 1470 bytes less disnet's 16-byte EspNow and 7-byte Flood headers (`max_datagram_bytes`
-   * in tet/include/bricks/tet/bayou/codec.hpp).
+   * in tet/include/bricks/tet/codec.hpp).
    */
   datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u8 event code. */

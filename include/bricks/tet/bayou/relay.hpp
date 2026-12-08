@@ -197,7 +197,7 @@ template <std::size_t Bytes> class RelayRing {
  * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
  * it names its owners itself. See tet/docs/relays.md.
  */
-class Relay final : public HistoryRouter::Traffic {
+class Relay final : public TrafficClass {
   public:
     using Carried = HistoryRouter::Carried;
 

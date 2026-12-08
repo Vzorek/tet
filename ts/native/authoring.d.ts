@@ -353,6 +353,31 @@ export interface DeviceField<S extends FieldScope = FieldScope> extends Readable
   /** Holds none. */
   absent(): Predicate;
 }
+/**
+ * A container element as a rule reads it, tested as a number or device field is: past the container's size the guard
+ * is false and an action fails.
+ */
+type ElementOf<T> = T extends DeviceId ? Pick<DeviceField, "is" | "isNot"> & Captured<DeviceId> : ReadableU32Field & Captured<number>;
+type ElementOperand<T> = T extends DeviceId ? DeviceIdOperand : U32Operand;
+/** Elements packed from index 0: the size counts them up to the first empty slot (tet/docs/state-layout.md#containers). */
+export interface ContainerField<T> extends Scoped<"local"> {
+  size(): ReadableU32Field & Captured<number>;
+  /** Element `index`, a literal below the capacity. */
+  at(index: number): ElementOf<T>;
+  /** The newest element. */
+  last(): ElementOf<T>;
+  has(value: ElementOperand<T>): Predicate;
+}
+/** A ring or a stack: they differ only when full, where a ring drops its oldest element and a stack fails the action. */
+export interface ListField<T> extends ContainerField<T> {
+  append(value: ElementOperand<T>): Action;
+  /** Drops the newest element; on an empty list the action fails. */
+  pop(): Action;
+  clear(): Action;
+}
+export interface ArrayField<T> extends ContainerField<T> {
+  set(index: number, value: ElementOperand<T>): Action;
+}
 /** The device an event runs on. */
 export declare const self: { readonly id: Captured<DeviceId> };
 export interface FlagField<S extends FieldScope = FieldScope> extends ReadableField<boolean>, Scoped<S> {
@@ -407,6 +432,21 @@ export interface DeviceCodec<S extends DeviceScope = DeviceScope> extends Codec<
   readonly [scopeBrand]: S;
   readonly kind: "device";
 }
+/** A container of local state (tet/docs/state-layout.md#containers) of elements of type `T`. */
+export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> {
+  readonly [scopeBrand]: "local";
+  readonly kind: K;
+}
+/**
+ * A container element: a number in `min`..`max` (`min` 0 by default) stored in `bits` bits, at most 32, by default the
+ * fewest that hold `max`. Its all-ones value marks an empty slot, so `max` stays below it. Or `local.device()`, a device
+ * id of 48 bits.
+ */
+export interface ElementRange {
+  readonly min?: number;
+  readonly max?: number;
+  readonly bits?: number;
+}
 export interface FlagCodec<S extends FieldScope = FieldScope> extends Codec<boolean> {
   readonly [scopeBrand]: S;
   readonly kind: "flag";
@@ -428,6 +468,8 @@ export type StateHandles<S extends CodecMap> = {
     : S[K] extends FlagCodec<infer Sc> ? FlagField<Sc>
     : S[K] extends GCounterCodec<infer Sc> ? GCounterField<Sc>
     : S[K] extends DeviceCodec<infer Sc> ? DeviceField<Sc>
+    : S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
+    : S[K] extends ContainerCodec<"array", infer T> ? ArrayField<T>
     : S[K] extends NumberCodec<infer Sc> ? U32Field<Sc> : U32Field;
 };
 export type InfoHandles<I extends CodecMap> = {
@@ -451,6 +493,18 @@ export declare namespace local {
   function GCounter(initial?: Initializer<number>): GCounterCodec<"local">;
   /** A device id, none at first. */
   function device(): DeviceCodec<"local">;
+  /**
+   * Up to `capacity` elements (1 to 255), empty at first; appending to a full ring drops its oldest element. Local
+   * state of a class that runs ABI 2 only: not in invariants or corrections (tet/docs/state-layout.md#containers).
+   */
+  function ring(capacity: number, element: ElementRange): ContainerCodec<"ring", number>;
+  function ring(capacity: number, element: DeviceCodec<"local">): ContainerCodec<"ring", DeviceId>;
+  /** Up to `capacity` elements, empty at first; appending to a full stack fails the action. */
+  function stack(capacity: number, element: ElementRange): ContainerCodec<"stack", number>;
+  function stack(capacity: number, element: DeviceCodec<"local">): ContainerCodec<"stack", DeviceId>;
+  /** Always `size` elements, each `fill` at first (the element's minimum by default); a device array's are none (0). */
+  function array(size: number, element: ElementRange, fill?: number): ContainerCodec<"array", number>;
+  function array(size: number, element: DeviceCodec<"local">): ContainerCodec<"array", DeviceId>;
 }
 /** Per-device fields visible within the device's neighborhood. */
 export declare namespace neighborhood {
@@ -521,8 +575,8 @@ export type PausedEvents = "discard";
  * and neighborhood fields, transaction legs) is final, applied once on the device; the root judges only its global
  * writes, drops them when the guard fails against committed global state and runs the merge action, which writes
  * global fields only; the root reaches devices only through timeline events, paused or not. `"always"`: the root
- * replays whole events in commit order, local writes included; a tick needs no merge action, and a refused firing does
- * nothing. A game with a partial root has only `"never"`.
+ * replays whole events in commit order, local writes included; a tick, onEnter or onLeave takes no merge action, and
+ * a refused one does nothing. A game with a partial root has only `"never"`.
  */
 export type RemoteReconciliation = "never" | "always";
 /** Game-wide package policy. A singleton class is independent of the root's device type. */
@@ -658,10 +712,18 @@ export interface AdapterValue<T> {
 export type AdapterInfo<C> = C extends { readonly info: infer H } ? {
   readonly [K in keyof H]: AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
 } : never;
-/** Numeric state and device ids only: monotonic Flags and GCounters live in the replica's ledger. */
+/** Numeric state, device ids and containers: monotonic Flags and GCounters live in the replica's ledger. */
 export type AdapterState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends U32Field | DeviceField ? K : never]: AdapterValue<number>;
+  readonly [K in keyof H as H[K] extends U32Field | DeviceField | ContainerField<any> ? K : never]:
+    H[K] extends ContainerField<any> ? AdapterContainer : AdapterValue<number>;
 } : never;
+/** A container as a device adapter reads it, without allocating: `at` and `last` past its size are undefined. */
+export interface AdapterContainer {
+  size(): number;
+  at(index: number): number | undefined;
+  last(): number | undefined;
+  has(value: number): boolean;
+}
 export interface AdapterGame<C> {
   readonly events: AdapterEvents;
   readonly info: AdapterInfo<C>;
@@ -835,18 +897,18 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * them). Its binding is that neighbor. Like any event it is journaled with what it reads and refused while the run is
    * paused; a neighbor still there when the run resumes enters then. The class whose onEnter, onLeave or tick binds a
    * class owns the pair; the other may not bind it back in them, but may start a transaction from its own events. Of
-   * two devices of one class only the lower id runs it. A guest has none. Under remoteReconciliation "always"
-   * it needs a merge action, which the root runs when it refuses the event.
+   * two devices of one class only the lower id runs it. A guest has none. Under remoteReconciliation "always" it takes
+   * no merge action: as a tick's firing, a refused encounter does nothing.
    */
   onEnter(event: string, binding: Neighbor<any>, action: Action): void;
-  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action, merge?: Action): void;
+  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /**
    * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
    * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, with the values it advertised
    * last. Owned as `onEnter` is; a guest class has none.
    */
   onLeave(event: string, binding: Neighbor<any>, action: Action): void;
-  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action, merge?: Action): void;
+  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
   /**

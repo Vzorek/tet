@@ -1,7 +1,7 @@
-#include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/game.hpp"
-#include "support/u32_game.hpp"
 #include "bricks/tet/bayou/replica.hpp"
+#include "bricks/tet/codec.hpp"
+#include "support/u32_game.hpp"
 
 #include <array>
 #include <cstdint>

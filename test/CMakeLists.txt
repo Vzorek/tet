@@ -300,6 +300,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/routing
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/routing-game/game.ts ../ts/native/routing-game/router-generic.ts
+            ../ts/native/routing-game/truck-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js

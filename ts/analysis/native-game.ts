@@ -339,6 +339,8 @@ function partialRuntimeConstruct(game: Game): { node?: ts.Node; message: string 
   if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs ${later}.` };
   const transaction = game.transactions?.[0];
   if (transaction) return { node: transaction.sourceNode, message: `Transaction "${transaction.name}" needs ${later}.` };
+  const container = game.containers?.[0];
+  if (container) return { node: container.node, message: `Container "${container.name}" needs ${later}.` };
   for (const operation of game.operations) {
     const uses = operation.captures?.some(capture => capture.observe) ? "a recorded read (observe)"
       : operationPredicates(game, operation).some(item => item.source === "atMost") ? "an atMost guard"
@@ -572,7 +574,7 @@ function cppHeader(scoped = false, eventInputs = false): string[] {
     "#include <span>",
     ...(scoped ? ["#include <string_view>"] : []),
     '#include "bricks/tet/bayou/game.hpp"',
-    ...(scoped ? ['#include "bricks/tet/bayou/setup.hpp"', '#include "bricks/tet/root_type.hpp"'] : []),
+    ...(scoped ? ['#include "bricks/tet/game/setup.hpp"', '#include "bricks/tet/root_type.hpp"'] : []),
     ...(eventInputs ? ['#include "bricks/tet/bayou/owner_link.hpp"'] : []),
     "",
     "namespace tet_generated_game {",

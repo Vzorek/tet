@@ -1,6 +1,7 @@
 # Routing game
 
-The routing game after the original ([routing game](../../../docs/routing-game.md)).
+The routing game after the original ([routing game](../../../docs/routing-game.md)), its
+trucks [guests](../../../docs/guests.md) on NTAG213 cards.
 
 It keeps `remoteReconciliation: "always"`: the round ends when the root pauses the run,
 and a visit a device made after that, unaware, must not count at all, as in the

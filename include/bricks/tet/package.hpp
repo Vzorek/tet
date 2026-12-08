@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/limits.hpp"
+#include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/root_type.hpp"
 #include "bricks/tet/wire.hpp"
 

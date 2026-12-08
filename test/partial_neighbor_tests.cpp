@@ -407,7 +407,9 @@ void device_ids(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
 
 /**
  * Two chargers meet: of two devices of one class only the lower id runs the encounter,
- * so charger 3's `greet` binds charger 4 and charger 4's never binds 3: the meeting counts once.
+ * so charger 3's `greet` binds charger 4 and charger 4's never binds 3: the meeting counts once. A tick's
+ * binding of its own class follows the same rule; a
+ * plain event's binds either.
  */
 void lower_id_owns(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     const auto entered = [&](bricks::tet::DeviceId self, bricks::tet::DeviceId other) {
@@ -422,11 +424,16 @@ void lower_id_owns(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier.lvars().widths()));
         require(carrier.receive(other, bytes, 1000, -32), "a state frame");
-        return interactions.meet(1000, false).size();
+        partial::Interactions::Live live(interactions, {.now = 1000});
+        const bayou::NeighborQuery query{.class_index = game->class_id() - 1};
+        const auto plain = live.neighbor(query);
+        live.ticking = true;
+        require(plain == other, "a plain event binds either");
+        return std::pair(interactions.meet(1000, false).size(), live.neighbor(query));
     };
 
-    require(entered(3, 4) == 1, "the lower id greets");
-    require(entered(4, 3) == 0, "the higher id does not");
+    require(entered(3, 4) == std::pair<std::size_t, bricks::tet::DeviceId>(1, 4), "the lower id greets and ticks with it");
+    require(entered(4, 3) == std::pair<std::size_t, bricks::tet::DeviceId>(0, 0), "the higher id does neither");
 }
 
 int main(int argc, char** argv) {

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
-#include "bricks/tet/bayou/limits.hpp"
+#include "bricks/tet/codec.hpp"
+#include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/radio/frames.hpp"
 
 #include <array>

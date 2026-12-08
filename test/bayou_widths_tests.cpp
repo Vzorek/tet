@@ -1,9 +1,9 @@
-#include "support/payloads.hpp"
 #include "game.hpp"
+#include "support/payloads.hpp"
 
-#include "bricks/tet/bayou/js_game.hpp"
 #include "bricks/tet/bayou/journal.hpp"
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <algorithm>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/types.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/game/types.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -15,6 +15,10 @@ namespace bricks::tet::bayou {
 /// target, sequence: 16) and `Flood` header (TTL, origin: 7), `Flood<EspNow>::max_payload_size` on the firmware. Every
 /// tet frame fits it (tet/docs/radio.md#the-datagram).
 inline constexpr std::size_t max_datagram_bytes = 1447;
+
+/// Every tet frame fits one datagram; transports with more framing overhead can supply a smaller DatagramBytes to the
+/// link.
+inline constexpr std::size_t link_datagram_bytes = max_datagram_bytes;
 
 namespace detail {
 

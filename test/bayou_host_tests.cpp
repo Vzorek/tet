@@ -1,7 +1,8 @@
-#include "bricks/tet/bayou/host.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/partial/local_records.hpp"
+#include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
@@ -71,89 +72,14 @@ void operator delete[](void* pointer, std::size_t) noexcept {
 
 namespace {
 
+using tet::test::FakeCard;
+
 void require(bool ok, std::source_location where = std::source_location::current()) {
     if (!ok) {
         std::cerr << "requirement failed at line " << where.line() << '\n';
         std::abort();
     }
 }
-
-/**
- * @brief An NXP NTAG in memory, an NTAG215 unless given another page count. The card can leave the field at a chosen
- * write: that write reaches the card whole, torn or not at all, and every later access fails until it is presented
- * again.
- */
-class FakeCard final : public bayou::CardSession {
-  public:
-    enum class Leave { Before, Landed, Torn };
-
-    std::vector<Page> _pages;
-    std::vector<std::uint8_t> _uid{0x04, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00};
-    std::size_t _page_count;
-    std::size_t _writes = 0;
-    std::optional<std::size_t> _leave_at; ///< Index of the write during which the card leaves.
-    Leave _leave = Leave::Before;
-    bool _present = true;
-
-    explicit FakeCard(std::uint16_t serial, std::size_t pages = 135) : _pages(pages), _page_count(pages) {
-        _uid[5] = static_cast<std::uint8_t>(serial >> 8);
-        _uid[6] = static_cast<std::uint8_t>(serial);
-    }
-
-    /// The card's id: its UID's six serial bytes.
-    std::uint64_t id() const {
-        return 0x11'2233'4400'00 | std::uint64_t{_uid[5]} << 8 | _uid[6];
-    }
-
-    std::span<const std::uint8_t> uid() const override {
-        return _uid;
-    }
-
-    std::size_t page_count() const override {
-        return _page_count;
-    }
-
-    bool read(std::size_t page, Page& out) override {
-        if (!_present || page >= _pages.size())
-            return false;
-
-        out = _pages[page];
-        return true;
-    }
-
-    bool write(std::size_t page, const Page& in) override {
-        if (!_present || page >= _pages.size())
-            return false;
-
-        if (_leave_at && _writes == *_leave_at) {
-            ++_writes;
-            _present = false;
-
-            if (_leave == Leave::Landed)
-                _pages[page] = in;
-
-            if (_leave == Leave::Torn)
-                _pages[page] = {in[0], in[1], 0xde, 0xad};
-
-            return false;
-        }
-
-        ++_writes;
-        _pages[page] = in;
-        return true;
-    }
-
-    /// Leave during the `index`th write from now.
-    void leave_after(std::size_t index, Leave how) {
-        _leave_at = _writes + index;
-        _leave = how;
-    }
-
-    void present() {
-        _present = true;
-        _leave_at.reset();
-    }
-};
 
 struct Flash {
     esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
@@ -209,6 +135,8 @@ class Lost final : public bayou::Host::Own {
     bool journal(const bayou::Host::Visit&, std::uint64_t) override {
         return false;
     }
+
+    void leave(const bayou::Host::Visit&, bayou::DeviceTime) override {}
 
   private:
     struct Unheard final : bayou::Reads {
@@ -1196,9 +1124,11 @@ void cut_between_host_records(Field& field) {
     require(cut_short);
 }
 
-/// Where the box's fields are in its state under "always", in name order: u8s docked and seen, then u32s.
+/// Where the box's fields are in its state under "always", in name order: u8s docked and seen, then u32s, then its
+/// containers, a ring and a stack of four 5-bit numbers.
 struct AlwaysBox {
-    static constexpr std::uint16_t docked = 0, seen = 1, served = 2, turned = 6, undocked = 10;
+    static constexpr std::uint16_t docked = 0, seen = 1, served = 2, undocked = 6;
+    static constexpr std::uint8_t docks = 10, leaves = 13, timeline = 16;
 };
 
 /// Where the truck's fields are on a card under "always", in name order.
@@ -1221,12 +1151,25 @@ std::uint32_t box(Field& field, std::uint64_t mac, std::uint16_t offset, bool ro
     return at(view(field, mac, root), offset, offset < AlwaysBox::served ? 1 : 4);
 }
 
+/// The elements of the box's container at `offset` in host `mac`'s state under "always", as `view` reads it.
+std::vector<std::uint64_t> list(Field& field, std::uint64_t mac, std::uint8_t offset, bool root = false) {
+    const bayou::ContainerLayout layout{.capacity = 4, .bits = 5, .offset = offset, .max = 20};
+    const auto& state = view(field, mac, root);
+    std::vector<std::uint64_t> out;
+    for (std::size_t i = 0; i < bayou::container::size(state, layout); ++i)
+        out.push_back(bayou::container::element(state, layout, i));
+
+    return out;
+}
+
 /**
  * Under "always" the card moves
  * A, B, A, A with its state; each box's `onEnter` and `onLeave` are events of its own history, which the root commits:
  * its view of the box matches the box's. The truck's `inspect` reads the box's `seen` as its `onEnter` left it. A dock
  * the box refuses, past two, is not made, as a refused event of its history, and the visit still commits. The root keeps
- * no view of the card.
+ * no view of the card. The box's ring and stack note
+ * the cargo of each truck that docked and left, are committed at the root with the rest of its state, and a reboot
+ * replays them.
  */
 void guests_under_always(Field& field) {
     FakeCard card(2000);
@@ -1248,13 +1191,16 @@ void guests_under_always(Field& field) {
     visit = field.visit(field.a(), card, "unload");
     require(visit.outcome == Outcome::Committed && visit.number == 4 && visit.slot.state[AlwaysTruck::cargo] == 2);
     require(at(visit.slot.state, AlwaysTruck::delivered) == 2);
-    require(box(field, a_mac, AlwaysBox::docked) == 2 && box(field, a_mac, AlwaysBox::turned) == 0);
+    require(box(field, a_mac, AlwaysBox::docked) == 2);
     field.run(field._now + 100);
 
     field.settle();
     require(view(field, a_mac) == view(field, a_mac, true) && view(field, b_mac) == view(field, b_mac, true));
-    require(box(field, a_mac, AlwaysBox::docked, true) == 2 && box(field, a_mac, AlwaysBox::turned, true) == 0);
+    require(box(field, a_mac, AlwaysBox::docked, true) == 2);
     require(box(field, a_mac, AlwaysBox::undocked, true) == 3 && box(field, b_mac, AlwaysBox::docked, true) == 1);
+    require(list(field, a_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{0, 4});
+    require(list(field, a_mac, AlwaysBox::leaves, true) == std::vector<std::uint64_t>{2, 4, 2});
+    require(list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
     require(field.root().partial() == nullptr);
     require(std::ranges::none_of(field.root().device().state().members,
                                  [&](const auto& member) { return member.id == card.id(); }));
@@ -1267,11 +1213,21 @@ void guests_under_always(Field& field) {
     require(reader._shown && reader._shown->ends_with(" card " + std::to_string(card.id()) + " done"));
     reader._guest.reset();
     field.run(field._now + 100);
+
+    // A shift's number goes into each box's history after its containers. A's own history, replayed at boot, gives
+    // the state it had, containers and timeline number included.
+    require(field.root().input("shift", field._now));
+    field.settle();
+    require(view(field, a_mac) == view(field, a_mac, true) && at(view(field, a_mac), AlwaysBox::timeline, 2) == 1);
+    require(list(field, a_mac, AlwaysBox::docks) == std::vector<std::uint64_t>{0, 4});
+    const auto live = view(field, a_mac);
+    field.reboot_a();
+    require(view(field, a_mac) == live);
 }
 
 /**
  * B misses the root's pause and runs a visit: the card keeps what its truck did, and the root discards B's `onEnter`
- * and `onLeave`, made while paused, so B's view of itself falls back to the root's.
+ * and `onLeave`, made while paused, so B's view of itself falls back to the root's, its ring's append undone.
  */
 void unheard_pause_under_always(Field& field) {
     FakeCard card(2001);
@@ -1283,12 +1239,16 @@ void unheard_pause_under_always(Field& field) {
     const auto visit = field.visit(field.b(), card, "load");
     require(visit.outcome == Outcome::Committed && visit.slot.state[AlwaysTruck::cargo] == 2);
     require(box(field, b_mac, AlwaysBox::docked) == docked + 1);
+    require(list(field, b_mac, AlwaysBox::docks) == std::vector<std::uint64_t>{2, 0});
     field.run(field._now + 2000);
 
     field.root().start(field._now);
     field._b_deaf = false;
     field.settle();
     require(box(field, b_mac, AlwaysBox::docked, true) == docked && box(field, b_mac, AlwaysBox::docked) == docked);
+    // The discarded dock's append is undone with it.
+    require(list(field, b_mac, AlwaysBox::docks) == std::vector<std::uint64_t>{2} &&
+            list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
     require(field.visit(field.a(), card, "load").slot.state[AlwaysTruck::cargo] == 4);
     field.run(field._now + 100);
 }

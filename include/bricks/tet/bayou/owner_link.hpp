@@ -4,10 +4,6 @@
 
 namespace bricks::tet::bayou {
 
-/// Every tet frame fits one datagram; transports with more framing overhead can supply a smaller DatagramBytes to the
-/// link.
-inline constexpr std::size_t link_datagram_bytes = max_datagram_bytes;
-
 struct LinkAddress {
     std::uint32_t owner;
     std::uint32_t class_id;

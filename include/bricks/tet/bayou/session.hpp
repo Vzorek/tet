@@ -1,15 +1,14 @@
 #pragma once
 
-#include "bricks/tet/bayou/js_game.hpp"
 #include "bricks/tet/bayou/journal.hpp"
 #include "bricks/tet/bayou/owner_link.hpp"
+#include "bricks/tet/game/js_game.hpp"
 
 #include <functional>
 #include <memory>
 
 namespace bricks::tet::bayou {
 
-using SessionGame = JsGame<>;
 using DeviceJournal = NativeJournal<device_limits::members, device_limits::payload_bytes,
                                     device_limits::checkpoint_bytes, SessionGame::setup_bytes>;
 using SessionLink = OwnerLink<device_limits::payload_bytes>;

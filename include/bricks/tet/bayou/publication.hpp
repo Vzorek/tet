@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/codec.hpp"
 
 namespace bricks::tet::bayou {
 

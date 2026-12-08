@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/host.hpp"
+#include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/hardware.hpp"
 
 #include <cstdint>

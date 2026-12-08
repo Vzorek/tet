@@ -1,15 +1,15 @@
 #pragma once
 
-#include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
-#include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/frames.hpp"
-#include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/partial/transactions.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/run_control.hpp"
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/types.hpp"
+#include "bricks/tet/game/types.hpp"
 #include "bricks/tet/lvar/flag.hpp"
 #include "bricks/tet/lvar/maximum.hpp"
 

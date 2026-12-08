@@ -1,13 +1,13 @@
 // JsGame in the partial-root runtime (package ABI 2), run on the golden package the TypeScript build pins
 // (tet/ts/test/partial-package.test.ts). See tet/docs/partial-root-games.md, step 4.
 
-#include "support/payloads.hpp"
-#include "bricks/tet/bayou/js_game.hpp"
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/device_views.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
+#include "support/payloads.hpp"
 
 #include <algorithm>
 #include <array>
@@ -438,6 +438,75 @@ void widths() {
 
     // The id guard compares; 256 in the u8 field fails as the clamps never would.
     require(run(4) == Outcome::Refused && run(4, own) == Outcome::Failed && game.value(state, 0) == 255);
+}
+
+/**
+ * Containers (tet/docs/state-layout.md#containers): a ring of 3 four-bit numbers at byte 1, a stack of 2 device ids at
+ * byte 3 and an array of 3 six-bit numbers, all 7 at first, at byte 15, packed from bit 0, the all-ones pattern an
+ * empty slot. A full ring drops its oldest element, a full stack or empty one fails the action, a read past the size
+ * refuses the guard, and a device adapter reads past it as undefined.
+ */
+void containers() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(false, 1, 2);
+            n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
+            n.field([3, 4, 0, 14, 0, 1], 0);
+            n.field([2, 48, 0, 281474976710654, 0, 3], 1);
+            n.field([3, 6, 0, 60, 7, 15], 2);
+            for (var i = 1; i <= 8; ++i) n.event(i, false, 0, 255, 0, 255, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return event === 2 ? n.read(0, 2, 0) >= 6 : event === 8 ? n.read(0, 1, 2) >= 0 : true;
+                if (event === 1) n.set(0, 5 + n.read(0, 0, 0), 0);
+                if (event === 2) n.set(0, n.read(0, 1, 0));
+                if (event === 3) n.set(1, n.self(), 0);
+                if (event === 4) n.set(1, 0, 1);
+                if (event === 5) { n.set(2, 60, 3, 1); n.set(2, n.read(2, 1, 0), 3, 2); }
+                if (event === 6) n.set(2, 63, 3, 0);
+                if (event === 7) n.set(0, 0, 2);
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const std::string adapter = R"(
+        (function(n) {
+            n.renderer(function() { return n.read(0, 0, 0) + " " + n.read(0, 1, 2) + " " + n.read(1, 2, 0) + " " + n.read(2, 3, 60); });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(logic, adapter);
+    auto state = game.initial();
+    Heard heard;
+    Emitted emitted;
+    const bayou::ExecutionContext own{.owner_identity = 0x89ab'cdef'0123};
+    const auto run = [&](std::uint32_t code) {
+        return game.execute(state, {.entry = Entry::Event, .code = code}, own, heard, emitted);
+    };
+
+    // Empty slots and padding are ones; the array holds its fill, 7, three times in 18 bits.
+    require(game.state_bytes() == 18 && state[1] == 0xff && state[2] == 0xff &&
+            std::all_of(state.begin() + 3, state.begin() + 15, [](std::uint8_t byte) { return byte == 0xff; }));
+    require(state[15] == 0xc7 && state[16] == 0x71 && state[17] == 0xfc);
+
+    // Element 2 is past the size: the guard is refused, whatever it compares.
+    require(run(1) == Outcome::Applied && run(8) == Outcome::Refused);
+    require(run(1) == Outcome::Applied && run(1) == Outcome::Applied && run(8) == Outcome::Applied);
+
+    // The full ring drops 5 for 8: 6, 7, 8 in twelve bits.
+    require(run(1) == Outcome::Applied && state[1] == 0x76 && state[2] == 0xf8);
+    require(run(2) == Outcome::Applied && game.value(state, 0) == 6);
+    require(game.render(state, false, {}) == "3 8 undefined false");
+
+    // A full stack refuses the push; popping an empty one fails.
+    require(run(3) == Outcome::Applied && run(3) == Outcome::Applied && run(3) == Outcome::Failed);
+    require(state[3] == 0x23 && state[8] == 0x89 && state[9] == 0x23);
+    require(run(4) == Outcome::Applied && run(4) == Outcome::Applied && run(4) == Outcome::Failed);
+
+    // The array's writes compose; 63 is its empty pattern, outside 0..60.
+    require(run(5) == Outcome::Applied && run(6) == Outcome::Failed);
+    require(game.render(state, false, {}) == "3 8 undefined true");
+
+    // A cleared ring has no last element.
+    require(run(7) == Outcome::Applied && state[1] == 0xff && state[2] == 0xff && run(2) == Outcome::Refused);
 }
 
 /// Committed global values as the root published them, by field code.
@@ -980,6 +1049,7 @@ int main(int argc, char** argv) {
     package_bytes(library, bytes);
     atomic_events();
     widths();
+    containers();
     split_device();
     views();
     root_views();

@@ -36,7 +36,7 @@ struct Flash {
 };
 
 /// A traffic class that always has one frame of its own tag, and consumes frames carrying that tag.
-class TaggedTraffic final : public bayou::HistoryRouter::Traffic {
+class TaggedTraffic final : public tet::TrafficClass {
   public:
     explicit TaggedTraffic(std::uint8_t tag) : m_tag(tag) {}
 

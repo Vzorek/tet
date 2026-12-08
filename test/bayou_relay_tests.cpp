@@ -202,7 +202,7 @@ class FakeHistory final : public bayou::OwnerSession {
 };
 
 /// Always has a frame of one tag.
-class Busy final : public bayou::HistoryRouter::Traffic {
+class Busy final : public bricks::tet::TrafficClass {
   public:
     bool receive(std::uint64_t, std::span<const std::uint8_t>, std::uint64_t) override {
         return false;

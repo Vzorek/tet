@@ -1,6 +1,6 @@
-#include "bricks/tet/bayou/replica.hpp"
-#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/owner_link.hpp"
+#include "bricks/tet/bayou/replica.hpp"
+#include "bricks/tet/device_limits.hpp"
 
 #include <algorithm>
 #include <cstdlib>

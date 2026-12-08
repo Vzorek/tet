@@ -333,6 +333,8 @@ class Lvars {
 }
 
 function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
+  // Containers are not modeled: a rule that reads one, or tests one in its guard, is unknown (tet/docs/state-layout.md#containers).
+  if (item.container) throw new Unsupported("A container element is not modeled");
   if (item.capture) {
     const value = values.get(`${item.capture}:${item.element ?? 0}`);
     if (!value) throw new Unsupported("Unknown native capture operand");
@@ -444,6 +446,8 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
       }
       continue;
     }
+    // A container write changes no modeled field; that it may fail only widens what the model lets succeed.
+    if (item.kind === "append" || item.kind === "pop" || item.kind === "clear" || item.kind === "put") continue;
     if (item.kind === "send") {
       const request = catalog.requests.get(item.code);
       if (!request) throw new Unsupported("A request this package does not declare");

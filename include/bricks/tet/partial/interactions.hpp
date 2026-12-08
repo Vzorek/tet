@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 
@@ -61,6 +61,8 @@ class Interactions {
     class Live final : public bayou::Reads {
       public:
         bayou::DeviceTime time;
+        /// A tick binds only a neighbor whose encounter this device runs: of its own class, one with a higher id.
+        bool ticking = false;
 
         Live(Interactions& interactions, bayou::DeviceTime device_time, const bayou::Reads* others = nullptr)
             : time(device_time), m_interactions(interactions), m_others(others ? others : interactions.published) {}
@@ -78,7 +80,9 @@ class Interactions {
         DeviceId neighbor(const bayou::NeighborQuery& query) const override {
             const auto& table = m_interactions.m_carrier.neighborhood();
             auto& bound = m_interactions.m_bound.at(query.binding);
-            const auto matches = [&](const Neighborhood::Neighbor& neighbor) { return passes(table, neighbor, query); };
+            const auto matches = [&](const Neighborhood::Neighbor& neighbor) {
+                return passes(table, neighbor, query) && (!ticking || m_interactions.owns(neighbor));
+            };
             const auto* found =
                 table.nearest(query.class_index, static_cast<Distance>(query.range), matches, bound, time.now);
 
@@ -293,13 +297,13 @@ class Interactions {
         });
     }
 
-    /// Whether `neighbor` is in the binding `query` at `now`: of its class, present, close enough and passing `where`.
     /// Whether this device runs the encounter with `neighbor`: of two devices of one class only the one with the lower
     /// id does.
     bool owns(const Neighborhood::Neighbor& neighbor) const {
         return neighbor.class_index + 1u != m_game.class_id() || m_carrier.owner() < neighbor.owner;
     }
 
+    /// Whether `neighbor` is in the binding `query` at `now`: of its class, present, close enough and passing `where`.
     bool matches(const Neighborhood::Neighbor& neighbor, const bayou::NeighborQuery& query, std::uint64_t now) const {
         const auto& table = m_carrier.neighborhood();
 

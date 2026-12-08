@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/game.hpp"
+#include "bricks/tet/game/random.hpp"
 
 #include <algorithm>
 #include <array>

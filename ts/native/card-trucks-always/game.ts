@@ -11,14 +11,15 @@ export const shift = office.timelineEvent("shift", { n: event.u32(0, 255) });
 office.registerEvent("shift", office.state.shifts.atMost(254),
   sequence(office.state.shifts.add(1), shift.push({ n: office.state.shifts })));
 
-// A box docks two trucks at most; a dock it refuses counts in `turned`, its merge action.
+// A box docks two trucks at most; a dock it refuses does nothing, as a refused encounter does under "always".
 export const box = new DeviceClass("box", {
   state: object({
     served: local.number({ min: 0, max: 1000000 }, 0),
     docked: local.number({ min: 0, max: 2 }, 0),
-    turned: local.number({ min: 0, max: 1000000 }, 0),
     undocked: local.number({ min: 0, max: 1000000 }, 0),
     seen: neighborhood.number({ min: 0, max: 20 }, 0), // the cargo of the last truck that entered, which a truck reads
+    docks: local.ring(4, { max: 20 }), // the cargo of the last four trucks that entered
+    leaves: local.stack(4, { max: 20 }), // the cargo of the first four trucks that left
   }),
 });
 box.registerEvent("serve", box.state.served.atLeast(0), box.state.served.add(1), box.state.served.add(1));
@@ -52,9 +53,9 @@ truck.on(shift, truck.state.shifts.atMost(254),
 
 const guest = neighbor(truck);
 box.onEnter("dock", guest, box.state.docked.atMost(1),
-  sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo)), box.state.turned.add(1));
+  sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo), box.state.docks.append(guest.state.cargo)));
 box.onLeave("undock", guest, box.state.undocked.atMost(999999),
-  sequence(box.state.undocked.add(1), box.state.seen.set(guest.state.cargo)), box.state.undocked.add(0));
+  sequence(box.state.undocked.add(1), box.state.seen.set(guest.state.cargo), box.state.leaves.append(guest.state.cargo)));
 
 export default definePackage({
   root: "full",

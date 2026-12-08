@@ -1,10 +1,10 @@
 #pragma once
 
-#include "bricks/tet/bayou/publication_traffic.hpp"
-#include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/partial/device_views.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/radio/per_device.hpp"
+#include "bricks/tet/radio/publication_traffic.hpp"
 #include "bricks/tet/run_control.hpp"
 
 #include <algorithm>

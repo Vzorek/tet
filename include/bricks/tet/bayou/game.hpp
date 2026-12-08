@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/random.hpp"
-#include "bricks/tet/bayou/types.hpp"
+#include "bricks/tet/game/random.hpp"
+#include "bricks/tet/game/types.hpp"
 
 #include <array>
 #include <cstddef>
@@ -14,13 +14,6 @@
 #include <type_traits>
 
 namespace bricks::tet::bayou {
-
-using FieldValue = std::uint32_t;
-
-struct FieldBounds {
-    FieldValue min = 0;
-    FieldValue max = std::numeric_limits<FieldValue>::max();
-};
 
 enum class Compare : std::uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
 enum class Update : std::uint8_t { Set, Add, Subtract, Maximum, Minimum, SubtractClamped, AddClamped };
@@ -43,31 +36,6 @@ struct Action {
     std::uint32_t element = 0;
     std::uint32_t value_field = 0; // One-based field index, or zero to use value or capture.
     bool self = false;             ///< The operand is the device's own id (`ExecutionContext::owner_identity`).
-};
-
-inline constexpr std::size_t max_random_captures = 32;
-inline constexpr std::size_t max_random_elements = 64;
-
-/**
- * An event's capture: `count` values drawn at random, or recorded in its payload, each at the width its declared
- * maximum needs, a device id's (2⁴⁸ − 1) six bytes (tet/docs/state-layout.md#widths).
- */
-struct RandomCapture {
-    std::uint32_t code;
-    FieldValue min;
-    std::uint64_t max;
-    std::uint32_t count;
-    bool recorded = false;
-    std::uint16_t offset = 0; ///< A recorded capture's first byte among the event's recorded values.
-
-    constexpr std::uint8_t width() const {
-        return value_width(max);
-    }
-
-    /// Where value `element` lies among the event's recorded values.
-    constexpr Placement at(std::uint32_t element) const {
-        return {.offset = static_cast<std::uint16_t>(offset + element * width()), .width = width()};
-    }
 };
 
 struct OperationDef {

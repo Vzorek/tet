@@ -1,7 +1,7 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
-#include "bricks/tet/bayou/codec.hpp"
+#include "bricks/tet/codec.hpp"
 #include "bricks/tet/partial/lvar_table.hpp"
 #include "bricks/tet/radio/frames.hpp"
 

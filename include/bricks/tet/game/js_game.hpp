@@ -1,8 +1,9 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
-#include "bricks/tet/bayou/limits.hpp"
-#include "bricks/tet/bayou/setup.hpp"
+#include "bricks/tet/codec.hpp"
+#include "bricks/tet/device_limits.hpp"
+#include "bricks/tet/game/container.hpp"
+#include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
 
@@ -437,11 +438,6 @@ class JsGame final {
         return {.offset = m_fields[index].offset, .width = static_cast<std::uint8_t>(end - m_fields[index].offset)};
     }
 
-    /// Bytes of the scalar fields, hidden ones included: the own components or the timeline number start here.
-    std::size_t field_bytes() const {
-        return m_field_bytes;
-    }
-
     /// Bytes of this class's state; the rest of a `State` stays zero.
     std::size_t state_bytes() const {
         return m_state_bytes + (has_timeline_events() ? 2 : 0);
@@ -584,6 +580,10 @@ class JsGame final {
         for (std::size_t i = 0; i < m_field_count; ++i)
             store_value(result, placement(i), setup_value(m_fields[i], setup, external));
 
+        // Containers start empty, an array full of its fill (tet/docs/state-layout.md#containers).
+        for (const auto& layout : m_containers)
+            container::clear(result, layout);
+
         // A class's own LVar components follow (partial-root runtime). A local monotonic field is its own only
         // component and starts from its setup; a component of an environment field starts at 0, the root's start value
         // being apart.
@@ -656,7 +656,7 @@ class JsGame final {
                         return false;
                 }
 
-                if (std::any_of(state.begin() + static_cast<std::ptrdiff_t>(m_field_bytes), state.end(),
+                if (std::any_of(state.begin() + static_cast<std::ptrdiff_t>(m_state_bytes), state.end(),
                                 [](std::uint8_t byte) { return byte != 0; }))
                     return false;
 
@@ -1171,7 +1171,8 @@ class JsGame final {
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
         const auto guarded = phases == Phases::Both || phases == Phases::Guard;
-        if (guarded && !m_handler->template call<bool>(code, 0))
+        // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
+        if (guarded && (!m_handler->template call<bool>(code, 0) || !m_valid))
             return Outcome::Refused;
 
         if (phases == Phases::Guard)
@@ -1377,6 +1378,7 @@ class JsGame final {
     std::size_t m_field_count = 0;
     std::size_t m_target_count = 0;
     std::size_t m_component_count = 0;
+    std::vector<ContainerLayout> m_containers; ///< At most `Fields`, allocated only by a class that has any.
     std::size_t m_state_bytes = 0; ///< The bytes the layout places so far.
     std::size_t m_field_bytes = 0; ///< Where the scalar fields end.
     std::size_t m_event_count = 0; ///< Class events, the first entries.
@@ -1508,9 +1510,10 @@ class JsGame final {
         throw std::out_of_range("no such LVar component");
     }
 
-    /// Where a game with a full root keeps the timeline event number a history holds: a u16 after the scalar fields.
+    /// Where a game with a full root keeps the timeline event number a history holds: a u16 after the scalar fields
+    /// and the containers.
     Placement timeline_placement() const {
-        return {.offset = static_cast<std::uint8_t>(m_field_bytes), .width = 2};
+        return {.offset = static_cast<std::uint8_t>(m_state_bytes), .width = 2};
     }
 
     static FieldDescription describe(const Definition& definition) {
@@ -1571,10 +1574,33 @@ class JsGame final {
             m_configured = true;
             m_owner_scoped = owner;
         }));
-        module.addExport("field", ff.newFunction([this](jac::Array data) {
+        // field(definition), a scalar field; field([capacity, bits, min, max, fill, offset], kind), a container of
+        // ContainerKind `kind` after the scalar fields (tet/docs/state-layout.md#containers). Of a container only what
+        // keeps it within the state is checked: the build guarantees the rest.
+        module.addExport("field", ff.newFunction([this](jac::Array data, jac::Value kind) {
             registration(Phase::Logic);
-            const auto index = word(data.get<double>(0u));
-            if (index != m_field_count || index >= Fields || m_component_count || m_layout_count)
+            auto at = [&](unsigned i) { return word(data.get<double>(i)); };
+            if (!kind.isUndefined()) {
+                const ContainerLayout layout{.kind = static_cast<ContainerKind>(word(kind.to<double>())),
+                                             .capacity = static_cast<std::uint8_t>(at(0)),
+                                             .bits = static_cast<std::uint8_t>(at(1)),
+                                             .offset = static_cast<std::uint8_t>(at(5)),
+                                             .min = at(2),
+                                             .fill = at(4),
+                                             .max = id(data.get<double>(3u))};
+                if (data.length() != 6 || m_containers.size() == Fields || layout.capacity == 0 || layout.bits == 0 ||
+                    (layout.bits > 32 && layout.bits != 48) ||
+                    layout.offset + layout.bytes() > device_limits::state_bytes)
+                    throw std::runtime_error("invalid container");
+
+                m_containers.push_back(layout);
+                m_state_bytes = std::max<std::size_t>(m_state_bytes, layout.offset + layout.bytes());
+                return;
+            }
+
+            const auto index = at(0);
+            if (index != m_field_count || index >= Fields || m_component_count || m_layout_count ||
+                !m_containers.empty())
                 throw std::runtime_error("field capacity or ordering");
 
             m_fields[index] = read_definition(data);
@@ -1942,7 +1968,37 @@ class JsGame final {
                          : jac::Value::undefined(m_machine.context());
         }));
         // An operand reads the state before the event (atomic events): writes apply in order, reads never see them.
-        module.addExport("read", ff.newFunction([this](double code) { return static_cast<double>(operand(word(code))); }));
+        // With `op`, container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3); past
+        // its size a rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device
+        // adapter's reads undefined (tet/docs/state-layout.md#containers).
+        module.addExport("read", ff.newFunction([this](double code, jac::Value op, jac::Value at) {
+            const auto context = m_machine.context();
+            const auto index = word(code);
+            if (op.isUndefined())
+                return jac::Value::from(context, static_cast<double>(operand(index)));
+
+            if (!m_before || index >= m_containers.size())
+                throw std::runtime_error("container read outside invocation or bounds");
+
+            const auto& layout = m_containers[index];
+            const auto count = container::size(*m_before, layout);
+            const auto kind = word(op.to<double>());
+            if (kind == 0)
+                return jac::Value::from(context, static_cast<double>(count));
+
+            if (kind == 3)
+                return jac::Value::from(context, container::has(*m_before, layout, id(at.to<double>())));
+
+            const std::size_t element = kind == 1 ? word(at.to<double>()) : count - 1;
+            if (element < count)
+                return jac::Value::from(context, static_cast<double>(container::element(*m_before, layout, element)));
+
+            if (m_entry == no_entry)
+                return jac::Value::undefined(context);
+
+            m_valid = false;
+            return jac::Value::from(context, 0.0);
+        }));
         // A capture's value, a device id's whole 6 bytes too, exact in a double.
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
@@ -1961,7 +2017,27 @@ class JsGame final {
 
             return static_cast<double>(*m_game_time);
         }));
-        module.addExport("set", ff.newFunction([this](double code, double value) { set(word(code), id(value)); }));
+        // set(code, value), a scalar field. With `op`, container `code`: append `value` (0), pop (1), clear (2), or set
+        // element `at` to `value` (3). Writes compose on the staged state in order; one that does not apply fails the
+        // action.
+        module.addExport("set", ff.newFunction([this](double code, double value, jac::Value op, jac::Value at) {
+            const auto index = word(code);
+            if (op.isUndefined())
+                return set(index, id(value));
+
+            if (!m_mutable || !m_state || index >= m_containers.size())
+                throw std::runtime_error("container mutation outside action or bounds");
+
+            const auto& layout = m_containers[index];
+            const auto kind = word(op.to<double>());
+            if (kind == 2)
+                return container::clear(*m_state, layout);
+
+            if (!(kind == 0   ? container::append(*m_state, layout, id(value))
+                  : kind == 1 ? container::pop(*m_state, layout)
+                              : container::put(*m_state, layout, word(at.to<double>()), id(value))))
+                m_valid = false;
+        }));
         module.addExport("add", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
@@ -2642,7 +2718,8 @@ class JsGame final {
         m_machine.resetWatchdog();
         if (phase == 0) {
             ++m_logic_calls;
-            if (!m_handler->template call<bool>(payload[0], 0))
+            // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
+            if (!m_handler->template call<bool>(payload[0], 0) || !m_valid)
                 return false;
         }
 
@@ -2660,6 +2737,9 @@ class JsGame final {
         return true;
     }
 };
+
+/// The class runtime every device and the root run, at the device limits.
+using SessionGame = JsGame<>;
 
 /**
  * @brief Load one class of a package: its logic, and the device adapter's range when one is given.

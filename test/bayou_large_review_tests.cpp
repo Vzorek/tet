@@ -1,5 +1,5 @@
-#include "bricks/tet/bayou/random.hpp"
 #include "bricks/tet/bayou/replica.hpp"
+#include "bricks/tet/game/random.hpp"
 
 #include <algorithm>
 #include <array>

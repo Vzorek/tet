@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/setup.hpp"
+#include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
 

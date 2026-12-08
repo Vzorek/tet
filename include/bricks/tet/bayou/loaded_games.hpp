@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/js_game.hpp"
+#include "bricks/tet/game/js_game.hpp"
 
 #include <bitset>
 #include <memory>

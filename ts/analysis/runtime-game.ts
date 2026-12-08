@@ -1,5 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
-import { operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
+import { containerActions, operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -29,6 +29,7 @@ export function runtimeGameSource(game: NativeGame): string {
     // defaults are also registered, so legacy defineGame needs no setup record.
     lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
   }
+  containerFields(game, layout, lines);
   for (const [index, target] of game.targets.entries()) {
     lines.push(`  api.target(${JSON.stringify(definition(game, target, index, [0, 0]))}, ${target.kind === "flag" ? 0 : 2});`);
   }
@@ -106,7 +107,18 @@ const eventNumberCapture = 0xffff;
 function bayouGuard(predicate: Predicate): string {
   return predicate.source === "atMost" || predicate.source === "capture" || predicate.source === "captureAtMost" ||
     predicate.source === "absent" || predicate.source === "heard" || predicate.source === "equal" ||
-    predicate.source === "differs" ? partialGuard(predicate) : guard(predicate);
+    predicate.source === "differs" || predicate.source === "container" ? partialGuard(predicate) : guard(predicate);
+}
+
+/**
+ * Containers after the scalar fields: capacity, element bits, range, an array's fill and offset, then the kind (0 ring,
+ * 1 stack, 2 array; tet/docs/state-layout.md#containers).
+ */
+function containerFields(game: NativeGame, layout: Layout, lines: string[]): void {
+  for (const [index, { capacity, bits, min, max, fill, kind }] of (game.containers ?? []).entries()) {
+    lines.push(`  api.field([${capacity}, ${bits}, ${min}, ${max}, ${fill}, ${placed(layout, game.fields.length + index)[1]}], ${
+      ["ring", "stack", "array"].indexOf(kind)});`);
+  }
 }
 
 /** The width and offset of layout entry `index`. */
@@ -181,6 +193,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   // Only a class that starts transactions has `start`, so that other classes' logic keeps its bytes.
   const starts = parts.some(part => part.role === "initiator");
   const clamps = addsClamped([...game.operations, ...rules, ...reactions, ...transactionRules(game)].flatMap(item => item.apply));
+  const containers = game.containers ?? [];
   const lines = [
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
@@ -193,12 +206,14 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   for (const [index, field] of game.fields.entries()) {
     lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
   }
+  containerFields(game, layout, lines);
   const ownList = ownComponents(game);
   const own = new Set(ownList);
   for (const [index, target] of game.targets.entries()) {
     const at = ownList.indexOf(index);
     // A component's width is one slot's; a KeyedCounter takes one a slot.
-    const place = at < 0 ? [0, 0] as const : [targetWidth(target), placed(layout, game.fields.length + at)[1]] as const;
+    const place = at < 0 ? [0, 0] as const
+      : [targetWidth(target), placed(layout, game.fields.length + containers.length + at)[1]] as const;
     lines.push(`  api.target(${JSON.stringify(definition(game, target, index, place))}, ${lvarKinds[target.kind]}, ${
       target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
   }
@@ -331,6 +346,9 @@ function partialGuard(predicate: Predicate): string {
     // A threshold on a growing value stays true; a replaying device answers it with the largest value.
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
+    // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
+    case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
+      : `${containerRead(predicate.code, predicate.index)} ${comparisons[predicate.test!]} ${operand(predicate)}`;
     default: return guard(predicate);
   }
 }
@@ -341,6 +359,10 @@ function partialStatement(action: Action): string {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
     case "send": return `n.request(${action.code}, ${data()});`;
     case "push": return `n.pushTimelineEvent(${action.code}, ${data()});`;
+    // set(container, value, op, at): append (0), pop (1), clear (2), set element `at` (3).
+    case "append": return `n.set(${action.code - 1}, ${operand(action)}, 0);`;
+    case "pop": case "clear": return `n.set(${action.code - 1}, 0, ${action.kind === "pop" ? 1 : 2});`;
+    case "put": return `n.set(${action.code - 1}, ${operand(action)}, 3, ${action.index});`;
     default: return statement(action);
   }
 }
@@ -352,7 +374,15 @@ function guard(predicate: Predicate): string {
   return `n.read(${predicate.code - 1}) >= ${operand(predicate)}`;
 }
 
+const comparisons = { has: "", atLeast: ">=", atMost: "<=", is: "===", isNot: "!==" } as const;
+
+/** Container `code` (1-based): element `position`, -1 its last, none its size; read(container, op, at). */
+function containerRead(code: number, position: number | undefined): string {
+  return `n.read(${code - 1}, ${position === undefined ? "0, 0" : position < 0 ? "2, 0" : `1, ${position}`})`;
+}
+
 function operand(item: Operand): string {
+  if (item.container) return containerRead(item.container, item.position);
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
   if (item.self) return "n.self()";
@@ -368,6 +398,7 @@ function addsClamped(actions: readonly Action[]): boolean {
 function statement(action: Action): string {
   // The native add fails the action past u32, so a schedule beyond the clock never takes effect.
   if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${action.value});`;
+  if (containerActions.includes(action.kind)) return partialStatement(action);
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 

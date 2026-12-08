@@ -340,9 +340,9 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
 
 test("the frame budget is the firmware's datagram", async () => {
   const read = (path: string) => readFile(fileURLToPath(new URL(`../../../${path}`, import.meta.url)), "utf8");
-  const codec = await read("include/bricks/tet/bayou/codec.hpp");
+  const codec = await read("include/bricks/tet/codec.hpp");
   assert.equal(Number(/max_datagram_bytes = (\d+);/.exec(codec)?.[1]), partialFrames.datagramBytes);
-  assert.match(await read("include/bricks/tet/bayou/owner_link.hpp"), /link_datagram_bytes = max_datagram_bytes;/);
+  assert.match(codec, /link_datagram_bytes = max_datagram_bytes;/);
   // The firmware asserts that its Flood over ESP-NOW carries exactly this.
   assert.match(await read("devices/semaphore/main/main.cpp"),
     /static_assert\(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes\);/);

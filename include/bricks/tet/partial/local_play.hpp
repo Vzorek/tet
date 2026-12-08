@@ -1,8 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/host.hpp"
-#include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/interactions.hpp"
@@ -211,7 +210,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * device's side. The guest then is in this device's neighborhood until `leave`.
      */
     bool journal(const bayou::Host::Visit& visit, std::uint64_t now) override {
-        m_guest = visit;
         const LocalRecords::Visit record{.card = visit.card_id,
                                          .class_index = static_cast<std::uint8_t>(visit.class_id - 1),
                                          .number = visit.number,
@@ -250,15 +248,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return true;
     }
 
-    /**
-     * The guest that the last committed visit left in this device's neighborhood has left: this device's `onLeave` for
-     * its class, reading its values as the visit left them on the card. Once per visit.
-     */
-    void leave(bayou::DeviceTime time) {
-        if (!m_guest)
-            return;
-
-        const auto guest = *std::exchange(m_guest, std::nullopt);
+    /// Plays this device's `onLeave` for the guest's class.
+    void leave(const bayou::Host::Visit& guest, bayou::DeviceTime time) override {
         const auto code = m_game.trigger(Game::Encounter::Leave, guest.class_id - 1);
         Live live(m_interactions, time);
         const bayou::Host::Visiting reads(live, guest.card_id, guest.class_id - 1, *guest.game, guest.slot.state);
@@ -826,7 +817,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     std::vector<Candidate> m_candidates;
     bayou::Host::Held m_sent;                  ///< The requests a visit's guest sent.
-    std::optional<bayou::Host::Visit> m_guest; ///< The last committed visit, until its guest leaves.
     Interactions m_interactions;
     std::optional<Interactions::Live> m_visit; ///< What a visit's guest reads, from `begin`.
     std::optional<TickRun<Firing>> m_merge; ///< The open run of tick firings, applied but not journaled, if any.
@@ -1390,6 +1380,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         for (const auto& [at, i] : group) {
             Live reads(m_interactions, time);
+            reads.ticking = true;
             std::optional<Game::Call> call;
 
             try {
@@ -1423,6 +1414,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         for (const auto& [at, i] : group) {
             const auto& tick = m_interactions.ticks()[i];
             Live reads(m_interactions, time);
+            reads.ticking = true;
             std::optional<Game::Call> call;
 
             try {

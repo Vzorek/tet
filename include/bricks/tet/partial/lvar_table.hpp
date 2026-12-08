@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/types.hpp"
+#include "bricks/tet/game/types.hpp"
 #include "bricks/tet/partial/frames.hpp"
 
 #include <algorithm>

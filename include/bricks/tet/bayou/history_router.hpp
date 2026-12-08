@@ -3,6 +3,8 @@
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/radio/frames.hpp"
+#include "bricks/tet/radio/publication_traffic.hpp"
+#include "bricks/tet/radio/traffic_class.hpp"
 
 #include <array>
 #include <cstdint>
@@ -20,7 +22,7 @@ namespace bricks::tet::bayou {
  *
  * Holds the owner histories of the loaded run, checks the addressing and physical sender of history datagrams, and
  * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
- * publications, later interactions) attach as `Traffic` and share the same budget and packet
+ * publications, later interactions) attach as `TrafficClass` and share the same budget and packet
  * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
  * than every other packet from this resident's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
  */
@@ -32,31 +34,6 @@ class HistoryRouter {
         std::uint32_t id;  ///< Logical owner identity; the root is 1.
         std::uint32_t class_id;
         std::unique_ptr<OwnerSession> history;
-    };
-
-    /**
-     * @brief A traffic class that shares the send budget with owner histories.
-     *
-     * Traffic classes keep time on the resident's local clock, never session time: reading session time can throw, and
-     * it raises the floor that the next event is stamped at.
-     */
-    class Traffic {
-      public:
-        virtual ~Traffic() = default;
-
-        /// Offered every frame that is not a routed history datagram. Returns whether it was consumed.
-        virtual bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) = 0;
-
-        /// Writes at most one frame into `output` and returns its size, or nothing to give up the turn.
-        virtual std::optional<std::size_t> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
-
-        /// Told the original sender of every frame received while a run is open, also of frames a history took.
-        virtual void heard(std::uint64_t, std::uint64_t) {}
-
-        /// Whether its frames go to neighbours only (`send_nearby`) instead of over the network (`send`).
-        virtual bool nearby() const {
-            return false;
-        }
     };
 
     /**
@@ -122,7 +99,7 @@ class HistoryRouter {
     }
 
     /// Adds a traffic class for the router's lifetime.
-    void attach(Traffic& traffic) {
+    void attach(TrafficClass& traffic) {
         if (m_traffic_count == max_traffic)
             throw std::runtime_error("history router traffic classes exhausted");
 
@@ -271,7 +248,7 @@ class HistoryRouter {
     std::optional<std::uint64_t> m_root_heard; ///< Local time a frame the root sent itself last arrived.
     std::vector<Owner> m_owners;
     std::vector<std::optional<std::uint64_t>> m_peer_heard; ///< On the root: when each owner's resident was last heard.
-    std::array<Traffic*, max_traffic> m_traffic{};
+    std::array<TrafficClass*, max_traffic> m_traffic{};
     std::size_t m_traffic_count = 0;
     std::size_t m_next_history = 0; ///< History asked first at its group's next turn.
     std::size_t m_next_traffic = 0; ///< Traffic class asked first at its group's next turn.
@@ -395,6 +372,45 @@ class HistoryRouter {
 
         return std::nullopt;
     }
+};
+
+/// A history's values as its publications read them: its view, its stable ledger and its revisions.
+class HistoryValues final : public PublicationTraffic::Values {
+  public:
+    explicit HistoryValues(const OwnerSession& history) : m_history(history) {}
+
+    bool current() const override {
+        return m_history.replica().current();
+    }
+
+    std::uint32_t revision() const override {
+        return m_history.replica().publication_revision();
+    }
+
+    std::uint32_t committed() const override {
+        return m_history.replica().committed_count();
+    }
+
+    std::uint64_t value(const PublicationTraffic::Field& field) const override {
+        const auto& replica = m_history.replica();
+
+        if (!field.target)
+            return load_value(replica.view(), field.place);
+
+        if (field.kind != PublicationTraffic::Kind::Environment)
+            return replica.stable_value(field.index).value_or(0);
+
+        // A component excludes the start value and other histories; it sums both writers of this history.
+        std::uint64_t sum = 0;
+
+        for (Origin origin = 0; origin < 2; ++origin)
+            sum += replica.stable_component(field.index, origin).value_or(0);
+
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
+    }
+
+  private:
+    const OwnerSession& m_history;
 };
 
 } // namespace bricks::tet::bayou

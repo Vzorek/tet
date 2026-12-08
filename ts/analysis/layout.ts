@@ -1,4 +1,4 @@
-import type { Field, NativeGame, Target } from "./native-model.js";
+import type { Container, Field, NativeGame, Target } from "./native-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 
@@ -17,8 +17,8 @@ export const maxId = 2 ** 48 - 1;
 
 export interface LayoutEntry {
   name: string;
-  /** A declared scalar field, a hidden scalar field (a due time), an own monotonic component or a hidden value. */
-  kind: "field" | "hidden" | "component";
+  /** A declared scalar field, a hidden scalar field (a due time), a container, an own monotonic component or a hidden value. */
+  kind: "field" | "hidden" | "container" | "component";
   width: number;
   offset: number;
 }
@@ -48,9 +48,14 @@ export function targetWidth(target: Target): 1 | 2 | 4 {
   return target.kind === "flag" ? 1 : target.kind === "max" ? numberWidth(target.max) : 4;
 }
 
+/** A container's bytes: its elements' bits, packed, the last byte padded with ones (tet/docs/state-layout.md#containers). */
+export function containerBytes(container: Container): number {
+  return Math.ceil(container.capacity * container.bits / 8);
+}
+
 /**
  * The layout of `game`'s state, in package order: its scalar fields in declaration order (the due times of scheduled
- * events, hidden, after them), then under a partial root the device's own monotonic components (a KeyedCounter one
+ * events, hidden, after them), its containers, then under a partial root the device's own monotonic components (a KeyedCounter one
  * u32 a slot); under a full root a class that reacts to timeline events keeps the timeline number its history holds
  * last, a hidden u16. Packed, no padding.
  */
@@ -64,6 +69,7 @@ export function layoutOf(game: NativeGame, partial: boolean): Layout {
   for (const field of game.fields) {
     add(field.name, field.name.endsWith("__due") ? "hidden" : "field", fieldWidth(field));
   }
+  for (const container of game.containers ?? []) add(container.name, "container", containerBytes(container));
   if (partial) {
     for (const index of ownComponents(game)) {
       const target = game.targets[index];

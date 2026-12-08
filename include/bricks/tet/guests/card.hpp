@@ -1,8 +1,8 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
-#include "bricks/tet/bayou/limits.hpp"
-#include "bricks/tet/bayou/types.hpp"
+#include "bricks/tet/codec.hpp"
+#include "bricks/tet/device_limits.hpp"
+#include "bricks/tet/game/types.hpp"
 #include "bricks/tet/package.hpp"
 
 #include <algorithm>

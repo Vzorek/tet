@@ -1,7 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/codec.hpp"
-#include "bricks/tet/bayou/owner_link.hpp"
+#include "bricks/tet/codec.hpp"
 
 #include <array>
 #include <cstddef>

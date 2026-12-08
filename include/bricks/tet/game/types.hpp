@@ -1,12 +1,13 @@
 #pragma once
 
-#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/device_limits.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 
@@ -48,6 +49,38 @@ constexpr bool store_value(std::span<std::uint8_t> state, Placement at, std::uin
 
     return true;
 }
+
+using FieldValue = std::uint32_t;
+
+struct FieldBounds {
+    FieldValue min = 0;
+    FieldValue max = std::numeric_limits<FieldValue>::max();
+};
+
+inline constexpr std::size_t max_random_captures = 32;
+inline constexpr std::size_t max_random_elements = 64;
+
+/**
+ * An event's capture: `count` values drawn at random, or recorded in its payload, each at the width its declared
+ * maximum needs, a device id's (2⁴⁸ − 1) six bytes (tet/docs/state-layout.md#widths).
+ */
+struct RandomCapture {
+    std::uint32_t code;
+    FieldValue min;
+    std::uint64_t max;
+    std::uint32_t count;
+    bool recorded = false;
+    std::uint16_t offset = 0; ///< A recorded capture's first byte among the event's recorded values.
+
+    constexpr std::uint8_t width() const {
+        return value_width(max);
+    }
+
+    /// Where value `element` lies among the event's recorded values.
+    constexpr Placement at(std::uint32_t element) const {
+        return {.offset = static_cast<std::uint16_t>(offset + element * width()), .width = width()};
+    }
+};
 
 struct OperationId {
     Origin origin = 0;

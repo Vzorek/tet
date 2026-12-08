@@ -1,6 +1,6 @@
-#include "support/payloads.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/node.hpp"
+#include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
@@ -35,34 +35,40 @@ struct Flash {
     }
 };
 
-/// One router's process and links, as the setup tool would write its row.
+/// One router's process and links, as the setup tool would write its row; absent keys are 0, absent links its own.
 struct RouterRow {
     std::uint64_t mac;
     std::uint32_t letter; ///< 0 = A
-    std::uint32_t links;  ///< Bit mask of linked routers, bit 0 = A.
-    std::uint32_t duration;
-    std::map<std::string, std::uint32_t> recipe{}; ///< `inBlue`, `outPurple`, ...; absent keys are 0.
+    std::array<std::uint32_t, 2> links;
+    std::map<std::string, std::uint32_t> recipe{}; ///< `in1`, `in1Amount`, `out`, ...; colours 1 = gray to 8 = green.
 };
 
-// Scalar field codes in the generated class: info sorted by name, then state sorted by name.
-constexpr std::size_t blue = 19, busy = 20, completed = 21, crashes = 22, green = 24, purple = 28;
+// Field indexes in the generated classes: info sorted by name, then state sorted by name.
+constexpr std::size_t busy = 4, completed = 5, stock1 = 14, stock2 = 15, stock_out = 16;
+constexpr std::size_t crashed = 1, load = 4;
+constexpr std::uint32_t blue = 2, purple = 3, green = 8;
 
-std::string card_written(const std::optional<std::string>& line) {
-    require(line.has_value());
-    const auto bar = line->find(" | ");
-    require(bar != std::string::npos);
-    return line->substr(bar + 3);
+/// A truck's visit log, oldest first: its ring of eight 5-bit router numbers at byte 6 (tet/docs/state-layout.md).
+std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot) {
+    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = 6, .max = 25};
+    std::vector<std::uint32_t> out;
+    for (std::size_t i = 0; i < bayou::container::size(slot.state, ring); ++i)
+        out.push_back(static_cast<std::uint32_t>(bayou::container::element(slot.state, ring, i)));
+
+    return out;
 }
 
 } // namespace
 
 /**
  * A short round of the routing game under a full root: sources A (blue) and B (green) feed factory C (blue + green
- * into purple), which feeds destination D. Trucks carry cargo as the device adapter's card text, paying one unit of
- * duty per hop; a truck arriving over a missing link crashes. D completing its process wins the round, and the root's
- * replay of every router agrees with the routers.
+ * into purple), which feeds destination D. Trucks are guests: their cargo and visit log are on their cards, a router
+ * runs their events in a visit and takes the handover as they leave. A hop costs one unit of duty; a truck arriving
+ * over a missing link crashes. D completing its process wins the round, the cargo is conserved, and the root's replay
+ * of every router agrees with the routers.
  */
 int main(int argc, char** argv) {
+    using Outcome = bayou::Host::Visit::Outcome;
     require(argc == 2);
     const auto bytes = tet::test::read_package(argv[1], "routing");
     const auto package = tet::decode_package_index(bytes);
@@ -78,38 +84,53 @@ int main(int argc, char** argv) {
         return std::uint32_t{0};
     };
 
-    constexpr std::array<const char*, 8> colours{"Gray", "Blue", "Purple", "Pink", "Red", "Orange", "Yellow", "Green"};
     const auto row = [&](const RouterRow& router) {
         tet::Setup::Entry entry{.mac = router.mac};
-        entry.values = {{.key = key("router"), .value = router.letter},
-                        {.key = key("links"), .value = router.links},
-                        {.key = key("duration"), .value = router.duration}};
+        entry.values = {{.key = key("router"), .value = router.letter}, {.key = key("duration"), .value = 2}};
 
-        for (const auto* colour : colours) {
-            for (const auto* side : {"in", "out"}) {
-                const auto name = std::string(side) + colour;
-                const auto found = router.recipe.find(name);
-                entry.values.push_back({.key = key(name), .value = found == router.recipe.end() ? 0 : found->second});
-            }
+        for (std::size_t i = 0; i < 2; ++i)
+            entry.values.push_back({.key = key("link" + std::to_string(i + 1)), .value = router.links[i]});
+
+        for (const auto* name : {"in1", "in1Amount", "in2", "in2Amount", "out", "outAmount"}) {
+            const auto found = router.recipe.find(name);
+            entry.values.push_back({.key = key(name), .value = found == router.recipe.end() ? 0 : found->second});
         }
 
         return entry;
     };
 
-    // Links A-C, B-C, C-D. The kinds of process of the kscuk_25 example round (sources, a blue + green factory, a
-    // destination), with a green source because that round has none and a destination fed by the factory.
+    // Trucks 7 (blue), 8 (green), 9 and 10 (purple) on NTAG213 cards.
+    std::map<std::uint16_t, tet::test::FakeCard> cards;
+    std::vector<tet::Setup::Card> card_rows;
+
+    for (const auto& [serial, colour] : {std::pair{7, blue}, {8, green}, {9, purple}, {10, purple}}) {
+        const auto& card = cards.try_emplace(serial, serial, 45).first->second;
+        card_rows.push_back({.match = tet::Setup::Card::uid_match,
+                             .uid = card.id(),
+                             .class_name = "truck",
+                             .values = {{.key = key("colour"), .value = colour}}});
+    }
+
+    // Links A-C, B-C, C-D, each listed at the router a truck arrives at: C lists A and B, D lists C. The kinds of
+    // process of the kscuk_25 example round (sources, a blue + green factory, a destination), with a green source
+    // because that round has none and a destination fed by the factory.
     const tet::Setup setup{
         .name = "routing",
         .revision = 1,
         .game = package.name,
-        .entries = {row({.mac = 21, .letter = 0, .links = 0b0100, .duration = 2, .recipe = {{"outBlue", 2}}}),
-                    row({.mac = 22, .letter = 1, .links = 0b0100, .duration = 2, .recipe = {{"outGreen", 2}}}),
+        .entries = {row({.mac = 21, .letter = 0, .links = {2, 0}, .recipe = {{"out", blue}, {"outAmount", 2}}}),
+                    row({.mac = 22, .letter = 1, .links = {2, 1}, .recipe = {{"out", green}, {"outAmount", 2}}}),
                     row({.mac = 23,
                          .letter = 2,
-                         .links = 0b1011,
-                         .duration = 2,
-                         .recipe = {{"inBlue", 1}, {"inGreen", 1}, {"outPurple", 2}}}),
-                    row({.mac = 24, .letter = 3, .links = 0b0100, .duration = 2, .recipe = {{"inPurple", 1}}})}};
+                         .links = {0, 1},
+                         .recipe = {{"in1", blue},
+                                    {"in1Amount", 1},
+                                    {"in2", green},
+                                    {"in2Amount", 1},
+                                    {"out", purple},
+                                    {"outAmount", 2}}}),
+                    row({.mac = 24, .letter = 3, .links = {2, 3}, .recipe = {{"in1", purple}, {"in1Amount", 1}}})},
+        .cards = card_rows};
 
     const auto directory = std::filesystem::temp_directory_path() / ("tet-routing-" + std::to_string(::getpid()));
     std::filesystem::create_directories(directory);
@@ -127,6 +148,9 @@ int main(int argc, char** argv) {
 
     auto& [a, b, c, d] = routers;
     const auto owner = [&](std::size_t router) { return tet::test::owner_of(root.device().state(), 21 + router); };
+    const auto value = [&](std::size_t router, std::size_t index) {
+        return owner_value(*routers[router], owner(router), index);
+    };
 
     // Every resident hears every other: the game's links are rules, not radio range.
     std::uint64_t now = 0;
@@ -155,6 +179,38 @@ int main(int argc, char** argv) {
         }
     };
 
+    // A tap as the reader runs it (truck-generic.ts): the first arrival that applies, the unloads, then loads while
+    // one applies. The router's onLeave settles each committed visit's handover, the last at the next poll.
+    std::uint32_t duty = 0;
+    std::map<std::uint16_t, bayou::CardImage::Slot> last; ///< Each card's state after its last committed visit.
+    const auto tap = [&](tet::test::Node& router, std::uint16_t serial) {
+        auto& card = cards.at(serial);
+        auto& slot = last[serial];
+        const auto visit = [&](const char* input) {
+            const auto result = router.visit(card, input, now);
+            if (result.outcome == Outcome::Committed)
+                slot = result.slot;
+
+            return result.outcome == Outcome::Committed;
+        };
+
+        for (const auto* arrival : {"first", "hop1", "hop2", "crash"}) {
+            const auto before = slot.state[load];
+            if (visit(arrival)) {
+                duty += std::string_view(arrival).starts_with("hop") && before > 0;
+                break;
+            }
+        }
+
+        visit("unload1");
+        visit("unload2");
+        while (visit("load")) {
+        }
+
+        run(now + 200);
+        return slot;
+    };
+
     const auto setup_id = root.library().put(tet::encode(setup));
     root.library().put(bytes);
     const auto session_id = root.create_session(setup_id, 0);
@@ -171,55 +227,67 @@ int main(int argc, char** argv) {
     for (auto& router : routers)
         require(router->problem().empty() && router->status() == tet::test::Node::Status::Loaded);
 
-    require(a->render(now) == "paused A source blue=0 idle done=0 | -");
-    require(c->render(now) == "paused C factory blue=0 purple=0 green=0 idle done=0 | -");
+    require(a->render(now) == "paused A source blue=0 idle done=0");
+    require(c->render(now) == "paused C factory blue=0 green=0 purple=0 idle done=0");
     root.start(now);
     run(now + 1000);
 
     // Source A runs its process: start on one tick, finish once two seconds of game time have passed.
-    require(a->input("tick", now) && owner_value(*a, owner(0), busy) == 1);
+    require(a->input("tick", now) && value(0, busy) == 1);
     require(!a->input("tick", now + 1000));
     run(now + 2000);
-    require(a->input("tick", now) && owner_value(*a, owner(0), blue) == 2);
+    require(a->input("tick", now) && value(0, stock_out) == 2);
 
-    // Truck 7 (blue) starts empty at A and loads both units.
-    require(a->input("card 7 blue 0 -", now));
-    require(card_written(a->render(now)) == "card 7 blue 2 A" && owner_value(*a, owner(0), blue) == 0);
+    // Truck 7 (blue) starts empty at A and loads both units, one a visit; A's onLeave gives them up.
+    auto seven = tap(*a, 7);
+    require(seven.state[load] == 2 && visits(seven) == std::vector<std::uint32_t>{0} && value(0, stock_out) == 0);
 
     // Truck 8 (green) does the same at B.
     require(b->input("tick", now));
     run(now + 2000);
-    require(b->input("tick", now) && b->input("card 8 green 0 -", now));
-    require(card_written(b->render(now)) == "card 8 green 2 B");
+    require(b->input("tick", now) && tap(*b, 8).state[load] == 2);
 
-    // At C each truck pays one unit of duty for the hop and unloads the rest. The cargo reaches the router's history
-    // only as the recorded inputs of the unload: amount, card, previous router.
-    require(c->input("card 7 blue 2 A", now) && card_written(c->render(now)) == "card 7 blue 0 C");
-    require(c->input("card 8 green 2 B", now));
-    require(owner_value(*c, owner(2), blue) == 1 && owner_value(*c, owner(2), green) == 1);
-    // Inputs in name order at their widths (a u8 amount, a u16 card, a u8 router); the game is pausable, so the u32
-    // after them is the event's creation time on the session clock.
-    const auto& unloaded = c->owner(owner(2))->operation({.origin = 1, .sequence = 1})->payload;
-    const auto created = bayou::load_value(unloaded, {.offset = 6, .width = 4});
-    require(created > 0 &&
-            unloaded == tet::test::event_payload<bayou::SessionGame::Payload>(12, {{1, 1}, {7, 2}, {0, 1}, {created}}));
+    // At C each truck pays one unit of duty for the hop and unloads the rest into the input of its colour.
+    seven = tap(*c, 7);
+    require(seven.state[load] == 0 && visits(seven) == std::vector<std::uint32_t>{0, 2});
+    require(tap(*c, 8).state[load] == 0 && value(2, stock1) == 1 && value(2, stock2) == 1);
 
-    // Factory C turns blue + green into two purple.
-    require(c->input("tick", now) && owner_value(*c, owner(2), blue) == 0);
+    // Factory C turns blue + green into two purple, which truck 9 loads.
+    require(c->input("tick", now) && value(2, stock1) == 0);
     run(now + 2000);
-    require(c->input("tick", now) && owner_value(*c, owner(2), purple) == 2);
-    require(c->input("card 9 purple 0 -", now) && card_written(c->render(now)) == "card 9 purple 2 C");
+    require(c->input("tick", now) && value(2, stock_out) == 2);
+    require(tap(*c, 9).state[load] == 2);
 
-    // Truck 10 claims to come from A, which has no link to D: it crashes and stays crashed.
-    require(d->input("card 10 purple 1 A", now) && card_written(d->render(now)) == "card 10 purple crashed");
-    require(!c->input("card 10 purple crashed", now) && owner_value(*d, owner(3), crashes) == 1);
+    // Truck 10 comes from A, which has no link to D: it crashes and stays crashed.
+    tap(*a, 10);
+    require(tap(*d, 10).state[crashed] == 1);
+    require(c->visit(cards.at(10), "first", now).outcome == Outcome::NoEvent);
 
     // Truck 9 delivers to destination D, whose completed process wins the round.
-    require(d->input("card 9 purple 2 C", now) && owner_value(*d, owner(3), purple) == 1);
+    require(tap(*d, 9).state[load] == 0 && value(3, stock1) == 1);
     require(d->input("tick", now));
     run(now + 2000);
-    require(d->input("tick", now) && owner_value(*d, owner(3), completed) == 1);
-    require(d->render(now) == "D destination purple=0 idle done=1 WON | card 9 purple 0 D");
+    require(d->input("tick", now) && value(3, completed) == 1);
+    require(d->render(now) == "D destination purple=0 idle done=1 WON");
+
+    // Truck 7 shuttles between C and A: its ring keeps its last eight routers.
+    for (int hop = 0; hop < 8; ++hop)
+        seven = tap(hop % 2 ? *c : *a, 7);
+
+    require(visits(seven) == std::vector<std::uint32_t>{0, 2, 0, 2, 0, 2, 0, 2});
+
+    // Cargo is conserved: what the processes made is in storage, on cards, paid as duty, or consumed.
+    std::uint32_t stored = 0;
+    for (std::size_t i = 0; i < routers.size(); ++i)
+        stored += value(i, stock1) + value(i, stock2) + value(i, stock_out);
+
+    std::uint32_t carried = 0;
+    for (const auto& [serial, slot] : last)
+        carried += slot.state[load];
+
+    const auto made = 2 * (value(0, completed) + value(1, completed) + value(2, completed));
+    const auto consumed = 2 * value(2, completed) + value(3, completed);
+    require(made == 6 && stored + carried + duty + consumed == made);
 
     // The root replays every router's history to the same state and commits it. Every router's global fields are
     // published in the same budget, so the root's commits take longer than 50 s to reach every router.

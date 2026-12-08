@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/game/js_game.hpp"
 
 #include <jac/machine/functionFactory.h>
 #include <jac/machine/machine.h>

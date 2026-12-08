@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bricks/tet/bayou/card.hpp"
-#include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/guests/card.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/run_control.hpp"
 
@@ -221,6 +221,9 @@ class Host {
         /// Journals a visit the card committed, at device clock `now`: the host's records and what both sent, then
         /// the visit; true once durable.
         virtual bool journal(const Visit& visit, std::uint64_t now) = 0;
+
+        /// The guest of `visit`, the last committed one, left: the host's `onLeave`, reading the card as `visit` left it.
+        virtual void leave(const Visit& visit, DeviceTime time) = 0;
     };
 
     /**
@@ -270,6 +273,10 @@ class Host {
      */
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
                 const Timeline& timeline) {
+        // A guest still entered, whose host has not seen it leave, leaves first.
+        if (active)
+            left(own, time);
+
         const auto turn = own.begin(time);
         Visit result;
         CardImage::Header header;
@@ -322,7 +329,14 @@ class Host {
         result.slot = next;
         result.number = next.events;
         result.journaled = own.journal(result, time.now);
+        m_guest = result;
         return result;
+    }
+
+    /// The guest of the last committed visit left the reader: `own`'s `onLeave` for it, once per visit.
+    void left(Own& own, DeviceTime time) {
+        if (const auto guest = std::exchange(m_guest, std::nullopt))
+            own.leave(*guest, time);
     }
 
   private:
@@ -343,6 +357,7 @@ class Host {
     std::span<const tet::Setup::Card> m_cards;
     std::uint32_t m_default = 0; ///< The class a card gets that no card row names; 0: none.
     std::vector<Hosted> m_classes;
+    std::optional<Visit> m_guest; ///< The last committed visit, until its guest leaves.
 
     static Visit::Outcome outcome(CardStore::Commit commit) {
         switch (commit) {

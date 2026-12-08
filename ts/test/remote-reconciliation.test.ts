@@ -79,6 +79,16 @@ test("ticks under always need no merge action: a refused firing does nothing", a
   assert.ok(ticks.logic.replace(/\s+/g, "").includes("n.subtract(0,1);}else{}"));
 });
 
+test("encounters under always take no merge action: a refused one does nothing", async () => {
+  const met = await build(`import { neighbor } from ${JSON.stringify(authoring)};
+    const other = neighbor(player);
+    player.onEnter("meet", other, player.state.ecto.atMost(99), player.state.ecto.add(1));
+    player.onLeave("part", other, player.state.ecto.add(1));
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
+  assert.equal(met.errors, "");
+  assert.ok(met.logic.replace(/\s+/g, "").includes("n.add(0,1);}else{}"));
+});
+
 test("duringPause is refused; a partial root takes only never", async () => {
   const paused = await build(`export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
     remoteReconciliation: "duringPause", classes: [house, player] });`);

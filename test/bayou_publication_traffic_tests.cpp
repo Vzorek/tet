@@ -1,7 +1,7 @@
 // Publication frames and the publication traffic class between residents without a history: acceptance rules,
 // keeping frames by revision, reading them at the package's layout, passing global values and environment components
 // on opaquely, refresh and capacity. Publishing a device's own history's values through Node is in node_publication_schwi_tests.
-#include "bricks/tet/bayou/publication_traffic.hpp"
+#include "bricks/tet/radio/publication_traffic.hpp"
 
 #include <algorithm>
 #include <iostream>

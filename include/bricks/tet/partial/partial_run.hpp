@@ -1,22 +1,22 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
-#include "bricks/tet/bayou/host.hpp"
-#include "bricks/tet/bayou/publication_traffic.hpp"
 #include "bricks/tet/device.hpp"
+#include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/objects.hpp"
+#include "bricks/tet/package.hpp"
 #include "bricks/tet/partial/invariants.hpp"
 #include "bricks/tet/partial/local_play.hpp"
-#include "bricks/tet/partial/roster.hpp"
-#include "bricks/tet/partial/timeline_events.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/record_uplink.hpp"
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
+#include "bricks/tet/partial/roster.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
-#include "bricks/tet/objects.hpp"
-#include "bricks/tet/package.hpp"
+#include "bricks/tet/partial/timeline_events.hpp"
+#include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/radio/publication_traffic.hpp"
 #include "bricks/tet/run.hpp"
 
 #include <algorithm>
@@ -373,20 +373,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_root->correct(device, writes, static_cast<std::uint32_t>(timeline.boundaries()));
     }
 
-    /// See `Node::visit`. A guest still entered, whose host has not seen it leave, leaves first.
+    /// See `Node::visit`.
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) override {
         if (!m_host)
             return {};
 
-        left(local_ms);
         return m_host->visit(card, input, time(local_ms), m_device.active(), *m_local, m_device.state().timeline);
     }
 
     /// The hardware reports no guest on the reader: the host's `onLeave` for the guest that entered, once the run is
     /// active (`LocalPlay::leave`).
     void left(std::uint64_t local_ms) override {
-        if (m_local && m_device.active())
-            m_local->leave(time(local_ms));
+        if (m_host && m_local && m_device.active())
+            m_host->left(*m_local, time(local_ms));
     }
 
     /// The device's own play, or null on the root and on a device without a part.

@@ -10,7 +10,7 @@ import type { NativeGame } from "../analysis/native-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
-const header = fileURLToPath(new URL("../../../include/bricks/tet/bayou/limits.hpp", import.meta.url));
+const header = fileURLToPath(new URL("../../../include/bricks/tet/device_limits.hpp", import.meta.url));
 
 test("the build's device limits are the firmware's", async () => {
   const source = await readFile(header, "utf8");

@@ -1,4 +1,4 @@
-#include "bricks/tet/bayou/setup.hpp"
+#include "bricks/tet/game/setup.hpp"
 
 #include <array>
 #include <cstdint>

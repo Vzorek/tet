@@ -21,7 +21,7 @@ export interface AdapterTables {
   className: string;
   /** By event: its code and its inputs, a 6-byte id one input like any other. */
   events: Record<string, [number, number]>;
-  /** Field name -> [native field index, 1 for a flag]. */
+  /** Field name -> [native field index, 1 for a flag]; a container's -> [its index, 2]. */
   info: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
   /** Physical field names in index order: what the poll function returns, as words. */
@@ -60,6 +60,7 @@ export function adapterTables(game: NativeGame): AdapterTables {
   for (const [index, field] of game.fields.entries()) {
     tables[field.section ?? "state"][field.name] = [index, Number(field.codecKind === "flag")];
   }
+  for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
   return tables;
 }
 
@@ -79,7 +80,16 @@ function event(name, entry) {
   };
 }
 function value(entry) {
+  if (entry[1] === 2) return container(entry[0]);
   return { get: function () { var word = read(entry[0]); return entry[1] ? word !== 0 : word; } };
+}
+function container(code) {
+  return {
+    size: function () { return read(code, 0, 0); },
+    at: function (index) { return read(code, 1, index); },
+    last: function () { return read(code, 2, 0); },
+    has: function (value) { return read(code, 3, value); }
+  };
 }
 function table(source, make) {
   var result = {};

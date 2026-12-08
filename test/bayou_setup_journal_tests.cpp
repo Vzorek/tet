@@ -1,5 +1,5 @@
 #include "bricks/tet/bayou/journal.hpp"
-#include "bricks/tet/bayou/setup.hpp"
+#include "bricks/tet/game/setup.hpp"
 
 #include <algorithm>
 #include <array>

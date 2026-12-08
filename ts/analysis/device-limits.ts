@@ -7,7 +7,7 @@ import type { RuntimePackage } from "./runtime-package.js";
 
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
- * `tet/include/bricks/tet/bayou/limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
+ * `tet/include/bricks/tet/device_limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
  * loaded at run time, so the runtime build refuses a class that a device built from that firmware would reject.
  * Sizes and reasons: tet/docs/runtime.md#device-limits.
  */
@@ -65,6 +65,7 @@ export function deviceLimitProblems(
   over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
     layouts.length ? "scalar fields (one more holds the timeline event number)" : "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
+  over(game.containers?.length ?? 0, deviceLimits.fields, "containers");
   const layout = layoutOf(game, !!partial);
   if (layout.bytes > deviceLimits.stateBytes) {
     problems.push({ message: `Class ${name}'s state takes ${layout.bytes} B; a device holds at most ${deviceLimits.stateBytes} B` });

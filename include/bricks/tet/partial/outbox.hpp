@@ -1,8 +1,8 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
-#include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/radio/uplink.hpp"
 

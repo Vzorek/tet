@@ -29,11 +29,22 @@ export type Target = FieldMetadata & {
   name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
 };
 /**
+ * A container field of a class's local state (tet/docs/state-layout.md#containers): `capacity` elements of `bits` bits,
+ * numbers or device ids in `min`..`max`, packed from index 0; the all-ones pattern marks an empty slot. A ring drops its
+ * oldest element, a stack refuses an append when full, an array is full from the start of `fill`.
+ */
+export type Container = {
+  name: string; kind: "ring" | "stack" | "array"; capacity: number; bits: number; device: boolean; min: number; max: number;
+  fill: number; node: ts.Node;
+};
+/**
  * A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field; or a device id that
- * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`).
+ * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`); or element
+ * `position` of container `container` (1-based), -1 its last, none its size.
  */
 export type Operand = {
   value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean;
+  container?: number; position?: number;
 };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
@@ -47,12 +58,16 @@ export type Operand = {
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  * `captureAtMost`: the recorded value of capture `code` is at most the operand: a physical value, fixed in the record.
  * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
+ * `container`: a test of container `code` (1-based): whether it holds the operand, or its element `index` (-1 its
+ * last; none, its size) against the operand. Past its size the guard is false.
  */
 export type Predicate = {
   name: string;
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
-    | "equal" | "differs";
+    | "equal" | "differs" | "container";
   code: number; value: number;
+  test?: "has" | "atLeast" | "atMost" | "is" | "isNot";
+  index?: number;
   valueField?: number;
   capture?: number;
   element?: number;
@@ -94,10 +109,13 @@ export type Capture = {
  * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
+ * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).
  */
 export type Action = {
   code: number;
-  kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "push" | "start";
+  kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "push" | "start"
+    | "append" | "pop" | "clear" | "put";
+  index?: number;
   value: number;
   capture?: number;
   element?: number;
@@ -246,6 +264,8 @@ export interface NativeGame {
   package?: PackageMetadata;
   fields: Field[];
   targets: Target[];
+  /** Container fields of its local state, in declaration order after its scalar fields (ABI 2 classes only). */
+  containers?: Container[];
   /** Physical state its events may read (games with a partial root). */
   physical?: PhysicalField[];
   predicates: Predicate[];
@@ -263,6 +283,9 @@ export class InvalidDefinition extends Error {
 }
 
 /** Normalize legacy single guards and scoped conjunctions. Indices are one-based. */
+/** Action kinds that write a container. */
+export const containerActions: readonly Action["kind"][] = ["append", "pop", "clear", "put"];
+
 export function operationPredicates(game: NativeGame, operation: Operation): Predicate[] {
   return (operation.predicates ?? (operation.predicate ? [operation.predicate] : []))
     .map(index => game.predicates[index - 1]);

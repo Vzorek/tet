@@ -2,7 +2,7 @@ import { dirname, resolve } from "node:path";
 import ts from "typescript";
 import { expressions } from "./expressions.js";
 import {
-  InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, containerActions, type Action, type AdapterDeclaration, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
@@ -46,8 +46,12 @@ const minGiveUpAfter = 1000;
 const maxGiveUpAfter = 3_600_000;
 /** Framework calls that are predicates, where an event takes its guard. */
 const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
+  "ContainerField.has",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
+/** A container test by the predicate it calls (tet/docs/state-layout.md#containers). */
+const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
+  "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot" };
 /** A binding's `range`, by its code in the package (`partial::Distance`). */
 const ranges = ["touch", "near", "far"] as const;
 
@@ -658,6 +662,11 @@ export function readDeviceClasses(
         if (!ts.isCallExpression(codec)) fail(input, "Declare each field with a supported codec.");
         const [scopeName, factory] = callKind(codec)?.split(".") ?? [];
         const lvar = scopeName === "environment" && (factory === "Max" || factory === "KeyedCounter");
+        if (scopeName === "local" && (factory === "ring" || factory === "stack" || factory === "array")) {
+          if (section === "info") fail(codec, "Declare containers in a device class's state.");
+          (game.containers ??= []).push(container(codec, name, factory));
+          continue;
+        }
         if (!scopes.has(scopeName) || (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar)) {
           fail(codec, "Use a scoped number, Flag, GCounter or device codec, or an environment Max or KeyedCounter.");
         }
@@ -740,6 +749,38 @@ export function readDeviceClasses(
     }
     return { definition, game };
   });
+
+  /**
+   * `local.ring|stack(capacity, element)` or `local.array(size, element, fill?)` (tet/docs/state-layout.md#containers):
+   * an element is `local.device()`, 48 bits, or `{ min, max, bits }` of at most 32 bits, by default the fewest whose
+   * all-ones pattern, the empty slot, lies above `max` (at most 32). A range that reaches the all-ones pattern is refused.
+   */
+  function container(codec: ts.CallExpression, name: string, kind: Container["kind"]): Container {
+    const [capacityNode, elementNode, fillNode] = codec.arguments;
+    if (codec.arguments.length < 2 || codec.arguments.length > (kind === "array" ? 3 : 2)) {
+      fail(codec, `local.${kind} takes a capacity and an element${kind === "array" ? ", then an optional fill value" : ""}.`);
+    }
+    const capacity = u32(capacityNode, `${kind} capacity`, 1, 255);
+    const element = expr.resolve(elementNode);
+    const device = ts.isCallExpression(element) && callKind(element) === "local.device";
+    let bits = 48;
+    let min = 0;
+    let max = maxId - 1;
+    if (!device) {
+      const range = properties(elementNode, ["min", "max", "bits"], "a container element");
+      if (!range.get("max") && !range.get("bits")) fail(elementNode, "A container element declares its max, its bits or both.");
+      min = range.get("min") ? u32(range.get("min"), "element minimum") : 0;
+      bits = range.get("bits") ? u32(range.get("bits"), "element bits", 1, 32)
+        : Math.min(32, Math.max(1, Math.ceil(Math.log2(u32(range.get("max"), "element maximum") + 2))));
+      max = range.get("max") ? u32(range.get("max"), "element maximum", min) : 2 ** bits - 2;
+      if (max >= 2 ** bits - 1) {
+        fail(elementNode, `A ${bits}-bit element holds at most ${2 ** bits - 2}: its all-ones value marks an empty slot.`, 1005);
+      }
+    }
+    if (device && fillNode) fail(fillNode, "A device array holds none at first: it takes no fill value.");
+    const fill = fillNode ? u32(fillNode, "array fill", min, max) : min;
+    return { name, kind, capacity, bits, device, min, max, fill, node: codec };
+  }
 
   /**
    * A class's physical state, in name order (tet/docs/neighborhood-interactions.md#physical-state): what its poll
@@ -1154,6 +1195,35 @@ export function readDeviceClasses(
       if (code !== undefined && game.fields[code - 1].codecKind === "device") return code;
     }
 
+    /** A container of this class's state (tet/docs/state-layout.md#containers), 1-based. */
+    function containerCode(input: ts.Expression): number | undefined {
+      const ref = fieldReference(input);
+      if (ref?.owner !== definition || ref.section !== "state") return;
+      const index = (game.containers ?? []).findIndex(item => item.name === ref.name);
+      return index < 0 ? undefined : index + 1;
+    }
+
+    function ownContainer(call: ts.CallExpression): { code: number; container: Container } {
+      const owner = memberOwner(call);
+      const code = containerCode(owner);
+      if (code === undefined) {
+        refuseForeign(call, owner, "read");
+        fail(call, "Use a container of this device class's state.");
+      }
+      return { code, container: game.containers![code - 1] };
+    }
+
+    /** `c.at(i)`, `i` a literal within its capacity, `c.last()` or `c.size()`: a container read as an operand. */
+    function containerElement(input: ts.Expression): Operand & { device: boolean } | undefined {
+      const node = expr.resolve(input);
+      const kind = ts.isCallExpression(node) ? callKind(node) : undefined;
+      if (!ts.isCallExpression(node) || !kind || !["ContainerField.at", "ContainerField.last", "ContainerField.size"].includes(kind)) return;
+      const { code, container } = ownContainer(node);
+      if (kind === "ContainerField.size") return { value: 0, container: code, device: false };
+      const position = kind === "ContainerField.last" ? -1 : u32(node.arguments[0], "element index", 0, container.capacity - 1);
+      return { value: 0, container: code, position, device: container.device };
+    }
+
     function targetCode(input: ts.Expression): number | undefined {
       const ref = fieldReference(input);
       if (ref?.section !== "state") return;
@@ -1485,6 +1555,8 @@ export function readDeviceClasses(
      * Undefined for anything else.
      */
     function idOperand(input: ts.Expression, captures: Binding | undefined): Operand | undefined {
+      const element = containerElement(input);
+      if (element) return element.device ? { value: 0, container: element.container, position: element.position } : undefined;
       const node = expr.resolve(input);
       if (!ts.isPropertyAccessExpression(node)) return;
       const owner = expr.resolve(node.expression);
@@ -1517,6 +1589,8 @@ export function readDeviceClasses(
         fail(input, "A device id is no number: it only sets or is compared with a device field.");
       }
       if (expr.literal(input) !== undefined) return { value: u32(input, "update amount") };
+      const element = containerElement(input);
+      if (element) return { value: 0, container: element.container, position: element.position };
       const node = expr.resolve(input);
       if (ts.isCallExpression(node) && callKind(node) === "CapturedList.at") {
         const slot = captureSlot(memberOwner(node), captures);
@@ -1694,6 +1768,13 @@ export function readDeviceClasses(
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
         }
+        // A container's element or size, tested as a number or device field is, or whether it holds a value.
+        const has = kind === "ContainerField.has" && ownContainer(guard);
+        const read = has ? { container: has.code, device: has.container.device, position: undefined } : containerElement(memberOwner(guard));
+        if (read) {
+          return push({ source: "container", code: read.container!, index: read.position, test: containerTests[kind],
+            ...read.device ? deviceId(guard.arguments[0], captures) : operand(guard.arguments[0], captures) });
+        }
         if (kind.startsWith("DeviceField.")) {
           const code = deviceCode(memberOwner(guard));
           if (code === undefined) {
@@ -1814,6 +1895,17 @@ export function readDeviceClasses(
           return { code: note.code, kind: "push", value: 0, args: argumentsOf(call.arguments[0], note.data, captures, "timeline event data") };
         }
       }
+      if (kind?.startsWith("ListField.") || kind === "ArrayField.set") {
+        const { code, container } = ownContainer(call);
+        const element = (input: ts.Expression | undefined) => {
+          if (!input) fail(call, "Give the element.");
+          return container.device ? deviceId(input, captures) : operand(input, captures);
+        };
+        if (kind.endsWith(".append")) return { code, kind: "append", ...element(call.arguments[0]) };
+        if (kind.endsWith(".pop") || kind.endsWith(".clear")) return { code, kind: kind.endsWith(".pop") ? "pop" : "clear", value: 0 };
+        const index = u32(call.arguments[0], "element index", 0, container.capacity - 1);
+        return { code, kind: "put", index, ...element(call.arguments[1]) };
+      }
       if (kind === "DeviceField.set" || kind === "DeviceField.clear") {
         const code = deviceCode(memberOwner(call));
         if (code === undefined || game.fields[code - 1].section !== "state") {
@@ -1861,15 +1953,13 @@ export function readDeviceClasses(
       if (kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
         const encounter = kind === "DeviceClass.onEnter" ? "enter" : "leave";
         const method = encounter === "enter" ? "onEnter" : "onLeave";
-        if (args.length < 2 || args.length > 4) {
-          fail(event, `${method} requires a name, a neighbor binding, an optional guard, an action and an optional merge action.`);
-        }
+        if (args.length < 2 || args.length > 3) fail(event, `${method} requires a name, a neighbor binding, an optional guard and an action.`);
         const bound = expr.resolve(args[0]);
         if (!ts.isCallExpression(bound) || callKind(bound) !== "neighbor") {
           fail(args[0], `Give ${method} a neighbor binding: neighbor(cls, options).`);
         }
         return args.length === 2 ? { captures: args[0], action: args[1], encounter }
-          : { captures: args[0], dependency: args[1], action: args[2], merge: args[3], encounter };
+          : { captures: args[0], dependency: args[1], action: args[2], encounter };
       }
       switch (args.length) {
         case 1: return { action: args[0] };
@@ -1962,7 +2052,7 @@ export function readDeviceClasses(
         fail(merge, "A guest's event takes no merge action: a visit is final on the card, and nothing replays it.");
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
-      } else unmerged.push({ node: event, name, game, tick: !!tickNode });
+      } else unmerged.push({ node: event, name, game, tick: !!tickNode, encounter: !!encounter });
       // Without captures an event still gets a binding of its own, which holds the physical values it reads.
       const captures: Binding = capturesNode ? binding(capturesNode, !!encounter) : { call: event, slots: new Map() };
       const { guards } = dependencies.get(name) ?? { guards: [] };
@@ -2108,7 +2198,7 @@ export function readDeviceClasses(
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
   const merges: { node: ts.Node; name: string; actions: Action[]; fields: NativeGame["fields"]; targets: Target[] }[] = [];
 
-  const unmerged: { node: ts.Node; name: string; game: NativeGame; tick: boolean }[] = [];
+  const unmerged: { node: ts.Node; name: string; game: NativeGame; tick: boolean; encounter: boolean }[] = [];
   const globalReads: ts.CallExpression[] = [];
   const lowered = games.map(({ definition, game }) => {
     game.bundleKeys = bundleKeys;
@@ -2167,8 +2257,8 @@ export function readDeviceClasses(
    * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` an
    * event's local part is final and the root judges only its global writes, so a merge action, which runs when the root
    * drops them, writes global fields only, and an event needs none. Under `"always"` the root replays whole events,
-   * local writes included, so every guarded event keeps its merge action, as before, but a tick: a refused firing does
-   * nothing.
+   * local writes included, so every guarded event keeps its merge action, as before, but a tick or an encounter
+   * (onEnter, onLeave): a refused one does nothing.
    */
   function reconciliationRules(): void {
     const error = ts.DiagnosticCategory.Error;
@@ -2177,10 +2267,11 @@ export function readDeviceClasses(
       report(globalReads[0], reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
         "its root class, whose state is the root's own play and is not published.", error);
     }
-    // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing.
+    // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing or an
+    // encounter.
     // A guest's event is final on the card under either setting: no root replays it (guests.md#guests-under-always).
-    for (const { node, name, game, tick } of unmerged) {
-      if (setting === "always" && !tick && !game.guest) {
+    for (const { node, name, game, tick, encounter } of unmerged) {
+      if (setting === "always" && !tick && !encounter && !game.guest) {
         report(node, 1003, `Event "${name}" without a merge action needs remoteReconciliation: "never" or a game with a partial root: ` +
           'under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.', error);
         continue;
@@ -2196,13 +2287,14 @@ export function readDeviceClasses(
     }
     if (setting === "always") return;
     for (const { node, name, actions, fields, targets } of merges) {
-      const local = actions.find(item => {
-        const field = item.kind === "contribute" ? targets[item.code - 1] : fields[item.code - 1];
-        return item.kind === "send" || item.kind === "push" || item.kind === "start" || field?.scope !== "global";
-      });
+      // A container is local state.
+      const field = (item: Action) => containerActions.includes(item.kind) ? undefined
+        : item.kind === "contribute" ? targets[item.code - 1] : fields[item.code - 1];
+      const local = actions.find(item =>
+        item.kind === "send" || item.kind === "push" || item.kind === "start" || field(item)?.scope !== "global");
       if (!local) continue;
-      const field = local.kind === "contribute" ? targets[local.code - 1] : fields[local.code - 1];
-      report(node, reconciliationCode, `The merge action of event "${name}" writes ${field ? `${field.scope ?? "local"} field "${field.name}"` : "outside global state"}: ` +
+      const written = field(local);
+      report(node, reconciliationCode, `The merge action of event "${name}" writes ${written ? `${written.scope ?? "local"} field "${written.name}"` : "outside global state"}: ` +
         `under remoteReconciliation: "${setting}" local effects are final, so a merge action writes global fields only.`, error);
     }
   }
