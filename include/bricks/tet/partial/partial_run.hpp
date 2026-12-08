@@ -272,7 +272,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                               reason);
     }
 
-    std::span<const std::uint8_t> view() const override {
+    std::span<const std::uint8_t> view() const noexcept override {
         if (m_local)
             return m_local->state();
 
@@ -374,7 +374,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /// See `Node::visit`. A guest still entered, whose host has not seen it leave, leaves first.
-    bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
+    bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) override {
         if (!m_host)
             return {};
 
@@ -384,7 +384,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /// The hardware reports no guest on the reader: the host's `onLeave` for the guest that entered, once the run is
     /// active (`LocalPlay::leave`).
-    void left(std::uint64_t local_ms) {
+    void left(std::uint64_t local_ms) override {
         if (m_local && m_device.active())
             m_local->leave(time(local_ms));
     }

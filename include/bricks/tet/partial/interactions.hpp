@@ -156,7 +156,8 @@ class Interactions {
     /**
      * The neighbors that entered or left a binding of an `onEnter` or `onLeave` event since the last call, in the order
      * found: a neighbor is in a binding while it is present, at most the binding's range away and its advertised values
-     * pass the binding's `where`. Each change is reported once. Call it only while the run is active: a change during a
+     * pass the binding's `where`; a neighbor of this device's own class only if its id is higher (`owns`). Each change
+     * is reported once. Call it only while the run is active: a change during a
      * pause is found at the first call after it, so a neighbor still there is entered then and nothing fires late.
      * `resumed` says the run was paused since the last call: a neighbor in a binding that left and came back meanwhile
      * is then the same visit, not a leave and an enter.
@@ -193,7 +194,7 @@ class Interactions {
                 const auto known = std::any_of(members.begin(), members.end(),
                                                [&](const Member& member) { return member.owner == neighbor.owner; });
 
-                if (known || !matches(neighbor, trigger.query, now))
+                if (known || !matches(neighbor, trigger.query, now) || !owns(neighbor))
                     continue;
 
                 members.push_back({.owner = neighbor.owner, .visit = neighbor.visit});
@@ -293,6 +294,12 @@ class Interactions {
     }
 
     /// Whether `neighbor` is in the binding `query` at `now`: of its class, present, close enough and passing `where`.
+    /// Whether this device runs the encounter with `neighbor`: of two devices of one class only the one with the lower
+    /// id does.
+    bool owns(const Neighborhood::Neighbor& neighbor) const {
+        return neighbor.class_index + 1u != m_game.class_id() || m_carrier.owner() < neighbor.owner;
+    }
+
     bool matches(const Neighborhood::Neighbor& neighbor, const bayou::NeighborQuery& query, std::uint64_t now) const {
         const auto& table = m_carrier.neighborhood();
 

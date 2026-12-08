@@ -18,8 +18,8 @@ namespace bricks::tet::bayou {
  *
  * A visit provisions a card that holds no header of this run and loads the card. For the visit's input it then runs,
  * against the card's state (a partial-root runtime class): the run's timeline events the card missed, each at its own
- * game time; the guest's `onEnter` for the host's class, the host's `onEnter` for the guest's class (on the host's
- * own play, `Own`), and the class's device adapter and logic; a transaction between the two the host's play resolves
+ * game time; the host's `onEnter` for the guest's class (on the host's own play, `Own`), and the class's device adapter
+ * and logic; a transaction between the two the host's play resolves
  * whole at once. It commits the card and only then hands the visit to the host's own play, which journals it as one
  * of its own: no later host reports it. See tet/docs/guests.md.
  */
@@ -266,7 +266,7 @@ class Host {
     /**
      * One visit in the run of `timeline`. `input` names the host's hardware event for the card's device adapter.
      * `active` false runs nothing and writes nothing but a provisioning. Whatever applied is committed: the missed
-     * timeline events and `onEnter` events also without an event, or before a refused one.
+     * timeline events and the host's `onEnter` also without an event, or before a refused one.
      */
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
                 const Timeline& timeline) {
@@ -481,8 +481,8 @@ class Host {
 
     /**
      * Runs the visit against the guest's state: the timeline events it missed, in order at their game times;
-     * the guest's `onEnter` for the host's class and the host's for the guest's; then
-     * the device adapter and the event, `refused` if it was. True if anything applied.
+     * the host's `onEnter` for the guest's class, as the host owns the visit; then the device
+     * adapter and the event, `refused` if it was. True if anything applied.
      */
     bool run(Guest& guest, const CardImage& image, const std::string& input, DeviceTime time, const Timeline& timeline,
              const Own::Turn& turn, Own& own, bool& refused) {
@@ -509,11 +509,6 @@ class Host {
                 apply(guest, *reaction, own);
 
             next.timeline = position;
-        }
-
-        if (const auto code = game.trigger(SessionGame::Encounter::Enter, m_class)) {
-            if (const auto call = game.encounter(*code, m_host, next.state, time.game, guest.reads, turn.values))
-                apply(guest, *call, own);
         }
 
         const auto entered = own.enter(guest, time);

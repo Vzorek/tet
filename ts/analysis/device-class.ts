@@ -4,7 +4,7 @@ import { expressions } from "./expressions.js";
 import {
   InvalidDefinition, type Action, type AdapterDeclaration, type Capture, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
-  type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
+  type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
 } from "./native-model.js";
 import { deviceLimits } from "./device-limits.js";
@@ -1293,8 +1293,7 @@ export function readDeviceClasses(
       const boundDefinition = expr.resolve(call.arguments[0]);
       const bound = games.find(item => item.definition === boundDefinition)?.game;
       if (!bound) fail(call.arguments[0], "Bind a device class of this package.");
-      // A visit enters both neighborhoods (guests.md): a guest binds its host, to which a visit binds
-      // it, and a host's onEnter and onLeave the guest it hosts.
+      // A visit binds a guest's event to its host, and a host's onEnter and onLeave to the guest it hosts (guests.md).
       const visiting = game.guest ? game.guest.hosts.includes(bound.classInfo!.code - 1)
         : encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
       if (game.guest && !visiting) {
@@ -1862,13 +1861,15 @@ export function readDeviceClasses(
       if (kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
         const encounter = kind === "DeviceClass.onEnter" ? "enter" : "leave";
         const method = encounter === "enter" ? "onEnter" : "onLeave";
-        if (args.length < 2 || args.length > 3) fail(event, `${method} requires a name, a neighbor binding, an optional guard and an action.`);
+        if (args.length < 2 || args.length > 4) {
+          fail(event, `${method} requires a name, a neighbor binding, an optional guard, an action and an optional merge action.`);
+        }
         const bound = expr.resolve(args[0]);
         if (!ts.isCallExpression(bound) || callKind(bound) !== "neighbor") {
           fail(args[0], `Give ${method} a neighbor binding: neighbor(cls, options).`);
         }
         return args.length === 2 ? { captures: args[0], action: args[1], encounter }
-          : { captures: args[0], dependency: args[1], action: args[2], encounter };
+          : { captures: args[0], dependency: args[1], action: args[2], merge: args[3], encounter };
       }
       switch (args.length) {
         case 1: return { action: args[0] };
@@ -1943,8 +1944,8 @@ export function readDeviceClasses(
     for (const name of names) {
       const event = events.get(name)!;
       const { captures: capturesNode, dependency, action, merge, encounter, tick: tickNode } = shapes.get(name)!;
-      if (encounter === "leave" && game.guest) {
-        fail(event, "A guest class has no onLeave: the guest is gone when its host notices it leave.");
+      if (encounter && game.guest) {
+        fail(event, "A guest class has no onEnter or onLeave: its host owns the visit, and starts a transaction to change the guest.");
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
       if (!capturesNode && !dependency && !merge) {
@@ -1957,6 +1958,8 @@ export function readDeviceClasses(
       if (eventContext === "root") {
         // Root state is not a history in either kind of game: nothing is merged later.
         if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
+      } else if (merge && game.guest) {
+        fail(merge, "A guest's event takes no merge action: a visit is final on the card, and nothing replays it.");
       } else if (merge) {
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
       } else unmerged.push({ node: event, name, game, tick: !!tickNode });
@@ -2123,6 +2126,18 @@ export function readDeviceClasses(
     return game;
   });
 
+  // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
+  // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides.
+  const owns = (item: Operation) => !item.encounter && !item.tick ? []
+    : (item.captures ?? []).flatMap(slot => slot.observe?.kind === "neighbor" ? [slot.observe.code] : []);
+  for (const [code, game] of lowered.entries()) {
+    for (const item of game.operations) {
+      const other = owns(item).find(other => other !== code && lowered[other].operations.some(back => owns(back).includes(code)));
+      if (other !== undefined) fail(item.sourceNode, `Classes "${game.classInfo!.name}" and "${lowered[other].classInfo!.name}" ` +
+        "both bind each other in onEnter, onLeave or a tick: one class owns their relationship, and starts a transaction when both sides change.");
+    }
+  }
+
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
   // for a full root (tet/docs/partial-root-games.md step 7).
   metadata.kind = classify();
@@ -2162,15 +2177,10 @@ export function readDeviceClasses(
       report(globalReads[0], reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
         "its root class, whose state is the root's own play and is not published.", error);
     }
-    // A visit's event is final on the card: the root takes its result from the host's record and replays nothing.
-    const guest = lowered.find(game => game.guest);
-    if (guest && setting === "always") {
-      report(reconciliationNode ?? definitions[0], reconciliationCode, `Guest class "${guest.classInfo?.name}" needs ` +
-        'remoteReconciliation: "never": a visit is final on the card, and the root replays no visit.', error);
-    }
     // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing.
+    // A guest's event is final on the card under either setting: no root replays it (guests.md#guests-under-always).
     for (const { node, name, game, tick } of unmerged) {
-      if (setting === "always" && !tick) {
+      if (setting === "always" && !tick && !game.guest) {
         report(node, 1003, `Event "${name}" without a merge action needs remoteReconciliation: "never" or a game with a partial root: ` +
           'under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.', error);
         continue;

@@ -833,17 +833,20 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * An event the runtime makes when a neighbor matching `binding` enters this device's neighborhood: is first heard, or
    * heard again after leaving, and is within the binding's range with values that pass its `where` (or later comes within
    * them). Its binding is that neighbor. Like any event it is journaled with what it reads and refused while the run is
-   * paused; a neighbor still there when the run resumes enters then. Games with a partial root only.
+   * paused; a neighbor still there when the run resumes enters then. The class whose onEnter, onLeave or tick binds a
+   * class owns the pair; the other may not bind it back in them, but may start a transaction from its own events. Of
+   * two devices of one class only the lower id runs it. A guest has none. Under remoteReconciliation "always"
+   * it needs a merge action, which the root runs when it refuses the event.
    */
   onEnter(event: string, binding: Neighbor<any>, action: Action): void;
-  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
+  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action, merge?: Action): void;
   /**
    * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
    * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, with the values it advertised
-   * last. A guest class has none: the guest is gone when its host notices.
+   * last. Owned as `onEnter` is; a guest class has none.
    */
   onLeave(event: string, binding: Neighbor<any>, action: Action): void;
-  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
+  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action, merge?: Action): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
   /**
@@ -857,7 +860,8 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * (games with a partial root). `period` is a build-time constant of at least one second. Its captures may be a
    * neighbor binding, bound to the nearest match at each firing, or recorded reads, never device adapter inputs. A firing whose guard is false is not journaled and is tried again at the next period. Nothing
    * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
-   * made up: it fires next at the first period after it boots.
+   * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
+   * does.
    */
   tick(event: string, period: number, dependency: Predicate, action: Action, options?: TickOptions): void;
   tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: Action,

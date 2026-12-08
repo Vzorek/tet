@@ -33,9 +33,8 @@ export const truck = new DeviceClass("truck", {
     shifts: local.number({ min: 0, max: 255 }, 0),
     last: local.number({ min: 0, max: 255 }, 0), // the last shift's number
     rests: local.number({ min: 0, max: 255 }, 0),
-    arrivals: local.number({ min: 0, max: 255 }, 0),
     wares: local.number({ min: 0, max: 20 }, 0),
-    watched: local.number({ min: 0, max: 20 }, 0), // the cargo of the truck before it at the box it last arrived at
+    watched: local.number({ min: 0, max: 20 }, 0), // its box's seen at its last inspection
     visits: local.GCounter(),
   }),
 }, { guest: { hosts: ["box"] } });
@@ -52,15 +51,13 @@ truck.registerEvent("unload", unload, truck.state.cargo.atLeast(unload.amount),
   sequence(truck.state.cargo.subtract(unload.amount), truck.state.delivered.add(unload.amount)));
 
 truck.registerEvent("visit", truck.state.visits.add(1));
-truck.registerEvent("inspect", truck.state.inspections.atLeast(0), truck.state.inspections.add(1));
-
-// A visit enters each side's neighborhood: the truck counts its arrivals and reads the cargo the box saw last, the box
-// counts its trucks and their cargo; the box counts them leaving when its reader empties, and the cargo they leave
-// with. A truck applies the shifts it missed, each scheduling a rest from its own game time, which a card never
-// reaches: the pending time shows when the last shift applied.
+// An inspection reads the cargo its box saw last.
 const host = neighbor(box);
-truck.onEnter("arrive", host, truck.state.arrivals.atMost(254),
-  sequence(truck.state.arrivals.add(1), truck.state.watched.set(host.state.seen)));
+truck.registerEvent("inspect", host, present(host),
+  sequence(truck.state.inspections.add(1), truck.state.watched.set(host.state.seen)));
+
+// The box owns a visit: it counts its trucks and their cargo as they dock and leave. A truck applies the shifts it
+// missed, each scheduling a rest that a card never reaches: the pending time shows when the last shift applied.
 const guest = neighbor(truck);
 // Wares change hands within a visit, each trade whole (tet/docs/guests.md): a box takes a ware from each truck that docks,
 // and a truck buys one from the box it visits.

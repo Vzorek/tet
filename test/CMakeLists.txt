@@ -316,6 +316,14 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources} ../ts/native/card-trucks-partial/game.ts
             ../ts/native/card-trucks/box-reader.ts ../ts/native/card-trucks/truck-reader.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks-always/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/card-trucks-always/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/trucks-always
+        DEPENDS bayou_game_package ${bayou_build_sources} ../ts/native/card-trucks-always/game.ts
+            ../ts/native/card-trucks/box-reader.ts ../ts/native/card-trucks-always/truck-reader.ts
+            ../ts/native/card-trucks/office-laptop.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/publications/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/publications/tsconfig.json
@@ -415,7 +423,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
-        ${BAYOU_JS_DIR}/trucks-partial/package.bin
+        ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/ghostbuster/package.bin

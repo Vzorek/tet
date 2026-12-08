@@ -158,7 +158,8 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     // Capacity errors share GAME1005 with the package index limits.
     const layouts = games.map(cardLayout);
     const requests = games.flatMap(g => g.requests ?? []);
-    const onPartial = (g: Game) => local || isRootClass(g);
+    // The root class and guest classes run the partial-root runtime in every package: on the root, and on a visit's host.
+    const onPartial = (g: Game) => local || isRootClass(g) || !!g.guest;
     const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
       ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
     if (limits.length) {

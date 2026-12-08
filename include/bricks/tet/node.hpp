@@ -310,6 +310,8 @@ class Node {
 
         bool applied = false;
         guard([&] { applied = m_run->input(hardware_event, local_ms); });
+        // An input may change what the renderer reads outside the state, its adapter module's variables.
+        m_shown.reset();
 
         if (applied)
             ++_events;
@@ -371,8 +373,8 @@ class Node {
             guard([&] { m_run->poll(local_ms); });
 
         // A guest that entered has left once the reader reports none: its host's `onLeave` (tet/docs/guests.md).
-        if (m_partial && !m_hardware.guest())
-            guard([&] { m_partial->left(local_ms); });
+        if (m_run && !m_hardware.guest())
+            guard([&] { m_run->left(local_ms); });
 
         m_airtime.poll(local_ms);
     }
@@ -388,6 +390,7 @@ class Node {
         if (const auto failed = error()) {
             m_hardware.error(*failed);
             m_shown.reset();
+            m_done = false;
             return;
         }
 
@@ -399,7 +402,7 @@ class Node {
      * @brief Run one visit of a card to this host: the card's class executes `input` against the card's state.
      *
      * While paused no event runs; a card is still provisioned. In labelling mode the card's persistent page is written
-     * instead, and no game runs. Guests play only in games of package ABI 2 (`PartialRun`). See tet/docs/guests.md.
+     * instead, and no game runs. Both runs host guests (`Run::visit`). See tet/docs/guests.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         auto result = m_label ? write_label(card) : bayou::Host::Visit{};
@@ -407,8 +410,8 @@ class Node {
         if (!m_label) {
             load();
 
-            if (m_partial)
-                guard([&] { result = m_partial->visit(card, input, local_ms); });
+            if (m_run)
+                guard([&] { result = m_run->visit(card, input, local_ms); });
         }
 
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
@@ -665,9 +668,9 @@ class Node {
     std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
     bool m_done = false;            ///< A visit finished since the last render: the next is `RenderReason::GuestDone`.
 
-    /// What the renderer read when it last ran, for `due`; none before the first and after a hard error.
+    /// What the renderer read when it last ran, for `due`; none before the first, after an input, a hard error or a new
+    /// run.
     struct Shown {
-        const Run* run = nullptr;
         bool paused = false;
         std::optional<Guest> guest;
         std::vector<std::uint8_t> view;
@@ -707,21 +710,17 @@ class Node {
      */
     std::optional<RenderReason> due(std::uint64_t local_ms) {
         const auto view = m_run ? m_run->view() : std::span<const std::uint8_t>{};
+
         const auto paused = !m_device.active();
         const auto guest = this->guest();
-        const auto changed = !m_shown || m_shown->run != m_run.get() || m_shown->paused != paused ||
-                             m_shown->guest != guest || !std::ranges::equal(m_shown->view, view);
+        const auto changed = !m_shown || m_shown->paused != paused || m_shown->guest != guest ||
+                             !std::ranges::equal(m_shown->view, view);
         const auto done = std::exchange(m_done, false);
 
         if (!done && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
             return std::nullopt;
 
-        auto& shown = m_shown ? *m_shown : m_shown.emplace();
-        shown.run = m_run.get();
-        shown.paused = paused;
-        shown.guest = guest;
-        shown.view.assign(view.begin(), view.end());
-        shown.at = local_ms;
+        m_shown = Shown{.paused = paused, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
         return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
     }
 
@@ -936,6 +935,7 @@ class Node {
         m_full = nullptr;
         m_partial = nullptr;
         m_run.reset();
+        m_shown.reset();
     }
 
     /// A command goes out at once, if a token is free; nothing else is sent outside `poll`.

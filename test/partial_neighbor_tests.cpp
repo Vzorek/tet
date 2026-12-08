@@ -6,6 +6,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/interactions.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
 #include "bricks/tet/partial/outbox.hpp"
@@ -404,6 +405,30 @@ void device_ids(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
 
 } // namespace
 
+/**
+ * Two chargers meet: of two devices of one class only the lower id runs the encounter,
+ * so charger 3's `greet` binds charger 4 and charger 4's never binds 3: the meeting counts once.
+ */
+void lower_id_owns(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    const auto entered = [&](bricks::tet::DeviceId self, bricks::tet::DeviceId other) {
+        const auto game = load();
+        Setup setup;
+        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, setup, {},
+                                      partial::StateCarrier::Plan{.neighbors = chargers()});
+        carrier.open(5, self);
+        partial::Interactions interactions(*game, carrier);
+        partial::StateFrame frame{.run = 5, .owner = other, .sequence = 1};
+        frame.advertise(beacon(10, 1));
+        Bytes bytes(tet::frame_bytes);
+        bytes.resize(*frame.write(bytes, carrier.lvars().widths()));
+        require(carrier.receive(other, bytes, 1000, -32), "a state frame");
+        return interactions.meet(1000, false).size();
+    };
+
+    require(entered(3, 4) == 1, "the lower id greets");
+    require(entered(4, 3) == 0, "the higher id does not");
+}
+
 int main(int argc, char** argv) {
     require(argc == 2, "usage: partial_neighbor_tests <charging/package.bin>");
     nearest();
@@ -424,5 +449,11 @@ int main(int argc, char** argv) {
     entering_and_leaving(load);
     bindings(load);
     device_ids(load);
+    lower_id_owns([&] {
+        const auto class_index = *index.find_class("charger");
+        return bayou::load_class<bayou::SessionGame>(index, library.package_code(id), class_index,
+                                                     index.adapter_range(class_index, "generic"),
+                                                     bayou::SessionGame::arena_bytes);
+    });
     std::cout << "neighbor bindings, stale reads, entering and leaving passed\n";
 }

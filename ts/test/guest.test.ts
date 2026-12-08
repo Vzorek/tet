@@ -90,10 +90,14 @@ test("the build refuses guest classes that do not fit a card or a host", async (
   await refused(truck(cargo, loadEvent, `{ hosts: ["ghost"] }`), /host "ghost" is not a device class/);
   await refused(truck(cargo, loadEvent, `{ hosts: ["truck"] }`), /host "truck" is itself a guest class/);
   await refused(truck(cargo, loadEvent, `{ hosts: [] }`), /at least one host class/);
-  await refused(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"full", remoteReconciliation: "always"`),
-    /Guest class "truck" needs remoteReconciliation: "never"/);
-  // Under either kind of root in the default mode a guest class builds.
+  // Under either kind of root, and under "always", a guest class builds; its events take no merge
+  // action, as no root replays a visit.
   assert.ok((await build(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"partial"`))).bytes);
+  const always = `"full", remoteReconciliation: "always"`;
+  const alwaysBuilt = await build(truck(cargo, loadEvent, `{ hosts: ["box"] }`, always));
+  assert.ok(alwaysBuilt.bytes, alwaysBuilt.report);
+  await refused(truck(cargo, loadEvent.replace("loaded);", "loaded, loaded);"), `{ hosts: ["box"] }`, always),
+    /A guest's event takes no merge action/);
   await refused(truck(`score: global.number(0)`, ""), /is global; a guest has no radio/);
 });
 

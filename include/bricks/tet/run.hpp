@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/bayou/host.hpp"
 #include "bricks/tet/hardware.hpp"
 
 #include <cstdint>
@@ -46,8 +47,16 @@ class Run {
     virtual std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
                                               RenderReason reason) = 0;
 
-    /// The state the renderer reads, for `Node` to tell when it changed.
-    virtual std::span<const std::uint8_t> view() const = 0;
+    /// One visit of a card to this host (`Node::visit`); a run that hosts no guest class reads nothing.
+    virtual bayou::Host::Visit visit(bayou::CardSession&, const std::string&, std::uint64_t) {
+        return {};
+    }
+
+    /// The hardware reports no guest on the reader: the host's `onLeave` for the guest that entered, if any.
+    virtual void left(std::uint64_t) {}
+
+    /// The state the renderer reads, for `Node` to tell when it changed: held state, so it cannot fail.
+    virtual std::span<const std::uint8_t> view() const noexcept = 0;
 
     /// The hard error that stops this run, if any; `problem` says why.
     virtual std::optional<Error> error() const = 0;

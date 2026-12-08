@@ -41,7 +41,7 @@ struct RootSessionServices {
 
 /**
  * @brief A full-root run of a game under `remoteReconciliation: "always"`, played through Bayou owner histories:
- * routing, relays and publications. Guest classes run only in games in the default mode (`partial::PartialRun`).
+ * routing, relays and publications. A host's visits keep its half in its own history (`Hosting`, tet/docs/guests.md).
  *
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
  * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
@@ -197,7 +197,23 @@ class FullRun final : public Run {
         return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest, reason) : std::nullopt;
     }
 
-    std::span<const std::uint8_t> view() const override {
+    /// See `Node::visit`. A guest still entered, whose host has not seen it leave, leaves first.
+    bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) override {
+        if (!m_host || !m_local)
+            return {};
+
+        left(local_ms);
+        return m_host->visit(card, input, device_time(local_ms), m_device.active(), m_hosting,
+                             m_device.state().timeline);
+    }
+
+    /// The host's `onLeave` for the guest that entered, once the run is active (`Hosting::leave`).
+    void left(std::uint64_t local_ms) override {
+        if (m_host && m_local && m_device.active())
+            m_hosting.leave(device_time(local_ms));
+    }
+
+    std::span<const std::uint8_t> view() const noexcept override {
         if (m_root)
             return m_root->state();
 
@@ -262,6 +278,11 @@ class FullRun final : public Run {
     const bayou::SessionReplica* owner(std::uint32_t id) const {
         const auto* history = m_histories.find(id);
         return history ? &history->replica() : nullptr;
+    }
+
+    /// This device's own history, or null without a part.
+    const bayou::SessionReplica* own() const {
+        return m_local ? &m_local->replica() : nullptr;
     }
 
     /// The logic of owner `id`'s history, which reads its views (`SessionGame::value`).
@@ -340,6 +361,116 @@ class FullRun final : public Run {
 
     using Period = std::span<const std::pair<std::uint64_t, std::size_t>>;
 
+    /**
+     * This host's own play in a visit (tet/docs/guests.md#guests-under-always): its `onEnter` for the guest, kept until
+     * the card commits and then submitted to its own history like any of its events, so the root replays it and may
+     * refuse it; its `onLeave` once the guest left. The guest's half is final on the card: no `V` record, and the root
+     * keeps no view of a card.
+     */
+    class Hosting final : public bayou::Host::Own {
+      public:
+        explicit Hosting(FullRun& run) : m_run(run) {}
+
+        Turn begin(bayou::DeviceTime time) override {
+            m_enter.reset();
+            m_run.live(time);
+            return {.reads = *m_run.m_live, .values = m_values};
+        }
+
+        std::uint64_t value(std::uint32_t code, std::uint32_t absent) const override {
+            return bayou::Host::Visiting::value(*m_run.m_game, m_enter ? m_entered : m_run.m_local->replica().view(),
+                                                code, absent);
+        }
+
+        /// The build refuses a guest's requests and transactions under "always": a run with either is refused.
+        bool take(const bayou::Host::Held& sent, bayou::Host::Guest&) override {
+            return sent.requests.empty() && sent.starts.empty();
+        }
+
+        /// The `onEnter` for `guest`, kept for `journal`, its result on the history's view kept for the guest's reads
+        /// (`value`). Its merge action runs only if the root refuses it at commit.
+        bool enter(bayou::Host::Guest& guest, bayou::DeviceTime time) override {
+            auto& game = *m_run.m_game;
+            const auto& view = m_run.m_local->replica().view();
+            const auto code = game.trigger(bayou::SessionGame::Encounter::Enter, guest.class_index);
+            std::optional<bayou::SessionGame::Payload> payload;
+
+            try {
+                payload = code ? game.encounter(*code, guest.card, view, time.game, guest.host_reads) : std::nullopt;
+            } catch (const std::runtime_error&) {
+                return false; // A failed poll: not made.
+            }
+
+            if (!payload)
+                return false;
+
+            const auto owner = static_cast<DeviceId>(m_run.m_local_owner);
+            const bayou::ExecutionContext context{.epoch = static_cast<std::uint32_t>(m_run.m_device.state().run),
+                                                  .origin_identity = owner,
+                                                  .owner_identity = game.owner_scoped() ? owner : 0};
+            const auto recorded = game.record(*payload, time.game, m_run.m_device.time(time.now));
+            auto app = game.application();
+            m_entered = view;
+
+            // Refused like any of its events, which the history rejects at submission when their guard fails.
+            if (!app.check(m_entered, recorded, context))
+                return false;
+
+            app.apply(m_entered, recorded, context);
+            m_enter = Entered{.payload = *payload, .game_time = time.game};
+            return true;
+        }
+
+        /// Submits the kept `onEnter`; the guest is then in this host's neighborhood until `leave`.
+        bool journal(const bayou::Host::Visit& visit, std::uint64_t now) override {
+            m_guest = visit;
+
+            if (!m_enter)
+                return true;
+
+            const auto entered = *std::exchange(m_enter, std::nullopt);
+            return m_run.m_local->submit(entered.payload, m_run.m_device.time(now), entered.game_time) ==
+                   bayou::Result::Applied;
+        }
+
+        /// The guest of the last committed visit left: the `onLeave` for its class, reading its values as the visit
+        /// left them on the card. Once per visit.
+        void leave(bayou::DeviceTime time) {
+            if (!m_guest)
+                return;
+
+            const auto guest = *std::exchange(m_guest, std::nullopt);
+            auto& game = *m_run.m_game;
+            const auto code = game.trigger(bayou::SessionGame::Encounter::Leave, guest.class_id - 1);
+            m_run.live(time);
+            const bayou::Host::Visiting reads(*m_run.m_live, guest.card_id, guest.class_id - 1, *guest.game,
+                                              guest.slot.state);
+
+            try {
+                const auto payload =
+                    code ? game.encounter(*code, guest.card_id, m_run.m_local->replica().view(), time.game, reads)
+                         : std::nullopt;
+
+                if (payload)
+                    m_run.m_local->submit(*payload, m_run.m_device.time(time.now), time.game);
+            } catch (const std::runtime_error&) {
+                // A failed poll: not made.
+            }
+        }
+
+      private:
+        struct Entered {
+            bayou::SessionGame::Payload payload;
+            std::uint32_t game_time;
+        };
+
+        FullRun& m_run;
+        std::optional<Entered> m_enter;
+        bayou::SessionGame::State m_entered{};
+        std::optional<bayou::Host::Visit> m_guest; ///< The last committed visit, until its guest leaves.
+        std::array<std::uint8_t, bayou::SessionGame::max_record_bytes> m_values{};
+    };
+
     /// The root class reads no neighborhood values and has none (scope rule), so its carrier knows no owners, hears
     /// no class and advertises nothing.
     class NoNeighbours final : public partial::StateCarrier::Directory {
@@ -397,6 +528,8 @@ class FullRun final : public Run {
     bool m_neighbors_attached = false;
     std::unique_ptr<partial::Interactions> m_interactions;
     std::unique_ptr<partial::Interactions::Live> m_live;
+    std::unique_ptr<bayou::Host> m_host; ///< The guest classes this device hosts, reading `m_setup`'s card rows.
+    Hosting m_hosting{*this};
     bool m_paused = false; ///< Whether the run was paused at the last `interact`.
     std::uint64_t m_now =
         0; ///< Local time of the poll or frame being handled: a timeline event applied then is stamped with it.
@@ -584,7 +717,7 @@ class FullRun final : public Run {
             bayou::LoadedGames<>::Selection replayed;
 
             for (std::size_t i = 0; i < index.classes.size(); ++i)
-                replayed.set(i, !index.classes[i].singleton);
+                replayed.set(i, !index.classes[i].singleton && !index.classes[i].guest);
 
             const auto& limits = m_services.memory;
             const auto engines = replayed.count() + (own ? 1 : 0);
@@ -788,6 +921,12 @@ class FullRun final : public Run {
         m_interactions->sensors = &m_sensors;
         m_interactions->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
         m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
+        auto host = std::make_unique<bayou::Host>(index, m_library.package_code(m_package), own_class,
+                                                  m_resident.device_type, bayou::CardStore::run_tag(control.session, control.run),
+                                                  m_resident.mac, m_setup->cards);
+
+        if (!host->empty())
+            m_host = std::move(host);
     }
 
     /// Sets the device time of what the class reads next.

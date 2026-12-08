@@ -20,8 +20,11 @@ export const charger = new DeviceClass("charger", {
     open: neighborhood.number({ min: 0, max: 1 }, 1),
     level: neighborhood.number({ min: 0, max: 100 }, 10), // charge one draw gives
     warden: neighborhood.device(), // the charger itself, once it guards
+    welcomed: local.number({ min: 0, max: 1000 }, 0), // chargers that came near, counted by the lower id of each pair
   }),
 });
+charger.onEnter("greet", neighbor(charger, { range: "near" }), charger.state.welcomed.atMost(999),
+  charger.state.welcomed.add(1));
 charger.registerEvent("guard", charger.state.warden.absent(), charger.state.warden.set(self.id));
 charger.registerEvent("close", charger.state.open.atLeast(1), charger.state.open.set(0));
 charger.registerEvent("open", charger.state.open.atMost(0), charger.state.open.set(1));

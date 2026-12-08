@@ -3,10 +3,10 @@
 Trucks are guest classes on NFC cards that boxes host; a box runs a truck's events
 against the state on its card and journals them as its own
 ([guests](../../../docs/guests.md)). An office is the root's class; its laptop's "shift"
-button pushes a timeline event, which each truck applies at its next visit. A visit enters
-both neighborhoods: the truck counts its arrivals and reads the cargo its box noted last, the
-box counts its trucks and notes their cargo, and counts them leaving when its reader empties,
-noting the cargo they leave with.
+button pushes a timeline event, which each truck applies at its next visit. The box owns the
+visit: it counts its trucks and notes their cargo, and counts them leaving when its reader
+empties, noting the cargo they leave with. A truck's inspection reads the cargo its box noted
+last.
 Wares change hands within a visit, each trade whole: a truck's "buy" takes a ware from its
 box, and a box takes a ware from each truck that docks with one.
 

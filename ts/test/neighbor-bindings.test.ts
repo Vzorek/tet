@@ -147,26 +147,49 @@ player.onEnter("arrive", ch, player.state.charge.add(1));`), /not assignable to 
 player.registerEvent("x", c, c.n.heardWithin(1000), player.state.charge.add(1));`), /Property 'heardWithin' does not exist/);
 });
 
-test("a guest class has no onLeave, and binds and is bound only in a visit", async () => {
+test("a guest class has no onEnter or onLeave, and binds and is bound only in a visit", async () => {
   const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
   n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
 ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
   const errors = async (body: string) => (await read(guest(body))).errors.join("\n");
-  assert.match(await errors(`card.onLeave("gone", neighbor(charger), card.state.n.set(1));`),
-    /A guest class has no onLeave: the guest is gone when its host notices it leave/);
-  // A visit enters both neighborhoods: the guest's onEnter binds its host, the host's onEnter and onLeave the guest.
-  assert.deepEqual(await errors(`card.onEnter("came", neighbor(charger), card.state.n.set(1));
-charger.onEnter("in", neighbor(card), charger.state.open.set(1));
+  // The host owns the visit: only its onEnter and onLeave bind the guest.
+  for (const method of ["onEnter", "onLeave"]) {
+    assert.match(await errors(`card.${method}("x", neighbor(charger), card.state.n.set(1));`),
+      /A guest class has no onEnter or onLeave: its host owns the visit/);
+  }
+  assert.deepEqual(await errors(`charger.onEnter("in", neighbor(card), charger.state.open.set(1));
 charger.onLeave("out", neighbor(card), charger.state.open.set(0));`), "");
-  assert.match(await errors(`card.onEnter("came", neighbor(player), card.state.n.set(1));`), /it binds only its host/);
-  // A guest reads its host's neighborhood values, but a visit binds the host: no where.
+  // A guest's event reads its host's neighborhood values, but a visit binds the host: no where.
   assert.deepEqual(await errors(`const host = neighbor(charger);
-card.onEnter("came", host, card.state.n.set(host.state.open));`), "");
-  assert.match(await errors(`card.onEnter("came", neighbor(charger, { where: charger.state.open.atLeast(1) }), card.state.n.set(1));`),
-    /binding has no where/);
+card.registerEvent("came", host, present(host), card.state.n.set(host.state.open));`), "");
+  assert.match(await errors(`const host = neighbor(charger, { where: charger.state.open.atLeast(1) });
+card.registerEvent("came", host, present(host), card.state.n.set(1));`), /binding has no where/);
+  assert.match(await errors(`const p = neighbor(player);
+card.registerEvent("came", p, present(p), card.state.n.set(1));`), /it binds only its host/);
   assert.match(await errors(`const c = neighbor(card);
 player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class is bound only by its host's onEnter/);
   assert.match(await errors(`player.onEnter("x", neighbor(card), player.state.charge.add(1));`), /bound only by its host's/);
+});
+
+test("one class owns a pair's relationship: both binding each other in onEnter, onLeave or a tick is refused", async () => {
+  // The class declares it, a capturing tick too.
+  const owners = {
+    onEnter: (cls: string, other: string) => `${cls}.onEnter("in", neighbor(${other}), ${cls}.state.${cls === "player" ? "charge.add(1)" : "open.set(1)"});`,
+    onLeave: (cls: string, other: string) => `${cls}.onLeave("out", neighbor(${other}), ${cls}.state.${cls === "player" ? "charge.add(1)" : "open.set(0)"});`,
+    tick: (cls: string, other: string) => `const ${cls}Sees = neighbor(${other});
+${cls}.tick("look", 1000, ${cls}Sees, present(${cls}Sees), ${cls}.state.${cls === "player" ? "charge.add(1)" : "open.set(1)"});`,
+  };
+  for (const [first, player] of Object.entries(owners)) {
+    for (const [second, charger] of Object.entries(owners)) {
+      assert.match(await refused(`${player("player", "charger")}\n${charger("charger", "player")}`),
+        /Classes "charger" and "player" both bind each other in onEnter, onLeave or a tick: one class owns their relationship/,
+        `${first} and ${second}`);
+    }
+  }
+  // One side alone, and a class meeting its own class (both sides run), build.
+  assert.deepEqual((await read(game(`${owners.tick("player", "charger")}
+player.onEnter("meet", neighbor(player), player.state.charge.add(1));
+charger.onEnter("peer", neighbor(charger), charger.state.open.set(1));`))).errors, []);
 });
 
 test("the frame-size check counts a binding's words", async () => {

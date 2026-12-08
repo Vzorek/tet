@@ -268,9 +268,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
      * run's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
      * local or neighborhood LVar, goes to it; an environment Flag or Max goes into the root's LVar table at the value's
      * next generation, and gossip spreads it. It is journaled as one `X` record before it is sent. Returns its number.
-     * @throws std::invalid_argument If no device of the run has that id, a write names no such value of its class, a
-     * value is out of its range, an environment counter is named, or an environment value was corrected 127 times
-     * already in the run.
+     * @throws std::invalid_argument If no device of the run has that id, it is a guest,
+     * a write names no such value of its class, a value is out of its range, an environment
+     * counter is named, or an environment value was corrected 127 times already in the run.
      * @throws std::runtime_error If the journal is full.
      */
     std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes, std::uint32_t pause) {
@@ -278,6 +278,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
         if (!target)
             throw std::invalid_argument("no device of the run has that id");
+
+        if (target->owner == 0)
+            throw std::invalid_argument("a guest is not corrected");
 
         if (writes.empty() || writes.size() > Correction::max_writes)
             throw std::invalid_argument("a correction sets 1 to 16 values");

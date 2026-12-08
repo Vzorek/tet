@@ -2680,17 +2680,18 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    // The root class of a game with a full root runs the partial-root runtime on the root (`partial::RootPlay`): only
-    // the singleton may.
-    const auto root_class = index.execution == PackageIndex::Execution::BayouJs && index.classes[class_index].singleton &&
-                            game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial);
+    // In a game with a full root under "always" the root class runs the partial-root runtime on the root
+    // (`partial::RootPlay`), and a guest class on its host (`Host`): only they may.
+    const auto& entry = index.classes[class_index];
+    const auto partial_class = index.execution == PackageIndex::Execution::BayouJs && (entry.singleton || entry.guest) &&
+                               game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial);
 
-    if (game->abi() != static_cast<std::uint32_t>(index.execution) && !root_class)
+    if (game->abi() != static_cast<std::uint32_t>(index.execution) && !partial_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
     // A pausable game's events record when they were made, so an authority can skip those made while paused. A game
     // with a partial root is never pausable: its runtime refuses input while paused and keeps every event.
-    if (index.allow_pause && !root_class) {
+    if (index.allow_pause && !partial_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 

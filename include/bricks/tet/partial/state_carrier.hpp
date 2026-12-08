@@ -185,6 +185,11 @@ class StateCarrier final : public Airtime::Source {
         return m_lvars;
     }
 
+    /// The resident this carrier carries for, as `open` named it.
+    DeviceId owner() const {
+        return m_owner;
+    }
+
     const Neighborhood& neighborhood() const {
         return m_neighborhood;
     }
