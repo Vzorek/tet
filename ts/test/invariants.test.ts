@@ -41,21 +41,23 @@ async function build(source: string, root = "full") {
   }
 }
 
-/** Runs the bundle over rows `[class index, id, ecto, score, seen, token]` (fields in name order). */
-function check(bundle: string, rows: number[][], start: number[][] = rows): unknown {
-  let registered: { names: string[]; check: (view: number) => unknown } | undefined;
-  const api = {
-    register: (names: string[], fn: (view: number) => unknown) => { registered = { names, check: fn }; },
-    rows: (view: number) => view === 2 ? start : rows,
+/** Runs the bundle over players `[id, ecto, score, seen, token]`, by the field names the bundle carries. */
+function check(bundle: string, players: number[][], start: number[][] = players): unknown {
+  const { names, classes, check: run } = runInNewContext(bundle) as {
+    names: string[]; classes: { name: string; fields: (string | number)[] }[]; check: (game: unknown, start: (type: number, index: number) => number) => unknown;
   };
-  runInNewContext(bundle, { __mjaculusModules: { "tet-invariants": api } });
+  assert.deepEqual(JSON.parse(JSON.stringify(classes)), [{ name: "player", fields: ["ecto", 0, "score", 1, "seen", 2, "token", 3] }]);
+  const game = (rows: number[][]) => ({ player: rows.map(([id, ...values]) =>
+    ({ id, state: { ecto: values[0], score: values[1], seen: values[2], token: values[3] } })) });
   // Arrays of the bundle's realm, as plain data of this one.
-  const failed = JSON.parse(JSON.stringify(registered!.check(0))) as number[][];
-  return failed.map(([index, ...ids]) => [registered!.names[index], ...ids]);
+  const initial = (_: number, index: number) => start.reduce((sum, [, ...values]) => sum + values[index], 0);
+  const failed = JSON.parse(JSON.stringify(run(game(players), initial))) as [number, boolean, ...number[]][];
+  return failed.map(([index, threw, ...ids]) => [names[index], ...threw ? ["threw"] : [], ...ids]);
 }
 
 const declared = `
   player.invariant("ecto under 50", state => state.ecto < 50);
+  player.invariant("odd seen", state => { if (state.seen === 3) throw new Error("odd"); return true; });
   export default definePackage({ root: "ROOT", classes: [player], invariants: [
     invariant("ecto in play", total(player.state.ecto).atMost(60)),
     invariant("spread", highest(player.state.ecto).atMost(lowest(player.state.ecto))),
@@ -73,11 +75,12 @@ test("a full root's package carries its invariants, which check per device and g
   assert.equal(bytes!.subarray(bytes!.length - Buffer.byteLength(bundle!)).toString("utf8"), bundle);
 
   // Two players, the token held once, a score: everything holds.
-  assert.deepEqual(check(bundle!, [[0, 7, 10, 1, 0, 1], [0, 8, 10, 0, 0, 0]]), []);
-  // A third player, a hoarder of ectoplasm holding a second token.
-  assert.deepEqual(check(bundle!, [[0, 7, 10, 1, 0, 1], [0, 8, 10, 0, 0, 0], [0, 9, 55, 0, 0, 1]],
-    [[0, 7, 10, 0, 0, 1], [0, 8, 10, 0, 0, 0], [0, 9, 10, 0, 0, 0]]), [
-    ["ecto under 50", 9], ["ecto in play"], ["spread"], ["two players"], ["one token"], ["tokens conserved"],
+  assert.deepEqual(check(bundle!, [[7, 10, 1, 0, 1], [8, 10, 0, 0, 0]]), []);
+  // A third player, a hoarder of ectoplasm holding a second token, whose check of what it saw throws.
+  assert.deepEqual(check(bundle!, [[7, 10, 1, 0, 1], [8, 10, 0, 0, 0], [9, 55, 0, 3, 1]],
+    [[7, 10, 0, 0, 1], [8, 10, 0, 0, 0], [9, 10, 0, 0, 0]]), [
+    ["ecto under 50", 9], ["odd seen", "threw", 9], ["ecto in play"], ["spread"], ["two players"], ["one token"],
+    ["tokens conserved"],
   ]);
   // Nobody scored; an empty class has no extremes to differ.
   assert.deepEqual(check(bundle!, []), [["two players"], ["one token"], ["someone scored"]]);
@@ -94,12 +97,18 @@ test("under a partial root invariants build with a warning and are left out", as
 test("malformed invariants are refused", async () => {
   const cases: [string, RegExp][] = [
     [`const limit = 50;
-      player.invariant("outer", state => state.ecto < limit);`, /GAME1017: An invariant's function may use only its parameters, its own variables and standard JavaScript; "limit" is declared outside it/],
+      player.invariant("outer", state => state.ecto < limit);`, /GAME1017: An invariant's function may use only its parameters, its own variables and the library mQuickJS provides; "limit" is declared outside it/],
     [`player.invariant("twice", state => state.ecto < 50);
       player.invariant("twice", state => state.ecto < 60);`, /GAME1017: Duplicate invariant "twice"/],
     [`export default definePackage({ root: "full", classes: [player], invariants: [
         invariant("not a field", total(player.state.ecto, player.info as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
     [`player.invariant("async", async state => state.ecto < 50);`, /Promise<boolean>/],
+    [`export const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
+      export default definePackage({ root: "full", classes: [player, card], invariants: [
+        invariant("cards", count(card).atLeast(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
+    [`export const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
+      export default definePackage({ root: "full", classes: [player, card], invariants: [
+        invariant("cards", total(card.state.n).atMost(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
   ];
   for (const [source, message] of cases) {
     const { errors, bundle } = await build(source.includes("definePackage") ? source

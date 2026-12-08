@@ -100,7 +100,8 @@ class Replay {
             correction->apply(m_game, after);
             played.corrected = correction->number;
             number(played, after);
-        } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind) {
+        } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind &&
+                   kind != LocalRecords::visit_kind) {
             throw std::runtime_error("an unknown record of a device");
         }
     }

@@ -260,13 +260,15 @@ pack.registerEvent("buy", other, present(other), sale.start(other));`, `onPart: 
   assert.deepEqual(wrong, []);
 });
 
-test("guests have no transactions yet; a game with a full root in the default mode has them", async () => {
-  const guest = game(`export const card = new DeviceClass("card", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) },
-  { guest: { hosts: ["charger"] } });
-export const t = transaction("t", { initiator: card, responder: charger, onPart: "loss" });
-t.move(card.state.n, charger.state.till, 1);`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
-  const { errors } = await read(guest);
-  assert.match(errors.join("\n"), /Guest class "card" cannot take part in a transaction yet/);
+test("a guest trades only with its hosts; a game with a full root in the default mode has transactions", async () => {
+  const guest = (other: string) => game(`export const card = new DeviceClass("card", { state: object({
+  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+export const t = transaction("t", { initiator: card, responder: ${other}, onPart: "loss" });
+t.move(card.state.n, ${other}.state.${other === "charger" ? "till" : "points"}, 1);
+${other === "charger" ? `const at = neighbor(charger);
+card.registerEvent("pay", at, present(at), t.start(at));` : ""}`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
+  assert.deepEqual((await read(guest("charger"))).errors, []);
+  assert.match((await read(guest("pack"))).errors.join("\n"), /A guest class trades only with a class that hosts it/);
   // Only the sale's requests to the root are refused under a full root.
   const full = await refused(sale(buy), `, root: "full"`);
   assert.match(full, /1003 A request type needs a game with a partial root/);

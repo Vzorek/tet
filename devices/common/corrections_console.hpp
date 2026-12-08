@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -15,8 +16,8 @@ namespace corrections_console {
 
 /**
  * `correct <mac> <code>[:<key>] <value> ...`, the rest of `in` after the mac: absolute values; answers its number.
- * First one line per game invariant the correction would break, `TET INVARIANT <view> <name>`: a warning, the
- * correction is issued all the same (tet/docs/neighborhood-interactions.md#game-invariants).
+ * First one line per game invariant the correction would break, `TET INVARIANT invariant "<name>" ...`: a warning,
+ * the correction is issued all the same (tet/docs/neighborhood-interactions.md#game-invariants).
  */
 template <class Node>
 std::uint64_t correct(Node& node, std::uint64_t device, std::istringstream& in, std::uint64_t now) {
@@ -32,10 +33,12 @@ std::uint64_t correct(Node& node, std::uint64_t device, std::istringstream& in, 
                           .value = value});
     }
 
-    for (const auto& violation : node.preview(device, writes, now))
-        printf("TET INVARIANT %s %s\n",
-               violation.view == bricks::tet::partial::Invariants::View::Actual ? "shown" : "committed",
-               violation.name.c_str());
+    try {
+        for (const auto& violation : node.preview(device, writes, now))
+            printf("TET INVARIANT %s\n", bricks::tet::partial::Invariants::describe(violation).c_str());
+    } catch (const std::runtime_error& error) {
+        printf("TET INVARIANT not checked: %s\n", error.what());
+    }
 
     return node.correct(device, writes, now);
 }

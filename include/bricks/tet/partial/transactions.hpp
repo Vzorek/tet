@@ -300,8 +300,8 @@ class Transactions {
  * legs and runs the rule's action before its own legs move, and its journal record holds after the report the
  * physical values that action read; the outbox takes the report alone. The initiator's id is the sender's or the
  * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b2 the `Ending`, b3
- * acted); the u32 sequence; the counterpart's 6-byte id; the data at their widths, zeros to 16 bytes. See
- * tet/docs/neighborhood-interactions.md#reports-to-the-root.
+ * acted, b4 within a visit: tet/docs/guests.md#transactions-within-a-visit); the u32 sequence; the counterpart's 6-byte
+ * id; the data at their widths, zeros to 16 bytes. See tet/docs/neighborhood-interactions.md#reports-to-the-root.
  */
 struct Report {
     static constexpr std::uint8_t type = 0;
@@ -311,6 +311,7 @@ struct Report {
     bayou::TransactionRole role = bayou::TransactionRole::Initiator;
     Ending ending = Ending::Settled;
     bool acted = false;
+    bool visit = false; ///< Ended within a visit, with its guest: it takes no responder table entry.
     std::uint32_t sequence = 0;
     DeviceId counterpart = 0;
     std::array<std::uint8_t, bayou::device_limits::transaction_data_bytes> data{};
@@ -322,7 +323,8 @@ struct Report {
         bayou::detail::PacketWriter writer(out);
         writer.byte(transaction);
         writer.byte(static_cast<std::uint8_t>(role == bayou::TransactionRole::Responder) |
-                    static_cast<std::uint8_t>(ending) << 1 | static_cast<std::uint8_t>(acted) << 3);
+                    static_cast<std::uint8_t>(ending) << 1 | static_cast<std::uint8_t>(acted) << 3 |
+                    static_cast<std::uint8_t>(visit) << 4);
         writer.value(sequence, 4);
         writer.value(counterpart, device_id_bytes);
         writer.bytes(data);
@@ -340,12 +342,13 @@ struct Report {
         reader.value(out.counterpart, device_id_bytes);
         reader.bytes(out.data);
 
-        if (!reader.done() || out.transaction == 0 || flags > 15)
+        if (!reader.done() || out.transaction == 0 || flags > 31)
             return std::nullopt;
 
         out.role = flags & 1 ? bayou::TransactionRole::Responder : bayou::TransactionRole::Initiator;
         out.ending = static_cast<Ending>((flags >> 1) & 3);
         out.acted = ((flags >> 3) & 1) != 0;
+        out.visit = ((flags >> 4) & 1) != 0;
         return out;
     }
 };

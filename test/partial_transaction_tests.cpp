@@ -689,6 +689,34 @@ void normal(const Loader& load) {
               << world.exchange_bytes << " B\n";
 }
 
+/// A visit whose card left before its commit staged a request and journaled nothing: the host's next record, its part's
+/// ending, sends none of it.
+void torn_visit_then_ending(const Loader& load) {
+    World world(load);
+    auto& pack = world.add(Pack, 10, 0);
+    auto& charger = world.add(Charger, 20, 1);
+    world.start();
+    world.run(2000);
+
+    require(world.press(pack) == Play::Result::Applied, "the pack buys while the charger is open");
+    require(charger.play->input("close", world.time()) == Play::Result::Applied, "the charger closes at once");
+    const std::array<std::uint8_t, 1> data{1};
+    bayou::Host::Held sent;
+    sent.request(1, data);
+    const auto turn = pack.play->begin(world.time());
+    bayou::CardImage::Slot slot{};
+    bayou::Host::Guest guest{.game = *pack.game,
+                             .card = 9,
+                             .class_index = 0,
+                             .reads = turn.reads,
+                             .host_reads = turn.reads,
+                             .slot = slot,
+                             .run = 1};
+    require(pack.play->take(sent, guest), "the visit's request fits");
+    require(world.until([&] { return pack.escrows(sale, Role::Initiator) == 0; }), "the sale is refused");
+    require(std::ranges::count(pack.kinds(), 'R') == 1, "the pack journals its ending alone");
+}
+
 /// The offer is lost: in loss mode the points stay in escrow while they meet again, and a later meeting completes
 /// it; if they part past the give-up time, the points are lost. In doubling mode the ectoplasm comes back.
 void offer_lost(const Loader& load) {
@@ -1104,8 +1132,8 @@ void atomic(const Loader& load) {
     }
 }
 
-/// Under a full root nothing acknowledges the outbox, which endings bypass: ten refused sales, none acknowledged,
-/// journal twenty endings, past the outbox's eight.
+/// Under a full root nothing acknowledges the outbox, which endings bypass: ten refused sales journal twenty endings,
+/// none acknowledged.
 void endings_past_outbox(const Loader& load) {
     World world(load);
     auto& pack = world.add(Pack, 10, 0);
@@ -1254,6 +1282,48 @@ struct Offers {
         return {frame->items().begin(), frame->items().end()};
     }
 };
+
+/**
+ * A card buys from a charger within a visit, the charger's part ending as a responder's. A boot replays that ending but
+ * gives it no responder table entry, so a resident's entry in the full table stays: its resent offer gets the stored
+ * accept and is not applied again.
+ */
+void visit_keeps_the_responder_table(const Loader& load) {
+    World world(load);
+    auto& charger = world.add(Charger, 20, 0);
+    auto& pack = world.add(Pack, 10, 100);
+    charger.initiators = 1;
+    world.start();
+    Offers offers{world, charger};
+    require(offers.send(10, 4) == Play::Result::Applied, "a resident's offer is accepted");
+    world.run(give_up_ms + 100);
+    require(charger.escrows(sale, Role::Responder) == 0 && charger.play->transactions().resolved().size() == 1,
+            "and ended, its entry filling the table");
+
+    const auto till = charger[Till];
+    const auto turn = charger.play->begin(world.time());
+    bayou::Host::Held sent;
+    sent.start(sale, charger.owner, {}, world.game);
+    bayou::CardImage::Slot slot{.state = pack.play->state()};
+    bayou::Host::Guest guest{.game = *pack.game,
+                             .card = 99,
+                             .class_index = Pack,
+                             .reads = turn.reads,
+                             .host_reads = turn.reads,
+                             .slot = slot,
+                             .run = 5};
+    require(charger.play->take(sent, guest), "the card buys");
+    const bayou::Host::Visit visit{
+        .class_id = Pack + 1, .card_id = 99, .number = slot.events, .slot = slot, .game = pack.game.get()};
+    require(charger.play->journal(visit, world.now) && charger[Till] == till + 10, "the charger sold");
+
+    const auto state = charger.play->state();
+    world.restart(charger);
+    require(charger.play->state() == state && charger.play->transactions().resolved().size() == 1, "replayed");
+    require(offers.send(10, 4) == Play::Result::Ignored && offers.owed().back().kind == Kind::Accept,
+            "the resident's resent offer gets the stored accept");
+    require(charger.play->state() == state, "and is not applied again");
+}
 
 /// The responder table: a duplicate offer gets the stored answer, an older one stale; a full table does not answer
 /// until an entry's give-up time has passed; a late offer is refused. The escrow ring: a fifth escrow gives up the
@@ -1849,6 +1919,8 @@ int main(int argc, char** argv) {
               << " initiators fit " << bayou::device_limits::transaction_bytes << " B\n";
 
     normal(load);
+    torn_visit_then_ending(load);
+    visit_keeps_the_responder_table(load);
     offer_lost(load);
     accept_lost(load);
     confirm_lost(load);

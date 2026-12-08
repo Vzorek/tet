@@ -8,6 +8,7 @@ defineAdapter<typeof truck>(game => ({
     if (event === "load") return game.events.load(2, host);
     if (event === "unload") return game.events.unload(2, host);
     if (event === "visit") return game.events.visit();
+    if (event === "buy") return game.events.buy();
     return event === "inspect" ? game.events.inspect() : undefined;
   },
   render() {

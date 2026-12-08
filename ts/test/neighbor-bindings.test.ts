@@ -147,16 +147,26 @@ player.onEnter("arrive", ch, player.state.charge.add(1));`), /not assignable to 
 player.registerEvent("x", c, c.n.heardWithin(1000), player.state.charge.add(1));`), /Property 'heardWithin' does not exist/);
 });
 
-test("a guest class has no onLeave, and binds nobody", async () => {
+test("a guest class has no onLeave, and binds and is bound only in a visit", async () => {
   const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
   n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
 ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
   const errors = async (body: string) => (await read(guest(body))).errors.join("\n");
   assert.match(await errors(`card.onLeave("gone", neighbor(charger), card.state.n.set(1));`),
     /A guest class has no onLeave: the guest is gone when its host notices it leave/);
-  assert.match(await errors(`card.onEnter("came", neighbor(charger), card.state.n.set(1));`), /not built yet/);
+  // A visit enters both neighborhoods: the guest's onEnter binds its host, the host's onEnter and onLeave the guest.
+  assert.deepEqual(await errors(`card.onEnter("came", neighbor(charger), card.state.n.set(1));
+charger.onEnter("in", neighbor(card), charger.state.open.set(1));
+charger.onLeave("out", neighbor(card), charger.state.open.set(0));`), "");
+  assert.match(await errors(`card.onEnter("came", neighbor(player), card.state.n.set(1));`), /it binds only its host/);
+  // A guest reads its host's neighborhood values, but a visit binds the host: no where.
+  assert.deepEqual(await errors(`const host = neighbor(charger);
+card.onEnter("came", host, card.state.n.set(host.state.open));`), "");
+  assert.match(await errors(`card.onEnter("came", neighbor(charger, { where: charger.state.open.atLeast(1) }), card.state.n.set(1));`),
+    /binding has no where/);
   assert.match(await errors(`const c = neighbor(card);
-player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class cannot be bound/);
+player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class is bound only by its host's onEnter/);
+  assert.match(await errors(`player.onEnter("x", neighbor(card), player.state.charge.add(1));`), /bound only by its host's/);
 });
 
 test("the frame-size check counts a binding's words", async () => {

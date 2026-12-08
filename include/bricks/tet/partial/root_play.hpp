@@ -96,7 +96,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_carrier.open(run, owner);
         m_acks.open(run);
         m_state = m_game.initial(setup, external);
-        m_start = m_state;
         m_last.clear();
         m_buffer.resize(m_journal.max_record_size() + 1);
         m_record.values.reserve(Game::max_record_bytes);
@@ -342,11 +341,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return m_state;
     }
 
-    /// The root class's initial state in this run.
-    const State& start() const {
-        return m_start;
-    }
-
     /// Value `index` of the state: a scalar field, or past them an own component (`Game::value`).
     std::uint64_t value(std::size_t index) const {
         return m_game.value(m_state, index);
@@ -512,7 +506,6 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     std::uint32_t m_run = 0;
     DeviceId m_owner = 0;
     State m_state{};
-    State m_start{};
     /// Per device, the last request sequence applied (0: none yet).
     PerDevice<std::uint32_t> m_last;
     std::array<std::uint32_t, LvarTable::max_slots> m_floors{};

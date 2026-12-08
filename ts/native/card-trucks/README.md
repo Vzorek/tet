@@ -1,10 +1,19 @@
 # Card trucks
 
 Trucks are guest classes on NFC cards that boxes host; a box runs a truck's events
-against the state on its card and reports them in its own history
-([guests](../../../docs/guests.md)).
+against the state on its card and journals them as its own
+([guests](../../../docs/guests.md)). An office is the root's class; its laptop's "shift"
+button pushes a timeline event, which each truck applies at its next visit. A visit enters
+both neighborhoods: the truck counts its arrivals and reads the cargo its box noted last, the
+box counts its trucks and notes their cargo, and counts them leaving when its reader empties,
+noting the cargo they leave with.
+Wares change hands within a visit, each trade whole: a truck's "buy" takes a ware from its
+box, and a box takes a ware from each truck that docks with one.
 
-It keeps `remoteReconciliation: "always"` because a game with a guest class needs it:
-a card's visits reach the root as reports replayed whole in the host's history, which
-nothing splits into final and tentative parts. Whether a visit's local part should be
-final too is an open question ([remote reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation)).
+`card-trucks` runs under a full root in the default mode (`remoteReconciliation: "never"`):
+each box sends the root a `V` record per visit, and the root keeps every card's views.
+[`card-trucks-partial`](../card-trucks-partial/game.ts) is the same game under a partial
+root, where an unload sends the office a `delivered` request through the box's outbox, and
+a box that has served sends a `docked` request from its `onEnter`, and a truck may buy; it
+uses this directory's
+device adapters.

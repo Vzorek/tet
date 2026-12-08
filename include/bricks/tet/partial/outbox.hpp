@@ -16,7 +16,7 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief In a game with a partial root, a device's requests to the root that are not acknowledged yet, at most 8: the
+ * @brief In a game with a partial root, a device's requests to the root that are not acknowledged yet, at most 64: the
  * events of its `Uplink`.
  *
  * The uplink sends them (tet/docs/radio.md#uplink); a request is one event, its u8 type and data at their widths.
@@ -26,7 +26,7 @@ namespace bricks::tet::partial {
  */
 template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Source, private Uplink::Events {
   public:
-    static constexpr std::size_t capacity = 8;
+    static constexpr std::size_t capacity = 64;
     /// The most data one request has: a lone request in a frame.
     static constexpr std::size_t max_data_bytes = frame_bytes - request_fixed_bytes;
 

@@ -33,6 +33,11 @@ namespace bricks::tet::partial {
  * device's should view, among the members joined when the record was admitted. A record that no longer applies marks
  * its device broken: its records are still archived and acknowledged, and no longer judged. Each device's committed
  * global values are published at the number of its newest record admitted (`Values`).
+ *
+ * A host's `V` record sets the view of the guest it visited, created at its first `V`: both views take the card's state
+ * after the event, the highest-numbered event the root has of that card, with no verdict
+ * (tet/docs/guests.md#root-view). A malformed `V` marks its host broken. A guest has no published values and sends no
+ * records.
  */
 class RootViews {
   public:
@@ -87,11 +92,11 @@ class RootViews {
     /// One device: its views, its published values, the records admitted and how many of its rules got each verdict.
     struct Device {
         DeviceId id = 0;
-        std::uint32_t owner = 0; ///< Its publication key: its place among the members plus two.
+        std::uint32_t owner = 0; ///< Its publication key: its place among the members plus two; 0 for a guest.
         std::size_t class_index = 0;
         std::unique_ptr<DeviceViews> views{};
-        std::unique_ptr<Values> values{};
-        std::uint32_t admitted = 0;
+        std::unique_ptr<Values> values{}; ///< None for a guest.
+        std::uint32_t admitted = 0;       ///< For a guest, the card's event number its views show.
         std::array<std::uint32_t, 3> verdicts{};
         std::string broken{}; ///< Why a record of it no longer applied; its later records are not judged.
     };
@@ -162,8 +167,11 @@ class RootViews {
                                                                               : std::vector<DeviceViews::Pause>{};
 
         try {
-            for (const auto& judged : found->views->admit(record.record, committed, pauses))
-                ++found->verdicts[static_cast<std::size_t>(judged.verdict)];
+            if (!record.record.empty() && record.record[0] == LocalRecords::visit_kind)
+                visited(record.record);
+            else
+                for (const auto& judged : found->views->admit(record.record, committed, pauses))
+                    ++found->verdicts[static_cast<std::size_t>(judged.verdict)];
         } catch (const std::runtime_error& error) {
             found->broken = error.what();
         }
@@ -209,6 +217,35 @@ class RootViews {
 
         const auto place = m_index.get(id);
         return place ? m_devices[place - 1].get() : nullptr;
+    }
+
+    /**
+     * A host's `V`: the guest's views take the card's state if the event is newer than what they show.
+     * @throws std::runtime_error If its state is not its class's size, or it names no class.
+     */
+    void visited(std::span<const std::uint8_t> record) {
+        const auto visit = LocalRecords::visit(record);
+        auto& game = class_game(visit.class_index);
+
+        if (visit.state.size() != game.state_bytes())
+            throw std::runtime_error("malformed visit record");
+
+        auto* guest = find(visit.card);
+
+        if (!guest) {
+            guest = m_devices.emplace_back(std::make_unique<Device>(Device{.id = visit.card, .class_index = visit.class_index}))
+                        .get();
+            guest->views = std::make_unique<DeviceViews>(game, m_run, visit.card);
+            m_index.at(visit.card) = m_devices.size();
+        }
+
+        if (visit.class_index != guest->class_index || visit.number <= guest->admitted)
+            return;
+
+        State state{};
+        std::ranges::copy(visit.state, state.begin());
+        guest->views->set(state);
+        guest->admitted = visit.number;
     }
 
     /// The pauses among the timeline's first `entries`, on the session clock: before the first start, and from each

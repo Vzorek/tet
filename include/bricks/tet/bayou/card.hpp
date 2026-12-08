@@ -54,16 +54,16 @@ struct CardLabel {
 };
 
 /**
- * @brief A guest class's data on one card: the header, the newer valid state slot and its pending ring entries.
+ * @brief A guest class's data on one card: the header and the newer valid state slot.
  *
  * See tet/docs/guests.md#card-layout.
  */
 struct CardImage {
-    /// Words of a slot's state: the class's state bytes four a page, then the monotonic fields.
-    static constexpr std::size_t max_state_words = device_limits::state_bytes / 4 + device_limits::targets;
+    /// Words of a slot's state: the class's state bytes four a page.
+    static constexpr std::size_t max_state_words = device_limits::state_bytes / 4;
 
     struct Header {
-        std::uint32_t layout = 0; ///< Class code, ring entries, state words and entry bytes (`CardStore::layout_word`).
+        std::uint32_t layout = 0; ///< Class code and state words (`CardStore::layout_word`).
         std::uint32_t run = 0;
         DeviceId card = 0;
 
@@ -76,41 +76,26 @@ struct CardImage {
     struct Slot {
         std::uint32_t revision = 0; ///< Grows by one with every commit; the newer valid slot wins.
         std::uint32_t events = 0;   ///< Number of the last event the card committed.
-        std::uint32_t pending = 0;  ///< Bit p: ring entry p holds an event the root has not confirmed to a host.
+        std::uint32_t timeline = 0; ///< Timeline events the card has applied.
         std::array<std::uint8_t, device_limits::state_bytes> state{}; ///< The class's state bytes.
-        std::array<std::uint32_t, device_limits::targets> targets{};  ///< Its monotonic fields.
 
         bool operator==(const Slot&) const = default;
     };
 
-    /// A ring entry: its event's code byte and recorded values at the guest class's widths, padded with zeros, as on
-    /// the card. Only the guest class reads them.
-    struct Entry {
-        std::uint32_t number = 0; ///< Card event number, at most `CardStore::max_events`.
-        std::array<std::uint8_t, device_limits::card_entry_bytes> bytes{};
-
-        bool operator==(const Entry&) const = default;
-    };
-
     Header header;
     Slot slot;
-    std::size_t active = 0;                             ///< Which slot holds `slot`.
-    std::array<Entry, device_limits::card_ring> ring{}; ///< Valid where `slot.pending` has its bit.
+    std::size_t active = 0; ///< Which slot holds `slot`.
 };
 
 /**
  * @brief Reads, provisions and commits one guest class's data on one card, following its layout for the card's model.
  *
- * Every word is little endian in one page. A ring entry is a page of its u16 event number, the layout's `entry_bytes`
- * of its event (code byte and recorded values) in whole pages, and a checksum page. A commit writes the ring entry, if
- * any, then the inactive slot, its checksum page last: that page is the commit point. Every page is read back. See
+ * Every word is little endian in one page. A commit writes the inactive slot, its checksum page last: that page is
+ * the commit point. Every page is read back. See
  * tet/docs/guests.md#a-visit and #card-layout.
  */
 class CardStore {
   public:
-    /// A card's events in a run: a ring entry's number is a u16, so the host refuses an event past it.
-    static constexpr std::uint32_t max_events = 0xffff;
-
     enum class Status {
         Ok,
         Unsupported, ///< Not an NXP NTAG213, 215 or 216.
@@ -121,7 +106,6 @@ class CardStore {
         WrongCard,   ///< The header belongs to a card with another UID.
         NoState,     ///< No valid slot under a whole header of this run; a damaged header counts as none.
         Conflict,    ///< Both slots claim one revision with different contents.
-        Corrupt,     ///< A pending ring entry fails its checksum.
     };
 
     /// Outcome of a write sequence.
@@ -135,10 +119,7 @@ class CardStore {
     static constexpr unsigned attempts = 4;
 
     CardStore(CardSession& card, const PackageIndex::Guest& layout, std::uint32_t class_id, std::uint32_t run)
-        : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {
-        if (const auto found = model(card))
-            m_ring = layout.ring[*found];
-    }
+        : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {}
 
     /// The card's id, its UID's six serial bytes; none unless the UID is NXP's seven bytes.
     static std::optional<DeviceId> id(const CardSession& card) {
@@ -214,16 +195,15 @@ class CardStore {
         return write_word(card, CardLabel::page, word) ? Status::Ok : Status::Locked;
     }
 
-    /// Packed layout identity in the header: class code, ring entries, state words and entry payload bytes.
+    /// Packed layout identity in the header: class code and state words.
     std::uint32_t layout_word() const {
-        return m_class_id | std::uint32_t(m_ring) << 8 | std::uint32_t(state_words()) << 16 |
-               std::uint32_t{m_layout.entry_bytes} << 24;
+        return m_class_id | std::uint32_t{m_layout.state_pages} << 8;
     }
 
     /// Whether the class can use a card with an id and a model, before `load` or `provision`: dynamic lock bits (pages
     /// 40, 130, 226) are not checked.
     Status check() {
-        if (!m_ring)
+        if (const auto found = model(m_card); !found || !m_layout.fits(*found))
             return Status::Undersized;
 
         // Static lock bits (page 2, bytes 2 and 3) cover pages 3 to 15; any set over our pages refuses the card.
@@ -233,7 +213,7 @@ class CardStore {
             return Status::Unreadable;
 
         const std::uint16_t bits = static_cast<std::uint16_t>(locks[2] | locks[3] << 8);
-        const auto end = header_page() + m_layout.used_pages(m_ring);
+        const auto end = header_page() + m_layout.used_pages();
 
         for (std::size_t page = header_page(); page < 16 && page < end; ++page) {
             if ((bits >> page) & 1)
@@ -270,25 +250,11 @@ class CardStore {
 
         image.active = valid[0] && (!valid[1] || slots[0].revision >= slots[1].revision) ? 0 : 1;
         image.slot = slots[image.active];
-
-        for (std::size_t p = 0; p < m_ring; ++p) {
-            if (!((image.slot.pending >> p) & 1))
-                continue;
-
-            const auto status = read_entry(p, image.header, image.ring[p]);
-
-            if (status != Status::Ok)
-                return status;
-
-            if (image.ring[p].number == 0 || image.ring[p].number > image.slot.events)
-                return Status::Corrupt;
-        }
-
         return Status::Ok;
     }
 
     /**
-     * Provision the card for this run with the initial `state` and `targets`: invalidate both slots, write slot A,
+     * Provision the card for this run with the initial `state`: invalidate both slots, write slot A,
      * then the header, its checksum page last, the commit point. Until it lands the card holds no header of this run;
      * a write that fails leaves the card to be provisioned again.
      */
@@ -304,7 +270,7 @@ class CardStore {
 
         auto slot = state;
         slot.revision = 1;
-        slot.events = slot.pending = 0;
+        slot.events = 0;
 
         if (write_slot(0, header, slot) != Commit::Committed)
             return Commit::NotCommitted;
@@ -318,81 +284,16 @@ class CardStore {
                                                                                            : Commit::Ambiguous;
     }
 
-    /**
-     * Commit `next` as the newer slot. `entry`, when given, goes to ring position `position` first, which must not be
-     * pending in the active slot, so that no committed entry is ever overwritten; one whose number or bytes do not fit
-     * the layout is not committed.
-     */
-    Commit commit(const CardImage& image, const CardImage::Slot& next, const CardImage::Entry* entry = nullptr,
-                  std::size_t position = 0) {
-        if (entry) {
-            std::array<std::uint32_t, max_entry_pages> words{};
-
-            if (position >= m_ring || ((image.slot.pending >> position) & 1) || !encode(*entry, words))
-                return Commit::NotCommitted;
-
-            const auto content = std::span(words).first(1 + m_layout.entry_pages());
-            const auto page = entry_page(position);
-
-            for (std::size_t i = 0; i < content.size(); ++i) {
-                if (!write_word(m_card, page + i, content[i]))
-                    return Commit::NotCommitted;
-            }
-
-            if (!write_word(m_card, page + content.size(), checksum(image.header, content)))
-                return Commit::NotCommitted;
-        }
-
+    /// Commit `next` as the newer slot.
+    Commit commit(const CardImage& image, const CardImage::Slot& next) {
         return write_slot(1 - image.active, image.header, next);
     }
 
-    /// Ring entries on this card.
-    std::size_t ring() const {
-        return m_ring;
-    }
-
   private:
-    /// Pages of a ring entry before its checksum, at most.
-    static constexpr std::size_t max_entry_pages = 1 + (device_limits::card_entry_bytes + 3) / 4;
-
     CardSession& m_card;
     PackageIndex::Guest m_layout;
     std::uint32_t m_class_id;
     std::uint32_t m_run;
-    std::size_t m_ring = 0; ///< The layout's ring for the card's model; 0 for an unknown model or one it does not fit.
-
-    /// An entry's pages: its number, then its bytes, padded with zeros.
-    bool encode(const CardImage::Entry& entry, std::span<std::uint32_t, max_entry_pages> out) const {
-        std::array<std::uint8_t, 4 * (max_entry_pages - 1)> bytes{};
-
-        if (entry.number > max_events || entry.bytes[0] == 0 ||
-            std::any_of(entry.bytes.begin() + m_layout.entry_bytes, entry.bytes.end(),
-                        [](std::uint8_t byte) { return byte != 0; }))
-            return false;
-
-        std::ranges::copy(entry.bytes, bytes.begin());
-        out[0] = entry.number;
-
-        for (std::size_t i = 0; i < m_layout.entry_pages(); ++i)
-            out[1 + i] = load_page(std::span(bytes).subspan(4 * i, 4));
-
-        return true;
-    }
-
-    /// An entry from its pages before the checksum; false unless its bytes past the layout's are padding.
-    bool decode(std::span<const std::uint32_t> pages, CardImage::Entry& entry) const {
-        std::array<std::uint8_t, 4 * (max_entry_pages - 1)> bytes{};
-
-        for (std::size_t i = 0; i + 1 < pages.size(); ++i) {
-            for (std::size_t b = 0; b < 4; ++b)
-                bytes[4 * i + b] = static_cast<std::uint8_t>(pages[1 + i] >> (8 * b));
-        }
-
-        entry = {.number = pages[0]};
-        std::copy_n(bytes.begin(), m_layout.entry_bytes, entry.bytes.begin());
-        return entry.bytes[0] != 0 && std::all_of(bytes.begin() + m_layout.entry_bytes, bytes.end(),
-                                                  [](std::uint8_t byte) { return byte == 0; });
-    }
 
     static std::uint32_t load_page(std::span<const std::uint8_t> bytes) {
         return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | static_cast<std::uint32_t>(bytes[3]) << 24;
@@ -406,14 +307,6 @@ class CardStore {
         return header_page() + PackageIndex::Guest::header_words + slot * m_layout.slot_words();
     }
 
-    std::size_t entry_page(std::size_t position) const {
-        return slot_page(2) + position * m_layout.entry_size();
-    }
-
-    std::size_t state_words() const {
-        return std::size_t{m_layout.state_pages} + m_layout.targets;
-    }
-
     Status read_slot(std::size_t index, const CardImage::Header& header, CardImage::Slot& slot, bool& valid) {
         std::array<std::uint32_t, CardImage::max_state_words + PackageIndex::Guest::slot_overhead> words{};
         const auto content = std::span(words).first(m_layout.slot_words());
@@ -422,43 +315,23 @@ class CardStore {
             return Status::Unreadable;
 
         valid = checksum(header, content.first(content.size() - 1)) == content.back() && content[0] != 0;
-        slot = {.revision = content[0], .events = content[1], .pending = content[2]};
+        slot = {.revision = content[0], .events = content[1], .timeline = content[2]};
 
-        // The state bytes as the pages hold them, little endian; the monotonic fields a word each.
+        // The state bytes as the pages hold them, little endian.
         for (std::size_t i = 0; i < m_layout.state_pages; ++i)
             store_value(slot.state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}, content[3 + i]);
-
-        std::copy_n(content.begin() + 3 + m_layout.state_pages, m_layout.targets, slot.targets.begin());
-
-        if (valid && m_ring < 32 && (slot.pending >> m_ring))
-            valid = false;
-
-        return Status::Ok;
-    }
-
-    Status read_entry(std::size_t position, const CardImage::Header& header, CardImage::Entry& entry) {
-        std::array<std::uint32_t, max_entry_pages + 1> words{};
-        const auto content = std::span(words).first(m_layout.entry_size());
-
-        if (!read_words(entry_page(position), content))
-            return Status::Unreadable;
-
-        if (checksum(header, content.first(content.size() - 1)) != content.back() ||
-            !decode(content.first(content.size() - 1), entry))
-            return Status::Corrupt;
 
         return Status::Ok;
     }
 
     /// Slot pages, then its checksum page: the commit point.
     Commit write_slot(std::size_t index, const CardImage::Header& header, const CardImage::Slot& slot) {
-        std::array<std::uint32_t, CardImage::max_state_words + 3> words{slot.revision, slot.events, slot.pending};
+        std::array<std::uint32_t, CardImage::max_state_words + 3> words{slot.revision, slot.events, slot.timeline};
         for (std::size_t i = 0; i < m_layout.state_pages; ++i)
             words[3 + i] = static_cast<std::uint32_t>(
                 load_value(slot.state, {.offset = static_cast<std::uint8_t>(4 * i), .width = 4}));
 
-        std::copy_n(slot.targets.begin(), m_layout.targets, words.begin() + 3 + m_layout.state_pages);
-        const auto content = std::span(words).first(state_words() + 3);
+        const auto content = std::span(words).first(std::size_t{m_layout.state_pages} + 3);
         const auto page = slot_page(index);
 
         for (std::size_t i = 0; i < content.size(); ++i) {
@@ -535,7 +408,7 @@ class CardStore {
         return ~crc;
     }
 
-    /// Slots and entries are bound to the run and card, so a stale slot of another run or card never validates.
+    /// Slots are bound to the run and card, so a stale slot of another run or card never validates.
     static std::uint32_t checksum(const CardImage::Header& header, std::span<const std::uint32_t> content) {
         return plain_checksum(content, {header.run, static_cast<std::uint32_t>(header.card),
                                         static_cast<std::uint32_t>(header.card >> 32)});
@@ -545,9 +418,8 @@ class CardStore {
 /// A status's name, as a renderer learns why a card was refused (`Guest::refused`); "Ok" for `Ok`.
 constexpr std::string_view name(CardStore::Status status) {
     // In the enumerators' order.
-    constexpr std::array<std::string_view, 10> names{"Ok",         "Unsupported", "Undersized", "Locked",
-                                                     "Unreadable", "WrongLayout", "WrongCard",  "NoState",
-                                                     "Conflict",   "Corrupt"};
+    constexpr std::array<std::string_view, 9> names{"Ok",          "Unsupported", "Undersized", "Locked",   "Unreadable",
+                                                    "WrongLayout", "WrongCard",   "NoState",    "Conflict"};
     return names[static_cast<std::size_t>(status)];
 }
 

@@ -50,8 +50,7 @@ struct PackageSource {
  * str32 invariants: the code a full root checks its game invariants with, empty for none
  * (tet/docs/neighborhood-interactions.md#game-invariants).
  * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class
- * has its card layout after the flags: u32 host class mask, u8 ring entries per card model (0: the model does not fit),
- * u8 state pages, u8 targets, u8 entry bytes, u64 recorded event mask (bit e - 1 for event e). See
+ * has its card layout after the flags: u32 host class mask, u8 state pages. See
  * tet/docs/guests.md#card-layout. A class another class hears (b3)
  * then has u32 advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that
  * hears others (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to
@@ -127,39 +126,29 @@ struct PackageIndex {
     /**
      * @brief Card layout of a guest class: a card carries its state between hosts of the host classes.
      *
-     * Pages from `device_limits::card_first_page`: a header, two state slots of the state's pages and `targets` u32s
-     * and a ring of `ring` events for the card's model, each a page of its number, `entry_bytes` of payload in whole
-     * pages and a checksum page. See tet/docs/guests.md#card-layout.
+     * Pages from `device_limits::card_first_page`: a header, then two state slots of the state's pages. See
+     * tet/docs/guests.md#card-layout.
      */
     struct Guest {
-        std::uint32_t hosts; ///< Bit i: hosts playing class index i may run this class.
-        /// Ring entries on each card model (NTAG213, 215, 216); 0: the class does not fit the model.
-        std::array<std::uint8_t, bayou::device_limits::card_models> ring;
+        std::uint32_t hosts;      ///< Bit i: hosts playing class index i may run this class.
         std::uint8_t state_pages; ///< Card pages of the class's state bytes in a state slot, the last one padded.
-        std::uint8_t targets;     ///< Monotonic fields in a state slot, a u32 each after the state.
-        std::uint8_t entry_bytes; ///< Payload bytes in a ring entry: the event code byte, recorded inputs at their widths.
-        std::uint64_t recorded;   ///< Bit e - 1: event e is kept in the ring until the root confirms its report.
 
         static constexpr std::size_t header_words = 6;
-        static constexpr std::size_t slot_overhead = 4;  ///< Revision, event count, pending mask, checksum.
-        static constexpr std::size_t entry_overhead = 2; ///< A page of the event number, a checksum.
+        static constexpr std::size_t slot_overhead = 4; ///< Revision, event count, timeline count, checksum.
 
         constexpr std::size_t slot_words() const {
-            return std::size_t{state_pages} + targets + slot_overhead;
+            return std::size_t{state_pages} + slot_overhead;
         }
 
-        /// Pages of a ring entry's payload, the last padded with zeros.
-        constexpr std::size_t entry_pages() const {
-            return (std::size_t{entry_bytes} + 3) / 4;
+        constexpr std::size_t used_pages() const {
+            return header_words + 2 * slot_words();
         }
 
-        constexpr std::size_t entry_size() const {
-            return entry_pages() + entry_overhead;
-        }
-
-        /// Pages the layout occupies with a ring of `entries`.
-        constexpr std::size_t used_pages(std::size_t entries) const {
-            return header_words + 2 * slot_words() + entries * entry_size();
+        /// Whether the layout fits card model `model`'s user memory after the persistent page.
+        constexpr bool fits(std::size_t model) const {
+            namespace limits = bayou::device_limits;
+            return used_pages() <=
+                   limits::card_model_pages[model] - limits::card_config_pages - limits::card_first_page;
         }
 
         bool operator==(const Guest&) const = default;
@@ -490,37 +479,13 @@ inline void read_environment(RangedReader& in, PackageIndex& out) {
 /// A guest class's card layout; its host mask is checked once every class is known.
 inline PackageIndex::Guest read_guest(RangedReader& in) {
     namespace limits = bayou::device_limits;
-    const auto hosts = static_cast<std::uint32_t>(in.get(4));
-    std::array<std::uint8_t, limits::card_models> rings{};
+    const PackageIndex::Guest guest{.hosts = static_cast<std::uint32_t>(in.get(4)),
+                                    .state_pages = static_cast<std::uint8_t>(in.get(1))};
 
-    for (auto& ring : rings)
-        ring = static_cast<std::uint8_t>(in.get(1));
+    // The largest class fits an NTAG216, so every class fits a model.
+    static_assert(PackageIndex::Guest{0, limits::state_bytes / 4}.fits(limits::card_models - 1));
 
-    const PackageIndex::Guest guest{.hosts = hosts,
-                                    .ring = rings,
-                                    .state_pages = static_cast<std::uint8_t>(in.get(1)),
-                                    .targets = static_cast<std::uint8_t>(in.get(1)),
-                                    .entry_bytes = static_cast<std::uint8_t>(in.get(1)),
-                                    .recorded = in.get(8)};
-
-    const auto sized = guest.state_pages <= limits::state_bytes / 4 && guest.targets <= limits::targets &&
-                       guest.entry_bytes >= 1 && guest.entry_bytes <= limits::card_entry_bytes;
-
-    // The largest class holds the build's four ring entries on an NTAG216, so every class fits a model.
-    constexpr PackageIndex::Guest largest{0, {}, limits::state_bytes / 4, limits::targets, limits::card_entry_bytes, 0};
-    static_assert(largest.used_pages(4) <=
-                  limits::card_model_pages[2] - limits::card_config_pages - limits::card_first_page);
-
-    // Each model's ring fits its user memory after the persistent page.
-    for (std::size_t model = 0; model < limits::card_models; ++model) {
-        const auto pages = limits::card_model_pages[model] - limits::card_config_pages - limits::card_first_page;
-        const auto ring = guest.ring[model];
-
-        if (ring > limits::card_ring || (ring && guest.used_pages(ring) > pages))
-            throw std::runtime_error("invalid guest class card layout");
-    }
-
-    if (!guest.hosts || !sized)
+    if (!guest.hosts || guest.state_pages > limits::state_bytes / 4)
         throw std::runtime_error("invalid guest class card layout");
 
     return guest;

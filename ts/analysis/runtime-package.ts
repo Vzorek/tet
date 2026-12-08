@@ -93,13 +93,6 @@ export interface RuntimePackage {
 class Writer {
   readonly chunks: Buffer[] = [];
 
-  u64(value: bigint, label: string): void {
-    if (value < 0n || value >= 1n << 64n) throw Error(`Package ${label} ${value} does not fit in 64 bits`);
-    const buffer = Buffer.alloc(8);
-    buffer.writeBigUInt64LE(value);
-    this.chunks.push(buffer);
-  }
-
   signed(value: number, label: string): void {
     if (!Number.isInteger(value) || value < -128 || value > 127) throw Error(`Package ${label} ${value} does not fit in 8 bits`);
     const buffer = Buffer.alloc(1);
@@ -191,12 +184,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     if (device.guest) {
       const guest = device.guest;
       out.integer(guest.hosts, 4, "guest hosts");
-      for (const ring of guest.ring) out.integer(ring, 1, "guest ring");
-      for (const [value, label] of [[guest.statePages, "state pages"], [guest.targets, "targets"],
-        [guest.entryBytes, "entry bytes"]] as const) {
-        out.integer(value, 1, `guest ${label}`);
-      }
-      out.u64(guest.recorded, "guest recorded events");
+      out.integer(guest.statePages, 1, "guest state pages");
     }
     if (device.advertise) {
       out.integer(device.advertise.periodMs, 4, "advertisement period");

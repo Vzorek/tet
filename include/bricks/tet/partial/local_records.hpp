@@ -16,7 +16,7 @@ namespace bricks::tet::partial {
 /**
  * @brief A device's records in the device journal: `E` events, `C` runs of identical tick firings, `L` timeline events
  * applied, `G` committed global values adopted, `X` pause corrections applied (`Correction`), `R` requests, `H` held
- * marks and `P` snapshots.
+ * marks, `V` visits and `P` snapshots.
  *
  * Every game value is written at its declared width, little endian, with no length and no word count: the class
  * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
@@ -33,9 +33,12 @@ namespace bricks::tet::partial {
  * (`Report`), which for a responder whose rule's action applied is followed by the physical values the rule read. An
  * `H`, a held mark, holds the 28-byte report of a part a giving responder accepted and has not ended: it applies
  * nothing, is never synced or sent, and a boot ends the part given up if no ending follows it.
- * A `P` holds the device's own play (counters, the revision adopted, the number of the newest record that
- * wrote a global field and of the newest correction applied, then state bytes: the apparent state, with no transaction
- * tables, which are RAM only, and no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
+ * A `V`, journaled by a host under a full root, holds a guest's event that a visit committed on its card: the
+ * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
+ * state bytes) to the record's end; it changes nothing on the host (tet/docs/guests.md#the-hosts-record). A `P` holds
+ * the device's own play (counters, the revision adopted, the number of the newest record that wrote a global field and
+ * of the newest correction applied, then state bytes: the apparent state, with no transaction tables, which are RAM
+ * only, and no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
  * tet/docs/neighborhood-interactions.md#tick-merging and #the-transaction-protocol.
  */
 struct LocalRecords {
@@ -46,6 +49,7 @@ struct LocalRecords {
     static constexpr std::uint8_t held_kind = 'H';
     static constexpr std::uint8_t run_kind = 'C';
     static constexpr std::uint8_t adoption_kind = 'G';
+    static constexpr std::uint8_t visit_kind = 'V';
     static constexpr std::size_t state_bytes = bayou::device_limits::state_bytes;
     /// Widths of the protocol integers: event sequences, game times and counters of records.
     static constexpr std::uint8_t number_width = 4;
@@ -65,6 +69,8 @@ struct LocalRecords {
         1 + number_width + timeline_width + request_sequence_width + 4 * number_width + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
+    static_assert(1 + device_id_bytes + 1 + number_width + state_bytes <= max_record_bytes,
+                  "a V record holds the largest state");
 
     struct Event {
         std::uint8_t code = 0;
@@ -108,6 +114,14 @@ struct LocalRecords {
         std::uint32_t uploads = 0; ///< Records journaled to be sent to a full root before this one (`RecordUplink`).
         std::uint32_t corrected = 0;           ///< The number of the newest pause correction applied.
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
+    };
+
+    /// A guest's event a visit committed on its card.
+    struct Visit {
+        DeviceId card = 0;
+        std::uint8_t class_index = 0;
+        std::uint32_t number = 0;              ///< The card's event number.
+        std::span<const std::uint8_t> state{}; ///< The card's state after the event.
     };
 
     using Bytes = std::array<std::uint8_t, buffer_bytes>;
@@ -155,6 +169,17 @@ struct LocalRecords {
         writer.byte(adoption_kind);
         writer.value(adoption.revision, number_width);
         writer.bytes(adoption.values);
+        return done(writer.ok(), out, writer.size());
+    }
+
+    /// A visit's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
+    static std::span<const std::uint8_t> encode(const Visit& visit, Bytes& out) {
+        bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
+        writer.byte(visit_kind);
+        writer.value(visit.card, device_id_bytes);
+        writer.byte(visit.class_index);
+        writer.value(visit.number, number_width);
+        writer.bytes(visit.state);
         return done(writer.ok(), out, writer.size());
     }
 
@@ -298,6 +323,19 @@ struct LocalRecords {
             throw std::runtime_error("malformed request record");
 
         out.data.assign(bytes.end() - static_cast<std::ptrdiff_t>(reader.remaining()), bytes.end());
+        return out;
+    }
+
+    /// A `V` record's visit, its state viewing `bytes`. @throws std::runtime_error If malformed.
+    static Visit visit(std::span<const std::uint8_t> bytes) {
+        bayou::detail::PacketReader reader(body(bytes, visit_kind));
+        Visit out;
+
+        if (!reader.value(out.card, device_id_bytes) || out.card == 0 || !reader.byte(out.class_index) ||
+            !reader.value(out.number, number_width) || reader.remaining() > state_bytes)
+            throw std::runtime_error("malformed visit record");
+
+        out.state = reader.rest();
         return out;
     }
 

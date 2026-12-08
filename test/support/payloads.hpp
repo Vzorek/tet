@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/bayou/card_report.hpp"
+#include "bricks/tet/bayou/js_game.hpp"
 
 #include <array>
 #include <cstddef>

@@ -2,7 +2,6 @@
 
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/bayou/history_router.hpp"
-#include "bricks/tet/bayou/host.hpp"
 #include "bricks/tet/bayou/publication_traffic.hpp"
 #include "bricks/tet/bayou/relay.hpp"
 #include "bricks/tet/bayou/session.hpp"
@@ -42,7 +41,7 @@ struct RootSessionServices {
 
 /**
  * @brief A full-root run of a game under `remoteReconciliation: "always"`, played through Bayou owner histories:
- * routing, relays, publications, guest classes and card reports.
+ * routing, relays and publications. Guest classes run only in games in the default mode (`partial::PartialRun`).
  *
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
  * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
@@ -89,11 +88,8 @@ class FullRun final : public Run {
 
         join_members();
 
-        if (m_local) {
-            open_host(session, *index, control.member(m_resident.mac)->class_index,
-                      bayou::CardStore::run_tag(control.session, control.run));
+        if (m_local)
             open_timeline_events();
-        }
 
         open_uplink(static_cast<std::uint32_t>(control.run));
         attach(m_sender, Airtime::Priority::Session);
@@ -151,10 +147,6 @@ class FullRun final : public Run {
     void poll(std::uint64_t local_ms) override {
         m_now = local_ms;
         join_members();
-
-        // Before the histories commit and compact what arrived since the last poll.
-        collect_card_reports();
-
         push_timeline(local_ms);
         m_timeline.poll(m_device.state().timeline);
 
@@ -242,27 +234,6 @@ class FullRun final : public Run {
     /// The largest timeline event number this device's own history holds.
     std::uint32_t timeline_events() const {
         return m_local ? m_game->timeline_events(m_local->replica().view()) : 0;
-    }
-
-    /// See `Node::visit`.
-    bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
-        if (!m_host || !m_local)
-            return {};
-
-        const auto now = m_device.time(local_ms);
-        const auto time = device_time(local_ms);
-        auto& own = *m_local;
-        return m_host->visit(card, input, time, m_device.active(), own.replica(),
-                             [&](const bayou::SessionGame::Payload& report) -> std::optional<std::uint32_t> {
-                                 if (own.submit(report, now, time.game) != bayou::Result::Applied)
-                                     return std::nullopt;
-
-                                 return own.replica().progress().received[own.replica().local_origin()];
-                             });
-    }
-
-    const bayou::CardReports* card_reports() const {
-        return m_card_reports.get();
     }
 
     /**
@@ -386,8 +357,6 @@ class FullRun final : public Run {
     bayou::PublicationTraffic m_publications;
     bayou::HistoryRouter m_histories;
     std::deque<bayou::HistoryValues> m_values; ///< What each history publishes, read from it.
-    std::unique_ptr<bayou::Host> m_host;                            ///< Guest classes this device hosts.
-    std::unique_ptr<bayou::CardReports> m_card_reports;             ///< Root: what hosts reported of cards.
     std::vector<std::pair<std::uint32_t, std::size_t>> m_reporters; ///< Root: owner ids and class indexes.
     bayou::OwnerSession* m_local = nullptr;
     std::uint32_t m_local_owner = 0;
@@ -606,11 +575,10 @@ class FullRun final : public Run {
             bayou::LoadedGames<>::Selection replayed;
 
             for (std::size_t i = 0; i < index.classes.size(); ++i)
-                replayed.set(i, !index.classes[i].guest && !index.classes[i].singleton);
+                replayed.set(i, !index.classes[i].singleton);
 
             const auto& limits = m_services.memory;
-            const auto hosted = own ? hosted_count(index, own->class_index) : 0;
-            const auto engines = replayed.count() + (own ? 1 : 0) + hosted;
+            const auto engines = replayed.count() + (own ? 1 : 0);
 
             if (!limits.class_arena_bytes || engines > limits.total_arena_bytes / limits.class_arena_bytes)
                 throw std::runtime_error("session exceeds the root's JS arena budget");
@@ -626,12 +594,6 @@ class FullRun final : public Run {
         m_game = bayou::load_class<bayou::SessionGame>(index, code, own->class_index,
                                                        index.adapter_range(own->class_index, m_resident.device_type),
                                                        arena);
-    }
-
-    /// Guest classes a host of class index `host` runs, each in its own engine.
-    static std::size_t hosted_count(const PackageIndex& index, std::size_t host) {
-        return std::count_if(index.classes.begin(), index.classes.end(),
-                             [&](const auto& type) { return type.guest && ((type.guest->hosts >> host) & 1); });
     }
 
     /// The root commits and archives every history, and each device links its own to the root: their classes and what
@@ -655,11 +617,6 @@ class FullRun final : public Run {
             open_root_class(static_cast<std::uint32_t>(control.run));
 
         open_neighbors(static_cast<std::uint32_t>(control.run), control, index);
-
-        // Root: the view of every card, if the game has guest classes.
-        if (m_resident.is_root && std::any_of(index.classes.begin(), index.classes.end(),
-                                              [](const auto& type) { return type.guest.has_value(); }))
-            m_card_reports = std::make_unique<bayou::CardReports>(index);
     }
 
     /// The register's members not added yet; see `add_member`.
@@ -927,27 +884,6 @@ class FullRun final : public Run {
                         [this](const partial::TimelineEvent& timeline_event, std::uint32_t game_time) {
                             return apply_timeline_event(timeline_event, game_time);
                         });
-    }
-
-    /// Guest classes this device's own class may host, with their device adapters for this device's device type.
-    void open_host(const Session& session, const PackageIndex& index, std::size_t own_class, std::uint32_t run_tag) {
-        const auto arena = m_resident.is_root ? m_services.memory.class_arena_bytes : bayou::Host::arena_bytes;
-        auto host =
-            std::make_unique<bayou::Host>(index, m_library.package_code(session.game), own_class,
-                                          m_resident.device_type, run_tag, m_resident.mac, m_setup->cards, arena);
-
-        if (!host->empty())
-            m_host = std::move(host);
-    }
-
-    void collect_card_reports() {
-        if (!m_card_reports)
-            return;
-
-        for (const auto& [owner, class_index] : m_reporters) {
-            if (const auto* history = m_histories.find(owner))
-                m_card_reports->scan(owner, class_index, history->replica());
-        }
     }
 };
 

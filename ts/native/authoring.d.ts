@@ -585,8 +585,8 @@ export interface InvariantDevice {
 }
 /**
  * The whole game as a game-wide invariant reads it: by class name, every device of the run, the root's own class
- * included, each with its local and neighborhood fields as the device shows them and its global fields as the view
- * being checked holds them. A copy: read it, never change it.
+ * included, each with its fields as the device shows them (guest classes have none on the root). A copy: read it,
+ * never change it.
  */
 export type InvariantGame = Readonly<Record<string, readonly InvariantDevice[]>>;
 /** A predefined game-wide check, for `invariant`. */
@@ -597,7 +597,7 @@ export interface Aggregate {
   atLeast(value: number | Aggregate): InvariantCheck;
   equals(value: number | Aggregate): InvariantCheck;
 }
-/** A number or device id field of a class's state, as an aggregate takes it. */
+/** A number or device id field of a resident class's state, as an aggregate takes it. */
 export type InvariantField = U32Field | DeviceField;
 /** The sum of the fields over every device of each field's class. */
 export declare function total(...fields: readonly InvariantField[]): Aggregate;
@@ -605,7 +605,7 @@ export declare function total(...fields: readonly InvariantField[]): Aggregate;
 export declare function highest(field: InvariantField): Aggregate;
 /** The smallest value of the field over every device of its class; 0 with none. */
 export declare function lowest(field: InvariantField): Aggregate;
-/** How many devices of the class the run has. */
+/** How many devices of the class the run has; not of a guest class. */
 export declare function count(cls: DeviceClass<any, any, any>): Aggregate;
 /** Escrow: exactly one device of the field's class holds it (a value other than 0, a device id present). */
 export declare function exactlyOne(field: InvariantField): InvariantCheck;
@@ -615,7 +615,7 @@ export declare function conserved(...fields: readonly InvariantField[]): Invaria
 export interface GameInvariant { readonly [gameInvariantBrand]: true }
 /**
  * A game-wide invariant: a predefined check, or a function of the whole game. The function may use only its
- * parameter, its own variables and standard JavaScript; it is lowered to ES5 and runs on the root.
+ * parameter, its own variables and the library mQuickJS provides; it is lowered to ES5 syntax and runs on the root.
  */
 export declare function invariant(name: string, check: InvariantCheck | ((game: InvariantGame) => boolean)): GameInvariant;
 
@@ -699,7 +699,7 @@ export type GuestType = "card";
  */
 export type GuestRefusal =
   | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "WrongLayout" | "WrongCard" | "NoState" | "Conflict"
-  | "Corrupt" | "NotHosted";
+  | "NotHosted";
 /** The hardware's current readings, by the names its device type gives them; a name it lacks throws. */
 export interface HardwareReadings {
   read(name: string): number;
@@ -731,12 +731,6 @@ export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adap
 export interface GuestOptions {
   /** Names of the classes whose hosts may run this class. */
   readonly hosts: readonly string[];
-  /**
-   * Events kept only in the card's state slots. Every other event also stays in the card's ring until
-   * the root confirms its report, so a report lost with a host is sent again by the next host.
-   * Events contributing to monotonic fields always use the ring.
-   */
-  readonly stateOnly?: readonly string[];
 }
 export interface DeviceClassOptions {
   readonly singleton?: boolean;
@@ -863,8 +857,8 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
     options?: TickOptions): void;
   /**
    * A game invariant over one device's state, checked for every device of this class (tet/docs/neighborhood-
-   * interactions.md#game-invariants). The function may use only its parameter, its own variables and standard
-   * JavaScript; it is lowered to ES5 and runs on the root.
+   * interactions.md#game-invariants); not on a guest class. The function may use only its parameter, its own
+   * variables and the library mQuickJS provides; it is lowered to ES5 syntax and runs on the root.
    */
   invariant(name: string, check: (state: InvariantState<S>) => boolean): void;
 }

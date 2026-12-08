@@ -70,7 +70,8 @@ export function neighborhoodPlan(games: readonly NativeGame[], partial: (game: N
   const declared: NeighborhoodDeclaration = games[0]?.package?.neighborhood
     ?? { advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [] };
   const names = games.map(game => game.classInfo?.name ?? "game");
-  const heard = games.map(heardClasses);
+  // A guest has no radio: its visit, not the air, makes it and its host neighbors (guests.md).
+  const heard = games.map(game => new Set(game.guest ? [] : [...heardClasses(game)].filter(index => !games[index]?.guest)));
   const pair = (listener: number, neighbor: number) =>
     declared.pairs.find(item => item.listener === names[listener] && item.neighbor === names[neighbor]);
   const warnings: NeighborhoodPlan["warnings"] = [];

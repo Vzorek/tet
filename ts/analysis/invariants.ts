@@ -1,4 +1,3 @@
-import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { es5Violations } from "./adapter-bundle.js";
 import type { Field } from "./native-model.js";
@@ -12,8 +11,8 @@ export interface InvariantReader {
   callKind(call: ts.CallExpression): string | undefined;
   resolve(node: ts.Expression): ts.Expression;
   literal(node: ts.Expression): unknown;
-  /** The package's classes, in class index order, with their fields. */
-  classes: readonly { definition: ts.Expression; name: string; fields: readonly Field[] }[];
+  /** The package's classes, in class index order, with their fields; an invariant cannot read a guest class. */
+  classes: readonly { definition: ts.Expression; name: string; fields: readonly Field[]; guest: boolean }[];
   fail(node: ts.Node | undefined, message: string, code?: number): never;
 }
 
@@ -39,7 +38,11 @@ export function invariantBundle(
     if (lowered.some(item => item.name === name)) fail(node, `Duplicate invariant "${name}".`, invariantCode);
     return name;
   };
-  const classOf = (node: ts.Expression) => reader.classes.find(item => item.definition === resolve(node));
+  const classOf = (node: ts.Expression) => {
+    const found = reader.classes.find(item => item.definition === resolve(node));
+    if (!found?.guest) return found;
+    fail(node, `Guest class "${found.name}" cannot be read by an invariant: its views on the root have no setup start.`, invariantCode);
+  };
   const field = (input: ts.Expression): string => {
     const node = resolve(input);
     const section = ts.isPropertyAccessExpression(node) ? resolve(node.expression) : undefined;
@@ -51,6 +54,12 @@ export function invariantBundle(
       fail(input, "An invariant reads number and device id fields of a class's state, as `cls.state.field`.", invariantCode);
     }
     return JSON.stringify([owner.name, found.name]);
+  };
+  // The field's total in the devices' initial states: the root's `start(class index, value index)`.
+  const initial = (input: ts.Expression) => {
+    const [name, key] = JSON.parse(field(input)) as [string, string];
+    const owner = reader.classes.findIndex(item => item.name === name);
+    return `start(${owner}, ${reader.classes[owner].fields.findIndex(item => (item.section ?? "state") === "state" && item.name === key)})`;
   };
   const aggregate = (input: ts.Expression): string => {
     const node = resolve(input);
@@ -81,8 +90,7 @@ export function invariantBundle(
     } else if (kind === "exactlyOne") {
       body = `holders(g, ${field(call.arguments[0])}) === 1`;
     } else if (kind === "conserved") {
-      const fields = `[${call.arguments.map(field).join(", ")}]`;
-      body = `total(g, ${fields}) === total(start(), ${fields})`;
+      body = `total(g, [${call.arguments.map(field).join(", ")}]) === ${call.arguments.map(initial).join(" + ")}`;
     } else {
       fail(input, "An invariant checks a function, an aggregate comparison, exactlyOne or conserved.", invariantCode);
     }
@@ -110,39 +118,24 @@ export function invariantBundle(
   }
   if (!lowered.length) return;
 
-  const tables = reader.classes.map(({ name, fields }) => ({
-    name, fields: Object.fromEntries(fields.flatMap((item, index) =>
-      (item.section ?? "state") === "state" && (item.codecKind === "number" || item.codecKind === "device") ? [[item.name, index]] : [])),
+  const classes = reader.classes.map(({ name, fields }) => ({
+    name, fields: fields.flatMap((item, index) =>
+      (item.section ?? "state") === "state" && (item.codecKind === "number" || item.codecKind === "device") ? [item.name, index] : []),
   }));
-  const code = `(function () {\nvar classes = ${JSON.stringify(tables)};\nvar invariants = [\n${lowered.map(item =>
+  const code = `(function () {\nvar invariants = [\n${lowered.map(item =>
     `  { of: ${item.of === undefined ? "undefined" : JSON.stringify(item.of)}, check: ${item.check} }`).join(",\n")}\n];\n` +
-    `var names = ${JSON.stringify(lowered.map(item => item.name))};\n${runtime}})();\n`;
+    `${runtime}return { names: ${JSON.stringify(lowered.map(item => item.name))}, classes: ${JSON.stringify(classes)}, ` +
+    `check: check };\n})();\n`;
   const syntax = es5Violations(code);
   if (syntax.length) fail(gameWide ?? perDevice[0], `The invariants do not lower to ES5: ${syntax.join(", ")}.`, invariantCode);
-  const problem = probe(code);
-  if (problem) fail(gameWide ?? perDevice[0], `The invariants do not load: ${problem}`, invariantCode);
   return code;
 }
 
-// Checks every invariant over one view's rows, `[class index, device id, value 0, value 1, ...]` (`api.rows(view)`);
-// `start()` reads the devices' initial states only when a check asks for them. Returns the failures: `[invariant]`, or
-// `[invariant, device ids...]` for one of a class. An invariant that throws does not hold.
-const runtime = `var api = __mjaculusModules["tet-invariants"];
-function snapshot(rows) {
-  var game = {};
-  for (var c = 0; c < classes.length; ++c) game[classes[c].name] = [];
-  for (var i = 0; i < rows.length; ++i) {
-    var type = classes[rows[i][0]];
-    if (!type) continue;
-    var state = {};
-    for (var name in type.fields) {
-      if (Object.prototype.hasOwnProperty.call(type.fields, name)) state[name] = rows[i][2 + type.fields[name]];
-    }
-    game[type.name].push({ id: rows[i][1], state: state });
-  }
-  return game;
-}
-function total(game, fields) {
+// Checks every invariant over `game`, every device by class name as `{id, state}`; `start(class index, value index)`,
+// for `conserved`, is that field's total in the devices' initial states. Returns the failures, `[invariant, threw,
+// device ids...]`, the ids for one of a class. An InternalError (out of memory, a native callback's failure) is the
+// check's, not an invariant's.
+const runtime = `function total(game, fields) {
   var sum = 0;
   for (var i = 0; i < fields.length; ++i) {
     var list = game[fields[i][0]];
@@ -160,33 +153,36 @@ function holders(game, field) {
   for (var j = 0; j < list.length; ++j) if (list[j].state[field[1]] !== 0) ++held;
   return held;
 }
-function holds(check, value, start) {
+function outcome(check, value, start) {
   try {
-    return !!check(value, start);
+    return check(value, start) ? 0 : 1;
   } catch (error) {
-    return false;
+    if (typeof InternalError !== "undefined" && error instanceof InternalError) throw error;
+    return 2;
   }
 }
-api.register(names, function (view) {
-  var game = snapshot(api.rows(view)), first, failed = [];
-  var start = function () { return first || (first = snapshot(api.rows(2))); };
+function check(game, start) {
+  var failed = [];
   for (var i = 0; i < invariants.length; ++i) {
-    var item = invariants[i];
+    var item = invariants[i], found = [[i, false], [i, true]];
     if (item.of === undefined) {
-      if (!holds(item.check, game, start)) failed.push([i]);
+      var result = outcome(item.check, game, start);
+      if (result) failed.push(found[result - 1]);
       continue;
     }
-    var ids = [i], list = game[item.of];
-    for (var j = 0; j < list.length; ++j) if (!holds(item.check, list[j].state)) ids.push(list[j].id);
-    if (ids.length > 1) failed.push(ids);
+    for (var j = 0, list = game[item.of]; j < list.length; ++j) {
+      var each = outcome(item.check, list[j].state);
+      if (each) found[each - 1].push(list[j].id);
+    }
+    for (var k = 0; k < 2; ++k) if (found[k].length > 2) failed.push(found[k]);
   }
   return failed;
-});
+}
 `;
 
 /**
- * An invariant's function as ES5: it may use only its parameters, its own variables and standard JavaScript, as it
- * runs on the root without the game's modules.
+ * An invariant's function as ES5 syntax: it may use only its parameters, its own variables and the library mQuickJS
+ * provides, as it runs on the root without the game's modules.
  */
 function lower(reader: InvariantReader, fn: ts.ArrowFunction | ts.FunctionExpression): string {
   const fail: InvariantReader["fail"] = reader.fail;
@@ -205,8 +201,8 @@ function lower(reader: InvariantReader, fn: ts.ArrowFunction | ts.FunctionExpres
       const outside = symbol?.declarations?.find(declaration => !inside(declaration) &&
         !reader.program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
       if (outside) {
-        fail(node, `An invariant's function may use only its parameters, its own variables and standard ` +
-          `JavaScript; "${node.text}" is declared outside it.`, invariantCode);
+        fail(node, `An invariant's function may use only its parameters, its own variables and the library ` +
+          `mQuickJS provides; "${node.text}" is declared outside it.`, invariantCode);
       }
     }
     ts.forEachChild(node, visit);
@@ -219,17 +215,4 @@ function lower(reader: InvariantReader, fn: ts.ArrowFunction | ts.FunctionExpres
     target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, removeComments: true,
   } }).outputText;
   return `(function () {\n${output}return check;\n})()`;
-}
-
-/** Loads the bundle against a stub: it must register once, a list of names and a check function. */
-function probe(code: string): string | undefined {
-  const calls: unknown[][] = [];
-  try {
-    runInNewContext(code, { __mjaculusModules: { "tet-invariants": { register: (...args: unknown[]) => calls.push(args), rows: () => [] } } },
-      { timeout: 1000 });
-  } catch (error) {
-    const message = (error as { message?: unknown } | null)?.message;
-    return typeof message === "string" ? message : String(error);
-  }
-  if (calls.length !== 1 || !Array.isArray(calls[0][0]) || typeof calls[0][1] !== "function") return "it must register once.";
 }

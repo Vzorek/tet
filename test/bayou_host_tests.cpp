@@ -1,21 +1,20 @@
 #include "bricks/tet/bayou/host.hpp"
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/partial/local_records.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
-#include <unistd.h>
-
 #include <algorithm>
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <new>
 #include <numeric>
 #include <source_location>
 
-// Guests: cards of the `card-trucks` example visiting two box hosts and reported to a full root.
-// See tet/docs/guests.md.
+// Guests: cards of the `card-trucks` example visiting two box hosts, each event journaled by its host as its own, under
+// a full root (whose views keep every card) and a partial root (where a guest's requests go out through its host's
+// outbox). See tet/docs/guests.md.
 
 namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
@@ -73,7 +72,7 @@ namespace {
 
 void require(bool ok, std::source_location where = std::source_location::current()) {
     if (!ok) {
-        std::cerr << where.file_name() << ':' << where.line() << ": guest check failed\n";
+        std::cerr << "requirement failed at line " << where.line() << '\n';
         std::abort();
     }
 }
@@ -163,38 +162,98 @@ struct Flash {
     }
 };
 
-/// The truck's state bytes on a card: cargo a u8 at 0, delivered and inspections u32s at 1 and 5; visits a word after.
-std::uint32_t delivered(const bayou::CardImage::Slot& slot) {
-    return static_cast<std::uint32_t>(bayou::load_value(slot.state, {.offset = 1, .width = 4}));
+/// Where the truck's fields are in its state bytes on a card, in name order: u8s but for the u32s delivered,
+/// inspections, the rest's due time and visits' own component.
+struct Truck {
+    static constexpr std::uint16_t arrivals = 0, cargo = 1, delivered = 2, inspections = 6, last = 10, shifts = 12,
+                                   wares = 13, watched = 14, rest_due = 15, visits = 19;
+};
+
+std::uint32_t at(const bayou::SessionGame::State& state, std::uint16_t offset, std::uint8_t width = 4) {
+    return static_cast<std::uint32_t>(bayou::load_value(state, {.offset = offset, .width = width}));
 }
 
-std::uint32_t inspections(const bayou::CardImage::Slot& slot) {
-    return static_cast<std::uint32_t>(bayou::load_value(slot.state, {.offset = 5, .width = 4}));
-}
+/// Where the box's fields are in its state, in name order.
+struct Box {
+    static constexpr std::size_t docked = 0, seen = 1, undocked = 3, wares = 4;
+};
 
 constexpr std::uint64_t root_mac = 11, a_mac = 22, b_mac = 33;
-constexpr std::uint32_t a_owner = 2, b_owner = 3;
 
-/// A load's ring entry at host A: the code byte, a u8 amount of 2 and A's id in six bytes, little endian.
-constexpr std::array<std::uint8_t, bayou::device_limits::card_entry_bytes> loaded_at_a{2, 2, a_mac};
+/// Field `index` of a box's own state.
+std::uint64_t box(tet::test::Node& host, std::size_t index) {
+    return host.partial()->local()->value(index);
+}
+constexpr std::size_t box_class = 0, truck_class = 2; // Classes in name order: box, office, truck.
 
-/// A full root and two box hosts, A and B. Either host can be cut off from the root, and rebooted.
+/// A host's play that journals nothing, as one that loses power before its journal append.
+class Lost final : public bayou::Host::Own {
+  public:
+    Turn begin(bayou::DeviceTime) override {
+        return {.reads = m_unheard, .values = m_values};
+    }
+
+    std::uint64_t value(std::uint32_t, std::uint32_t absent) const override {
+        return absent;
+    }
+
+    bool take(const bayou::Host::Held&, bayou::Host::Guest&) override {
+        return true;
+    }
+
+    bool enter(bayou::Host::Guest&, bayou::DeviceTime) override {
+        return false;
+    }
+
+    bool journal(const bayou::Host::Visit&, std::uint64_t) override {
+        return false;
+    }
+
+  private:
+    struct Unheard final : bayou::Reads {
+        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
+            return 0;
+        }
+
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+            return 0;
+        }
+    } m_unheard;
+    std::array<std::uint8_t, bayou::SessionGame::max_record_bytes> m_values{};
+};
+
+/// The guest classes host A would load, outside any run.
+std::unique_ptr<bayou::Host> host_a(const std::vector<std::uint8_t>& bytes, const tet::PackageIndex& index,
+                                    std::uint32_t run_tag, std::span<const tet::Setup::Card> rows = {}) {
+    const auto code = [&bytes](tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac, rows);
+}
+
+/// A root of the office class and two box hosts, A and B, under a full root (`trucks`) or a partial one
+/// (`trucks-partial`). Host A can be rebooted.
 class Field {
   public:
     std::vector<std::uint8_t> _bytes;
     tet::PackageIndex _index;
-    std::filesystem::path _directory;
+    tet::RootType _root_type;
     Flash _root_flash, _a_flash, _b_flash;
     std::unique_ptr<tet::test::Node> _root, _a, _b;
     std::uint64_t _now = 0;
-    bool _a_linked = true, _b_linked = true;
     std::uint64_t _setup = 0;
     std::uint64_t _nonce = 7; ///< Every session differs, so that each gets a run of its own.
 
-    Field(const std::string& packages, std::filesystem::path directory)
-        : _bytes(tet::test::read_package(packages, "trucks")), _index(tet::decode_package_index(_bytes)),
-          _directory(std::move(directory)) {
-        boot_root();
+    Field(const std::string& packages, const std::string& game, tet::RootType root_type)
+        : _bytes(tet::test::read_package(packages, game)), _index(tet::decode_package_index(_bytes)),
+          _root_type(root_type) {
+        _root = std::make_unique<tet::test::Node>(_root_flash.storage(), root_mac, "laptop", "office",
+                                                  tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; },
+                                                  root_type);
+        tet::test::wire(*_root, [this](const auto& packet) {
+            _a->receive(root_mac, packet, _now);
+            _b->receive(root_mac, packet, _now);
+        });
         boot(_a, _a_flash, a_mac);
         boot(_b, _b_flash, b_mac);
         const tet::Setup setup{.name = "trucks", .revision = 1, .game = _index.name, .entries = {}};
@@ -208,7 +267,7 @@ class Field {
 
         new_session();
         _root->start(_now);
-        run(2000);
+        run(_now + 2000);
     }
 
     tet::test::Node& root() {
@@ -243,22 +302,12 @@ class Field {
         }
     }
 
-    template <class Done> void run_until(Done&& done, std::uint64_t limit) {
-        const auto end = _now + limit;
-
-        while (!done()) {
-            require(_now < end);
-            run(_now + 1000);
-        }
-    }
-
-    /// Long enough for the root to commit what the hosts journaled, and for them to learn it.
+    /// Long enough for the root to hear what the hosts journaled, and for them to hear its acks.
     void settle() {
         run(_now + 40'000);
     }
 
     void reboot_a() {
-        _a.reset();
         boot(_a, _a_flash, a_mac);
         _a->poll(_now);
         require(_a->status() == tet::test::Node::Status::Loaded);
@@ -273,33 +322,17 @@ class Field {
         return host.visit(card, input, _now);
     }
 
-    std::vector<bayou::CardReports::Event> reports(std::uint64_t card) const {
-        return _root->card_reports()->card(card);
+    /// A full root's view of a card, or null before a host's `V` record of it arrived.
+    const tet::partial::RootViews::Device* view(std::uint64_t card) const {
+        return _root->partial()->views()->device(card);
     }
 
   private:
-    void boot_root() {
-        auto services = bayou::file_root_services(_directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                               .total_arena_bytes = bayou::SessionGame::arena_bytes});
-        _root = std::make_unique<tet::test::Node>(
-            _root_flash.storage(), root_mac, "laptop", "", tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; }, tet::RootType::Full,
-            services);
-        wire(*_root, [this](const auto& packet) {
-            if (_a_linked)
-                _a->receive(root_mac, packet, _now);
-
-            if (_b_linked)
-                _b->receive(root_mac, packet, _now);
-        });
-    }
-
     void boot(std::unique_ptr<tet::test::Node>& host, Flash& flash, std::uint64_t mac) {
+        host.reset();
         host = std::make_unique<tet::test::Node>(flash.storage(), mac, "reader", "box", tet::bayou::link_datagram_bytes,
-                                                 false, [mac] { return mac; });
-        wire(*host, [this, mac](const auto& packet) {
-            if (mac == a_mac ? _a_linked : _b_linked)
-                _root->receive(mac, packet, _now);
-        });
+                                                 false, [mac] { return mac; }, _root_type);
+        tet::test::wire(*host, [this, mac](const auto& packet) { _root->receive(mac, packet, _now); });
     }
 };
 
@@ -307,19 +340,12 @@ class Field {
 void package_carries_the_card_layout(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
     const auto index = tet::decode_package_index(bytes);
-    require(index.classes.size() == 2 && index.classes[0].name == "box" && !index.classes[0].guest);
-    require(index.classes[0].provisions == 1);
-    const auto& truck = index.classes[1].guest;
-    require(truck.has_value());
-    // Events by name: inspect (state only), load, unload, visit. An entry's payload is a code byte, a u8 amount and a
-    // 6-byte box id, 8 bytes in two pages: 25 entries on an NTAG215, 32 on an NTAG216, too few on an NTAG213.
-    require(*truck == tet::PackageIndex::Guest{.hosts = 1,
-                                               .ring = {0, 25, 32},
-                                               .state_pages = 3,
-                                               .targets = 1,
-                                               .entry_bytes = 8,
-                                               .recorded = 0b1110});
-    require(truck->used_pages(25) == 6 + 2 * 8 + 25 * 4);
+    require(index.classes.size() == 3 && index.classes[box_class].name == "box" && !index.classes[box_class].guest);
+    require(index.classes[box_class].provisions == truck_class);
+    const auto& truck = index.classes[truck_class].guest;
+    // A header and two slots of 6 state pages and 4 words: 26 pages, which fit even an NTAG213's 35.
+    require(truck && *truck == (tet::PackageIndex::Guest{.hosts = 1u << box_class, .state_pages = 6}));
+    require(truck->used_pages() == 6 + 2 * 10 && truck->fits(0));
 
     // A guest class needs a host class, and cannot be the singleton; a host provisions a guest class it hosts.
     auto spec = tet::test::decode_spec(bytes);
@@ -336,14 +362,12 @@ void package_carries_the_card_layout(const std::string& packages) {
 
         return false;
     };
-    require(refused([](auto& s) { s.classes[1].guest->hosts = 2; }));
-    require(refused([](auto& s) { s.classes[1].guest->hosts = 4; }));
-    require(refused([](auto& s) { s.classes[1].guest->ring[1] = 26; }));
-    require(refused([](auto& s) { s.classes[1].guest->entry_bytes = 18; }));
-    require(refused([](auto& s) { s.classes[1].singleton = true; }));
-    require(refused([](auto& s) { s.classes[0].provisions = 0; }));
-    require(!refused([](auto& s) { s.classes[1].guest->ring[1] = 24; }));
-    require(!refused([](auto& s) { s.classes[0].provisions.reset(); }));
+    require(refused([](auto& s) { s.classes[truck_class].guest->hosts = 1u << truck_class; }));
+    require(refused([](auto& s) { s.classes[truck_class].guest->hosts = 8; }));
+    require(refused([](auto& s) { s.classes[truck_class].guest->state_pages = 65; }));
+    require(refused([](auto& s) { s.classes[truck_class].singleton = true; }));
+    require(refused([](auto& s) { s.classes[box_class].provisions = box_class; }));
+    require(!refused([](auto& s) { s.classes[box_class].provisions.reset(); }));
 
     // A resident cannot join with a guest class.
     const tet::Setup setup{.name = "wrong", .revision = 1, .game = index.name, .entries = {}};
@@ -366,14 +390,14 @@ void setup_card_rows(const std::string& packages) {
                                       .marking = 700,
                                       .class_name = "truck"}}};
     require(tet::decode_setup(tet::encode(setup)) == setup);
-    require(tet::validate_setup(index, setup, root_mac, "").empty());
+    require(tet::validate_setup(index, setup, root_mac, "office").empty());
 
     const auto problems = [&](Card row) {
         auto copy = setup;
         copy.cards.push_back(std::move(row));
         std::vector<Code> out;
 
-        for (const auto& problem : tet::validate_setup(index, copy, root_mac, ""))
+        for (const auto& problem : tet::validate_setup(index, copy, root_mac, "office"))
             out.push_back(problem.code);
 
         return out;
@@ -392,12 +416,12 @@ void setup_card_rows(const std::string& packages) {
 /// Card checks below the visit: models, NXP UIDs, lock bits, layout and UID, slot conflicts and provisioning.
 void card_store_checks_cards(const std::string& packages) {
     const auto index = tet::decode_package_index(tet::test::read_package(packages, "trucks"));
-    const auto layout = *index.classes[1].guest;
+    const auto layout = *index.classes[truck_class].guest;
     const bayou::CardImage::Slot state{};
     bayou::CardImage image;
     bayou::CardImage::Header header;
 
-    // Only NXP's 7-byte UIDs and NTAG213, 215 and 216 page counts; the truck does not fit an NTAG213.
+    // Only NXP's 7-byte UIDs and NTAG213, 215 and 216 page counts; a class of 30 state pages does not fit an NTAG213.
     FakeCard other(1);
     other._uid[0] = 0x05;
     FakeCard short_uid(2);
@@ -408,20 +432,22 @@ void card_store_checks_cards(const std::string& packages) {
     for (auto* card : {&other, &short_uid, &unknown})
         require(bayou::CardStore::write_label(*card, {}) == Status::Unsupported);
 
-    require(bayou::CardStore(small, layout, 2, 9).check() == Status::Undersized);
+    auto wide = layout;
+    wide.state_pages = 30;
+    require(bayou::CardStore(small, wide, 2, 9).check() == Status::Undersized);
+    require(bayou::CardStore(small, layout, 2, 9).check() == Status::Ok);
 
     FakeCard locked(5);
     locked._pages[2] = {0, 0, 0x20, 0};
     require(bayou::CardStore(locked, layout, 2, 9).check() == Status::Locked);
 
-    // Each model takes its own ring; an NTAG216's 32 entries reach page 155.
-    for (const auto pages : {135u, 231u}) {
+    // Every model takes the same layout.
+    for (const auto pages : {45u, 135u, 231u}) {
         FakeCard card(6, pages);
         bayou::CardStore store(card, layout, 2, 9);
         require(store.check() == Status::Ok && store.provision(state, header) == Commit::Committed);
-        require(store.ring() == (pages == 135 ? 25u : 32u));
-        require(header.card == card.id() && header.class_id() == 2 && (header.layout >> 8 & 0xff) == store.ring());
-        require(store.load(header, image) == Status::Ok && image.slot.revision == 1 && image.slot.pending == 0);
+        require(header.card == card.id() && header.class_id() == 2 && header.layout >> 8 == 6);
+        require(store.load(header, image) == Status::Ok && image.slot.revision == 1 && image.slot.events == 0);
     }
 
     FakeCard card(7);
@@ -454,59 +480,64 @@ void card_store_checks_cards(const std::string& packages) {
     require(bayou::CardStore::write_label(card, {.colour = 3, .marking = 700}) == Status::Ok && card._writes == writes);
 }
 
-/// One card moves A, B, A: state travels on the card, and the root holds each event once.
+/**
+ * One card moves A, B, A, B under a full root: state travels on the card, each host journals the events it ran as its
+ * own `V` records, and the root's view of the card follows the newest.
+ */
 void card_moves_between_hosts(Field& field) {
     FakeCard card(7);
 
-    // The first visit provisions the card as the box's default, a truck, and runs the event.
+    // The first visit provisions the card as the box's default, a truck, and runs its `onEnter`, card event 1, and the
+    // event, 2.
     auto visit = field.visit(field.a(), card, "load");
-    require(visit.outcome == Outcome::Committed && visit.card_id == card.id() && visit.number == 1 && visit.reported);
-    require(visit.slot.state[0] == 2 && visit.slot.pending == 1);
-    field.settle();
-    auto reports = field.reports(card.id());
-    require(reports.size() == 1 && reports[0].reporter == a_owner);
-    // The report carries the ring entry as the card holds it, which A's class copied without reading; the root keeps
-    // it as it is, zeros past the truck's entry bytes.
-    require(reports[0].report.entry == loaded_at_a);
+    require(visit.outcome == Outcome::Committed && visit.card_id == card.id() && visit.number == 2 && visit.journaled);
+    require(visit.slot.state[Truck::cargo] == 2 && field.view(card.id()) == nullptr);
 
-    // B never heard of event 1 being confirmed: it reports it again, and the root keeps one copy.
     visit = field.visit(field.b(), card, "unload");
-    require(visit.outcome == Outcome::Committed && visit.number == 2 && visit.re_reported == 1 && visit.confirmed == 0);
-    require(visit.slot.state[0] == 0 && delivered(visit.slot) == 2 && visit.slot.pending == 3);
+    require(visit.outcome == Outcome::Committed && visit.number == 4 && visit.journaled);
+    require(visit.slot.state[Truck::cargo] == 0 && at(visit.slot.state, Truck::delivered) == 2);
 
-    // Back at A: the root confirmed event 1 to A, so its ring entry is freed; event 2 is new to A.
     visit = field.visit(field.a(), card, "visit");
-    require(visit.outcome == Outcome::Committed && visit.number == 3 && visit.confirmed == 1 && visit.re_reported == 1);
-    require(visit.slot.targets[0] == 1 && visit.slot.pending == 0b110);
+    require(visit.outcome == Outcome::Committed && visit.number == 6 && at(visit.slot.state, Truck::visits) == 1);
 
-    // A state-only event takes a number but no ring entry.
-    visit = field.visit(field.a(), card, "inspect");
-    require(visit.outcome == Outcome::Committed && visit.number == 4 && visit.reported && visit.slot.pending == 0b110);
-    require(inspections(visit.slot) == 1);
-
-    // A guard that fails refuses the event and changes nothing.
-    visit = field.visit(field.a(), card, "unload");
-    require(visit.outcome == Outcome::Refused && visit.slot.events == 4);
-
-    field.settle();
-    reports = field.reports(card.id());
-    require(reports.size() == 4);
-
-    for (std::uint32_t i = 0; i < 4; ++i)
-        require(reports[i].report.number == i + 1 && reports[i].report.card == card.id());
-
-    // The unload happened at B, whose id the truck recorded.
-    require(reports[1].report.entry[2] == b_mac && reports[0].report.recorded && !reports[3].report.recorded);
-    require(field.root().card_reports()->counts().duplicates == 2);
-    require(field.root().card_reports()->counts().conflicts == 0);
-
-    // B learns its reports of events 1 and 2 are committed; event 3 is new to B.
+    // A guard that fails refuses the event, and what applied before it, the truck's `onEnter`, commits; so does a
+    // visit without an event.
+    visit = field.visit(field.b(), card, "unload");
+    require(visit.outcome == Outcome::Committed && visit.event_refused && visit.number == 7);
+    require(visit.slot.state[Truck::arrivals] == 4 && visit.slot.state[Truck::delivered] == 2);
     visit = field.visit(field.b(), card, "");
-    require(visit.outcome == Outcome::NoEvent && visit.confirmed == 1 && visit.re_reported == 1);
+    require(visit.outcome == Outcome::Committed && !visit.event_refused && visit.number == 8);
+
+    visit = field.visit(field.b(), card, "inspect");
+    require(visit.outcome == Outcome::Committed && visit.number == 10 && at(visit.slot.state, Truck::inspections) == 1);
+    require(visit.slot.state[Truck::arrivals] == 6);
+
+    // A's `V` of event 6 may reach the root before B's of event 4, which it then ignores.
     field.settle();
-    visit = field.visit(field.b(), card, "");
-    require(visit.confirmed == 1 && visit.slot.pending == 0);
-    require(field.reports(card.id()).size() == 4 && field.root().card_reports()->counts().conflicts == 0);
+    const auto* view = field.view(card.id());
+    require(view && view->class_index == truck_class && view->admitted == 10);
+    require(view->views->actual() == visit.slot.state && view->views->should() == visit.slot.state);
+    require(field.a().partial()->records().acked() == field.a().partial()->records().made());
+}
+
+/// A host commits the card and loses power before journaling: its `V` is lost, and the next visit's heals the root's
+/// view, as A's reboot replays the `V` records in its journal.
+void host_dies_before_its_record(Field& field) {
+    FakeCard card(200);
+    require(field.visit(field.a(), card, "load").journaled);
+
+    auto dying = host_a(field._bytes, field._index, field.run_tag());
+    Lost lost;
+    const auto visit = dying->visit(card, "visit", {.now = field._now, .game = 0}, true, lost, {});
+    require(visit.outcome == Outcome::Committed && visit.number == 4 && !visit.journaled);
+    field.settle();
+    require(field.view(card.id())->admitted == 2);
+
+    field.reboot_a();
+    require(field.visit(field.a(), card, "inspect").number == 6);
+    field.settle();
+    const auto& actual = field.view(card.id())->views->actual();
+    require(field.view(card.id())->admitted == 6 && actual[Truck::cargo] == 2 && at(actual, Truck::visits) == 1);
 }
 
 /**
@@ -514,8 +545,8 @@ void card_moves_between_hosts(Field& field) {
  * again at its next visit, and either way it starts with no event. The torn visit read the card's id.
  */
 void provisioning_torn_at_every_write(Field& field) {
-    // Two slot checksums invalidated, slot A's 7 words and checksum, the header's 5 words and checksum: 16 writes.
-    constexpr std::size_t writes = 2 + 8 + 6;
+    // Two slot checksums invalidated, slot A's 9 words and checksum, the header's 5 words and checksum: 18 writes.
+    constexpr std::size_t writes = 2 + 10 + 6;
     std::uint16_t serial = 500;
 
     for (std::size_t step = 0; step < writes; ++step) {
@@ -528,7 +559,7 @@ void provisioning_torn_at_every_write(Field& field) {
 
             card.present();
             const auto next = field.visit(field.b(), card, "load");
-            require(next.outcome == Outcome::Committed && next.number == 1 && next.slot.state[0] == 2);
+            require(next.outcome == Outcome::Committed && next.number == 2 && next.slot.state[Truck::cargo] == 2);
         }
     }
 }
@@ -539,129 +570,52 @@ void card_of_another_session(Field& field) {
     FakeCard card(800);
     bayou::CardImage::Header header;
     const auto tag = bayou::CardStore::run_tag(control.session + 1, control.run);
-    bayou::CardStore other(card, *field._index.classes[1].guest, 2, tag);
+    bayou::CardStore other(card, *field._index.classes[truck_class].guest, truck_class + 1, tag);
     require(other.provision({.state = {9}}, header) == Commit::Committed);
-    require(field.visit(field.a(), card, "load").slot.state[0] == 2);
+    require(field.visit(field.a(), card, "load").slot.state[Truck::cargo] == 2);
 
     std::optional<bayou::CardImage::Header> read;
     require(bayou::CardStore::read_header(card, read) && read->run == field.run_tag());
 }
 
 /**
- * The card leaves during each write of a visit. Before the commit page the previous state stands and nothing is
- * reported; on the commit page the visit is ambiguous, and the next host finds out which state stands and reports the
- * event exactly when it is on the card.
+ * The card leaves during each write of a visit. Before the commit page the previous state stands; on the commit page
+ * the visit is ambiguous, and the next host finds out which state stands. Neither host journals the event.
  */
 void card_leaves_during_every_write(Field& field) {
-    // A recorded event writes its ring entry (a page of its number, two pages of payload bytes, checksum), then 4
-    // state words, the revision, event count and pending mask, and the checksum page last: 12 writes.
-    constexpr std::size_t writes = 4 + 8;
+    // The revision, event count and timeline count, 6 state words and the checksum page last: 10 writes.
+    constexpr std::size_t writes = 10;
     std::uint16_t serial = 100;
-    std::vector<std::pair<std::uint64_t, bool>> cards;
+    std::vector<std::uint64_t> cards;
+    const auto docked = box(field.a(), Box::docked);
+    // A host outside the run provisions and reads cards, running nothing.
+    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    Lost lost;
+    const auto read = [&](FakeCard& card) { return reader->visit(card, "", {.now = field._now}, false, lost, {}); };
 
     for (std::size_t step = 0; step < writes; ++step) {
         for (const auto how : {FakeCard::Leave::Before, FakeCard::Leave::Landed, FakeCard::Leave::Torn}) {
             FakeCard card(serial++);
-            require(field.visit(field.a(), card, "").outcome == Outcome::NoEvent);
+            require(read(card).outcome == Outcome::NoEvent);
             card.leave_after(step, how);
             const auto visit = field.visit(field.a(), card, "load");
             const auto last = step == writes - 1;
-            require(visit.outcome == (last ? Outcome::Ambiguous : Outcome::NotCommitted) && !visit.reported);
+            require(visit.outcome == (last ? Outcome::Ambiguous : Outcome::NotCommitted) && !visit.journaled);
 
-            // Presented again at B, which runs no event of its own.
             card.present();
-            const auto next = field.visit(field.b(), card, "");
+            const auto next = read(card);
             const auto on_card = last && how == FakeCard::Leave::Landed;
-            require(next.outcome == Outcome::NoEvent && next.slot.events == (on_card ? 1u : 0u));
-            require(next.slot.state[0] == (on_card ? 2u : 0u) && next.re_reported == (on_card ? 1u : 0u));
-            cards.emplace_back(card.id(), on_card);
+            require(next.outcome == Outcome::NoEvent && next.slot.events == (on_card ? 2u : 0u));
+            require(next.slot.state[Truck::cargo] == (on_card ? 2u : 0u));
+            require(next.slot.state[Truck::arrivals] == (on_card ? 1u : 0u) && box(field.a(), Box::docked) == docked);
+            cards.push_back(card.id());
         }
     }
 
     field.settle();
 
-    for (const auto& [id, on_card] : cards) {
-        const auto reports = field.reports(id);
-        require(reports.size() == (on_card ? 1u : 0u));
-
-        if (on_card)
-            require(reports[0].report.entry == loaded_at_a && reports[0].reporter == b_owner);
-    }
-}
-
-/// A host commits the card and loses power before journaling: the next host reports the event for it.
-void host_dies_before_its_report(Field& field, const std::string& packages) {
-    FakeCard card(200);
-    require(field.visit(field.a(), card, "").outcome == Outcome::NoEvent);
-
-    // A's host, as it was when power failed: its journal append never happens.
-    const auto bytes = tet::test::read_package(packages, "trucks");
-    const auto code = [&](tet::PackageIndex::Range range) {
-        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
-    };
-    bayou::Host dying(field._index, code, 0, "reader", field.run_tag(), a_mac);
-    const auto visit = dying.visit(card, "load", {.now = field._now, .game = 0}, true, *field.a().owner(a_owner),
-                                   [](const auto&) { return std::optional<std::uint32_t>(); });
-    require(visit.outcome == Outcome::Committed && visit.number == 1 && !visit.reported);
-
-    const auto next = field.visit(field.b(), card, "");
-    require(next.re_reported == 1 && next.slot.events == 1);
-    field.settle();
-    const auto reports = field.reports(card.id());
-    // The entry B read back carries the load's u8 amount and A's id at their widths, as A recorded them.
-    require(reports.size() == 1 && reports[0].reporter == b_owner && reports[0].report.entry == loaded_at_a);
-}
-
-/// A report keeps a ring entry's bytes whole, a full entry at most, and nothing past them.
-void card_reports_keep_entries_whole() {
-    bayou::CardReport report{.class_id = 2, .card = 0x1122'3344'5566, .number = 3};
-    std::iota(report.entry.begin(), report.entry.end(), std::uint8_t{1});
-    const auto payload = report.encode<bayou::device_limits::payload_bytes>();
-    require(payload && bayou::CardReport::decode(*payload) == report);
-    auto padded = *payload;
-    padded[bayou::CardReport::header_bytes + bayou::device_limits::card_entry_bytes] = 1;
-    require(!bayou::CardReport::decode(padded));
-    report.entry[0] = 0;
-    require(!report.encode<bayou::device_limits::payload_bytes>());
-}
-
-/**
- * Cut off from the root, a host fills the card's ring; the card refuses further recorded events until a host
- * learns the root has committed their reports. A reboot in between keeps what the host reported.
- */
-void ring_fills_until_confirmed(Field& field) {
-    FakeCard card(300);
-    require(field.visit(field.a(), card, "").outcome == Outcome::NoEvent);
-    field._a_linked = false;
-
-    // The truck's ring holds 25 entries of 16 bytes on an NTAG215.
-    for (std::uint32_t i = 1; i <= 25; ++i) {
-        const auto visit = field.visit(field.a(), card, "visit");
-        require(visit.outcome == Outcome::Committed && visit.number == i && visit.reported);
-    }
-
-    auto visit = field.visit(field.a(), card, "visit");
-    require(visit.outcome == Outcome::RingFull && visit.slot.events == 25 && visit.slot.pending == 0x1ff'ffff);
-
-    // State-only events still run.
-    visit = field.visit(field.a(), card, "inspect");
-    require(visit.outcome == Outcome::Committed && visit.number == 26);
-
-    // After a reboot, A still knows it reported every pending entry: it reports none of them again.
-    field.reboot_a();
-    visit = field.visit(field.a(), card, "");
-    require(visit.outcome == Outcome::NoEvent && visit.re_reported == 0 && visit.confirmed == 0);
-
-    // A's link backs off while it is cut off, so the root may take a few minutes to hear it again.
-    field._a_linked = true;
-    const auto& history = *field.a().owner(a_owner);
-    field.run_until([&] { return history.progress().committed == history.progress().received[1]; }, 600'000);
-    visit = field.visit(field.a(), card, "visit");
-    require(visit.outcome == Outcome::Committed && visit.confirmed == 25 && visit.number == 27 &&
-            visit.slot.pending == 1);
-    require(visit.slot.targets[0] == 26);
-    field.settle();
-    require(field.reports(card.id()).size() == 27);
+    for (const auto id : cards)
+        require(field.view(id) == nullptr);
 }
 
 /**
@@ -669,20 +623,16 @@ void ring_fills_until_confirmed(Field& field) {
  * host's default; the first match decides, and a class this host does not run leaves the card unhosted. A card keeps
  * its class for the run when it is relabelled.
  */
-void precedence(Field& field, const std::string& packages) {
+void precedence(Field& field) {
     using Card = tet::Setup::Card;
-    const auto bytes = tet::test::read_package(packages, "trucks");
-    const auto code = [&](tet::PackageIndex::Range range) {
-        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
-    };
     FakeCard named(600), red(601), marked(602), plain(603);
     const std::vector<Card> rows{{.match = Card::uid_match, .uid = named.id(), .class_name = "box"},
                                  {.match = Card::colour_match, .colour = 3, .class_name = "truck"},
                                  {.match = Card::marking_match, .marking = 7, .class_name = "box"}};
-    bayou::Host host(field._index, code, 0, "reader", field.run_tag(), a_mac, rows);
+    const auto host = host_a(field._bytes, field._index, field.run_tag(), rows);
+    Lost own;
     const auto visit = [&](bayou::Host& host, FakeCard& card) {
-        return host.visit(card, "load", {.now = field._now, .game = 0}, true, *field.a().owner(a_owner),
-                          [](const auto&) { return std::optional<std::uint32_t>(1); });
+        return host.visit(card, "load", {.now = field._now, .game = 0}, true, own, {});
     };
 
     for (auto* card : {&named, &red})
@@ -691,22 +641,22 @@ void precedence(Field& field, const std::string& packages) {
     require(bayou::CardStore::write_label(marked, {.colour = 1, .marking = 7}) == Status::Ok);
 
     // The UID row names a class this box does not run: the colour row and the default are not tried.
-    require(visit(host, named).outcome == Outcome::NotHosted && named._writes == 1);
+    require(visit(*host, named).outcome == Outcome::NotHosted && named._writes == 1);
     // Colour 3 comes before marking 7 in the setup.
-    require(visit(host, red).outcome == Outcome::Committed);
-    require(visit(host, marked).outcome == Outcome::NotHosted);
-    require(visit(host, plain).outcome == Outcome::Committed);
+    require(visit(*host, red).outcome == Outcome::Committed);
+    require(visit(*host, marked).outcome == Outcome::NotHosted);
+    require(visit(*host, plain).outcome == Outcome::Committed);
 
     // Relabelled to match the box row, the truck stays a truck for the run.
     require(bayou::CardStore::write_label(red, {.colour = 1, .marking = 7}) == Status::Ok);
-    require(visit(host, red).outcome == Outcome::Committed && visit(host, red).slot.events == 3);
+    require(visit(*host, red).outcome == Outcome::Committed && visit(*host, red).slot.events == 6);
 
     // Without the box's default nothing matches an unlabelled card.
     auto index = field._index;
-    index.classes[0].provisions.reset();
-    bayou::Host bare(index, code, 0, "reader", field.run_tag(), a_mac);
+    index.classes[box_class].provisions.reset();
+    const auto bare = host_a(field._bytes, index, field.run_tag());
     FakeCard unmatched(604);
-    require(visit(bare, unmatched).outcome == Outcome::NotHosted && unmatched._writes == 0);
+    require(visit(*bare, unmatched).outcome == Outcome::NotHosted && unmatched._writes == 0);
 }
 
 /// Paused runs no event; an unknown card and a host without guest classes refuse; a new run reprovisions.
@@ -714,14 +664,12 @@ void refusals(Field& field) {
     FakeCard card(400);
     require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
 
-    // The root has no class of its own, so it hosts no card.
+    // The root's office hosts no card.
     require(field.visit(field.root(), card, "load").outcome == Outcome::NotHosted);
 
-    FakeCard small(401, 45), unknown(402, 100);
+    FakeCard unknown(402, 100);
     unknown._uid[0] = 0x05;
-    auto visit = field.visit(field.a(), small, "load");
-    require(visit.outcome == Outcome::Rejected && visit.card == Status::Undersized);
-    visit = field.visit(field.a(), unknown, "load");
+    auto visit = field.visit(field.a(), unknown, "load");
     require(visit.outcome == Outcome::Rejected && visit.card == Status::Unsupported);
 
     // The card game does not allow pausing; Device::pause stands in for the pause a root restart makes. A card is
@@ -730,18 +678,214 @@ void refusals(Field& field) {
     field.root().device().pause(field._now);
     field.run(field._now + 2000);
     require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent);
-    require(field.visit(field.a(), fresh, "load").outcome == Outcome::NoEvent && fresh._writes == 16);
+    require(field.visit(field.a(), fresh, "load").outcome == Outcome::NoEvent && fresh._writes == 18);
     field.root().start(field._now);
     field.run(field._now + 2000);
     require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
 
-    // A new run: the card belongs to the old one and is provisioned again at its first visit, its pending ring entries
-    // dropped.
+    // A new run: the card belongs to the old one and is provisioned again at its first visit.
     field.new_session();
     field.root().start(field._now);
     field.run(field._now + 2000);
     visit = field.visit(field.b(), card, "load");
-    require(visit.outcome == Outcome::Committed && visit.number == 1 && visit.slot.pending == 1 && visit.re_reported == 0);
+    require(visit.outcome == Outcome::Committed && visit.number == 2 && visit.slot.state[Truck::cargo] == 2);
+}
+
+/**
+ * A visit first applies the timeline events the card missed, in order, each at the game time of its place in the
+ * timeline: a shift's rest is due 60 s after the last shift, not after the visit. A card up to date applies none, and
+ * one provisioned mid-run starts at the run's count. While paused a visit runs nothing.
+ */
+void missed_timeline_events(Field& field) {
+    FakeCard card(900);
+    require(field.visit(field.a(), card, "load").slot.timeline == 0);
+
+    for (int i = 0; i < 3; ++i) {
+        require(field.root().input("shift", field._now));
+        field.run(field._now + 3000);
+    }
+
+    field.run(field._now + 10'000);
+    const auto& timeline = field.b().device().state().timeline;
+    const auto last = std::ranges::find_if(timeline._entries.rbegin(), timeline._entries.rend(),
+                                           [](const auto& entry) { return !entry.boundary(); });
+    require(last != timeline._entries.rend());
+    const auto shifted = static_cast<std::uint32_t>(timeline.elapsed(last->time));
+
+    // Three reactions, then the truck's `onEnter` and the event: card events 3 to 7.
+    auto visit = field.visit(field.b(), card, "inspect");
+    const auto& state = visit.slot.state;
+    require(visit.outcome == Outcome::Committed && visit.slot.timeline == 3 && visit.number == 7);
+    require(state[Truck::shifts] == 3 && state[Truck::last] == 2 && at(state, Truck::rest_due) == shifted + 60'000);
+    require(field.b().device().game_time(field._now) > shifted + 10'000);
+
+    visit = field.visit(field.a(), card, "inspect");
+    require(visit.slot.timeline == 3 && visit.slot.state[Truck::shifts] == 3 && visit.number == 9);
+
+    FakeCard late(901);
+    visit = field.visit(field.a(), late, "load");
+    require(visit.slot.timeline == 3 && visit.slot.state[Truck::shifts] == 0 && visit.number == 2);
+
+    // Paused: the shift waits, and neither side enters.
+    require(field.root().input("shift", field._now));
+    field.run(field._now + 3000);
+    field.root().device().pause(field._now);
+    field.run(field._now + 2000);
+    const auto docked = box(field.a(), Box::docked);
+    const auto writes = card._writes;
+    require(field.visit(field.a(), card, "inspect").outcome == Outcome::NoEvent && card._writes == writes);
+    require(box(field.a(), Box::docked) == docked);
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    visit = field.visit(field.a(), card, "inspect");
+    require(visit.slot.timeline == 4 && visit.slot.state[Truck::shifts] == 4);
+    require(box(field.a(), Box::docked) == docked + 1);
+}
+
+/**
+ * A visit enters both neighborhoods: the truck's `onEnter`, then the box's, which reads the truck's cargo before the
+ * event, journaled as the box's `E` with what it read, so the root's view of the box and the box's replay after a
+ * reboot match its state. The box's `onLeave` runs at the first poll after its reader empties, reading the cargo the
+ * visit left on the card; before the next visit if the reader never empties; and only once the run resumes if it
+ * empties while paused.
+ */
+void both_sides_enter_and_the_host_leaves(Field& field) {
+    auto& reader = field.a().hardware();
+    FakeCard card(950);
+    field.run(field._now + 1000);
+    const auto docked = box(field.a(), Box::docked);
+    const auto undocked = box(field.a(), Box::undocked);
+
+    reader._guest = tet::GuestType::Card;
+    auto visit = field.visit(field.a(), card, "load");
+    require(visit.slot.state[Truck::arrivals] == 1 && box(field.a(), Box::docked) == docked + 1);
+    require(box(field.a(), Box::seen) == 0);
+    field.run(field._now + 1000);
+    require(box(field.a(), Box::undocked) == undocked);
+
+    reader._guest.reset();
+    field.run(field._now + 100);
+    require(box(field.a(), Box::undocked) == undocked + 1 && box(field.a(), Box::seen) == 2);
+
+    // The reader never reports empty: the truck leaves before it enters again.
+    reader._guest = tet::GuestType::Card;
+    require(field.visit(field.a(), card, "load").slot.state[Truck::cargo] == 4);
+    visit = field.visit(field.a(), card, "unload");
+    require(visit.slot.state[Truck::arrivals] == 3 && visit.slot.state[Truck::cargo] == 2);
+    require(box(field.a(), Box::undocked) == undocked + 2 && box(field.a(), Box::docked) == docked + 3);
+    require(box(field.a(), Box::seen) == 4);
+
+    // It leaves while the run is paused: the box's `onLeave` waits for the resume.
+    field.root().device().pause(field._now);
+    field.run(field._now + 2000);
+    reader._guest.reset();
+    field.run(field._now + 1000);
+    require(box(field.a(), Box::undocked) == undocked + 2);
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    require(box(field.a(), Box::undocked) == undocked + 3 && box(field.a(), Box::seen) == 2);
+
+    field.settle();
+    const auto state = field.a().partial()->local()->state();
+    require(field.root().partial()->views()->device(a_mac)->views->actual() == state);
+    field.reboot_a();
+    require(field.a().partial()->local()->state() == state);
+}
+
+/**
+ * A truck's `onEnter` reads its box's neighborhood field `seen`, the cargo of the truck that left it last:
+ * the value lands on the card, and in the root's view of the
+ * card through the box's `V`, as the root replays no guest logic.
+ */
+void truck_reads_its_box(Field& field) {
+    auto& reader = field.a().hardware();
+    FakeCard first(1300), second(1301);
+
+    reader._guest = tet::GuestType::Card;
+    require(field.visit(field.a(), first, "load").slot.state[Truck::cargo] == 2);
+    reader._guest.reset();
+    field.run(field._now + 100);
+    require(box(field.a(), Box::seen) == 2);
+
+    const auto visit = field.visit(field.a(), second, "");
+    require(visit.outcome == Outcome::Committed && visit.slot.state[Truck::watched] == 2);
+    field.settle();
+    require(field.view(second.id())->views->actual() == visit.slot.state);
+}
+
+/**
+ * A visit resolves a transaction between the truck and its box whole: the truck's `buy` takes a ware from the box (host
+ * to guest, started by the guest's event), and the box's `onEnter` takes one from a truck that docks with one (guest to
+ * host). Wares are conserved over a run of visits; the root's views of the boxes and of the card agree with both
+ * endings, and so does a box's replay after a reboot.
+ */
+void transactions_within_a_visit(Field& field) {
+    FakeCard card(1200);
+    const auto wares = [&] { return box(field.a(), Box::wares) + box(field.b(), Box::wares); };
+    const auto total = wares();
+
+    auto visit = field.visit(field.a(), card, "buy");
+    require(visit.outcome == Outcome::Committed && !visit.event_refused && visit.slot.state[Truck::wares] == 1);
+    require(wares() == total - 1);
+    visit = field.visit(field.b(), card, "");
+    require(visit.slot.state[Truck::wares] == 0 && wares() == total);
+
+    for (int i = 0; i < 20; ++i) {
+        visit = field.visit(i % 2 ? field.a() : field.b(), card, i % 3 ? "buy" : "inspect");
+        require(visit.outcome == Outcome::Committed && wares() + visit.slot.state[Truck::wares] == total);
+    }
+
+    field.settle();
+    const auto& views = *field.root().partial()->views();
+    require(views.device(a_mac)->views->actual() == field.a().partial()->local()->state());
+    require(views.device(b_mac)->views->actual() == field.b().partial()->local()->state());
+    require(field.view(card.id())->views->actual() == visit.slot.state);
+    const auto state = field.a().partial()->local()->state();
+    field.reboot_a();
+    require(field.a().partial()->local()->state() == state);
+}
+
+/**
+ * The card leaves at each write of a visit that buys a ware. Until the commit page lands neither side changes: the box
+ * journals nothing and the card keeps its state. A commit page that landed unseen leaves the ware both on the card and
+ * in the box (`Ambiguous`).
+ */
+void transaction_torn_at_every_write(Field& field) {
+    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    Lost lost;
+    const auto read = [&](FakeCard& card) { return reader->visit(card, "", {.now = field._now}, false, lost, {}); };
+    std::uint16_t serial = 1300;
+
+    for (std::size_t step = 0; step < 10; ++step) {
+        for (const auto how : {FakeCard::Leave::Before, FakeCard::Leave::Landed, FakeCard::Leave::Torn}) {
+            FakeCard card(serial++);
+            require(read(card).outcome == Outcome::NoEvent);
+            const auto wares = box(field.a(), Box::wares);
+            card.leave_after(step, how);
+            require(!field.visit(field.a(), card, "buy").journaled && box(field.a(), Box::wares) == wares);
+            card.present();
+            const auto on_card = step == 9 && how == FakeCard::Leave::Landed;
+            require(read(card).slot.state[Truck::wares] == (on_card ? 1u : 0u));
+        }
+    }
+}
+
+/// Power fails after the card committed a purchase, before the box journaled its ending: the ware is on the card and
+/// still in the box, doubled.
+void transaction_cut_after_the_commit(Field& field) {
+    FakeCard card(1400);
+    const auto wares = [&] { return box(field.a(), Box::wares) + box(field.b(), Box::wares); };
+    const auto total = wares();
+    field._a_flash.journal.writes_until_failure = 0;
+    field.visit(field.a(), card, "buy");
+    field._a_flash.journal.writes_until_failure = -1;
+    field.reboot_a();
+    field.run(field._now + 1000);
+    require(wares() == total);
+
+    // The next box takes the ware the card kept.
+    const auto visit = field.visit(field.b(), card, "inspect");
+    require(visit.slot.state[Truck::wares] == 0 && wares() == total + 1);
 }
 
 /// A host in labelling mode writes each card's persistent page, the marking counting up, and runs no game.
@@ -777,9 +921,10 @@ void rendering_a_visit(Field& field) {
     require(field.visit(host, card, "load").outcome == Outcome::Committed);
     require(shown() == served + " card " + std::to_string(card.id()));
 
-    FakeCard small(32, 45);
-    require(field.visit(host, small, "load").outcome == Outcome::Rejected);
-    require(shown() == served + " card Undersized");
+    FakeCard other(32);
+    other._uid[0] = 0x05;
+    require(field.visit(host, other, "load").outcome == Outcome::Rejected);
+    require(shown() == served + " card Unsupported");
 
     // The card leaves: the renderer hears of no guest, and the next card starts unread.
     reader._guest.reset();
@@ -797,12 +942,9 @@ void rendering_a_visit(Field& field) {
 void host_memory(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
     const auto index = tet::decode_package_index(bytes);
-    const auto code = [&](tet::PackageIndex::Range range) {
-        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
-    };
     const auto before = heap::held;
     heap::peak = heap::held;
-    auto host = std::make_unique<bayou::Host>(index, code, 0, "reader", 1, a_mac);
+    auto host = host_a(bytes, index, 1);
     const auto loading_peak = heap::peak - before;
     const auto resident = heap::held - before;
     std::cout << "host (build machine, " << sizeof(void*) * 8 << "-bit): Host " << sizeof(bayou::Host)
@@ -813,6 +955,212 @@ void host_memory(const std::string& packages) {
     require(resident < bayou::Host::arena_bytes + 24 * 1024);
 }
 
+/**
+ * Under a partial root a truck's unload sends the office a request, which the visited box's outbox carries as its own
+ * and the root acknowledges. Unacknowledged, 64 fill the outbox, and the next unload is refused, the card unchanged.
+ */
+void guest_requests_under_a_partial_root(Field& field) {
+    const auto& box = *field.a().partial();
+    const auto& root = *field.root().partial();
+    const auto delivered = [&] { return root.game()->value(root.root()->state(), 1); };
+    FakeCard card(900);
+    require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
+    require(field.visit(field.a(), card, "unload").journaled && box.outbox().requests().size() == 1);
+    field.settle();
+    require(box.outbox().requests().empty() && delivered() == 2);
+
+    for (std::size_t i = 0; i < tet::partial::Outbox::capacity; ++i) {
+        require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
+        require(field.visit(field.a(), card, "unload").outcome == Outcome::Committed);
+    }
+
+    require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
+    const auto refused = field.visit(field.a(), card, "unload");
+    require(refused.outcome == Outcome::NoEvent && refused.event_refused && refused.slot.state[0] == 2);
+    require(refused.slot.events == 131);
+    field.settle();
+    require(field.visit(field.a(), card, "unload").outcome == Outcome::Committed);
+    field.settle();
+    require(box.outbox().requests().empty() && delivered() == 2 * 66);
+}
+
+/// The kinds of the records of host A's current run, oldest first.
+std::vector<std::uint8_t> kinds(Field& field) {
+    std::vector<std::uint8_t> out;
+    tet::DeviceJournal(&field._a_flash.journal).records([&](const auto&, std::span<const std::uint8_t> bytes, auto) {
+        out.push_back(bytes[0]);
+        return true;
+    });
+    return out;
+}
+
+/**
+ * Power is cut at each journal write after the card committed an unload of an inspected truck at a box that has served:
+ * the truck's `onEnter` buys a ware and sends `arrived`, the box's sends `docked`, then the truck's event `delivered`.
+ * The box journals each record with its requests as the visit ran them, its ending, its `E` and `docked`, then the
+ * truck's requests, as boot numbers them, so what survives is numbered on from the last; with the ending, the `E` and
+ * one `R` journaled, that `R` is the box's.
+ */
+void host_requests_first_after_a_cut(Field& field) {
+    using Records = tet::partial::LocalRecords;
+    require(field.a().input("serve", field._now));
+    auto one = false;
+
+    for (int cut = 0; cut < 12; ++cut) {
+        FakeCard card(static_cast<std::uint16_t>(1000 + cut));
+        require(field.visit(field.a(), card, "inspect").journaled && field.visit(field.a(), card, "load").journaled);
+        field.settle();
+        const auto made = field.a().partial()->outbox().made();
+        const auto before = kinds(field).size();
+        field._a_flash.journal.writes_until_failure = cut;
+        field.visit(field.a(), card, "unload"); // A failed write may throw out of the visit, after the card committed.
+        field._a_flash.journal.writes_until_failure = -1;
+        const auto after = kinds(field);
+        one = one || std::vector(after.begin() + static_cast<std::ptrdiff_t>(before), after.end()) ==
+                         std::vector<std::uint8_t>{Records::request_kind, Records::event_kind, Records::request_kind};
+        field.reboot_a();
+
+        const auto& outbox = field.a().partial()->outbox();
+        require(outbox.made() == made + outbox.requests().size());
+
+        for (std::size_t i = 0; i < outbox.requests().size(); ++i) {
+            const auto& request = outbox.requests()[i];
+            // The ending's first byte is its transaction, `buy`.
+            require(request.sequence == made + i + 1 && request.data.at(0) == std::array{1, 1, 3, 2}.at(i));
+            require(request.handle.has_value());
+        }
+    }
+
+    require(one);
+}
+
+/**
+ * Under a partial root a truck's purchase is resolved within the visit like any: the box's ending is an `R` report in
+ * its outbox, which the root acknowledges, and the ware moves from the box to the card.
+ */
+void guest_buys_under_a_partial_root(Field& field) {
+    const auto& outbox = field.a().partial()->outbox();
+    const auto wares = [&] { return field.a().partial()->local()->value(1); }; // The box's served, then wares.
+    FakeCard card(1500);
+    field.settle();
+    const auto before = wares();
+    const auto visit = field.visit(field.a(), card, "buy");
+    require(visit.outcome == Outcome::Committed && visit.slot.state[9] == 1 && wares() == before - 1);
+    require(std::ranges::count(outbox.requests(), std::uint8_t{0}, &tet::partial::Outbox::Request::type) == 1);
+    field.settle();
+    require(outbox.requests().empty());
+}
+
+/**
+ * An inspected truck buys a ware in its `onEnter`, which runs before the box's: the box journals its ending, then its
+ * `E` and `docked`, then the truck's `arrived`, in the order the visit ran them, so its replay after a reboot matches
+ * its state and its outbox.
+ */
+void guest_enters_with_a_purchase(Field& field) {
+    using Records = tet::partial::LocalRecords;
+    const auto& outbox = field.a().partial()->outbox();
+    FakeCard card(1600);
+    require(field.a().input("serve", field._now));
+    require(field.visit(field.a(), card, "inspect").journaled);
+    field.settle();
+    const auto before = kinds(field).size();
+    const auto wares = box(field.a(), 1);
+    const auto visit = field.visit(field.a(), card, "load");
+    require(visit.journaled && visit.slot.state[9] == 1 && box(field.a(), 1) == wares - 1);
+    const auto after = kinds(field);
+    require(std::vector(after.begin() + static_cast<std::ptrdiff_t>(before), after.end()) ==
+            std::vector<std::uint8_t>{Records::request_kind, Records::event_kind, Records::request_kind,
+                                      Records::request_kind});
+    const auto state = field.a().partial()->local()->state();
+    const auto requests = outbox.requests();
+    require(requests.size() == 3);
+    field.reboot_a();
+    require(field.a().partial()->local()->state() == state);
+    const auto& booted = field.a().partial()->outbox().requests();
+    require(std::ranges::equal(requests, booted, [](const auto& a, const auto& b) {
+        return a.sequence == b.sequence && a.type == b.type && a.data == b.data;
+    }));
+}
+
+/// A box with no ware left refuses a truck's purchase: the event still applies, the card gains no ware, and the box
+/// reports its part refused.
+void refused_purchase(Field& field) {
+    using tet::partial::Report;
+    FakeCard card(1700);
+    field.settle();
+
+    for (int i = 0; i < 5 && box(field.a(), 1) > 0; ++i)
+        require(field.visit(field.a(), card, "buy").journaled);
+
+    const auto bought = field.visit(field.a(), card, "visit").slot.state[9];
+    require(box(field.a(), 1) == 0);
+    const auto visit = field.visit(field.a(), card, "buy");
+    require(visit.journaled && !visit.event_refused && visit.slot.state[9] == bought && box(field.a(), 1) == 0);
+    const auto report = Report::decode(field.a().partial()->outbox().requests().back().data);
+    require(report && report->ending == tet::partial::Ending::Refused && report->visit);
+}
+
+/**
+ * A truck carrying more than 10 cargo refuses the box's trade by its rule: the box's `onEnter` still applies with its
+ * part refused, the ware stays on the card, and the truck's part takes no card event number.
+ */
+void laden_truck_refuses_a_trade(Field& field) {
+    auto& host = box(field.a(), Box::wares) > 0 ? field.a() : field.b();
+    FakeCard card(1800);
+
+    for (int i = 0; i < 6; ++i)
+        require(field.visit(host, card, "load").journaled);
+
+    auto visit = field.visit(host, card, "buy");
+    require(visit.slot.state[Truck::wares] == 1 && visit.slot.state[Truck::cargo] == 12);
+    const auto wares = box(host, Box::wares);
+    const auto docked = box(host, Box::docked);
+    const auto number = visit.number;
+    visit = field.visit(host, card, "inspect");
+    require(visit.journaled && visit.slot.state[Truck::wares] == 1 && visit.number == number + 2);
+    require(box(host, Box::wares) == wares && box(host, Box::docked) == docked + 1);
+}
+
+/**
+ * Power fails between the box's records of a visit, after the card committed a purchase: the records written stay and
+ * the root's view of the box follows them, while the `V`, written last, is lost, so the root's view of the card stays
+ * behind until the card's next visit heals it.
+ */
+void cut_between_host_records(Field& field) {
+    using Records = tet::partial::LocalRecords;
+    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    Lost lost;
+    auto cut_short = false;
+
+    for (int cut = 1; cut < 10; ++cut) {
+        FakeCard card(static_cast<std::uint16_t>(1900 + cut));
+        require(field.visit(field.a(), card, "load").journaled && kinds(field).back() == Records::visit_kind);
+        field.settle();
+        const auto before = kinds(field).size();
+        field._a_flash.journal.writes_until_failure = cut;
+        field.visit(field.a(), card, "buy"); // A failed write may throw out of the visit, after the card committed.
+        field._a_flash.journal.writes_until_failure = -1;
+        const auto bought = reader->visit(card, "", {.now = field._now}, false, lost, {}).slot;
+        const auto after = kinds(field);
+        const std::vector written(after.begin() + static_cast<std::ptrdiff_t>(before), after.end());
+        field.reboot_a();
+        field.settle();
+        require(field.root().partial()->views()->device(a_mac)->views->actual() ==
+                field.a().partial()->local()->state());
+
+        if (written.empty() || std::ranges::find(written, Records::visit_kind) != written.end())
+            continue;
+
+        cut_short = true;
+        require(bought.state[Truck::wares] == 1 && field.view(card.id())->views->actual() != bought.state);
+        const auto next = field.visit(field.b(), card, "inspect");
+        field.settle();
+        require(field.view(card.id())->views->actual() == next.slot.state);
+    }
+
+    require(cut_short);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -821,25 +1169,33 @@ int main(int argc, char** argv) {
     package_carries_the_card_layout(packages);
     setup_card_rows(packages);
     card_store_checks_cards(packages);
-    card_reports_keep_entries_whole();
     host_memory(packages);
-
-    const auto directory = std::filesystem::temp_directory_path() / ("tet-host-" + std::to_string(::getpid()));
-    std::filesystem::create_directories(directory);
     {
-        Field field(packages, directory);
+        Field field(packages, "trucks", tet::RootType::Full);
         card_moves_between_hosts(field);
+        host_dies_before_its_record(field);
         provisioning_torn_at_every_write(field);
         card_of_another_session(field);
         card_leaves_during_every_write(field);
-        host_dies_before_its_report(field, packages);
-        ring_fills_until_confirmed(field);
-        precedence(field, packages);
+        precedence(field);
         refusals(field);
         labelling(field);
         rendering_a_visit(field);
+        missed_timeline_events(field);
+        both_sides_enter_and_the_host_leaves(field);
+        truck_reads_its_box(field);
+        transactions_within_a_visit(field);
+        transaction_torn_at_every_write(field);
+        transaction_cut_after_the_commit(field);
+        laden_truck_refuses_a_trade(field);
+        cut_between_host_records(field);
     }
 
-    std::filesystem::remove_all(directory);
-    std::cout << "guest cards, host reports and the root's card view passed\n";
+    Field field(packages, "trucks-partial", tet::RootType::Partial);
+    guest_requests_under_a_partial_root(field);
+    guest_buys_under_a_partial_root(field);
+    guest_enters_with_a_purchase(field);
+    host_requests_first_after_a_cut(field);
+    refused_purchase(field);
+    std::cout << "guest cards, their hosts' records and the root's views passed\n";
 }

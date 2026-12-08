@@ -144,11 +144,11 @@ void outbox() {
     require(sequences(*sent(box, 23'001)) == std::vector<std::uint32_t>{3}, "the rest at once");
     require(!box.receive(Bytes{partial::StateFrame::tag}), "not an ack frame");
 
-    // At most 8 unacknowledged.
-    for (std::uint32_t i = 0; i < 7; ++i)
+    // At most 64 unacknowledged.
+    for (std::uint32_t i = 0; i < partial::Outbox::capacity - 1; ++i)
         require(box.push(1, one).has_value(), "room");
 
-    require(box.full() && !box.push(1, one), "a ninth is refused");
+    require(box.full() && !box.push(1, one), "one more is refused");
 
     // A restart: the journal's counters and unsynced requests, resent from the oldest.
     partial::Outbox restarted;
@@ -449,35 +449,36 @@ void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>&
 void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
     using R = Play::Result;
+    constexpr std::uint32_t capacity = partial::Outbox::capacity;
     {
         Resident resident(load, flash, true);
         resident.hear(3, 1, 10, 0);
 
-        for (std::uint64_t i = 0; i < 8; ++i)
+        for (std::uint64_t i = 0; i < capacity; ++i)
             require(resident.play->input("claim", {.now = i, .game = 0}) == R::Applied, "claims while there is room");
 
         const auto state = resident.play->state();
-        require(resident.play->input("claim", {.now = 9, .game = 0}) == R::Full && resident.play->sequence() == 9 &&
-                    resident.play->state() == state,
-                "a ninth unacked request refuses its event");
+        require(resident.play->input("claim", {.now = 99, .game = 0}) == R::Full &&
+                    resident.play->sequence() == capacity + 1 && resident.play->state() == state,
+                "one more unacked request refuses its event");
 
-        // Once acked, 8 more fit; a restart then still holds only what the journal leaves unacked.
-        require(resident.outbox.receive(ack(5, 2, 8)) && resident.outbox.requests().empty(), "acked");
+        // Once acked, as many more fit; a restart then still holds only what the journal leaves unacked.
+        require(resident.outbox.receive(ack(5, 2, capacity)) && resident.outbox.requests().empty(), "acked");
 
-        for (std::uint64_t i = 0; i < 8; ++i)
-            require(resident.play->input("claim", {.now = 20 + i, .game = 0}) == R::Applied, "8 more");
+        for (std::uint64_t i = 0; i < capacity; ++i)
+            require(resident.play->input("claim", {.now = 100 + i, .game = 0}) == R::Applied, "as many more");
 
         for (std::uint64_t i = 0; i < 40; ++i)
-            require(resident.play->input("pick", {.now = 100 + i, .game = 0}) == R::Applied, "picks");
+            require(resident.play->input("pick", {.now = 200 + i, .game = 0}) == R::Applied, "picks");
     }
 
     Resident resident(load, flash, false);
-    require(resident.outbox.requests().size() == 8 && resident.outbox.requests()[0].sequence == 9 &&
-                resident.outbox.made() == 16,
-            "after a restart: exactly the 8 unsynced claims, not 16");
-    require(resident.play->value(Picks) == 40 && resident.play->sequence() == 57, "every event replayed");
+    require(resident.outbox.requests().size() == capacity && resident.outbox.requests()[0].sequence == capacity + 1 &&
+                resident.outbox.made() == 2 * capacity,
+            "after a restart: exactly the unsynced claims, not every claim");
+    require(resident.play->value(Picks) == 40 && resident.play->sequence() == 2 * capacity + 41, "every event replayed");
     resident.hear(3, 1, 10, 0);
-    require(resident.play->input("claim", {.now = 200, .game = 0}) == R::Full, "and still no ninth");
+    require(resident.play->input("claim", {.now = 300, .game = 0}) == R::Full, "and still no more");
 }
 
 /// A device that made the run's 65,535 requests stops at the next one with `Error::Requests`: a record's u16

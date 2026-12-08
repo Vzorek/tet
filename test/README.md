@@ -47,7 +47,8 @@ delivered while paused, sent until delivered and across a root restart, undelive
 resume, an environment value lowered at a new generation reaches every table by gossip and
 stays low, and a value's 128th correction is refused. With `full-invariants`, the root's
 [game invariants](../docs/neighborhood-interactions.md#game-invariants) are raised and
-cleared as play goes on, found again after a restart, and warned of before a correction. See
+cleared as play goes on, found again after a restart, and warned of before a correction;
+200 players of 8 fields are checked in the MCU's arena, timed. See
 [local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
 
 `full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
@@ -83,11 +84,11 @@ records (every varint at five bytes) and checks that it compacts into one
 4,079-byte checkpoint while one operation more does not. It prints the host RAM
 of a device session. See [device limits](../docs/runtime.md#device-limits).
 
-`bayou_host_tests` carries fake NTAG215 cards of the `card-trucks` example
-between two box hosts and a full root: state continuity, re-reports and the
-root's card view, removal during every write of a visit, a host dying before its
-report, a full ring, host reboot and refused cards. It prints the host RAM of
-a guest class. See [guests](../docs/guests.md).
+`bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
+between two box hosts and an office root, full and partial: state continuity and the
+root's card views, removal during every write of a visit, a host dying before its
+record, host reboot, refused cards, and guest requests through a host's outbox until
+it is full. It prints the host RAM of a guest class. See [guests](../docs/guests.md).
 
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
@@ -255,7 +256,7 @@ transactions between neighbors ([the transaction
 protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the example's
 `sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line
 whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
-modes; a refusal; a restart after each record, a responder's restart between its accept
+modes; a refusal; a request a broken-off visit staged, which the next ending does not send; a restart after each record, a responder's restart between its accept
 and its ending (its held mark brings the part back to end given up by its mode, the
 initiator's units credited, one ending journaled; in both modes) and its ending torn at
 each of its first four flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;

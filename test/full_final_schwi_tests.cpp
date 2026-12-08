@@ -17,6 +17,7 @@
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -491,40 +492,34 @@ void expected_hours(const std::vector<std::uint8_t>& package) {
     std::cout << "a full root checks its journal against the game's expected hours\n";
 }
 
-using View = tet::partial::Invariants::View;
+using Violation = tet::partial::Invariants::Violation;
+using Broken = std::vector<std::pair<std::string, std::vector<std::uint64_t>>>;
 
-/// The game invariants the root last found broken in `view`, and the devices each names.
-std::vector<std::pair<std::string, std::vector<std::uint64_t>>>
-broken(std::span<const tet::partial::Invariants::Violation> violations, View view) {
-    std::vector<std::pair<std::string, std::vector<std::uint64_t>>> out;
+/// The game invariants in `violations`, and the devices each names.
+Broken broken(std::span<const Violation> violations) {
+    Broken out;
 
-    for (const auto& violation : violations) {
-        if (violation.view == view)
-            out.emplace_back(violation.name, violation.devices);
-    }
+    for (const auto& violation : violations)
+        out.emplace_back(violation.name, violation.devices);
 
     return out;
 }
 
 /**
  * Game invariants (tet/docs/neighborhood-interactions.md#game-invariants), full-invariants: a per-device one, a total,
- * an escrow token held by exactly one player and a function of the whole game, checked by the root over its two views
- * at most once a second; raised and cleared, never refusing; checked again after a restart; and over a correction's
- * result before it is issued.
+ * an escrow token held by exactly one player, gems conserved and a function of the whole game, checked by the root at
+ * most once a second and warned of once two checks in a row find them; raised and cleared, never refusing; checked
+ * again after a restart; and over a correction's result before it is issued.
  */
 void invariants(const std::vector<std::uint8_t>& package) {
-    enum : std::size_t { Ecto, Score, Token };
-    using Broken = std::vector<std::pair<std::string, std::vector<std::uint64_t>>>;
+    enum : std::size_t { Ecto = 0, Score = 5, Token = 7 };
     Field field(package);
     field.open();
-    const auto shown = [&] { return broken(field.run(Root).violations(), View::Actual); };
-    const auto committed = [&] { return broken(field.run(Root).violations(), View::Committed); };
+    const auto shown = [&] { return broken(field.run(Root).violations()); };
 
     field.pass(2000ms);
-    require(shown() == Broken{{"one token", {}}} && committed() == shown(), "at the start nobody holds the token");
-    require(field.node(Root).warning() == "invariant \"one token\" does not hold as the devices show it; invariant "
-                                          "\"one token\" does not hold as committed",
-            "the organizer sees it");
+    require(shown() == Broken{{"one token", {}}}, "at the start nobody holds the token");
+    require(field.node(Root).warning() == "invariant \"one token\" does not hold", "the organizer sees it");
 
     require(field.input(Ann, "take"), "Ann takes the token");
     require(field.settle([&] { return field.agreed(Ann) && shown().empty(); }), "cleared once the root has her record");
@@ -532,7 +527,7 @@ void invariants(const std::vector<std::uint8_t>& package) {
     require(field.settle([&] { return field.agreed(Ben) && shown() == Broken{{"one token", {}}}; }), "raised again");
     require(field.value(Ben, Token) == 1, "Ben holds it all the same");
     require(field.input(Ben, "drop"), "Ben drops it");
-    require(field.settle([&] { return field.agreed(Ben) && shown().empty() && committed().empty(); }), "cleared");
+    require(field.settle([&] { return field.agreed(Ben) && shown().empty(); }), "cleared");
 
     for (int i = 0; i < 4; ++i)
         require(field.input(Ann, "bust"), "Ann busts");
@@ -540,23 +535,23 @@ void invariants(const std::vector<std::uint8_t>& package) {
     require(field.input(Ben, "bust"), "Ben busts");
     require(field.settle([&] {
         return field.agreed(Ann) && field.agreed(Ben) &&
-               shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}} && committed() == shown();
+               shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}};
     }),
             "Ann's ectoplasm breaks the per-device invariant, the five scores the total");
 
     field.restart(Root);
     field.pass(3000ms);
-    require(shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}} && committed() == shown(),
+    require(shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}},
             "a restarted root finds the same over the views its archive replayed");
 
     // A correction that clears her ectoplasm would leave her score above it: warned of first, issued all the same.
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     field.pass(2000ms);
-    std::vector<tet::partial::Invariants::Violation> previewed;
+    std::vector<Violation> previewed;
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
         previewed = n.preview(mac(Ann), std::vector{write(field, Ecto, 0)}, local);
     });
-    require(broken(previewed, View::Actual) == Broken{{"score in play", {}}, {"score follows ectoplasm", {}}},
+    require(broken(previewed) == Broken{{"score in play", {}}, {"score follows ectoplasm", {}}},
             "the preview warns that her score would be above her ectoplasm");
     const auto number = correct(field, Ann, {write(field, Ecto, 0)});
     require(field.settle([&] {
@@ -565,6 +560,56 @@ void invariants(const std::vector<std::uint8_t>& package) {
     }),
             "delivered, and the root finds what the preview said");
     std::cout << "game invariants: raised and cleared, never refusing; checked after a restart and before a correction\n";
+}
+
+/**
+ * The check at scale (tet/docs/neighborhood-interactions.md#game-invariants): 200 players of 8 fields, with `conserved`
+ * reading their initial states, in the MCU's arena of words (`Invariants::arena_bytes`). Prints the time of a check and
+ * the smallest arena that holds it.
+ */
+void invariants_at_scale(const std::vector<std::uint8_t>& package) {
+    using Invariants = tet::partial::Invariants;
+    const auto index = tet::decode_package_index(package);
+    const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
+    };
+    const auto player = *index.find_class("player");
+    const auto game =
+        bayou::load_class<bayou::SessionGame>(index, code, player, std::nullopt, bayou::SessionGame::arena_bytes);
+    require(game->field_count() == 8, "a player has 8 fields");
+    const auto state = game->initial();
+    std::vector<Invariants::Device> devices;
+
+    for (std::uint64_t i = 0; i < 200; ++i)
+        devices.push_back({.class_index = player, .id = 0x24'0a'c4'00'00'00 + i, .game = game.get(), .state = &state});
+
+    const auto start = [&](const Invariants::Device&) { return state; };
+    const auto fits = [&](std::size_t words) {
+        try {
+            Invariants invariants(code(index.invariants), start, words * sizeof(JSWord));
+            return broken(invariants.check(devices)) == Broken{{"one token", {}}};
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+    };
+    std::size_t low = 1024;
+    std::size_t high = Invariants::arena_bytes / sizeof(JSWord);
+    require(fits(high), "200 players of 8 fields are checked in the MCU's arena");
+
+    while (high - low > 16) {
+        const auto middle = (low + high) / 2;
+        (fits(middle) ? high : low) = middle;
+    }
+
+    Invariants invariants(code(index.invariants), start);
+    const auto began = std::chrono::steady_clock::now();
+
+    for (int i = 0; i < 10; ++i)
+        invariants.check(devices);
+
+    const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began) / 10;
+    std::cout << "game invariants at scale: 200 players of 8 fields checked in " << took.count() << " ms (host); the "
+              << "check needs " << high << " of the arena's " << Invariants::arena_bytes / sizeof(JSWord) << " words\n";
 }
 
 } // namespace
@@ -576,5 +621,6 @@ int main(int argc, char** argv) {
     corrections(read_package(argv[1], "full-ghosts-paused"));
     expected_hours(read_package(argv[1], "full-ghosts"));
     invariants(read_package(argv[1], "full-invariants"));
+    invariants_at_scale(read_package(argv[1], "full-invariants"));
     std::cout << "Final local effects under a full root passed\n";
 }

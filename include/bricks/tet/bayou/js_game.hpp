@@ -1,6 +1,5 @@
 #pragma once
 
-#include "bricks/tet/bayou/card_report.hpp"
 #include "bricks/tet/bayou/codec.hpp"
 #include "bricks/tet/bayou/limits.hpp"
 #include "bricks/tet/bayou/setup.hpp"
@@ -23,6 +22,10 @@
 #include <vector>
 
 namespace bricks::tet::bayou {
+
+/// A full root's payload's second byte: what the first is (an event's code or a timeline event's type) and what follows
+/// (tet/docs/state-layout.md#payloads).
+enum class PayloadMark : std::uint8_t { Event, TimelineEvent };
 
 /**
  * @brief Time as one device sees it while it handles hardware input or renders. Never replicated.
@@ -179,8 +182,8 @@ class Effects {
  *
  * A full root's payload (tet/docs/state-layout.md#payloads) is its bytes, in RAM as on the wire: a code byte and a mark
  * byte (`PayloadMark`), then by mark an event's recorded values at their widths, its game time if timed and its
- * creation time if it records one; a timeline event's u16 number, the code byte its type, for a class without a
- * reaction to it; or a host's `CardReport`. The rest is zero.
+ * creation time if it records one; or a timeline event's u16 number, the code byte its type, for a class without a
+ * reaction to it. The rest is zero.
  */
 template <std::size_t Fields = device_limits::fields, std::size_t Events = device_limits::events,
           std::size_t Targets = device_limits::targets, std::size_t Captures = device_limits::captures>
@@ -268,10 +271,6 @@ class JsGame final {
             case PayloadMark::TimelineEvent:
                 // A timeline event without a reaction only raises the number its history holds.
                 return game->valid_timeline_event(payload) && number(payload) > game->timeline_events(state);
-            case PayloadMark::CardReport:
-            case PayloadMark::CardState:
-                // A card report rides in its host's history and is never executed.
-                return CardReport::decode(payload).has_value();
             }
 
             if (!game->valid_payload(payload))
@@ -293,9 +292,6 @@ class JsGame final {
         }
 
         void operator()(State& state, const Payload& payload, const ExecutionContext& context) const {
-            if (CardReport::marks(payload))
-                return;
-
             if (mark(payload) == PayloadMark::TimelineEvent) {
                 if (game->valid_timeline_event(payload) && number(payload) > game->timeline_events(state))
                     store_value(state, game->timeline_placement(), number(payload));
@@ -319,9 +315,6 @@ class JsGame final {
                 break;
             case PayloadMark::TimelineEvent:
                 return game->valid_timeline_event(payload) ? std::optional(StableContribution{}) : std::nullopt;
-            case PayloadMark::CardReport:
-            case PayloadMark::CardState:
-                return CardReport::decode(payload) ? std::optional(StableContribution{}) : std::nullopt;
             }
 
             if (!game->valid_payload(payload))
@@ -877,12 +870,13 @@ class JsGame final {
     /**
      * Partial-root runtime: hardware input as a complete event record in `out`, or nothing if the event translation
      * function (the `adapter` export) ignores it. It returns the event code and its inputs as for `input`; the device
-     * then records its reads and, for a timed event, its game time. Replay never calls it.
+     * then records its reads and, for a timed event, its game time. Replay never calls it. A guest class's runs on a
+     * host during a visit, `host` its MAC (`adapter(event, now, host)`).
      * @throws std::runtime_error If the event translation function returns an invalid event or supplies values that
      * the device records.
      */
     std::optional<Call> input(const std::string& event, const State& state, DeviceTime time, const Reads& reads,
-                              RecordBytes out) {
+                              RecordBytes out, std::optional<DeviceId> host = std::nullopt) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -894,7 +888,9 @@ class JsGame final {
             auto snapshot = state;
             Invocation active(*this, snapshot, time.game);
             m_machine.resetWatchdog();
-            const auto values = m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
+            const auto values = host ? m_adapter->template call<jac::Array>(event, static_cast<double>(time.now),
+                                                                            static_cast<double>(*host))
+                                     : m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
             if (values.length() == 0)
                 return std::nullopt;
 
@@ -946,6 +942,17 @@ class JsGame final {
         }
 
         return out;
+    }
+
+    /// Partial-root runtime: the code of the class's first `onEnter` or `onLeave` event, as `kind` says, binding class
+    /// `class_index`.
+    std::optional<std::uint32_t> trigger(Encounter kind, std::uint32_t class_index) const {
+        for (const auto& trigger : triggers()) {
+            if (trigger.kind == kind && trigger.query.class_index == class_index)
+                return trigger.code;
+        }
+
+        return std::nullopt;
     }
 
     /// Partial-root runtime: the class's ticks, in code order.

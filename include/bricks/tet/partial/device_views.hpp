@@ -25,7 +25,8 @@ namespace bricks::tet::partial {
  * there; an event's merge action then runs, global writes only) or skipped (an event of a pausable game made during a
  * pause the device did not hear, by the session clock its record holds; a `C`'s firings each at `first + i·period`).
  * A transaction's legs and a `G` change only the actual view. A pause correction's `X` sets its values in both views,
- * and has no verdict. A full root's `RootViews` keeps one per device.
+ * and has no verdict. A full root's `RootViews` keeps one per device, and one per guest, which its hosts' `V` records
+ * set (`set`).
  */
 class DeviceViews {
   public:
@@ -53,7 +54,7 @@ class DeviceViews {
     DeviceViews(Game& game, std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
                 std::span<const bayou::SetupEntry> external = {})
         : m_game(game), m_replay(game, run, owner, m_ignored, m_values),
-          m_actual{.state = game.initial(setup, external)}, m_should(m_actual.state), m_start(m_actual.state) {
+          m_actual{.state = game.initial(setup, external)}, m_should(m_actual.state) {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -85,6 +86,11 @@ class DeviceViews {
         return out;
     }
 
+    /// Sets both views to `state`, as a guest's visit leaves its card: final, with no verdict.
+    void set(const State& state) {
+        m_actual.state = m_should = state;
+    }
+
     /// The device's state as it shows it.
     const State& actual() const {
         return m_actual.state;
@@ -93,11 +99,6 @@ class DeviceViews {
     /// The state the device's global fields should have: the committed values; its other fields mean nothing.
     const State& should() const {
         return m_should;
-    }
-
-    /// The device's initial state, which a `conserved` invariant compares with.
-    const State& start() const {
-        return m_start;
     }
 
     /// The number of the device's next record.
@@ -142,7 +143,6 @@ class DeviceViews {
     Replay m_replay;
     Replay::Played m_actual;
     State m_should{};
-    State m_start{};
 
     /// Judges `step` in the should view `should`.
     Verdict judge(const Replay::Step& step, const bayou::Reads& committed, std::span<const Pause> unheard,

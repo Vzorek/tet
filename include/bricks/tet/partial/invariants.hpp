@@ -6,141 +6,175 @@
 #include <jac/machine/functionFactory.h>
 #include <jac/machine/machine.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <functional>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace bricks::tet::partial {
 
 /**
- * @brief A full root's game invariants (tet/docs/neighborhood-interactions.md#game-invariants): the package's invariant
- * code, run in a JS machine of its own over snapshots of every device's state. Warnings only: it refuses nothing.
+ * @brief A full root's game invariants (tet/docs/neighborhood-interactions.md#game-invariants): the package's bundle,
+ * run in a JS machine of its own over a snapshot of every device's state. Warnings only: it refuses nothing.
  *
- * The code registers the invariants' names and one check function (`register`), which the root calls once per view. A
- * check reads its snapshot through `rows(view)`: rows `[class index, device id, value 0, value 1, ...]`, built only
- * when asked, so the devices' initial states are built only for a `conserved` check.
+ * The bundle evaluates to `{names, classes, check}`: the invariants' names, each class's `{name, fields}` with its
+ * number and device id fields as `[field name, value index, ...]`, and `check(game, start)`. `game` holds every device by class name as
+ * `{id, state}`; `start(class index, value index)`, which only a `conserved` check calls, is that field's total in
+ * the devices' initial states. The check returns the failures, each `[invariant, threw, device
+ * ids...]`.
  */
 class Invariants {
   public:
     using Game = bayou::SessionGame;
     using State = Game::State;
 
-    /// Twice a class's arena: a snapshot holds every device's values twice, as rows and as named objects.
+    /// Twice a class's arena, 48 KiB on the MCU. With full-invariants on the host, 200 devices of 8 fields need 10,976
+    /// of its 12,288 words (`invariants_at_scale`); past about 220 the check runs out of memory and is warned of.
     static constexpr std::size_t arena_bytes = Game::arena_bytes * 2;
 
-    /// The values a snapshot holds: as the devices show them, with their global fields as committed, or at the start.
-    enum class View : std::uint8_t { Actual, Committed, Start };
-
-    /// One device in a snapshot: its class's game and its state in each view.
+    /// One device in a snapshot: its class's game and its state.
     struct Device {
         std::size_t class_index = 0;
         DeviceId id = 0;
         const Game* game = nullptr;
-        const State* actual = nullptr;
-        const State* committed = nullptr; ///< Its global fields, as committed; its others mean nothing.
-        const State* start = nullptr;
+        const State* state = nullptr;
     };
 
-    /// An invariant that does not hold in a view; for one of a class, the devices whose state breaks it.
+    /// A device's initial state in the run, for `conserved`.
+    using Start = std::function<State(const Device&)>;
+
+    /// An invariant that does not hold, or threw; for one of a class, the devices it does so for.
     struct Violation {
         std::string name;
-        View view = View::Actual;
+        bool threw = false;
         std::vector<DeviceId> devices{};
 
         bool operator==(const Violation&) const = default;
     };
 
-    /// @throws std::runtime_error If the code throws, or registers no invariants.
-    explicit Invariants(const std::string& code, std::size_t memory_limit = arena_bytes) {
+    /// @throws std::runtime_error If the bundle throws or is not `{names, classes, check}`.
+    Invariants(const std::string& code, Start start, std::size_t memory_limit = arena_bytes)
+        : m_start(std::move(start)) {
         m_machine.setMemoryLimit(memory_limit);
         m_machine.initialize();
         m_machine.setWatchdogTimeout(std::chrono::milliseconds(100));
         m_machine.setWatchdogHandler([] { return true; });
-        m_machine.newModule("tet-invariants", [this](jac::Module& module) { install(module); });
-        m_machine.eval(code, "invariants.js");
 
-        if (!m_check)
-            throw std::runtime_error("the invariants registered no check");
+        const auto bundle = m_machine.eval(code, "invariants.js").to<jac::Object>();
+        const auto names = bundle.get<jac::Array>("names");
+        const auto classes = bundle.get<jac::Array>("classes");
+
+        for (std::uint32_t i = 0; i < names.length(); ++i)
+            m_names.push_back(names.get<std::string>(i));
+
+        for (std::uint32_t i = 0; i < classes.length(); ++i) {
+            const auto type = classes.get<jac::Object>(i);
+            const auto fields = type.get<jac::Array>("fields");
+            auto& out = m_classes.emplace_back(Class{.name = type.get<std::string>("name")});
+
+            for (std::uint32_t j = 0; j + 1 < fields.length(); j += 2)
+                out.fields.emplace_back(fields.get<std::string>(j), fields.get<std::uint32_t>(j + 1));
+        }
+
+        m_check = bundle.get<jac::Function>("check");
+        m_starts =
+            jac::FunctionFactory(m_machine.context()).newFunction([this](std::uint32_t type, std::uint32_t index) {
+                double out = 0;
+
+                for (const auto& device : m_devices)
+                    out += device.class_index == type ? static_cast<double>(device.game->value(m_start(device), index))
+                                                      : 0;
+
+                return out;
+            });
     }
 
     Invariants(const Invariants&) = delete;
     Invariants& operator=(const Invariants&) = delete;
 
     /**
-     * The invariants that do not hold over `devices`, as they show their state and as committed.
+     * The invariants that do not hold over `devices`, or threw.
      * @throws std::runtime_error If the check itself fails: out of memory or time.
      */
     std::vector<Violation> check(std::span<const Device> devices) {
-        std::vector<Violation> out;
         m_devices = devices;
+        m_machine.resetWatchdog();
+        const auto failed = m_check->call<jac::Array>(snapshot(), *m_starts);
+        std::vector<Violation> out;
 
-        for (const auto view : {View::Actual, View::Committed}) {
-            const auto failed = m_check->call<jac::Array>(static_cast<double>(view));
+        for (std::uint32_t i = 0; i < failed.length(); ++i) {
+            const auto entry = failed.get<jac::Array>(i);
+            const auto index = entry.get<std::uint32_t>(0);
+            auto& violation = out.emplace_back(
+                Violation{.name = index < m_names.size() ? m_names[index] : "?", .threw = entry.get<bool>(1)});
 
-            for (std::uint32_t i = 0; i < failed.length(); ++i) {
-                const auto entry = failed.get<jac::Array>(i);
-                const auto index = entry.get<std::uint32_t>(0);
-                Violation violation{.name = index < m_names.size() ? m_names[index] : "?", .view = view};
-
-                for (std::uint32_t j = 1; j < entry.length(); ++j)
-                    violation.devices.push_back(static_cast<DeviceId>(entry.get<double>(j)));
-
-                out.push_back(std::move(violation));
-            }
+            for (std::uint32_t j = 2; j < entry.length(); ++j)
+                violation.devices.push_back(static_cast<DeviceId>(entry.get<double>(j)));
         }
 
-        m_devices = {};
         return out;
     }
 
-    std::span<const std::string> names() const {
-        return m_names;
+    /// A violation as the organizer reads it, naming at most 8 devices.
+    static std::string describe(const Violation& violation) {
+        constexpr std::size_t named = 8;
+        auto out = "invariant \"" + violation.name + (violation.threw ? "\" threw" : "\" does not hold");
+
+        for (std::size_t i = 0; i < std::min(named, violation.devices.size()); ++i) {
+            std::array<char, 13> id{};
+            std::snprintf(id.data(), id.size(), "%012llx", static_cast<unsigned long long>(violation.devices[i]));
+            out += (i ? ", " : ": device ") + std::string(id.data());
+        }
+
+        if (violation.devices.size() > named)
+            out += " and " + std::to_string(violation.devices.size() - named) + " more";
+
+        return out;
     }
 
   private:
+    /// A class as the bundle reads it: its name, and its fields by name with their value indices.
+    struct Class {
+        std::string name;
+        std::vector<std::pair<std::string, std::uint32_t>> fields{};
+    };
+
     jac::MachineBase m_machine;
-    std::optional<jac::Function> m_check;
+    Start m_start;
     std::vector<std::string> m_names;
-    std::span<const Device> m_devices{}; ///< The snapshot, while a check runs.
+    std::vector<Class> m_classes;
+    std::optional<jac::Function> m_check;
+    std::optional<jac::Function> m_starts; ///< `start`, as the check takes it.
+    std::span<const Device> m_devices{};   ///< The snapshot, while a check runs.
 
-    void install(jac::Module& module) {
-        jac::FunctionFactory ff(m_machine.context());
-        module.addExport("register", ff.newFunction([this](jac::Array names, jac::Function check) {
-            if (m_check)
-                throw std::runtime_error("the invariants register once");
+    /// Every device by class name as `{id, state}`.
+    jac::Object snapshot() const {
+        const auto context = m_machine.context();
+        auto out = jac::Object::create(context);
+        std::vector<jac::Array> lists;
 
-            for (std::uint32_t i = 0; i < names.length(); ++i)
-                m_names.push_back(names.get<std::string>(i));
-
-            m_check = std::move(check);
-        }));
-        module.addExport("rows", ff.newFunction([this](double view) {
-            return jac::Value::fromJSON(m_machine.context(), rows(static_cast<View>(view)));
-        }));
-    }
-
-    /// The snapshot's rows in `view`, as JSON: every scalar field, a global one from the view's state.
-    std::string rows(View view) const {
-        std::string out = "[";
+        for (const auto& type : m_classes)
+            out.set(type.name, lists.emplace_back(jac::Array::create(context)));
 
         for (const auto& device : m_devices) {
-            const auto& game = *device.game;
-            const auto& state = view == View::Start ? *device.start : *device.actual;
-            out += (out.size() > 1 ? ",[" : "[") + std::to_string(device.class_index) + "," + std::to_string(device.id);
+            auto values = jac::Object::create(context);
+            auto entry = jac::Object::create(context);
 
-            for (std::size_t i = 0; i < game.field_count(); ++i) {
-                const auto global = view == View::Committed && game.field(i).scope == bayou::FieldScope::Global;
-                out += "," + std::to_string(game.value(global ? *device.committed : state, i));
-            }
+            for (const auto& [name, index] : m_classes.at(device.class_index).fields)
+                values.set(name, device.game->value(*device.state, index));
 
-            out += "]";
+            entry.set("id", device.id);
+            entry.set("state", values);
+            lists.at(device.class_index).invoke<void>("push", entry);
         }
 
-        return out + "]";
+        return out;
     }
 };
 

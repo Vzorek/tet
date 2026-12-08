@@ -99,14 +99,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
 
         if (const auto& guest = type.guest) {
             detail::put(out, guest->hosts, 4);
-
-            for (const auto ring : guest->ring)
-                detail::put(out, ring, 1);
-
-            for (const auto byte : {guest->state_pages, guest->targets, guest->entry_bytes})
-                detail::put(out, byte, 1);
-
-            detail::put(out, guest->recorded, 8);
+            detail::put(out, guest->state_pages, 1);
         }
 
         if (const auto& advertises = type.advertises) {

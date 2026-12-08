@@ -191,8 +191,6 @@ export default definePackage({ root: "partial", classes: [other] });`, "global.n
 export default definePackage({ root: "partial", classes: [player] });`, "player.state.health.subtractClamped(1)"],
     ["allowPause", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, "true"],
     ["pausedEvents", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, '"discard"'],
-    ["guest class", `${player}const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
-export default definePackage({ root: "partial", classes: [player, card] });`, '{ hosts: ["player"] }'],
     ["root neighborhood field", `const root = new DeviceClass("root", { state: object({ open: local.number(1), here: neighborhood.number(0) }) }, { singleton: true });
 export const done = root.timelineEvent("done", {});
 ${player}export default definePackage({ root: "partial", classes: [root, player] });`, "neighborhood.number(0)"],

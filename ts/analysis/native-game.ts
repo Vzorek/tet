@@ -199,7 +199,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
         ...(g.provisions?.length ? { provisions: g.provisions[0].guest } : {}),
         ...neighborhood.classes[i],
-        ...responds(g) ? { responds: responds(g) } : {},
+        ...responds(g, games) ? { responds: responds(g, games) } : {},
       })),
       // Publications run under a full root only (publications.md).
       adapters: bundled.adapters, deviceTypes: deviceTypes(neighborhood.distance, shared?.deviceTypes ?? []),
@@ -268,9 +268,13 @@ export async function buildNativeGame(project: string, outDir: string, options: 
   return { diagnostics, files, ...(classes ? { verification } : {}) };
 }
 
-/** The mask of the class indexes whose transactions a class responds to (package class flag b5), 0 for none. */
-function responds(game: Game): number {
-  return (game.transactions ?? []).filter(part => part.role === "responder")
+/**
+ * The mask of the class indexes whose transactions a class responds to by frames (package class flag b5), 0 for none: a
+ * visit resolves a guest's transactions with its host, with no frames (tet/docs/guests.md).
+ */
+function responds(game: Game, games: readonly Game[]): number {
+  return game.guest ? 0 : (game.transactions ?? [])
+    .filter(part => part.role === "responder" && !games[part.counterpart]?.guest)
     .reduce((mask, part) => (mask | 1 << part.counterpart) >>> 0, 0);
 }
 

@@ -840,8 +840,9 @@ void views() {
 
 /**
  * A full root's `RootViews`. A record is archived with what the root knew when it admitted it, so a restart judges it
- * the same though the singleton joined and a pause came later. A record that no longer applies marks its device broken
- * and changes nothing; the device's later records are admitted unjudged. A device not yet listed is retried.
+ * the same though the singleton joined and a pause came later. A record that no longer applies, or a malformed `V`,
+ * marks its device broken and changes nothing; the device's later records are admitted unjudged. A device not yet
+ * listed is retried.
  */
 void root_views() {
     namespace partial = bricks::tet::partial;
@@ -936,6 +937,13 @@ void root_views() {
     admit(Bytes{'Z'});
     admit(records[2]);
     require(!judged.broken.empty() && judged.admitted == 4 && judged.verdicts == std::array<std::uint32_t, 3>{1, 1, 0});
+
+    // So does a malformed `V` of a host.
+    const Bytes torn{'V', 1};
+    live.add(4, 4, 0, {});
+    archive.push_back(copy(*live.archive(4, torn).encode(buffer)));
+    live.admit(partial::DeviceRecord::decode(archive.back()));
+    require(live.device(4)->broken == "malformed visit record");
     require(judged.views->actual() == actual && judged.views->should() == should);
 
     // A restart: everyone has joined and the pause is known, yet the archive judges as before.
@@ -944,6 +952,7 @@ void root_views() {
     join(restarted, true);
     partial::RootViews replayed(5, load, restarted, [&]() -> const bricks::tet::Timeline& { return timeline; }, {});
     replayed.add(2, 2, 0, {});
+    replayed.add(4, 4, 0, {});
 
     for (const auto& bytes : archive)
         replayed.admit(partial::DeviceRecord::decode(bytes));
@@ -951,6 +960,7 @@ void root_views() {
     const auto& again = *replayed.device(2);
     require(again.verdicts == judged.verdicts && again.broken == judged.broken && again.admitted == 4 &&
             again.views->actual() == actual && again.views->should() == should);
+    require(replayed.device(4)->broken == live.device(4)->broken);
 }
 
 } // namespace

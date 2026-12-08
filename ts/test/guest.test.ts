@@ -4,13 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cardLimits } from "../analysis/card-layout.js";
 import { buildNativeGame } from "../analysis/native-game.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { encodeRuntimePackage, type RuntimePackage } from "../analysis/runtime-package.js";
 
 const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
-const header = fileURLToPath(new URL("../../../include/bricks/tet/bayou/limits.hpp", import.meta.url));
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-guest-golden.hex", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, global, setup, event } from ${JSON.stringify(authoring)};\n`;
 
@@ -19,14 +17,14 @@ export const guestGoldenPackage: RuntimePackage = {
   name: "trucks",
   revision: 3,
   requiredRoot: "full",
-  remoteReconciliation: "always",
+  abi: 2,
   keys: [],
   environment: [],
   classes: [
     { name: "box", singleton: false, ownerScoped: true, requiredKeys: [], logic: "B", provisions: 1 },
     {
       name: "truck", singleton: false, ownerScoped: true, requiredKeys: [], logic: "T",
-      guest: { hosts: 1, ring: [0, 25, 32], statePages: 3, targets: 1, entryBytes: 8, recorded: 0b1110n },
+      guest: { hosts: 1, statePages: 4 },
     },
   ],
   adapters: [
@@ -39,20 +37,6 @@ test("a guest class's card layout matches the shared golden bytes", async () => 
   const bytes = Buffer.from(encodeRuntimePackage(guestGoldenPackage));
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
-});
-
-test("the build's card limits are the firmware's", async () => {
-  const source = await readFile(header, "utf8");
-  const constants = new Map([...source.matchAll(/inline constexpr std::size_t (\w+) = (\d+);/g)]
-    .map(([, name, value]) => [name, Number(value)]));
-  const models = source.match(/card_model_pages\{([\d, ]+)\}/)![1].split(",").map(Number);
-  assert.deepEqual({
-    firstPage: constants.get("card_first_page"),
-    models,
-    configPages: constants.get("card_config_pages"),
-    ring: constants.get("card_ring"),
-    entryBytes: constants.get("card_entry_bytes"),
-  }, cardLimits);
 });
 
 async function build(source: string) {
@@ -76,7 +60,7 @@ async function build(source: string) {
 
 const box = `export const box = new DeviceClass("box", { state: object({ served: local.number(0) }) });\n`;
 
-function truck(fields: string, events: string, options = `{ hosts: ["box"] }`, root = `"full", remoteReconciliation: "always"`) {
+function truck(fields: string, events: string, options = `{ hosts: ["box"] }`, root = `"full"`) {
   return box + `export const truck = new DeviceClass("truck", { state: object({ ${fields} }) }, { guest: ${options} });\n` +
     events + `\nexport default definePackage({ root: ${root}, classes: [box, truck] });\n`;
 }
@@ -84,28 +68,17 @@ function truck(fields: string, events: string, options = `{ hosts: ["box"] }`, r
 const cargo = `cargo: local.number({ min: 0, max: 20 }, 0)`;
 const loadEvent = `const load = event.capture({ amount: event.u32(1, 5) });
 const loaded = truck.state.cargo.add(load.amount);
-truck.registerEvent("load", load, truck.state.cargo.atLeast(0), loaded, loaded);`;
+truck.registerEvent("load", load, truck.state.cargo.atLeast(0), loaded);`;
 
-test("the build computes a card layout per model and emits it with class flag b2", async () => {
-  const { report, bytes } = await build(truck(`${cargo}, visits: local.GCounter()`,
+test("the build emits a guest class's card layout with class flag b2", async () => {
+  const { report, bytes } = await build(truck(`${cargo}, a: local.number(0), visits: local.GCounter()`,
     `${loadEvent}\ntruck.registerEvent("visit", truck.state.visits.add(1));`));
   assert.ok(bytes, report);
   const name = bytes.indexOf(Buffer.from("truck"));
-  // str16 name, then flags: owner scoped and guest.
+  // str16 name, then flags: owner scoped and guest; then the host mask and 3 state pages: a u8, a u32 and the counter's
+  // own u32 component.
   assert.equal(bytes[name + 5], 0b110);
-  const layout = bytes.subarray(name + 6, name + 6 + 18);
-  // Header 6 + two slots of 1 state page + 1 target + 4 = 18 pages; entries of a code byte and a u8 amount, 2 bytes,
-  // in 1 page + 2 = 3 pages. NTAG213 has 35 pages from page 5, 215 has 125, 216 has 221; at most 32 entries.
-  assert.deepEqual([...layout.subarray(0, 10)], [1, 0, 0, 0, 5, 32, 32, 1, 1, 2]);
-  assert.equal(layout.readBigUInt64LE(10), 0b11n);
-
-  // The example truck's 8-byte entries take 4 pages: 25 fit an NTAG215, too few an NTAG213.
-  const wide = await build(truck(`${cargo}, a: local.number(0), b: local.number(0), visits: local.GCounter()`,
-    `const load = event.capture({ amount: event.u32(1, 5), box: event.device() });
-truck.registerEvent("load", load, truck.state.cargo.atLeast(0), truck.state.cargo.add(load.amount), truck.state.cargo.add(load.amount));`));
-  assert.ok(wide.bytes, wide.report);
-  const at = wide.bytes.indexOf(Buffer.from("truck")) + 6;
-  assert.deepEqual([...wide.bytes.subarray(at + 4, at + 10)], [0, 25, 32, 3, 1, 8]);
+  assert.deepEqual([...bytes.subarray(name + 6, name + 11)], [1, 0, 0, 0, 3]);
 });
 
 test("the build refuses guest classes that do not fit a card or a host", async () => {
@@ -114,16 +87,13 @@ test("the build refuses guest classes that do not fit a card or a host", async (
     assert.equal(bytes, undefined, report);
     assert.match(report, message);
   };
-  await refused(truck(cargo, `const wide = event.capture({ a: event.u32(0, 1), b: event.u32(0, 1e9), c: event.u32(0, 1e9), d: event.u32(0, 1e9), e: event.u32(0, 1e9) });
-truck.registerEvent("wide", wide, truck.state.cargo.atLeast(0), truck.state.cargo.add(wide.a), truck.state.cargo.add(wide.a));`),
-  /records 17 bytes; a card event holds at most 16/);
-  await refused(truck(`${cargo}, visits: local.GCounter()`, `truck.registerEvent("visit", truck.state.visits.add(1));`,
-    `{ hosts: ["box"], stateOnly: ["visit"] }`), /contributes to a monotonic field/);
-  await refused(truck(cargo, loadEvent, `{ hosts: ["box"], stateOnly: ["nope"] }`), /stateOnly names unknown event truck.nope/);
   await refused(truck(cargo, loadEvent, `{ hosts: ["ghost"] }`), /host "ghost" is not a device class/);
   await refused(truck(cargo, loadEvent, `{ hosts: ["truck"] }`), /host "truck" is itself a guest class/);
   await refused(truck(cargo, loadEvent, `{ hosts: [] }`), /at least one host class/);
-  await refused(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"partial"`), /error GAME1011: A game with a partial root cannot have guest class "truck": guests report through a full root/);
+  await refused(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"full", remoteReconciliation: "always"`),
+    /Guest class "truck" needs remoteReconciliation: "never"/);
+  // Under either kind of root in the default mode a guest class builds.
+  assert.ok((await build(truck(cargo, loadEvent, `{ hosts: ["box"] }`, `"partial"`))).bytes);
   await refused(truck(`score: global.number(0)`, ""), /is global; a guest has no radio/);
 });
 

@@ -229,8 +229,6 @@ export interface PackageMetadata {
 export interface GuestClass {
   /** Indexes of the classes whose hosts may run it, in build (name) order. */
   hosts: number[];
-  /** Events kept only in the card's state slots, not in its event ring. */
-  stateOnly: string[];
   node: ts.Node;
 }
 export type RemoteReconciliation = "never" | "always";

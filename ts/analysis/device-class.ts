@@ -481,25 +481,16 @@ export function readDeviceClasses(
     return node;
   }
 
-  // `{ hosts: ["box"], stateOnly: ["peek"] }`: names are resolved once every class is known.
+  // `{ hosts: ["box"] }`: names are resolved once every class is known.
   function guestOptions(node: ts.Expression) {
-    const options = properties(node, ["hosts", "stateOnly"], "guest class options");
-    const names = (key: string, required: boolean) => {
-      const input = options.get(key);
-      if (!input) {
-        if (required) fail(node, `A guest class requires ${key}.`);
-        return { values: [] as string[], nodes: [] as ts.Expression[] };
-      }
-      const list = expr.resolve(input);
-      if (!ts.isArrayLiteralExpression(list)) fail(input, `Declare guest ${key} as a static array of names.`);
-      const values = list.elements.map(element => nameOf(element, `guest ${key} entry`));
-      if (new Set(values).size !== values.length) fail(input, `Guest ${key} lists a name twice.`);
-      if (required && !values.length) fail(input, `A guest class requires at least one host class.`);
-      return { values, nodes: [...list.elements] };
-    };
-    const hosts = names("hosts", true);
-    const stateOnly = names("stateOnly", false);
-    return { node, hosts: hosts.values, hostNodes: hosts.nodes, stateOnly: stateOnly.values, stateOnlyNodes: stateOnly.nodes };
+    const input = properties(node, ["hosts"], "guest class options").get("hosts");
+    if (!input) fail(node, `A guest class requires hosts.`);
+    const list = expr.resolve(input);
+    if (!ts.isArrayLiteralExpression(list)) fail(input, `Declare guest hosts as a static array of names.`);
+    const hosts = list.elements.map(element => nameOf(element, `guest hosts entry`));
+    if (new Set(hosts).size !== hosts.length) fail(input, `Guest hosts lists a name twice.`);
+    if (!hosts.length) fail(input, `A guest class requires at least one host class.`);
+    return { node, hosts, hostNodes: [...list.elements] };
   }
 
   function properties(
@@ -635,10 +626,9 @@ export function readDeviceClasses(
     const classInfo = { name, code: index + 1, singleton };
     const game: NativeGame = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
     if (guest) {
-      fullOnly.push({ node: guest.node, what: `guest class "${name}"`, why: "guests report through a full root" });
       game.guest = {
         hosts: guest.hosts.map(host => classes.findIndex(item => item.name === host)),
-        stateOnly: guest.stateOnly, node: guest.node,
+        node: guest.node,
       };
     }
     for (const call of provisionCalls.filter(call => memberOwner(call) === definition)) {
@@ -1027,12 +1017,19 @@ export function readDeviceClasses(
       if (found.definition === rootDefinition) {
         fail(node, "The root class takes no part in transactions: the root never moves.", scopeRuleCode);
       }
-      if (found.guest) fail(node, `Guest class "${found.name}" cannot take part in a transaction yet: visits are not built.`);
-      return found.definition;
+      return found;
     };
-    const initiator = party("initiator");
-    const responder = party("responder");
+    const initiatorClass = party("initiator");
+    const responderClass = party("responder");
+    const initiator = initiatorClass.definition;
+    const responder = responderClass.definition;
     if (initiator === responder) fail(call, "A transaction is between two different classes: one could not tell its legs' directions.");
+    // A guest meets only its hosts, during a visit, which resolves the transaction whole (guests.md).
+    const hosts = (guest: typeof initiatorClass, host: typeof initiatorClass) =>
+      !guest.guest || (!host.guest && guest.guest.hosts.includes(host.name));
+    if (!hosts(initiatorClass, responderClass) || !hosts(responderClass, initiatorClass)) {
+      fail(call, "A guest class trades only with a class that hosts it, during a visit.");
+    }
     const onPartNode = options.get("onPart");
     const onPart = onPartNode && expr.literal(onPartNode);
     if (onPart !== "loss" && onPart !== "doubling") {
@@ -1289,7 +1286,6 @@ export function readDeviceClasses(
      * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
      */
     function neighborBinding(call: ts.CallExpression, encounter: boolean): Binding {
-      if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot bind a neighbor.");
       if (definition === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
@@ -1297,7 +1293,16 @@ export function readDeviceClasses(
       const boundDefinition = expr.resolve(call.arguments[0]);
       const bound = games.find(item => item.definition === boundDefinition)?.game;
       if (!bound) fail(call.arguments[0], "Bind a device class of this package.");
-      if (bound.guest) fail(call.arguments[0], "Guests publish nothing: a guest class cannot be bound.");
+      // A visit enters both neighborhoods (guests.md): a guest binds its host, to which a visit binds
+      // it, and a host's onEnter and onLeave the guest it hosts.
+      const visiting = game.guest ? game.guest.hosts.includes(bound.classInfo!.code - 1)
+        : encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
+      if (game.guest && !visiting) {
+        fail(call, "A guest class has no radio and hears no residents: it binds only its host.");
+      }
+      if (bound.guest && !visiting) {
+        fail(call.arguments[0], "Guests publish nothing: a guest class is bound only by its host's onEnter and onLeave.");
+      }
       if (boundDefinition === rootDefinition) {
         fail(call.arguments[0], "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
@@ -1305,6 +1310,9 @@ export function readDeviceClasses(
       const rangeNode = options.get("range");
       const range = rangeNode ? ranges.indexOf(expr.literal(rangeNode) as typeof ranges[number]) : ranges.length - 1;
       if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
+      if (game.guest && options.get("where")) {
+        fail(options.get("where"), "A guest's binding has no where: a visit binds its host whatever it advertises.");
+      }
       const where = options.get("where") ? conditions(options.get("where")!, bound, boundDefinition) : [];
       // Its 6-byte device id.
       const owner: CaptureSlot = { list: false, descriptor: {
@@ -1935,10 +1943,8 @@ export function readDeviceClasses(
     for (const name of names) {
       const event = events.get(name)!;
       const { captures: capturesNode, dependency, action, merge, encounter, tick: tickNode } = shapes.get(name)!;
-      if (encounter && game.guest) {
-        fail(event, encounter === "leave"
-          ? "A guest class has no onLeave: the guest is gone when its host notices it leave."
-          : "A guest's onEnter is a visit entering, which is not built yet (neighborhood-interactions.md, visits).");
+      if (encounter === "leave" && game.guest) {
+        fail(event, "A guest class has no onLeave: the guest is gone when its host notices it leave.");
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
       if (!capturesNode && !dependency && !merge) {
@@ -2130,7 +2136,8 @@ export function readDeviceClasses(
   // Only a full root in the default mode holds every device's state to check them against.
   const invariants = invariantBundle({
     program, callKind, resolve: node => expr.resolve(node), literal: node => expr.literal(node), fail,
-    classes: games.map(({ definition, game }) => ({ definition, name: game.classInfo!.name, fields: game.fields })),
+    classes: games.map(({ definition, game }) =>
+      ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
   }, invariantCalls, invariantsNode);
   if (invariants && uploaded) metadata.invariants = invariants;
   else if (invariants) {
@@ -2155,11 +2162,11 @@ export function readDeviceClasses(
       report(globalReads[0], reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
         "its root class, whose state is the root's own play and is not published.", error);
     }
-    // A card's visits reach the root as reports replayed whole in its host's history; nothing splits them yet.
+    // A visit's event is final on the card: the root takes its result from the host's record and replays nothing.
     const guest = lowered.find(game => game.guest);
-    if (guest && setting !== "always") {
+    if (guest && setting === "always") {
       report(reconciliationNode ?? definitions[0], reconciliationCode, `Guest class "${guest.classInfo?.name}" needs ` +
-        'remoteReconciliation: "always" in a game with a full root: the root replays its visits whole in the host\'s history.', error);
+        'remoteReconciliation: "never": a visit is final on the card, and the root replays no visit.', error);
     }
     // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing.
     for (const { node, name, game, tick } of unmerged) {

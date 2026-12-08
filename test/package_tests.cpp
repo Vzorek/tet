@@ -534,13 +534,7 @@ void shared_guest_golden_package(const std::string& path) {
     const auto index = decode_package_index(bytes);
     require(index.classes.size() == 2 && !index.classes[0].guest && index.classes[1].guest,
             "the truck is a guest class");
-    require(*index.classes[1].guest == PackageIndex::Guest{.hosts = 1,
-                                                           .ring = {0, 25, 32},
-                                                           .state_pages = 3,
-                                                           .targets = 1,
-                                                           .entry_bytes = 8,
-                                                           .recorded = 0b1110},
-            "card layout");
+    require(*index.classes[1].guest == PackageIndex::Guest{.hosts = 1, .state_pages = 4}, "card layout");
     require(index.classes[0].provisions == 1, "the box provisions trucks");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
 

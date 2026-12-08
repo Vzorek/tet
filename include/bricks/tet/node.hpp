@@ -282,6 +282,7 @@ class Node {
      * with `writes` (`PartialRun::preview`). The organizer is warned; the correction may be issued all the same. See
      * tet/docs/neighborhood-interactions.md#game-invariants.
      * @throws std::invalid_argument If no such run is loaded or no device of the run has that id.
+     * @throws std::runtime_error If the check itself fails: out of memory or time.
      */
     std::vector<partial::Invariants::Violation> preview(DeviceId device,
                                                         std::span<const partial::Correction::Write> writes,
@@ -368,6 +369,10 @@ class Node {
         if (m_run)
             guard([&] { m_run->poll(local_ms); });
 
+        // A guest that entered has left once the reader reports none: its host's `onLeave` (tet/docs/guests.md).
+        if (m_partial && !m_hardware.guest())
+            guard([&] { m_partial->left(local_ms); });
+
         m_airtime.poll(local_ms);
     }
 
@@ -387,9 +392,8 @@ class Node {
     /**
      * @brief Run one visit of a card to this host: the card's class executes `input` against the card's state.
      *
-     * While paused no event runs; a card is still provisioned, confirmed ring entries cleared and pending ones
-     * reported. In labelling mode the card's persistent page is written instead, and no game runs. See
-     * tet/docs/guests.md.
+     * While paused no event runs; a card is still provisioned. In labelling mode the card's persistent page is written
+     * instead, and no game runs. Guests play only in games of package ABI 2 (`PartialRun`). See tet/docs/guests.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         auto result = m_label ? write_label(card) : bayou::Host::Visit{};
@@ -397,8 +401,8 @@ class Node {
         if (!m_label) {
             load();
 
-            if (m_full)
-                result = m_full->visit(card, input, local_ms);
+            if (m_partial)
+                guard([&] { result = m_partial->visit(card, input, local_ms); });
         }
 
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
@@ -423,11 +427,6 @@ class Node {
     /// and tests.
     const FullRun* full() const {
         return m_full;
-    }
-
-    /// Root: reports of card events collected from hosts' histories, or nothing without guest classes.
-    const bayou::CardReports* card_reports() const {
-        return m_full ? m_full->card_reports() : nullptr;
     }
 
     /// An event into `owner`'s history; whether the run must be active is `FullRun::submit`'s rule.

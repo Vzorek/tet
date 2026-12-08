@@ -43,11 +43,6 @@ inline constexpr std::size_t card_models = 3;
 /// Each model's page count, as GET_VERSION gives it; its last five pages are configuration, not user memory.
 inline constexpr std::array<std::size_t, card_models> card_model_pages{45, 135, 231};
 inline constexpr std::size_t card_config_pages = 5;
-/// Ring entries on one card; a slot marks the unconfirmed ones in one 32-bit word.
-inline constexpr std::size_t card_ring = 32;
-/// Bytes of one card event in a ring entry: its code byte and its recorded values at their widths
-/// (tet/docs/guests.md#card-layout).
-inline constexpr std::size_t card_entry_bytes = 17;
 /// Guest classes one host can run.
 inline constexpr std::size_t hosted_classes = 4;
 
