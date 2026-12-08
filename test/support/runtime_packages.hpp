@@ -49,6 +49,7 @@ struct PackageSpec {
     std::vector<PackageIndex::DeviceType> device_types{};
     std::vector<PackageIndex::Published> published{};
     std::uint8_t expected_hours = 8;
+    std::string invariants{};
 };
 
 /// Package bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
@@ -175,6 +176,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     }
 
     detail::put(out, spec.expected_hours, 1);
+    detail::put_string(out, spec.invariants, 4);
     return out;
 }
 
@@ -195,7 +197,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .environment = index.environment,
                     .device_types = index.device_types,
                     .published = index.published,
-                    .expected_hours = index.expected_hours};
+                    .expected_hours = index.expected_hours,
+                    .invariants = text(index.invariants)};
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,

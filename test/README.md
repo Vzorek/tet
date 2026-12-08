@@ -41,7 +41,13 @@ default mode: a bust read with `observe.global` keeps its local ectoplasm while 
 should view drops its global score and runs its merge action, and the player adopts the
 committed values from the root's publication; a player's power cut before its records
 went out loses none, and a restarted root rebuilds both views from its archive. With
-`full-ghosts-paused`, a bust made in a pause the player did not hear is skipped. See
+`full-ghosts-paused`, a bust made in a pause the player did not hear is skipped, and the
+organizer's [pause corrections](../docs/neighborhood-interactions.md#pause-corrections) are
+delivered while paused, sent until delivered and across a root restart, undelivered at a
+resume, an environment value lowered at a new generation reaches every table by gossip and
+stays low, and a value's 128th correction is refused. With `full-invariants`, the root's
+[game invariants](../docs/neighborhood-interactions.md#game-invariants) are raised and
+cleared as play goes on, found again after a restart, and warned of before a correction. See
 [local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
 
 `full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
@@ -206,7 +212,9 @@ device adapters, another environment initializer).
 refuse truncated, trailing and non-canonical bytes, and fit one datagram at their worst;
 `LvarTable` gives the same table and digest in every order and on repeats, and grows to
 2000 entries with no capacity, each found again and passed on once; `Neighborhood`
-orders beacons, expires and evicts; `StateCarrier` converges a 4-resident line at 20 % loss.
+orders beacons, expires and evicts; `StateCarrier` converges a 4-resident line at 20 % loss;
+20 devices' pending pause corrections go out in at most one frame a second, below the
+session traffic.
 
 `partial_neighbor_tests <charging/package.bin>` checks neighbor bindings
 ([neighborhood interactions](../docs/neighborhood-interactions.md#neighbor-bindings)) on

@@ -262,6 +262,40 @@ class Node {
     }
 
     /**
+     * @brief Root of a game with a full root: the organizer's pause correction of device `device`, absolute values
+     * (`PartialRun::correct`); returns its number. See
+     * tet/docs/neighborhood-interactions.md#pause-corrections.
+     * @throws std::invalid_argument If no such run is loaded, the run is not paused, or the correction is refused.
+     */
+    std::uint32_t correct(DeviceId device, std::span<const partial::Correction::Write> writes, std::uint64_t local_ms) {
+        m_now = local_ms;
+        load();
+
+        if (!m_partial)
+            throw std::invalid_argument("no game with a full root is loaded");
+
+        return m_partial->correct(device, writes);
+    }
+
+    /**
+     * @brief Root of a game with a full root: the game invariants that would not hold were device `device` corrected
+     * with `writes` (`PartialRun::preview`). The organizer is warned; the correction may be issued all the same. See
+     * tet/docs/neighborhood-interactions.md#game-invariants.
+     * @throws std::invalid_argument If no such run is loaded or no device of the run has that id.
+     */
+    std::vector<partial::Invariants::Violation> preview(DeviceId device,
+                                                        std::span<const partial::Correction::Write> writes,
+                                                        std::uint64_t local_ms) {
+        m_now = local_ms;
+        load();
+
+        if (!m_partial)
+            throw std::invalid_argument("no game with a full root is loaded");
+
+        return m_partial->preview(device, writes);
+    }
+
+    /**
      * @brief A hardware event, by the name the device adapter knows it by; whether it became an event. The hardware's
      * own events arrive here through the handlers bound at construction.
      */

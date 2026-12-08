@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/transactions.hpp"
 
@@ -20,8 +21,9 @@ namespace bricks::tet::partial {
  *
  * Every record runs as it ran, guard and action, global writes split (`Writes::Split`), with no reservations,
  * every read from the record (an LVar
- * threshold that held stays true). Every record but a `G` takes the next number: `E`, each firing of a `C`, `L` and a
- * part's ending (an `R` of type 0); other `R` records, an `H` and a `P` change nothing. A `G` sets the global fields.
+ * threshold that held stays true). Every record but a `G` takes the next number: `E`, each firing of a `C`, `L`, a
+ * part's ending (an `R` of type 0) and an `X`, which sets the values a pause correction names; other `R` records, an
+ * `H` and a `P` change nothing. A `G` sets the global fields.
  * It holds no play of its own: `apply` advances the `Played` it is given, and tells `on_step` each rule it ran.
  */
 class Replay {
@@ -37,6 +39,7 @@ class Replay {
         std::uint32_t timeline_events = 0;
         std::uint32_t adopted = 0; ///< The newest publication revision adopted.
         std::uint32_t covered = 0; ///< The number of the newest record that changed a global field.
+        std::uint32_t corrected = 0; ///< The number of the newest pause correction applied.
     };
 
     /// One rule a record ran: on `before` with `context` (its number in `context.id.sequence`), and for an event of a
@@ -87,6 +90,16 @@ class Replay {
             const auto adoption = LocalRecords::adoption(record, m_game);
             LocalRecords::adopt(m_game, adoption, played.state);
             played.adopted = adoption.revision;
+        } else if (kind == Correction::kind) {
+            const auto correction = Correction::decode(record);
+
+            if (!correction)
+                throw std::runtime_error("a malformed correction");
+
+            auto after = played.state;
+            correction->apply(m_game, after);
+            played.corrected = correction->number;
+            number(played, after);
         } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind) {
             throw std::runtime_error("an unknown record of a device");
         }

@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
+import { buildNativeGame } from "../analysis/native-game.js";
+import { formatDiagnostic } from "../analysis/project.js";
+
+// Game invariants (tet/docs/neighborhood-interactions.md#game-invariants): what the build accepts, refuses and leaves
+// out, and what the bundle it compiles finds over a root's snapshot rows.
+const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+
+async function build(source: string, root = "full") {
+  const dir = await mkdtemp(join(tmpdir(), "tet-invariants-"));
+  try {
+    await writeFile(join(dir, "package.json"), '{"type":"module"}');
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+      strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
+    }, include: ["game.ts"] }));
+    await writeFile(join(dir, "game.ts"), `
+      import { definePackage, DeviceClass, object, local, global, neighborhood, invariant, total, highest, lowest, count,
+        exactlyOne, conserved } from ${JSON.stringify(authoring)};
+      export const player = new DeviceClass("player", { state: object({
+        ecto: local.number({ min: 0, max: 100 }, 10), token: local.number({ min: 0, max: 1 }, 0),
+        score: ${root === "full" ? "global" : "local"}.number(0), seen: neighborhood.device(),
+      }) });
+      player.registerEvent("bust", player.state.ecto.atMost(99), player.state.ecto.add(1));
+      ${source.replaceAll("ROOT", root)}
+    `);
+    const out = join(dir, "out");
+    const result = await buildNativeGame(join(dir, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 0 });
+    const format = (category: number) =>
+      result.diagnostics.filter(item => item.category === category).map(item => formatDiagnostic(item)).join("");
+    const bundle = result.files.find(file => file.endsWith("invariants.js"));
+    const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
+    return { errors: format(1), warnings: format(0), bundle: bundle && await readFile(bundle, "utf8"), bytes };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Runs the bundle over rows `[class index, id, ecto, score, seen, token]` (fields in name order). */
+function check(bundle: string, rows: number[][], start: number[][] = rows): unknown {
+  let registered: { names: string[]; check: (view: number) => unknown } | undefined;
+  const api = {
+    register: (names: string[], fn: (view: number) => unknown) => { registered = { names, check: fn }; },
+    rows: (view: number) => view === 2 ? start : rows,
+  };
+  runInNewContext(bundle, { __mjaculusModules: { "tet-invariants": api } });
+  // Arrays of the bundle's realm, as plain data of this one.
+  const failed = JSON.parse(JSON.stringify(registered!.check(0))) as number[][];
+  return failed.map(([index, ...ids]) => [registered!.names[index], ...ids]);
+}
+
+const declared = `
+  player.invariant("ecto under 50", state => state.ecto < 50);
+  export default definePackage({ root: "ROOT", classes: [player], invariants: [
+    invariant("ecto in play", total(player.state.ecto).atMost(60)),
+    invariant("spread", highest(player.state.ecto).atMost(lowest(player.state.ecto))),
+    invariant("two players", count(player).equals(2)),
+    invariant("one token", exactlyOne(player.state.token)),
+    invariant("tokens conserved", conserved(player.state.token)),
+    invariant("someone scored", game => game.player.some(({ state }) => state.score > 0)),
+  ] });`;
+
+test("a full root's package carries its invariants, which check per device and game-wide", async () => {
+  const { errors, warnings, bundle, bytes } = await build(declared);
+  assert.equal(errors, "");
+  assert.equal(warnings, "");
+  // The package ends with the bundle as a str32.
+  assert.equal(bytes!.subarray(bytes!.length - Buffer.byteLength(bundle!)).toString("utf8"), bundle);
+
+  // Two players, the token held once, a score: everything holds.
+  assert.deepEqual(check(bundle!, [[0, 7, 10, 1, 0, 1], [0, 8, 10, 0, 0, 0]]), []);
+  // A third player, a hoarder of ectoplasm holding a second token.
+  assert.deepEqual(check(bundle!, [[0, 7, 10, 1, 0, 1], [0, 8, 10, 0, 0, 0], [0, 9, 55, 0, 0, 1]],
+    [[0, 7, 10, 0, 0, 1], [0, 8, 10, 0, 0, 0], [0, 9, 10, 0, 0, 0]]), [
+    ["ecto under 50", 9], ["ecto in play"], ["spread"], ["two players"], ["one token"], ["tokens conserved"],
+  ]);
+  // Nobody scored; an empty class has no extremes to differ.
+  assert.deepEqual(check(bundle!, []), [["two players"], ["one token"], ["someone scored"]]);
+});
+
+test("under a partial root invariants build with a warning and are left out", async () => {
+  const { errors, warnings, bundle, bytes } = await build(declared.replace(/state\.score > 0/, "state.ecto > 0"), "partial");
+  assert.equal(errors, "");
+  assert.match(warnings, /GAME1017: A game with a partial root does not check its invariants/);
+  assert.equal(bundle, undefined);
+  assert.equal(bytes!.readUInt32LE(bytes!.length - 4), 0);
+});
+
+test("malformed invariants are refused", async () => {
+  const cases: [string, RegExp][] = [
+    [`const limit = 50;
+      player.invariant("outer", state => state.ecto < limit);`, /GAME1017: An invariant's function may use only its parameters, its own variables and standard JavaScript; "limit" is declared outside it/],
+    [`player.invariant("twice", state => state.ecto < 50);
+      player.invariant("twice", state => state.ecto < 60);`, /GAME1017: Duplicate invariant "twice"/],
+    [`export default definePackage({ root: "full", classes: [player], invariants: [
+        invariant("not a field", total(player.state.ecto, player.info as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
+    [`player.invariant("async", async state => state.ecto < 50);`, /Promise<boolean>/],
+  ];
+  for (const [source, message] of cases) {
+    const { errors, bundle } = await build(source.includes("definePackage") ? source
+      : `${source}\nexport default definePackage({ root: "full", classes: [player] });`);
+    assert.match(errors, message);
+    assert.equal(bundle, undefined);
+  }
+});

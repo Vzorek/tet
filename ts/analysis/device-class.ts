@@ -11,6 +11,7 @@ import { deviceLimits } from "./device-limits.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
 import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
+import { invariantBundle, invariantCode } from "./invariants.js";
 
 const maxEntries = 32;
 const maxElements = 64;
@@ -97,7 +98,8 @@ export function readDeviceClasses(
     if (!module) continue;
     for (const symbol of checker.getExportsOfModule(module)) {
       if (["DeviceClass", "sequence", "object", "all", "definePackage", "elapsed", "due", "seconds", "minutes", "neighbor",
-        "present", "absent", "transaction", "self"].includes(symbol.name)) {
+        "present", "absent", "transaction", "self", "invariant", "total", "highest", "lowest", "count", "exactlyOne",
+        "conserved"].includes(symbol.name)) {
         factories.set(unalias(symbol), symbol.name);
       }
       if (["event", "random", "setup", "local", "neighborhood", "global", "environment", "observe", "physical"]
@@ -190,11 +192,13 @@ export function readDeviceClasses(
   let neighborhoodNode: ts.Expression | undefined;
   let deviceTypesNode: ts.Expression | undefined;
   let expectedHours: number | undefined;
+  let invariantsNode: ts.Expression | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
     const options = properties(wrapper.arguments[0],
       ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood", "deviceTypes",
-        "expectedHours"], "package");
+        "expectedHours", "invariants"], "package");
+    invariantsNode = options.get("invariants");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
     const root = options.get("root");
@@ -309,6 +313,8 @@ export function readDeviceClasses(
   const transactionStatements = ["Transaction.move", "Transaction.respond", "Transaction.onSettled", "Transaction.onFailed"];
   // `host.provisions(guest)` statements; card-layout.ts checks them once every class is known.
   const provisionCalls: ts.CallExpression[] = [];
+  // `cls.invariant(name, check)` statements; invariants.ts reads them with the package's `invariants`.
+  const invariantCalls: ts.CallExpression[] = [];
 
   function register(call: ts.CallExpression): void {
     const owner = memberOwner(call);
@@ -358,6 +364,15 @@ export function readDeviceClasses(
     if (ts.isCallExpression(node)) {
       const kind = callKind(node);
       if (!kind) fail(node, "Native device classes support only static framework calls.");
+      // An invariant's check may be a function, which runs on the root: invariants.ts reads it.
+      if (kind === "DeviceClass.invariant") {
+        if (!ts.isExpressionStatement(node.parent) || !ts.isSourceFile(node.parent.parent)) {
+          fail(node, "Declare invariants in top-level expression statements.");
+        }
+        invariantCalls.push(node);
+        return;
+      }
+      if (kind === "invariant") return;
       const arity = arities.get(kind);
       if (arity !== undefined && node.arguments.length !== arity) {
         fail(node, `${kind} requires ${arity} arguments.`);
@@ -451,7 +466,8 @@ export function readDeviceClasses(
         staticExpression(statement.expression);
       } else if (ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression) &&
                  ["DeviceClass.registerEvent", "DeviceClass.on", "DeviceClass.onEnter", "DeviceClass.onLeave", "DeviceClass.tick",
-                   "DeviceClass.provisions", ...transactionStatements].includes(callKind(statement.expression)!)) {
+                   "DeviceClass.provisions", "DeviceClass.invariant", ...transactionStatements]
+                   .includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
         fail(statement, "Native device classes require top-level const declarations and event registrations.");
@@ -2110,6 +2126,18 @@ export function readDeviceClasses(
   const uploaded = metadata.kind === "full" && (reconciliation ?? "never") === "never";
   for (const problem of frameProblems(lowered, metadata.kind, uploaded, allowPause ?? readOptions.allowPause)) {
     report(problem.node ?? definitions[0], problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
+  }
+  // Only a full root in the default mode holds every device's state to check them against.
+  const invariants = invariantBundle({
+    program, callKind, resolve: node => expr.resolve(node), literal: node => expr.literal(node), fail,
+    classes: games.map(({ definition, game }) => ({ definition, name: game.classInfo!.name, fields: game.fields })),
+  }, invariantCalls, invariantsNode);
+  if (invariants && uploaded) metadata.invariants = invariants;
+  else if (invariants) {
+    report(invariantsNode ?? invariantCalls[0], invariantCode, metadata.kind === "partial"
+      ? "A game with a partial root does not check its invariants: only a full root holds every device's state. They are left out of the package."
+      : 'Under remoteReconciliation: "always" the root does not check invariants; they are left out of the package.',
+    ts.DiagnosticCategory.Warning);
   }
   return lowered;
 

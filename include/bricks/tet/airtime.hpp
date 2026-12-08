@@ -47,7 +47,8 @@ class Airtime {
         Requests = 4,     ///< A resident's uplink events to the root.
         Transactions = 5, ///< Offers and answers of transactions between neighbours (games with a partial root).
         Session = 6,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
-        Transfer = 7,     ///< Object adverts, wants and chunks; takes what the others leave.
+        Corrections = 7,  ///< A full root's pause corrections, at most one frame a second.
+        Transfer = 8,     ///< Object adverts, wants and chunks; takes what the others leave.
     };
 
     using Config = AirtimeConfig;

@@ -47,6 +47,8 @@ struct PackageSource {
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
  * u8 expected hours, 1 to 255 (definePackage's `expectedHours`; tet/docs/game-build.md#package-format).
+ * str32 invariants: the code a full root checks its game invariants with, empty for none
+ * (tet/docs/neighborhood-interactions.md#game-invariants).
  * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class
  * has its card layout after the flags: u32 host class mask, u8 ring entries per card model (0: the model does not fit),
  * u8 state pages, u8 targets, u8 entry bytes, u64 recorded event mask (bit e - 1 for event e). See
@@ -261,6 +263,7 @@ struct PackageIndex {
 
     std::vector<Published> published; ///< Every global and environment value, by code.
     std::uint8_t expected_hours = 8; ///< How long a run is expected to last; a full root checks its journal against it.
+    Range invariants{}; ///< The game invariants' code, empty for none; only a full root runs it.
 
     /// What the game sets for `device_type`, or the defaults.
     DeviceType device_type(std::string_view device_type) const {
@@ -789,6 +792,8 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     if (out.expected_hours == 0)
         throw std::runtime_error("invalid package expected hours");
+
+    out.invariants = in.skip_string(4);
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in Tet package");

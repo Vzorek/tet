@@ -204,6 +204,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
       // Publications run under a full root only (publications.md).
       adapters: bundled.adapters, deviceTypes: deviceTypes(neighborhood.distance, shared?.deviceTypes ?? []),
       ...(partial ? {} : { published: publishedValues(games) }),
+      ...(local && shared?.invariants ? { invariants: shared.invariants } : {}),
     };
     const budgets = tableBudgets(runtimePackage);
     const capacity = [...capacityProblems(runtimePackage), ...budgets.problems];
@@ -224,6 +225,10 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     await Promise.all(games.map((g, index) => writeFile(files[index], sources[index], "utf8")));
     await Promise.all(bundled.adapters.map((adapter, index) => writeFile(adapterFiles[index], adapter.code, "utf8")));
     files.push(...adapterFiles);
+    if (runtimePackage.invariants) {
+      files.push(resolve(output, "invariants.js"));
+      await writeFile(files[files.length - 1], runtimePackage.invariants, "utf8");
+    }
     files.push(resolve(output, "package.bin"));
     await writeFile(files[files.length - 1], bytes);
     const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))),

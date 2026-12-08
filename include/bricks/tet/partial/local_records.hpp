@@ -15,7 +15,8 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A device's records in the device journal: `E` events, `C` runs of identical tick firings, `L` timeline events
- * applied, `G` committed global values adopted, `R` requests, `H` held marks and `P` snapshots.
+ * applied, `G` committed global values adopted, `X` pause corrections applied (`Correction`), `R` requests, `H` held
+ * marks and `P` snapshots.
  *
  * Every game value is written at its declared width, little endian, with no length and no word count: the class
  * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
@@ -32,9 +33,9 @@ namespace bricks::tet::partial {
  * (`Report`), which for a responder whose rule's action applied is followed by the physical values the rule read. An
  * `H`, a held mark, holds the 28-byte report of a part a giving responder accepted and has not ended: it applies
  * nothing, is never synced or sent, and a boot ends the part given up if no ending follows it.
- * A `P` holds the device's own play (counters, the revision adopted and the number of the newest record that
- * wrote a global field, then state bytes: the apparent state, with no transaction tables, which are RAM only, and no
- * LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
+ * A `P` holds the device's own play (counters, the revision adopted, the number of the newest record that
+ * wrote a global field and of the newest correction applied, then state bytes: the apparent state, with no transaction
+ * tables, which are RAM only, and no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
  * tet/docs/neighborhood-interactions.md#tick-merging and #the-transaction-protocol.
  */
 struct LocalRecords {
@@ -58,10 +59,10 @@ struct LocalRecords {
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + request_sequence_width + 1 + Outbox::max_data_bytes;
-    /// Kind, the u32 sequence, the u16 timeline number and request count, the u32 revision, coverage and uploads, then
-    /// the state bytes.
+    /// Kind, the u32 sequence, the u16 timeline number and request count, the u32 revision, coverage, uploads and
+    /// correction, then the state bytes.
     static constexpr std::size_t max_snapshot_bytes =
-        1 + number_width + timeline_width + request_sequence_width + 3 * number_width + state_bytes;
+        1 + number_width + timeline_width + request_sequence_width + 4 * number_width + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
 
@@ -105,6 +106,7 @@ struct LocalRecords {
         std::uint32_t adopted = 0;       ///< The newest publication revision adopted.
         std::uint32_t covered = 0;       ///< The number of the newest own record that changed a global field.
         std::uint32_t uploads = 0; ///< Records journaled to be sent to a full root before this one (`RecordUplink`).
+        std::uint32_t corrected = 0;           ///< The number of the newest pause correction applied.
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
@@ -176,6 +178,7 @@ struct LocalRecords {
         writer.value(snapshot.adopted, number_width);
         writer.value(snapshot.covered, number_width);
         writer.value(snapshot.uploads, number_width);
+        writer.value(snapshot.corrected, number_width);
         writer.bytes(snapshot.state);
         return snapshot.state.size() <= state_bytes ? writer.written() : std::nullopt;
     }
@@ -306,7 +309,8 @@ struct LocalRecords {
         const bool ok = reader.value(out.next_sequence, number_width) &&
                         reader.value(out.timeline_events, timeline_width) &&
                         reader.value(out.made, request_sequence_width) && reader.value(out.adopted, number_width) &&
-                        reader.value(out.covered, number_width) && reader.value(out.uploads, number_width);
+                        reader.value(out.covered, number_width) && reader.value(out.uploads, number_width) &&
+                        reader.value(out.corrected, number_width);
 
         if (!ok || reader.remaining() > state_bytes)
             throw std::runtime_error("malformed device snapshot");

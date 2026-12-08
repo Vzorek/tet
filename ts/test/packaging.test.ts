@@ -79,8 +79,9 @@ function decodeSetup(bytes: Uint8Array) {
   });
   const published = Array.from({ length: u(1) }, () => ({ code: u(4), width: u(1) }));
   const expectedHours = u(1);
+  const invariants = str(4);
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours };
+  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours, invariants };
 }
 
 const twoClasses = `
@@ -343,6 +344,7 @@ const goldenPackage: RuntimePackage = {
   ],
   deviceTypes: [{ deviceType: "badge", touch: -45, near: -65, neighborhoodBytes: 4096, transactionBytes: 2048 }],
   published: [{ code: 0x1_0002, width: 1 }, { code: 0x2_0001, width: 4 }, { code: 0x2_0002, width: 4 }],
+  invariants: "I",
 };
 
 test("package bytes match the shared golden file", async () => {

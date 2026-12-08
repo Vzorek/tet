@@ -569,6 +569,56 @@ export interface DeviceTypeBudget {
   readonly neighborhoodBytes?: number;
   readonly transactionBytes?: number;
 }
+// Game invariants (tet/docs/neighborhood-interactions.md#game-invariants): checked by a full root in the default mode
+// over every device's state, as warnings to the organizer; never refusing anything. Under a partial root, or under
+// remoteReconciliation "always", the build warns (GAME1017) and leaves them out.
+declare const invariantCheckBrand: unique symbol;
+declare const gameInvariantBrand: unique symbol;
+/** A class's state as an invariant reads it: every number and device id field (0 when none), as a number. */
+export type InvariantState<S extends CodecMap> = {
+  readonly [K in keyof S as S[K] extends NumberCodec<any> | DeviceCodec<any> ? K : never]: number;
+};
+/** One device as a game-wide invariant reads it. */
+export interface InvariantDevice {
+  readonly id: DeviceId;
+  readonly state: Readonly<Record<string, number>>;
+}
+/**
+ * The whole game as a game-wide invariant reads it: by class name, every device of the run, the root's own class
+ * included, each with its local and neighborhood fields as the device shows them and its global fields as the view
+ * being checked holds them. A copy: read it, never change it.
+ */
+export type InvariantGame = Readonly<Record<string, readonly InvariantDevice[]>>;
+/** A predefined game-wide check, for `invariant`. */
+export interface InvariantCheck { readonly [invariantCheckBrand]: true }
+/** A number over every device of a class, compared with a literal or another aggregate. */
+export interface Aggregate {
+  atMost(value: number | Aggregate): InvariantCheck;
+  atLeast(value: number | Aggregate): InvariantCheck;
+  equals(value: number | Aggregate): InvariantCheck;
+}
+/** A number or device id field of a class's state, as an aggregate takes it. */
+export type InvariantField = U32Field | DeviceField;
+/** The sum of the fields over every device of each field's class. */
+export declare function total(...fields: readonly InvariantField[]): Aggregate;
+/** The largest value of the field over every device of its class; 0 with none. */
+export declare function highest(field: InvariantField): Aggregate;
+/** The smallest value of the field over every device of its class; 0 with none. */
+export declare function lowest(field: InvariantField): Aggregate;
+/** How many devices of the class the run has. */
+export declare function count(cls: DeviceClass<any, any, any>): Aggregate;
+/** Escrow: exactly one device of the field's class holds it (a value other than 0, a device id present). */
+export declare function exactlyOne(field: InvariantField): InvariantCheck;
+/** Escrow: the fields' total equals their total in the devices' initial states. */
+export declare function conserved(...fields: readonly InvariantField[]): InvariantCheck;
+/** A named game invariant, for `definePackage({ invariants })`. */
+export interface GameInvariant { readonly [gameInvariantBrand]: true }
+/**
+ * A game-wide invariant: a predefined check, or a function of the whole game. The function may use only its
+ * parameter, its own variables and standard JavaScript; it is lowered to ES5 and runs on the root.
+ */
+export declare function invariant(name: string, check: InvariantCheck | ((game: InvariantGame) => boolean)): GameInvariant;
+
 /**
  * `allowPause` (default false): whether the root may pause a run of this game. A pausable game must also declare
  * `pausedEvents: "discard"` and cannot have stable (Flag, GCounter) events.
@@ -584,11 +634,14 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
   /** How many hours a run is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
   readonly expectedHours?: number;
+  /** Game-wide invariants, each named once in the package. */
+  readonly invariants?: readonly GameInvariant[];
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
   readonly remoteReconciliation?: RemoteReconciliation;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
+  readonly invariants?: readonly GameInvariant[];
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
@@ -808,4 +861,10 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   tick(event: string, period: number, dependency: Predicate, action: Action, options?: TickOptions): void;
   tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: Action,
     options?: TickOptions): void;
+  /**
+   * A game invariant over one device's state, checked for every device of this class (tet/docs/neighborhood-
+   * interactions.md#game-invariants). The function may use only its parameter, its own variables and standard
+   * JavaScript; it is lowered to ES5 and runs on the root.
+   */
+  invariant(name: string, check: (state: InvariantState<S>) => boolean): void;
 }

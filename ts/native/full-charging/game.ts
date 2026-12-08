@@ -1,6 +1,6 @@
 import {
   definePackage, DeviceClass, object, local, neighborhood, physical, event, observe, neighbor, present,
-  all, sequence, seconds, self,
+  all, sequence, seconds, self, invariant, total,
 } from "../authoring.js";
 
 // The charging and GhostBuster neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
@@ -16,7 +16,8 @@ import {
 // last 10 s, `survey` notes the best level in reach if every charger it counts was heard in the last 10 s, `check`
 // copies the battery (physical) into the state, `watch` the device id a charger advertises as its warden (`guard`), in
 // six bytes, into a device id field. The organizer's `warn` pushes a storm, and every pack whose battery holds
-// at least 20 % shields itself.
+// at least 20 % shields itself. The root warns the organizer (tet/docs/neighborhood-interactions.md#game-invariants)
+// when a pack counts more departures than arrivals, or when the packs hold more than 5,000 charge in all.
 export const base = new DeviceClass("base", {
   state: object({
     storms: local.number({ min: 0, max: 1000 }, 0),
@@ -84,6 +85,7 @@ pack.registerEvent("watch", plug, all(present(plug), pack.state.ward.absent()), 
 
 pack.registerEvent("check", pack.state.cell.atMost(100), pack.state.cell.set(pack.physical.battery));
 pack.on(storm, all(pack.physical.battery.atLeast(20), pack.state.shielded.atMost(0)), pack.state.shielded.set(1));
+pack.invariant("each departure follows an arrival", state => state.undocked <= state.docked);
 
 export default definePackage({ classes: [base, charger, pack], root: "full", allowPause: true, pausedEvents: "discard",
   neighborhood: {
@@ -94,4 +96,5 @@ export default definePackage({ classes: [base, charger, pack], root: "full", all
     base: { generic: "./base-generic.ts", "s3-root": "./base-s3-root.ts" },
     charger: { generic: "../charging/charger-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
-  } });
+  },
+  invariants: [invariant("charge in play stays under 5,000", total(pack.state.charge).atMost(5000))] });

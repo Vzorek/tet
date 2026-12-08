@@ -1,13 +1,14 @@
-import { definePackage, DeviceClass, object, local, global, event, observe, all, sequence, seconds } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, global, environment, event, observe, all, sequence, seconds } from "../authoring.js";
 
-// The full-ghosts game, pausable: the root may pause it, and still writes no player's history while paused
-// (tet/docs/neighborhood-interactions.md#remote-reconciliation). Otherwise as full-ghosts:
+// The full-ghosts game, pausable: the root may pause it, and while paused writes a player's state only through the
+// organizer's pause corrections (tet/docs/neighborhood-interactions.md#pause-corrections). Otherwise as full-ghosts:
 // GhostBuster's bust under a full root (tet/docs/neighborhood-interactions.md#local-effects-are-final): a bust counts
 // for the team only with the house's lights on. The player's device decides the bust with the lights it last heard
 // published; its ectoplasm is final. The root judges the global part again at commit against the house's committed
-// lights: if they were already off, it drops the score and runs the merge action, which counts a late bust.
+// lights: if they were already off, it drops the score and runs the merge action, which counts a late bust. The house
+// starts haunted, an environment Flag the devices merge; a correction may lower it.
 export const house = new DeviceClass("house", {
-  state: object({ lights: global.number({ min: 0, max: 1 }, 1) }),
+  state: object({ lights: global.number({ min: 0, max: 1 }, 1), haunted: environment.Flag(true) }),
 }, { singleton: true });
 
 house.registerEvent("off", house.state.lights.atLeast(1), house.state.lights.set(0));

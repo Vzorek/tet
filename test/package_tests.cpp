@@ -75,6 +75,7 @@ constexpr std::string_view golden_hex = R"(
     00
     00
     08
+    01000000 49
 )";
 
 PackageSpec golden_spec() {
@@ -100,7 +101,8 @@ PackageSpec golden_spec() {
             .classes = {{.name = "player", .owner_scoped = true, .required = {0}, .logic = "L1"},
                         {.name = "root", .singleton = true, .owner_scoped = true, .required = {1}, .logic = "L2!"}},
             .adapters = {{.class_index = 0, .device_type = "screen", .code = "BB"},
-                         {.class_index = 0, .device_type = "button", .code = "A"}}};
+                         {.class_index = 0, .device_type = "button", .code = "A"}},
+            .invariants = "I"};
 }
 
 std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range) {
@@ -109,7 +111,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 176, "the golden package is 176 bytes");
+    require(bytes.size() == 181, "the golden package is 181 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -129,6 +131,7 @@ void golden_package() {
     require(text(bytes, index.logic_range(1)) == "L2!" && text(bytes, *index.adapter_range(0, "screen")) == "BB",
             "ranges point at the code");
     require(!index.adapter_range(1, "button") && !index.adapter_range(0, "laptop"), "no device adapter");
+    require(text(bytes, index.invariants) == "I", "the invariants' code, last");
     require(index.find_class("root") == 1 && !index.find_class("ghost"), "class lookup");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "round trip");
 }

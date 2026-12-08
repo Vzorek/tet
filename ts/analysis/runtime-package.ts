@@ -86,6 +86,8 @@ export interface RuntimePackage {
    * history's environment components, as one block in this order (tet/docs/publications.md#frames).
    */
   published?: readonly { code: number; width: number }[];
+  /** The invariant bundle a full root runs over its views of every device (tet/docs/neighborhood-interactions.md#game-invariants). */
+  invariants?: string;
 }
 
 class Writer {
@@ -256,6 +258,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.integer(value.width, 1, "published width");
   }
   out.integer(game.expectedHours ?? 8, 1, "expected hours");
+  out.string(game.invariants ?? "", 4, "invariants");
 
   const result = out.bytes();
   if (result.length > maxPackageSize) {

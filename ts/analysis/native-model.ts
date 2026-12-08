@@ -222,6 +222,8 @@ export interface PackageMetadata {
   kind?: "partial" | "full";
   /** Timeline event types of the root class, by code. */
   timelineEvents?: RootTimelineEvent[];
+  /** The invariant bundle, ES5, when a full root in the default mode checks them (invariants.ts). */
+  invariants?: string;
 }
 /** A class of guests, run by hosts of its host classes during a visit. */
 export interface GuestClass {

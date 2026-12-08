@@ -1,6 +1,8 @@
 // Game with a partial root frames, LVar table, neighborhood and the state carrier (tet/docs/partial-root-games.md, step
 // 6).
 
+#include "bricks/tet/airtime.hpp"
+#include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/lvar_table.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
@@ -13,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <source_location>
 #include <vector>
 
@@ -254,8 +257,8 @@ void lvar_table() {
     }
 
     partial::LvarTable table(slots);
-    require(table.join({.owner = 1, .slot = 0, .value = 1}) == partial::LvarTable::Join::Invalid,
-            "a flag has no writer");
+    require(table.join({.owner = 128, .slot = 0, .value = 1}) == partial::LvarTable::Join::Invalid,
+            "a flag names no writer, only a generation up to 127");
     require(table.join({.owner = 0, .slot = 0, .value = 2}) == partial::LvarTable::Join::Invalid, "a flag is 0 or 1");
     require(table.join({.owner = 0, .slot = 1, .value = 301}) == partial::LvarTable::Join::Invalid,
             "a max keeps its range");
@@ -263,6 +266,27 @@ void lvar_table() {
             "a counter names its writer");
     require(table.join({.owner = 1, .slot = 5, .value = 1}) == partial::LvarTable::Join::Invalid, "no such slot");
     require(table.size() == 0 && table.digest() == 0, "invalid entries change nothing");
+
+    // A Flag's or Max's owner bytes carry its generation, raised by a pause correction: the higher generation wins,
+    // also lower, and an older copy is known; within one generation the larger value.
+    partial::LvarTable corrected(slots);
+    require(corrected.join({.owner = 0, .slot = 1, .value = 300}) == partial::LvarTable::Join::Learned &&
+                corrected.join({.owner = 1, .slot = 1, .value = 0}) == partial::LvarTable::Join::Learned &&
+                corrected.value(1) == 0 && corrected.generation(1) == 1 && corrected.size() == 1,
+            "a correction to 0 at generation 1 lowers the max");
+    require(corrected.join({.owner = 0, .slot = 1, .value = 300}) == partial::LvarTable::Join::Known &&
+                corrected.value(1) == 0,
+            "an older copy does not raise it again");
+    require(corrected.join({.owner = corrected.generation(1), .slot = 1, .value = 20}) ==
+                    partial::LvarTable::Join::Learned &&
+                corrected.join({.owner = 1, .slot = 1, .value = 10}) == partial::LvarTable::Join::Known &&
+                corrected.value(1) == 20,
+            "a later raise contributed at the slot's generation lands; within a generation, the max");
+    require(corrected.join({.owner = 3, .slot = 1, .value = 5}) == partial::LvarTable::Join::Learned &&
+                corrected.join({.owner = 2, .slot = 1, .value = 300}) == partial::LvarTable::Join::Known &&
+                corrected.value(1) == 5,
+            "the higher generation wins");
+    require(!corrected.news() || corrected.news()->owner == 3, "the entry goes out with its generation");
 
     // News is passed on once, and again when the entry grows before it went out.
     require(table.join({.owner = 2, .slot = 2, .value = 3}) == partial::LvarTable::Join::Learned && table.has_news(),
@@ -702,6 +726,69 @@ void who_advertises() {
 
 } // namespace
 
+/// A session source that wants a frame every 500 ms, as a carrier and publications might.
+struct Session final : tet::Airtime::Source {
+    std::uint64_t next = 0;
+
+    std::optional<tet::Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
+        if (local_ms < next)
+            return std::nullopt;
+
+        next = local_ms + 500;
+        output[0] = partial::StateFrame::tag;
+        return tet::Airtime::Frame{.bytes = 100};
+    }
+};
+
+/**
+ * 20 devices with pending pause corrections: the root packs them into one frame a second at most, below the session
+ * traffic, which still goes out (tet/docs/neighborhood-interactions.md#pause-corrections).
+ */
+void correction_frames() {
+    partial::Corrections corrections;
+    corrections.open(1);
+    corrections.boundaries = [] { return 2u; };
+
+    for (std::uint32_t i = 1; i <= 20; ++i)
+        corrections.add({.device = i, .number = i, .pause = 2, .writes = {{.code = 0x1'0001, .value = i}}});
+
+    Session session;
+    tet::Airtime airtime(tet::frame_bytes);
+    std::vector<partial::CorrectionFrame> frames;
+    std::size_t session_frames = 0;
+    airtime.attach(session, tet::Airtime::Priority::Session);
+    airtime.attach(corrections, tet::Airtime::Priority::Corrections);
+    airtime.send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
+        if (const auto frame = partial::CorrectionFrame::read(bytes))
+            frames.push_back(*frame);
+    };
+    airtime.send_nearby = [&](const std::vector<std::uint8_t>&) { ++session_frames; };
+
+    for (std::uint64_t now = 0; now <= 20'000; now += 10)
+        airtime.poll(now);
+
+    std::set<tet::DeviceId> reached;
+
+    for (const auto& frame : frames.size() >= 3 ? std::span(frames).first(3) : std::span(frames)) {
+        for (const auto& correction : frame.corrections)
+            reached.insert(correction.device);
+    }
+
+    require(frames.size() <= 21, "at most one correction frame a second");
+    require(session_frames == 41, "the session traffic all goes out");
+    require(reached.size() == 20, "the first three frames reach every device, rotating");
+    std::cout << "20 pending corrections: " << frames.size() / 20.0 << " correction frames/s, "
+              << frames.front().corrections.size() << " corrections a frame, " << session_frames
+              << " session frames in 20 s\n";
+
+    for (std::uint32_t i = 1; i <= 20; ++i)
+        corrections.delivered(i, i);
+
+    const auto sent = frames.size();
+    airtime.poll(30'000);
+    require(frames.size() == sent, "nothing once every one is delivered");
+}
+
 int main() {
     state_frames();
     message_frames();
@@ -714,5 +801,6 @@ int main() {
     carrier_line();
     carrier_checks();
     who_advertises();
+    correction_frames();
     std::cout << "partial-root frames, LVar table, neighborhood and state carrier passed\n";
 }

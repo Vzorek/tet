@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/partial/root_records.hpp"
@@ -47,7 +48,9 @@ namespace bricks::tet::partial {
  * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
  * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
  * applied to `views`, then acknowledged; boot replays the run from its start, `D` records through `views` in their
- * place among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart).
+ * place among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart). The
+ * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
+ * device's own `X` record arrives (tet/docs/neighborhood-interactions.md#pause-corrections).
  */
 template <chronicler::Journal Log> class BasicRootPlay final {
   public:
@@ -93,6 +96,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_carrier.open(run, owner);
         m_acks.open(run);
         m_state = m_game.initial(setup, external);
+        m_start = m_state;
         m_last.clear();
         m_buffer.resize(m_journal.max_record_size() + 1);
         m_record.values.reserve(Game::max_record_bytes);
@@ -107,6 +111,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_replayed = 0;
         m_index.clear();
         m_unindexed.reset();
+        m_corrections.open(run);
         recover();
         publish();
     }
@@ -254,8 +259,78 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             }
 
             views->admit(archived);
+            delivered(archived);
             m_acks.add(frame->owner, number);
         }
+    }
+
+    /**
+     * Under a full root, the organizer's pause correction of device `device`: `writes` set its values, absolute, at the
+     * run's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
+     * local or neighborhood LVar, goes to it; an environment Flag or Max goes into the root's LVar table at the value's
+     * next generation, and gossip spreads it. It is journaled as one `X` record before it is sent. Returns its number.
+     * @throws std::invalid_argument If no device of the run has that id, a write names no such value of its class, a
+     * value is out of its range, an environment counter is named, or an environment value was corrected 127 times
+     * already in the run.
+     * @throws std::runtime_error If the journal is full.
+     */
+    std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes, std::uint32_t pause) {
+        const auto* target = views ? views->device(device) : nullptr;
+
+        if (!target)
+            throw std::invalid_argument("no device of the run has that id");
+
+        if (writes.empty() || writes.size() > Correction::max_writes)
+            throw std::invalid_argument("a correction sets 1 to 16 values");
+
+        if (m_full)
+            throw std::runtime_error("the root's journal is full");
+
+        const auto& game = views->class_game(target->class_index);
+        const auto& table = m_carrier.lvars();
+        Correction correction{.device = device, .number = m_corrections.next(), .pause = pause};
+
+        for (auto write : writes) {
+            const auto slot = table.slot_of(write.code, write.key);
+            const auto at = slot ? std::nullopt : Correction::index(game, write.code, write.key);
+            State state{};
+            write.generation = slot ? static_cast<std::uint8_t>(table.generation(*slot) + 1) : 0;
+
+            if (slot && !table.shared(*slot))
+                throw std::invalid_argument("an environment counter cannot be corrected");
+
+            if (write.generation > LvarTable::max_generation)
+                throw std::invalid_argument("that environment value was corrected 127 times in this run");
+
+            if (!slot && (!at || !game.assign(state, *at, write.value)))
+                throw std::invalid_argument("a value the device's class does not have, or wider than its field");
+
+            if (slot ? write.value > (table.slot(*slot).kind == bayou::LvarKind::Flag ? 1u : table.slot(*slot).max)
+                     : *at < game.field_count() &&
+                           (write.value < game.field(*at).min || write.value > game.field(*at).max))
+                throw std::invalid_argument("a value out of its range");
+
+            correction.writes.push_back(write);
+        }
+
+        const auto bytes = correction.encode(m_buffer);
+
+        if (!bytes || !m_journal.append(*bytes)) {
+            m_full = true;
+            throw std::runtime_error("the root's journal is full");
+        }
+
+        corrected(correction);
+        return correction.number;
+    }
+
+    /// Under a full root, the run's pause corrections: their status, and the source that sends the pending ones.
+    Corrections& corrections() {
+        return m_corrections;
+    }
+
+    const Corrections& corrections() const {
+        return m_corrections;
     }
 
     /// The last request sequence applied for `owner`.
@@ -265,6 +340,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
     const State& state() const {
         return m_state;
+    }
+
+    /// The root class's initial state in this run.
+    const State& start() const {
+        return m_start;
     }
 
     /// Value `index` of the state: a scalar field, or past them an own component (`Game::value`).
@@ -432,6 +512,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     std::uint32_t m_run = 0;
     DeviceId m_owner = 0;
     State m_state{};
+    State m_start{};
     /// Per device, the last request sequence applied (0: none yet).
     PerDevice<std::uint32_t> m_last;
     std::array<std::uint32_t, LvarTable::max_slots> m_floors{};
@@ -448,6 +529,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
     mutable std::optional<std::uint32_t> m_unindexed;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
+    Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
@@ -604,7 +686,19 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                     return true;
 
                 if (views && DeviceRecord::is(bytes)) {
-                    views->admit(DeviceRecord::decode(bytes));
+                    const auto record = DeviceRecord::decode(bytes);
+                    views->admit(record);
+                    delivered(record);
+                    return true;
+                }
+
+                if (views && Correction::is(bytes)) {
+                    auto correction = Correction::decode(bytes);
+
+                    if (!correction)
+                        throw std::runtime_error("a malformed correction in a root's journal");
+
+                    corrected(std::move(*correction));
                     return true;
                 }
 
@@ -713,6 +807,25 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         commit(record, applied ? &candidate : nullptr);
     }
 
+    /**
+     * A journaled correction, live and in replay: pending, and its environment values joined into the root's LVar
+     * table, which its rules then read without the floors of older reads.
+     */
+    void corrected(Correction correction) {
+        for (const auto& entry : correction.environment(m_carrier.lvars())) {
+            m_carrier.contribute(entry);
+            m_floors[entry.slot] = entry.value;
+        }
+
+        m_corrections.add(std::move(correction));
+    }
+
+    /// A device's `X` record, its delivery of a correction, arrived in `record`.
+    void delivered(const DeviceRecord& record) {
+        if (const auto correction = Correction::decode(record.record))
+            m_corrections.delivered(record.device, correction->number);
+    }
+
     /// Gives the carrier the root's own LVar components.
     void publish() {
         const auto& table = m_carrier.lvars();
@@ -725,10 +838,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 continue;
 
             const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
-            // A component is at most a u32 (`LvarTable::width`).
-            m_carrier.contribute({.owner = shared ? 0 : m_owner,
-                                  .slot = *slot,
-                                  .value = static_cast<std::uint32_t>(m_game.value(m_state, m_game.field_count() + i))});
+            // At most a u32 (`LvarTable::width`); a Flag or Max at its generation, so a raise after a correction lands.
+            m_carrier.contribute(
+                {.owner = shared ? table.generation(*slot) : m_owner,
+                 .slot = *slot,
+                 .value = static_cast<std::uint32_t>(m_game.value(m_state, m_game.field_count() + i))});
         }
 
         m_carrier.beacon(m_events, {});

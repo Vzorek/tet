@@ -374,6 +374,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/full-ghosts/game.ts ../ts/native/full-ghosts/house-generic.ts
             ../ts/native/full-ghosts/player-generic.ts ../ts/native/full-ghosts-paused/game.ts
         VERBATIM)
+    # Game invariants under a full root, checked by the root over every device's state.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-invariants/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-invariants/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/full-invariants
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/full-invariants/game.ts ../ts/native/full-invariants/player-generic.ts
+        VERBATIM)
     # Neighborhood interactions under a full root: the charging and GhostBuster walks played by owner histories.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-charging/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -395,6 +403,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/full-ghosts/package.bin ${BAYOU_JS_DIR}/full-ghosts-paused/package.bin
+        ${BAYOU_JS_DIR}/full-invariants/package.bin
         ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
@@ -585,7 +594,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
-    # no root operations, paused or not (full-ghosts, full-ghosts-paused).
+    # no root operations, paused or not (full-ghosts, full-ghosts-paused); game invariants (full-invariants).
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE

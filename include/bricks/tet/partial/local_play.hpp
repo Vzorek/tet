@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
+#include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/interactions.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/outbox.hpp"
@@ -52,7 +53,8 @@ namespace bricks::tet::partial {
  * local part is final, and its global writes apply while they hold. The device adopts its global fields' committed
  * values from the root's publications (`adopt`), each adoption that changes a value journaled as a `G` record, so
  * replay shows what the device showed. Under such a root every record but a `P` is journaled to be sent to the root by
- * `uploads` (a `RecordUplink`), and a part's ending bypasses the outbox. See
+ * `uploads` (a `RecordUplink`), and a part's ending bypasses the outbox. The root's pause corrections are applied by
+ * `correct`, each journaled as an `X` record. See
  * tet/docs/partial-root-games.md#local-state-and-journal and
  * tet/docs/neighborhood-interactions.md#global-state-on-the-device.
  */
@@ -121,6 +123,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_replayed = 0;
         m_adopted = 0;
         m_covered = 0;
+        m_corrected = 0;
         m_full = false;
         m_interactions.reset();
         m_merge.reset();
@@ -271,6 +274,40 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_adopted = revision;
         commit(candidate);
         return true;
+    }
+
+    /**
+     * Applies the root's pause correction `correction` at device clock `now`; `PartialRun` passes one only while the
+     * run is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
+     * the root like any record and is its delivery, and sets the values it names
+     * (tet/docs/neighborhood-interactions.md#pause-corrections). Ignored: applied already, or another device's.
+     */
+    Result correct(const Correction& correction, std::uint64_t now) {
+        if (m_full)
+            return Result::Full;
+
+        if (correction.number <= m_corrected || correction.device != m_owner)
+            return Result::Ignored;
+
+        auto candidate = m_state;
+        correction.apply(m_game, candidate);
+        std::array<std::uint8_t, Correction::max_bytes> bytes{};
+        const auto encoded = correction.encode(bytes);
+        m_staged.reset();
+
+        if (!encoded || !journal(*encoded, now))
+            return Result::Full;
+
+        m_corrected = correction.number;
+        cover(m_state, candidate, m_sequence);
+        ++m_sequence;
+        commit(candidate);
+        return Result::Applied;
+    }
+
+    /// The number of the newest pause correction applied.
+    std::uint32_t corrected() const {
+        return m_corrected;
     }
 
     /// The newest publication revision adopted.
@@ -650,6 +687,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
     std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
     std::uint32_t m_adopted = 0; ///< The newest publication revision adopted.
     std::uint32_t m_covered = 0; ///< The number of the newest own record that changed a global field.
+    std::uint32_t m_corrected = 0; ///< The number of the newest pause correction applied.
     bool m_full = false;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
@@ -1331,6 +1369,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                                         .adopted = m_adopted,
                                         .covered = m_covered,
                                         .uploads = uploads ? uploads->journaled() : 0,
+                                        .corrected = m_corrected,
                                         .state = std::span(m_state).first(m_game.state_bytes())};
         std::array<std::uint8_t, LocalRecords::max_snapshot_bytes> bytes{};
         const auto encoded = LocalRecords::encode(snapshot, bytes);
@@ -1362,8 +1401,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                 continue;
 
             const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
-            // A component is at most a u32 (`LvarTable::width`).
-            m_carrier.contribute({.owner = shared ? 0 : m_owner,
+            // At most a u32 (`LvarTable::width`); a Flag or Max at its generation, so a raise after a correction lands.
+            m_carrier.contribute({.owner = shared ? table.generation(*slot) : m_owner,
                                   .slot = *slot,
                                   .value = static_cast<std::uint32_t>(value(m_game.field_count() + i))});
         }
@@ -1444,7 +1483,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                               .sequence = m_sequence,
                               .timeline_events = m_timeline_events,
                               .adopted = m_adopted,
-                              .covered = m_covered};
+                              .covered = m_covered,
+                              .corrected = m_corrected};
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -1500,6 +1540,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_timeline_events = played.timeline_events;
         m_adopted = played.adopted;
         m_covered = played.covered;
+        m_corrected = played.corrected;
 
         // A held part ends at the first `expire`: its give-up time has passed.
         for (const auto& report : held) {
@@ -1554,6 +1595,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_timeline_events = snapshot.timeline_events;
         m_adopted = snapshot.adopted;
         m_covered = snapshot.covered;
+        m_corrected = snapshot.corrected;
         boot.made = snapshot.made;
     }
 

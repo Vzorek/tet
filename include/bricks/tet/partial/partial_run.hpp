@@ -5,6 +5,7 @@
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
+#include "bricks/tet/partial/invariants.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/roster.hpp"
 #include "bricks/tet/partial/timeline_events.hpp"
@@ -65,7 +66,8 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  *
  * The plan picks components by role, for the class the register lists this device with. A device with a part:
  * `LocalPlay` with its `Outbox`, `TimelineEvents` that apply the register's timeline events through it in order, and
- * the `StateCarrier`. The root, which declares the root class: `RootPlay` with its `AckBatch`, which pushes each timeline event into the register's timeline
+ * the `StateCarrier`. The root, which declares the root class: `RootPlay` with its `AckBatch`, which pushes each
+ * timeline event into the register's timeline
  * (`Device::push`), and the `StateCarrier`. Anything else plays nothing. A timeline event the timeline cannot take is
  * refused and the game goes on (`warning`); after a restart, the root pushes those its records hold and the register
  * lacks.
@@ -86,7 +88,12 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device and of its own class, keyed by
  * each member's place in the register plus two: a device adopts its own (`LocalPlay::adopt`) and reads the singleton's
- * with `observe.global`.
+ * with `observe.global`. While the run is paused the organizer may correct a device (`correct`): the root sends the
+ * correction (`0xc7`) until the device's `X` record arrives, and a device applies one only while it knows the run is
+ * paused at the pause the correction names (tet/docs/neighborhood-interactions.md#pause-corrections). The root checks
+ * the package's game invariants over every device's state at most once a second after a record or a root event, and
+ * over a correction's result before it is issued (`preview`): warnings, never refusals
+ * (tet/docs/neighborhood-interactions.md#game-invariants).
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
   public:
@@ -97,6 +104,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     using RecordUplink = BasicRecordUplink<Log>;
 
     using Game = bayou::SessionGame;
+
+    /// The root checks the invariants at most this often, in ms of its clock.
+    static constexpr std::uint64_t invariants_every_ms = 1000;
 
     /**
      * @param index The game, or null on a device that plays no part.
@@ -183,6 +193,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
         }
 
+        if (bytes[0] == CorrectionFrame::tag) {
+            corrected(bytes, local_ms);
+            return;
+        }
+
         if (m_full_root && m_publications.receive(sender, bytes, local_ms)) {
             adopt(local_ms);
             return;
@@ -221,6 +236,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         push_timeline(local_ms);
         join_members();
+        check_invariants(local_ms);
         meet(local_ms);
         m_timeline.poll(m_device.state().timeline);
 
@@ -278,7 +294,82 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                    " is no longer judged: " + device->broken;
         }
 
+        for (const auto& violation : m_violations)
+            out += (out.empty() ? "" : "; ") + describe(violation);
+
+        if (!m_unchecked.empty())
+            out += (out.empty() ? "invariants not checked: " : "; invariants not checked: ") + m_unchecked;
+
         return out;
+    }
+
+    /// The game invariants that do not hold, as last checked; a full root only.
+    std::span<const Invariants::Violation> violations() const {
+        return m_violations;
+    }
+
+    /**
+     * Root, under a full root: the game invariants that would not hold were device `device` corrected with `writes`
+     * (`correct`), over copies of its views. A warning for the organizer: the correction may be issued all the same.
+     * @throws std::invalid_argument If this is not a full root or no device of the run has that id.
+     */
+    std::vector<Invariants::Violation> preview(DeviceId device, std::span<const Correction::Write> writes) {
+        const auto* target = m_views ? m_views->device(device) : nullptr;
+
+        if (!target)
+            throw std::invalid_argument("no device of the run has that id");
+
+        if (!m_invariants)
+            return {};
+
+        const auto& game = m_views->class_game(target->class_index);
+        const Correction correction{.device = device, .writes = {writes.begin(), writes.end()}};
+        auto actual = target->views->actual();
+        auto should = target->views->should();
+        correction.apply(game, actual);
+        correction.apply(game, should);
+        auto devices = snapshot();
+
+        for (auto& entry : devices) {
+            if (entry.id == device && entry.game == &game) {
+                entry.actual = &actual;
+                entry.committed = &should;
+            }
+        }
+
+        return check(devices);
+    }
+
+    /// A violation as the organizer reads it.
+    static std::string describe(const Invariants::Violation& violation) {
+        auto out = "invariant \"" + violation.name + "\" does not hold " +
+                   (violation.view == Invariants::View::Actual ? "as the devices show it" : "as committed");
+
+        for (std::size_t i = 0; i < violation.devices.size(); ++i) {
+            std::array<char, 13> id{};
+            std::snprintf(id.data(), id.size(), "%012llx", static_cast<unsigned long long>(violation.devices[i]));
+            out += (i ? ", " : ": device ") + std::string(id.data());
+        }
+
+        return out;
+    }
+
+    /**
+     * Root, under a full root: the organizer's pause correction of device `device`, `writes` its absolute values
+     * (`RootPlay::correct`). Returns its number.
+     * @throws std::invalid_argument If this is not a full root, the run is not paused, or `RootPlay::correct` refuses.
+     * @throws std::runtime_error If the journal is full.
+     */
+    std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes) {
+        const auto& timeline = m_device.state().timeline;
+
+        if (!m_root || !m_views)
+            throw std::invalid_argument("only a full root corrects a device");
+
+        if (m_device.active() || timeline.boundaries() < 2)
+            throw std::invalid_argument("a device is corrected only while the run is paused");
+
+        return m_root->correct(device, writes, static_cast<std::uint32_t>(timeline.boundaries()));
     }
 
     /// The device's own play, or null on the root and on a device without a part.
@@ -381,6 +472,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     Publishing m_publishing{m_publications};
     std::unique_ptr<RootViews> m_views;
     std::unique_ptr<RootViews::Values> m_own_values;
+    std::unique_ptr<Invariants> m_invariants;          ///< A full root's game invariants, if the package has any.
+    std::vector<Invariants::Violation> m_violations;   ///< Those that did not hold when last checked.
+    std::string m_unchecked;                           ///< Why the invariants could not be checked, if so.
+    std::optional<std::uint64_t> m_checked_at;         ///< When they were last checked.
+    std::pair<std::uint64_t, std::uint32_t> m_checked; ///< Records admitted and root events then.
+    std::size_t m_class_index = 0;                     ///< This resident's class.
     /// Global values as a device heard them published: the singletons' for `observe.global`, and its own committed
     /// ones, which it adopts.
     bayou::PublicationTraffic::Globals m_singletons{m_publications};
@@ -456,10 +553,26 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_local->answer(sender, answer, time(local_ms));
     }
 
+    /// A device under a full root: its correction in this run, applied only while it knows the run is paused at the
+    /// correction's pause.
+    void corrected(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        const auto frame = m_local && m_full_root ? CorrectionFrame::read(bytes) : std::nullopt;
+
+        if (!frame || frame->run != m_run)
+            return;
+
+        for (const auto& correction : frame->corrections) {
+            if (correction.device == m_resident.mac && !m_device.active() &&
+                m_device.state().timeline.boundaries() == correction.pause)
+                m_local->correct(correction, local_ms);
+        }
+    }
+
     /// Replays the run's records into the role's play. Anything replay throws is the journal's.
     void open(std::uint32_t run, const Session& session, const Setup& setup, std::size_t own,
               const PackageIndex& index, const PackageCode& code) {
         m_run = run;
+        m_class_index = own;
 
         const auto row = setup_row(setup, m_resident.mac);
         std::vector<bayou::SetupEntry> external;
@@ -476,6 +589,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
+                m_root->corrections().boundaries = [this] {
+                    return static_cast<std::uint32_t>(m_device.state().timeline.boundaries());
+                };
 
                 if (m_full_root)
                     open_views(run, index, code, external);
@@ -561,6 +677,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_full_root)
             add(m_publishing, Airtime::Priority::Session);
 
+        if (m_views)
+            add(m_root->corrections(), Airtime::Priority::Corrections);
+
         // Only a partial-root run reports what Flood failed to deliver, so the TTL adapts while one is loaded.
         m_outbox.report(m_airtime.flood());
         m_records.report(m_airtime.flood());
@@ -595,9 +714,66 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         m_views = std::make_unique<RootViews>(run, std::move(load), m_publications, std::move(timeline), external);
         m_root->views = m_views.get();
+
+        // Invariants that do not load are warned about: they never stop the game.
+        try {
+            if (index.invariants.size)
+                m_invariants = std::make_unique<Invariants>(code(index.invariants));
+        } catch (const std::runtime_error& error) {
+            m_unchecked = error.what();
+        }
+
         m_own_values =
             std::make_unique<RootViews::Values>(*m_game, m_root->state(), [this] { return m_root->events(); });
         join_members();
+    }
+
+    /// Under a full root, the invariants over both views, at most once a second and only after a record or root event:
+    /// a restarted root checks them at its first poll, over the views its archive replayed.
+    void check_invariants(std::uint64_t local_ms) {
+        if (!m_invariants || (m_checked_at && local_ms < *m_checked_at + invariants_every_ms))
+            return;
+
+        const std::pair changed{m_views->admissions(), m_root->events()};
+
+        if (m_checked_at && changed == m_checked)
+            return;
+
+        m_checked_at = local_ms;
+        m_checked = changed;
+        m_violations = check(snapshot());
+    }
+
+    /// The root's own class and every device of the run in their views now.
+    std::vector<Invariants::Device> snapshot() const {
+        std::vector<Invariants::Device> out{{.class_index = m_class_index,
+                                             .id = m_resident.mac,
+                                             .game = m_game.get(),
+                                             .actual = &m_root->state(),
+                                             .committed = &m_root->state(),
+                                             .start = &m_root->start()}};
+
+        for (const auto& device : m_views->devices())
+            out.push_back({.class_index = device->class_index,
+                           .id = device->id,
+                           .game = &m_views->class_game(device->class_index),
+                           .actual = &device->views->actual(),
+                           .committed = &device->views->should(),
+                           .start = &device->views->start()});
+
+        return out;
+    }
+
+    /// The invariants that do not hold over `devices`; none when the check itself fails, which is warned about.
+    std::vector<Invariants::Violation> check(std::span<const Invariants::Device> devices) {
+        try {
+            auto out = m_invariants->check(devices);
+            m_unchecked.clear();
+            return out;
+        } catch (const std::exception& error) {
+            m_unchecked = error.what();
+            return {};
+        }
     }
 
     /**

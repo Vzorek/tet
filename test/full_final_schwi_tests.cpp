@@ -6,7 +6,12 @@
 // A player out of reach busts after the house switched the lights off: the root's should view drops the score and runs
 // the merge action, and the player adopts the committed values. Also: a bust made in a pause the player did not hear
 // is skipped, the root rebuilds its views after a restart, and a device's records made before a power cut go out after
-// it. The root writes no device's state under remoteReconciliation "never", paused or not (full-ghosts-paused).
+// it. While running the root writes no device's state under remoteReconciliation "never"; while paused the organizer
+// may correct one (full-ghosts-paused): delivered while paused, not applied by a device that did not hear the pause,
+// sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a new
+// generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the game's
+// invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before a
+// correction is issued.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -16,6 +21,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -235,7 +241,7 @@ using Verdict = tet::partial::DeviceViews::Verdict;
 
 /// The house's lights as `i` heard them published, with the owner's game time when it published them.
 std::optional<bayou::PublicationTraffic::Value> lights(Field& field, std::size_t i) {
-    return field.run(i).publications().global(field.owner(Root), 0x1'0000 + 1);
+    return field.run(i).publications().global(field.owner(Root), field.run(Root).game()->field(0).code);
 }
 
 void final_effects(const std::vector<std::uint8_t>& package) {
@@ -298,7 +304,8 @@ void final_effects(const std::vector<std::uint8_t>& package) {
 
 /**
  * In the pausable game a bust made during a pause the player did not hear is skipped in the should view, by the
- * session clock its record holds; the root writes no device's state, paused or not; pause corrections are to come.
+ * session clock its record holds; the root writes no device's state, paused or not, unless the organizer corrects it
+ * (`corrections`).
  */
 void pausable(const std::vector<std::uint8_t>& package) {
     Field field(package);
@@ -319,6 +326,147 @@ void pausable(const std::vector<std::uint8_t>& package) {
     require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score, true) == 1, "its local part stays, its score does not");
     require(field.value(Ann, Ecto) == 2, "the player's state stays its own");
     std::cout << "a pausable game: a bust in an unheard pause is skipped; the root writes no device's state\n";
+}
+
+using Status = tet::partial::Corrections::Status;
+using Write = tet::partial::Correction::Write;
+
+/// The status of the root's correction `number`.
+Status status(Field& field, std::uint32_t number) {
+    const auto& corrections = field.run(Root).root()->corrections();
+
+    for (const auto& entry : corrections.entries()) {
+        if (entry.correction.number == number)
+            return corrections.status(entry);
+    }
+
+    throw std::runtime_error("no such correction");
+}
+
+/// The organizer corrects device `i`; returns the correction's number, or 0 and `refused` says why.
+std::uint32_t correct(Field& field, std::size_t i, const std::vector<Write>& writes, std::string* refused = nullptr) {
+    std::uint32_t out = 0;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        try {
+            out = n.correct(mac(i), writes, local);
+        } catch (const std::invalid_argument& error) {
+            require(refused != nullptr, error.what());
+            *refused = error.what();
+        }
+    });
+    return out;
+}
+
+/// A write of player field `index`.
+Write write(Field& field, std::size_t index, std::uint64_t value) {
+    return {.code = field.run(Ann).game()->field(index).code, .value = value};
+}
+
+/// The house's environment Flag `haunted` as `i`'s LVar table holds it: its value and generation, if it has the slot.
+std::optional<std::pair<std::uint32_t, std::uint8_t>> haunted(Field& field, std::size_t i, std::uint32_t code) {
+    const auto& table = field.run(i).carrier()->lvars();
+    const auto slot = table.slot_of(code, 0);
+    return slot ? std::optional(std::pair(table.value(*slot), table.generation(*slot))) : std::nullopt;
+}
+
+/**
+ * Pause corrections (tet/docs/neighborhood-interactions.md#pause-corrections): the organizer's absolute values for one
+ * device, delivered while paused and applied by the root's views as by the device.
+ */
+void corrections(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann) && lights(field, Ann)->value == 1; }), "Ann heard the lights");
+    require(field.input(Ann, "bust"), "a bust");
+    require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
+
+    std::string refused;
+    require(correct(field, Ann, {write(field, Ecto, 5)}, &refused) == 0 &&
+                refused == "a device is corrected only while the run is paused",
+            "a running game is not corrected");
+
+    // Ben is out of reach when the root pauses the run.
+    field.away(Ben);
+    field.pass(2000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(2000ms);
+
+    // Ann's final ectoplasm and tentative score, set absolute; the root's views apply her `X` as she did.
+    const auto first = correct(field, Ann, {write(field, Ecto, 5), write(field, Score, 7)});
+    require(field.settle([&] { return status(field, first) == Status::Delivered && field.agreed(Ann); }, 20'000ms),
+            "delivered: Ann's X record reached the root");
+    require(field.value(Ann, Ecto) == 5 && field.value(Ann, Score) == 7, "applied on her device");
+    require(field.root(Ann, Ecto) == 5 && field.root(Ann, Score, true) == 7, "and in both of the root's views");
+    require(field.run(Ann).local()->corrected() == first, "her play notes it");
+    field.restart(Ann);
+    field.pass(2000ms);
+    require(field.value(Ann, Ecto) == 5 && field.run(Ann).local()->corrected() == first && field.agreed(Ann),
+            "her journal replays the correction after a power cut");
+
+    // Ben did not hear the pause: the root sends his correction every second, and a frame that reaches him anyway is
+    // not applied.
+    const auto second = correct(field, Ben, {write(field, Ecto, 3)});
+    const auto sent = field.run(Root).root()->corrections()._sent;
+    field.pass(3000ms);
+    require(field.run(Root).root()->corrections()._sent >= sent + 2, "sent again every second while undelivered");
+    std::vector<std::uint8_t> frame(tet::frame_bytes);
+    const tet::partial::CorrectionFrame lost{
+        .run = static_cast<std::uint32_t>(field.node(Root).device().state().run),
+        .corrections = {field.run(Root).root()->corrections().entries().back().correction}};
+    frame.resize(*lost.write(frame));
+    field.act(Ben, [&](tet::test::Node& n, std::uint64_t local) { n.receive(mac(Root), frame, local); });
+    require(field.value(Ben, Ecto) == 0 && field.run(Ben).local()->corrected() == 0,
+            "a device that did not hear the pause does not apply it");
+
+    // A restarted root keeps its pending correction; back in reach, Ben hears the pause and then the correction.
+    field.restart(Root);
+    field.pass(3000ms);
+    require(status(field, second) == Status::Pending, "a restarted root keeps its pending correction");
+    field.near(Ben);
+    require(field.settle([&] { return status(field, second) == Status::Delivered && field.agreed(Ben); }, 30'000ms),
+            "Ben's correction delivered after the root's restart");
+    require(field.value(Ben, Ecto) == 3 && field.root(Ben, Ecto) == 3, "applied on Ben's device and the root's view");
+
+    // The house's environment Flag `haunted`, raised at the start, is lowered at generation 1: one `X` on the root, in
+    // its table, which gossip spreads. Ben is out of reach until after the resume, so his correction is undelivered.
+    const auto code = field.run(Root).carrier()->lvars().slot(0).code;
+    require(haunted(field, Root, code) == std::pair(1u, std::uint8_t{0}), "the house starts haunted");
+    field.away(Ben);
+    field.pass(2000ms);
+    const auto lowered = correct(field, Ann, {{.code = code, .value = 0}});
+    require(status(field, lowered) == Status::Issued, "an environment value's correction is sent to no device");
+    require(haunted(field, Root, code) == std::pair(0u, std::uint8_t{1}), "the root's table holds it at generation 1");
+    const auto missed = correct(field, Ben, {write(field, Ecto, 4)});
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(1000ms);
+    require(status(field, missed) == Status::Undelivered, "a resume ends Ben's pending correction undelivered");
+
+    // Ben still holds the start value at generation 0, which raises nothing: he learns generation 1 instead.
+    field.near(Ben);
+    field.pass(10'000ms);
+
+    for (const auto i : {Root, Ann, Ben}) {
+        const auto value = haunted(field, i, code);
+        require(value == std::pair(0u, std::uint8_t{1}),
+                "every table holds it at generation 1: no older copy raises it");
+    }
+
+    field.restart(Root);
+    field.pass(3000ms);
+    require(haunted(field, Root, code) == std::pair(0u, std::uint8_t{1}), "nor the start value after a root restart");
+
+    // A value is corrected at most 127 times in a run: the 128th is refused.
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(1000ms);
+
+    for (std::uint64_t i = 2; i <= 127; ++i)
+        require(correct(field, Ann, {{.code = code, .value = i % 2}}) != 0, "corrections up to the 127th");
+
+    require(correct(field, Ann, {{.code = code, .value = 1}}, &refused) == 0 &&
+                refused == "that environment value was corrected 127 times in this run",
+            "the 128th refused");
+    std::cout << "pause corrections: delivered while paused, sent until delivered, undelivered at resume; "
+                 "an environment value lowered at generation 1 stays low\n";
 }
 
 /**
@@ -343,12 +491,90 @@ void expected_hours(const std::vector<std::uint8_t>& package) {
     std::cout << "a full root checks its journal against the game's expected hours\n";
 }
 
+using View = tet::partial::Invariants::View;
+
+/// The game invariants the root last found broken in `view`, and the devices each names.
+std::vector<std::pair<std::string, std::vector<std::uint64_t>>>
+broken(std::span<const tet::partial::Invariants::Violation> violations, View view) {
+    std::vector<std::pair<std::string, std::vector<std::uint64_t>>> out;
+
+    for (const auto& violation : violations) {
+        if (violation.view == view)
+            out.emplace_back(violation.name, violation.devices);
+    }
+
+    return out;
+}
+
+/**
+ * Game invariants (tet/docs/neighborhood-interactions.md#game-invariants), full-invariants: a per-device one, a total,
+ * an escrow token held by exactly one player and a function of the whole game, checked by the root over its two views
+ * at most once a second; raised and cleared, never refusing; checked again after a restart; and over a correction's
+ * result before it is issued.
+ */
+void invariants(const std::vector<std::uint8_t>& package) {
+    enum : std::size_t { Ecto, Score, Token };
+    using Broken = std::vector<std::pair<std::string, std::vector<std::uint64_t>>>;
+    Field field(package);
+    field.open();
+    const auto shown = [&] { return broken(field.run(Root).violations(), View::Actual); };
+    const auto committed = [&] { return broken(field.run(Root).violations(), View::Committed); };
+
+    field.pass(2000ms);
+    require(shown() == Broken{{"one token", {}}} && committed() == shown(), "at the start nobody holds the token");
+    require(field.node(Root).warning() == "invariant \"one token\" does not hold as the devices show it; invariant "
+                                          "\"one token\" does not hold as committed",
+            "the organizer sees it");
+
+    require(field.input(Ann, "take"), "Ann takes the token");
+    require(field.settle([&] { return field.agreed(Ann) && shown().empty(); }), "cleared once the root has her record");
+    require(field.input(Ben, "take"), "Ben takes another, which the root warns of but does not refuse");
+    require(field.settle([&] { return field.agreed(Ben) && shown() == Broken{{"one token", {}}}; }), "raised again");
+    require(field.value(Ben, Token) == 1, "Ben holds it all the same");
+    require(field.input(Ben, "drop"), "Ben drops it");
+    require(field.settle([&] { return field.agreed(Ben) && shown().empty() && committed().empty(); }), "cleared");
+
+    for (int i = 0; i < 4; ++i)
+        require(field.input(Ann, "bust"), "Ann busts");
+
+    require(field.input(Ben, "bust"), "Ben busts");
+    require(field.settle([&] {
+        return field.agreed(Ann) && field.agreed(Ben) &&
+               shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}} && committed() == shown();
+    }),
+            "Ann's ectoplasm breaks the per-device invariant, the five scores the total");
+
+    field.restart(Root);
+    field.pass(3000ms);
+    require(shown() == Broken{{"ectoplasm at most 3", {mac(Ann)}}, {"score in play", {}}} && committed() == shown(),
+            "a restarted root finds the same over the views its archive replayed");
+
+    // A correction that clears her ectoplasm would leave her score above it: warned of first, issued all the same.
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(2000ms);
+    std::vector<tet::partial::Invariants::Violation> previewed;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        previewed = n.preview(mac(Ann), std::vector{write(field, Ecto, 0)}, local);
+    });
+    require(broken(previewed, View::Actual) == Broken{{"score in play", {}}, {"score follows ectoplasm", {}}},
+            "the preview warns that her score would be above her ectoplasm");
+    const auto number = correct(field, Ann, {write(field, Ecto, 0)});
+    require(field.settle([&] {
+        return status(field, number) == Status::Delivered && field.agreed(Ann) &&
+               shown() == Broken{{"score in play", {}}, {"score follows ectoplasm", {}}};
+    }),
+            "delivered, and the root finds what the preview said");
+    std::cout << "game invariants: raised and cleared, never refusing; checked after a restart and before a correction\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_final_schwi_tests <bayou-js-dir>");
     final_effects(read_package(argv[1], "full-ghosts"));
     pausable(read_package(argv[1], "full-ghosts-paused"));
+    corrections(read_package(argv[1], "full-ghosts-paused"));
     expected_hours(read_package(argv[1], "full-ghosts"));
+    invariants(read_package(argv[1], "full-invariants"));
     std::cout << "Final local effects under a full root passed\n";
 }

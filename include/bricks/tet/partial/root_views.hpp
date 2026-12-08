@@ -151,6 +151,7 @@ class RootViews {
             throw std::runtime_error("an archived record of a device not in the run");
 
         ++found->admitted;
+        ++m_admissions;
 
         if (!found->broken.empty())
             return;
@@ -176,6 +177,11 @@ class RootViews {
         return m_devices;
     }
 
+    /// Records admitted in all, live and replayed: what changed since the invariants were last checked.
+    std::uint64_t admissions() const {
+        return m_admissions;
+    }
+
     /// The game of class `class_index`, loaded at its first device.
     Game& class_game(std::size_t class_index) {
         auto& game = m_games[class_index];
@@ -195,6 +201,7 @@ class RootViews {
     std::map<std::size_t, std::unique_ptr<Game>> m_games;
     std::vector<std::unique_ptr<Device>> m_devices;
     PerDevice<std::size_t> m_index; ///< Per device, its place in `m_devices` plus one.
+    std::uint64_t m_admissions = 0;
 
     Device* find(DeviceId id) {
         if (id == 0 || id > max_device_id)

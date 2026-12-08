@@ -19,9 +19,12 @@ namespace bricks::tet::partial {
  * @brief What a resident knows of the LVars of a game with a partial root: their entries, joined values and digest.
  *
  * A counter or KeyedCounter slot keeps one component per writing owner and reads as their sum; a Flag or Max slot
- * keeps only its joined value, under owner 0, as those joins are idempotent. Entries join by maximum, so frames may be
- * lost, repeated or reordered and every resident ends with the same table. The digest is the XOR of a hash of every
- * non-zero entry. An entry that is new or larger is news, passed on once.
+ * keeps only its joined value, as those joins are idempotent, and its entry's owner bytes carry the value's one-byte
+ * generation instead of an owner: 0 at the run's start, raised only by a pause correction, which may lower the value
+ * (tet/docs/state-layout.md#corrections-of-monotonic-fields). Entries join by maximum, a Flag's or Max's by the higher
+ * generation first (at most `max_generation`: the root refuses more), so frames may be lost, repeated or reordered and
+ * every resident ends with the same table. The digest is the XOR of a hash of every entry
+ * held, which a value of 0 is only at a generation above 0. An entry that is new or larger is news, passed on once.
  *
  * The table has no fixed capacity: it holds the entries actually heard, in a `std::deque`, whose
  * fixed-size blocks never move, so a new entry never copies the others. A fixed array of hash buckets chains entries
@@ -34,6 +37,8 @@ class LvarTable {
     /// A slot is one byte on the wire (`StateFrame::Component::slot`): the package's LVar slots, not the entries.
     static constexpr std::size_t max_slots = 256;
     static constexpr std::size_t buckets = 128;
+    /// A Flag's or Max's generation never passes it, so it never wraps.
+    static constexpr std::uint8_t max_generation = 127;
 
     /// One slot of the package's LVars: its field code, its key value (a KeyedCounter's, else 0) and its join.
     struct Slot {
@@ -63,29 +68,33 @@ class LvarTable {
         m_heads.fill(0);
     }
 
-    /// Joins one entry by maximum. @throws std::bad_alloc If a new entry finds no memory; the table is unchanged.
+    /**
+     * Joins one entry by maximum, a Flag's or Max's by its newer generation first.
+     * @throws std::bad_alloc If a new entry finds no memory; the table is unchanged.
+     */
     Join join(Entry entry) {
         if (!valid(entry))
             return Join::Invalid;
 
-        if (entry.value == 0)
+        // Absent is 0, at generation 0.
+        if (entry.value == 0 && (!shared(entry.slot) || entry.owner == 0))
             return Join::Known;
 
-        if (const auto at = find(entry.owner, entry.slot)) {
+        if (const auto at = find(key(entry), entry.slot)) {
             auto* known = &m_entries[*at];
 
-            if (entry.value <= known->entry.value)
+            if (!supersedes(entry, known->entry))
                 return Join::Known;
 
             m_digest ^= hash(known->entry);
-            m_sums[entry.slot] += entry.value - known->entry.value;
-            known->entry.value = entry.value;
+            m_sums[entry.slot] = m_sums[entry.slot] - known->entry.value + entry.value;
+            known->entry = entry;
             m_digest ^= hash(known->entry);
             mark(*at);
             return Join::Learned;
         }
 
-        auto& head = m_heads[bucket(entry.owner, entry.slot)];
+        auto& head = m_heads[bucket(key(entry), entry.slot)];
         m_entries.push_back({.entry = entry, .next = head});
         head = static_cast<std::uint32_t>(m_entries.size());
         m_digest ^= hash(entry);
@@ -98,6 +107,17 @@ class LvarTable {
     std::uint32_t value(std::uint8_t slot) const {
         const auto sum = slot < m_slot_count ? m_sums[slot] : 0;
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(sum, std::numeric_limits<std::uint32_t>::max()));
+    }
+
+    /// The generation of a Flag's or Max's `slot`: how many times a pause correction set it in the run.
+    std::uint8_t generation(std::uint8_t slot) const {
+        const auto at = slot < m_slot_count && shared(slot) ? find(0, slot) : std::nullopt;
+        return at ? static_cast<std::uint8_t>(m_entries[*at].entry.owner) : 0;
+    }
+
+    /// Whether `slot` joins one value under no owner, a Flag or a Max, whose entry carries its generation.
+    bool shared(std::uint8_t slot) const {
+        return m_slots[slot].kind == bayou::LvarKind::Flag || m_slots[slot].kind == bayou::LvarKind::Max;
     }
 
     /// The slot of LVar `code` at key value `key`, if the package has it.
@@ -142,7 +162,7 @@ class LvarTable {
         return m_digest;
     }
 
-    /// Non-zero entries held.
+    /// Entries held: non-zero ones, and a corrected Flag or Max also at 0.
     std::size_t size() const {
         return m_entries.size();
     }
@@ -169,10 +189,10 @@ class LvarTable {
 
     /// `entry` went out in a frame: it is no longer news, unless it has grown since.
     void passed_on(const Entry& entry) {
-        const auto at = find(entry.owner, entry.slot);
+        const auto at = entry.slot < m_slot_count ? find(key(entry), entry.slot) : std::nullopt;
         auto* known = at ? &m_entries[*at] : nullptr;
 
-        if (!known || !known->news || known->entry.value != entry.value)
+        if (!known || !known->news || known->entry != entry)
             return;
 
         known->news = false;
@@ -222,7 +242,17 @@ class LvarTable {
     mutable std::size_t m_first_news = 0; ///< No entry before it is news.
     std::uint32_t m_digest = 0;
 
-    /// A counter's entry names its writer; a Flag's or Max's names none, and stays within its range.
+    /// Where an entry is kept: under its writer, or a Flag's or Max's under no owner.
+    std::uint64_t key(const Entry& entry) const {
+        return shared(entry.slot) ? 0 : entry.owner;
+    }
+
+    /// Whether `entry` replaces `known`, the entry kept for its slot and owner.
+    bool supersedes(const Entry& entry, const Entry& known) const {
+        return shared(entry.slot) && entry.owner != known.owner ? entry.owner > known.owner : entry.value > known.value;
+    }
+
+    /// A counter's entry names its writer; a Flag's or Max's carries a generation, and stays within its range.
     bool valid(const Entry& entry) const {
         if (entry.slot >= m_slot_count || entry.owner > max_device_id)
             return false;
@@ -231,9 +261,9 @@ class LvarTable {
 
         switch (slot.kind) {
         case bayou::LvarKind::Flag:
-            return entry.owner == 0 && entry.value <= 1;
+            return entry.owner <= max_generation && entry.value <= 1;
         case bayou::LvarKind::Max:
-            return entry.owner == 0 && entry.value <= slot.max;
+            return entry.owner <= max_generation && entry.value <= slot.max;
         case bayou::LvarKind::Counter:
         case bayou::LvarKind::Keyed:
             return entry.owner != 0;
@@ -247,12 +277,12 @@ class LvarTable {
         return ((folded * 0x9e3779b1u) ^ (slot * 0x85ebca77u)) >> 25;
     }
 
-    /// The index of the entry of `owner` in `slot`, through its bucket's chain.
+    /// The index of the entry kept under `owner` (`key`) in `slot`, through its bucket's chain.
     std::optional<std::size_t> find(DeviceId owner, std::uint8_t slot) const {
         for (auto at = m_heads[bucket(owner, slot)]; at; at = m_entries[at - 1].next) {
             const auto& entry = m_entries[at - 1].entry;
 
-            if (entry.owner == owner && entry.slot == slot)
+            if (key(entry) == owner && entry.slot == slot)
                 return at - 1;
         }
 

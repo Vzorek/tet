@@ -24,7 +24,8 @@ namespace bricks::tet::partial {
  * Its verdict is applied (the should view takes its global writes), dropped (its guard fails or a write breaks a bound
  * there; an event's merge action then runs, global writes only) or skipped (an event of a pausable game made during a
  * pause the device did not hear, by the session clock its record holds; a `C`'s firings each at `first + i·period`).
- * A transaction's legs and a `G` change only the actual view. A full root's `RootViews` keeps one per device.
+ * A transaction's legs and a `G` change only the actual view. A pause correction's `X` sets its values in both views,
+ * and has no verdict. A full root's `RootViews` keeps one per device.
  */
 class DeviceViews {
   public:
@@ -52,7 +53,7 @@ class DeviceViews {
     DeviceViews(Game& game, std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
                 std::span<const bayou::SetupEntry> external = {})
         : m_game(game), m_replay(game, run, owner, m_ignored, m_values),
-          m_actual{.state = game.initial(setup, external)}, m_should(m_actual.state) {
+          m_actual{.state = game.initial(setup, external)}, m_should(m_actual.state), m_start(m_actual.state) {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -76,6 +77,9 @@ class DeviceViews {
             out.push_back({.number = step.context.id.sequence, .verdict = judge(step, committed, unheard, should)});
         });
 
+        if (const auto correction = Correction::decode(record))
+            correction->apply(m_game, should);
+
         m_actual = actual;
         m_should = should;
         return out;
@@ -89,6 +93,11 @@ class DeviceViews {
     /// The state the device's global fields should have: the committed values; its other fields mean nothing.
     const State& should() const {
         return m_should;
+    }
+
+    /// The device's initial state, which a `conserved` invariant compares with.
+    const State& start() const {
+        return m_start;
     }
 
     /// The number of the device's next record.
@@ -133,6 +142,7 @@ class DeviceViews {
     Replay m_replay;
     Replay::Played m_actual;
     State m_should{};
+    State m_start{};
 
     /// Judges `step` in the should view `should`.
     Verdict judge(const Replay::Step& step, const bayou::Reads& committed, std::span<const Pause> unheard,

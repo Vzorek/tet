@@ -7,6 +7,7 @@
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
+#include "../../common/corrections_console.hpp"
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -607,6 +608,10 @@ class Console {
             m_node.start(now_ms());
         } else if (name == "pause") {
             m_node.pause(now_ms());
+        } else if (name == "correct") {
+            result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
+        } else if (name == "corrections") {
+            result = corrections_console::list(m_node);
         } else if (name == "in") {
             // Answers whether the event became an event of the game.
             std::string event;
