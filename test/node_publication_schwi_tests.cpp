@@ -1,8 +1,8 @@
-// Publications through Node over the Schwi radio, with the cached `publications` package (native/publications), a
+// Publications through Node over the Schwi radio, with the cached `publications` package (games/publications), a
 // game with a full root: a neighborhood value seen in reach and forgotten out of reach (on the advertisement, not a
 // publication, under either kind of root), a global value crossing hops
 // under loss and reordering, environment values identical on every device, and publications sharing a resident's budget
-// with its own history and relaying. The same cases are played by its partial-root port (native/partial-publications),
+// with its own history and relaying. The same cases are played by its partial-root port (games/partial-publications),
 // whose state carrier carries what publications carry in a game with a full root: its global fields became neighborhood
 // fields and an LVar.
 #include "bricks/tet/bayou/root_services.hpp"

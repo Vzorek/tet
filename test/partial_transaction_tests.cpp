@@ -4,7 +4,7 @@
 // doubles, doubling never loses); reboots, which abandon open transactions but for a
 // giving responder's held part, which a boot ends given up, the known double they allow, torn records and
 // snapshots mid-transaction; the escrow ring and the responder table. Then reservations against the holders' own rules
-// on the barter test game (tet/ts/native/barter: `swap`, doubling, and `sell`, loss, each with legs both ways): an
+// on the barter test game (tet/ts/games/barter: `swap`, doubling, and `sell`, loss, each with legs both ways): an
 // event that would eat into one is refused, clamps included. One randomized harness runs both games with loss,
 // partitions, walking and restarts, where loss doubles only what reboots allow.
 

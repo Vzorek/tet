@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
@@ -27,7 +27,7 @@ async function build(source: string) {
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", runtimePackage: {
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { package: {
       name: "nbhd", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: join(dir, "adapter.js") }],
     } });
     // Messages only, never the diagnostics themselves: their source nodes make a failing assert's diff huge.

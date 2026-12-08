@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileProject, type CompileResult } from "../analysis/codegen.js";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const framework = fileURLToPath(new URL("../../semantics.js", import.meta.url));
 const runtime = fileURLToPath(new URL("../../replication/index.js", import.meta.url));
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const imports = `
 import { arbitraryPredicate, defineOperation, ledgerEffect, submitStable } from ${JSON.stringify(framework)};
 const raise = ledgerEffect("raise", {
@@ -103,7 +103,7 @@ new BayouReplica(
   assert.equal(result.catalog, undefined);
 });
 
-test("native stable action resolution cannot borrow a value from a type assertion", async () => {
+test("stable action resolution cannot borrow a value from a type assertion", async () => {
   const result = await project(`
 import { DeviceClass, local, object, type StableAction } from ${JSON.stringify(authoring)};
 const device = new DeviceClass("device", { state: object({ unlocked: local.Flag() }) });
@@ -113,7 +113,7 @@ const forged = empty as typeof expected;
 const action: StableAction = forged.action;
 device.registerEvent("unlock", action);
 export default device;
-`, buildNativeGame);
+`, buildGame);
   assert.match(diagnostics(result), /error GAME1003/);
   assert.deepEqual(result.files, []);
 });
@@ -174,7 +174,7 @@ submitStable(chosenReplica, operation, {}, 1);
   assert.deepEqual(result.files, []);
 });
 
-test("native code generation requires the actual framework game factory", async () => {
+test("the build requires the actual framework game factory", async () => {
   const result = await project(`
 import * as authoring from ${JSON.stringify(authoring)};
 declare function opaqueFactory(): typeof authoring;
@@ -185,7 +185,7 @@ export default counterfeit.defineGame({
   predicates: {},
   operations: { unlock: { contribution: { target: "unlocked", value: 1 }, requiresStable: true } },
 });
-`, buildNativeGame);
+`, buildGame);
   assert.match(diagnostics(result), /error GAME1003/);
   assert.deepEqual(result.files, []);
 });

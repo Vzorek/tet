@@ -1,5 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
-import { containerActions, operationPredicates, type NativeGame, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./native-model.js";
+import { containerActions, operationPredicates, type GameModel, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./game-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -7,7 +7,7 @@ import { containerActions, operationPredicates, type NativeGame, type Action, ty
  * the timeline event's data follow, and their guard sits inside the action, so a timeline event is applied once whatever the
  * guard (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root). A game with a full root sends no requests.
  */
-export function runtimeGameSource(game: NativeGame): string {
+export function runtimeGameSource(game: GameModel): string {
   const reactions = game.reactions ?? [];
   const timelineEvents = game.package?.timelineEvents ?? [];
   const clamps = addsClamped([...game.operations.flatMap(operation => [...operation.apply, ...operation.reconcile]),
@@ -114,7 +114,7 @@ function bayouGuard(predicate: Predicate): string {
  * Containers after the scalar fields: capacity, element bits, range, an array's fill and offset, then the kind (0 ring,
  * 1 stack, 2 array; tet/docs/state-layout.md#containers).
  */
-function containerFields(game: NativeGame, layout: Layout, lines: string[]): void {
+function containerFields(game: GameModel, layout: Layout, lines: string[]): void {
   for (const [index, { capacity, bits, min, max, fill, kind }] of (game.containers ?? []).entries()) {
     lines.push(`  api.field([${capacity}, ${bits}, ${min}, ${max}, ${fill}, ${placed(layout, game.fields.length + index)[1]}], ${
       ["ring", "stack", "array"].indexOf(kind)});`);
@@ -131,7 +131,7 @@ function placed(layout: Layout, index: number): readonly [number, number] {
  * The id exports a class's logic uses, `self` and `counterpart`, so that other logic keeps its bytes
  * (tet/docs/state-layout.md#device-ids-as-values).
  */
-function ids(game: NativeGame): string {
+function ids(game: GameModel): string {
   const operands = [...game.predicates, ...game.operations.flatMap(item => item.apply), ...(game.reactions ?? []).flatMap(item => item.apply),
     ...(game.requests ?? []).flatMap(item => item.apply), ...transactionRules(game).flatMap(item => item.apply)];
   return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
@@ -146,7 +146,7 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
  * and its local Flag and GCounter fields, which have one writer and are their own only component. Each takes one
  * state word after the scalar fields, a KeyedCounter one per slot (tet/docs/partial-root-games.md#the-state-carrier).
  */
-export function ownComponents(game: NativeGame): number[] {
+export function ownComponents(game: GameModel): number[] {
   const actions = [...game.operations.flatMap(operation => operation.apply), ...(game.requests ?? []).flatMap(rule => rule.apply),
     ...(game.reactions ?? []).flatMap(reaction => reaction.apply), ...transactionRules(game).flatMap(rule => rule.apply)];
   const contributed = new Set([...actions.filter(item => item.kind === "contribute").map(item => item.code),
@@ -161,7 +161,7 @@ export function ownComponents(game: NativeGame): number[] {
  * `api.failed`), when declared. Their captures are the transaction's data; a responder's rule then the physical values
  * it reads.
  */
-export function transactionRules(game: NativeGame): { kind: "respond" | "settled" | "failed"; code: number; captures: Capture[];
+export function transactionRules(game: GameModel): { kind: "respond" | "settled" | "failed"; code: number; captures: Capture[];
   predicates: number[]; apply: Action[] }[] {
   return (game.transactions ?? []).flatMap(part => [
     ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...part.data, ...part.respond.physical ?? []],
@@ -183,7 +183,7 @@ export function targetSlots(target: Target): number {
  * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
  * declares and any class may send.
  */
-export function partialGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
+export function partialGameSource(game: GameModel, requests: readonly RootRequest[]): string {
   const timelineEvents = game.package?.timelineEvents ?? [];
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
@@ -303,7 +303,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
  * from the `0xc4` frames, which carry no data counts. A type without data registers one group of count 0.
  */
 
-export function messageLayouts(game: NativeGame, requests: readonly RootRequest[]):
+export function messageLayouts(game: GameModel, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
   const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
   const timelineEvents = game.package?.timelineEvents ?? [];
@@ -389,13 +389,13 @@ function addsClamped(actions: readonly Action[]): boolean {
 }
 
 function statement(action: Action): string {
-  // The native add fails the action past u32, so a schedule beyond the clock never takes effect.
+  // The runtime's add fails the action past u32, so a schedule beyond the clock never takes effect.
   if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${action.value});`;
   if (containerActions.includes(action.kind)) return partialStatement(action);
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 
-// Declared scopes in the order of the reference backend's FieldBinding: local 1 through environment 4.
+// Declared scopes as the codes JsGame reads from n.field: local 1 through environment 4.
 const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as const;
 
 // Metadata describes storage/setup only. There are deliberately no action opcodes.
@@ -405,7 +405,7 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // (tet/docs/publications.md); a field without one is local.
 // Last, the value's width and offset in the class's state (tet/docs/state-layout.md); a monotonic field kept outside
 // the state (a full root's ledger, another class's component) has width 0.
-function definition(game: NativeGame, field: Field | Target, index: number, place: readonly [number, number]): number[] {
+function definition(game: GameModel, field: Field | Target, index: number, place: readonly [number, number]): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
   // A Max LVar has a declared range; a KeyedCounter's min and max are its key's, its slots, not its values.
   const ranged = !("kind" in field) || field.kind === "max";

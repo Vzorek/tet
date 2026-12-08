@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // remoteReconciliation and observe.global (tet/docs/neighborhood-interactions.md#remote-reconciliation,
 // #global-reads): what the build accepts and refuses, and what it emits.
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 async function build(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-reconciliation-"));
@@ -28,7 +28,7 @@ async function build(source: string) {
       ${source}
     `);
     const out = join(dir, "out");
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { timeoutMs: 0 });
     const errors = result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
     const logic = result.files.length ? await readFile(join(out, "class-2.js"), "utf8") : "";

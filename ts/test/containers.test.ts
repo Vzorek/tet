@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 
 // Container fields of local state (tet/docs/state-layout.md#containers): their layout, the logic the build emits for
 // them, and what it refuses.
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const imports = `import { all, definePackage, DeviceClass, event, global, local, neighbor, object, present, sequence } from ${
   JSON.stringify(authoring)};\n`;
 
@@ -22,7 +22,7 @@ async function build(source: string) {
       include: ["game.ts"],
     }));
     await writeFile(join(dir, "game.ts"), imports + source);
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { timeoutMs: 0 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error).map(item => ({
       code: item.code, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
     }));

@@ -1,7 +1,7 @@
 import { definePackage, DeviceClass, object, local, event, self, all, sequence } from "../authoring.js";
 
-// One class with every width (tet/docs/state-layout.md#widths) and device id guards, built by both backends so that
-// bayou_widths_tests checks that the native reference backend and the runtime agree byte for byte.
+// One class with every width (tet/docs/state-layout.md#widths) and device id guards; bayou_js_tests' widths::run runs it and
+// checks its state bytes.
 export const player = new DeviceClass("player", {
   state: object({
     small: local.number({ min: 0, max: 200 }, 5), // u8
@@ -33,7 +33,7 @@ player.registerEvent("release", all(player.state.owner.present(), player.state.h
 
 export default definePackage({
   root: "full",
-  // Built by the native reference backend too, which replays whole events, local writes included.
+  // bayou_js_tests runs its payloads through a Bayou journal until stage 5 of tet/docs/commitment-engine.md moves it.
   remoteReconciliation: "always",
   classes: [player],
 });

@@ -46,8 +46,8 @@ production Tet runtime.
 
 Authoring sketches live in `tet/design/lvars/expedition`: environmental state plus
 separate class entry points for the alarm station, checkpoint station, collectors,
-and output board. They are bundled with the example device adapters and executed in
-native reference tests. The old Jaculus execution fixture has been removed.
+and output board. The semantic checker type-checks them (`npm run check:semantics` in
+`tet/ts`); nothing executes them.
 
 Run `mechanics_schwi_tests` through the host CMake project in `tet/test` to exercise
 the C++ mechanics through real Disnet Flood routing and simulated radio.

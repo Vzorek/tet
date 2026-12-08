@@ -1,104 +1,40 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame, type NativeBuildResult } from "../analysis/native-game.js";
+import { buildGame, type BuildResult } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-function reports(result: NativeBuildResult): string {
+function reports(result: BuildResult): string {
   return result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join("");
 }
 
-const workloads = [
-  {
-    name: "survival", owner: 0, event: "explore", milestone: "reportMappedRoute",
-    recorded: [[2, 1, 8, 1, 1], [3, 0, 10, 2, 1]],
-    random: [[1, 2, 6, 3]], bytes: 4, actions: 7,
-  },
-  {
-    name: "territory", owner: 2, event: "fabricate", milestone: "reportShipment",
-    recorded: [[2, 1, 16, 1, 1], [3, 0, 10, 2, 1]],
-    random: [[1, 1, 3, 1]], bytes: 4, actions: 4,
-  },
-  {
-    name: "quest", owner: 0, event: "completeQuest", milestone: "recordQuest",
-    recorded: [[2, 1, 12, 1, 1], [3, 0, 10, 21, 1], [4, 0, 5, 1, 1], [5, 0, 20, 1, 1]],
-    random: [[1, 1, 4, 3]], bytes: 25, actions: 49,
-  },
-] as const;
-
-for (const workload of workloads) {
-  test(`lowers the ${workload.name} workload with scoped setup and replay effects`, async () => {
-    const generated = await mkdtemp(join(tmpdir(), `tet-stress-${workload.name}-`));
-    const project = fileURLToPath(new URL(
-      `../../native/stress-games/${workload.name}/tsconfig.json`, import.meta.url,
-    ));
+// The stress games: large authored packages near the device limits (tet/ts/games/stress-games/README.md).
+for (const name of ["survival", "territory", "quest"]) {
+  test(`builds the ${name} workload, warning of its mutable guard`, async () => {
+    const generated = await mkdtemp(join(tmpdir(), `tet-stress-${name}-`));
+    const project = fileURLToPath(new URL(`../../games/stress-games/${name}/tsconfig.json`, import.meta.url));
     try {
-      const result = await buildNativeGame(project, generated);
+      const result = await buildGame(project, generated);
       const diagnosticText = reports(result);
-      assert.equal(result.files.length, 2, diagnosticText);
-      assert.match(diagnosticText, new RegExp(`warning GAME100[13]: ${workload.event} ->`));
+      assert.ok(result.files.some(file => file.endsWith("package.bin")), diagnosticText);
+      assert.match(diagnosticText, /warning GAME100[13]: /);
       assert.doesNotMatch(diagnosticText, /error /);
-
-      const header = await readFile(join(generated, "game.hpp"), "utf8");
-      const registration = await readFile(join(generated, "game.js"), "utf8");
-      const { default: data } = await import(`data:text/javascript,${encodeURIComponent(registration)}`);
-      assert.equal(data.bundleKeyCount, 3);
-      assert.equal(data.classes.length, 3);
-      const [player, root, station] = data.classes;
-      assert.deepEqual(data.classes.map((entry: { singleton: number }) => entry.singleton), [0, 1, 0]);
-      const sharedTargets = root.targetBindings.filter((binding: number[]) => binding[2] === 4);
-      assert.equal(sharedTargets.length, 3);
-      assert.deepEqual(player.targetBindings.slice(0, 3), sharedTargets);
-      assert.deepEqual(station.targetBindings.slice(0, 3), sharedTargets);
-
-      for (const entry of data.classes) {
-        const stateFields = [...entry.fieldBindings, ...entry.targetBindings]
-          .filter(binding => binding[0] === entry.code && binding[3] === 2);
-        assert.ok(stateFields.length >= 12);
-        assert.ok(entry.operations.length >= 15 && entry.operations.length <= 30);
-        assert.ok(entry.setup.some((field: number[]) => field[3] === 3), "bundle row");
-      }
-      assert.ok(player.setup.some((field: number[]) => field[3] === 2), "seeded setup row");
-      assert.deepEqual(
-        [...new Set<number>(player.fieldBindings.map((binding: number[]) => binding[2]))].sort(),
-        [1, 2, 3],
-      );
-
-      const owner = data.classes[workload.owner];
-      const operationCode = (name: string) => {
-        const symbol = header.match(new RegExp(`operation_${name} = (\\d+)u`));
-        assert.ok(symbol, name);
-        return Number(symbol[1]);
-      };
-      const operation = owner.operations[operationCode(workload.event) - 1];
-      assert.equal(operation[2].length, workload.actions);
-      assert.equal(operation[2][0][1], 2, "admitted event debits the full cost");
-      assert.equal(operation[3][0][1], 3, "replay clamps the debit");
-      assert.deepEqual(operation[3].slice(1), operation[2].slice(1), "replay retains delivered effects");
-      assert.deepEqual(operation[5].filter((capture: number[]) => capture.length === 5), workload.recorded);
-      assert.deepEqual(operation[5].filter((capture: number[]) => capture.length === 4), workload.random);
-      assert.equal(operation[6], 1, "local admission checks dependency");
-      assert.match(header, new RegExp(`event_payload_bytes = ${workload.bytes};`));
-
-      const milestone = owner.operations[operationCode(workload.milestone) - 1];
-      assert.ok(milestone[4][0] >= 1 && milestone[4][0] <= sharedTargets.length);
-      assert.equal(milestone[4][1], 1);
     } finally {
       await rm(generated, { recursive: true, force: true });
     }
   });
 }
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const projectConfig = {
   compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true },
   include: ["game.ts"],
 };
 
-async function buildScenario(source: string, check: (result: NativeBuildResult) => void): Promise<void> {
+async function buildScenario(source: string, check: (result: BuildResult) => void): Promise<void> {
   const temp = await mkdtemp(join(tmpdir(), "tet-workload-limit-"));
   try {
     const config = join(temp, "tsconfig.json");
@@ -110,11 +46,11 @@ async function buildScenario(source: string, check: (result: NativeBuildResult) 
         ${source}
       `),
     ]);
-    const result = await buildNativeGame(config, temp);
+    const result = await buildGame(config, temp);
     check(result);
     if (result.files.length === 0) {
       const remaining = await readdir(temp);
-      assert.ok(!remaining.includes("game.hpp") && !remaining.includes("game.js"));
+      assert.ok(!remaining.includes("package.bin"));
     }
   } finally {
     await rm(temp, { recursive: true, force: true });
@@ -135,8 +71,8 @@ function fullClass(fields: number, events: number, targets = 32): string {
   `;
 }
 
-test("accepts 32 scalar fields, targets, events and predicates in the same class", async () => {
-  await buildScenario(fullClass(32, 32), result => {
+test("accepts 32 scalar fields, events and predicates and 8 monotonic fields in the same class", async () => {
+  await buildScenario(fullClass(32, 32, 8), result => {
     assert.equal(result.files.length, 2, reports(result));
     assert.equal(result.diagnostics.filter(diagnostic => diagnostic.code === 1001).length, 32);
   });
@@ -164,12 +100,12 @@ test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates 
 
 const errors = [
   { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 scalar fields/ },
-  { title: "33 targets", source: fullClass(1, 1, 33), expected: /32 monotonic fields/ },
+  { title: "9 monotonic fields", source: fullClass(1, 1, 9), expected: /has 9 monotonic fields; a device accepts at most 8/ },
   { title: "33 events", source: fullClass(1, 33), expected: /At most 32 events/ },
   {
-    title: "a payload of 97 bytes",
+    title: "a payload of 98 bytes",
     source: captureScenario("contents: event.list(24, event.u32(0, 4294967295))"),
-    expected: /takes 97 B as a payload; a device accepts at most 96 B/,
+    expected: /Event owner\.spend takes 98 B as a payload; a device accepts at most 96 B/,
   },
   {
     title: "33 capture names",

@@ -1,4 +1,4 @@
-import type { Container, Field, NativeGame, Target } from "./native-model.js";
+import type { Container, Field, GameModel, Target } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 
@@ -59,7 +59,7 @@ export function containerBytes(container: Container): number {
  * u32 a slot); under a full root a class that reacts to timeline events keeps the timeline number its history holds
  * last, a hidden u16. Packed, no padding.
  */
-export function layoutOf(game: NativeGame, partial: boolean): Layout {
+export function layoutOf(game: GameModel, partial: boolean): Layout {
   const entries: LayoutEntry[] = [];
   let offset = 0;
   const add = (name: string, kind: LayoutEntry["kind"], width: number) => {

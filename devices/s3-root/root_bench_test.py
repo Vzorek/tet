@@ -8,7 +8,7 @@ a restart and a crash. Destroys what is on the board. See tet/devices/README.md.
         -- python root_bench_test.py <s3-root build dir> <full-charging package dir> <timers package dir> \\
            <output dir> [--no-flash]
 
-The package dirs are the output of `native-build-cli.js --backend runtime --project native/<game>/tsconfig.json`.
+The package dirs are the output of `game-build-cli.js --project games/<game>/tsconfig.json`.
 """
 import csv
 import json

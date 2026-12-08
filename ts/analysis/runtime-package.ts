@@ -1,6 +1,6 @@
 import type { CardLayout } from "./card-layout.js";
 import type { AdvertisedValue } from "./neighborhood.js";
-import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./native-model.js";
+import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./game-model.js";
 import { fnv1a32 } from "./setup-keys.js";
 
 /** What a package sets for one device type. */

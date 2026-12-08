@@ -1,4 +1,4 @@
-# Native DeviceClass stress games
+# DeviceClass stress games
 
 Each project exports a singleton root, a player and a station. The root owns the
 milestones in the environmental state. Player and station events have their own mutable
@@ -21,17 +21,11 @@ milestone events are unconditional contributions and have their own opcode.
 | `territory` | Mining, hauling, claims and patrols, factory components and machine exports, and root market, infrastructure and rail milestones. | `station.fabricate` takes ore cost and two component counts (`4, 2, 3`). A random bonus adds one to three components. An earlier `station.seizeOre` forces a clamped debit while retaining all production. |
 | `quest` | Route surveys, equipment repairs, shared rations, energy and relief logistics, and station task assignment. | `player.completeQuest` takes energy cost, 21 manifest counts, reputation and reward. The example uses `4`, 21 counts of `1`, then `2, 5`. Three bonus draws augment the reward. All 24 input words affect admission or state. The turn-in records both total delivered cargo and the item-category counts. An earlier `player.blackout` leaves those credits intact while forcing a clamped debit. |
 
-All three projects generate `game.hpp` and `game.js` with the native compiler.
-The TypeScript tests assert that the mutable guard emits `GAME1001` as a
-warning and that out-of-range definitions emit errors without output. The
-boundary tests cover 32 events, scalar fields and monotonic targets per class,
-24 recorded input words and 64 combined capture elements or flattened updates.
-
-For publication, resolve the scalar operand code through the generated binding
-array. For example, `player::field_bindings[player::state::field_ore - 1]`
-supplies the owner class and schema field code. The schema numbering includes
-monotonic targets, so interleaved declarations can shift a schema field code
-relative to its scalar operand code. Target operands index `target_bindings`.
+All three projects build into runtime packages (`stress-games.test.ts`), which
+asserts that the mutable guard emits `GAME1001` or `GAME1003` as a warning. Its
+boundary tests check that out-of-range definitions emit errors without output, and
+cover 32 events and scalar fields and 8 monotonic fields per class, a 96-byte
+payload and 64 combined capture elements or flattened updates.
 
 ## Deferred rules and DSL questions
 
@@ -93,8 +87,10 @@ for the principal replay workloads use wider bounds to exercise many events.
 
 ## Remote reconciliation
 
-The three games keep `remoteReconciliation: "always"` because they are built by the
-native reference backend for the benchmarks (`bayou_benchmark_*`), which replays each
-event whole and builds only `"always"` packages: its generated application has no
-final and tentative parts, no commit verdict and no judge on the root. See [remote
+The three games keep `remoteReconciliation: "always"`, with a merge action on each
+guarded event, as their replay workloads were written for it, until stage 5 of the
+[commitment engine](../../../docs/commitment-engine.md#implementation-plan) moves them.
+Their C++ benchmarks and Schwi stress test (`bayou_benchmark_*`,
+`bayou_stress_schwi_tests`) ran them on the C++ tables of the deleted reference
+backend and went with it. See [remote
 reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation).

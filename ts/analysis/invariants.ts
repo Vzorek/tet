@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { es5Violations } from "./adapter-bundle.js";
-import type { Field } from "./native-model.js";
+import type { Field } from "./game-model.js";
 
 /** GAME1017: a malformed invariant (error), or invariants that nothing checks in this package (warning). */
 export const invariantCode = 1017;

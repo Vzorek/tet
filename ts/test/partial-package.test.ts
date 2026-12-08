@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { adapterTables } from "../analysis/adapter-bundle.js";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
@@ -52,7 +52,7 @@ async function buildGolden(source = partialGoldenSource) {
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", runtimePackage: {
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { package: {
       name: "partial-golden", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: join(dir, "player.js") },
         { className: "referee", deviceType: "generic", path: join(dir, "referee.js") }],
     } });
@@ -128,7 +128,7 @@ test("device adapters supply only their own inputs: the device records reads (ob
   assert.deepEqual(adapterTables(game).events, { watch: [1, 2] });
 });
 
-test("games with a full root and the reference backend still refuse the partial-root runtime's constructs", async () => {
+test("games with a full root still refuse the partial-root runtime's constructs", async () => {
   const full = await buildGolden(partialGoldenSource.replace("classes: [referee, player] }", 'root: "full", classes: [referee, player] }'));
   assert.match(full.report, /needs a game with a partial root; this package declares root: "full"/);
   assert.equal(full.files.size, 0);

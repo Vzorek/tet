@@ -39,4 +39,4 @@ benchd lease soc=esp32s3 psram=octal --ttl 20m \
 
 `root_bench_test.py` is the one-board run of an s3-root as a full root
 ([devices](../docs/devices.md#s3-root)); the package dirs are the output of
-`native-build-cli.js --backend runtime --project native/<game>/tsconfig.json`.
+`game-build-cli.js --project games/<game>/tsconfig.json`.

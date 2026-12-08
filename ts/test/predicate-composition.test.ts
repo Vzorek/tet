@@ -3,12 +3,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
-async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeof buildNativeGame>>) => Promise<void>) {
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
+async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeof buildGame>>) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "tet-predicate-composition-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -25,11 +25,11 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
       ${body}
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
     `);
-    await inspect(await buildNativeGame(config, join(dir, "generated")));
+    await inspect(await buildGame(config, join(dir, "generated")));
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-test("nested scalar conjunction retains every guard in C++ and numeric JavaScript", async () => {
+test("nested scalar conjunction retains every guard in the class's JS", async () => {
   await scenario(`
     const capture = event.capture({ cost: event.u32(1, 5) });
     const guards = [player.state.fuel.atLeast(2)] as const;
@@ -39,14 +39,9 @@ test("nested scalar conjunction retains every guard in C++ and numeric JavaScrip
     player.registerEvent("craft", capture, dependency, spend, merge);
   `, async result => {
     assert.equal(result.files.length, 2, JSON.stringify(result.diagnostics.map(d => d.messageText)));
-    const header = await readFile(result.files[0], "utf8");
-    assert.match(header, /std::array<Predicate, 2> predicate_1/);
-    assert.match(header, /\.field = 1u, \.comparison = Compare::GreaterEqual, \.value = 0u, \.capture = 1u, \.element = 0u/);
-    assert.match(header, /\.field = 0u, \.comparison = Compare::GreaterEqual, \.value = 2u/);
-    assert.match(header, /event_payload_bytes = 2/);
-    const { default: data } = await import(pathToFileURL(result.files[1]).href);
-    assert.deepEqual(data.classes[0].operations[0][1], [1, 2]);
-    assert.deepEqual(data.classes[0].operations[0][4], [], "mutable guards cannot create a stable contribution");
+    // Fields in name order: fuel 0, ore 1.
+    const logic = await readFile(result.files[0], "utf8");
+    assert.match(logic, /n\.read\(1\) >= n\.capture\(1, 0\) && n\.read\(0\) >= 2/);
   });
 });
 

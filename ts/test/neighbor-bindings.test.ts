@@ -5,19 +5,19 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { neighborhoodPlan } from "../analysis/neighborhood.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems } from "../analysis/partial-frames.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import type { GameModel } from "../analysis/game-model.js";
 
 // tet/docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const authoring = join(here, "../../native/authoring.d.ts");
-const charging = join(here, "../../native/charging");
-const fullCharging = join(here, "../../native/full-charging");
+const authoring = join(here, "../../games/authoring.d.ts");
+const charging = join(here, "../../games/charging");
+const fullCharging = join(here, "../../games/full-charging");
 
 /** A game of a charger and a player around `body`, which may use `charger`, `player` and every authoring name. */
 function game(body: string, options = ""): string {
@@ -38,7 +38,7 @@ export default definePackage({ classes: [charger, player]${options} });
 }
 
 /** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
-async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
   const dir = await mkdtemp(join(tmpdir(), "tet-bindings-"));
   try {
     const file = join(dir, "game.ts");
@@ -65,8 +65,8 @@ async function refused(body: string, options = ""): Promise<string> {
   return errors.join("\n");
 }
 
-const player = (games: NativeGame[]) => games.find(item => item.classInfo?.name === "player")!;
-const operation = (games: NativeGame[], name: string) => player(games).operations.find(item => item.name === name)!;
+const player = (games: GameModel[]) => games.find(item => item.classInfo?.name === "player")!;
+const operation = (games: GameModel[], name: string) => player(games).operations.find(item => item.name === name)!;
 
 test("a binding records its id, each value read, and a heard time only when a rule tests it", async () => {
   const { games, errors } = await read(game(`
@@ -211,7 +211,7 @@ player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(100
 test("the charging example builds, with its encounter events out of the device adapter's reach", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-charging-"));
   try {
-    const result = await buildNativeGame(join(charging, "tsconfig.json"), dir, { backend: "runtime" });
+    const result = await buildGame(join(charging, "tsconfig.json"), dir);
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
@@ -224,7 +224,7 @@ test("the charging example builds, with its encounter events out of the device a
 test("the full-charging example builds under a full root: bindings, encounters, ticks and physical reads are recorded", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-full-charging-"));
   try {
-    const result = await buildNativeGame(join(fullCharging, "tsconfig.json"), dir, { backend: "runtime" });
+    const result = await buildGame(join(fullCharging, "tsconfig.json"), dir);
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);

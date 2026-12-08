@@ -1,4 +1,4 @@
-// The flag-race example (ts/native/flag-race; tet/docs/partial-root-games.md, step 9) through Node over the Schwi
+// The flag-race example (ts/games/flag-race; tet/docs/partial-root-games.md, step 9) through Node over the Schwi
 // radio: a referee on a partial root and red and blue player devices. `scenarios` plays six residents: two claims at
 // once give one `won`, a resident away for ten timeline events catches up in order, a root restart applies retried
 // requests once, LVars converge along a four-hop line at 20 % loss, and a pause refuses input but keeps earlier events.

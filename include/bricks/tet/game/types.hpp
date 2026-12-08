@@ -57,9 +57,6 @@ struct FieldBounds {
     FieldValue max = std::numeric_limits<FieldValue>::max();
 };
 
-inline constexpr std::size_t max_random_captures = 32;
-inline constexpr std::size_t max_random_elements = 64;
-
 /**
  * An event's capture: `count` values drawn at random, or recorded in its payload, each at the width its declared
  * maximum needs, a device id's (2⁴⁸ − 1) six bytes (tet/docs/state-layout.md#widths).

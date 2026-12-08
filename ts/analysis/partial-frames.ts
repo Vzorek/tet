@@ -1,5 +1,5 @@
 import type ts from "typescript";
-import type { Capture, NativeGame, RootTimelineEvent } from "./native-model.js";
+import type { Capture, GameModel, RootTimelineEvent } from "./game-model.js";
 import { fieldWidth, targetWidth, valueWidth } from "./layout.js";
 import { deviceLimits } from "./device-limits.js";
 
@@ -110,7 +110,7 @@ export interface FrameProblem {
  * Every construct of a package of `kind` that may not fit its frame. With `uploaded` (a game with a full root in the
  * default mode, built for `LocalPlay`) every journal record also travels to the root as one uplink event, so it must fit one.
  */
-export function frameProblems(games: readonly NativeGame[], kind: "partial" | "full", uploaded = false): FrameProblem[] {
+export function frameProblems(games: readonly GameModel[], kind: "partial" | "full", uploaded = false): FrameProblem[] {
   const problems: FrameProblem[] = [];
   const { datagramBytes, uplinkEventBytes } = partialFrames;
   const check = (node: ts.Node | undefined, what: string, fixed: number, variable: number, of: string,

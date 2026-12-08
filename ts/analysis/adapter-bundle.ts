@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import type { NativeGame } from "./native-model.js";
+import type { GameModel } from "./game-model.js";
 
 /** Diagnostic code for device adapter build failures. */
 export const adapterDiagnosticCode = 1004;
@@ -45,7 +45,7 @@ export interface BundledAdapter {
   code: string;
 }
 
-export function adapterTables(game: NativeGame): AdapterTables {
+export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
     className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {},
     physical: (game.physical ?? []).map(field => field.name),

@@ -3,13 +3,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { fileURLToPath } from "node:url";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-test("scoped registration preserves operand indices and owner-qualified field codes", async () => {
+test("scoped registration keeps operand indices and owner-qualified field codes", async () => {
   const temp = await mkdtemp(join(tmpdir(), "tet-scoped-registration-"));
-  const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+  const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
   try {
     await writeFile(join(temp, "package.json"), '{"type":"module"}');
     const config = join(temp, "tsconfig.json");
@@ -33,38 +33,22 @@ test("scoped registration preserves operand indices and owner-qualified field co
     const packages = [];
     for (const [index, order] of ["root, player", "player, root"].entries()) {
       await writeFile(join(temp, "game.ts"), declarations + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [${order}] });`);
-      const result = await buildNativeGame(config, join(temp, `generated-${index}`));
-      assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
-      packages.push(await Promise.all(result.files.map(file => readFile(file, "utf8"))));
+      const result = await buildGame(config, join(temp, `generated-${index}`));
+      assert.equal(result.files.length, 3, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
+      packages.push(await Promise.all(result.files.map(file => readFile(file))));
     }
-    assert.deepEqual(packages[0], packages[1]);
-    const [header] = packages[0];
-    assert.match(header, /namespace info \{\s+inline constexpr std::uint32_t field_stock = 1u;/);
-    assert.match(header, /namespace state \{\s+inline constexpr std::uint32_t field_stock = 2u;/);
-    assert.match(header, /\.field = 1u, \.comparison = Compare::GreaterEqual, \.value = 0u, \.value_field = 1u/);
-    assert.match(header, /\.field = 1u, \.update = Update::Subtract, \.value = 0u, \.value_field = 1u/);
-    assert.match(header, /\.owner_class = 1u, \.field_code = 2u, \.scope = 1u, \.section = 2u, \.codec = 1u, \.min = 5u, \.max = 20u/);
-    assert.match(header, /\.owner_class = 1u, \.field_code = 4u, \.scope = 3u, \.section = 2u, \.codec = 2u, \.min = 0u, \.max = 1u/);
-    assert.doesNotMatch(header, /inline constexpr Game<\d+, state_bytes> game/);
-    assert.match(header, /constexpr auto bind_application\(const InitialValues& initial\) \{[^}]*application.requires_initialization = true;\s+application.owner_scoped = true;/);
-    assert.match(header, /constexpr auto bootstrap_application\(\) \{[^}]*State\{\}[^;]*;\s+application.requires_initialization = true;\s+application.owner_scoped = true;/);
-    const { default: data } = await import(pathToFileURL(join(temp, "generated-0", "game.js")).href);
-    assert.equal(data.bundleKeyCount, 1);
-    const [player, root] = data.classes;
-    assert.equal(root.singleton, 1);
-    assert.deepEqual(player.fieldBindings, [[1, 1, 3, 1, 1, 0, 0xffffffff], [1, 2, 1, 2, 1, 5, 20]]);
-    assert.deepEqual(player.targetBindings, [[2, 1, 4, 2, 3, 0, 0xffffffff], [1, 3, 3, 2, 3, 0, 0xffffffff], [1, 4, 3, 2, 2, 0, 1]]);
-    assert.deepEqual(player.targetBindings[0], root.targetBindings[0]);
-    assert.deepEqual(root.setup, [[0x2_0001, 0, 0xffffffff, 3, 1, 0]]);
-    assert.deepEqual(player.setup, [
-      [0x1_0001, 0, 0xffffffff, 2, 1, 10],
-      [0x1_0002, 5, 20, 1, 10, 0],
-      [0x1_0003, 0, 0xffffffff, 1, 0, 0],
-      [0x1_0004, 0, 1, 1, 0, 0],
-    ]);
-    assert.deepEqual(player.predicates, [[1, 2, 0, 1]]);
-    assert.deepEqual(player.operations, [[1, 0, [], [], [1, 1]], [2, 1, [[2, 2, 0, 0, 0, 1]], [[2, 2, 0, 0, 0, 1]], [], [], 1]]);
-    assert.equal(Object.hasOwn(player, "fields"), false);
+    assert.deepEqual(packages[0], packages[1], "the build sorts classes by name");
+    const player = packages[0][0].toString("utf8");
+    // Info `stock` is field 1 of class 1 (code 0x1_0001), state `stock` field 2 (0x1_0002, bounds 5..20); the root's
+    // environment counter is 0x2_0001; `visits` and `won` follow at 0x1_0003 and 0x1_0004.
+    assert.match(player, /api\.field\(\[0,0,4294967295,1,1,10,65537,/);
+    assert.match(player, /api\.field\(\[1,5,20,0,10,0,65538,/);
+    assert.match(player, /api\.target\(\[0,0,4294967295,2,\d+,0,131073,/);
+    assert.match(player, /api\.target\(\[1,0,4294967295,0,0,0,65539,/);
+    assert.match(player, /api\.target\(\[2,0,1,0,0,0,65540,/);
+    // The guard and the action read the info field as an operand.
+    assert.match(player, /return n\.read\(1\) >= n\.read\(0\);/);
+    assert.match(player, /n\.subtract\(1, n\.read\(0\)\);/);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

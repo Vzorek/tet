@@ -21,8 +21,8 @@ CMake fetches pinned mQuickJS; offline builds can provide
 integration tests. See [test usage](test/README.md) and
 [mJaculus usage](../mjaculus/README.md).
 
-[Game builds](docs/game-build.md) distinguish runtime packages from reference
-backends. [Runtime Bayou games](docs/bayou-runtime.md) documents the current JS
+[Game builds](docs/game-build.md) lower TypeScript games into runtime packages.
+[Runtime Bayou games](docs/bayou-runtime.md) documents the current JS
 execution boundary and the full root's loaded classes. [Runtime sessions](docs/runtime.md)
 connect `Node`/`Device` to cached JS and owner histories, and document remaining
 partial root, publication and device-validation limits.

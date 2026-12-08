@@ -2,7 +2,7 @@ import type ts from "typescript";
 import { defaultAdvertiseEvery, defaultLeaveAfter } from "./device-class.js";
 import { fieldWidth, targetWidth } from "./layout.js";
 import { ownComponents } from "./runtime-game.js";
-import type { DistanceThreshold, NativeGame, NeighborhoodDeclaration } from "./native-model.js";
+import type { DistanceThreshold, GameModel, NeighborhoodDeclaration } from "./game-model.js";
 
 /** Warning: a pair's leave time is under three of its neighbor class's advertisement periods, or names no interaction. */
 export const neighborhoodTimingCode = 1014;
@@ -29,7 +29,7 @@ export interface NeighborhoodPlan {
 }
 
 /** Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds. */
-function heardClasses(game: NativeGame): Set<number> {
+function heardClasses(game: GameModel): Set<number> {
   const heard = new Set<number>();
   for (const operation of game.operations) {
     for (const capture of operation.captures ?? []) {
@@ -45,7 +45,7 @@ function heardClasses(game: NativeGame): Set<number> {
  * The values a class advertises: its neighborhood-scope scalar fields and, on the partial-root runtime (`partial`), its
  * neighborhood LVars' own components, which start at 0. A full root keeps LVars in its stable ledger instead.
  */
-export function advertisedValues(game: NativeGame, partial: boolean): AdvertisedValue[] {
+export function advertisedValues(game: GameModel, partial: boolean): AdvertisedValue[] {
   const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" ? [] : [{
     code: (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1), width: fieldWidth(field),
     min: field.min ?? 0,
@@ -66,7 +66,7 @@ export function advertisedValues(game: NativeGame, partial: boolean): Advertised
  * if some class reads or binds it, at the shortest period any pair it is the neighbor in asks for. A pair's leave time is its own, or the
  * game-wide default.
  */
-export function neighborhoodPlan(games: readonly NativeGame[], partial: (game: NativeGame) => boolean): NeighborhoodPlan {
+export function neighborhoodPlan(games: readonly GameModel[], partial: (game: GameModel) => boolean): NeighborhoodPlan {
   const declared: NeighborhoodDeclaration = games[0]?.package?.neighborhood
     ?? { advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [] };
   const names = games.map(game => game.classInfo?.name ?? "game");

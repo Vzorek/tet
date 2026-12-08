@@ -7,16 +7,16 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { frameProblems, partialFrames, varintBytes } from "../analysis/partial-frames.js";
-import { buildNativeGame } from "../analysis/native-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import { buildGame } from "../analysis/game-build.js";
+import type { GameModel } from "../analysis/game-model.js";
 import { timelineBudget, timelineShare } from "../analysis/timeline-budget.js";
 import { formatDiagnostic, loadProject } from "../analysis/project.js";
 
 // Step 2 of tet/docs/partial-root-games.md: the authoring API, partial/full derivation, the scope rule and the one-frame
 // size check.
-const authoring = fileURLToPath(new URL("../../native/authoring.d.ts", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, neighborhood, global, environment, event, observe, setup,
-  all, sequence, due } from ${JSON.stringify(fileURLToPath(new URL("../../native/authoring.js", import.meta.url)))};\n`;
+  all, sequence, due } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 async function scratch<T>(source: string, body: (project: string, dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-authoring-"));
@@ -33,8 +33,8 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
 type Found = { code: number; category: ts.DiagnosticCategory; text: string; at: string };
 async function build(source: string, allowPause?: boolean): Promise<{ found: Found[]; files: readonly string[]; formatted: string }> {
   return scratch(source, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime",
-      ...(allowPause ? { runtimePackage: { name: "t", revision: 1, allowPause, pausedEvents: "discard" } } : {}) });
+    const result = await buildGame(project, join(dir, "out"), {
+      ...(allowPause ? { package: { name: "t", revision: 1, allowPause, pausedEvents: "discard" } } : {}) });
     const found = result.diagnostics.map(item => ({
       code: item.code, category: item.category, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
       at: item.file && item.start !== undefined ? item.file.text.slice(item.start, item.start + item.length!) : "",
@@ -43,7 +43,7 @@ async function build(source: string, allowPause?: boolean): Promise<{ found: Fou
   });
 }
 
-async function model(source: string): Promise<NativeGame[]> {
+async function model(source: string): Promise<GameModel[]> {
   return scratch(source, async project => {
     const { program, diagnostics } = loadProject(project);
     assert.deepEqual(diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
@@ -303,7 +303,7 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   // The rows' exact boundaries, through a model.
   const data = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `d${i}`, code: i + 1, min: 0, max: 0xffff_ffff,
     count: 1, payloadWord: i + 1 }));
-  const game = (n: number): NativeGame => ({
+  const game = (n: number): GameModel => ({
     classInfo: { name: "root", code: 1, singleton: true }, fields: [], targets: [], predicates: [], operations: [],
     requests: [{ name: "ask", code: 1, captures: data(n), predicates: [], apply: [] }],
     package: { keys: [], environment: [], adapters: [], timelineEvents: [{ name: "tell", code: 1, data: data(n), once: false }] },
@@ -325,7 +325,7 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   ]);
   // In a game with a full root a reaction must fit a device's payload bytes (GAME1005).
   const full = { ...game(24), requests: [] };
-  const device: NativeGame = { classInfo: { name: "player", code: 2, singleton: false }, fields: [], targets: [], predicates: [],
+  const device: GameModel = { classInfo: { name: "player", code: 2, singleton: false }, fields: [], targets: [], predicates: [],
     operations: [], reactions: [{ timelineEvent: 1, predicates: [], apply: [] }], package: full.package };
   assert.deepEqual(frameProblems([full, device], "full").map(item => [item.code, item.message]), [[1005,
     'The reaction of player to "tell" takes 100 B as a payload (96 B of data); a device accepts at most 96 B.']]);
@@ -333,7 +333,7 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(frameProblems([fits, { ...device, package: fits.package }], "full"), []);
   // A reaction that schedules records its game time too.
   const six = { ...game(23), requests: [] };
-  const timed: NativeGame = { ...device, package: six.package, reactions: [{ timelineEvent: 1, predicates: [], apply: [], timed: true }] };
+  const timed: GameModel = { ...device, package: six.package, reactions: [{ timelineEvent: 1, predicates: [], apply: [], timed: true }] };
   assert.deepEqual(frameProblems([six, timed], "full").map(item => item.message), [
     'The reaction of player to "tell" takes 100 B as a payload (92 B of data and its game time); a device accepts at most 96 B.']);
 });

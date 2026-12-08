@@ -5,20 +5,20 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 
 // tet/docs/neighborhood-interactions.md#tick-merging: the package carries each tick's merge bound; a device merges
 // consecutive identical firings with no verifier proof.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const authoring = join(here, "../../native/authoring.js");
-const packs = join(here, "../../native/partial-packs");
+const authoring = join(here, "../../games/authoring.js");
+const packs = join(here, "../../games/partial-packs");
 
 /** The build's error messages and the generated logic of every class. */
 async function build(project: string): Promise<{ errors: string[]; logic: string }> {
   const out = await mkdtemp(join(tmpdir(), "tet-merging-out-"));
   try {
-    const result = await buildNativeGame(project, out, { backend: "runtime", timeoutMs: 2_000 });
+    const result = await buildGame(project, out, { timeoutMs: 2_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     const files = (await readdir(out)).filter(name => name.endsWith(".js") && !name.startsWith("adapter-"));

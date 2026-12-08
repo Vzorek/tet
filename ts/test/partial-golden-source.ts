@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /**
  * The partial golden game (partial-package.test.ts), shared with tests that vary it.

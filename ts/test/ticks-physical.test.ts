@@ -6,18 +6,18 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems } from "../analysis/partial-frames.js";
 import { pollIsolation, probeAdapter } from "../analysis/adapter-bundle.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import type { GameModel } from "../analysis/game-model.js";
 
 // tet/docs/neighborhood-interactions.md: ticks, physical state and the poll function.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const authoring = join(here, "../../native/authoring.d.ts");
-const packs = join(here, "../../native/partial-packs");
+const authoring = join(here, "../../games/authoring.d.ts");
+const packs = join(here, "../../games/partial-packs");
 
 /** A game of a charger and a pack with a trigger and a battery around `body`. */
 function game(body: string, options = ""): string {
@@ -36,7 +36,7 @@ export default definePackage({ classes: [charger, pack]${options} });
 }
 
 /** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
-async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
   const dir = await mkdtemp(join(tmpdir(), "tet-ticks-"));
   try {
     const file = join(dir, "game.ts");
@@ -63,9 +63,9 @@ async function refused(body: string, options = ""): Promise<string> {
   return errors.join("\n");
 }
 
-const pack = (games: NativeGame[]) => games.find(item => item.classInfo?.name === "pack")!;
-const operation = (games: NativeGame[], name: string) => pack(games).operations.find(item => item.name === name)!;
-const reads = (games: NativeGame[], name: string) => (operation(games, name).captures ?? [])
+const pack = (games: GameModel[]) => games.find(item => item.classInfo?.name === "pack")!;
+const operation = (games: GameModel[], name: string) => pack(games).operations.find(item => item.name === name)!;
+const reads = (games: GameModel[], name: string) => (operation(games, name).captures ?? [])
   .map(({ name, min, max, observe }) => ({ name, min, max, observe }));
 
 test("physical fields are recorded reads with their ranges, in name order", async () => {
@@ -180,7 +180,7 @@ test("the probe accepts one poll function", () => {
 test("the partial-packs example builds; its ticks are out of the device adapter's reach and its poll gives words", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-packs-"));
   try {
-    const result = await buildNativeGame(join(packs, "tsconfig.json"), dir, { backend: "runtime" });
+    const result = await buildGame(join(packs, "tsconfig.json"), dir);
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);

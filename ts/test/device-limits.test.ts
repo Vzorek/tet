@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { deviceLimitProblems, deviceLimits, eventPayloadBytes } from "../analysis/device-limits.js";
-import { buildNativeGame } from "../analysis/native-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import { buildGame } from "../analysis/game-build.js";
+import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const header = fileURLToPath(new URL("../../../include/bricks/tet/device_limits.hpp", import.meta.url));
 
 test("the build's device limits are the firmware's", async () => {
@@ -39,7 +39,7 @@ test("a full root's payload takes its code and mark bytes and its values at thei
   assert.equal(eventPayloadBytes(mixed, true), 2 + 1 + 2 * 2 + 4 + 6 + 4 + 4);
 });
 
-function game(counts: { fields?: number; targets?: number; events?: number; captures?: number; words?: number }): NativeGame {
+function game(counts: { fields?: number; targets?: number; events?: number; captures?: number; words?: number }): GameModel {
   const captures = Array.from({ length: counts.captures ?? 0 }, (_, i) => ({ name: `c${i}`, code: i + 1, min: 0, max: 1, count: 1 }));
   return {
     classInfo: { name: "player", code: 1, singleton: false },
@@ -105,7 +105,7 @@ test("the runtime build reports an event whose payload is too large at the event
         player.registerEvent("set", inputs, player.state.health.atLeast(0), set, set);
         export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
-      const result = await buildNativeGame(config, join(temp, `out-${count}`), { backend: "runtime", timeoutMs: 0 });
+      const result = await buildGame(config, join(temp, `out-${count}`), { timeoutMs: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
     };
 

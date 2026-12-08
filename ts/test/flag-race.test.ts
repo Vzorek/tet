@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of tet/docs/partial-root-games.md (step 9; tet/test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `semaphore`
 // device adapters for the bench.
-const project = fileURLToPath(new URL("../../native/flag-race/tsconfig.json", import.meta.url));
+const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
 test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-flag-race-"));
   try {
-    const result = await buildNativeGame(project, dir, { backend: "runtime" });
+    const result = await buildGame(project, dir);
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",

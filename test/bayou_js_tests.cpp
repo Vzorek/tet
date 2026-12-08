@@ -6,10 +6,14 @@
 #include "support/payloads.hpp"
 #include "support/runtime_packages.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <source_location>
+#include <string>
 
 namespace bayou = bricks::tet::bayou;
 using Game = bayou::SessionGame;
@@ -1123,6 +1127,159 @@ void atomic_events() {
     require(game.value(merged, 0) == 3 && game.value(merged, 1) == 3);
 }
 
+/// The widths example (ts/games/widths): one class with every width and device id guards, run on the runtime's JS
+/// (tet/docs/state-layout.md#widths).
+namespace widths {
+
+// Events and fields in name order, as the build numbers them.
+enum Event : std::uint8_t { claim = 1, grow, release, store, visit };
+enum Field : std::size_t { host, large, medium, owner, small };
+
+struct Player {
+    std::unique_ptr<bayou::SessionGame> game;
+    bayou::SessionGame::State state;
+    std::uint32_t sequence = 0;
+
+    /// Event `code` with `inputs` from the device whose id is `self`; whether it took it.
+    bool event(std::uint8_t code, std::initializer_list<bricks::tet::test::Value> inputs,
+               bricks::tet::DeviceId self = 0x02'00'00'00'12'34) {
+        const auto payload = bricks::tet::test::event_payload<bayou::SessionGame::Payload>(code, inputs);
+        const bayou::ExecutionContext context{
+            .id = {.origin = 1, .sequence = ++sequence}, .origin_identity = self, .owner_identity = self};
+        auto application = game->application();
+        const auto took = application.check(state, payload, context);
+        if (took)
+            application.apply(state, payload, context);
+
+        return took;
+    }
+
+    std::uint64_t value(std::size_t field) const {
+        return game->value(state, field);
+    }
+};
+
+/**
+ * A full root's payloads at their widths (tet/docs/state-layout.md#payloads): the code and mark bytes, then each value
+ * at its width, in RAM as on the radio; a packet carries them up to the last byte that is not zero. Submitted,
+ * committed, checkpointed and recovered through the journal they stay the same.
+ */
+void payloads(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    using Payload = bayou::SessionGame::Payload;
+    using Codec = bayou::PacketCodec<bayou::device_limits::members, bayou::device_limits::payload_bytes>;
+    using bricks::tet::test::event_payload;
+    constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {11, 22}, .authority = 0};
+    const auto game = load();
+    const Codec codec(epoch.epoch);
+    const auto stored = event_payload<Payload>(store, {{100'000}, {60'000, 2}, {200, 1}});
+    const auto visited = event_payload<Payload>(visit, {{0x01'02'03'04'05'06, 6}});
+    std::array<std::uint8_t, 256> packet{};
+
+    for (const auto& payload : {stored, visited}) {
+        const Codec::Record record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = payload};
+        const auto size = codec.encode(record, packet);
+        require(size.has_value());
+        const auto back = codec.decode(std::span(packet).first(*size));
+        require(back && std::get<Codec::Record>(*back) == record);
+    }
+
+    const auto empty = *codec.encode(Codec::Record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9}, packet);
+    const Codec::Record stored_record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = stored};
+    require(*codec.encode(stored_record, packet) ==
+            empty + 2 + 4 + 2 + 1); // The code and mark bytes, a u32, a u16 and a u8.
+
+    // Through a journal: submitted, committed, checkpointed, then recovered by a fresh game from the same records.
+    using Journal = bayou::DeviceJournal;
+    esp_partition_t flash(8 * 4096);
+    const bayou::CommitPolicy policy{.select = bayou::CommitPolicy::watermark_then_timeout, .timeout = 10};
+    bayou::SessionGame::State view{}, committed{};
+    {
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        bayou::SessionReplica root(epoch, 0, game->application(), game->targets(), policy, Journal::persist, &journal);
+        require(game->recover(journal, root, 7, game->class_id()));
+        require(root.submit(stored, 1) == bayou::Result::Applied);
+        require(root.submit(Payload{claim}, 2) == bayou::Result::Applied);
+        require(root.submit(visited, 3) == bayou::Result::Applied);
+        require(root.commit(100) == bayou::Result::Applied);
+        require(journal.checkpoint(root) == bayou::WriteResult::Accepted);
+        const auto more = event_payload<Payload>(store, {{90'000}, {500, 2}, {150, 1}});
+        require(root.submit(more, 101) == bayou::Result::Applied);
+        view = root.view();
+        committed = root.committed_view();
+    }
+
+    const auto fresh = load();
+    auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+    require(log.has_value());
+    Journal journal(*log, epoch.epoch);
+    bayou::SessionReplica root(epoch, 0, fresh->application(), fresh->targets(), policy, Journal::persist, &journal);
+    require(fresh->recover(journal, root, 7, fresh->class_id()));
+    require(root.view() == view && root.committed_view() == committed && root.progress().committed == 1);
+    require(fresh->value(root.view(), host) == 0x01'02'03'04'05'06 &&
+            fresh->value(root.view(), small) == 150);
+
+    std::cout << "payloads at their widths: store " << *codec.encode(
+                     Codec::Record{.id = {.origin = 1, .sequence = 3}, .timestamp = 9, .payload = stored}, packet)
+              << " B a packet\n";
+}
+
+void run(const char* directory) {
+    const auto bytes = bricks::tet::test::read_package(directory, "widths");
+    const auto index = bricks::tet::decode_package_index(bytes);
+    const auto code = [&](bricks::tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    const auto class_index = *index.find_class("player");
+    auto runtime =
+        bayou::load_class<bayou::SessionGame>(index, code, class_index, std::nullopt, bayou::SessionGame::arena_bytes);
+    require(runtime != nullptr);
+
+    // In name order: the id host at 0, the u32 large at 6, the u16 medium at 10, the id owner at 12, the u8 small
+    // at 18; nothing after them.
+    Player player{.game = std::move(runtime)};
+    player.state = player.game->initial();
+    require(player.value(small) == 5 && player.value(medium) == 300 && player.value(large) == 70'000);
+    require(player.state[18] == 5 && player.state[10] == 0x2c && player.state[11] == 0x01);
+    require(std::all_of(player.state.begin() + 19, player.state.end(), [](std::uint8_t byte) { return byte == 0; }));
+
+    // Inputs in name order (large, medium, small). Values at each width's edges; one past its declared range fails
+    // the event.
+    require(player.event(store, {{100'000}, {60'000, 2}, {200, 1}}));
+    require(player.state[18] == 200 && player.state[10] == 0x60 && player.state[11] == 0xea);
+    require(!player.event(store, {{1}, {1, 2}, {201, 1}}));
+    require(!player.event(store, {{1}, {60'001, 2}, {1, 1}}));
+    require(!player.event(store, {{100'001}, {1, 2}, {1, 1}}));
+
+    // Clamps stop at the declared bounds; an add past the u16 field's maximum fails the whole event.
+    require(!player.event(grow, {}));
+    require(player.event(store, {{90'000}, {500, 2}, {150, 1}}));
+    require(player.event(grow, {}));
+    require(player.value(small) == 200 && player.value(medium) == 1'500 && player.value(large) == 10'000);
+
+    // Device id guards: absent, is self, isNot an input; set from self and from an input. Ids are 6 bytes, the
+    // device's MAC as an input.
+    require(!player.event(release, {}));
+    require(player.event(claim, {}));
+    require(!player.event(claim, {}));
+    require(player.value(owner) == 0x02'00'00'00'12'34);
+    require(player.state[12] == 0x34 && player.state[17] == 0x02);
+    require(!player.event(visit, {{0x01'02'03'04'05'06, 6}}, 0x99));
+    require(player.event(visit, {{0x01'02'03'04'05'06, 6}}));
+    require(!player.event(visit, {{0x01'02'03'04'05'06, 6}}));
+    require(player.value(host) == 0x01'02'03'04'05'06);
+    require(player.event(release, {}));
+    require(player.value(owner) == 0 && player.value(large) == 10'001);
+    std::cout << "widths hold on " << player.sequence << " events\n";
+
+    payloads([&] {
+        return bayou::load_class<bayou::SessionGame>(index, code, class_index, std::nullopt,
+                                                     bayou::SessionGame::arena_bytes);
+    });
+}
+
+} // namespace widths
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
@@ -1133,6 +1290,7 @@ int main(int argc, char** argv) {
     full_payloads_replay();
     widths_checkpoint();
     atomic_events();
+    widths::run(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::array<std::uint64_t, 6> ids{};
     {

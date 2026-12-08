@@ -17,7 +17,7 @@ class UnsupportedModel extends Error {}
 
 let z3: ReturnType<typeof init> | undefined;
 // Context lifetime is process-wide. Per-query contexts accumulate WASM memory
-// until JS finalization, exhausting the WASM heap during large native builds.
+// until JS finalization, exhausting the WASM heap during large builds.
 // Every query still owns an independent solver and releases its model/solver.
 let verificationContext: Context | undefined;
 

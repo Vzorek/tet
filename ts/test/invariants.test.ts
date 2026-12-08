@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // Game invariants (tet/docs/neighborhood-interactions.md#game-invariants): what the build accepts, refuses and leaves
 // out, and what the bundle it compiles finds over a root's snapshot rows.
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 async function build(source: string, root = "full") {
   const dir = await mkdtemp(join(tmpdir(), "tet-invariants-"));
@@ -30,7 +30,7 @@ async function build(source: string, root = "full") {
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { timeoutMs: 0 });
     const format = (category: number) =>
       result.diagnostics.filter(item => item.category === category).map(item => formatDiagnostic(item)).join("");
     const bundle = result.files.find(file => file.endsWith("invariants.js"));

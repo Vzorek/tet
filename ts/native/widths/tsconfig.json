@@ -1,5 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "include": ["game.ts"],
-  "exclude": []
-}

@@ -5,17 +5,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame, type NativeBuildResult } from "../analysis/native-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import { buildGame, type BuildResult } from "../analysis/game-build.js";
+import type { GameModel } from "../analysis/game-model.js";
 import { verifyScopedPackage, type ScopedOperationVerification } from "../analysis/scoped-verification.js";
 
 // Step 3 of tet/docs/partial-root-games.md: recorded reads, LVar thresholds, `once` timeline events and root field reports
 // (tet/docs/scoped-verification.md#games-with-a-partial-root-and-the-root-class). Every adversarial game below must come out
 // disproven or unknown, never proven.
 const imports = `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, setup,
-  all, sequence } from ${JSON.stringify(fileURLToPath(new URL("../../native/authoring.js", import.meta.url)))};\n`;
+  all, sequence } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
-type Built = NativeBuildResult & { errors: { code: number; text: string; at: string }[]; byName: Map<string, ScopedOperationVerification> };
+type Built = BuildResult & { errors: { code: number; text: string; at: string }[]; byName: Map<string, ScopedOperationVerification> };
 async function build(source: string): Promise<Built> {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-verification-"));
   try {
@@ -24,7 +24,7 @@ async function build(source: string): Promise<Built> {
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), join(dir, "out"), { backend: "runtime", timeoutMs: 2_000 });
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { timeoutMs: 2_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error).map(item => ({
       code: item.code, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
       at: item.file && item.start !== undefined ? item.file.text.slice(item.start, item.start + item.length!) : "",
@@ -261,7 +261,7 @@ export default definePackage({ root: "full", remoteReconciliation: "always", cla
   assert.equal(lethal.byName.get("root.end")!.replayed, false);
 });
 
-async function modelOf(source: string): Promise<NativeGame[]> {
+async function modelOf(source: string): Promise<GameModel[]> {
   const { readDeviceClasses } = await import("../analysis/device-class.js");
   const { loadProject } = await import("../analysis/project.js");
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-verification-"));
@@ -272,7 +272,7 @@ async function modelOf(source: string): Promise<NativeGame[]> {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     const { program } = loadProject(join(dir, "tsconfig.json"));
-    const games = readDeviceClasses(program!, [fileURLToPath(new URL("../../native/authoring.d.ts", import.meta.url))], []);
+    const games = readDeviceClasses(program!, [fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url))], []);
     assert.ok(games);
     return games;
   } finally { await rm(dir, { recursive: true, force: true }); }

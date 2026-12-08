@@ -1,5 +1,5 @@
 import type ts from "typescript";
-import type { NativeGame } from "./native-model.js";
+import type { GameModel } from "./game-model.js";
 import { layoutOf } from "./layout.js";
 
 /** A guest class's card layout, as the package carries it (class flag b2); see tet/docs/guests.md#card-layout. */
@@ -20,7 +20,7 @@ export interface CardLayoutProblem {
  * The card layout of a guest class, or the reasons it is refused. Whether it fits a card model is the host's to check
  * (`Undersized`); within the class limits every class fits an NTAG216 (a `static_assert` in package.hpp).
  */
-export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: CardLayoutProblem[] } {
+export function cardLayout(game: GameModel): { layout?: CardLayout; problems: CardLayoutProblem[] } {
   const guest = game.guest;
   if (!guest) return { problems: [] };
   const name = game.classInfo?.name ?? "game";
@@ -46,7 +46,7 @@ export function cardLayout(game: NativeGame): { layout?: CardLayout; problems: C
  * Refusals of `host.provisions(guest)`: at most one per host class, naming a guest class that lists the host and reads
  * no setup row, since a card no row names has none.
  */
-export function provisionProblems(games: readonly NativeGame[]): CardLayoutProblem[] {
+export function provisionProblems(games: readonly GameModel[]): CardLayoutProblem[] {
   const problems: CardLayoutProblem[] = [];
   games.forEach((game, index) => {
     const [first, ...more] = game.provisions ?? [];

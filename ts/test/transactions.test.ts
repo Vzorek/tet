@@ -5,19 +5,19 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems, partialFrames } from "../analysis/partial-frames.js";
 import { neighborhoodPlan } from "../analysis/neighborhood.js";
 import { verifyScopedPackage } from "../analysis/scoped-verification.js";
-import type { Capture, NativeGame, TransactionRole } from "../analysis/native-model.js";
+import type { Capture, GameModel, TransactionRole } from "../analysis/game-model.js";
 
 // tet/docs/neighborhood-interactions.md#transactions: authoring, build rules, generated logic, frames and the package.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const authoring = join(here, "../../native/authoring.d.ts");
-const packs = join(here, "../../native/partial-packs");
+const authoring = join(here, "../../games/authoring.d.ts");
+const packs = join(here, "../../games/partial-packs");
 
 /** A charger (index 1) and a pack (index 3), a root class (0) and a ghost (2), around `body`. */
 function game(body: string, options = ""): string {
@@ -63,7 +63,7 @@ ${extra}`;
 const buy = `pack.registerEvent("buy", shop, all(present(shop), pack.state.points.atLeast(10)), sale.start(shop, { id: pack.state.receipt }));`;
 
 /** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
-async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
   const dir = await mkdtemp(join(tmpdir(), "tet-transactions-"));
   try {
     const file = join(dir, "game.ts");
@@ -90,8 +90,8 @@ async function refused(body: string, options = ""): Promise<string> {
   return errors.join("\n");
 }
 
-const named = (games: NativeGame[], name: string) => games.find(item => item.classInfo?.name === name)!;
-const part = (games: NativeGame[], name: string): Omit<TransactionRole, "sourceNode"> => {
+const named = (games: GameModel[], name: string) => games.find(item => item.classInfo?.name === name)!;
+const part = (games: GameModel[], name: string): Omit<TransactionRole, "sourceNode"> => {
   const { sourceNode: _, ...rest } = named(games, name).transactions![0];
   return rest;
 };
@@ -279,7 +279,7 @@ test("the offer and the responder's ending must fit one frame", () => {
   const datum = (name: string): Capture => ({ name, code: 1, min: 0, max: 0xffff_ffff, count: 1, payloadWord: 1 });
   const physical = (count: number): Capture[] => Array.from({ length: count }, (_, i) =>
     ({ name: `physical.p${i}`, code: i + 5, min: 0, max: 0xffff_ffff, count: 1, payloadWord: i + 5, observe: { kind: "physical", code: i } }));
-  const side = (role: "initiator" | "responder", data: number, reads: number): NativeGame => ({
+  const side = (role: "initiator" | "responder", data: number, reads: number): GameModel => ({
     classInfo: { name: role, code: 1, singleton: false }, fields: [], targets: [], predicates: [], operations: [],
     transactions: [{ name: "t", code: 1, role, onPart: "loss", giveUpAfter: 20_000, counterpart: 0, legs: [],
       data: Array.from({ length: data }, (_, i) => datum(`d${i}`)),
@@ -384,7 +384,7 @@ function packageClasses(bytes: Uint8Array) {
 test("partial-packs: sale and trap build; the package marks responders; starting events never merge", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-transactions-gb-"));
   try {
-    const result = await buildNativeGame(join(packs, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 2_000 });
+    const result = await buildGame(join(packs, "tsconfig.json"), out, { timeoutMs: 2_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);

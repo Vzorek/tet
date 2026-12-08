@@ -5,15 +5,15 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 
-const project = fileURLToPath(new URL("../../native/routing-game/tsconfig.json", import.meta.url));
+const project = fileURLToPath(new URL("../../games/routing-game/tsconfig.json", import.meta.url));
 
 test("the routing game builds for a full root with truck guests, and the analyzer reports the routers' unstable guards", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-routing-"));
   try {
     // A generous solver budget makes every router result decisive.
-    const result = await buildNativeGame(project, out, { backend: "runtime", timeoutMs: 5000 });
+    const result = await buildGame(project, out, { timeoutMs: 5000 });
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(),

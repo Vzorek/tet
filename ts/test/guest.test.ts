@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { encodeRuntimePackage, type RuntimePackage } from "../analysis/runtime-package.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-guest-golden.hex", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, global, setup, event } from ${JSON.stringify(authoring)};\n`;
 
@@ -49,7 +49,7 @@ async function build(source: string) {
     }));
     await writeFile(join(dir, "game.ts"), imports + source);
     const output = join(dir, "out");
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), output, { backend: "runtime", timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), output, { timeoutMs: 0 });
     const report = result.diagnostics.map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(output, "package.bin")) : undefined;
     return { report, bytes };

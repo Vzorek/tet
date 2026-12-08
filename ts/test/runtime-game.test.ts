@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { runtimeGameSource } from "../analysis/runtime-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import type { GameModel } from "../analysis/game-model.js";
 
-const model: NativeGame = {
+const model: GameModel = {
   fields: [{ name: "health", value: 100 }, { name: "damage", value: 5 }],
   targets: [],
   predicates: [{ name: "alive", source: "field", code: 1, value: 1 }],
@@ -48,7 +48,7 @@ test("field definitions carry the declared scope, local when none is declared, t
     field(data: unknown[]) { fields.push(data); },
     target(data: unknown[]) { targets.push(data); },
   };
-  const scoped: NativeGame = {
+  const scoped: GameModel = {
     ...model,
     fields: [{ name: "health", value: 100 }, { name: "damage", value: 5, scope: "neighborhood" }],
     targets: [{ name: "score", kind: "counter", scope: "global" }, { name: "alarm", kind: "flag", scope: "environment" }],
@@ -61,8 +61,8 @@ test("field definitions carry the declared scope, local when none is declared, t
 test("runtime build uses existing analysis and emits no game-specific C++", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-runtime-build-"));
   try {
-    const project = fileURLToPath(new URL("../../native/partitioned-combat/tsconfig.json", import.meta.url));
-    const result = await buildNativeGame(project, output, { backend: "runtime" });
+    const project = fileURLToPath(new URL("../../games/partitioned-combat/tsconfig.json", import.meta.url));
+    const result = await buildGame(project, output);
     assert.deepEqual(await readdir(output), ["game.js", "package.bin"]);
     assert.equal(result.files.length, 2);
     const code = await readFile(result.files[0], "utf8");
@@ -94,10 +94,10 @@ test("device adapter changes to module properties cannot alter generated replay 
 
 test("SMT guard elision changes executable runtime JS; unknown keeps the guard", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-runtime-proof-"));
-  const project = fileURLToPath(new URL("../../native/scoped-setup/tsconfig.json", import.meta.url));
+  const project = fileURLToPath(new URL("../../games/scoped-setup/tsconfig.json", import.meta.url));
   try {
-    const proven = await buildNativeGame(project, join(output, "proven"), { backend: "runtime", timeoutMs: 2000 });
-    const unknown = await buildNativeGame(project, join(output, "unknown"), { backend: "runtime", timeoutMs: 0 });
+    const proven = await buildGame(project, join(output, "proven"), { timeoutMs: 2000 });
+    const unknown = await buildGame(project, join(output, "unknown"), { timeoutMs: 0 });
     assert.equal(proven.verification?.find(p => p.operation === "storm")?.predicateElided, true);
     assert.equal(unknown.verification?.find(p => p.operation === "storm")?.predicateElided, false);
     const optimized = await readFile(join(output, "proven", "class-2.js"), "utf8");

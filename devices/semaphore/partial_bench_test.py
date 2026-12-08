@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Plays the partial-bench game (tet/ts/native/partial-bench) on three boards: a root and two panels. Destroys what is on
+"""Plays the partial-bench game (tet/ts/games/partial-bench) on three boards: a root and two panels. Destroys what is on
 them. Step 10 of tet/docs/partial-root-games.md; the results are summarised in tet/docs/runtime.md#evidence.
 
     benchd lease soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 40m \\
         -- python partial_bench_test.py <firmware build dir> <partial-bench package dir> <output dir> [--no-flash]
 
-The package dir is the output of `native-build-cli.js --backend runtime --project native/partial-bench/tsconfig.json`.
+The package dir is the output of `game-build-cli.js --project games/partial-bench/tsconfig.json`.
 """
 import json
 import pathlib

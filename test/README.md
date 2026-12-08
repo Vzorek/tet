@@ -19,24 +19,17 @@ when storage fills. Its fixed contribution table is a small test model, not the
 TypeScript Bayou engine. These three targets also build with
 `-DTET_BUILD_RUNTIME_TESTS=OFF`; they do not require mQuickJS.
 
-`bayou_replica_tests`, `bayou_game_tests`, `bayou_transport_tests` and
-`bayou_native_journal_tests` exercise the C++ state, action interpreter, binary
-transport and durable replica directly. `bayou_native_schwi_tests` builds the
-TypeScript declaration in `ts/native` into native C++ tables and runs the actual
-replica, scheduler and Chronicler journal under Schwi. It checks timeout/late
-reconciliation, compiled numeric effect references, and checkpoint restart
-under two radio delivery schedules. No JavaScript game runtime is loaded.
+`bayou_replica_tests`, `bayou_transport_tests` and `bayou_native_journal_tests`
+exercise the C++ replica, binary transport and durable journal directly.
+`bayou_setup_tests` checks setup resolution and the fixed random-draw vectors that a
+history's replay depends on. `bayou_js_tests`' `widths::run` runs the `widths` example,
+every width and device id guards, on runtime JS and checks its state bytes after each
+event and its payloads through a journal.
 
-`bayou_combat_schwi_tests` runs the [Last shot combat game](../ts/native/partitioned-combat/README.md)
-on four simulated devices. A kills B while partitioned from an already-committed
-environmental death of A. Reconciliation keeps B dead, catches A's local health
-display up over one second, and forbids further attacks once A learns the truth.
-Seven scenarios cover both attack directions, late and invalidated-precondition
-reconciliation, loss, duplicates, commitment and offline journal recovery.
-The game is rebuilt from its public TypeScript definition during normal CMake
-builds, and this regression runs in CTest, including with runtime tests disabled.
+Games run on runtime JS only; what the deleted reference backend's suites covered is
+listed in the [commitment engine](../docs/commitment-engine.md)'s stage 5a.
 
-`full_final_schwi_tests` runs `ts/native/lights-score` through `Node` over Schwi in the
+`full_final_schwi_tests` runs `ts/games/lights-score` through `Node` over Schwi in the
 default mode: a bust made on a stale `observe.global` read stays whole on the device and at
 the root, which never judges an event and publishes the player's score; a player's power cut
 before its records went out loses none, and a restarted root rebuilds its views from its
@@ -50,7 +43,7 @@ cleared as play goes on, found again after a restart, and warned of before a cor
 200 players of 8 fields are checked in the MCU's arena, timed. See
 [local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
 
-`full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
+`full_neighbor_schwi_tests` runs `ts/games/full-charging` through `Node` over Schwi: the
 charging and partial-packs walks under a full root. Packs dock and undock by signal
 strength, draw from the nearest open charger heard lately, survey the best level in
 reach, drain, recharge and fire by ticks, read the trigger and battery through the poll
@@ -71,18 +64,8 @@ drains the portal, tenfold while a charger's button is held, until the portal cl
 root's view of every device is its state as played. `ts/test/ghostbuster.test.ts`
 checks the package and its rules.
 
-`bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).
-Unlike the older shared-history fixture, each player device stores only its own state
-and root replays separate owner journals. Five schedules test partitioned hits,
-cross-owner receipt gaps, loss, reordering, duplicates, background load and a
-sender reboot before the hit arrives. `bayou_owner_link_tests`, `bayou_evidence_tests`
-and `bayou_publication_tests` cover bounded routing, input references and scoped
-publication, including shared root airtime and environment component merging.
-
-`bayou_compaction_schwi_tests` runs 480 operations through four hot history slots,
-with partitioned execution, repeated compaction and restart. Root keeps the full
-file archive and serves old records after hot-cache eviction. The companion
-`bayou_compaction_tests`, `bayou_compact_journal_tests` and
+`bayou_owner_link_tests` and `bayou_evidence_tests` cover bounded routing and input
+references. The companion `bayou_compaction_tests`, `bayou_compact_journal_tests` and
 `bayou_root_archive_tests` check stable summaries, proof retention, power-cut
 recovery and exact historical lookup. See [history compaction](../design/history-compaction.md).
 
@@ -116,11 +99,7 @@ detaching, and the adapted [Flood TTL](../docs/radio.md#flood-ttl).
 to the root with: the window, backoff and misses, cumulative acks by run and owner,
 streaming, and the `0xc1` frame's bounds.
 
-For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
-the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
-scenario includes full-capacity admission, actual ESP-NOW duplicate delivery,
-checkpoint/reboot recovery and measured packet/RAM bounds. The board run of a game
-with a partial root is `tet/devices/semaphore/partial_bench_test.py`.
+The board run of a game with a partial root is `tet/devices/semaphore/partial_bench_test.py`.
 
 `finite_set_tests` covers lattice laws, positive thresholds, invalid input,
 and runtime universe sizes from 1 to 257 members. The universe size is supplied
@@ -199,7 +178,7 @@ its event dispatch and packet encoding are also test-only.
 The former Runner/gossip execution suites and physical fixture were removed with
 that execution path. `bayou_node_tests` replaces its Node entry-point coverage:
 cached JS, device adapter input, partitions, convergence, compaction and restart. The
-remaining Schwi tests exercise native replication and reference games; they are
+remaining Schwi tests exercise C++ replication with fixed test models; they are
 not a claim of runtime-JS physical-board validation. `library_tests` retains cache
 recovery and object validation with envelope-only fixtures. `bayou_node_tests`
 also runs a laptop root that has no device adapter for its device type and replays the
@@ -271,7 +250,7 @@ each of its first four flash writes; two packs at one charger and one pack's sal
 the responder table's duplicates, stale answers, silence when full and expiry; the escrow
 ring giving up its oldest, and the table rebuilt at boot; and snapshots written
 mid-transaction, which replay with no escrow and are followed by the open parts' held marks. On the barter test game
-([`ts/native/barter`](../ts/native/barter/game.ts): `swap`, doubling, and `sell`, loss,
+([`ts/games/barter`](../ts/games/barter/game.ts): `swap`, doubling, and `sell`, loss,
 each with legs both ways) it checks
 [reservations](../docs/neighborhood-interactions.md#reservations) against the holders' own
 rules: a doubling give-up after the holder's rule filled the field loses nothing;

@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildNativeGame, type NativeBuildOptions, type NativeBuildResult } from "../analysis/native-game.js";
+import { fileURLToPath } from "node:url";
+import { buildGame, type BuildOptions, type BuildResult } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const use = `import { defineGame as define, definePackage, DeviceClass, object, local, global, random, sequence } from ${JSON.stringify(authoring)};\n`;
 const params = `
   fields: { resources: 1, applied: 0 },
@@ -22,10 +22,10 @@ const proof = `verification: {
   property: "invariant-preservation", operation: "identity",
 },`;
 
-async function scenario(run: (build: (source: string, options?: NativeBuildOptions) => Promise<{
-  result: NativeBuildResult; generated: string;
+async function scenario(run: (build: (source: string, options?: BuildOptions) => Promise<{
+  result: BuildResult; generated: string;
 }>) => Promise<void>): Promise<void> {
-  const temp = await mkdtemp(join(tmpdir(), "tet-native-game-"));
+  const temp = await mkdtemp(join(tmpdir(), "tet-game-build-"));
   try {
     await writeFile(join(temp, "package.json"), '{"type":"module"}');
     const config = join(temp, "tsconfig.json");
@@ -38,7 +38,7 @@ async function scenario(run: (build: (source: string, options?: NativeBuildOptio
       await writeFile(join(temp, "game.ts"), use + source);
       const generated = join(temp, `generated-${++serial}`);
       await mkdir(generated);
-      const result = await buildNativeGame(config, generated, options);
+      const result = await buildGame(config, generated, options);
       return { result, generated };
     });
   } finally {
@@ -46,11 +46,11 @@ async function scenario(run: (build: (source: string, options?: NativeBuildOptio
   }
 }
 
-function diagnostics(result: NativeBuildResult): string {
+function diagnostics(result: BuildResult): string {
   return result.diagnostics.map(item => formatDiagnostic(item)).join("");
 }
 
-test("lowers TypeScript names to matching deterministic native and registration codes", async () => {
+test("builds a defineGame game deterministically, whatever the order of its operations", async () => {
   await scenario(async build => {
     const spend = `spend: {
       predicate: "stock", apply: [{ field: "resources", kind: "subtract", value: 1 }],
@@ -63,61 +63,29 @@ test("lowers TypeScript names to matching deterministic native and registration 
     const second = await build(`export default define({ ${params} operations: { ${spend}, ${unlock} } });`);
     assert.equal(first.result.files.length, 2, diagnostics(first.result));
     assert.equal(second.result.files.length, 2, diagnostics(second.result));
-    const header = await readFile(join(first.generated, "game.hpp"), "utf8");
-    assert.equal(header, await readFile(join(second.generated, "game.hpp"), "utf8"));
-    assert.match(header, /operation_spend = 1u/);
-    assert.match(header, /operation_unlock = 2u/);
-    assert.doesNotMatch(header, /owner_scoped/);
-    assert.match(header, /\.authorization = Authorization::Stable, \.target = 0u, \.value = 1u, \.threshold = 1u, \.threshold_value = 1u/);
     assert.match(diagnostics(first.result), /warning GAME1001: spend -> stock/);
-    const script = await readFile(join(first.generated, "game.js"), "utf8");
-    assert.equal(script, await readFile(join(second.generated, "game.js"), "utf8"));
-    assert.doesNotMatch(script, /\b(spend|unlock|factory|stock|resources|visits|defineGame|BayouReplica)\b/);
-    const { default: numeric } = await import(pathToFileURL(join(first.generated, "game.js")).href);
-    assert.deepEqual(numeric.operations, [[1, 1, [[2, 2, 1]], [], []], [2, 2, [], [], [1, 1]]]);
+    for (const file of ["game.js", "package.bin"]) {
+      assert.deepEqual(await readFile(join(first.generated, file)), await readFile(join(second.generated, file)), file);
+    }
   });
 });
 
-test("compiles the partitioned combat game with lethal reconciliation and mutable guards", async () => {
-  const project = fileURLToPath(new URL("../../native/partitioned-combat/tsconfig.json", import.meta.url));
-  const generated = await mkdtemp(join(tmpdir(), "tet-native-combat-"));
+test("builds the partitioned combat game with lethal reconciliation and mutable guards", async () => {
+  const project = fileURLToPath(new URL("../../games/partitioned-combat/tsconfig.json", import.meta.url));
+  const generated = await mkdtemp(join(tmpdir(), "tet-combat-"));
   try {
-    const result = await buildNativeGame(project, generated);
+    const result = await buildGame(project, generated);
     const reports = diagnostics(result);
     assert.equal(result.files.length, 2, reports);
     assert.match(reports, /warning GAME1001: killA -> bAlive/);
     assert.match(reports, /warning GAME1001: killB -> aAlive/);
     assert.doesNotMatch(reports, /error GAME/);
-
-    const header = await readFile(join(generated, "game.hpp"), "utf8");
-    assert.match(header, /operation_environmentA = 1u/);
-    assert.match(header, /operation_killA = 2u/);
-    assert.match(header, /operation_killB = 3u/);
-    assert.match(header, /predicate_2\{\{\s+\{\.field = 1u, \.comparison = Compare::GreaterEqual, \.value = 1u\},/);
-    assert.match(header, /predicate_3\{\{\s+\{\.field = 0u, \.comparison = Compare::GreaterEqual, \.value = 1u\},/);
-    assert.match(header, /apply_3\{\{\s+\{\.field = 1u, \.update = Update::Subtract, \.value = 100u\},/);
-    assert.match(header, /reconcile_3\{\{\s+\{\.field = 1u, \.update = Update::Subtract, \.value = 100u\},\s+\{\.field = 2u, \.update = Update::Add, \.value = 1u\},/);
-    assert.doesNotMatch(header, /Authorization::(Stable|Unconditional)/);
-
-    const script = await readFile(join(generated, "game.js"), "utf8");
-    assert.doesNotMatch(script, /\b(environmentA|killA|killB|aAlive|bAlive|aHealth|bHealth|reconciledKills)\b/);
-    const { default: numeric } = await import(pathToFileURL(join(generated, "game.js")).href);
-    assert.deepEqual(numeric, {
-      fields: [100, 100, 0],
-      targets: [],
-      predicates: [[1, 1, 1], [1, 2, 1]],
-      operations: [
-        [1, 0, [[1, 2, 100]], [[1, 2, 100]], []],
-        [2, 2, [[1, 2, 100]], [[1, 2, 100], [3, 1, 1]], []],
-        [3, 1, [[2, 2, 100]], [[2, 2, 100], [3, 1, 1]], []],
-      ],
-    });
   } finally {
     await rm(generated, { recursive: true, force: true });
   }
 });
 
-test("rejects dynamic or duplicate native definitions without writing output", async () => {
+test("rejects dynamic or duplicate defineGame definitions without writing output", async () => {
   await scenario(async build => {
     const dynamic = await build(`
       declare function executeGameCode(): number;
@@ -156,7 +124,7 @@ const disproven = `verification: {
   property: "invariant-preservation", operation: "update",
 },`;
 
-test("a disproven model blocks permanent tables while an ordinary operation stays replayable", async () => {
+test("a disproven model blocks a permanent operation while an ordinary one still builds", async () => {
   await scenario(async build => {
     const permanent = await build(`export default define({ ${params} operations: {
       visit: { contribution: { target: "visits", value: 1 }, ${disproven} },
@@ -168,10 +136,7 @@ test("a disproven model blocks permanent tables while an ordinary operation stay
       spend: { apply: [{ field: "resources", kind: "subtract", value: 1 }], ${disproven} },
     } });`);
     assert.match(diagnostics(ordinary.result), /warning GAME1002: spend: .*supplied model.*Counterexample/);
-    const header = await readFile(join(ordinary.generated, "game.hpp"), "utf8");
-    assert.doesNotMatch(header, /Authorization::(Stable|Unconditional)/);
-    const { default: numeric } = await import(pathToFileURL(join(ordinary.generated, "game.js")).href);
-    assert.deepEqual(numeric.operations, [[1, 0, [[2, 2, 1]], [], []]]);
+    assert.equal(ordinary.result.files.length, 2, diagnostics(ordinary.result));
   });
 });
 
@@ -186,43 +151,20 @@ const randomClass = (captures: string, value = "rolls.damage", registration = "r
 `;
 const randomMap = '{ damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }';
 
-test("device event captures lower to numeric operands, independent of map property order", async () => {
+test("device event captures build the same, independent of map property order", async () => {
   await scenario(async build => {
     const first = await build(randomClass(randomMap));
     const reordered = await build(randomClass('{ loot: random.list(3, random.u32(1, 10)), damage: random.u32(5, 20) }'));
     assert.equal(first.result.files.length, 2, diagnostics(first.result));
     assert.equal(reordered.result.files.length, 2, diagnostics(reordered.result));
-    const header = await readFile(join(first.generated, "game.hpp"), "utf8");
-    assert.equal(header, await readFile(join(reordered.generated, "game.hpp"), "utf8"));
-    assert.match(header, /RandomCapture, 2/);
-    assert.match(header, /\.update = Update::SubtractClamped, \.value = 0u, \.capture = 1u, \.element = 0u/);
     assert.match(diagnostics(first.result), /warning GAME100[13]/);
-    const script = await readFile(join(first.generated, "game.js"), "utf8");
-    assert.equal(script, await readFile(join(reordered.generated, "game.js"), "utf8"));
-    assert.doesNotMatch(script, /\b(damage|loot|health|gold|random|capture|player)\b/);
-    const { default: data } = await import(pathToFileURL(join(first.generated, "game.js")).href);
-    assert.deepEqual(data.fields, [0, 100]);
-    assert.deepEqual(data.bounds, [[0, 0xffffffff], [0, 100]]);
-    assert.deepEqual(data.operations[0][2], [[2, 3, 0, 1, 0], [1, 1, 0, 2, 0]]);
-    assert.deepEqual(data.operations[0][3], data.operations[0][2]);
-    assert.deepEqual(data.operations[0][5], [[1, 5, 20, 1], [2, 1, 10, 3]]);
-    assert.equal(data.operations[0][6], 1, "local admission checks dependency before logging");
-  });
-});
-
-test("addClamped lowers to the reference backend's AddClamped update, numeric code 5", async () => {
-  await scenario(async build => {
-    const { result, generated } = await build(`
-  const player = new DeviceClass("player", object({ health: local.number({ min: 0, max: 100 }, 50) }));
-  player.registerEvent("heal", player.state.health.atLeast(1), player.state.health.addClamped(30),
-    player.state.health.addClamped(30));
-  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
-    assert.equal(result.files.length, 2, diagnostics(result));
-    const header = await readFile(join(generated, "game.hpp"), "utf8");
-    assert.match(header, /\.update = Update::AddClamped, \.value = 30u/);
-    const { default: data } = await import(pathToFileURL(join(generated, "game.js")).href);
-    assert.deepEqual(data.operations[0][2], [[1, 5, 30]]);
-    assert.deepEqual(data.operations[0][3], [[1, 5, 30]]);
+    // Both captures are drawn at random: their last argument says no payload word records them.
+    const logic = await readFile(join(first.generated, "class-1.js"), "utf8");
+    assert.match(logic, /captureDefinition\(1, \d+, 5, 20, 1, 0\)/);
+    assert.match(logic, /captureDefinition\(1, \d+, 1, 10, 3, 0\)/);
+    for (const file of ["class-1.js", "package.bin"]) {
+      assert.deepEqual(await readFile(join(first.generated, file)), await readFile(join(reordered.generated, file)), file);
+    }
   });
 });
 
@@ -269,26 +211,6 @@ test("device class rejects forged stable actions and dynamic registrations", asy
     const stable = await build(`const p = new DeviceClass("p", object({visits: global.GCounter()}));
       p.registerEvent("visit", p.state.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
     assert.equal(stable.result.files.length, 2, diagnostics(stable.result));
-    assert.match(await readFile(join(stable.generated, "game.hpp"), "utf8"), /Authorization::Unconditional/);
   });
 });
 
-
-test("capture constants stay distinct for underscore-containing event and capture names", async () => {
-  await scenario(async build => {
-    const output = await build(`
-      const p = new DeviceClass("p", object({ value: local.number() }));
-      const x = random.capture({ c: random.u32(0, 0xffffffff) });
-      const y = random.capture({ b_c: random.u32(0, 0xffffffff) });
-      p.registerEvent("a_b", x, p.state.value.atLeast(0), p.state.value.add(x.c), sequence());
-      p.registerEvent("a", y, p.state.value.atLeast(0), p.state.value.add(y.b_c), sequence());
-      p.registerEvent("a_", p.state.value.atLeast(0), sequence(), sequence());
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });
-    `);
-    assert.equal(output.result.files.length, 2, diagnostics(output.result));
-    const header = await readFile(join(output.generated, "game.hpp"), "utf8");
-    assert.match(header, /namespace captures_a_b \{/);
-    assert.match(header, /namespace captures_a \{/);
-    assert.doesNotMatch(header, /__/);
-  });
-});

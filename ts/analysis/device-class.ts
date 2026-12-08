@@ -3,10 +3,10 @@ import ts from "typescript";
 import { expressions } from "./expressions.js";
 import {
   InvalidDefinition, containerActions, type Action, type AdapterDeclaration, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
-  type Initializer, type NativeGame, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
+  type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RootTimelineEvent, type SetupKey, type Target,
-} from "./native-model.js";
+} from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
@@ -83,7 +83,7 @@ type Construct = { node: ts.Node; what: string; why?: string };
 export function readDeviceClasses(
   program: ts.Program, authoringFiles: readonly string[], diagnostics: ts.Diagnostic[],
   readOptions: DeviceClassOptions = {},
-): NativeGame[] | undefined {
+): GameModel[] | undefined {
   const checker = program.getTypeChecker();
   const sources = program.getSourceFiles().filter(source =>
     !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source));
@@ -180,7 +180,7 @@ export function readDeviceClasses(
   const definitions = defaults.filter(statement => packageCall(statement, false) || exportedClasses(statement, false).some(isDeviceConstructor));
   if (!definitions.length) return;
   if (definitions.length !== 1) {
-    throw new InvalidDefinition(definitions[1], "A native package must have one default export of its device classes.");
+    throw new InvalidDefinition(definitions[1], "A game package must have one default export of its device classes.");
   }
   const wrapper = packageCall(definitions[0]);
   // Constructs a game with a partial root cannot have (the scope rule), and constructs only a game with a partial root has. Without a declared root
@@ -367,7 +367,7 @@ export function readDeviceClasses(
     const node = expr.unwrap(input);
     if (ts.isCallExpression(node)) {
       const kind = callKind(node);
-      if (!kind) fail(node, "Native device classes support only static framework calls.");
+      if (!kind) fail(node, "Device classes support only static framework calls.");
       // An invariant's check may be a function, which runs on the root: invariants.ts reads it.
       if (kind === "DeviceClass.invariant") {
         if (!ts.isExpressionStatement(node.parent) || !ts.isSourceFile(node.parent.parent)) {
@@ -412,7 +412,7 @@ export function readDeviceClasses(
     }
     if (ts.isNewExpression(node)) {
       if (!isDeviceConstructor(node) || !eventsByClass.has(node)) {
-        fail(node, "Export each static DeviceClass constructor from the native package.");
+        fail(node, "Export each static DeviceClass constructor from the game package.");
       }
       if (!node.arguments || node.arguments.length < 2 || node.arguments.length > 3 ||
           node.arguments.some(ts.isSpreadElement)) {
@@ -437,7 +437,7 @@ export function readDeviceClasses(
         } else if (ts.isSpreadAssignment(property)) {
           staticExpression(property.expression);
         } else if (!ts.isShorthandPropertyAssignment(property) || property.objectAssignmentInitializer) {
-          fail(property, "Native objects require static property assignments.");
+          fail(property, "Objects require static property assignments.");
         }
       }
       return;
@@ -450,7 +450,7 @@ export function readDeviceClasses(
         node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword ||
         (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken &&
          ts.isNumericLiteral(node.operand))) return;
-    fail(node, "Native device classes support only static expressions.");
+    fail(node, "Device classes support only static expressions.");
   }
 
   for (const source of sources) {
@@ -462,7 +462,7 @@ export function readDeviceClasses(
       if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const)) {
         for (const declaration of statement.declarationList.declarations) {
           if (!ts.isIdentifier(declaration.name) || !declaration.initializer) {
-            fail(declaration, "Native declarations require a const identifier with a static initializer.");
+            fail(declaration, "Declarations require a const identifier with a static initializer.");
           }
           staticExpression(declaration.initializer);
         }
@@ -474,7 +474,7 @@ export function readDeviceClasses(
                    .includes(callKind(statement.expression)!)) {
         staticExpression(statement.expression);
       } else {
-        fail(statement, "Native device classes require top-level const declarations and event registrations.");
+        fail(statement, "Device classes require top-level const declarations and event registrations.");
       }
     }
   }
@@ -564,7 +564,7 @@ export function readDeviceClasses(
             existing.uses.push(use);
             return existing.descriptor;
           }
-          const descriptor = { kind: "bundle" as const, key: 0, name, index: 0 };
+          const descriptor = { kind: "bundle" as const, key: 0, name };
           bundle.set(name, { descriptor, uses: [use] });
           return descriptor;
         }
@@ -610,7 +610,7 @@ export function readDeviceClasses(
     if (names.has(name)) fail(definition, `Duplicate device class "${name}".`);
     names.add(name);
     if (singleton) {
-      if (singletonClass) fail(definition, "A native package supports only one singleton device class.");
+      if (singletonClass) fail(definition, "A game package supports only one singleton device class.");
       singletonClass = definition;
     }
   }
@@ -628,7 +628,7 @@ export function readDeviceClasses(
 
   const games = classes.map(({ definition, name, singleton, schemaNode, guest }, index) => {
     const classInfo = { name, code: index + 1, singleton };
-    const game: NativeGame = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
+    const game: GameModel = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
     if (guest) {
       game.guest = {
         hosts: guest.hosts.map(host => classes.findIndex(item => item.name === host)),
@@ -642,7 +642,6 @@ export function readDeviceClasses(
     }
     const resolved = expr.resolve(schemaNode);
     const legacy = ts.isCallExpression(resolved) && callKind(resolved) === "object";
-    if (legacy) game.legacyObject = true;
     const schema = legacy
       ? new Map([["state", schemaNode]])
       : properties(schemaNode, ["info", "physical", "state"], "the device schema");
@@ -710,7 +709,7 @@ export function readDeviceClasses(
             labels: bundleLabels(codec.arguments[1], "number", 0, maxU32) };
           const existing = bundle.get(key);
           if (existing) existing.uses.push(use);
-          else bundle.set(key, { descriptor: { kind: "bundle", key: 0, name: key, index: 0 }, uses: [use] });
+          else bundle.set(key, { descriptor: { kind: "bundle", key: 0, name: key }, uses: [use] });
           game.targets.push({ name, scope, section, ownerClass: classInfo.code, fieldCode: ++fieldCode, kind: "keyed", key });
           keyedNodes.set(game.targets[game.targets.length - 1], codec);
           continue;
@@ -918,7 +917,7 @@ export function readDeviceClasses(
   // A key's allowed values satisfy every field that reads it; values are never clamped.
   function setupKeys(names: readonly string[]): SetupKey[] {
     const owners = new Map<number, string>();
-    const result = names.map((name, index): SetupKey => {
+    const result = names.map((name): SetupKey => {
       const { descriptor, uses } = bundle.get(name)!;
       const kind = uses[0].kind;
       const conflict = uses.find(use => use.kind !== kind);
@@ -943,7 +942,6 @@ export function readDeviceClasses(
       }
       owners.set(key, name);
       descriptor.key = key;
-      descriptor.index = index + 1;
       return { key, name, kind, min, max, labels };
     });
     return result.sort((a, b) => a.key - b.key);
@@ -1040,7 +1038,7 @@ export function readDeviceClasses(
   });
 
   // Transactions are package-wide, coded by name from 1 (tet/docs/neighborhood-interactions.md#transactions).
-  type LegSide = { owner: ts.Expression; field: NativeGame["fields"][number] };
+  type LegSide = { owner: ts.Expression; field: GameModel["fields"][number] };
   type DeclaredTransaction = {
     call: ts.CallExpression; name: string; code: number; initiator: ts.Expression; responder: ts.Expression;
     onPart: "loss" | "doubling"; giveUpAfter: number; data: Capture[];
@@ -1152,7 +1150,7 @@ export function readDeviceClasses(
   /** The root runs it: root state has one writer and its LVar reads are recorded on the root, in either kind of game. */
   const onRoot = (context: Context) => context === "root" || context === "rule";
 
-  function lowerEvents(definition: ts.NewExpression, game: NativeGame): void {
+  function lowerEvents(definition: ts.NewExpression, game: GameModel): void {
     const events = eventsByClass.get(definition)!;
     const fieldCodes = new Map(game.fields.map(({ name, section }, index) => [`${section}.${name}`, index + 1]));
     const targetCodes = new Map(game.targets
@@ -1319,7 +1317,7 @@ export function readDeviceClasses(
     }
 
     // `charger.state.open.atLeast(1)`, alone or in `all`: tests of the bound class's own neighborhood number fields.
-    function conditions(input: ts.Expression, bound: NativeGame, boundDefinition: ts.Expression): NeighborCondition[] {
+    function conditions(input: ts.Expression, bound: GameModel, boundDefinition: ts.Expression): NeighborCondition[] {
       const tests: ts.CallExpression[] = [];
       const visit = (expression: ts.Expression) => {
         const node = expr.resolve(expression);
@@ -2198,10 +2196,9 @@ export function readDeviceClasses(
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
   const merges: { node: ts.Node; name: string }[] = [];
 
-  const unmerged: { node: ts.Node; name: string; game: NativeGame; tick: boolean; encounter: boolean }[] = [];
+  const unmerged: { node: ts.Node; name: string; game: GameModel; tick: boolean; encounter: boolean }[] = [];
   const globalReads: ts.CallExpression[] = [];
   const lowered = games.map(({ definition, game }) => {
-    game.bundleKeys = bundleKeys;
     game.package = metadata;
     // Only the singleton's row supplies environment keys; other classes never see them.
     const reads = [...game.fields, ...game.targets]

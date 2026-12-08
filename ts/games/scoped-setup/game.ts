@@ -28,7 +28,7 @@ root.registerEvent("storm", root.state.storm.atLeast(0), storm, storm);
 
 export default definePackage({
   root: "full",
-  // Built by the native reference backend too, which replays whole events, local writes included.
+  // bayou_js_tests runs it on Bayou histories until stage 5 of tet/docs/commitment-engine.md moves it.
   remoteReconciliation: "always",
   classes: [root, player],
   // Device type "generic"; the device adapter and its helper module bundle into one script.

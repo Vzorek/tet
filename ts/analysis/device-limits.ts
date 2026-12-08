@@ -1,5 +1,5 @@
 import type ts from "typescript";
-import type { Capture, NativeGame, RootRequest } from "./native-model.js";
+import type { Capture, GameModel, RootRequest } from "./game-model.js";
 import { layoutOf } from "./layout.js";
 import { valueBytes } from "./partial-frames.js";
 import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
@@ -52,7 +52,7 @@ export interface DeviceLimitProblem {
  * has the limits of `partialLimitProblems` instead of the payload's.
  */
 export function deviceLimitProblems(
-  game: NativeGame, pausable = false, partial?: { requests: readonly RootRequest[] },
+  game: GameModel, pausable = false, partial?: { requests: readonly RootRequest[] },
 ): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
@@ -148,7 +148,7 @@ export function eventPayloadBytes(operation: { captures?: readonly Capture[]; ti
  * LVar components share the state with its scalar fields, and request rules and reactions are handler entries
  * with captures, like events.
  */
-function partialLimitProblems(game: NativeGame, requests: readonly RootRequest[]): DeviceLimitProblem[] {
+function partialLimitProblems(game: GameModel, requests: readonly RootRequest[]): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {

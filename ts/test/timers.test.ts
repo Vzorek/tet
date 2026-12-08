@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { runtimeGameSource } from "../analysis/runtime-game.js";
 import { verifyScopedGame } from "../analysis/scoped-verification.js";
-import type { NativeGame, Operation } from "../analysis/native-model.js";
+import type { GameModel, Operation } from "../analysis/game-model.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const errors = (diagnostics: readonly ts.Diagnostic[]) => diagnostics
   .filter(d => d.category === ts.DiagnosticCategory.Error)
   .map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
@@ -25,7 +25,7 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-function timed(predicates: NativeGame["predicates"], operation: Operation): NativeGame {
+function timed(predicates: GameModel["predicates"], operation: Operation): GameModel {
   return { classInfo: { name: "player", code: 1, singleton: false },
     fields: [{ name: "door", section: "state", value: 0, min: 0, max: 1 }, { name: "fuel", section: "state", value: 10, min: 0, max: 10 }],
     targets: [], predicates, operations: [operation] };
@@ -57,7 +57,7 @@ test("a timer on the recorded game time is stable; a tautological timer is elide
 });
 
 test("generated logic records the time after the inputs and compares only the recorded word", () => {
-  const game: NativeGame = { ...timed([{ name: "late", source: "time", code: 0, value: 10_000 }],
+  const game: GameModel = { ...timed([{ name: "late", source: "time", code: 0, value: 10_000 }],
     { name: "open", predicate: 1, timed: true, apply: [{ code: 1, kind: "set", value: 1 }], reconcile: [],
       captures: [{ name: "pin", code: 1, min: 0, max: 9, count: 1, payloadWord: 1 }] }) };
   const code = runtimeGameSource(game);
@@ -83,8 +83,8 @@ test("generated logic records the time after the inputs and compares only the re
 test("the timers example builds with timers, and its device adapter gets the device clock and game time", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-timers-example-"));
   try {
-    const project = fileURLToPath(new URL("../../native/timers/tsconfig.json", import.meta.url));
-    const result = await buildNativeGame(project, output, { backend: "runtime", timeoutMs: 2000 });
+    const project = fileURLToPath(new URL("../../games/timers/tsconfig.json", import.meta.url));
+    const result = await buildGame(project, output, { timeoutMs: 2000 });
     assert.deepEqual(errors(result.diagnostics), []);
     assert.equal(result.diagnostics.some(d => ts.flattenDiagnosticMessageText(d.messageText, "\n").startsWith("open ")), false);
     const logic = await readFile(join(output, "class-1.js"), "utf8");
@@ -110,7 +110,7 @@ test("the timers example builds with timers, and its device adapter gets the dev
   }
 });
 
-test("timer durations are build-time constants, take a u32 of the payload and need the runtime backend", async () => {
+test("timer durations are build-time constants and take a u32 of the payload", async () => {
   const header = `import { DeviceClass, object, local, event, elapsed, seconds, minutes, all, definePackage } from AUTHORING;
 const player = new DeviceClass("player", { state: object({ door: local.number({ min: 0, max: 1 }, 0) }) });
 const open = player.state.door.set(1);
@@ -118,23 +118,21 @@ const open = player.state.door.set(1);
   const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
   await scratch(`${header}player.registerEvent("open", all(elapsed(minutes(2)), elapsed(seconds(3))), open, open);\n${footer}`,
     async (project, dir) => {
-      const runtime = await buildNativeGame(project, join(dir, "runtime"), { backend: "runtime" });
+      const runtime = await buildGame(project, join(dir, "runtime"));
       assert.deepEqual(errors(runtime.diagnostics), []);
       assert.match(await readFile(join(dir, "runtime", "class-1.js"), "utf8"), /n\.eventTime\(\) >= 120000 && n\.eventTime\(\) >= 3000/);
-      const reference = await buildNativeGame(project, join(dir, "native"));
-      assert.match(errors(reference.diagnostics).join("\n"), /open: timers and ticks require the runtime backend/);
     });
   await scratch(`${header}player.registerEvent("open", elapsed(1.5), open, open);\n${footer}`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in milliseconds must be a literal integer/);
   });
   await scratch(`${header}player.registerEvent("open", elapsed(minutes(71583)), open, open);\n${footer}`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in minutes must be a literal integer from 0 through 71582/);
   });
   await scratch(`${header}const inputs = event.capture({ pins: event.list(23, event.u32(0, 4294967295)) });
 player.registerEvent("open", inputs, elapsed(1), open, open);\n${footer}`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /open takes 98 B as a payload; a device accepts at most 96 B/);
   });
 });

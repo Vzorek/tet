@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import { buildGame } from "../analysis/game-build.js";
+import type { GameModel } from "../analysis/game-model.js";
 import { frameProblems } from "../analysis/partial-frames.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // A game with a full root in the default mode is built for LocalPlay: ABI 2 classes with global fields (tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox).
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /** The build's errors, its package bytes and class `logic`'s generated code. */
 async function build(source: string, logic = 2) {
@@ -32,7 +32,7 @@ async function build(source: string, logic = 2) {
       ${source}
     `);
     const out = join(dir, "out");
-    const result = await buildNativeGame(join(dir, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { timeoutMs: 0 });
     const errors = result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
     const code = result.files.length ? await readFile(join(out, `class-${logic}.js`), "utf8") : "";
@@ -104,7 +104,7 @@ test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () =>
   // limits (64 capture elements) reaches the bound, which follows the uplink frame, not the event limits.
   const values = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `v${i}`, code: i + 1, min: 0, max: 0xffff_ffff,
     count: 1, payloadWord: i + 1 }));
-  const game = (n: number): NativeGame => ({ classInfo: { name: "player", code: 1, singleton: false }, fields: [], targets: [],
+  const game = (n: number): GameModel => ({ classInfo: { name: "player", code: 1, singleton: false }, fields: [], targets: [],
     predicates: [], operations: [{ name: "tell", predicate: 0, apply: [], reconcile: [], captures: values(n) }] });
   assert.deepEqual(frameProblems([game(355)], "full", true), []);
   assert.deepEqual(frameProblems([game(356)], "full", true).map(item => item.message), [

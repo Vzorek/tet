@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame, requiredRoot } from "../analysis/native-game.js";
+import { buildGame, requiredRoot } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+/** The root byte of a runtime package: magic, name (u16 length), revision (u32), pause, root. */
+function rootByte(bytes: Buffer): "partial" | "full" {
+  return bytes[1 + 2 + bytes.readUInt16LE(1) + 4 + 1] ? "full" : "partial";
+}
+
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 async function build(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-mode-"));
   try {
@@ -23,50 +28,40 @@ async function build(source: string) {
       }) });
       ${source}
     `);
-    const result = await buildNativeGame(project, dir);
+    const result = await buildGame(project, join(dir, "out"));
     return { result, diagnostics: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""),
-      header: result.files.length ? await readFile(join(dir, "game.hpp"), "utf8") : "",
-      js: result.files.length ? await readFile(join(dir, "game.js"), "utf8") : "" };
+      root: result.files.length ? rootByte(await readFile(join(dir, "out", "package.bin"))) : undefined };
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("scoped packages default to partial and preserve explicit full requirement in generated code", async () => {
+test("scoped packages default to partial and keep an explicit full requirement in the package", async () => {
   for (const expression of ["player", "[player]", "definePackage({classes:[player]})",
     'definePackage({root:"partial",classes:[player]})']) {
     const out = await build(`player.registerEvent("flag", player.state.flag.raise()); export default ${expression};`);
-    assert.equal(out.result.files.length, 2, out.diagnostics);
-    assert.match(out.header, /required_root = bricks::tet::RootType::Partial/);
-    assert.match(out.js, /"requiredRoot":0/);
+    assert.equal(out.root, "partial", out.diagnostics);
   }
   const full = await build('export default definePackage({root: "full", remoteReconciliation: "always",classes:[player]});');
-  assert.equal(full.result.files.length, 2, full.diagnostics);
-  assert.match(full.header, /required_root = bricks::tet::RootType::Full/);
-  assert.match(full.header, /supports_root\(capability, required_root\)/);
-  assert.match(full.js, /"requiredRoot":1/);
+  assert.equal(full.root, "full", full.diagnostics);
 });
 
 test("a merge action makes a package full: a game with a partial root refuses an input at once, so nothing is merged later", async () => {
   const guarded = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtractClamped(1));
     export default definePackage({classes:[player]});`);
-  assert.equal(guarded.result.files.length, 2, guarded.diagnostics);
-  assert.match(guarded.header, /required_root = bricks::tet::RootType::Partial/);
+  assert.equal(guarded.root, "partial", guarded.diagnostics);
 
   const merged = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
     player.state.health.subtract(1), player.state.health.subtractClamped(1));
     export default definePackage({remoteReconciliation: "always", classes:[player]});`);
-  assert.equal(merged.result.files.length, 2, merged.diagnostics);
-  assert.match(merged.header, /required_root = bricks::tet::RootType::Full/);
+  assert.equal(merged.root, "full", merged.diagnostics);
 });
 
-/** The root byte of a runtime package: magic, name (u16 length), revision (u32), pause, root. */
 async function packageRoot(project: string): Promise<"partial" | "full"> {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-class-"));
   try {
-    const result = await buildNativeGame(project, dir, { backend: "runtime" });
+    const result = await buildGame(project, dir);
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
-    return bytes[1 + 2 + bytes.readUInt16LE(1) + 4 + 1] ? "full" : "partial";
+    return rootByte(await readFile(join(dir, "package.bin")));
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
@@ -76,17 +71,16 @@ test("runtime packages need the root of their kind; legacy games always need a f
     "partial-bench": "partial",
     "flag-race": "partial",
     "partial-publications": "partial",
-    publications: "full", // global fields; native/partial-publications is its partial-root port
+    publications: "full", // global fields; games/partial-publications is its partial-root port
     "owner-combat": "full",
-    scavenger: "full",
     "scoped-setup": "full",
     "partitioned-combat": "full", // legacy defineGame with scalar actions
     "stress-games/survival": "full",
     "stress-games/territory": "full",
-    // stress-games/quest is refused by the device limits (24 input words on one event).
+    "stress-games/quest": "full",
   };
   for (const [example, root] of Object.entries(examples)) {
-    const project = fileURLToPath(new URL(`../../native/${example}/tsconfig.json`, import.meta.url));
+    const project = fileURLToPath(new URL(`../../games/${example}/tsconfig.json`, import.meta.url));
     assert.equal(await packageRoot(project), root, example);
   }
 });

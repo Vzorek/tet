@@ -7,15 +7,15 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { formatLayout, layoutOf } from "../analysis/layout.js";
-import { buildNativeGame } from "../analysis/native-game.js";
-import type { NativeGame } from "../analysis/native-model.js";
+import { buildGame } from "../analysis/game-build.js";
+import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
 
 // tet/docs/state-layout.md: widths from ranges, device id fields, offsets and the 256 B budget.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const authoring = join(here, "../../native/authoring.d.ts");
+const authoring = join(here, "../../games/authoring.d.ts");
 
 /** A partial-root game of a dock and a player around `body`, which may use every authoring name. */
 function game(body: string, root = "partial"): string {
@@ -40,7 +40,7 @@ export default definePackage({ classes: [dock, player], root: "${root}" });
 }
 
 /** The device classes of `source`, or the build's error messages. */
-async function read(source: string): Promise<{ games?: NativeGame[]; errors: string[] }> {
+async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
   const dir = await mkdtemp(join(tmpdir(), "tet-layout-"));
   try {
     const file = join(dir, "game.ts");
@@ -60,7 +60,7 @@ async function read(source: string): Promise<{ games?: NativeGame[]; errors: str
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const named = (games: NativeGame[], name: string) => games.find(item => item.classInfo?.name === name)!;
+const named = (games: GameModel[], name: string) => games.find(item => item.classInfo?.name === name)!;
 
 test("a field's width follows its range; fields pack in declaration order, then own components", async () => {
   const { games, errors } = await read(game(`
@@ -179,7 +179,7 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
           sequence(player.state.n.add(1), ${Array.from({ length: counters }, (_, i) => `root.state.k${i}.add(0, 1)`).join(", ")}));
         export default definePackage({ root: "partial", classes: [root, player] });
       `);
-      const result = await buildNativeGame(config, join(temp, `out-${counters}`), { backend: "runtime", timeoutMs: 0 });
+      const result = await buildGame(config, join(temp, `out-${counters}`), { timeoutMs: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
     };
     const fits = await build(1);
@@ -210,7 +210,7 @@ test("the verifier takes a u8 field over its range", async () => {
         player.registerEvent("tap", player.state.n.atMost(${guard}), player.state.n.add(1));
         export default definePackage({ root: "partial", classes: [player] });
       `);
-      const result = await buildNativeGame(config, join(temp, `out-${guard}`), { backend: "runtime" });
+      const result = await buildGame(config, join(temp, `out-${guard}`));
       return result.verification!.find(item => item.operation === "tap")!;
     };
     // A u8 field ranges over 0..255: atMost(255) always holds, atMost(254) does not; the add stays in range either way.
@@ -224,20 +224,14 @@ test("the verifier takes a u8 field over its range", async () => {
   }
 });
 
-test("the native reference backend lays a class out in bytes and takes device id guards", async () => {
-  const temp = await mkdtemp(join(tmpdir(), "tet-layout-native-"));
+test("the build lays a class out in bytes, in name order, and prints it", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "tet-layout-widths-"));
   try {
-    const result = await buildNativeGame(join(here, "../../native/widths/tsconfig.json"), temp, { timeoutMs: 0 });
+    const result = await buildGame(join(here, "../../games/widths/tsconfig.json"), temp, { timeoutMs: 0 });
     assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
-    const header = await readFile(result.files[0], "utf8");
-    assert.match(header, /inline constexpr std::size_t state_bytes = 19;/);
-    // Fields in name order, as the build sorts them: host, large, medium, owner, small.
-    assert.match(header, /\{\.offset = 0u, \.width = 6u\}, \/\/ host\n {4}\{\.offset = 6u, \.width = 4u\}, \/\/ large\n {4}\{\.offset = 10u, \.width = 2u\}, \/\/ medium\n {4}\{\.offset = 12u, \.width = 6u\}, \/\/ owner\n {4}\{\.offset = 18u, \.width = 1u\}, \/\/ small/);
-    assert.match(header, /using GameDefinition = Game<5, state_bytes>;/);
-    assert.match(header, /\.comparison = Compare::Equal, \.value = 0u, \.self = true\}/, "is(self.id)");
-    assert.match(header, /\.comparison = Compare::NotEqual, \.value = 0u, \.capture = 1u, \.element = 0u\}/, "isNot(input)");
-    assert.match(header, /\.update = Update::Set, \.value = 0u, \.self = true\}/, "set(self.id)");
-    assert.match(header, /\.codec = 4u/, "a device id field's codec");
+    // Fields in name order, as the build sorts them: host, large, medium, owner, small. bayou_js_tests' widths::run runs it.
+    assert.equal(result.layouts, ["class player: 19 of 256 B", "    0  6 B host", "    6  4 B large", "   10  2 B medium",
+      "   12  6 B owner", "   18  1 B small"].join("\n"));
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

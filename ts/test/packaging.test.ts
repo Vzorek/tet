@@ -6,19 +6,19 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Script, runInNewContext } from "node:vm";
 import { es5Violations, probeAdapter } from "../analysis/adapter-bundle.js";
-import { buildNativeGame, type NativeBuildOptions, type NativeBuildResult } from "../analysis/native-game.js";
+import { buildGame, type BuildOptions, type BuildResult } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { capacityProblems, encodeRuntimePackage, maxPackageSize, packageLimits, type RuntimePackage } from "../analysis/runtime-package.js";
 import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const imports = `import { definePackage, DeviceClass, object, local, global, environment, setup, event } from ${JSON.stringify(authoring)};\n`;
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-golden.hex", import.meta.url));
 
 type Files = Record<string, string>;
 
-async function project(files: Files, run: (build: (options?: NativeBuildOptions) => Promise<{
-  result: NativeBuildResult; output: string; report: string;
+async function project(files: Files, run: (build: (options?: BuildOptions) => Promise<{
+  result: BuildResult; output: string; report: string;
 }>, dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "tet-packaging-"));
   try {
@@ -34,7 +34,7 @@ async function project(files: Files, run: (build: (options?: NativeBuildOptions)
     let serial = 0;
     await run(async options => {
       const output = join(dir, `out-${++serial}`);
-      const result = await buildNativeGame(join(dir, "tsconfig.json"), output, { backend: "runtime", timeoutMs: 0, ...options });
+      const result = await buildGame(join(dir, "tsconfig.json"), output, { timeoutMs: 0, ...options });
       return { result, output, report: result.diagnostics.map(item => formatDiagnostic(item)).join("") };
     }, dir);
   } finally {
@@ -295,11 +295,11 @@ test("command-line device adapters cannot duplicate declared ones or name unknow
       [adapter("ghost", "generic"), /names unknown device class "ghost"/],
       [adapter("root", ""), /empty device type/],
     ] as const) {
-      const { result, report } = await build({ runtimePackage: { name: "t", revision: 1, adapters: [extra] } });
+      const { result, report } = await build({ package: { name: "t", revision: 1, adapters: [extra] } });
       assert.match(report, expected);
       assert.deepEqual(result.files, []);
     }
-    const { result, output, report } = await build({ runtimePackage: { name: "t", revision: 1, adapters: [adapter("root", "generic")] } });
+    const { result, output, report } = await build({ package: { name: "t", revision: 1, adapters: [adapter("root", "generic")] } });
     assert.ok(result.files.length, report);
     assert.deepEqual(decodeSetup(await readFile(join(output, "package.bin"))).adapters.map(item => [item.classIndex, item.deviceType]),
       [[0, "esp32-badge"], [0, "generic"], [1, "generic"]]);

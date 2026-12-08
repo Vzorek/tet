@@ -1,5 +1,5 @@
 import ts from "typescript";
-import type { NativeGame } from "./native-model.js";
+import type { GameModel } from "./game-model.js";
 import { timelineBudget, timelineEventBytes, timelineShare } from "./partial-frames.js";
 import type { ScopedRootVerification } from "./scoped-verification.js";
 
@@ -14,7 +14,7 @@ export const timelineCode = 1015;
  * bounded, whether the bounded total may overflow. A type of which even one event cannot fit is the frame check's
  * error (GAME1013, `frameProblems`). The bound is `once`'s analysis: proven at most once, or unbounded.
  */
-export function timelineDiagnostics(game: NativeGame, root: ScopedRootVerification | undefined): ts.Diagnostic[] {
+export function timelineDiagnostics(game: GameModel, root: ScopedRootVerification | undefined): ts.Diagnostic[] {
   const notes = game.package?.timelineEvents ?? [];
   if (notes.length === 0) return [];
   const out: ts.Diagnostic[] = [];

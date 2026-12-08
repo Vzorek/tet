@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // The board run's game (tet/docs/partial-root-games.md, step 10; tet/devices/semaphore/partial_bench_test.py): a partial-root package of
 // execution ABI 2 whose panel and referee have device adapters for the bench console's device type, `semaphore`, and
 // whose sensor has none, so a device assigned it stops with Error::Setup.
-const project = fileURLToPath(new URL("../../native/partial-bench/tsconfig.json", import.meta.url));
+const project = fileURLToPath(new URL("../../games/partial-bench/tsconfig.json", import.meta.url));
 
 test("partial-bench builds as a partial-root ABI 2 package with console device adapters for the panel and the referee", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-bench-"));
   try {
-    const result = await buildNativeGame(project, dir, { backend: "runtime" });
+    const result = await buildGame(project, dir);
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-panel-semaphore.js",
       "adapter-referee-semaphore.js", "adapter-sensor-generic.js", "class-1.js", "class-2.js", "class-3.js",

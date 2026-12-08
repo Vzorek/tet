@@ -2,9 +2,9 @@ import ts from "typescript";
 import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
 import {
-  operationPredicates, type Action, type Capture, type NativeGame, type Operand, type Operation, type Predicate,
+  operationPredicates, type Action, type Capture, type GameModel, type Operand, type Operation, type Predicate,
   type RootTimelineEvent, type RootRequest, type Target,
-} from "./native-model.js";
+} from "./game-model.js";
 
 /**
  * What runs an operation: a device event, the root class's own event (an organizer input), a root request rule, or a
@@ -12,9 +12,9 @@ import {
  */
 export type ScopedRole = "event" | "root-event" | "request" | "reaction";
 
-/** These results describe the bounded native IR, not arbitrary TypeScript or reachable game states. */
+/** These results describe the bounded game model, not arbitrary TypeScript or reachable game states. */
 export interface ScopedOperationVerification {
-  readonly scope: "bounded-native-scalar-state";
+  readonly scope: "bounded-scalar-state";
   deviceClass: string;
   operation: string;
   role: ScopedRole;
@@ -130,7 +130,7 @@ function boundedExpression(expression: Expr, memo = new Map<Expr, number>()): nu
   let count = 1;
   for (const child of children) {
     count += boundedExpression(child, memo);
-    if (count > 50_000) throw new Unsupported("Native semantic expression exceeds the analysis complexity budget");
+    if (count > 50_000) throw new Unsupported("Semantic expression exceeds the analysis complexity budget");
   }
   memo.set(expression, count);
   return count;
@@ -141,7 +141,7 @@ function withinBudget(expressions: readonly Expr[]): void {
   const memo = new Map<Expr, number>();
   for (const expression of expressions) {
     complexity += boundedExpression(expression, memo);
-    if (complexity > 20_000) throw new Unsupported("Native semantic model exceeds the analysis complexity budget");
+    if (complexity > 20_000) throw new Unsupported("Semantic model exceeds the analysis complexity budget");
   }
 }
 
@@ -173,11 +173,11 @@ interface Input {
   operation?: Operation;
 }
 
-function isRootClass(game: NativeGame): boolean {
+function isRootClass(game: GameModel): boolean {
   return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.timelineEvents?.length);
 }
 
-function inputsOf(game: NativeGame, catalog: Catalog): Input[] {
+function inputsOf(game: GameModel, catalog: Catalog): Input[] {
   const root = isRootClass(game);
   return [
     ...game.operations.map((operation): Input => ({
@@ -220,7 +220,7 @@ class Space {
 }
 
 /** The class's scalar state; info fields are immutable, so they never grow. */
-function stateVars(game: NativeGame, space: Space, prefix = "s"): Expr[] {
+function stateVars(game: GameModel, space: Space, prefix = "s"): Expr[] {
   return game.fields.map((item, index) =>
     space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], item.section !== "info"));
 }
@@ -235,7 +235,7 @@ function stateVars(game: NativeGame, space: Space, prefix = "s"): Expr[] {
  */
 type Reserve = { out: (Expr | undefined)[]; in: (Expr | undefined)[] };
 
-function reserveVars(game: NativeGame, space: Space, state: readonly Expr[]): Reserve {
+function reserveVars(game: GameModel, space: Space, state: readonly Expr[]): Reserve {
   const reserve: Reserve = { out: [], in: [] };
   for (const part of game.transactions ?? []) {
     for (const leg of part.legs) {
@@ -256,7 +256,7 @@ function reserveVars(game: NativeGame, space: Space, state: readonly Expr[]): Re
  * One input's recorded values: inputs over their declared ranges, recorded reads over the read field's declared range
  * (never a value assumed from the field itself), and the recorded game time over u32. All are fixed for the input.
  */
-function captureVars(game: NativeGame, input: Input, space: Space, prefix: string, catalog: Catalog): Map<string, Expr> {
+function captureVars(game: GameModel, input: Input, space: Space, prefix: string, catalog: Catalog): Map<string, Expr> {
   const values = new Map<string, Expr>();
   const widened = input.consumes !== undefined && isWidened(catalog, input.consumes);
   let index = 0;
@@ -296,7 +296,7 @@ function captureVars(game: NativeGame, input: Input, space: Space, prefix: strin
  */
 class Lvars {
   private readonly vars = new Map<string, { value: Expr; low: number; high: number }>();
-  constructor(private readonly space: Space, private readonly prefix: string, private readonly game: NativeGame,
+  constructor(private readonly space: Space, private readonly prefix: string, private readonly game: GameModel,
     private readonly catalog: Catalog) {}
 
   private variable(key: string, low: number, high: number): Expr {
@@ -337,12 +337,12 @@ function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr
   if (item.container) throw new Unsupported("A container element is not modeled");
   if (item.capture) {
     const value = values.get(`${item.capture}:${item.element ?? 0}`);
-    if (!value) throw new Unsupported("Unknown native capture operand");
+    if (!value) throw new Unsupported("Unknown capture operand");
     return value;
   }
   if (item.valueField) {
     const value = state[item.valueField - 1];
-    if (!value) throw new Unsupported("Unknown native field operand");
+    if (!value) throw new Unsupported("Unknown field operand");
     return value;
   }
   if (item.self || item.counterpart) {
@@ -358,7 +358,7 @@ function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr
  * variable with `atLeast` only, since only a lower bound on a growing value stays true. Without `lvars` (a replayed device event
  * of a game with a full root) an LVar threshold is unsupported.
  */
-function guardOf(game: NativeGame, predicates: readonly (Predicate | undefined)[], values: Map<string, Expr>,
+function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[], values: Map<string, Expr>,
   state: readonly Expr[], lvars?: Lvars): Expr {
   return and(...predicates.map(predicate => {
     if (predicate?.source === "time") {
@@ -424,7 +424,7 @@ type Output = { key: string; holds: Expr };
  * Every operand reads `initial`, the state before the event (atomic events); writes apply in order.
  * Contributions, requests and timeline events change no modeled field; what they send is collected in `outputs`.
  */
-function actionsOf(game: NativeGame, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
+function actionsOf(game: GameModel, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
   reserve: Reserve = { out: [], in: [] }) {
   const state = [...initial];
   const valid: Expr[] = [];
@@ -437,7 +437,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
   for (const item of items) {
     if (item.kind === "contribute") {
       const target = game.targets[item.code - 1];
-      if (!target) throw new Unsupported("Unknown native contribution target");
+      if (!target) throw new Unsupported("Unknown contribution target");
       const value = operand(item, initial, values);
       if (item.slot) operand(item.slot, initial, values);
       // LVar components and local monotonic words are not modeled fields; a Max's reads rely on its range.
@@ -461,7 +461,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
       continue;
     }
     const index = item.code - 1;
-    if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable native action target");
+    if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable action target");
     const value = operand(item, initial, values);
     const before = state[index];
     switch (item.kind) {
@@ -494,7 +494,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
         state[index] = choose(bin("ge", added, max), max, added);
         break;
       }
-      default: throw new Unsupported("Unsupported native action kind");
+      default: throw new Unsupported("Unsupported action kind");
     }
     boundedExpression(state[index]);
   }
@@ -508,7 +508,7 @@ function actionsOf(game: NativeGame, items: readonly Action[], values: Map<strin
 }
 
 /** The keys an action list sends to, read without modeling it. */
-function outputKeys(game: NativeGame, items: readonly Action[]): string[] {
+function outputKeys(game: GameModel, items: readonly Action[]): string[] {
   return [...new Set(items.flatMap(item => {
     if (item.kind === "send") return [`request:${item.code}`];
     if (item.kind === "push") return [`push:${item.code}`];
@@ -545,7 +545,7 @@ function seedSafe(result: VerificationResult, random: boolean): VerificationResu
 }
 const usesRandom = (inputs: readonly Input[]) => inputs.some(input => input.captures.some(capture => !capture.payloadWord));
 
-export function scopedModel(game: NativeGame, operation: Operation, catalog: Catalog = catalogOf([game])) {
+export function scopedModel(game: GameModel, operation: Operation, catalog: Catalog = catalogOf([game])) {
   const fields: Record<string, "int" | "bool"> = {};
   const domain: Expr[] = [];
   const initial = game.fields.map((item, index) => {
@@ -636,17 +636,17 @@ export function scopedModel(game: NativeGame, operation: Operation, catalog: Cat
   return { model, guard: own.guard, elisionInvariant };
 }
 
-function catalogOf(classes: readonly NativeGame[], widened: Catalog["widened"] = "all"): Catalog {
+function catalogOf(classes: readonly GameModel[], widened: Catalog["widened"] = "all"): Catalog {
   const requests = new Map(classes.flatMap(game => game.requests ?? []).map(request => [request.code, request]));
   const timelineEvents = new Map((classes.find(game => game.package?.timelineEvents)?.package?.timelineEvents ?? [])
     .map(note => [note.code, note]));
   return { requests, timelineEvents, widened };
 }
 
-function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedOperationVerification {
-  const unavailable = unknown("The native model does not establish this property");
+function emptyResult(game: GameModel, input: Input, replayed: boolean): ScopedOperationVerification {
+  const unavailable = unknown("The game model does not establish this property");
   return {
-    scope: "bounded-native-scalar-state",
+    scope: "bounded-scalar-state",
     deviceClass: game.classInfo?.name ?? "game", operation: input.name, role: input.role, replayed,
     predicateMonotonicity: unavailable, invariantPreservation: unavailable,
     preconditionStability: unavailable, commutativity: unavailable,
@@ -657,7 +657,7 @@ function emptyResult(game: NativeGame, input: Input, replayed: boolean): ScopedO
 }
 
 /** A device event of a game with a full root: replayed against concurrent operations, as before games with a partial root. */
-async function verifyReplayed(game: NativeGame, operation: Operation, result: ScopedOperationVerification,
+async function verifyReplayed(game: GameModel, operation: Operation, result: ScopedOperationVerification,
   catalog: Catalog, options: VerificationOptions): Promise<void> {
   const { model, guard, elisionInvariant } = scopedModel(game, operation, catalog);
   result.predicateMonotonicity = await verify({ model, property: "predicate-monotonicity", predicate: guard }, options);
@@ -686,7 +686,7 @@ async function verifyReplayed(game: NativeGame, operation: Operation, result: Sc
  * event or request rule. Bounds, overflow and all-or-nothing execution as for replayed events; LVar reads are
  * variables over their ranges; recorded reads are fixed inputs over the read field's range.
  */
-async function verifySingleWriter(game: NativeGame, input: Input, result: ScopedOperationVerification,
+async function verifySingleWriter(game: GameModel, input: Input, result: ScopedOperationVerification,
   catalog: Catalog, options: VerificationOptions): Promise<void> {
   const space = new Space();
   const state = stateVars(game, space);
@@ -714,7 +714,7 @@ async function verifySingleWriter(game: NativeGame, input: Input, result: Scoped
  * Whether each input's outputs stay in their declared ranges, reading the catalog's widened keys over u32. In a game with a full root, an
  * event may also send from its merge, which runs when its guard fails.
  */
-async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, catalog: Catalog,
+async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, catalog: Catalog,
   options: VerificationOptions): Promise<Map<string, VerificationResult>> {
   const paths = [input.apply, ...replayed && input.reconcile ? [input.reconcile] : []];
   const keys = [...new Set(paths.flatMap(items => outputKeys(game, items)))];
@@ -750,7 +750,7 @@ async function verifyOutputs(game: NativeGame, input: Input, replayed: boolean, 
  * (reading every value whose senders are not yet proven over u32); then each input is verified with the proven
  * values narrowed to their ranges. Then the root class's `once` timeline events and field reports.
  */
-export async function verifyScopedPackage(classes: readonly NativeGame[], options: VerificationOptions = {}): Promise<ScopedPackageVerification> {
+export async function verifyScopedPackage(classes: readonly GameModel[], options: VerificationOptions = {}): Promise<ScopedPackageVerification> {
   options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
   const open = catalogOf(classes);
   const plans = classes.map(game => {
@@ -826,7 +826,7 @@ export async function verifyScopedPackage(classes: readonly NativeGame[], option
   return { classes: verified, ...(root ? { root } : {}) };
 }
 
-export async function verifyScopedGame(game: NativeGame, options: VerificationOptions = {}): Promise<ScopedOperationVerification[]> {
+export async function verifyScopedGame(game: GameModel, options: VerificationOptions = {}): Promise<ScopedOperationVerification[]> {
   return (await verifyScopedPackage([game], options)).classes[0];
 }
 
@@ -840,7 +840,7 @@ type Fires = (index: number, lowered: { guard: Expr; valid: Expr; state: readonl
  * data and LVars, no input that leaves its own event unfired makes j fire for the same data and LVars. The universal
  * C is instantiated at the conclusion's data, which only weakens the premise.
  */
-async function atMostOnce(game: NativeGame, inputs: readonly Input[], candidates: readonly number[], fires: Fires,
+async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates: readonly number[], fires: Fires,
   catalog: Catalog, options: VerificationOptions, what: string): Promise<VerificationResult> {
   const results: VerificationResult[] = [];
   const lower = (index: number, values: Map<string, Expr>, state: readonly Expr[], lvars: Lvars) => {
@@ -886,7 +886,7 @@ async function atMostOnce(game: NativeGame, inputs: readonly Input[], candidates
 }
 
 /** Whether each timeline event is emitted at most once, and per-field reports, over the root's events and request rules. */
-async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Catalog, options: VerificationOptions): Promise<ScopedRootVerification> {
+async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catalog, options: VerificationOptions): Promise<ScopedRootVerification> {
   const inputs = all.filter(input => input.role === "root-event" || input.role === "request");
   const random = usesRandom(inputs);
   const timelineEvents: ScopedTimelineEventVerification[] = [];
@@ -928,7 +928,7 @@ async function verifyRoot(game: NativeGame, all: readonly Input[], catalog: Cata
 }
 
 /** Only eliminate a universally true predicate. Never promote authorization or scalar effects to a ledger contribution. */
-export function applyScopedVerification(game: NativeGame, results: ScopedOperationVerification[], diagnostics: ts.Diagnostic[]): void {
+export function applyScopedVerification(game: GameModel, results: ScopedOperationVerification[], diagnostics: ts.Diagnostic[]): void {
   for (const [index, operation] of game.operations.entries()) {
     const result = results[index];
     const node = operation.sourceNode;
@@ -950,14 +950,14 @@ export function applyScopedVerification(game: NativeGame, results: ScopedOperati
       file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME",
       category: ts.DiagnosticCategory.Warning, code: proof.status === "disproven" ? 1001 : 1003,
       messageText: `${operation.name} -> ${operation.name}Dependency: ${proof.status === "disproven"
-        ? `A concurrent operation can invalidate the effective precondition in the bounded native model. Counterexample: ${JSON.stringify(proof.counterexample)}`
+        ? `A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: ${JSON.stringify(proof.counterexample)}`
         : `Precondition stability is unverified. ${proof.reason}`}`,
     });
   }
 }
 
 /** A `once` timeline event the verifier did not prove is an error at its declaration (GAME1012). */
-export function applyRootVerification(game: NativeGame, root: ScopedRootVerification | undefined, diagnostics: ts.Diagnostic[]): void {
+export function applyRootVerification(game: GameModel, root: ScopedRootVerification | undefined, diagnostics: ts.Diagnostic[]): void {
   for (const result of root?.timelineEvents ?? []) {
     if (!result.declaredOnce || result.once.status === "proven") continue;
     const node = game.package?.timelineEvents?.find(item => item.name === result.timelineEvent)?.sourceNode;

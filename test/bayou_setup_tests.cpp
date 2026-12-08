@@ -46,6 +46,31 @@ constexpr bool resolves_known_values() {
 
 static_assert(resolves_known_values());
 
+// An event's random draws (tet/docs/game-build.md): fixed vectors, as the key order and the mixing must stay the same for
+// a history to replay.
+constexpr bayou::ExecutionContext draw{.id = {.origin = 1, .sequence = 1}, .timestamp = 7, .epoch = 42, .origin_identity = 102};
+constexpr std::uint32_t drawn(std::uint32_t event, std::uint32_t capture, std::uint32_t element, std::uint32_t min,
+                              std::uint32_t max, bayou::ExecutionContext at = draw) {
+    return bayou::detail::bounded_capture(bayou::detail::capture_word(at, event, capture, element), min, max);
+}
+static_assert(drawn(10, 12, 0, 0, max_word) == 0xff3e2d3eu);
+static_assert(drawn(11, 12, 0, 0, max_word) == 0x888758f0u);
+static_assert(drawn(10, 22, 0, 10, 20) == 10 && drawn(10, 22, 1, 10, 20) == 11 && drawn(10, 22, 2, 10, 20) == 14);
+static_assert(drawn(10, 32, 0, 1, 1) == 1);
+static_assert(bayou::detail::bounded_capture(0, 0, max_word) == 0);
+static_assert(bayou::detail::bounded_capture(max_word, 0, max_word) == max_word);
+static_assert(bayou::detail::bounded_capture(max_word, 3, 5) == 5);
+// The clock and the replay reason leave a draw unchanged; the sequence, the epoch and the origin change it.
+static_assert(drawn(10, 12, 0, 0, max_word, {.id = {.origin = 0, .sequence = 1}, .timestamp = 300, .late = true,
+                                             .reason = bayou::Reason::Late, .epoch = 42, .origin_identity = 102}) ==
+              drawn(10, 12, 0, 0, max_word));
+static_assert(drawn(10, 12, 0, 0, max_word, {.id = {.origin = 1, .sequence = 2}, .epoch = 42, .origin_identity = 102}) !=
+              drawn(10, 12, 0, 0, max_word));
+static_assert(drawn(10, 12, 0, 0, max_word, {.id = {.origin = 1, .sequence = 1}, .epoch = 43, .origin_identity = 102}) !=
+              drawn(10, 12, 0, 0, max_word));
+static_assert(drawn(10, 12, 0, 0, max_word, {.id = {.origin = 1, .sequence = 1}, .epoch = 42, .origin_identity = 103}) !=
+              drawn(10, 12, 0, 0, max_word));
+
 void stable_random_identity() {
     constexpr std::array reordered{fields[3], fields[1], fields[0], fields[4], fields[2]};
     std::array<std::uint32_t, reordered.size()> values{};

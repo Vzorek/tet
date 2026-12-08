@@ -3,8 +3,8 @@ import ts from "typescript";
 export type FieldScope = "local" | "neighborhood" | "global" | "environment";
 export type Initializer =
   | { kind: "literal"; value: number }
-  /** `key` is the stable setup key; `index` is the reference backend's sorted position. */
-  | { kind: "bundle"; key: number; name: string; index: number }
+  /** `key` is the stable setup key. */
+  | { kind: "bundle"; key: number; name: string }
   | { kind: "random"; min: number; max: number };
 export type FieldMetadata = {
   scope?: FieldScope;
@@ -235,7 +235,7 @@ export interface PackageMetadata {
   /**
    * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
    * (tet/docs/partial-root-games.md#1-authoring-api). Until the partial-root runtime replaces solo mode, the package's root byte
-   * still follows `NativeGame.requiredRoot`.
+   * still follows `GameModel.requiredRoot`.
    */
   kind?: "partial" | "full";
   /** Timeline event types of the root class, by code. */
@@ -250,15 +250,12 @@ export interface GuestClass {
   node: ts.Node;
 }
 export type RemoteReconciliation = "never" | "always";
-export interface NativeGame {
+export interface GameModel {
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;
   /** A host class's `provisions(guest)` calls: the guest class (by index) it gives a card no setup row names. */
   provisions?: { guest: number; node: ts.Node }[];
   classInfo?: { name: string; code: number; singleton: boolean };
-  legacyObject?: true;
-  /** Sorted setup key names; positions are the native reference backend's keys. */
-  bundleKeys?: string[];
   /** Stable setup keys this class's setup row must contain, ascending. */
   requiredKeys?: number[];
   package?: PackageMetadata;
@@ -286,7 +283,7 @@ export class InvalidDefinition extends Error {
 /** Action kinds that write a container. */
 export const containerActions: readonly Action["kind"][] = ["append", "pop", "clear", "put"];
 
-export function operationPredicates(game: NativeGame, operation: Operation): Predicate[] {
+export function operationPredicates(game: GameModel, operation: Operation): Predicate[] {
   return (operation.predicates ?? (operation.predicate ? [operation.predicate] : []))
     .map(index => game.predicates[index - 1]);
 }

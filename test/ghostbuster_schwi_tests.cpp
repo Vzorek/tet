@@ -1,4 +1,4 @@
-// GhostBuster (ts/native/ghostbuster, tet/docs/ghostbuster-game.md) through Node over the Schwi radio, in
+// GhostBuster (ts/games/ghostbuster, tet/docs/ghostbuster-game.md) through Node over the Schwi radio, in
 // the default mode, the full root playing the rule-less organizer. One device of each class: a charger refills a pack at touch, a beam
 // leaves a ghost untouched, an angry ghost drains a pack in reach and an artefact near it, a beaming pack charges an
 // artefact whose rate its buttons raised, and drains a portal, ten times faster while a charger's button is held,

@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { buildNativeGame } from "../analysis/native-game.js";
+import { buildGame } from "../analysis/game-build.js";
 import { deviceLimitProblems } from "../analysis/device-limits.js";
 import { verifyScopedGame } from "../analysis/scoped-verification.js";
-import type { NativeGame, Operation } from "../analysis/native-model.js";
+import type { GameModel, Operation } from "../analysis/game-model.js";
 
-const authoring = fileURLToPath(new URL("../../native/authoring.js", import.meta.url));
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const message = (d: ts.Diagnostic) => ts.flattenDiagnosticMessageText(d.messageText, "\n");
 const errors = (diagnostics: readonly ts.Diagnostic[]) => diagnostics
   .filter(d => d.category === ts.DiagnosticCategory.Error).map(message);
@@ -31,13 +31,13 @@ const ring = player.state.rings.add(1);
 `;
 const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
 
-async function buildErrors(body: string, options: Parameters<typeof buildNativeGame>[2] = {}): Promise<string> {
+async function buildErrors(body: string, options: Parameters<typeof buildGame>[2] = {}): Promise<string> {
   return scratch(`${header}${body}${footer}`, async (project, dir) =>
-    errors((await buildNativeGame(project, join(dir, "out"), { backend: "runtime", ...options })).diagnostics).join("\n"));
+    errors((await buildGame(project, join(dir, "out"), { ...options })).diagnostics).join("\n"));
 }
 
 /** A class with a due-time field (code 2) and a scheduled `ring` that the `arm` event schedules. */
-function scheduled(predicates: NativeGame["predicates"], operations: Operation[]): NativeGame {
+function scheduled(predicates: GameModel["predicates"], operations: Operation[]): GameModel {
   return { classInfo: { name: "player", code: 1, singleton: false },
     fields: [{ name: "rings", section: "state", value: 0, min: 0, max: 9 },
       { name: "ring__due", section: "state", value: 0, min: 0, max: 0xffff_ffff }],
@@ -47,8 +47,8 @@ function scheduled(predicates: NativeGame["predicates"], operations: Operation[]
 test("the schedule example builds; scheduled events read a mutable due time and are never proven stable", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-schedule-example-"));
   try {
-    const project = fileURLToPath(new URL("../../native/schedule/tsconfig.json", import.meta.url));
-    const result = await buildNativeGame(project, output, { backend: "runtime", timeoutMs: 2000 });
+    const project = fileURLToPath(new URL("../../games/schedule/tsconfig.json", import.meta.url));
+    const result = await buildGame(project, output, { timeoutMs: 2000 });
     assert.deepEqual(errors(result.diagnostics), []);
     for (const name of ["ring", "tick"]) {
       const verification = result.verification?.find(item => item.operation === name);
@@ -147,16 +147,14 @@ player.registerEvent("ring", pins, due(), ring, ring);
   assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
 player.registerEvent("ring", all(due(), due()), ring, ring);
 `), /An event uses due\(\) at most once/);
-  // A self-scheduling event and a cancel build; the reference backend has no recorded time.
+  // A self-scheduling event and a cancel build.
   await scratch(`${header}player.registerEvent("tick", due(), sequence(ring, player.schedule("tick", seconds(1))), ring);
 player.registerEvent("stop", player.state.rings.atLeast(0), player.cancel("tick"), ring);
 ${footer}`, async (project, dir) => {
-    const runtime = await buildNativeGame(project, join(dir, "runtime"), { backend: "runtime" });
+    const runtime = await buildGame(project, join(dir, "runtime"));
     assert.deepEqual(errors(runtime.diagnostics), []);
     const logic = await readFile(join(dir, "runtime", "class-1.js"), "utf8");
     assert.match(logic, /n\.set\(1, 0\);\n {8}n\.add\(0, 1\);\n {8}n\.set\(1, n\.eventTime\(\)\); n\.add\(1, 1000\);/);
-    const reference = await buildNativeGame(project, join(dir, "native"));
-    assert.match(errors(reference.diagnostics).join("\n"), /tick: timers and ticks require the runtime backend/);
   });
 });
 
@@ -179,60 +177,60 @@ player.registerEvent("add", player.state.n.atLeast(0), player.state.n.add(1));
 
   // Not pausable by default: no pause byte, and stable events are allowed.
   await scratch(`${stable}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.deepEqual(errors(result.diagnostics), []);
     assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 0);
   });
   await scratch(`${stable}export default definePackage({ allowPause: false, classes: [player] });\n`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.deepEqual(errors(result.diagnostics), []);
   });
 
   await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
     async (project, dir) => {
-      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      const result = await buildGame(project, join(dir, "out"));
       assert.deepEqual(errors(result.diagnostics), []);
       assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
       // A pausable game may run merges under a partial root, so the merge-never-runs warning does not apply.
       assert.equal(result.diagnostics.some(d => d.code === 1006), false);
-      const conflict = await buildNativeGame(project, join(dir, "conflict"), { backend: "runtime",
-        runtimePackage: { name: "x", revision: 1, allowPause: false } });
+      const conflict = await buildGame(project, join(dir, "conflict"), {
+        package: { name: "x", revision: 1, allowPause: false } });
       assert.match(errors(conflict.diagnostics).join("\n"), /declares allowPause true but the build asks for false/);
     });
 
   // Pausable through the build options, as the CLI's --allow-pause --paused-events discard.
   await scratch(`${counted}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime",
-      runtimePackage: { name: "x", revision: 1, allowPause: true, pausedEvents: "discard" } });
+    const result = await buildGame(project, join(dir, "out"), {
+      package: { name: "x", revision: 1, allowPause: true, pausedEvents: "discard" } });
     assert.deepEqual(errors(result.diagnostics), []);
     assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
-    const missing = await buildNativeGame(project, join(dir, "missing"), { backend: "runtime",
-      runtimePackage: { name: "x", revision: 1, allowPause: true } });
+    const missing = await buildGame(project, join(dir, "missing"), {
+      package: { name: "x", revision: 1, allowPause: true } });
     assert.match(errors(missing.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
   });
 
   // allowPause without the discard policy, and a policy without allowPause, are build errors.
   await scratch(`${counted}export default definePackage({ allowPause: true, classes: [player] });\n`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
     assert.deepEqual(result.files, []);
   });
   await scratch(`${counted}export default definePackage({ pausedEvents: "discard", classes: [player] });\n`, async (project, dir) => {
-    const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+    const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /pausedEvents applies only to a pausable game/);
   });
 
   // Stable events are refused only when the game is pausable.
   await scratch(`${stable}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
     async (project, dir) => {
-      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      const result = await buildGame(project, join(dir, "out"));
       assert.match(errors(result.diagnostics).join("\n"), /see: a pausable game cannot have stable events/);
     });
 
   // The keep policy is gone.
   await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "keep", classes: [player] });\n`,
     async (project, dir) => {
-      const result = await buildNativeGame(project, join(dir, "out"), { backend: "runtime" });
+      const result = await buildGame(project, join(dir, "out"));
       assert.match([...errors(result.diagnostics)].join("\n"), /pausedEvents must be discard|not assignable/);
     });
 });

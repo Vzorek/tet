@@ -3,6 +3,7 @@
 
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/game/random.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/device_view.hpp"
 #include "bricks/tet/partial/local_play.hpp"
@@ -626,6 +627,76 @@ void global_device() {
 }
 
 /**
+ * Random captures on `LocalPlay` (tet/docs/game-build.md): `hit` draws a damage of 5 to 20 and a list of three loot
+ * values of 1 to 10, and stores the damage and the list's first and last elements. Each draw is `capture_word` keyed by
+ * the run, the device, the event's sequence, the capture and the element, so a restart replays the same values.
+ */
+void random_draws() {
+    namespace partial = bricks::tet::partial;
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(true, 1, 2);
+            n.field([0, 0, 255, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
+            n.field([1, 0, 255, 0, 0, 0, 65538, 0, 0, 1, 1, 1]);
+            n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 1, 1, 2]);
+            n.event(1, true, 0, 255, 0, 255, 0);
+            n.captureDefinition(1, 1, 5, 20, 1, 0);
+            n.captureDefinition(1, 2, 1, 10, 3, 0);
+            n.install(function(event, phase) {
+                if (phase === 0) return true;
+                n.set(0, n.capture(1, 0)); n.set(1, n.capture(2, 0)); n.set(2, n.capture(2, 2));
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const std::string adapter = R"(
+        (function(n) {
+            n.adapter(function(event) { return event === "hit" ? [1] : []; });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    enum Word : std::size_t { Damage, FirstLoot, LastLoot };
+    constexpr std::uint32_t run = 5;
+    constexpr bricks::tet::DeviceId owner = 0x02'00'00'00'12'34;
+    // The draw of `element` of capture `code` in the event with `sequence`, as LocalPlay keys it.
+    const auto drawn = [](std::uint32_t sequence, std::uint32_t code, std::uint32_t element, std::uint32_t min,
+                          std::uint32_t max) {
+        const bayou::ExecutionContext context{.id = {.origin = static_cast<bayou::Origin>(owner), .sequence = sequence},
+                                              .epoch = run,
+                                              .origin_identity = owner,
+                                              .owner_identity = owner};
+        return bayou::detail::bounded_capture(bayou::detail::capture_word(context, 1, code, element), min, max);
+    };
+
+    Game game(logic, adapter);
+    esp_partition_t flash(16 * 4096);
+    bricks::tet::DeviceJournal journal(&flash);
+    require(journal.start_run(Bytes{1}));
+    const Alone alone;
+    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+    partial::Outbox outbox;
+    partial::LocalPlay play(game, journal, carrier, outbox);
+    play.open(run, owner);
+    const auto at = [](std::uint64_t now) {
+        return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
+    };
+    const auto holds = [&](std::uint32_t sequence) {
+        return play.value(Damage) == drawn(sequence, 1, 0, 5, 20) &&
+               play.value(FirstLoot) == drawn(sequence, 2, 0, 1, 10) &&
+               play.value(LastLoot) == drawn(sequence, 2, 2, 1, 10);
+    };
+
+    require(play.input("hit", at(1)) == partial::LocalPlay::Result::Applied && holds(1));
+    require(play.value(Damage) >= 5 && play.value(Damage) <= 20 && play.value(LastLoot) >= 1 &&
+            play.value(LastLoot) <= 10);
+    require(play.input("hit", at(2)) == partial::LocalPlay::Result::Applied && holds(2));
+
+    // The next event draws anew; a restart replays both events' draws.
+    require(drawn(1, 1, 0, 5, 20) != drawn(2, 1, 0, 5, 20) || drawn(1, 2, 2, 1, 10) != drawn(2, 2, 2, 1, 10));
+    play.open(run, owner);
+    require(play.sequence() == 3 && holds(2));
+}
+
+/**
  * The full-root class of `views`: local `ecto` (a u16), global `score` (at most 3) and `late`. `bust` reads the
  * singleton's `lights` with `observe.global`, guarded on it, and adds to ecto and score; `copy`, guarded on score, sets
  * late to score and adds to score and ecto; the `drain` tick adds to ecto and late every second. Its reaction to
@@ -911,6 +982,7 @@ int main(int argc, char** argv) {
     clamps();
     containers();
     global_device();
+    random_draws();
     views();
     judged();
     root_views();
