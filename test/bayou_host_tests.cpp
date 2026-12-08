@@ -456,7 +456,7 @@ void card_moves_between_hosts(Field& field) {
     field.settle();
     const auto* view = field.view(card.id());
     require(view && view->class_index == truck_class && view->admitted == 4);
-    require(view->views->actual() == visit.slot.state && view->views->should() == visit.slot.state);
+    require(view->view->actual() == visit.slot.state);
     require(field.a().partial()->records().acked() == field.a().partial()->records().made());
 }
 
@@ -476,7 +476,7 @@ void host_dies_before_its_record(Field& field) {
     field.reboot_a();
     require(field.visit(field.a(), card, "inspect").number == 3);
     field.settle();
-    const auto& actual = field.view(card.id())->views->actual();
+    const auto& actual = field.view(card.id())->view->actual();
     require(field.view(card.id())->admitted == 3 && actual[Truck::cargo] == 2 && at(actual, Truck::visits) == 1);
 }
 
@@ -736,7 +736,7 @@ void the_host_enters_and_leaves(Field& field) {
 
     field.settle();
     const auto state = field.a().partial()->local()->state();
-    require(field.root().partial()->views()->device(a_mac)->views->actual() == state);
+    require(field.root().partial()->views()->device(a_mac)->view->actual() == state);
     field.reboot_a();
     require(field.a().partial()->local()->state() == state);
 }
@@ -754,7 +754,7 @@ void truck_reads_its_box(Field& field) {
     const auto visit = field.visit(field.a(), card, "inspect");
     require(visit.outcome == Outcome::Committed && visit.slot.state[Truck::watched] == 4);
     field.settle();
-    require(field.view(card.id())->views->actual() == visit.slot.state);
+    require(field.view(card.id())->view->actual() == visit.slot.state);
 }
 
 /**
@@ -781,9 +781,9 @@ void transactions_within_a_visit(Field& field) {
 
     field.settle();
     const auto& views = *field.root().partial()->views();
-    require(views.device(a_mac)->views->actual() == field.a().partial()->local()->state());
-    require(views.device(b_mac)->views->actual() == field.b().partial()->local()->state());
-    require(field.view(card.id())->views->actual() == visit.slot.state);
+    require(views.device(a_mac)->view->actual() == field.a().partial()->local()->state());
+    require(views.device(b_mac)->view->actual() == field.b().partial()->local()->state());
+    require(field.view(card.id())->view->actual() == visit.slot.state);
     const auto state = field.a().partial()->local()->state();
     field.reboot_a();
     require(field.a().partial()->local()->state() == state);
@@ -1108,17 +1108,17 @@ void cut_between_host_records(Field& field) {
         const std::vector written(after.begin() + static_cast<std::ptrdiff_t>(before), after.end());
         field.reboot_a();
         field.settle();
-        require(field.root().partial()->views()->device(a_mac)->views->actual() ==
+        require(field.root().partial()->views()->device(a_mac)->view->actual() ==
                 field.a().partial()->local()->state());
 
         if (written.empty() || std::ranges::find(written, Records::visit_kind) != written.end())
             continue;
 
         cut_short = true;
-        require(bought.state[Truck::wares] == 1 && field.view(card.id())->views->actual() != bought.state);
+        require(bought.state[Truck::wares] == 1 && field.view(card.id())->view->actual() != bought.state);
         const auto next = field.visit(field.b(), card, "inspect");
         field.settle();
-        require(field.view(card.id())->views->actual() == next.slot.state);
+        require(field.view(card.id())->view->actual() == next.slot.state);
     }
 
     require(cut_short);

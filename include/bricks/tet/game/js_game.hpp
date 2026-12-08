@@ -34,9 +34,9 @@ enum class PayloadMark : std::uint8_t { Event, TimelineEvent };
  * Rules never read it: a timed event records the game time once, and replay reads that record.
  */
 struct DeviceTime {
-    std::uint64_t now = 0;     ///< The device's local clock in ms, a hardware value.
-    std::uint32_t game = 0;    ///< Game time: how long the run has been running, by this device's timeline.
-    std::uint32_t session = 0; ///< The session clock in ms, which a pausable game's partial-root records hold.
+    std::uint64_t now = 0;  ///< The device's local clock in ms, a hardware value.
+    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this device's timeline.
+    std::uint32_t session = 0; ///< The session clock in ms, which `E` and `C` records hold (`partial::LocalRecords`).
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
@@ -222,16 +222,8 @@ class JsGame final {
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
 
     /// What `execute` runs: the guard, then the action; the guard alone (`Applied` when it holds, the state
-    /// unchanged); the action alone, as a responder runs its rule's action after it moved the legs; or the merge action
-    /// alone, as a full root's should view runs it when it drops an event's global writes.
-    enum class Phases : std::uint8_t { Both, Guard, Action, Merge };
-
-    /**
-     * Which writes a partial-root runtime action makes: all of them, all or nothing (`Whole`); its local writes, and its
-     * global writes only while all of them hold (`Split`); or, as a merge action, global writes alone (`Global`). See
-     * tet/docs/neighborhood-interactions.md#local-effects-are-final.
-     */
-    enum class Writes : std::uint8_t { Whole, Split, Global };
+    /// unchanged); or the action alone, as a responder runs its rule's action after it moved the legs.
+    enum class Phases : std::uint8_t { Both, Guard, Action };
 
     /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
     /// event's neighbor binding (`onEnter`, `onLeave`).
@@ -740,13 +732,13 @@ class JsGame final {
     }
 
     /**
-     * Every event records the session clock at its creation, so an authority can tell whether the run was paused then:
-     * in its payload after its inputs and its game time, or in the partial-root runtime the `E` and `C` records of
-     * `partial::LocalRecords` begin with it. Called once after loading, for pausable games.
+     * Every event of a Bayou history records the session clock at its creation, so an authority can tell whether the
+     * run was paused then, in its payload after its inputs and its game time. Called once after loading, for pausable
+     * games under `"always"`.
      * @throws std::runtime_error If an event leaves no room for it in its payload.
      */
     void record_creation() {
-        for (std::size_t i = 0; i < m_event_count && m_abi == bayou_abi; ++i) {
+        for (std::size_t i = 0; i < m_event_count; ++i) {
             if (m_events[i].entry == Entry::Event && 2 + values_bytes(m_events[i]) + 4 > device_limits::payload_bytes)
                 throw std::runtime_error("an event leaves no payload room for its creation time");
         }
@@ -1139,14 +1131,14 @@ class JsGame final {
      *
      * Random captures draw from `context` as in Bayou (owner identity and local sequence). LVar thresholds read
      * `reads`; requests, timeline events and LVar reads go to `effects` while the call runs (see `Effects`). A
-     * contribution changes the class's own component words in `state`, so it is journaled with the record. With
-     * `Writes::Split` (a device under a full root) a global write that breaks a bound drops the global writes alone,
-     * and the action still applies.
+     * contribution changes the class's own component words in `state`, so it is journaled with the record. All of the
+     * action's writes apply or none; a write clamps to its field's bounds (`clamps`,
+     * tet/docs/commitment-engine.md#on-the-device).
      * @throws std::runtime_error If this is not a partial-root runtime class, or the logic throws or times out; `state`
      * is then unchanged.
      */
     Outcome execute(State& state, const Call& call, const ExecutionContext& context, const Reads& reads,
-                    Effects& effects, Phases phases = Phases::Both, Writes writes = Writes::Whole) {
+                    Effects& effects, Phases phases = Phases::Both) {
         if (m_abi != partial_abi)
             throw std::runtime_error("not a partial-root runtime class");
 
@@ -1165,8 +1157,6 @@ class JsGame final {
         m_reads = &reads;
         m_effects = &effects;
         m_valid = true;
-        m_writes = writes;
-        m_global_failed = false;
         m_machine.resetWatchdog();
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
@@ -1180,40 +1170,21 @@ class JsGame final {
 
         m_mutable = true;
         ++m_logic_calls;
-        if (!m_handler->template call<bool>(code, phases == Phases::Merge ? 2 : 1) || !m_valid)
+        if (!m_handler->template call<bool>(code, 1) || !m_valid)
             return Outcome::Failed;
 
         // A field keeps the units and the room its open transactions reserve.
         for (std::size_t i = 0; i < m_field_count; ++i) {
             const auto& bounds = m_fields[i].field.bounds;
-
             const auto at = value(candidate, i);
 
-            if (detail::within_setup_bounds(at, bounds) && at - bounds.min >= outgoing(i) &&
-                bounds.max - at >= incoming(i))
-                continue;
-
-            if (writes != Writes::Split || m_fields[i].scope != FieldScope::Global)
+            if (!detail::within_setup_bounds(at, bounds) || at - bounds.min < outgoing(i) ||
+                bounds.max - at < incoming(i))
                 return Outcome::Failed;
-
-            m_global_failed = true;
-        }
-
-        // Split, its global writes failed: the global fields stay as they were.
-        if (m_global_failed) {
-            for (std::size_t i = 0; i < m_field_count; ++i) {
-                if (m_fields[i].scope == FieldScope::Global)
-                    assign(candidate, i, value(state, i));
-            }
         }
 
         state = candidate;
         return Outcome::Applied;
-    }
-
-    /// Whether the last `execute` with `Writes::Split` dropped its global writes, as one broke a bound.
-    bool global_failed() const {
-        return m_global_failed;
     }
 
   private:
@@ -1408,8 +1379,6 @@ class JsGame final {
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
-    Writes m_writes = Writes::Whole; ///< Which writes the running action makes.
-    bool m_global_failed = false;    ///< The running split action's global writes failed and are dropped.
     std::uint64_t m_logic_calls = 0;
 
     /// The JS string of `text`, a name with static storage, made the first time it is needed.
@@ -2042,23 +2011,18 @@ class JsGame final {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            if (amount > 0xffffffffu - old) {
-                fail(index);
-                return;
-            }
-
-            set(index, old + amount);
+            set(index, std::uint64_t{old} + amount);
         }));
         module.addExport("subtract", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
             const auto amount = word(value);
             const auto old = read(index);
-            if (amount > old) {
-                fail(index);
+            if (amount > old && !clamps(index)) {
+                m_valid = false;
                 return;
             }
 
-            set(index, old - amount);
+            set(index, amount > old ? 0 : old - amount);
         }));
         // Stops at the declared minimum: a result in the units open transactions reserve fails the action.
         module.addExport("subtractClamped", ff.newFunction([this](double code, double value) {
@@ -2546,23 +2510,19 @@ class JsGame final {
         if (!m_mutable || !m_state || index >= m_field_count || m_fields[index].readonly)
             throw std::runtime_error("field mutation outside action or immutable info");
 
-        const auto global = m_fields[index].scope == FieldScope::Global;
+        // A write clamps to its field's bounds.
+        // Under ABI 1 a value its width cannot hold fails the action at the end.
+        if (const auto& bounds = m_fields[index].field.bounds; clamps(index))
+            value = std::clamp<std::uint64_t>(value, bounds.min, bounds.max);
 
-        // A merge action writes global state only; the build refuses one that writes anything else.
-        if (m_writes == Writes::Global && !global)
+        if (m_valid && !assign(*m_state, index, value))
             m_valid = false;
-
-        // A value its width cannot hold is outside the declared range too: the action fails as it would at the end.
-        if (m_valid && !(global && m_global_failed) && !assign(*m_state, index, value))
-            fail(index);
     }
 
-    /// An action's arithmetic fails on field `index`: the whole action, or with a split only its global writes.
-    void fail(std::uint32_t index) {
-        if (m_writes == Writes::Split && m_fields[index].scope == FieldScope::Global)
-            m_global_failed = true;
-        else
-            m_valid = false;
+    /// Whether writes to field `index` clamp to its bounds: a number's, in the partial-root runtime; a device id is not
+    /// a quantity.
+    bool clamps(std::uint32_t index) const {
+        return m_abi == partial_abi && placement(index).width <= 4;
     }
 
     std::uint64_t capture(std::uint32_t code, std::uint32_t element) const {
@@ -2577,8 +2537,8 @@ class JsGame final {
                 break;
 
             if (descriptor.recorded) {
-                // A global read takes the value its reads answer, where they do: the committed one when a full root's
-                // should view judges the record, else the record's.
+                // A global read takes the value its reads answer, where they do, else the record's: replay answers
+                // none.
                 const auto* read = m_reads ? global_read(code) : nullptr;
                 const auto answered = read ? m_reads->global(read->code) : std::nullopt;
                 return answered ? std::min(*answered, descriptor.max) : load_value(m_values, descriptor.at(element));
@@ -2703,8 +2663,6 @@ class JsGame final {
         m_values = std::span(payload).subspan(2);
         m_context = context;
         m_valid = true;
-        m_writes = Writes::Whole;
-        m_global_failed = false;
 
         // A reaction applies timeline event n once, after n − 1: its history then holds n, whether its guard holds or
         // not.
@@ -2769,13 +2727,14 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->abi() != static_cast<std::uint32_t>(index.execution) && !partial_class)
         throw std::runtime_error("class logic does not match the package's execution ABI");
 
-    // A pausable game's events record when they were made, so an authority can skip those made while paused. A game
-    // with a partial root is never pausable: its runtime refuses input while paused and keeps every event.
+    // A pausable Bayou history's events record when they were made, so the authority can skip those made while paused.
+    // The partial-root runtime refuses input while paused and keeps every event it made.
     if (index.allow_pause && !partial_class) {
         if (game->has_stable_events())
             throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
 
-        game->record_creation();
+        if (game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::BayouJs))
+            game->record_creation();
     }
 
     return game;

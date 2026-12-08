@@ -85,8 +85,8 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
   const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
   const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
   if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard": events a device made during a pause it had not heard of ' +
-      "are then skipped at commitment.";
+    return 'A pausable game must declare pausedEvents: "discard": under remoteReconciliation "always", events a device made ' +
+      "during a pause it had not heard of are then skipped at commitment.";
   }
   if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
   return { allowPause };
@@ -179,7 +179,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
     });
     diagnostics.push(...bundled.diagnostics);
     if (diagnostics.some(isError)) return { diagnostics, files: [], verification, rootVerification };
-    const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests, local && !partial && !isRootClass(g))
+    const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests)
       : runtimeGameSource(g));
     // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
     const neighborhood = neighborhoodPlan(games, onPartial);

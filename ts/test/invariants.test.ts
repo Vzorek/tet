@@ -86,6 +86,45 @@ test("a full root's package carries its invariants, which check per device and g
   assert.deepEqual(check(bundle!, []), [["two players"], ["one token"], ["someone scored"]]);
 });
 
+test("invariants read setup values (info) beside state, per device and in aggregates", async () => {
+  const { errors, bundle } = await build(`
+    export const box = new DeviceClass("box", {
+      info: object({ cap: local.number({ min: 0, max: 100 }, 5) }),
+      state: object({ load: local.number({ min: 0, max: 100 }, 0) }),
+    });
+    box.invariant("under its cap", state => state.load <= state.cap);
+    export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
+      invariant("caps cover the heaviest", highest(box.state.load).atMost(lowest(box.info.cap))),
+    ] });`);
+  assert.equal(errors, "");
+  const { names, check: run } = runInNewContext(bundle!) as {
+    names: string[]; check: (game: unknown, start: (type: number, index: number) => number) => unknown;
+  };
+  const failed = (boxes: [number, number][]) => {
+    const game = { player: [], box: boxes.map(([cap, load], i) => ({ id: i + 1, state: { cap, load } })) };
+    const out = JSON.parse(JSON.stringify(run(game, () => 0))) as [number, boolean, ...number[]][];
+    return out.map(([index, , ...ids]) => [names[index], ...ids]);
+  };
+  assert.deepEqual(failed([[5, 4], [6, 5]]), []);
+  assert.deepEqual(failed([[5, 6], [9, 5]]), [["under its cap", 1], ["caps cover the heaviest"]]);
+});
+
+test("conserved reads a setup value's start, not a state field's", async () => {
+  const { errors, bundle } = await build(`
+    export const box = new DeviceClass("box", {
+      state: object({ load: local.number({ min: 0, max: 100 }, 0) }),
+      info: object({ cap: local.number({ min: 0, max: 100 }, 5) }),
+    });
+    export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
+      invariant("caps conserved", conserved(box.info.cap)),
+    ] });`);
+  assert.equal(errors, "");
+  const { classes } = runInNewContext(bundle!) as { classes: { name: string; fields: (string | number)[] }[] };
+  const box = classes.findIndex(item => item.name === "box");
+  const fields = classes[box].fields;
+  assert.match(bundle!, new RegExp(`start\\(${box}, ${fields[fields.indexOf("cap") + 1]}\\)`));
+});
+
 test("under a partial root invariants build with a warning and are left out", async () => {
   const { errors, warnings, bundle, bytes } = await build(declared.replace(/state\.score > 0/, "state.ecto > 0"), "partial");
   assert.equal(errors, "");
@@ -109,6 +148,10 @@ test("malformed invariants are refused", async () => {
     [`export const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
       export default definePackage({ root: "full", classes: [player, card], invariants: [
         invariant("cards", total(card.state.n).atMost(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
+    [`export const box = new DeviceClass("box", {
+        info: object({ x: local.number({ min: 0, max: 100 }, 5) }), state: object({ x: local.number(7) }) });
+      export default definePackage({ root: "full", classes: [player, box], invariants: [
+        invariant("x", total(box.state.x).atMost(9)) ] });`, /GAME1017: Class "box" has a setup value and a state field both named "x"/],
   ];
   for (const [source, message] of cases) {
     const { errors, bundle } = await build(source.includes("definePackage") ? source

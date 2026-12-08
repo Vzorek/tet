@@ -44,19 +44,17 @@ const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
 const bust = `player.registerEvent("bust", player.state.ecto.atMost(99),
   sequence(player.state.ecto.add(1), player.state.score.add(1)), MERGE);`;
 
-test("under never, the default, a merge action writes global fields only, and an event may have none", async () => {
-  const global = await build(`import { sequence } from ${JSON.stringify(authoring)};
-    ${bust.replace("MERGE", "player.state.late.add(1)")}
-    player.registerEvent("plain", player.state.ecto.atLeast(1), player.state.ecto.subtract(1));
+test("under never, the default, an event takes no merge action", async () => {
+  const plain = await build(`player.registerEvent("plain", player.state.ecto.atLeast(1), player.state.ecto.subtract(1));
     export default definePackage({ root: "full", classes: [house, player] });`);
-  assert.equal(global.errors, "");
-  assert.equal(pauseByte(global.bytes!), 0);
+  assert.equal(plain.errors, "");
+  assert.equal(pauseByte(plain.bytes!), 0);
 
-  const local = await build(`import { sequence } from ${JSON.stringify(authoring)};
-    ${bust.replace("MERGE", "player.state.ecto.subtract(1)")}
+  const merged = await build(`import { sequence } from ${JSON.stringify(authoring)};
+    ${bust.replace("MERGE", "player.state.late.add(1)")}
     export default definePackage({ root: "full", classes: [house, player] });`);
-  assert.match(local.errors, /GAME1016: The merge action of event "bust" writes local field "ecto": under remoteReconciliation: "never" local effects are final/);
-  assert.equal(local.bytes, undefined);
+  assert.match(merged.errors, /GAME1016: Event "bust" takes no merge action under remoteReconciliation: "never": each device is the only writer of its fields/);
+  assert.equal(merged.bytes, undefined);
 });
 
 test("always is the old rule: whole events, local merges, every guarded event needs a merge action", async () => {
@@ -104,7 +102,7 @@ test("observe.global records a singleton's value and the owner's game time at pu
   const read = await build(`import { sequence } from ${JSON.stringify(authoring)};
     const seen = event.capture({ lights: observe.global(house.state.lights) });
     player.registerEvent("bust", seen, all(seen.lights.atLeast(1), seen.lights.heardWithin(seconds(60))),
-      sequence(player.state.ecto.add(1), player.state.score.add(1)), player.state.late.add(1));
+      sequence(player.state.ecto.add(1), player.state.score.add(1)));
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.equal(read.errors, "");
   // The lights (kind 8, field code 65537), then the time they were published (kind 6, of capture 1), then the event's time.

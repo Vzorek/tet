@@ -1,17 +1,16 @@
-// Local effects are final under a full root (tet/docs/neighborhood-interactions.md#local-effects-are-final), through
-// Node over the Schwi radio: the lights-score example, its house (the singleton, with the global `lights`) played on the
-// root and two player devices, in the default mode: each device plays its class in `LocalPlay` and sends every record
-// to the root, which keeps its two views of each (`RootViews`). A bust reads the lights as the player last heard them
-// published (`observe.global`, with the owner's game time at publishing); its ectoplasm is final, its score tentative.
-// A player out of reach busts after the house switched the lights off: the root's should view drops the score and runs
-// the merge action, and the player adopts the committed values. Also: a bust made in a pause the player did not hear
-// is skipped, the root rebuilds its views after a restart, and a device's records made before a power cut go out after
-// it. While running the root writes no device's state under remoteReconciliation "never"; while paused the organizer
-// may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear the pause,
-// sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a new
-// generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the game's
-// invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before a
-// correction is issued.
+// Every field has one writer, its own device (tet/docs/commitment-engine.md), through Node over the Schwi radio: the
+// lights-score example, its house (the singleton, with the global `lights`) played on the root and two player devices,
+// in the default mode: each device plays its class in `LocalPlay` and sends every record to the root, which keeps its
+// view of each (`RootViews`). A bust reads the lights as the player last heard them published (`observe.global`, with
+// the owner's game time at publishing), and that read is a fact: a player out of reach busts after the house switched
+// the lights off, and the root keeps the bust whole, as the player does. Also: a bust made in a pause the player did
+// not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
+// after it. While running the root writes no device's state under remoteReconciliation "never"; while paused the
+// organizer may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear
+// the pause, sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a
+// new generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the
+// game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
+// a correction is issued.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -35,8 +34,7 @@ using namespace tet::test;
 enum : std::size_t { Root, Ann, Ben, Count };
 
 /// The player class's state words, its fields in name order.
-enum : std::size_t { Ecto, Late, Score };
-
+enum : std::size_t { Ecto, Score };
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -208,10 +206,9 @@ struct Field {
         return *device;
     }
 
-    /// Value `index` of the root's actual view of player `i`, or with `should` of its should view.
-    std::uint64_t root(std::size_t i, std::size_t index, bool should = false) {
-        const auto& views = *this->views(i).views;
-        return run(i).game()->value(should ? views.should() : views.actual(), index);
+    /// Value `index` of the root's view of player `i`.
+    std::uint64_t root(std::size_t i, std::size_t index) {
+        return run(i).game()->value(views(i).view->actual(), index);
     }
 
     /// Passes time a second at a time until `done`, for at most `limit`; whether it got done.
@@ -230,15 +227,9 @@ struct Field {
     bool agreed(std::size_t i) {
         const auto& records = run(i).records();
         return records.acked() == records.made() && views(i).admitted == records.made() &&
-               views(i).views->actual() == run(i).local()->state();
-    }
-
-    std::uint32_t verdicts(std::size_t i, tet::partial::DeviceViews::Verdict verdict) {
-        return views(i).verdicts[static_cast<std::size_t>(verdict)];
+               views(i).view->actual() == run(i).local()->state();
     }
 };
-
-using Verdict = tet::partial::DeviceViews::Verdict;
 
 /// The house's lights as `i` heard them published, with the owner's game time when it published them.
 std::optional<bayou::PublicationTraffic::Value> lights(Field& field, std::size_t i) {
@@ -255,8 +246,7 @@ void final_effects(const std::vector<std::uint8_t>& package) {
             "a global value carries the owner's game time at publishing");
     require(field.input(Ann, "bust"), "a bust with the lights on");
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
-    require(field.root(Ann, Ecto) == 1 && field.root(Ann, Score, true) == 1, "the bust counts for the team");
-    require(field.verdicts(Ann, Verdict::Applied) == 1, "applied");
+    require(field.root(Ann, Ecto) == 1 && field.root(Ann, Score) == 1, "the bust counts for the team");
 
     // Ann is out of reach when the house switches the lights off; she still sees them on and busts.
     field.away(Ann);
@@ -275,38 +265,46 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     field.pass(2000ms);
     require(field.value(Ann, Ecto) == 2 && field.value(Ann, Score) == 2, "her journal replays the bust");
 
-    // Back in reach, the root judges Ann's bust against the house's committed lights: off. The actual view keeps the
-    // final part (the ectoplasm); the should view drops the tentative one (the score) and runs the merge action (a late
-    // bust). Ann adopts the committed values from the root's publication.
+    // Back in reach, the root keeps Ann's bust as she made it: she read the lights on, and that read is a fact. The
+    // root never judges an event; its view of Ann is her state, and it publishes her score.
     field.near(Ann);
-    require(field.settle([&] { return field.agreed(Ann) && field.value(Ann, Late) == 1; }),
-            "the root holds the late bust and Ann adopts its committed values");
-    require(field.root(Ann, Ecto) == 2 && field.value(Ann, Ecto) == 2, "the ectoplasm is final");
-    require(field.root(Ann, Score, true) == 1 && field.value(Ann, Score) == 1, "the score of the late bust is dropped");
-    require(field.root(Ann, Late, true) == 1, "the merge action counts it as late");
-    require(field.verdicts(Ann, Verdict::Dropped) == 1, "one bust dropped");
+    require(field.settle([&] { return field.agreed(Ann); }), "the root holds the bust");
+    require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score) == 2, "the bust counts whole");
 
-    // A restarted root rebuilds both views from its archive, verdicts included.
-    const auto actual = field.views(Ann).views->actual();
-    const auto should = field.views(Ann).views->should();
+    // The root's should view judges her bust again with the lights it committed, off: there it did not happen. It only
+    // advises: the drift is shown, and nothing changes her state.
+    std::vector<tet::partial::RootViews::Drift> drift;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { drift = n.drift(mac(Ann), local); });
+    require(drift == std::vector<tet::partial::RootViews::Drift>{{.index = Ecto, .actual = 2, .should = 1},
+                                                                 {.index = Score, .actual = 2, .should = 1}},
+            "the should view leaves out the bust on lights the root had switched off");
+    require(field.settle([&] {
+        const auto heard =
+            field.run(Ben).publications().global(field.owner(Ann), field.run(Ann).game()->field(Score).code);
+        return heard && heard->value == 2;
+    }),
+            "Ben hears Ann's score published");
+
+    // A restarted root rebuilds its views from its archive, the should view and its drift included.
+    const auto actual = field.views(Ann).view->actual();
     const auto admitted = field.views(Ann).admitted;
     field.restart(Root);
     field.pass(3000ms);
-    require(admitted > 0 && field.views(Ann).admitted >= admitted && field.views(Ann).views->actual() == actual &&
-                field.views(Ann).views->should() == should && field.verdicts(Ann, Verdict::Dropped) == 1,
-            "the restarted root replays its archive to the same views");
+    require(admitted > 0 && field.views(Ann).admitted >= admitted && field.views(Ann).view->actual() == actual,
+            "the restarted root replays its archive to the same view");
+    std::vector<tet::partial::RootViews::Drift> again;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { again = n.drift(mac(Ann), local); });
+    require(again == drift, "and to the same drift");
 
-    // Under remoteReconciliation "never" nothing of the root's writes a device's state.
+    // Nothing of the root's writes a device's state.
     field.pass(3000ms);
-    require(field.value(Ann, Ecto) == 2 && field.agreed(Ann), "the player's state stays its own");
-    std::cout << "local effects are final: ecto " << field.root(Ann, Ecto) << ", score " << field.root(Ann, Score, true)
-              << ", late " << field.root(Ann, Late, true) << "\n";
+    require(field.value(Ann, Score) == 2 && field.agreed(Ann), "the player's state stays its own");
+    std::cout << "one writer per field: ecto " << field.root(Ann, Ecto) << ", score " << field.root(Ann, Score) << "\n";
 }
 
 /**
- * In the pausable game a bust made during a pause the player did not hear is skipped in the should view, by the
- * session clock its record holds; the root writes no device's state, paused or not, unless the organizer corrects it
- * (`corrections`).
+ * In the pausable game a bust made during a pause the player did not hear is kept: the root never skips an event. The
+ * root writes no device's state, paused or not, unless the organizer corrects it (`corrections`).
  */
 void pausable(const std::vector<std::uint8_t>& package) {
     Field field(package);
@@ -323,10 +321,17 @@ void pausable(const std::vector<std::uint8_t>& package) {
 
     field.near(Ann);
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds the bust");
-    require(field.verdicts(Ann, Verdict::Skipped) == 1, "made in the pause, it is skipped");
-    require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score, true) == 1, "its local part stays, its score does not");
+    require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score) == 2, "made in the pause, it is kept whole");
     require(field.value(Ann, Ecto) == 2, "the player's state stays its own");
-    std::cout << "a pausable game: a bust in an unheard pause is skipped; the root writes no device's state\n";
+
+    // Its record holds the session clock when she made it, in the pause: the should view leaves it out.
+    std::vector<tet::partial::RootViews::Drift> drift;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { drift = n.drift(mac(Ann), local); });
+    require(drift == std::vector<tet::partial::RootViews::Drift>{{.index = Ecto, .actual = 2, .should = 1},
+                                                                 {.index = Score, .actual = 2, .should = 1}},
+            "the should view leaves out the bust made in the pause");
+    std::cout << "a pausable game: a bust in an unheard pause is kept, and left out of the should view; the root "
+                 "writes no device's state\n";
 }
 
 using Status = tet::partial::Corrections::Status;
@@ -397,7 +402,7 @@ void corrections(const std::vector<std::uint8_t>& package) {
     require(field.settle([&] { return status(field, first) == Status::Delivered && field.agreed(Ann); }, 20'000ms),
             "delivered: Ann's X record reached the root");
     require(field.value(Ann, Ecto) == 5 && field.value(Ann, Score) == 7, "applied on her device");
-    require(field.root(Ann, Ecto) == 5 && field.root(Ann, Score, true) == 7, "and in both of the root's views");
+    require(field.root(Ann, Ecto) == 5 && field.root(Ann, Score) == 7, "and in the root's view");
     require(field.run(Ann).local()->corrected() == first, "her play notes it");
     field.restart(Ann);
     field.pass(2000ms);

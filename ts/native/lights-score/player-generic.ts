@@ -11,6 +11,6 @@ defineAdapter<typeof player>(game => ({
     }
   },
   render(paused) {
-    return `${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()} late=${game.state.late.get()}`;
+    return `${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()}`;
   },
 }));

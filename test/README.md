@@ -37,11 +37,10 @@ The game is rebuilt from its public TypeScript definition during normal CMake
 builds, and this regression runs in CTest, including with runtime tests disabled.
 
 `full_final_schwi_tests` runs `ts/native/lights-score` through `Node` over Schwi in the
-default mode: a bust read with `observe.global` keeps its local ectoplasm while the root's
-should view drops its global score and runs its merge action, and the player adopts the
-committed values from the root's publication; a player's power cut before its records
-went out loses none, and a restarted root rebuilds both views from its archive. With
-`lights-score-paused`, a bust made in a pause the player did not hear is skipped, and the
+default mode: a bust made on a stale `observe.global` read stays whole on the device and at
+the root, which never judges an event and publishes the player's score; a player's power cut
+before its records went out loses none, and a restarted root rebuilds its views from its
+archive. With `lights-score-paused`, a bust made in a pause the player did not hear is kept, and the
 organizer's [pause corrections](../docs/neighborhood-interactions.md#pause-corrections) are
 delivered while paused, sent until delivered and across a root restart, undelivered at a
 resume, an environment value lowered at a new generation reaches every table by gossip and
@@ -55,7 +54,7 @@ cleared as play goes on, found again after a restart, and warned of before a cor
 charging and partial-packs walks under a full root. Packs dock and undock by signal
 strength, draw from the nearest open charger heard lately, survey the best level in
 reach, drain, recharge and fire by ticks, read the trigger and battery through the poll
-function, and shield against a storm by the battery; the root's actual view of every
+function, and shield against a storm by the battery; the root's view of every
 device is its state as played, and no device publishes. Its merging cases compare the
 pack's ticks merged and unmerged: equal after every step of 20 random seeds, replayed
 equal by the root, and measured for records and flash written; a pack out of the root's
@@ -69,7 +68,7 @@ through `Node` over Schwi in the default mode: a charger refills a pack
 at touch, a beam leaves a ghost untouched, an angry ghost drains a pack from 9 m and an
 artefact beside it, a beam charges the artefact once its buttons raise its rate and
 drains the portal, tenfold while a charger's button is held, until the portal closes; the
-root's actual view of every device is its state as played. `ts/test/ghostbuster.test.ts`
+root's view of every device is its state as played. `ts/test/ghostbuster.test.ts`
 checks the package and its rules.
 
 `bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).

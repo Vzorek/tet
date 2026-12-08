@@ -128,8 +128,35 @@ struct Field {
             sim.set_position(nodes[i], at[i]);
         }
 
+        // The thresholds and rates are the setup's, per device; these are the original's
+        // (tet/docs/ghostbuster-game.md).
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "ghostbuster", .revision = 1, .game = index.name, .entries = {}};
+        const auto values = [&](std::initializer_list<std::pair<const char*, std::uint32_t>> named) {
+            std::vector<tet::Setup::Value> out;
+
+            for (const auto& [name, value] : named) {
+                const auto key =
+                    std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
+                require(key != index.keys.end(), "a GhostBuster setup key");
+                out.push_back({.key = key->key, .value = value});
+            }
+
+            return out;
+        };
+        const tet::Setup plan{
+            .name = "ghostbuster",
+            .revision = 1,
+            .game = index.name,
+            .entries = {
+                {.mac = mac(Artefact),
+                 .values = values({{"goal", 9000},
+                                   {"green", 90},
+                                   {"artefactHaunted", 100},
+                                   {"artefactChargeRate", 1},
+                                   {"artefactDrainRate", 2}})},
+                {.mac = mac(Portal),
+                 .values = values({{"portalAttack", 1}, {"portalBlast", 10}, {"portalStart", 3333}})},
+                {.mac = mac(Pat), .values = values({{"packDrain", 1}, {"packFireDrain", 5}, {"packHaunted", 40}})}}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -216,7 +243,7 @@ struct Field {
         const auto* device = run(Root).views()->device(mac(i));
         const auto& records = run(i).records();
         return device != nullptr && records.acked() == records.made() && device->admitted == records.made() &&
-               device->views->actual() == run(i).local()->state();
+               device->view->actual() == run(i).local()->state();
     }
 };
 
@@ -328,6 +355,54 @@ void play() {
               << ", ghost " << field.run(Ghost).records().made() << "\n";
 }
 
+/**
+ * The goal invariant as the root checks it reads each artefact's goal from its setup values (`info`), 9,000 in this
+ * setup: it holds while the lowest charge is 9,000 and breaks at 9,001.
+ */
+void goal() {
+    using Invariants = tet::partial::Invariants;
+    const auto index = tet::decode_package_index(package);
+    const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
+    };
+    const auto artefact = *index.find_class("artefact");
+    const auto game =
+        bayou::load_class<bayou::SessionGame>(index, code, artefact, std::nullopt, bayou::SessionGame::arena_bytes);
+    std::vector<bayou::SetupEntry> row;
+
+    for (const auto& [name, value] : {std::pair{"goal", 9000u},
+                                      {"green", 90u},
+                                      {"artefactHaunted", 100u},
+                                      {"artefactChargeRate", 1u},
+                                      {"artefactDrainRate", 2u}}) {
+        const auto key = std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
+        require(key != index.keys.end(), "a GhostBuster setup key");
+        row.push_back({.key = key->key, .value = value});
+    }
+
+    // The charge: the one value of up to 10,000 that starts at 0, beside the goal at 9,000 and green at 90.
+    auto state = game->initial({.row = row});
+    std::size_t charge = 0;
+
+    while (game->field(charge).max != 10'000 || game->value(state, charge) != 0)
+        ++charge;
+
+    Invariants invariants(code(index.invariants),
+                          [&](const Invariants::Device&) { return game->initial({.row = row}); });
+    const auto broken = [&](std::uint32_t lowest) {
+        auto other = state;
+        game->assign(state, charge, lowest);
+        game->assign(other, charge, 9'500);
+        const std::vector<Invariants::Device> devices{
+            {.class_index = artefact, .id = mac(Artefact), .game = game.get(), .state = &state},
+            {.class_index = artefact, .id = mac(Artefact) + 100, .game = game.get(), .state = &other}};
+        return invariants.check(devices);
+    };
+    require(broken(9'000).empty(), "the goal holds at a lowest charge of 9,000");
+    require(broken(9'001) == std::vector<Invariants::Violation>{{.name = "goal still open"}}, "and breaks at 9,001");
+    std::cout << "ghostbuster: the root's goal invariant reads the setup's goal\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -338,6 +413,7 @@ int main(int argc, char** argv) {
     archive = directory;
     package = read_package(argv[1], "ghostbuster");
     play();
+    goal();
     std::filesystem::remove_all(archive);
     std::cout << "GhostBuster over Schwi passed\n";
 }

@@ -167,11 +167,10 @@ test("a pausable package records each event's creation time, refuses stable even
   assert.deepEqual(deviceLimitProblems(game), []);
   assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
-  // The counter is global: a merge action writes global state only (remoteReconciliation "never").
+  // The counter is global, so the game has a full root.
   const counted = `import { DeviceClass, object, local, global, definePackage } from AUTHORING;
 const player = new DeviceClass("player", { state: object({ n: global.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
-const add = player.state.n.add(1);
-player.registerEvent("add", player.state.n.atLeast(0), add, add);
+player.registerEvent("add", player.state.n.atLeast(0), player.state.n.add(1));
 `;
   const stable = `${counted}player.registerEvent("see", player.state.seen.add(1));
 `;

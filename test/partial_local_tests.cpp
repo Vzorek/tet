@@ -70,10 +70,6 @@ struct Layouts {
         return code == 0 ? std::nullopt : std::optional<std::size_t>(17);
     }
 
-    bool records_creation() const {
-        return false;
-    }
-
     std::optional<std::size_t> input_bytes(Entry entry, std::uint32_t code) const {
         return record_bytes(entry, code);
     }
@@ -182,10 +178,11 @@ void local_records() {
     // Each record round-trips at its widths, with no counts; values run to the record's end. A device id travels as
     // its six bytes.
     const auto data = tet::test::bytes({{5, 1}, {70'000}, {65'535, 2}, {0x0002'0000'1234, 6}, {9000}});
-    const auto encoded_event = Records::encode(Records::Event{.code = 4, .values = data}, bytes);
-    require(encoded_event.size() == 2 + 17, "an event's values take their widths: 1 + 4 + 2 + 6 + 4 bytes");
+    const auto encoded_event = Records::encode(Records::Event{.code = 4, .values = data, .made = 77'000}, bytes);
+    require(encoded_event.size() == 6 + 17,
+            "an event's values take their widths after its session clock: 1 + 4 + 2 + 6 + 4 bytes");
     const auto event = Records::event(encoded_event, game);
-    require(event.code == 4 && std::ranges::equal(event.values, data), "an event");
+    require(event.code == 4 && event.made == 77'000 && std::ranges::equal(event.values, data), "an event");
     require(throws([&] { Records::event(encoded_event.first(encoded_event.size() - 1), game); }),
             "a record that ends inside its values is malformed");
     const auto timeline_event = Records::timeline_event(
@@ -223,8 +220,8 @@ void local_records() {
     const Records::Snapshot worst{.next_sequence = 0xffffffffu,
                                   .timeline_events = 0xffffu,
                                   .made = partial::max_request_sequence,
-                                  .adopted = 0xffffffffu,
-                                  .covered = 0xffffffffu,
+                                  .uploads = 0xffffffffu,
+                                  .corrected = 0xffffffffu,
                                   .state = full};
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
     require(encoded && encoded->size() <= Records::max_snapshot_bytes &&

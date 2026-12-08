@@ -11,7 +11,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/partial/device_views.hpp"
+#include "bricks/tet/partial/device_view.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/local_records.hpp"
@@ -1609,21 +1609,22 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
             "every escrow and its reservation ends once the network heals");
     world.run(2000);
 
-    // A full root's actual view of each device, from its records (transaction endings included), is the device's once
+    // A full root's view of each device, from its records (transaction endings included), is the device's once
     // its open run of merged firings is journaled.
     for (const auto& device : world.devices) {
-        device->play->control(world.now);
-        const partial::Replay::Recorded nothing{};
-        partial::DeviceViews views(*device->game, 5, device->owner,
-                                   {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .run_seed = 9});
+        device->play->control();
+        const partial::Replay::Committed none{};
+        partial::DeviceView view(*device->game, 5, device->owner, none,
+                                 {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .run_seed = 9});
 
         device->journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
-            views.admit(bytes, nothing);
+            view.admit(bytes);
             return true;
         });
 
-        require(views.actual() == device->play->state() && views.sequence() == device->play->sequence(),
+        require(view.actual() == device->play->state() && view.sequence() == device->play->sequence(),
                 "the actual view is the device's");
+        require(view.should() == view.actual(), "with no global reads to judge, so is the should view");
     }
 
     return world.conserve();

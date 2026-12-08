@@ -90,12 +90,12 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * record but a `P` to the root through a `RecordUplink` in place of the outbox, which is also its journal's reclaiming
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device and of its own class, keyed by
- * each member's place in the register plus two: a device adopts its own (`LocalPlay::adopt`) and reads the singleton's
- * with `observe.global`. While the run is paused the organizer may correct a device (`correct`): the root sends the
- * correction (`0xc7`) until the device's `X` record arrives, and a device applies one only while it knows the run is
- * paused at the pause the correction names (tet/docs/neighborhood-interactions.md#pause-corrections). The root checks
- * the package's game invariants over every device's actual state at most once a second after a change, warning of one
- * two checks in a row find, and over a correction's result before it is issued (`preview`): warnings, never refusals
+ * each member's place in the register plus two: a device reads the singleton's with `observe.global`. While the run is
+ * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
+ * record arrives, and a device applies one only while it knows the run is paused at the pause the correction names
+ * (tet/docs/neighborhood-interactions.md#pause-corrections). The root checks the package's game invariants over every
+ * device's actual state at most once a second after a change, warning of one two checks in a row find, and over a
+ * correction's result before it is issued (`preview`): warnings, never refusals
  * (tet/docs/neighborhood-interactions.md#game-invariants).
  *
  * A device whose class hosts guest classes runs their visits (`visit`, `bayou::Host`): the guest's event is the
@@ -204,14 +204,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         }
 
         if (bytes[0] == CorrectionFrame::tag) {
-            corrected(bytes, local_ms);
+            corrected(bytes);
             return;
         }
 
-        if (m_full_root && m_publications.receive(sender, bytes, local_ms)) {
-            adopt(local_ms);
+        if (m_full_root && m_publications.receive(sender, bytes, local_ms))
             return;
-        }
 
         if (m_local) {
             if (m_full_root)
@@ -310,7 +308,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             std::array<char, 13> id{};
             std::snprintf(id.data(), id.size(), "%012llx", static_cast<unsigned long long>(device->id));
             out += (out.empty() ? "device " : "; device ") + std::string(id.data()) +
-                   " is no longer judged: " + device->broken;
+                   " is no longer replayed: " + device->broken;
         }
 
         for (const auto& violation : m_violations)
@@ -342,7 +340,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_invariants)
             return {};
 
-        auto actual = target->views->actual();
+        auto actual = target->view->actual();
         Correction{.device = device, .writes = {writes.begin(), writes.end()}}.apply(
             m_views->class_game(target->class_index), actual);
         auto devices = snapshot();
@@ -426,6 +424,23 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_views.get();
     }
 
+    /**
+     * Root, under a full root: where device `device`'s should view differs from its actual view
+     * (tet/docs/commitment-engine.md#the-two-views).
+     * @throws std::invalid_argument If this is not a full root or no device of the run has that id.
+     */
+    std::vector<RootViews::Drift> drift(DeviceId device) {
+        if (!m_views)
+            throw std::invalid_argument("only a full root keeps views of the devices");
+
+        const auto* target = m_views->device(device);
+
+        if (!target)
+            throw std::invalid_argument("no device of the run has that id");
+
+        return m_views->drift(*target);
+    }
+
     /// Publications of the root's committed global values under a full root; see publications.md.
     const bayou::PublicationTraffic& publications() const {
         return m_publications;
@@ -497,12 +512,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// Records admitted, root events and devices in the views then.
     std::tuple<std::uint64_t, std::uint32_t, std::size_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
-    /// Global values as a device heard them published: the singletons' for `observe.global`, and its own committed
-    /// ones, which it adopts.
+    /// Global values as a device heard them published: the singletons' for `observe.global`.
     bayou::PublicationTraffic::Globals m_singletons{m_publications};
-    bayou::PublicationTraffic::Globals m_committed{m_publications};
-    std::uint32_t m_owner = 0;                ///< This resident's publication key, once the register lists it.
-    std::optional<std::uint32_t> m_global; ///< The code of a global field of this device's class, if it has one.
     std::size_t m_members = 0;                ///< Members of the register joined to the publications.
     std::uint32_t m_run = 0;
     std::vector<Airtime::Source*> m_attached;
@@ -531,7 +542,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         if (!m_device.active()) {
             if (!std::exchange(m_paused, true))
-                m_local->control(local_ms);
+                m_local->control();
 
             return;
         }
@@ -539,7 +550,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const auto resumed = std::exchange(m_paused, false);
 
         if (resumed)
-            m_local->control(local_ms);
+            m_local->control();
 
         m_local->tick(time(local_ms));
         m_local->meet(time(local_ms), resumed);
@@ -574,7 +585,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /// A device under a full root: its correction in this run, applied only while it knows the run is paused at the
     /// correction's pause.
-    void corrected(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+    void corrected(std::span<const std::uint8_t> bytes) {
         const auto frame = m_local && m_full_root ? CorrectionFrame::read(bytes) : std::nullopt;
 
         if (!frame || frame->run != m_run)
@@ -583,7 +594,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         for (const auto& correction : frame->corrections) {
             if (correction.device == m_resident.mac && !m_device.active() &&
                 m_device.state().timeline.boundaries() == correction.pause)
-                m_local->correct(correction, local_ms);
+                m_local->correct(correction);
         }
     }
 
@@ -710,9 +721,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         bayou::PublicationTraffic::Run traffic{.epoch = run, .layout = index.published};
         traffic.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(traffic));
-
-        if (const auto fields = bayou::PublicationTraffic::globals(*m_game); !fields.empty())
-            m_global = fields.back().code;
     }
 
     /// The guest classes this device's class hosts, with their device adapters for its device type.
@@ -741,9 +749,14 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
             return bayou::load_class<Game>(index, code, class_index, std::nullopt, Game::arena_bytes);
         };
-        auto timeline = [this]() -> const Timeline& { return m_device.state().timeline; };
-
-        m_views = std::make_unique<RootViews>(run, std::move(load), m_publications, std::move(timeline), external);
+        m_views = std::make_unique<RootViews>(
+            run, std::move(load), external,
+            RootViews::Root{.game = m_game.get(),
+                            .class_index = m_class_index,
+                            .state = &m_root->state(),
+                            .running = [this](std::uint32_t session) {
+                                return m_device.state().timeline.running_at(session);
+                            }});
         m_root->views = m_views.get();
 
         // A device's initial state, for `conserved`, from the setup as it joined (`join_members`).
@@ -806,7 +819,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             out.push_back({.class_index = device->class_index,
                            .id = device->id,
                            .game = &m_views->class_game(device->class_index),
-                           .state = &device->views->actual()});
+                           .state = &device->view->actual()});
 
         return out;
     }
@@ -854,9 +867,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             const auto own = member.id == m_resident.mac;
             m_publications.join({.owner = owner, .mac = member.id, .class_id = member.class_index + 1u});
 
-            if (own)
-                m_owner = m_committed.owner = owner;
-
             if (!m_views || (!own && m_guests.at(member.class_index)))
                 continue;
 
@@ -874,15 +884,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                                 .fields = bayou::PublicationTraffic::globals(m_views->class_game(member.class_index)),
                                 .own = true});
         }
-    }
-
-    /// A device adopts its committed global values from the newest publication of them it heard.
-    void adopt(std::uint64_t local_ms) {
-        if (!m_local || !m_global || !m_owner)
-            return;
-
-        if (const auto value = m_publications.global(m_owner, *m_global))
-            m_local->adopt(value->revision, m_committed, local_ms);
     }
 };
 

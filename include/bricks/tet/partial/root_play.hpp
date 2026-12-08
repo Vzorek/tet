@@ -249,7 +249,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             if (result != RootViews::Result::Next)
                 return;
 
-            const auto archived = views->archive(frame->owner, frame->events[i]);
+            const DeviceRecord archived{.device = frame->owner, .record = frame->events[i]};
             const auto record = archived.encode(m_buffer);
 
             if (!record || !m_journal.append(*record)) {

@@ -2092,7 +2092,7 @@ export function readDeviceClasses(
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
       // its merge, so the event's own action stands in for it.
       const reconcile = merge ? flatten(merge, call => readAction(call, captures, eventContext), maxElements) : updates;
-      if (merge) merges.push({ node: merge, name, actions: reconcile, fields: game.fields, targets: game.targets });
+      if (merge) merges.push({ node: merge, name });
       // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs; a start
       // counts its give-up time from it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(callKind(guard)!)) ||
@@ -2196,7 +2196,7 @@ export function readDeviceClasses(
   }
 
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
-  const merges: { node: ts.Node; name: string; actions: Action[]; fields: NativeGame["fields"]; targets: Target[] }[] = [];
+  const merges: { node: ts.Node; name: string }[] = [];
 
   const unmerged: { node: ts.Node; name: string; game: NativeGame; tick: boolean; encounter: boolean }[] = [];
   const globalReads: ts.CallExpression[] = [];
@@ -2235,7 +2235,7 @@ export function readDeviceClasses(
   if (metadata.kind === "full") reconciliationRules();
   // In the default mode of a full root every record travels to the root as one uplink event.
   const uploaded = metadata.kind === "full" && (reconciliation ?? "never") === "never";
-  for (const problem of frameProblems(lowered, metadata.kind, uploaded, allowPause ?? readOptions.allowPause)) {
+  for (const problem of frameProblems(lowered, metadata.kind, uploaded)) {
     report(problem.node ?? definitions[0], problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   // Only a full root in the default mode holds every device's state to check them against.
@@ -2254,9 +2254,9 @@ export function readDeviceClasses(
   return lowered;
 
   /**
-   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` an
-   * event's local part is final and the root judges only its global writes, so a merge action, which runs when the root
-   * drops them, writes global fields only, and an event needs none. Under `"always"` the root replays whole events,
+   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` each
+   * device is the only writer of its fields and the root judges nothing, so an event takes no merge action
+   * (tet/docs/commitment-engine.md). Under `"always"` the root replays whole events,
    * local writes included, so every guarded event keeps its merge action, as before, but a tick or an encounter
    * (onEnter, onLeave): a refused one does nothing.
    */
@@ -2286,16 +2286,11 @@ export function readDeviceClasses(
         'remoteReconciliation: "never": under "always" the root replays whole events in histories, which hold no transaction.', error);
     }
     if (setting === "always") return;
-    for (const { node, name, actions, fields, targets } of merges) {
-      // A container is local state.
-      const field = (item: Action) => containerActions.includes(item.kind) ? undefined
-        : item.kind === "contribute" ? targets[item.code - 1] : fields[item.code - 1];
-      const local = actions.find(item =>
-        item.kind === "send" || item.kind === "push" || item.kind === "start" || field(item)?.scope !== "global");
-      if (!local) continue;
-      const written = field(local);
-      report(node, reconciliationCode, `The merge action of event "${name}" writes ${written ? `${written.scope ?? "local"} field "${written.name}"` : "outside global state"}: ` +
-        `under remoteReconciliation: "${setting}" local effects are final, so a merge action writes global fields only.`, error);
+    // Each device is the only writer of its fields, so the root never judges an event and a merge action never runs
+    // (tet/docs/commitment-engine.md). Stage 7 of its plan deletes the merge argument with "always".
+    for (const { node, name } of merges) {
+      report(node, reconciliationCode, `Event "${name}" takes no merge action under remoteReconciliation: "never": ` +
+        "each device is the only writer of its fields, and the root never judges an event.", error);
     }
   }
 

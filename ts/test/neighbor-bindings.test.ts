@@ -197,14 +197,14 @@ test("the frame-size check counts a binding's words", async () => {
 player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(1000)), player.state.charge.add(ch.state.level));`));
   assert.deepEqual(errors, []);
   // Recorded at their widths: the 6-byte id, the level (a u8 at 100), the heard time (a u32) and the game time (a
-  // u32), after 2 fixed bytes.
+  // u32), after 6 fixed bytes (kind, session clock, code).
   assert.deepEqual(frameProblems(games!, "partial"), []);
   const draw = operation(games!, "draw");
   const wide = { ...draw.captures![1]!, max: 0xffff_ffff };
-  // 358 more u32 values (4 bytes each) after those 15 bytes are 1,447 bytes of values: two over the frame.
-  draw.captures = [...draw.captures!, ...Array.from({ length: 358 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
+  // 357 more u32 values (4 bytes each) after those 15 bytes are 1,443 bytes of values: two over the frame.
+  draw.captures = [...draw.captures!, ...Array.from({ length: 357 }, (_, index) => ({ ...wide, code: 10 + index, payloadWord: 10 + index }))];
   assert.deepEqual(frameProblems(games!, "partial").map(item => item.message),
-    ["Event player.draw in its journal record may take 1449 bytes (2 fixed + 1447 for inputs, recorded reads and game time); " +
+    ["Event player.draw in its journal record may take 1449 bytes (6 fixed + 1443 for inputs, recorded reads and game time); " +
       "one radio frame holds 1447."]);
 });
 

@@ -68,7 +68,7 @@ test("containers follow the scalar fields, packed at their element bits, and the
   assert.doesNotMatch(logic, /peek|poke|container/);
 });
 
-test("the build refuses a container element whose range reaches the empty slot, and a container write in a merge but under \"always\"", async () => {
+test("the build refuses a container element whose range reaches the empty slot, and a merge but under \"always\"", async () => {
   const full = (await build(player(`moves: local.stack(3, { bits: 4, max: 15 })`, "", `root: "partial"`))).errors;
   assert.deepEqual(full.map(item => item.code), [1005]);
   assert.match(full[0].text, /holds at most 14: its all-ones value marks an empty slot/);
@@ -85,9 +85,9 @@ test("the build refuses a container element whose range reaches the empty slot, 
   assert.deepEqual(always.errors, []);
   assert.ok(always.logic.includes("api.field([3, 4, 0, 14, 0, 1], 1);") && always.logic.includes("n.set(0, 0, 2);"), always.logic);
 
-  // Under "never" local effects are final: a merge writes global fields only.
+  // Under "never" each device is the only writer of its fields: an event takes no merge action.
   const merged = (await build(player(`moves: local.stack(3, { max: 14 }), late: global.number(0)`, merge, `root: "full"`))).errors;
-  assert.match(merged[0]?.text ?? "", /The merge action of event "push" writes outside global state/);
+  assert.match(merged[0]?.text ?? "", /Event "push" takes no merge action/);
 });
 
 test("a guest class keeps its containers on the card, in its state pages", async () => {

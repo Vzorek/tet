@@ -16,8 +16,8 @@ export const partialFrames = {
    * in tet/include/bricks/tet/codec.hpp).
    */
   datagramBytes: 1447,
-  /** Journal record `E`: u8 kind, u8 event code. */
-  eventFixedBytes: 2,
+  /** Journal record `E`: u8 kind, u32 session clock when it was made, u8 event code. */
+  eventFixedBytes: 6,
   /**
    * Journal record `L`: u8 kind, u16 timeline number, u8 type, u32 game time for a reaction's schedule, u8 whether the
    * reaction applied.
@@ -108,11 +108,9 @@ export interface FrameProblem {
 
 /**
  * Every construct of a package of `kind` that may not fit its frame. With `uploaded` (a game with a full root in the
- * default mode, built for `LocalPlay`) every journal record also travels to the root as one uplink event, so it must fit one; in a `pausable`
- * game an event's record holds the session clock at its creation too, four more bytes.
+ * default mode, built for `LocalPlay`) every journal record also travels to the root as one uplink event, so it must fit one.
  */
-export function frameProblems(games: readonly NativeGame[], kind: "partial" | "full", uploaded = false,
-  pausable = false): FrameProblem[] {
+export function frameProblems(games: readonly NativeGame[], kind: "partial" | "full", uploaded = false): FrameProblem[] {
   const problems: FrameProblem[] = [];
   const { datagramBytes, uplinkEventBytes } = partialFrames;
   const check = (node: ts.Node | undefined, what: string, fixed: number, variable: number, of: string,
@@ -157,7 +155,7 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
     for (const operation of game.operations) {
       const bytes = capturedBytes(operation.captures ?? []) + (operation.timed ? partialFrames.gameTimeBytes : 0);
       check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`,
-        partialFrames.eventFixedBytes + (uploaded && pausable ? 4 : 0), bytes,
+        partialFrames.eventFixedBytes, bytes,
         "inputs, recorded reads and game time", record);
     }
     // A reaction that reads physical state records those values in its L record, after the timeline event's data.

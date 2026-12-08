@@ -118,7 +118,9 @@ are events the _game_ can react to.
 An explicit exchange between two _neighbors_ that changes the state of both. It
 either settles on both sides or, when they part midway, ends in the failure mode its
 _designer_ declared for it: loss (what was moved may vanish) or doubling (it may
-exist on both sides), never the other.
+exist on both sides), never the other. The word is for exchanges between neighbors only:
+a _device_'s exchanges with the _root_ (requests, uploads, publications, _corrections_) are
+not transactions.
 
 **Escrow**:
 One side's open part in a _transaction_ until the other side confirms: a reservation in
@@ -197,33 +199,51 @@ state_; they differ only in what the root adds.
 
 **Partial root**:
 A _root_ that answers _devices_' requests; devices act alone and send it requests. It
-keeps only its own _device state_, which it publishes, and no view of other devices.
+keeps only its own _device state_, which it publishes, and the _environmental state_ every
+device joins, and no view of other devices.
 Only a game with a partial root has requests.
 Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
 **Full root**:
-A _root_ that archives and orders every _device_'s history, keeps a view of each device's
-state and publishes their global fields. It never judges an event: each device is the
-only writer of its own state. It also checks the _game invariants_ and sends the
-_organizer_'s _corrections_. A game with a full root has no requests. Being built
-([commitment engine](docs/commitment-engine.md)): until its stage 1 the root still judges
-an event's global writes again.
+A _root_ that archives and orders every _device_'s history, keeps an _actual view_ and a
+_should view_ of each device's state and publishes their global fields from the actual
+view. Each device is the only writer of its own state, so the root never acts on its
+judgment: the should view only advises. It also checks the _game invariants_ and sends the
+_organizer_'s _corrections_. A game with a full root has no requests
+([commitment engine](docs/commitment-engine.md)).
 Say "a game with a full root".
 _Avoid_: full game
 
+**Actual view**:
+A _full root_'s copy of one _device_'s state as the device holds it, rebuilt from the
+device's records in its order. It is what the root publishes.
+
+**Should view**:
+A _full root_'s copy of one _device_'s state as the game should look in the root's commit
+order: each of the device's events judged again, with its global reads and environment
+counters answered by the committed values, and left out where its guard no longer holds or
+where the device made it in a pause it had not heard of, by the session clock its record
+holds. Neighborhood reads and transaction legs stay as the device recorded them. Advice
+only: nothing is dropped or adopted from it
+([commitment engine](docs/commitment-engine.md#the-two-views)).
+_Avoid_: committed view (for this)
+
 **Correction**:
 The _organizer_'s change to one _device_'s state, sent by a _full root_: the only way
-anything but the device's own events changes its state. Each write is a compare-and-set
-keyed on the device's journal position, so a field the device wrote since is skipped. The
+anything but the device's own events changes its state. The organizer picks its kind: a
+compare-and-set keyed on the device's journal position (the default, so a field the device
+wrote since is skipped), a delta, a force set, or a corrective action the _designer_
+declared for the _device class_, which sees the relationships between its fields. The
 organizer's runtime policy (`auto`, `atPause`, `manual`) decides when the root releases
 it. Being built ([commitment engine](docs/commitment-engine.md)); today it is a pause
 correction, sent and applied only while the _run_ is paused.
 _Avoid_: reconciliation (for this), pause correction
 
 **Drift**:
-The difference between what the _organizer_'s _corrections_ set in a _device_'s state and
-what the device shows: their writes it has not applied yet.
+Where a _device_'s _should view_ differs from its _actual view_, per field: how far the
+conflicts the device could not see have taken it from what the game should look like. The
+_organizer_ (or, proposed, a game predicate) decides whether it is large enough to correct.
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a

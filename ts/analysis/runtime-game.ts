@@ -181,10 +181,9 @@ export function targetSlots(target: Target): number {
  * class's request rules or a device class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
- * declares and any class may send. With `merges` (a device class of a game with a full root) an event's merge action is its
- * phase 2, which the root runs when it drops the event's global writes.
+ * declares and any class may send.
  */
-export function partialGameSource(game: NativeGame, requests: readonly RootRequest[], merges = false): string {
+export function partialGameSource(game: NativeGame, requests: readonly RootRequest[]): string {
   const timelineEvents = game.package?.timelineEvents ?? [];
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
@@ -245,7 +244,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; apply: Action[]; reconcile?: Action[]; start?: Operation["start"] }[] = [];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"] }[] = [];
   for (const operation of game.operations) {
     const entry = entries.length + 1;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
@@ -257,7 +256,7 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
     entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
-      reconcile: operation.reconcile, ...(operation.start ? { start: operation.start } : {}) });
+      ...(operation.start ? { start: operation.start } : {}) });
   }
   for (const rule of rules) {
     const entry = entries.length + 1;
@@ -287,12 +286,6 @@ export function partialGameSource(game: NativeGame, requests: readonly RootReque
   for (const [index, entry] of entries.entries()) {
     lines.push(`    case ${index + 1}:`);
     lines.push(`      if (phase === 0) return ${entry.guards.map(partialGuard).join(' && ') || 'true'};`);
-    // The merge action: global writes only (GAME1016); none does nothing, not the action again.
-    if (merges && entry.reconcile) {
-      lines.push('      if (phase === 2) {');
-      for (const action of entry.reconcile) lines.push(`        ${partialStatement(action)}`);
-      lines.push('        return true;', '      }');
-    }
     for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order.
     if (entry.start) {

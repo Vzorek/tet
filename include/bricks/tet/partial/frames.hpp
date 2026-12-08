@@ -17,7 +17,7 @@
 namespace bricks::tet::partial {
 
 /// Worst-case fixed bytes of the build's one-frame check (`partialFrames` in tet/ts/analysis/partial-frames.ts).
-inline constexpr std::size_t event_fixed_bytes = 2;     ///< Journal record `E`: u8 kind, u8 event code.
+inline constexpr std::size_t event_fixed_bytes = 6; ///< Journal record `E`: u8 kind, u32 session clock, u8 event code.
 inline constexpr std::size_t reaction_fixed_bytes = 9;  ///< Journal record `L`: its fixed values.
 inline constexpr std::size_t request_fixed_bytes = 20;  ///< A request alone in a `0xc1` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 22;   ///< A `0xc0` frame with no beacon and no LVar entries.

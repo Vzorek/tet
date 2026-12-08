@@ -49,14 +49,12 @@ namespace bricks::tet::partial {
  * and a boot starts with none, the reserved units still in their fields, but for a giving
  * responder's: its `H` held mark, which applies nothing, brings the part back at boot to end given up by its mode.
  *
- * A class with global fields (a game with a full root in the default mode) runs every action with `Writes::Split`: its
- * local part is final, and its global writes apply while they hold. The device adopts its global fields' committed
- * values from the root's publications (`adopt`), each adoption that changes a value journaled as a `G` record, so
- * replay shows what the device showed. Under such a root every record but a `P` is journaled to be sent to the root by
- * `uploads` (a `RecordUplink`), and a part's ending bypasses the outbox. The root's pause corrections are applied by
- * `correct`, each journaled as an `X` record. See
- * tet/docs/partial-root-games.md#local-state-and-journal and
- * tet/docs/neighborhood-interactions.md#global-state-on-the-device.
+ * A class with global fields (a game with a full root in the default mode) is their only writer, as of every other
+ * field: an action applies all its writes or none, each clamping to its bounds, and nothing from the root
+ * overwrites them. Under such a root every
+ * record but a `P` is journaled to be sent to the root by `uploads` (a `RecordUplink`), and a part's ending bypasses
+ * the outbox. The root's pause corrections are applied by `correct`, each journaled as an `X` record. See
+ * tet/docs/partial-root-games.md#local-state-and-journal and tet/docs/commitment-engine.md#on-the-device.
  */
 template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Host::Own {
   public:
@@ -122,8 +120,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_timeline_events = 0;
         m_since = 0;
         m_replayed = 0;
-        m_adopted = 0;
-        m_covered = 0;
         m_corrected = 0;
         m_full = false;
         m_interactions.reset();
@@ -175,7 +171,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /// with the guest, kept for `journal`.
     bool enter(Guest& guest, bayou::DeviceTime time) override {
         const auto code = m_game.trigger(Game::Encounter::Enter, guest.class_index);
-        Candidate record{.created = created(time.session), .state = current()};
+        Candidate record{.made = time.session, .state = current()};
         std::optional<Game::Call> call;
 
         try {
@@ -186,8 +182,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         if (!call ||
-            m_game.execute(record.state, *call, context(ahead()), guest.host_reads, record.sent, Game::Phases::Both,
-                           split) != Game::Outcome::Applied ||
+            m_game.execute(record.state, *call, context(ahead()), guest.host_reads, record.sent) !=
+                Game::Outcome::Applied ||
             !fits(record.sent))
             return false;
 
@@ -209,21 +205,20 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * requests; under a full root the `V` record last, so that the root learns the card's state only with this
      * device's side. The guest then is in this device's neighborhood until `leave`.
      */
-    bool journal(const bayou::Host::Visit& visit, std::uint64_t now) override {
+    bool journal(const bayou::Host::Visit& visit, std::uint64_t) override {
         const LocalRecords::Visit record{.card = visit.card_id,
                                          .class_index = static_cast<std::uint8_t>(visit.class_id - 1),
                                          .number = visit.number,
                                          .state = std::span(visit.slot.state).first(visit.game->state_bytes())};
         LocalRecords::Bytes bytes;
-        close(now);
+        close();
 
         for (const auto& candidate : m_candidates) {
-            const LocalRecords::Event event{
-                .code = candidate.code, .values = candidate.values, .created = candidate.created};
+            const LocalRecords::Event event{.code = candidate.code, .values = candidate.values, .made = candidate.made};
             m_staged.reset();
             candidate.sent.pass(m_staged);
 
-            if (m_full || (candidate.code && !journal(LocalRecords::encode(event, bytes), now)))
+            if (m_full || (candidate.code && !journal(LocalRecords::encode(event, bytes))))
                 return false;
 
             // The state moves past a record only once it and its requests are written; an ending is its `R` record.
@@ -232,7 +227,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             if (m_full)
                 return false;
 
-            cover(m_state, candidate.state, m_sequence);
             ++m_sequence;
             m_state = candidate.state;
         }
@@ -241,7 +235,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_sent.pass(m_staged);
         send();
 
-        if (m_full || (uploads && !journal(LocalRecords::encode(record, bytes), now)))
+        if (m_full || (uploads && !journal(LocalRecords::encode(record, bytes))))
             return false;
 
         commit(m_state);
@@ -329,10 +323,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                                  .reacted = values.has_value(),
                                                  .data = values.value_or(data)};
 
-        if (!journal(LocalRecords::encode(record, bytes), time.now))
+        if (!journal(LocalRecords::encode(record, bytes)))
             return Result::Full;
 
-        cover(m_state, candidate, m_sequence);
         ++m_sequence;
         ++m_timeline_events;
         commit(candidate);
@@ -354,51 +347,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Adopts the committed values of this device's own global fields, `committed.global(code)`, that the root published
-     * at `revision` (the number of the device's newest record it committed), at device clock `now`. Only a revision
-     * newer than the last adopted, and covering the device's newest record that changed a global field (`covered()`),
-     * so a publication that lags the device's own writes never overwrites them; a field it does not answer, or answers
-     * out of range, stays. An adoption that changes a value is journaled as a `G` record, which replay applies in order
-     * (tet/docs/neighborhood-interactions.md#global-state-on-the-device). Returns whether it was adopted: false also
-     * when the journal is full.
-     */
-    bool adopt(std::uint32_t revision, const bayou::Reads& committed, std::uint64_t now) {
-        if (m_full || revision <= m_adopted || revision < m_covered)
-            return false;
-
-        auto candidate = m_state;
-        m_staged.reset();
-
-        for (std::size_t i = 0; i < m_game.field_count(); ++i) {
-            const auto field = m_game.field(i);
-            const auto value = field.scope == bayou::FieldScope::Global ? committed.global(field.code) : std::nullopt;
-
-            if (value && *value >= field.min && *value <= field.max)
-                m_game.assign(candidate, i, *value);
-        }
-
-        if (candidate != m_state) {
-            State values{};
-            const LocalRecords::Adoption record{.revision = revision,
-                                                .values = LocalRecords::globals(m_game, candidate, values)};
-            LocalRecords::Bytes bytes;
-
-            if (!journal(LocalRecords::encode(record, bytes), now))
-                return false;
-        }
-
-        m_adopted = revision;
-        commit(candidate);
-        return true;
-    }
-
-    /**
-     * Applies the root's pause correction `correction` at device clock `now`; `PartialRun` passes one only while the
+     * Applies the root's pause correction `correction`; `PartialRun` passes one only while the
      * run is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
      * the root like any record and is its delivery, and sets the values it names
      * (tet/docs/neighborhood-interactions.md#pause-corrections). Ignored: applied already, or another device's.
      */
-    Result correct(const Correction& correction, std::uint64_t now) {
+    Result correct(const Correction& correction) {
         if (m_full)
             return Result::Full;
 
@@ -411,11 +365,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto encoded = correction.encode(bytes);
         m_staged.reset();
 
-        if (!encoded || !journal(*encoded, now))
+        if (!encoded || !journal(*encoded))
             return Result::Full;
 
         m_corrected = correction.number;
-        cover(m_state, candidate, m_sequence);
         ++m_sequence;
         commit(candidate);
         return Result::Applied;
@@ -424,16 +377,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /// The number of the newest pause correction applied.
     std::uint32_t corrected() const {
         return m_corrected;
-    }
-
-    /// The newest publication revision adopted.
-    std::uint32_t adopted() const {
-        return m_adopted;
-    }
-
-    /// The number of the device's newest record that changed a global field: a publication must cover it to be adopted.
-    std::uint32_t covered() const {
-        return m_covered;
     }
 
     const State& state() const {
@@ -458,7 +401,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return out;
     }
 
-    /// The next record's number: every record but a `G` takes one (`Replay`).
+    /// The next record's number, which `E`, each firing of a `C`, `L`, an ending and `X` take (`Replay`).
     std::uint32_t sequence() const {
         return m_sequence;
     }
@@ -488,9 +431,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_interactions;
     }
 
-    /// The run paused or resumed at device clock `now`: the open run closes.
-    void control(std::uint64_t now) {
-        close(now);
+    /// The run paused or resumed: the open run closes.
+    void control() {
+        close();
     }
 
     /// The firings held in the open run, applied but not yet journaled.
@@ -765,8 +708,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     using Live = Interactions::Live;
 
-    /// Every action splits: without global fields that is all its writes or none, as `Whole`.
-    static constexpr auto split = Game::Writes::Split;
 
     /// One firing of an open run: its tick's code and recorded values.
     struct Firing {
@@ -796,8 +737,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::uint32_t m_timeline_events = 0;
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
-    std::uint32_t m_adopted = 0; ///< The newest publication revision adopted.
-    std::uint32_t m_covered = 0; ///< The number of the newest own record that changed a global field.
     std::uint32_t m_corrected = 0; ///< The number of the newest pause correction applied.
     bool m_full = false;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
@@ -810,7 +749,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     struct Candidate {
         std::uint8_t code = 0;
         std::vector<std::uint8_t> values{};
-        std::optional<std::uint32_t> created{};
+        std::uint32_t made = 0;
         State state{};
         bayou::Host::Held sent{};
     };
@@ -820,7 +759,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     Interactions m_interactions;
     std::optional<Interactions::Live> m_visit; ///< What a visit's guest reads, from `begin`.
     std::optional<TickRun<Firing>> m_merge; ///< The open run of tick firings, applied but not journaled, if any.
-    std::uint32_t m_created = 0;            ///< The session clock at the open run's first period.
+    std::uint32_t m_made = 0;               ///< The session clock at the open run's first period.
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
     Reserve m_reserve;                ///< What a rule run sees reserved (`context`).
 
@@ -1023,9 +962,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return std::nullopt;
         }
 
-        if (!reaction ||
-            m_game.execute(candidate, *reaction, context(), live, m_staged, Game::Phases::Both, split) !=
-                Game::Outcome::Applied ||
+        if (!reaction || m_game.execute(candidate, *reaction, context(), live, m_staged) != Game::Outcome::Applied ||
             m_staged.overflow) {
             candidate = m_state;
             m_staged.reset();
@@ -1048,9 +985,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         auto candidate = m_state;
         m_staged.reset();
 
-        if (m_game.execute(candidate, call, context(), reads, m_staged, Game::Phases::Both, split) !=
-                Game::Outcome::Applied ||
-            m_staged.overflow)
+        if (m_game.execute(candidate, call, context(), reads, m_staged) != Game::Outcome::Applied || m_staged.overflow)
             return Result::Refused;
 
         if (!room(m_staged.count))
@@ -1076,9 +1011,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (!journal(LocalRecords::encode(LocalRecords::Event{.code = static_cast<std::uint8_t>(call.code),
                                                               .values = call.values,
-                                                              .created = created(time.session)},
-                                          bytes),
-                     time.now))
+                                                              .made = time.session},
+                                          bytes)))
             return Result::Full;
 
         if (started) {
@@ -1093,15 +1027,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             m_book.add(escrow);
         }
 
-        cover(m_state, candidate, m_sequence);
         ++m_sequence;
         commit(candidate);
         return Result::Applied;
-    }
-
-    /// What a pausable game's `E` and `C` records hold: the session clock when they were made.
-    std::optional<std::uint32_t> created(std::uint32_t session) const {
-        return m_game.records_creation() ? std::optional(session) : std::nullopt;
     }
 
     /// `game_time` plus `ms`, saturating.
@@ -1210,7 +1138,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         auto after = state;
         bayou::Host::Held sent;
 
-        if (game.execute(after, call, context, reads, sent, phases, split) != Game::Outcome::Applied ||
+        if (game.execute(after, call, context, reads, sent, phases) != Game::Outcome::Applied ||
             !sent.requests.empty() || !sent.starts.empty())
             return false;
 
@@ -1238,7 +1166,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                          .data = {encoded.begin(), encoded.end()}};
         request.data.insert(request.data.end(), physical.begin(), physical.end());
         LocalRecords::Bytes bytes;
-        request.handle = journal(LocalRecords::encode(request, bytes), time.now, true);
+        request.handle = journal(LocalRecords::encode(request, bytes), true);
 
         if (!request.handle)
             return false;
@@ -1250,7 +1178,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         // An open escrow's `P` waits for its removal (`end`), so that no held mark of it follows its ending.
         const auto initiator = report.role == Role::Initiator ? m_owner : report.counterpart;
-        cover(m_state, candidate, m_sequence);
         ++m_sequence;
         commit(candidate, !m_book.find(report.role, initiator, report.sequence));
         return true;
@@ -1363,8 +1290,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * The ticks of `group`, all due at one period's game time by `now`: merged when they may (`merge`), else each made
-     * as its own event, as when nothing merges. Each is made at its period's game time and session clock. Returns the
-     * firings applied.
+     * as its own event, as when nothing merges. Each is made at its period's game time. Returns the firings applied.
      */
     std::size_t fire(std::span<const std::pair<std::uint64_t, std::size_t>> group, bayou::DeviceTime now) {
         const auto game = static_cast<std::uint32_t>(group.front().first);
@@ -1431,7 +1357,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             // Refused, by its guard or its action's arithmetic: not in this period, as it would not be journaled.
             if (m_game.execute(after, *call, context(static_cast<std::uint32_t>(firings.size())), reads, m_staged,
-                               Game::Phases::Both, split) != Game::Outcome::Applied ||
+                               Game::Phases::Both) != Game::Outcome::Applied ||
                 m_staged.overflow)
                 continue;
 
@@ -1453,7 +1379,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return 0;
 
         if (!m_merge || !m_merge->extends(firings, period, time.game) || m_merge->count == LocalRecords::max_periods) {
-            close(time.now);
+            close();
 
             if (m_full)
                 return 0;
@@ -1463,11 +1389,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             m_merge =
                 TickRun<Firing>{.first = time.game, .period = period, .span = span, .firings = std::move(firings)};
-            m_created = time.session;
+            m_made = time.session;
         }
 
         ++m_merge->count;
-        cover(m_state, candidate, m_sequence + static_cast<std::uint32_t>(m_merge->firings.size()) - 1);
         m_state = candidate;
         m_sequence += static_cast<std::uint32_t>(m_merge->firings.size());
         return m_merge->firings.size();
@@ -1492,17 +1417,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             view.push_back({.code = firing.code, .values = firing.values});
 
         LocalRecords::Bytes bytes;
-        const LocalRecords::Run worst{.count = LocalRecords::max_periods, .firings = view, .created = created(0)};
+        const LocalRecords::Run worst{.count = LocalRecords::max_periods, .firings = view};
         const auto encoded = LocalRecords::encode(worst, bytes);
         return encoded && encoded->size() <= UplinkFrame::max_event_bytes;
     }
 
     /**
-     * Journals the open run, if any, at device clock `now`: one `C` record, or for a run of one period its firings' `E`
+     * Journals the open run, if any: one `C` record, or for a run of one period its firings' `E`
      * records. A refusal leaves the device full; the run's firings stay applied in RAM, as nothing more is journaled
      * until a new run.
      */
-    void close(std::uint64_t now) {
+    void close() {
         if (!m_merge)
             return;
 
@@ -1512,8 +1437,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (run.count == 1) {
             for (const auto& firing : run.firings) {
-                const LocalRecords::Event event{
-                    .code = firing.code, .values = firing.values, .created = created(m_created)};
+                const LocalRecords::Event event{.code = firing.code, .values = firing.values, .made = m_made};
 
                 if (!append(LocalRecords::encode(event, bytes)))
                     return;
@@ -1527,8 +1451,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         for (const auto& firing : run.firings)
             view.push_back({.code = firing.code, .values = firing.values});
 
-        const auto record = LocalRecords::encode(
-            LocalRecords::Run{.count = run.count, .firings = view, .created = created(m_created)}, bytes);
+        const auto record =
+            LocalRecords::encode(LocalRecords::Run{.count = run.count, .firings = view, .made = m_made}, bytes);
 
         if (!record || !append(*record))
             return;
@@ -1538,18 +1462,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Journals a record durably at device clock `now`, after the open run, which closes first so that the journal holds
+     * Journals a record durably, after the open run, which closes first so that the journal holds
      * what happened in order; `sync` pushes it to be synced (an `R`). It reserves room in the next sector for its
      * requests' `R` records, so a record whose requests would not fit is refused whole. A refusal leaves flash
      * unchanged and the device full.
      */
-    std::optional<Handle> journal(std::span<const std::uint8_t> bytes, std::uint64_t now, bool sync = false) {
+    std::optional<Handle> journal(std::span<const std::uint8_t> bytes, bool sync = false) {
         std::size_t reserve = 0;
 
         for (std::size_t i = 0; i < m_staged.count; ++i)
             reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].data.size() + 3;
 
-        close(now);
+        close();
 
         if (m_full)
             return std::nullopt;
@@ -1577,13 +1501,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             uploads->appended(handle->entry_id);
 
         return handle;
-    }
-
-    /// Notes record `number` as the newest own record that changed a global field, if going from `before` to `after`
-    /// changed one.
-    void cover(const State& before, const State& after, std::uint32_t number) {
-        if (Replay::global_changed(m_game, before, after))
-            m_covered = number;
     }
 
     /// Makes `candidate` the state, sends its requests and, if due and `snapshots`, writes a `P`.
@@ -1633,8 +1550,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         LocalRecords::Snapshot snapshot{.next_sequence = m_sequence,
                                         .timeline_events = m_timeline_events,
                                         .made = m_outbox.made(),
-                                        .adopted = m_adopted,
-                                        .covered = m_covered,
                                         .uploads = uploads ? uploads->journaled() : 0,
                                         .corrected = m_corrected,
                                         .state = std::span(m_state).first(m_game.state_bytes())};
@@ -1749,8 +1664,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Replay::Played played{.state = m_state,
                               .sequence = m_sequence,
                               .timeline_events = m_timeline_events,
-                              .adopted = m_adopted,
-                              .covered = m_covered,
                               .corrected = m_corrected};
 
         m_journal.records(
@@ -1800,13 +1713,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 return true;
             });
 
-        // Every record replayed but a `G` took a number.
+        // Every game record replayed took a number.
         m_replayed = played.sequence - m_sequence;
         m_state = played.state;
         m_sequence = played.sequence;
         m_timeline_events = played.timeline_events;
-        m_adopted = played.adopted;
-        m_covered = played.covered;
         m_corrected = played.corrected;
 
         // A held part ends at the first `expire`: its give-up time has passed.
@@ -1863,8 +1774,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::copy(snapshot.state.begin(), snapshot.state.end(), m_state.begin());
         m_sequence = snapshot.next_sequence;
         m_timeline_events = snapshot.timeline_events;
-        m_adopted = snapshot.adopted;
-        m_covered = snapshot.covered;
         m_corrected = snapshot.corrected;
         boot.made = snapshot.made;
     }

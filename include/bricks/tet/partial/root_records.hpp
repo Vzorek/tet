@@ -262,18 +262,14 @@ struct RootSnapshot {
 };
 
 /**
- * @brief A full root's `D` record: a device's record as it was admitted, with what the root knew then, so that replay
- * judges it as it was judged live: the members joined to the publications, whose singletons `observe.global` reads,
- * and the timeline entries, whose pauses skip events. Kind, the device's 6-byte id, the two counts as u16s, then the
- * record as sent. See tet/docs/neighborhood-interactions.md#the-root-ordering-commit-and-the-two-views.
+ * @brief A full root's `D` record: a device's record as it was admitted. Kind, the device's 6-byte id, then the record
+ * as sent. See tet/docs/commitment-engine.md#the-engine-on-the-root.
  */
 struct DeviceRecord {
     static constexpr std::uint8_t kind = 'D';
-    static constexpr std::size_t header_bytes = 1 + device_id_bytes + 2 + 2;
+    static constexpr std::size_t header_bytes = 1 + device_id_bytes;
 
     DeviceId device = 0;
-    std::uint32_t members = 0;
-    std::uint32_t timeline = 0;
     std::span<const std::uint8_t> record{};
 
     static bool is(std::span<const std::uint8_t> bytes) {
@@ -285,8 +281,6 @@ struct DeviceRecord {
         bayou::detail::PacketWriter out(out_bytes);
         out.byte(kind);
         out.value(device, device_id_bytes);
-        out.value(members, 2);
-        out.value(timeline, 2);
         out.bytes(record);
         return out.written();
     }
@@ -299,8 +293,6 @@ struct DeviceRecord {
         DeviceRecord out;
         bayou::detail::PacketReader in(bytes.subspan(1));
         in.value(out.device, device_id_bytes);
-        in.value(out.members, 2);
-        in.value(out.timeline, 2);
         out.record = bytes.subspan(header_bytes);
         return out;
     }

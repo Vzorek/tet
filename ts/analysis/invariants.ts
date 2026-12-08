@@ -46,20 +46,22 @@ export function invariantBundle(
   const field = (input: ts.Expression): string => {
     const node = resolve(input);
     const section = ts.isPropertyAccessExpression(node) ? resolve(node.expression) : undefined;
-    const owner = section && ts.isPropertyAccessExpression(section) && section.name.text === "state"
-      ? classOf(section.expression) : undefined;
-    const found = owner?.fields.find(item => (item.section ?? "state") === "state" &&
+    const part = section && ts.isPropertyAccessExpression(section) ? section.name.text : undefined;
+    const owner = part === "state" || part === "info" ? classOf((section as ts.PropertyAccessExpression).expression) : undefined;
+    const found = owner?.fields.find(item => (item.section ?? "state") === part &&
       item.name === (node as ts.PropertyAccessExpression).name.text);
     if (!owner || !found || (found.codecKind !== "number" && found.codecKind !== "device")) {
-      fail(input, "An invariant reads number and device id fields of a class's state, as `cls.state.field`.", invariantCode);
+      fail(input, "An invariant reads number and device id fields of a class's state or setup values, as `cls.state.field` or `cls.info.field`.", invariantCode);
     }
     return JSON.stringify([owner.name, found.name]);
   };
   // The field's total in the devices' initial states: the root's `start(class index, value index)`.
   const initial = (input: ts.Expression) => {
     const [name, key] = JSON.parse(field(input)) as [string, string];
+    const section = ((resolve(input) as ts.PropertyAccessExpression).expression as ts.PropertyAccessExpression).name.text;
     const owner = reader.classes.findIndex(item => item.name === name);
-    return `start(${owner}, ${reader.classes[owner].fields.findIndex(item => (item.section ?? "state") === "state" && item.name === key)})`;
+    return `start(${owner}, ${reader.classes[owner].fields.findIndex(item =>
+      item.name === key && (item.section ?? "state") === section)})`;
   };
   const aggregate = (input: ts.Expression): string => {
     const node = resolve(input);
@@ -118,9 +120,20 @@ export function invariantBundle(
   }
   if (!lowered.length) return;
 
+  // An invariant reads one state per device, setup values beside state fields, by name: a name in both is ambiguous.
+  for (const { definition, name, fields } of reader.classes) {
+    const read = fields.filter(item => item.codecKind === "number" || item.codecKind === "device");
+    const clash = read.find(item => (item.section ?? "state") !== "state" &&
+      read.some(other => other.name === item.name && (other.section ?? "state") === "state"));
+    if (clash) {
+      fail(definition, `Class "${name}" has a setup value and a state field both named "${clash.name}", which an ` +
+        "invariant reads by name: rename one.", invariantCode);
+    }
+  }
+
   const classes = reader.classes.map(({ name, fields }) => ({
     name, fields: fields.flatMap((item, index) =>
-      (item.section ?? "state") === "state" && (item.codecKind === "number" || item.codecKind === "device") ? [item.name, index] : []),
+      item.codecKind === "number" || item.codecKind === "device" ? [item.name, index] : []),
   }));
   const code = `(function () {\nvar invariants = [\n${lowered.map(item =>
     `  { of: ${item.of === undefined ? "undefined" : JSON.stringify(item.of)}, check: ${item.check} }`).join(",\n")}\n];\n` +

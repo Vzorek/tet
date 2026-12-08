@@ -249,7 +249,7 @@ struct Field {
     bool agreed(std::size_t i) {
         const auto& records = run(i).records();
         return records.acked() == records.made() && views(i).admitted == records.made() &&
-               views(i).views->actual() == run(i).local()->state();
+               views(i).view->actual() == run(i).local()->state();
     }
 
     /// Under "always": the root committed every operation of a pack's history, and the pack holds the committed state.
@@ -535,7 +535,7 @@ std::pair<std::uint32_t, std::uint32_t> random_play(std::uint64_t seed) {
         require(field->run(Pat).local()->merged() == 0, "nothing is left in RAM");
     }
 
-    require(fields[0]->views(Pat).views->actual() == fields[1]->views(Pat).views->actual(),
+    require(fields[0]->views(Pat).view->actual() == fields[1]->views(Pat).view->actual(),
             "both roots replay Pat to the same state");
     return {fields[0]->run(Pat).records().made(), fields[1]->run(Pat).records().made()};
 }
@@ -573,7 +573,8 @@ void measured_runs() {
         std::cout << "  " << name << ", " << packs.seconds() << " s: " << use.records << " records, " << use.bytes
                   << " B of flash, " << use.bytes * 3600 / packs.seconds() << " B/h\n";
 
-    require(long_merged.bytes * 4 < long_plain.bytes, "merged runs write far less flash");
+    // 1,168 B against 4,688 B: every `E` and `C` holds the session clock again, 4 B each.
+    require(long_merged.bytes * 3 < long_plain.bytes, "merged runs write far less flash");
 
     constexpr int minutes = 10;
     std::cout << "full-root pack out of the root's reach for " << minutes << " min: " << out_of_reach(minutes)

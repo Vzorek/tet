@@ -276,15 +276,9 @@ class PublicationTraffic final : public TrafficClass {
         return Value{.value = *value, .revision = stored->revision, .time = stored->time};
     }
 
-    /// Members of the run joined so far.
-    std::size_t joined() const {
-        return m_run.roster.size();
-    }
-
-    /// The owner playing singleton class `class_id`: the first of that class among the first `members` joined.
-    std::optional<std::uint32_t> singleton(std::uint32_t class_id,
-                                           std::size_t members = std::numeric_limits<std::size_t>::max()) const {
-        for (const auto& member : std::span(m_run.roster).first(std::min(members, m_run.roster.size()))) {
+    /// The owner playing singleton class `class_id`: the first of that class joined.
+    std::optional<std::uint32_t> singleton(std::uint32_t class_id) const {
+        for (const auto& member : m_run.roster) {
             if (member.class_id == class_id)
                 return member.owner;
         }
@@ -307,17 +301,10 @@ class PublicationTraffic final : public TrafficClass {
         return out;
     }
 
-    /**
-     * `observe.global` as publications answer it: each singleton's global values, or with `owner` set that owner's
-     * (a device adopting its own committed values). With `members` set, only singletons among the first `members`
-     * joined count: a full root replaying a record reads them as it did when it admitted it.
-     */
+    /// `observe.global` as publications answer it: each singleton's global values.
     class Globals final : public Reads {
       public:
         explicit Globals(const PublicationTraffic& traffic) : m_traffic(traffic) {}
-
-        std::uint32_t owner = 0;
-        std::size_t members = std::numeric_limits<std::size_t>::max();
 
         std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
             throw std::runtime_error("a global read reads no LVar");
@@ -341,7 +328,7 @@ class PublicationTraffic final : public TrafficClass {
         const PublicationTraffic& m_traffic;
 
         std::optional<Value> find(std::uint32_t code) const {
-            const auto who = owner ? std::optional(owner) : m_traffic.singleton(code >> 16, members);
+            const auto who = m_traffic.singleton(code >> 16);
             return who ? m_traffic.global(*who, code) : std::nullopt;
         }
     };

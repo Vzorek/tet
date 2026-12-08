@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -17,14 +16,16 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A device's records applied again in its order, as they ran live: `LocalPlay::open` replays its journal through
- * it at boot, and a full root's `DeviceViews` the records a device sent.
+ * it at boot, and a full root's `DeviceView` the records a device sent. A replay that judges (`committed`) builds the
+ * root's should view instead: each rule reads `observe.global` and environment counters from the committed values,
+ * and one they refuse, or that throws, is left out rather than breaking the replay; so is an event made while the run
+ * was paused, by the session clock its `E` or `C` holds.
  *
- * Every record runs as it ran, guard and action, global writes split (`Writes::Split`), with no reservations,
- * every read from the record (an LVar
- * threshold that held stays true). Every record but a `G` takes the next number: `E`, each firing of a `C`, `L`, a
- * part's ending (an `R` of type 0) and an `X`, which sets the values a pause correction names; other `R` records, an
- * `H` and a `P` change nothing. A `G` sets the global fields.
- * It holds no play of its own: `apply` advances the `Played` it is given, and tells `on_step` each rule it ran.
+ * Every record runs as it ran, guard and action, with no reservations,
+ * every read from the record (an LVar threshold that held stays true). These
+ * take the next number: `E`, each firing of a `C`, `L`, a part's ending (an `R` of type 0) and an `X`, which sets the
+ * values a pause correction names; other `R` records, an `H`, a `V` and a `P` change nothing. It holds no play of its
+ * own: `apply` advances the `Played` it is given.
  */
 class Replay {
   public:
@@ -37,19 +38,8 @@ class Replay {
         State state{};
         std::uint32_t sequence = 1;
         std::uint32_t timeline_events = 0;
-        std::uint32_t adopted = 0; ///< The newest publication revision adopted.
-        std::uint32_t covered = 0; ///< The number of the newest record that changed a global field.
+        std::uint32_t covered = 0;   ///< The number of the newest record that changed a global field.
         std::uint32_t corrected = 0; ///< The number of the newest pause correction applied.
-    };
-
-    /// One rule a record ran: on `before` with `context` (its number in `context.id.sequence`), and for an event of a
-    /// pausable game the session clock at its creation.
-    struct Step {
-        const Game::Call& call;
-        const State& before;
-        const bayou::ExecutionContext& context;
-        Game::Phases phases;
-        std::optional<std::uint32_t> made;
     };
 
     /// What a replayed record reads outside its record: a threshold that held stays true.
@@ -63,33 +53,64 @@ class Replay {
         }
     };
 
+    /**
+     * What a judging replay reads from the root: `observe.global` and environment values as committed when the record
+     * is admitted, and whether the run was running at a session clock time. By default nothing is committed and the run
+     * always ran, so it judges as the device did.
+     */
+    struct Committed : Recorded {
+        virtual bool running(std::uint32_t) const {
+            return true;
+        }
+    };
+
+    /// What a judged rule reads: `observe.global` and LVars from the committed values, the rest as replay reads it.
+    struct Judging final : Recorded {
+        const Committed& committed;
+
+        explicit Judging(const Committed& committed) : committed(committed) {}
+
+        std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
+            return committed.lvar(code, slot);
+        }
+
+        std::optional<std::uint64_t> global(std::uint32_t code) const override {
+            return committed.global(code);
+        }
+    };
+
     /// Replays the records of device `owner` in `run`; what its rules emit goes to `effects`, their values through
-    /// `values`.
-    Replay(Game& game, std::uint32_t run, DeviceId owner, bayou::Effects& effects, Game::RecordBytes values)
-        : m_game(game), m_run(run), m_owner(owner), m_effects(effects), m_values(values) {}
+    /// `values`. With `committed`, it judges each rule again (see above).
+    Replay(Game& game, std::uint32_t run, DeviceId owner, bayou::Effects& effects, Game::RecordBytes values,
+           const Committed* committed = nullptr)
+        : m_game(game), m_run(run), m_owner(owner), m_effects(effects), m_values(values) {
+        if (committed)
+            m_judging.emplace(*committed);
+    }
+
+    Replay(const Replay&) = delete;
+    Replay& operator=(const Replay&) = delete;
 
     /**
-     * Applies `record` to `played`, telling `on_step` each rule it ran.
+     * Applies `record` to `played`.
      * @throws std::runtime_error If it is malformed or no longer applies.
      */
-    void apply(Played& played, std::span<const std::uint8_t> record,
-               const std::function<void(const Step&)>& on_step = {}) const {
+    void apply(Played& played, std::span<const std::uint8_t> record) const {
         const auto kind = record.empty() ? 0 : record[0];
 
         if (kind == LocalRecords::event_kind) {
             const auto event = LocalRecords::event(record, m_game);
-            const Game::Call call{.entry = Game::Entry::Event, .code = event.code, .values = event.values};
-            step(played, call, Game::Phases::Both, 0, event.created, on_step);
+
+            if (ran(event.made))
+                step(played, {.entry = Game::Entry::Event, .code = event.code, .values = event.values});
+            else
+                number(played, played.state);
         } else if (kind == LocalRecords::run_kind) {
-            run(played, record, on_step);
+            run(played, record);
         } else if (kind == LocalRecords::timeline_event_kind) {
-            timeline_event(played, LocalRecords::timeline_event(record, m_game), on_step);
+            timeline_event(played, LocalRecords::timeline_event(record, m_game));
         } else if (kind == LocalRecords::request_kind) {
-            ending(played, LocalRecords::request(record), on_step);
-        } else if (kind == LocalRecords::adoption_kind) {
-            const auto adoption = LocalRecords::adoption(record, m_game);
-            LocalRecords::adopt(m_game, adoption, played.state);
-            played.adopted = adoption.revision;
+            ending(played, LocalRecords::request(record));
         } else if (kind == Correction::kind) {
             const auto correction = Correction::decode(record);
 
@@ -109,13 +130,16 @@ class Replay {
     /// Moves `side`'s legs in `state`: takes its giving legs out of their fields (`give`), adds its receiving legs
     /// (`take`).
     static void move(const Game& game, State& state, const Side& side, bool give, bool take) {
+        // Clamped, saturating: a no-op on the device and in the actual view, where escrow kept the units; the should
+        // view's state may have diverged.
         for (const auto& leg : side.leg_list()) {
             const auto at = game.value(state, leg.field);
+            const auto& field = game.field(leg.field);
 
             if (leg.gives && give)
-                game.assign(state, leg.field, at - leg.amount);
+                game.assign(state, leg.field, at >= std::uint64_t{field.min} + leg.amount ? at - leg.amount : field.min);
             else if (!leg.gives && take)
-                game.assign(state, leg.field, at + leg.amount);
+                game.assign(state, leg.field, std::min<std::uint64_t>(at + leg.amount, field.max));
         }
     }
 
@@ -161,34 +185,37 @@ class Replay {
     DeviceId m_owner = 0;
     bayou::Effects& m_effects;
     Game::RecordBytes m_values;
+    std::optional<Judging> m_judging;
+    Recorded m_recorded{};
 
-    /// Runs `call` on `state` in place as record `played.sequence`, telling `on_step`.
-    void run(const Played& played, State& state, const Game::Call& call, Game::Phases phases, DeviceId counterpart,
-             std::optional<std::uint32_t> made, const std::function<void(const Step&)>& on_step) const {
+    /// Runs `call` on `state` in place as record `played.sequence`.
+    void run(const Played& played, State& state, const Game::Call& call, Game::Phases phases = Game::Phases::Both,
+             DeviceId counterpart = 0) const {
         const bayou::ExecutionContext context{
             .id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = played.sequence},
             .epoch = m_run,
             .origin_identity = m_owner,
             .owner_identity = m_owner,
             .counterpart = counterpart};
-        const Recorded reads{};
-        auto after = state;
 
-        if (m_game.execute(after, call, context, reads, m_effects, phases, Game::Writes::Split) !=
-            Game::Outcome::Applied)
-            throw std::runtime_error("a device's record no longer applies");
+        // Judging, a rule that throws is left out like one refused: it never stops the actual view.
+        if (!m_judging) {
+            if (m_game.execute(state, call, context, m_recorded, m_effects, phases) != Game::Outcome::Applied)
+                throw std::runtime_error("a device's record no longer applies");
 
-        if (on_step)
-            on_step({.call = call, .before = state, .context = context, .phases = phases, .made = made});
+            return;
+        }
 
-        state = after;
+        try {
+            m_game.execute(state, call, context, *m_judging, m_effects, phases);
+        } catch (const std::runtime_error&) {
+        }
     }
 
     /// Runs `call` on `played`'s state as record `played.sequence`, and takes the next number.
-    void step(Played& played, const Game::Call& call, Game::Phases phases, DeviceId counterpart,
-              std::optional<std::uint32_t> made, const std::function<void(const Step&)>& on_step) const {
+    void step(Played& played, const Game::Call& call) const {
         auto state = played.state;
-        run(played, state, call, phases, counterpart, made, on_step);
+        run(played, state, call);
         number(played, state);
     }
 
@@ -201,29 +228,34 @@ class Replay {
         ++played.sequence;
     }
 
-    /// A `C` record: its periods' firings in order, the firings of period i made at `created + i·period`.
-    void run(Played& played, std::span<const std::uint8_t> record,
-             const std::function<void(const Step&)>& on_step) const {
+    /// Whether an event made at session clock `made` runs: always, but in a judging replay not if the run was paused
+    /// then, which the device had not heard.
+    bool ran(std::uint32_t made) const {
+        return !m_judging || m_judging->committed.running(made);
+    }
+
+    /// A `C` record: its periods' firings in order, those of period i made at `made + i·period`.
+    void run(Played& played, std::span<const std::uint8_t> record) const {
         const auto ticks = m_game.ticks();
         std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(ticks.size(), 1));
         const auto merged = LocalRecords::run(record, m_game, firings);
-        std::uint32_t period = 0;
-
-        for (const auto& tick : ticks)
-            period = tick.code == merged.firings.front().code ? tick.period : period;
+        const auto tick = std::ranges::find(ticks, merged.firings.front().code, &Game::Tick::code);
+        const auto period = tick == ticks.end() ? 0 : tick->period;
 
         for (std::uint32_t i = 0; i < merged.count; ++i) {
-            const auto made = merged.created ? std::optional(*merged.created + i * period) : std::nullopt;
+            const auto runs = ran(merged.made + i * period);
 
-            for (const auto& firing : merged.firings)
-                step(played, {.entry = Game::Entry::Event, .code = firing.code, .values = firing.values},
-                     Game::Phases::Both, 0, made, on_step);
+            for (const auto& firing : merged.firings) {
+                if (runs)
+                    step(played, {.entry = Game::Entry::Event, .code = firing.code, .values = firing.values});
+                else
+                    number(played, played.state);
+            }
         }
     }
 
     /// An `L` record: its reaction, if it applied, as the timeline event's.
-    void timeline_event(Played& played, const LocalRecords::TimelineEvent& timeline_event,
-                        const std::function<void(const Step&)>& on_step) const {
+    void timeline_event(Played& played, const LocalRecords::TimelineEvent& timeline_event) const {
         if (timeline_event.number != played.timeline_events + 1)
             throw std::runtime_error("a device's timeline event is out of order");
 
@@ -239,7 +271,7 @@ class Replay {
         if (!call)
             throw std::runtime_error("a device's reaction no longer applies");
 
-        step(played, *call, Game::Phases::Both, 0, std::nullopt, on_step);
+        step(played, *call);
     }
 
     /**
@@ -247,7 +279,7 @@ class Replay {
      * runs its rule's action, if it applied live, on the data and then the physical values the record holds after the
      * report; then the side's legs, then the initiator's action if it applied live.
      */
-    void ending(Played& played, const Outbox::Request& request, const std::function<void(const Step&)>& on_step) const {
+    void ending(Played& played, const Outbox::Request& request) const {
         if (request.type != Report::type)
             return;
 
@@ -271,14 +303,14 @@ class Replay {
                 if (!call)
                     throw std::runtime_error("a device's answer no longer applies");
 
-                run(played, moved, *call, Game::Phases::Action, report->counterpart, std::nullopt, on_step);
+                run(played, moved, *call, Game::Phases::Action, report->counterpart);
             }
         }
 
         const auto call = settle(m_game, moved, *report, m_values);
 
         if (call && report->acted)
-            run(played, moved, *call, Game::Phases::Both, report->counterpart, std::nullopt, on_step);
+            run(played, moved, *call, Game::Phases::Both, report->counterpart);
 
         number(played, moved);
     }

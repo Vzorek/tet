@@ -316,6 +316,12 @@ export interface ReadableU32Field extends ReadableField<number> {
    */
   atMost(value: U32PredicateOperand): Predicate;
 }
+/**
+ * A number field's writes. Played by `LocalPlay` and on the root (a partial root, the default mode of a full root, and
+ * every root class), a result past the declared bounds clamps to them, local and global fields alike:
+ * only a guard stops an event. Under remoteReconciliation
+ * `"always"` a device class's result past them fails the action.
+ */
 export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   set(value: U32Operand): Action;
   add(value: U32Operand): Action;
@@ -566,15 +572,18 @@ export interface DeviceClassSchema<I extends CodecMap, S extends CodecMap, P ext
 export type RootRequirement = "partial" | "full";
 /**
  * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
- * game, which must say so: `discard`, the commitment authority skips them, judged by the root's timeline.
+ * game, which must say so: `discard`. Under remoteReconciliation `"always"` the commitment authority skips them, judged
+ * by the root's timeline; in the default mode and under a partial root it changes nothing, since a device ignores
+ * inputs once it hears of the pause and keeps what it made before (tet/docs/commitment-engine.md#on-the-device). It
+ * goes with Bayou (commitment engine, stage 7).
  */
 export type PausedEvents = "discard";
 /**
  * Whether the root may reconcile local and neighborhood state in a game with a full root
- * (tet/docs/neighborhood-interactions.md#remote-reconciliation). `"never"`, the default: an event's local part (local
- * and neighborhood fields, transaction legs) is final, applied once on the device; the root judges only its global
- * writes, drops them when the guard fails against committed global state and runs the merge action, which writes
- * global fields only; the root reaches devices only through timeline events, paused or not. `"always"`: the root
+ * (tet/docs/neighborhood-interactions.md#remote-reconciliation). `"never"`, the default: every field has one writer,
+ * its own device, and an event applies once, on the device; the root judges nothing, an event takes no merge action, and
+ * the root reaches devices only through timeline events and the organizer's corrections (tet/docs/commitment-engine.md).
+ * `"always"`: the root
  * replays whole events in commit order, local writes included; a tick, onEnter or onLeave takes no merge action, and
  * a refused one does nothing. A game with a partial root has only `"never"`.
  */
@@ -628,7 +637,10 @@ export interface DeviceTypeBudget {
 // remoteReconciliation "always", the build warns (GAME1017) and leaves them out.
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
-/** A class's state as an invariant reads it: every number and device id field (0 when none), as a number. */
+/**
+ * A class's state as an invariant reads it: every number and device id field (0 when none), as a number. Its setup
+ * values (`info`) are read the same way, beside it.
+ */
 export type InvariantState<S extends CodecMap> = {
   readonly [K in keyof S as S[K] extends NumberCodec<any> | DeviceCodec<any> ? K : never]: number;
 };
@@ -639,8 +651,8 @@ export interface InvariantDevice {
 }
 /**
  * The whole game as a game-wide invariant reads it: by class name, every device of the run, the root's own class
- * included, each with its fields as the device shows them (guest classes have none on the root). A copy: read it,
- * never change it.
+ * included, each with its fields as the device shows them and its setup values (guest classes have none on the root).
+ * A copy: read it, never change it.
  */
 export type InvariantGame = Readonly<Record<string, readonly InvariantDevice[]>>;
 /** A predefined game-wide check, for `invariant`. */
@@ -651,8 +663,8 @@ export interface Aggregate {
   atLeast(value: number | Aggregate): InvariantCheck;
   equals(value: number | Aggregate): InvariantCheck;
 }
-/** A number or device id field of a resident class's state, as an aggregate takes it. */
-export type InvariantField = U32Field | DeviceField;
+/** A number or device id field of a resident class's state, or a number of its setup values, as an aggregate takes it. */
+export type InvariantField = U32Field | DeviceField | ReadableU32Field;
 /** The sum of the fields over every device of each field's class. */
 export declare function total(...fields: readonly InvariantField[]): Aggregate;
 /** The largest value of the field over every device of its class; 0 with none. */
@@ -856,7 +868,8 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   constructor(name: string, codec: ObjectCodec<S>);
   /**
    * A stable event (one Flag raise or GCounter add of a literal), or, in a game with a partial root, any unguarded event. Games with a partial root
-   * take no merge argument (a refused input is refused at once); games with a full root keep it. The root class's events are
+   * take no merge argument (a refused input is refused at once), nor do games with a full root under `"never"`; only
+   * `"always"` keeps it. The root class's events are
    * its organizer inputs: they run on the root against its own state, take no merge in either kind of game, may read
    * LVar thresholds, contribute to LVars and emit at most one timeline event.
    */
@@ -929,9 +942,9 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: Action,
     options?: TickOptions): void;
   /**
-   * A game invariant over one device's state, checked for every device of this class (tet/docs/neighborhood-
-   * interactions.md#game-invariants); not on a guest class. The function may use only its parameter, its own
+   * A game invariant over one device's state and setup values, checked for every device of this class
+   * (tet/docs/neighborhood-interactions.md#game-invariants); not on a guest class. The function may use only its parameter, its own
    * variables and the library mQuickJS provides; it is lowered to ES5 syntax and runs on the root.
    */
-  invariant(name: string, check: (state: InvariantState<S>) => boolean): void;
+  invariant(name: string, check: (state: InvariantState<S> & InvariantState<I>) => boolean): void;
 }

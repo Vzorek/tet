@@ -6,7 +6,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
-#include "bricks/tet/partial/device_views.hpp"
+#include "bricks/tet/partial/device_view.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
@@ -195,17 +195,17 @@ struct Resident {
         return out;
     }
 
-    /// The full root's actual view of the pack from its records, as a root replays them, and the next number.
+    /// The full root's view of the pack from its records, as a root replays them, and the next number.
     std::pair<Play::State, std::uint32_t> actual() const {
-        const partial::Replay::Recorded nothing{};
-        partial::DeviceViews views(*game, 5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+        const partial::Replay::Committed none{};
+        partial::DeviceView view(*game, 5, 2, none, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
-            views.admit(bytes, nothing);
+            view.admit(bytes);
             return true;
         });
 
-        return {views.actual(), views.sequence()};
+        return {view.actual(), view.sequence()};
     }
 
     /// A frame of open charger `from` at signal strength `rssi`.
@@ -391,14 +391,14 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     // A pause closes the run; a run of one period is journaled as its E records.
     r.tick(16'000);
     r.tick(17'000);
-    r.play->control(17'507);
+    r.play->control();
     require(r.kinds() == "CCECLC", "a pause closes the run");
     r.tick(18'000);
-    r.play->control(18'507);
+    r.play->control();
     require(r.kinds() == "CCECLCEE", "one period: two E records");
     r.tick(19'000);
     r.tick(20'000);
-    r.play->control(20'507);
+    r.play->control();
     require(r.kinds() == "CCECLCEEC" && r.play->merged() == 0, "and again");
 
     // The trigger held: fire adds to the base's shots, an outward effect, so its period is journaled as events. The
@@ -452,8 +452,9 @@ void power_cut(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
 }
 
 /// The same random play with and without merging: the states agree at every step, a boot replays the same state from
-/// either journal, as does a full root's actual view (`DeviceViews`), and the merged journal holds fewer records. Presses and releases, a charger coming and going,
-/// checks, timeline events and pauses close and open runs, mixed ones (drain, idle, recharge) included.
+/// either journal, as does a full root's actual view (`DeviceView`), and the merged journal holds fewer records.
+/// Presses and releases, a charger coming and going, checks, timeline events and pauses close and open runs, mixed ones
+/// (drain, idle, recharge) included.
 void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     std::size_t merged_records = 0, plain_records = 0;
 
@@ -503,15 +504,15 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
                     merged.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
                     plain.play->timeline_event(timeline_events, storm, level, {.now = now, .game = game});
                 } else if (action == 4) {
-                    merged.play->control(now);
-                    plain.play->control(now);
+                    merged.play->control();
+                    plain.play->control();
                 }
 
                 require(merged.play->state() == plain.play->state(), "the same state at every step");
                 require(merged.play->sequence() == plain.play->sequence(), "the same event sequences");
             }
 
-            merged.play->control(at + 100);
+            merged.play->control();
             live = plain.play->state();
             merged_records += merged.kinds().size();
             plain_records += plain.kinds().size();

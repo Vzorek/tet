@@ -279,6 +279,21 @@ class Node {
     }
 
     /**
+     * @brief Root of a game with a full root: where device `device`'s should view differs from its actual view
+     * (`PartialRun::drift`). See tet/docs/commitment-engine.md#the-two-views.
+     * @throws std::invalid_argument If no such run is loaded or no device of the run has that id.
+     */
+    std::vector<partial::RootViews::Drift> drift(DeviceId device, std::uint64_t local_ms) {
+        m_now = local_ms;
+        load();
+
+        if (!m_partial)
+            throw std::invalid_argument("no game with a full root is loaded");
+
+        return m_partial->drift(device);
+    }
+
+    /**
      * @brief Root of a game with a full root: the game invariants that would not hold were device `device` corrected
      * with `writes` (`PartialRun::preview`). The organizer is warned; the correction may be issued all the same. See
      * tet/docs/neighborhood-interactions.md#game-invariants.
