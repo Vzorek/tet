@@ -58,7 +58,7 @@ static_assert(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes
 using Packet = bricks::disnet::TransportPacket<Transport::Address>;
 using bricks::tet::Device;
 
-constexpr const char* device_type = "c3-console";
+constexpr const char* device_type = "semaphore";
 constexpr std::uint8_t radio_channel = 6;
 /// BENCH ONLY, remove for the field: the lowest power allowed (8 × 0.25 dBm = 2 dBm), because the bench hub cannot
 /// power several boards transmitting at full power. Goes together with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER in
@@ -283,7 +283,7 @@ void store_allowed() {
     nvs_close(nvs);
 }
 
-/// The console's events, by the names the `c3-console` device adapters know.
+/// The console's events, by the names the `semaphore` device adapters know.
 struct Tap {
     static constexpr std::string_view name = "tap";
 };

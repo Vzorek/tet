@@ -1,0 +1,3 @@
+dependencies:
+  # tet_archive, the full root's owner-history archive (tet/docs/devices.md#s3-root).
+  joltwallet/littlefs: "^1.14"

@@ -1,4 +1,5 @@
-"""Drives boards running tet/firmware over benchd lease paths. Meant to run under `benchd lease ... -- python`."""
+"""Drives boards running a tet/devices firmware (semaphore, s3-root) over benchd lease paths. Meant to run under
+`benchd lease ... -- python`; the device folders' bench scripts import it."""
 import os
 import re
 import struct
@@ -24,13 +25,15 @@ class Board:
         self.stamped = []  # (host monotonic seconds, line), to time what a board prints.
         self.error = None  # The hard error the board indicates (TET ERROR <Name>), until its next output.
 
-    def flash(self, build, erase=False, reset='hard-reset', attempts=3):
+    def flash(self, build, erase=False, reset='hard-reset', attempts=3, chip='esp32c3', flash_size='4MB',
+              image='semaphore.bin', before='usb-reset'):
+        """The defaults flash a semaphore (C3 over USB-Serial-JTAG); s3-root passes its own."""
         # A watchdog reset drops the board off USB, and not every host finds it again.
-        command = [sys.executable, '-m', 'esptool', '--chip', 'esp32c3', '--port', self.path, '--before', 'usb-reset',
-                   '--after', reset, 'write-flash', '--flash-size', '4MB', *(['--erase-all'] if erase else []),
+        command = [sys.executable, '-m', 'esptool', '--chip', chip, '--port', self.path, '--before', before,
+                   '--after', reset, 'write-flash', '--flash-size', flash_size, *(['--erase-all'] if erase else []),
                    '0x0', f'{build}/bootloader/bootloader.bin',
                    '0x8000', f'{build}/partition_table/partition-table.bin',
-                   '0x10000', f'{build}/tet_firmware.bin']
+                   '0x10000', f'{build}/{image}']
         for attempt in range(attempts):
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             self.log(f'{self.name}: flashing -> {result.returncode}')

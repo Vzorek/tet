@@ -1,0 +1,42 @@
+# TET devices
+
+One folder per device type. The folder's name is the device type, and the folder
+holds everything specific to that device: its ESP-IDF project (or other build),
+its `app_main`, its partition table and storage sizes, its sdkconfig and its
+bench scripts. Code shared by every device stays in [`tet/include`](../include);
+[`bench.py`](bench.py), which drives leased boards over benchd, is shared by the
+device folders' bench scripts. What each device is and why the layout is this
+way: [devices](../docs/devices.md).
+
+| Device type | Folder | What it is |
+| --- | --- | --- |
+| `semaphore` | [`semaphore/`](semaphore/) | ESP32-C3 bench console: ESP-NOW radio, line console over USB Serial/JTAG, a partial root or a resident |
+| `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
+
+Planned (not built): `linux` (a Raspberry Pi Zero or other Linux host as a full
+root).
+
+## semaphore
+
+```sh
+source "$IDF_PATH/export.sh"
+idf.py -C tet/devices/semaphore -B /tmp/semaphore-build build
+```
+
+`bench.py` flashes `semaphore.bin` from that build directory onto boards leased
+through benchd; `partial_bench_test.py` is the three-board run of
+[games with a partial root](../docs/partial-root-games.md).
+
+## s3-root
+
+```sh
+source "$IDF_PATH/export.sh"
+idf.py -C tet/devices/s3-root -B /tmp/s3-root-build build
+benchd lease soc=esp32s3 psram=octal --ttl 20m \
+    -- python tet/devices/s3-root/root_bench_test.py /tmp/s3-root-build \
+       <full-charging package dir> <timers package dir> <out dir> [--no-flash]
+```
+
+`root_bench_test.py` is the one-board run of an s3-root as a full root
+([devices](../docs/devices.md#s3-root)); the package dirs are the output of
+`native-build-cli.js --backend runtime --project native/<game>/tsconfig.json`.

@@ -13,7 +13,8 @@ import statistics
 import sys
 import time
 
-from bench import Bench, BoardError, leased_boards, make_log, setup
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from bench import Bench, BoardError, leased_boards, make_log, setup  # noqa: E402
 
 build, package_dir, out_dir = sys.argv[1:4]
 flash = '--no-flash' not in sys.argv
