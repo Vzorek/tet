@@ -17,7 +17,7 @@ import type { Capture, NativeGame, TransactionRole } from "../analysis/native-mo
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../native/authoring.d.ts");
-const ghostbuster = join(here, "../../native/ghostbuster");
+const packs = join(here, "../../native/partial-packs");
 
 /** A charger (index 1) and a pack (index 3), a root class (0) and a ghost (2), around `body`. */
 function game(body: string, options = ""): string {
@@ -381,10 +381,10 @@ function packageClasses(bytes: Uint8Array) {
   });
 }
 
-test("ghostbuster: sale and trap build; the package marks responders; starting events never merge", async () => {
+test("partial-packs: sale and trap build; the package marks responders; starting events never merge", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-transactions-gb-"));
   try {
-    const result = await buildNativeGame(join(ghostbuster, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 2_000 });
+    const result = await buildNativeGame(join(packs, "tsconfig.json"), out, { backend: "runtime", timeoutMs: 2_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);

@@ -1,0 +1,456 @@
+// The partial-packs example through Node over the Schwi radio (tet/docs/neighborhood-interactions.md#ticks and
+// #physical-state): packs drain every second of game time and recharge while an open charger is near, their trigger
+// and battery come from the hardware's readings through the poll function, a pause stops the ticks without making up
+// its periods afterwards, and the base's storm warning shields the packs whose battery holds. It measures a pack's
+// journal over five minutes with its ticks merging and not (tet/docs/neighborhood-interactions.md#tick-merging). With a
+// ghost, packs walk up to the charger to buy charge (`sale`, loss), one walks off before its offer is heard and loses
+// its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, doubling); the root keeps
+// every side's report (tet/docs/neighborhood-interactions.md#the-transaction-protocol).
+#include "bricks/tet/node.hpp"
+#include "support/recording_hardware.hpp"
+#include "support/schwi_common.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+/// Schwi's signal strength as the radio would report it: whole dBm, none if the backend gave none.
+std::optional<std::int8_t> dbm(double rssi) {
+    if (std::isnan(rssi))
+        return std::nullopt;
+
+    return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
+}
+
+using namespace bricks::tet::test;
+namespace tet = bricks::tet;
+using Node = tet::test::BasicNode<>;
+using Status = Node::Status;
+
+enum : std::size_t { Root, Charger, Pat, Quin, Ghost };
+
+/// The class each device declares.
+constexpr const char* classes[] = {"base", "charger", "pack", "pack", "ghost"};
+
+std::vector<std::uint8_t> package;
+
+constexpr std::uint64_t mac(std::size_t index) {
+    return 0x02'00'00'00'00'00ULL + index;
+}
+
+struct Act {
+    std::function<void(std::uint64_t local_ms)> run;
+};
+
+struct Resident {
+    std::size_t index;
+    std::uint64_t skew;
+    std::chrono::milliseconds now{0};
+    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
+    std::mt19937_64 random;
+    SchwiTransport transport;
+    std::unique_ptr<Router> router;
+    std::unique_ptr<Node> node;
+    std::size_t frames = 0, bytes = 0; ///< Frames this resident sent and their bytes, Flood's rebroadcasts not included.
+    double air = 0;                    ///< Their airtime in µs (`air_us`).
+
+    explicit Resident(std::size_t i)
+        : index(i), skew(1000 + 333'333 * i), random(i),
+          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
+        node = std::make_unique<Node>(
+            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); });
+        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+            count(bytes);
+            router->send(packet(bytes), ttl);
+        };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+            count(bytes);
+            router->send(packet(bytes), 0);
+        };
+        router->register_callback([this](Packet received) {
+            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
+        });
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    std::uint64_t local() const {
+        return static_cast<std::uint64_t>(now.count()) + skew;
+    }
+
+    static Packet packet(const std::vector<std::uint8_t>& bytes) {
+        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
+    }
+
+    void count(const std::vector<std::uint8_t>& sent) {
+        ++frames;
+        bytes += sent.size();
+        air += air_us(sent.size());
+    }
+};
+
+struct State {
+    std::unique_ptr<Resident> resident;
+};
+
+/// A field where the strength falls 4 dB a metre from −30 dBm and reach ends at 6 m: the example's thresholds make up
+/// to 1 m touch and up to 3 m near, with half a metre of hysteresis.
+struct Field {
+    std::size_t count;
+    schwi::Simulation sim{{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - 4 * distance; },
+                                     .reachability_threshold = -54.0,
+                                     .delivery_delay = 2ms}}};
+    std::vector<schwi::TypedDeviceHandle<State>> nodes;
+    std::chrono::milliseconds now{0};
+    std::uint64_t setup = 0;
+
+    /// The base, the charger and two packs; a ghost too if `ghost`, 5 m beyond the base from the charger.
+    explicit Field(bool ghost = false) : count(ghost ? 5 : 4) {
+        const auto type = sim.add_device_class(
+            [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
+            schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
+                bind(ctx, *state.resident);
+                act.run(state.resident->local());
+            }),
+            schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
+                bind(ctx, *state.resident);
+                state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
+            }));
+
+        // The base in the middle, 5 m from the charger and each pack: no pack hears the charger near yet.
+        const std::array<schwi::Position, 5> at{{{0, 0}, {0, 5}, {5, 0}, {-5, 0}, {0, -5}}};
+
+        for (std::size_t i = 0; i < count; ++i) {
+            nodes.push_back(sim.add_device(type));
+            sim.set_position(nodes[i], at[i]);
+        }
+
+        const auto index = tet::decode_package_index(package);
+        const tet::Setup plan{.name = "partial-packs", .revision = 1, .game = index.name, .entries = {}};
+
+        for (std::size_t i = 0; i < count; ++i)
+            node(i).library().put(package);
+
+        setup = node(Root).library().put(tet::encode(plan));
+    }
+
+    static void bind(schwi::Context& ctx, Resident& resident) {
+        resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
+        resident.transport.bind(ctx);
+    }
+
+    Resident& resident(std::size_t i) {
+        return *sim.state(nodes[i]).resident;
+    }
+
+    Node& node(std::size_t i) {
+        return *resident(i).node;
+    }
+
+    void act(std::size_t i, std::function<void(Node&, std::uint64_t)> action) {
+        now += 5ms;
+        sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
+        sim.run_until(schwi::Simulation::TimePoint{now});
+    }
+
+    void pass(std::chrono::milliseconds duration) {
+        for (const auto end = now + duration; now < end; now += 20ms) {
+            for (std::size_t i = 0; i < count; ++i)
+                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
+
+            sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
+        }
+    }
+
+    /// A pack's hardware reading changes, and the hardware says so.
+    void set(std::size_t i, const std::string& reading, std::int32_t value) {
+        node(i).hardware().set(reading, value);
+    }
+
+    void move(std::size_t i, schwi::Position to) {
+        sim.set_position(nodes[i], to);
+    }
+
+    bool input(std::size_t i, const std::string& name) {
+        bool applied = false;
+        act(i, [&](Node& n, std::uint64_t local) { applied = n.input(name, local); });
+        return applied;
+    }
+
+    std::string shown(std::size_t i) {
+        act(i, [](Node& n, std::uint64_t local) { n.tick(local); });
+        return node(i).hardware()._shown.value_or("");
+    }
+
+    /// A pack's state word, by its name in the render.
+    std::uint32_t pack(std::size_t i, const std::string& word) {
+        const auto text = shown(i);
+        const auto at = text.find(word + "=");
+        require(at != std::string::npos, "the pack renders the word");
+        return static_cast<std::uint32_t>(std::stoul(text.substr(at + word.size() + 1)));
+    }
+};
+
+/// What one device's journal holds of the run: game records, `C` records, `T` clock saves, and bytes with Chronicler's
+/// 3-byte overhead per record.
+struct Usage {
+    std::size_t records = 0, runs = 0, clocks = 0, bytes = 0;
+};
+
+Usage usage(Node& node) {
+    Usage out;
+    node.device().journal().log().iterate(
+        [](const auto&, std::span<const std::uint8_t> bytes, void* raw) {
+            auto& usage = *static_cast<Usage*>(raw);
+            usage.bytes += bytes.size() + 3;
+            usage.records += bytes[0] != 'S' && bytes[0] != 'K' && bytes[0] != 'T';
+            usage.runs += bytes[0] == 'C';
+            usage.clocks += bytes[0] == 'T';
+            return true;
+        },
+        &out, bricks::chronicler::Chronicler::IterationScope::CurrentSession,
+        bricks::chronicler::Chronicler::IterationOrder::OldestFirst);
+    return out;
+}
+
+/// Whether `value` is within one of `expected`: a tick at a whole second may fall either side of a 20 ms poll.
+bool about(std::uint32_t value, std::uint32_t expected) {
+    return value + 1 >= expected && value <= expected + 1;
+}
+
+void play() {
+    Field field;
+    field.set(Pat, "battery", 80);
+    field.set(Quin, "battery", 10);
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    field.pass(3000ms);
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).status() == Status::Loaded && field.node(i).partial(), "every device plays");
+
+    require(field.pack(Pat, "charge") == 60, "nothing drains before the run starts");
+
+    // The air is measured from the start, after the download.
+    const auto started = field.now;
+    std::vector<std::array<double, 3>> before;
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        const auto& resident = field.resident(i);
+        before.push_back({static_cast<double>(resident.frames), static_cast<double>(resident.bytes), resident.air});
+    }
+
+    field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(10'000ms);
+    require(about(field.pack(Pat, "charge"), 50) && about(field.pack(Quin, "charge"), 50), "one a second drained");
+
+    // Pat walks up to the charger: ten a second, less the drain.
+    field.move(Pat, {1, 5});
+    field.pass(3000ms);
+    const auto docked = field.pack(Pat, "charge");
+    field.pass(5000ms);
+    require(about(field.pack(Pat, "charge"), docked + 45), "nine a second at the charger");
+
+    // The trigger held: the beam fires each second, five charge a shot. Released, it goes idle.
+    field.set(Pat, "button", 1);
+    field.pass(3000ms);
+    require(field.pack(Pat, "beam") == 1 && about(field.pack(Pat, "shots"), 3), "the beam fires while held");
+    field.set(Pat, "button", 0);
+    field.pass(2000ms);
+    require(field.pack(Pat, "beam") == 0, "idle once released");
+    const auto shots = field.pack(Pat, "shots");
+
+    // The battery, clamped to its range by the poll function.
+    field.set(Pat, "battery", 150);
+    require(field.input(Pat, "check") && field.pack(Pat, "cell") == 100, "the battery, clamped");
+
+    // Paused for 10 s: no tick, and none made up at resume.
+    field.move(Pat, {5, 0});
+    field.pass(5000ms);
+    field.act(Root, [](Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(1000ms);
+    const auto paused = field.pack(Quin, "charge");
+    field.pass(10'000ms);
+    require(field.pack(Quin, "charge") == paused, "no tick while paused");
+    field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(3000ms);
+    require(about(field.pack(Quin, "charge"), paused - 3), "ticks go on from the resume, nothing made up");
+    require(field.pack(Pat, "shots") == shots, "no shot without the trigger");
+
+    // Quin warns of a storm: the base pushes a timeline event for every pack, and a pack shields itself only if its
+    // battery holds.
+    require(field.input(Quin, "alarm"), "Quin warns");
+    field.pass(5000ms);
+    require(field.pack(Pat, "shielded") == 1, "Pat's battery holds");
+    require(field.pack(Quin, "shielded") == 0, "Quin's does not");
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+
+    // What each device sent in the whole scenario, per minute; Flood's rebroadcasts not included.
+    const auto minutes = static_cast<double>((field.now - started).count()) / 60'000.0;
+    std::cout << "play, per device per minute over " << (field.now - started).count() / 1000
+              << " s from the start (frames, bytes, airtime ms):";
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        const auto& resident = field.resident(i);
+        std::cout << " " << i << "=" << static_cast<int>((resident.frames - before[i][0]) / minutes) << "/"
+                  << static_cast<int>((resident.bytes - before[i][1]) / minutes) << "/"
+                  << static_cast<int>((resident.air - before[i][2]) / minutes / 1000);
+    }
+
+    std::cout << "\n";
+}
+
+/// A device's state word `word`, as its own play holds it.
+std::uint32_t word(Field& field, std::size_t i, std::size_t word) {
+    return field.node(i).partial()->local()->value(word);
+}
+
+/// The reports of transaction `type` by `role` that ended with `ending`, as the root journals them; all with no type.
+std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::TransactionRole role = {},
+                    tet::partial::Ending ending = {}) {
+    const auto& game = *field.node(Root).partial()->game();
+    std::size_t count = 0;
+
+    field.node(Root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+        if (bytes[0] != tet::partial::RootRecord::request_kind)
+            return true;
+
+        const auto record = tet::partial::RootRecord::decode(bytes, game);
+        const auto report =
+            record.code == tet::partial::Report::type ? tet::partial::Report::decode(record.values) : std::nullopt;
+        count +=
+            report && (type == 0 || (report->transaction == type && report->role == role && report->ending == ending));
+        return true;
+    });
+
+    return count;
+}
+
+/// Packs walk up to the charger and buy; one walks off before its offer is heard; a beaming pack traps the ghost.
+void trade() {
+    using Role = tet::bayou::TransactionRole;
+    using Ending = tet::partial::Ending;
+    constexpr std::uint8_t sale = 1, trap = 2;
+    enum : std::size_t { Busted = 1, Charge = 3, Points = 4, Trapped = 7, Stock = 1, Till = 2, Soul = 1 };
+
+    Field field(true);
+    field.set(Pat, "battery", 80);
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    field.pass(3000ms);
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).status() == Status::Loaded && field.node(i).partial(), "every device plays");
+
+    field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(2000ms);
+    require(!field.input(Pat, "buy"), "no charger near Pat: no sale");
+
+    // Pat walks up to the charger and buys: 10 points for 100 charge, settled within a second.
+    field.move(Pat, {1, 5});
+    field.pass(3000ms);
+    const auto charge = word(field, Pat, Charge);
+    require(field.input(Pat, "buy"), "Pat buys at the charger");
+    require(word(field, Pat, Points) == 30, "Pat's 10 points are reserved, still in the field until it settles");
+    field.pass(1000ms);
+    require(word(field, Pat, Points) == 20 && word(field, Pat, Charge) >= charge + 95, "Pat has the charge");
+    require(word(field, Charger, Till) == 10 && word(field, Charger, Stock) == 99'900, "the charger has the points");
+    field.pass(3000ms);
+    require(reports(field, sale, Role::Initiator, Ending::Settled) == 1 &&
+                reports(field, sale, Role::Responder, Ending::Settled) == 1,
+            "the root has both sides' reports");
+
+    // Quin walks up, buys, and walks off out of reach before the offer goes out: its points are lost at the give-up
+    // time, the sale being loss; the charger never had them.
+    field.move(Quin, {-1, 5});
+    field.pass(3000ms);
+    require(field.input(Quin, "buy"), "Quin buys");
+    field.move(Quin, {-30, 0});
+    field.pass(22'000ms);
+    require(word(field, Quin, Points) == 20 && word(field, Charger, Till) == 10, "Quin's 10 points are lost");
+    field.move(Quin, {-5, 0});
+    field.pass(3000ms);
+    require(reports(field, sale, Role::Initiator, Ending::GivenUp) == 1, "Quin reports its give-up");
+
+    // Pat, beaming beside the ghost and the charger, wears the ghost down; it hands Pat its ectoplasm.
+    field.move(Ghost, {1, 4});
+    field.set(Pat, "button", 1);
+    field.pass(30'000ms);
+    require(word(field, Ghost, Soul) == 0 && word(field, Pat, Trapped) == 1 && word(field, Pat, Busted) == 1,
+            "the ghost's ectoplasm went to Pat");
+    field.pass(3000ms);
+    require(reports(field, trap, Role::Initiator, Ending::Settled) == 1 &&
+                reports(field, trap, Role::Responder, Ending::Settled) == 1,
+            "the root has the trap's reports");
+
+    const auto use = usage(field.node(Pat));
+    std::cout << "trade: Pat's journal " << use.records << " game records, " << use.bytes << " B; the root journals "
+              << reports(field) << " reports\n";
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+}
+
+/// Five minutes of a pack's play, with its ticks merging or not: a minute alone, a minute at the charger, then three
+/// alone, the trigger held for 3 s every 30 s. Returns Pat's journal for the run.
+Usage measure(bool merging) {
+    Field field;
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    field.pass(3000ms);
+
+    // A test knob: whether the pack's own play merges its ticks (tet/docs/neighborhood-interactions.md#tick-merging).
+    const_cast<tet::partial::LocalPlay*>(field.node(Pat).partial()->local())->merging = merging;
+    const auto before = usage(field.node(Pat));
+    field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(60'000ms);
+    field.move(Pat, {1, 5});
+    field.pass(60'000ms);
+    field.move(Pat, {5, 0});
+
+    for (int round = 0; round < 6; ++round) {
+        field.set(Pat, "button", 1);
+        field.pass(3000ms);
+        field.set(Pat, "button", 0);
+        field.pass(27'000ms);
+    }
+
+    require(field.node(Pat).error() == std::nullopt, "Pat plays on");
+    auto after = usage(field.node(Pat));
+    after.records -= before.records;
+    after.runs -= before.runs;
+    after.clocks -= before.clocks;
+    after.bytes -= before.bytes;
+    return after;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc == 2, "usage: partial_packs_schwi_tests <partial-packs/package.bin>");
+    std::ifstream input(argv[1], std::ios::binary);
+    package.assign(std::istreambuf_iterator<char>(input), {});
+    play();
+    trade();
+
+    // Journal use of one pack over five minutes, extrapolated to an hour.
+    const auto merged = measure(true);
+    const auto plain = measure(false);
+
+    for (const auto& [name, use] : {std::pair{"merged", merged}, std::pair{"unmerged", plain}})
+        std::cout << name << ": " << use.records << " game records (" << use.runs << " C), " << use.clocks << " T, "
+                  << use.bytes << " B in 5 min, " << use.bytes * 12 << " B/h\n";
+
+    require(merged.records * 3 < plain.records && merged.bytes * 2 < plain.bytes, "merging saves most records");
+    std::cout << "partial-packs over Schwi passed\n";
+}

@@ -1,5 +1,5 @@
 // Local effects are final under a full root (tet/docs/neighborhood-interactions.md#local-effects-are-final), through
-// Node over the Schwi radio: the full-ghosts example, its house (the singleton, with the global `lights`) played on the
+// Node over the Schwi radio: the lights-score example, its house (the singleton, with the global `lights`) played on the
 // root and two player devices, in the default mode: each device plays its class in `LocalPlay` and sends every record
 // to the root, which keeps its two views of each (`RootViews`). A bust reads the lights as the player last heard them
 // published (`observe.global`, with the owner's game time at publishing); its ectoplasm is final, its score tentative.
@@ -7,7 +7,7 @@
 // the merge action, and the player adopts the committed values. Also: a bust made in a pause the player did not hear
 // is skipped, the root rebuilds its views after a restart, and a device's records made before a power cut go out after
 // it. While running the root writes no device's state under remoteReconciliation "never"; while paused the organizer
-// may correct one (full-ghosts-paused): delivered while paused, not applied by a device that did not hear the pause,
+// may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear the pause,
 // sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a new
 // generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the game's
 // invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before a
@@ -119,7 +119,7 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "ghosts", .revision = 1, .game = index.name, .entries = {}};
+        const tet::Setup plan{.name = "lights-score", .revision = 1, .game = index.name, .entries = {}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -616,10 +616,10 @@ void invariants_at_scale(const std::vector<std::uint8_t>& package) {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_final_schwi_tests <bayou-js-dir>");
-    final_effects(read_package(argv[1], "full-ghosts"));
-    pausable(read_package(argv[1], "full-ghosts-paused"));
-    corrections(read_package(argv[1], "full-ghosts-paused"));
-    expected_hours(read_package(argv[1], "full-ghosts"));
+    final_effects(read_package(argv[1], "lights-score"));
+    pausable(read_package(argv[1], "lights-score-paused"));
+    corrections(read_package(argv[1], "lights-score-paused"));
+    expected_hours(read_package(argv[1], "lights-score"));
     invariants(read_package(argv[1], "full-invariants"));
     invariants_at_scale(read_package(argv[1], "full-invariants"));
     std::cout << "Final local effects under a full root passed\n";

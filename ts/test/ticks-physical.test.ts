@@ -17,7 +17,7 @@ import type { NativeGame } from "../analysis/native-model.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../native/authoring.d.ts");
-const ghostbuster = join(here, "../../native/ghostbuster");
+const packs = join(here, "../../native/partial-packs");
 
 /** A game of a charger and a pack with a trigger and a battery around `body`. */
 function game(body: string, options = ""): string {
@@ -177,10 +177,10 @@ test("the probe accepts one poll function", () => {
     /`poller` at most once/);
 });
 
-test("the ghostbuster example builds; its ticks are out of the device adapter's reach and its poll gives words", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tet-ghostbuster-"));
+test("the partial-packs example builds; its ticks are out of the device adapter's reach and its poll gives words", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-partial-packs-"));
   try {
-    const result = await buildNativeGame(join(ghostbuster, "tsconfig.json"), dir, { backend: "runtime" });
+    const result = await buildNativeGame(join(packs, "tsconfig.json"), dir, { backend: "runtime" });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);

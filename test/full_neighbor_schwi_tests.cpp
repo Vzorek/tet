@@ -1,5 +1,5 @@
 // Neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-kinds-of-root), through Node
-// over the Schwi radio: the full-charging example, the charging and GhostBuster walks, in the default mode. Packs walk
+// over the Schwi radio: the full-charging example, the charging and partial-packs walks, in the default mode. Packs walk
 // up to chargers and away, so chargers enter and leave by signal strength; a button binds the nearest open charger
 // heard lately and another surveys the best level in reach; ticks drain, recharge and fire by the trigger the poll
 // function reads; a storm's reaction reads the battery. Each device plays its class in `LocalPlay` and sends every
@@ -563,15 +563,15 @@ void measured_runs() {
     require(merged.state == plain.state, "merged and unmerged play end in the same state");
     require(merged.records * 3 < plain.records, "merging makes far fewer records");
 
-    // As ghostbuster_schwi_tests measures a pack under a partial root: a minute alone, a minute at the charger, a pause,
+    // As partial_packs_schwi_tests measures a pack under a partial root: a minute alone, a minute at the charger, a pause,
     // three minutes with the trigger held 3 s every 30 s.
-    const Script ghost{.name = "ghost", .alone = 60'000ms, .docked = 60'000ms, .paused = 10'000ms, .rounds = 6};
-    const auto long_merged = play(true, ghost);
-    const auto long_plain = play(false, ghost);
+    const Script packs{.name = "packs", .alone = 60'000ms, .docked = 60'000ms, .paused = 10'000ms, .rounds = 6};
+    const auto long_merged = play(true, packs);
+    const auto long_plain = play(false, packs);
 
     for (const auto& [name, use] : {std::pair{"merged", long_merged}, std::pair{"unmerged", long_plain}})
-        std::cout << "  " << name << ", " << ghost.seconds() << " s: " << use.records << " records, " << use.bytes
-                  << " B of flash, " << use.bytes * 3600 / ghost.seconds() << " B/h\n";
+        std::cout << "  " << name << ", " << packs.seconds() << " s: " << use.records << " records, " << use.bytes
+                  << " B of flash, " << use.bytes * 3600 / packs.seconds() << " B/h\n";
 
     require(long_merged.bytes * 4 < long_plain.bytes, "merged runs write far less flash");
 

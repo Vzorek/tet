@@ -1,7 +1,8 @@
 import { definePackage, DeviceClass, object, local, global, event, observe, all, sequence, seconds } from "../authoring.js";
 
-// GhostBuster's bust under a full root (tet/docs/neighborhood-interactions.md#local-effects-are-final): a bust counts
-// for the team only with the house's lights on. The player's device decides the bust with the lights it last heard
+// A synthetic fixture, not a port of any game: a final local effect under a full root
+// (tet/docs/neighborhood-interactions.md#local-effects-are-final). A bust counts for the team only with the house's
+// lights on. The player's device decides the bust with the lights it last heard
 // published; its ectoplasm is final. The root judges the global part again at commit against the house's committed
 // lights: if they were already off, it drops the score and runs the merge action, which counts a late bust.
 export const house = new DeviceClass("house", {

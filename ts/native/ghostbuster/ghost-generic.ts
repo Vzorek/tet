@@ -1,12 +1,14 @@
-import { defineAdapter } from "../authoring.js";
+import { defineAdapter, definePoll } from "../authoring.js";
 import type { ghost } from "./game.js";
 
-// Device type "generic": a ghost has no buttons; its ticks do everything.
+// Device type "generic": the hardware's "button" reading is any of the navigator's four buttons held.
 defineAdapter<typeof ghost>(game => ({
   input() {
     return undefined;
   },
   render() {
-    return `health=${game.state.health.get()} soul=${game.state.soul.get()}`;
+    return `angry=${game.state.angry.get()}`;
   },
 }));
+
+definePoll<typeof ghost>((_now, hardware) => ({ button: hardware.read("button") > 0 }));

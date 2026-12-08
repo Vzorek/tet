@@ -3,7 +3,7 @@ import {
   all, sequence, seconds, self, invariant, total,
 } from "../authoring.js";
 
-// The charging and GhostBuster neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
+// The charging and partial-packs neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
 // kinds-of-root): the same neighbor table, bindings, stale reads, entering and leaving, ticks and physical state as
 // under a partial root. Neighborhood values travel on the advertisement; each event a device makes is an operation of
 // its own history, with what it read recorded in it. remoteReconciliation is "never": nothing but the device's own

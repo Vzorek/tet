@@ -1,4 +1,4 @@
-// Ticks, physical state, the version counters and tick merging in games with a partial root, on the ghostbuster
+// Ticks, physical state, the version counters and tick merging in games with a partial root, on the partial-packs
 // example: a pack's ticks at exact periods of game time, its poll function polled only after the hardware's update,
 // clamped values, replay that never polls (tet/docs/neighborhood-interactions.md#ticks and #physical-state), and merged
 // runs of firings journaled as `C` records (#tick-merging).
@@ -41,7 +41,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The ghostbuster example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
+/// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
 /// `shots`; the pack's state words and events, in name order; its `storm` timeline event.
 constexpr std::uint32_t open = 131073, shots = 65537;
 constexpr std::uint8_t storm = 1;
@@ -532,7 +532,7 @@ void same_as_unmerged(const std::function<std::unique_ptr<bayou::SessionGame>()>
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: partial_tick_tests <ghostbuster/package.bin>");
+    require(argc == 2, "usage: partial_tick_tests <partial-packs/package.bin>");
 
     std::ifstream input(argv[1], std::ios::binary);
     const Bytes bytes{std::istreambuf_iterator<char>(input), {}};

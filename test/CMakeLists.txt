@@ -355,13 +355,24 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/charging/game.ts ../ts/native/charging/player-generic.ts
             ../ts/native/charging/charger-generic.ts
         VERBATIM)
+    # GhostBuster, ported (tet/docs/ghostbuster-game.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/ghostbuster/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/ghostbuster/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/ghostbuster
         DEPENDS bayou_game_package ${bayou_build_sources}
-            ../ts/native/ghostbuster/game.ts ../ts/native/ghostbuster/pack-generic.ts
+            ../ts/native/ghostbuster/game.ts ../ts/native/ghostbuster/artefact-generic.ts
             ../ts/native/ghostbuster/charger-generic.ts ../ts/native/ghostbuster/ghost-generic.ts
+            ../ts/native/ghostbuster/organizer-generic.ts
+            ../ts/native/ghostbuster/pack-generic.ts ../ts/native/ghostbuster/portal-generic.ts
+        VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-packs/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/partial-packs/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/partial-packs
+        DEPENDS bayou_game_package ${bayou_build_sources}
+            ../ts/native/partial-packs/game.ts ../ts/native/partial-packs/pack-generic.ts
+            ../ts/native/partial-packs/charger-generic.ts ../ts/native/partial-packs/ghost-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/barter/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
@@ -380,16 +391,16 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/native/flag-race/referee-console.ts
         VERBATIM)
     # A full root whose local effects are final (remoteReconciliation "never"), and the same game pausable.
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-ghosts/package.bin ${BAYOU_JS_DIR}/full-ghosts-paused/package.bin
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-ghosts/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/full-ghosts
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/lights-score/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/lights-score
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
-            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-ghosts-paused/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/full-ghosts-paused
+            --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/lights-score-paused/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/lights-score-paused
         DEPENDS bayou_game_package ${bayou_build_sources}
-            ../ts/native/full-ghosts/game.ts ../ts/native/full-ghosts/house-generic.ts
-            ../ts/native/full-ghosts/player-generic.ts ../ts/native/full-ghosts-paused/game.ts
+            ../ts/native/lights-score/game.ts ../ts/native/lights-score/house-generic.ts
+            ../ts/native/lights-score/player-generic.ts ../ts/native/lights-score-paused/game.ts
         VERBATIM)
     # Game invariants under a full root, checked by the root over every device's state.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-invariants/package.bin
@@ -399,7 +410,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/full-invariants/game.ts ../ts/native/full-invariants/player-generic.ts
         VERBATIM)
-    # Neighborhood interactions under a full root: the charging and GhostBuster walks played by owner histories.
+    # Neighborhood interactions under a full root: the charging and partial-packs walks played by owner histories.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-charging/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/native-build-cli.js
             --backend runtime --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/native/full-charging/tsconfig.json
@@ -419,7 +430,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
-        ${BAYOU_JS_DIR}/full-ghosts/package.bin ${BAYOU_JS_DIR}/full-ghosts-paused/package.bin
+        ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
         ${BAYOU_JS_DIR}/full-invariants/package.bin
         ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
@@ -427,7 +438,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
-        ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/ghostbuster/package.bin
+        ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
+        ${BAYOU_JS_DIR}/ghostbuster/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin)
     # The widths example by both backends: native tables and runtime JS must leave the same state bytes.
     set(BAYOU_WIDTHS_DIR ${CMAKE_CURRENT_BINARY_DIR}/bayou_widths)
@@ -478,16 +490,16 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME partial_neighbor_tests COMMAND partial_neighbor_tests ${BAYOU_JS_DIR}/charging/package.bin)
 
-    # Ticks, physical state and the version counters on a device's own play, on the ghostbuster example.
+    # Ticks, physical state and the version counters on a device's own play, on the partial-packs example.
     add_executable(partial_tick_tests partial_tick_tests.cpp)
     add_dependencies(partial_tick_tests bayou_js_packages)
     target_link_libraries(partial_tick_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_tick_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_tick_tests COMMAND partial_tick_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin)
+    add_test(NAME partial_tick_tests COMMAND partial_tick_tests ${BAYOU_JS_DIR}/partial-packs/package.bin)
 
-    # Transactions between neighbors (sale, loss; trap, doubling) on the ghostbuster example: every scenario of the
+    # Transactions between neighbors (sale, loss; trap, doubling) on the partial-packs example: every scenario of the
     # protocol by conservation counts, restarts, torn records, the escrow ring and responder table, and a property test;
     # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss).
     add_executable(partial_transaction_tests partial_transaction_tests.cpp)
@@ -496,7 +508,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_transaction_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin
+    add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin)
 
     # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, the timeline's events).
@@ -587,7 +599,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME charging_schwi_tests COMMAND charging_schwi_tests ${BAYOU_JS_DIR}/charging/package.bin)
     set_tests_properties(charging_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Ticks and physical state through Node over the Schwi radio, on the ghostbuster example.
+    # GhostBuster through Node over the Schwi radio, in the default mode.
     add_executable(ghostbuster_schwi_tests ghostbuster_schwi_tests.cpp)
     add_dependencies(ghostbuster_schwi_tests bayou_js_packages)
     target_include_directories(ghostbuster_schwi_tests PRIVATE
@@ -596,8 +608,20 @@ if (TET_BUILD_RUNTIME_TESTS)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(ghostbuster_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR}/ghostbuster/package.bin)
-    set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 300)
+    add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 600)
+
+    # Ticks and physical state through Node over the Schwi radio, on the partial-packs example.
+    add_executable(partial_packs_schwi_tests partial_packs_schwi_tests.cpp)
+    add_dependencies(partial_packs_schwi_tests bayou_js_packages)
+    target_include_directories(partial_packs_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(partial_packs_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(partial_packs_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME partial_packs_schwi_tests COMMAND partial_packs_schwi_tests ${BAYOU_JS_DIR}/partial-packs/package.bin)
+    set_tests_properties(partial_packs_schwi_tests PROPERTIES TIMEOUT 300)
 
     # A game with a full root and a root class through Node: root events read LVars, timeline events become history operations (full-claims).
     add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)
@@ -612,7 +636,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
-    # no root operations, paused or not (full-ghosts, full-ghosts-paused); game invariants (full-invariants).
+    # no root operations, paused or not (lights-score, lights-score-paused); game invariants (full-invariants).
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE

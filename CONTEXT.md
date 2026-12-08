@@ -152,12 +152,16 @@ _Avoid_: class (alone), role
 
 **Device state**:
 The in-game state of one _device_, as its _device class_ defines it: what its events
-change and its _device adapter_ renders.
-_Avoid_: in-game state
+change and its _device adapter_ renders. Its fields are local, neighborhood (advertised
+to its _neighborhood_) or global (published by the _root_), and every one has exactly
+one writer, the device itself; other devices only read them, and a change across
+devices is a _transaction_.
+_Avoid_: in-game state, shared state, shared field
 
 **Environmental state**:
 State of a _game_ that is no single _device_'s own: values several devices contribute
-to or read.
+to or read. The only state with many contributors: each writes its own component, and
+the components merge monotonically, so they never conflict.
 _Avoid_: shared state
 
 **Setup**:
@@ -192,28 +196,39 @@ _full root_ are its two kinds. Both have the same _device state_ and _environmen
 state_; they differ only in what the root adds.
 
 **Partial root**:
-A _root_ that answers _devices_' requests; devices act alone and send it requests. Only
-a game with a partial root has requests.
+A _root_ that answers _devices_' requests; devices act alone and send it requests. It
+keeps only its own _device state_, which it publishes, and no view of other devices.
+Only a game with a partial root has requests.
 Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
 **Full root**:
-A _root_ that orders and commits every _device_'s history. That adds global state with
-unstable (Bayou) semantics: an event's global effects are tentative until the root commits
-them, and may then be dropped. Its local and _neighborhood_ effects are final unless the
-game allows the root to reconcile them. A game with a full root has no requests.
+A _root_ that archives and orders every _device_'s history, keeps a view of each device's
+state and publishes their global fields. It never judges an event: each device is the
+only writer of its own state. It also checks the _game invariants_ and sends the
+_organizer_'s _corrections_. A game with a full root has no requests. Being built
+([commitment engine](docs/commitment-engine.md)): until its stage 1 the root still judges
+an event's global writes again.
 Say "a game with a full root".
 _Avoid_: full game
 
-**Pause correction**:
-A direct, acknowledged change the _root_ sends one _device_ while the _run_ is paused, the
-only way a _full root_ changes a device's state outside its own events (unless the game
-allows the root to reconcile it).
-_Avoid_: reconciliation (for this)
+**Correction**:
+The _organizer_'s change to one _device_'s state, sent by a _full root_: the only way
+anything but the device's own events changes its state. Each write is a compare-and-set
+keyed on the device's journal position, so a field the device wrote since is skipped. The
+organizer's runtime policy (`auto`, `atPause`, `manual`) decides when the root releases
+it. Being built ([commitment engine](docs/commitment-engine.md)); today it is a pause
+correction, sent and applied only while the _run_ is paused.
+_Avoid_: reconciliation (for this), pause correction
+
+**Drift**:
+The difference between what the _organizer_'s _corrections_ set in a _device_'s state and
+what the device shows: their writes it has not applied yet.
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a
-violation is a warning to the _organizer_, never a refusal.
+violation is a warning to the _organizer_, never a refusal, and the organizer decides
+whether a _correction_ is due.
 _Avoid_: assertion, constraint
 
 **Neighborhood interaction**:

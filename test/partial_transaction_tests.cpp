@@ -1,4 +1,4 @@
-// Transactions between neighbors in games with a partial root, on the ghostbuster example's `sale` (loss: a pack buys
+// Transactions between neighbors in games with a partial root, on the partial-packs example's `sale` (loss: a pack buys
 // 100 charge for 10 points at a charger) and `trap` (doubling: a ghost hands a pack its ectoplasm). Every scenario of
 // tet/docs/neighborhood-interactions.md#the-transaction-protocol, asserted by conservation counts (loss never
 // doubles, doubling never loses); reboots, which abandon open transactions but for a
@@ -56,7 +56,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The ghostbuster example's codes: class indexes base 0, charger 1, ghost 2, pack 3; the advertised `open` and
+/// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; the advertised `open` and
 /// `beam`; each class's state words in name order; the transactions, in declaration order; the base's `shots`.
 constexpr std::size_t Charger = 1, Ghost = 2, Pack = 3;
 constexpr std::uint32_t open_code = 0x20001, beam_code = 0x40001, shots = 65537;
@@ -79,7 +79,7 @@ using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
 /// Who plays which class, by owner id, which is also the device's MAC.
 struct Directory final : partial::StateCarrier::Directory {
     std::map<bricks::tet::DeviceId, std::size_t> classes;
-    bool barter = false; ///< The barter test game, not ghostbuster.
+    bool barter = false; ///< The barter test game, not partial-packs.
     std::vector<std::vector<partial::Neighborhood::Field>> fields; ///< By class index: what its beacon carries.
 
     bool has(std::uint64_t mac) const override {
@@ -551,7 +551,7 @@ struct World {
     }
 
     /**
-     * Sums of the fields the transactions move, reserved units counted once. Ghostbuster: `a` points (sale, loss), `b`
+     * Sums of the fields the transactions move, reserved units counted once. Partial-packs: `a` points (sale, loss), `b`
      * stock (sale, loss), `c` ectoplasm (trap, doubling). Barter: `a` gold and `b` gems (sell, loss), `c` coins and
      * `d` goods (swap, doubling), less what the holders' own rules made and plus what they used, as they count it.
      */
@@ -1630,7 +1630,7 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
 }
 
 /**
- * Seeds of `random_play` on ghostbuster: 3 packs, 2 chargers and 2 ghosts; packs buy and fire at random. Then on the
+ * Seeds of `random_play` on partial-packs: 3 packs, 2 chargers and 2 ghosts; packs buy and fire at random. Then on the
  * barter game: 3 traders and 2 stalls; traders swap, sell, earn and spend, stalls make and use, so the holders' own
  * rules add to and take from the fields their open transactions reserve.
  */
@@ -1672,7 +1672,7 @@ void property(const Loader& load, const Loader& barter, unsigned seeds) {
               }));
     }
 
-    std::cout << "property, ghostbuster: " << seeds << " seeds, " << transactions << " transactions, " << settled
+    std::cout << "property, partial-packs: " << seeds << " seeds, " << transactions << " transactions, " << settled
               << " settled; net lost " << lost_a << " points and " << lost_b << " charge (loss, less what reboots "
               << "doubled, at most " << allowed << " units allowed), net doubled " << doubled_c
               << " ectoplasm (doubling); " << held_settled
@@ -1883,7 +1883,7 @@ void confirm_lost_both_ways(const Loader& load) {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc >= 3, "usage: partial_transaction_tests <ghostbuster/package.bin> <barter/package.bin> [seeds]");
+    require(argc >= 3, "usage: partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> [seeds]");
 
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     tet::Library library(&cache_a, &cache_b);

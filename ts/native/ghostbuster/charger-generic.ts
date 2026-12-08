@@ -1,16 +1,15 @@
-import { defineAdapter } from "../authoring.js";
+import { defineAdapter, definePoll } from "../authoring.js";
 import type { charger } from "./game.js";
 
-// Device type "generic": a button per event.
+// Device type "generic": the hardware's "button" reading is a charger-mode pack's button, held to send `admin`; the
+// charger node never presses it.
 defineAdapter<typeof charger>(game => ({
-  input(event) {
-    switch (event) {
-      case "close": return game.events.close();
-      case "open": return game.events.open();
-      default: return undefined;
-    }
+  input() {
+    return undefined;
   },
   render() {
-    return `open=${game.state.open.get()} stock=${game.state.stock.get()} till=${game.state.till.get()}`;
+    return `admin=${game.state.admin.get()}`;
   },
 }));
+
+definePoll<typeof charger>((_now, hardware) => ({ button: hardware.read("button") > 0 }));

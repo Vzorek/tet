@@ -3,8 +3,8 @@ import {
   seconds, self,
 } from "../authoring.js";
 
-// Neighbor bindings, stale reads, and entering and leaving (tet/docs/neighborhood-interactions.md), after the original GhostBuster's chargers.
-// A charger advertises whether it is open and how much charge a draw gives. A player docks when an
+// Neighbor bindings, stale reads, and entering and leaving (tet/docs/neighborhood-interactions.md), loosely after the original GhostBuster's chargers,
+// not a port of them (tet/docs/ghostbuster-game.md). A charger advertises whether it is open and how much charge a draw gives. A player docks when an
 // open charger comes near (`arrive`, counted on the base's `arrivals` LVar too) and undocks when it leaves (`depart`).
 // Its button draws charge from the nearest open charger heard in the last 10 s; another draws only from the charger it
 // last docked at, which a device id field keeps (`home`); a third notes the best level in reach, if every charger it

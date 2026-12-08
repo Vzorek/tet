@@ -36,12 +36,12 @@ reconciliation, loss, duplicates, commitment and offline journal recovery.
 The game is rebuilt from its public TypeScript definition during normal CMake
 builds, and this regression runs in CTest, including with runtime tests disabled.
 
-`full_final_schwi_tests` runs `ts/native/full-ghosts` through `Node` over Schwi in the
+`full_final_schwi_tests` runs `ts/native/lights-score` through `Node` over Schwi in the
 default mode: a bust read with `observe.global` keeps its local ectoplasm while the root's
 should view drops its global score and runs its merge action, and the player adopts the
 committed values from the root's publication; a player's power cut before its records
 went out loses none, and a restarted root rebuilds both views from its archive. With
-`full-ghosts-paused`, a bust made in a pause the player did not hear is skipped, and the
+`lights-score-paused`, a bust made in a pause the player did not hear is skipped, and the
 organizer's [pause corrections](../docs/neighborhood-interactions.md#pause-corrections) are
 delivered while paused, sent until delivered and across a root restart, undelivered at a
 resume, an environment value lowered at a new generation reaches every table by gossip and
@@ -52,7 +52,7 @@ cleared as play goes on, found again after a restart, and warned of before a cor
 [local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
 
 `full_neighbor_schwi_tests` runs `ts/native/full-charging` through `Node` over Schwi: the
-charging and GhostBuster walks under a full root. Packs dock and undock by signal
+charging and partial-packs walks under a full root. Packs dock and undock by signal
 strength, draw from the nearest open charger heard lately, survey the best level in
 reach, drain, recharge and fire by ticks, read the trigger and battery through the poll
 function, and shield against a storm by the battery; the root's actual view of every
@@ -63,6 +63,14 @@ reach for ten minutes sends every record once back. `always_ticks` plays `full-t
 under `"always"` on Bayou histories. See
 [both kinds of root](../docs/neighborhood-interactions.md#both-kinds-of-root) and [tick
 merging under a full root](../docs/neighborhood-interactions.md#under-a-full-root).
+
+`ghostbuster_schwi_tests` plays the [GhostBuster example](../docs/ghostbuster-game.md),
+through `Node` over Schwi in the default mode: a charger refills a pack
+at touch, a beam leaves a ghost untouched, an angry ghost drains a pack from 9 m and an
+artefact beside it, a beam charges the artefact once its buttons raise its rate and
+drains the portal, tenfold while a charger's button is held, until the portal closes; the
+root's actual view of every device is its state as played. `ts/test/ghostbuster.test.ts`
+checks the package and its rules.
 
 `bayou_owner_schwi_tests` is the [per-device combat regression](../ts/native/owner-combat/README.md).
 Unlike the older shared-history fixture, each player device stores only its own state
@@ -227,9 +235,9 @@ the journal with an empty table; `heardWithin` on recorded words. `charging_schw
 plays the example over Schwi: players walk up to chargers and away, a charger closes and
 opens, a pause holds entering back until the run resumes.
 
-`partial_tick_tests <ghostbuster/package.bin>` checks ticks and physical state
+`partial_tick_tests <partial-packs/package.bin>` checks ticks and physical state
 ([neighborhood interactions](../docs/neighborhood-interactions.md#ticks)) on the
-ghostbuster example's pack: a drain at exactly each period over 30 s asked every 337 ms, a
+partial-packs example's pack: a drain at exactly each period over 30 s asked every 337 ms, a
 gap that fires once at its latest period, a boot that makes up nothing, a false guard not
 journaled; the poll function polled only after the hardware's `update()`, once for two
 ticks of a period, values clamped to their ranges and recorded, a reaction's battery after
@@ -244,7 +252,7 @@ holding closing its run; a power cut that loses the firings since the last `C` a
 their sequences out again; and 12 seeds of 400 random steps (presses, a charger coming
 and going, checks, timeline events, pauses) whose states and sequences equal those
 of the same play unmerged at every step, and whose journals replay the same state.
-`ghostbuster_schwi_tests` plays the example over Schwi: packs drain, recharge at a
+`partial_packs_schwi_tests` plays the example over Schwi: packs drain, recharge at a
 charger, fire while a test holds the trigger, read a clamped battery, stop ticking for a
 10 s pause without making it up, and shield themselves from a storm warning when their
 battery holds. With a ghost, packs walk up to the charger and buy, one walks off before
@@ -252,7 +260,7 @@ its offer is heard and loses its points at the give-up time, and a beaming pack 
 ghost's ectoplasm; the root journals each side's report. It then measures a pack's journal
 over five minutes of play with its ticks merging and not.
 
-`partial_transaction_tests <ghostbuster/package.bin> <barter/package.bin> [seeds]` checks
+`partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> [seeds]` checks
 transactions between neighbors ([the transaction
 protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the example's
 `sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line

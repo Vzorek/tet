@@ -12,7 +12,7 @@ import { buildNativeGame } from "../analysis/native-game.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../native/authoring.js");
-const ghostbuster = join(here, "../../native/ghostbuster");
+const packs = join(here, "../../native/partial-packs");
 
 /** The build's error messages and the generated logic of every class. */
 async function build(project: string): Promise<{ errors: string[]; logic: string }> {
@@ -39,8 +39,8 @@ async function buildSource(source: string) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-test("ghostbuster: each tick's period and merge bound are in the package, and no proof is asked", async () => {
-  const { errors, logic } = await build(join(ghostbuster, "tsconfig.json"));
+test("partial-packs: each tick's period and merge bound are in the package, and no proof is asked", async () => {
+  const { errors, logic } = await build(join(packs, "tsconfig.json"));
   assert.deepEqual(errors, []);
   const pack = logic.split("// Generated executable partial-root game").find(part => /api\.physical\(/.test(part))!;
   assert.doesNotMatch(pack, /api\.mergeable/);
