@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { panel } from "./game.js";
 
-// The bench console (tet/firmware): `tap` taps, `light` toggles the light. The output is JSON for bench scripts.
+// The bench console (tet/devices/semaphore): `tap` taps, `light` toggles the light. The output is JSON for bench scripts.
 defineAdapter<typeof panel>(game => ({
   input(event) {
     if (event === "tap") return game.events.tap();

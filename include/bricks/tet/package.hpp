@@ -46,6 +46,7 @@ struct PackageSource {
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
+ * u8 expected hours, 1 to 255 (definePackage's `expectedHours`; tet/docs/game-build.md#package-format).
  * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class
  * has its card layout after the flags: u32 host class mask, u8 ring entries per card model (0: the model does not fit),
  * u8 state pages, u8 targets, u8 entry bytes, u64 recorded event mask (bit e - 1 for event e). See
@@ -259,6 +260,7 @@ struct PackageIndex {
     };
 
     std::vector<Published> published; ///< Every global and environment value, by code.
+    std::uint8_t expected_hours = 8; ///< How long a run is expected to last; a full root checks its journal against it.
 
     /// What the game sets for `device_type`, or the defaults.
     DeviceType device_type(std::string_view device_type) const {
@@ -770,8 +772,11 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     out.execution = static_cast<PackageIndex::Execution>(execution);
 
-    if (out.execution == PackageIndex::Execution::Partial && out.reconciliation != Reconciliation::Never)
-        throw std::runtime_error("a game with a partial root reconciles nothing");
+    // ABI 2 is LocalPlay, which reconciles nothing; Bayou histories (ABI 1) run only games the root replays whole.
+    if ((out.execution == PackageIndex::Execution::Partial) != (out.reconciliation == Reconciliation::Never))
+        throw std::runtime_error(out.reconciliation == Reconciliation::Never
+                                     ? "a Bayou package must reconcile remotely (\"always\")"
+                                     : "a LocalPlay package reconciles nothing");
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
     detail::read_keys(in, out);
@@ -780,6 +785,10 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     detail::read_adapters(in, out);
     detail::read_device_types(in, out);
     detail::read_published(in, out);
+    out.expected_hours = static_cast<std::uint8_t>(in.get(1));
+
+    if (out.expected_hours == 0)
+        throw std::runtime_error("invalid package expected hours");
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in Tet package");

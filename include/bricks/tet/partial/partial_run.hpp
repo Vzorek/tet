@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdint>
 #include <memory>
 #include <new>
@@ -131,6 +132,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
         attach();
+
+        if (m_views)
+            m_capacity = archive_warning(std::max({setup.entries.size(), control.members.size(), std::size_t{1}}) - 1,
+                                         index->expected_hours);
     }
 
     ~BasicPartialRun() override {
@@ -254,8 +259,26 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                        : std::string{};
     }
 
+    /// Timeline events the timeline refused; under a full root, a journal too small for the game and the devices whose
+    /// records no longer apply.
     std::string warning() const override {
-        return m_root && m_root->refused() ? timeline_warning(m_root->refused()) : std::string{};
+        auto out = m_root && m_root->refused() ? timeline_warning(m_root->refused()) : std::string{};
+
+        if (!m_capacity.empty())
+            out += (out.empty() ? "" : "; ") + m_capacity;
+
+        for (const auto& device :
+             m_views ? m_views->devices() : std::span<const std::unique_ptr<RootViews::Device>>{}) {
+            if (device->broken.empty())
+                continue;
+
+            std::array<char, 13> id{};
+            std::snprintf(id.data(), id.size(), "%012llx", static_cast<unsigned long long>(device->id));
+            out += (out.empty() ? "device " : "; device ") + std::string(id.data()) +
+                   " is no longer judged: " + device->broken;
+        }
+
+        return out;
     }
 
     /// The device's own play, or null on the root and on a device without a part.
@@ -335,60 +358,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         bayou::PublicationTraffic& m_traffic;
     };
 
-    /// The root's own play as it publishes its global values: at the count of its root events.
-    class OwnValues final : public bayou::PublicationTraffic::Values {
-      public:
-        OwnValues(const Game& game, const RootPlay& root) : m_game(game), m_root(root) {}
-
-        std::uint32_t revision() const override {
-            return m_root.events();
-        }
-
-        std::uint64_t value(const bayou::PublicationTraffic::Field& field) const override {
-            return m_game.value(m_root.state(), field.index);
-        }
-
-      private:
-        const Game& m_game;
-        const RootPlay& m_root;
-    };
-
-    /**
-     * Global values as a device heard them published: the singleton's for `observe.global`, or with `own` this device's
-     * committed ones, which it adopts.
-     */
-    class Published final : public bayou::Reads {
-      public:
-        Published(const BasicPartialRun& run, bool own) : m_run(run), m_own(own) {}
-
-        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
-            return 0;
-        }
-
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
-            return 0;
-        }
-
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            const auto value = find(code);
-            return value ? std::optional(value->value) : std::nullopt;
-        }
-
-        std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code) const override {
-            const auto value = kind == bayou::Observation::Global ? find(code) : std::nullopt;
-            return value ? std::optional(value->time) : std::nullopt;
-        }
-
-      private:
-        const BasicPartialRun& m_run;
-        bool m_own;
-
-        std::optional<bayou::PublicationTraffic::Value> find(std::uint32_t code) const {
-            const auto owner = m_own ? std::optional(m_run.m_owner) : m_run.singleton(code >> 16);
-            return owner ? m_run.m_publications.global(*owner, code) : std::nullopt;
-        }
-    };
-
     RunResident m_resident;
     Device& m_device;
     Airtime& m_airtime;
@@ -411,9 +380,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     bayou::PublicationTraffic m_publications;
     Publishing m_publishing{m_publications};
     std::unique_ptr<RootViews> m_views;
-    std::unique_ptr<OwnValues> m_own_values;
-    Published m_singletons{*this, false};
-    Published m_committed{*this, true};
+    std::unique_ptr<RootViews::Values> m_own_values;
+    /// Global values as a device heard them published: the singletons' for `observe.global`, and its own committed
+    /// ones, which it adopts.
+    bayou::PublicationTraffic::Globals m_singletons{m_publications};
+    bayou::PublicationTraffic::Globals m_committed{m_publications};
     std::uint32_t m_owner = 0;                ///< This resident's publication key, once the register lists it.
     std::optional<std::uint32_t> m_global; ///< The code of a global field of this device's class, if it has one.
     std::size_t m_members = 0;                ///< Members of the register joined to the publications.
@@ -422,6 +393,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::uint64_t m_now =
         0; ///< Local time of the frame being handled: a timeline event applied from it is stamped with it.
     bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
+    std::string m_capacity;  ///< Under a full root, why the root's journal may not hold the game.
 
     /// Root: the timeline events its records hold and the register's timeline lacks (`partial::push_timeline`).
     void push_timeline(std::uint64_t local_ms) {
@@ -489,24 +461,13 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
               const PackageIndex& index, const PackageCode& code) {
         m_run = run;
 
-        std::array<std::uint8_t, 6> mac{};
-
-        for (unsigned byte = 0; byte < 6; ++byte)
-            mac[byte] = static_cast<std::uint8_t>(m_resident.mac >> (8 * (5 - byte)));
-
-        std::vector<bayou::SetupEntry> row;
-
-        if (const auto* entry = setup.find(m_resident.mac)) {
-            for (const auto& value : entry->values)
-                row.push_back({.key = value.key, .value = value.value});
-        }
-
+        const auto row = setup_row(setup, m_resident.mac);
         std::vector<bayou::SetupEntry> external;
 
         for (const auto& value : session.environment)
             external.push_back({.key = value.code, .value = value.value});
 
-        const bayou::SetupContext context{.mac = mac, .run_seed = run, .row = row};
+        const bayou::SetupContext context{.mac = id_bytes(m_resident.mac), .run_seed = run, .row = row};
 
         try {
             if (m_resident.is_root) {
@@ -517,7 +478,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
 
                 if (m_full_root)
-                    open_views(run, own, index, code, external);
+                    open_views(run, index, code, external);
 
                 m_root->open(run, m_resident.mac, context, external);
             } else {
@@ -612,56 +573,57 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         traffic.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(traffic));
 
-        for (std::size_t i = 0; i < m_game->field_count(); ++i) {
-            if (m_game->field(i).scope == bayou::FieldScope::Global)
-                m_global = m_game->field(i).code;
-        }
+        if (const auto fields = bayou::PublicationTraffic::globals(*m_game); !fields.empty())
+            m_global = fields.back().code;
     }
 
-    /**
-     * A device's records go to the full root through `m_records`, which also decides what its journal may reclaim. An
-     * acknowledged `R`, a transaction's ending, is acknowledged in the outbox too, which numbers them.
-     */
+    /// A device's records go to the full root through `m_records`, which also decides what its journal may reclaim.
     void open_records(std::uint32_t run) {
         m_records.open(run, m_resident.mac, m_device.journal());
-        m_records.on_acknowledged = [this](std::span<const std::uint8_t> bytes) {
-            if (bytes[0] == LocalRecords::request_kind)
-                m_outbox.acknowledge(LocalRecords::request<typename Outbox::Request>(bytes).sequence);
-        };
         m_device.journal().use(&m_records);
         m_local->uploads = &m_records;
         m_local->interactions().published = &m_singletons;
     }
 
     /// The root's views of every device, each device's class loaded at its first member; members join them now.
-    void open_views(std::uint32_t run, std::size_t own, const PackageIndex& index, const PackageCode& code,
+    void open_views(std::uint32_t run, const PackageIndex& index, const PackageCode& code,
                     const std::vector<bayou::SetupEntry>& external) {
         auto load = [index, code](std::size_t class_index) {
             return bayou::load_class<Game>(index, code, class_index, std::nullopt, Game::arena_bytes);
         };
-        auto pauses = [this] { return pause_list(); };
+        auto timeline = [this]() -> const Timeline& { return m_device.state().timeline; };
 
-        m_views = std::make_unique<RootViews>(*m_game, m_root->state(), own, run, std::move(load), std::move(pauses),
-                                              external);
+        m_views = std::make_unique<RootViews>(run, std::move(load), m_publications, std::move(timeline), external);
         m_root->views = m_views.get();
-        m_own_values = std::make_unique<OwnValues>(*m_game, *m_root);
+        m_own_values =
+            std::make_unique<RootViews::Values>(*m_game, m_root->state(), [this] { return m_root->events(); });
         join_members();
     }
 
-    /// The run's pauses on the session clock: before the first start, and from each pause to the start after it.
-    std::vector<DeviceViews::Pause> pause_list() const {
-        std::vector<DeviceViews::Pause> out{{.from = 0, .to = 0xffffffffu}};
+    /**
+     * Under a full root, a warning when the root's journal cannot hold `devices` devices' archive for the game's
+     * `hours`
+     * (`RootViews::archive_bytes_per_hour`); warned, not refused.
+     */
+    std::string archive_warning(std::size_t devices, std::size_t hours) const {
+        const auto hour = devices * RootViews::archive_bytes_per_hour;
+        const auto capacity = m_device.journal().capacity();
 
-        for (const auto& entry : m_device.state().timeline._entries) {
-            if (!entry.boundary())
-                continue;
+        if (devices == 0 || capacity >= hour * hours)
+            return {};
 
-            const auto at = static_cast<std::uint32_t>(std::min<std::uint64_t>(entry.time, 0xffffffffu));
+        return "the root's journal holds about " + std::to_string(capacity / hour) + " h of " +
+               std::to_string(devices) + " devices' records, under the game's expected " + std::to_string(hours) +
+               " h; a full journal stops the run";
+    }
 
-            if (entry.type == TimelineEntry::start)
-                out.back().to = at;
-            else
-                out.push_back({.from = at, .to = 0xffffffffu});
+    /// The values `setup` holds for device `mac`.
+    static std::vector<bayou::SetupEntry> setup_row(const Setup& setup, DeviceId mac) {
+        std::vector<bayou::SetupEntry> out;
+
+        if (const auto* entry = setup.find(mac)) {
+            for (const auto& value : entry->values)
+                out.push_back({.key = value.key, .value = value.value});
         }
 
         return out;
@@ -682,58 +644,25 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_publications.join({.owner = owner, .mac = member.id, .class_id = member.class_index + 1u});
 
             if (own)
-                m_owner = owner;
+                m_owner = m_committed.owner = owner;
 
             if (!m_views || (!own && m_guests.at(member.class_index)))
                 continue;
 
             if (own) {
-                m_publications.add(
-                    {.owner = owner, .values = m_own_values.get(), .fields = globals(*m_game), .own = true});
+                m_publications.add({.owner = owner,
+                                    .values = m_own_values.get(),
+                                    .fields = bayou::PublicationTraffic::globals(*m_game),
+                                    .own = true});
                 continue;
             }
 
-            std::vector<bayou::SetupEntry> row;
-
-            if (const auto* entry = m_setup.find(member.id)) {
-                for (const auto& value : entry->values)
-                    row.push_back({.key = value.key, .value = value.value});
-            }
-
-            m_views->add(member.id, owner, member.class_index, std::move(row));
-            const auto added = m_views->devices().size() - 1;
+            const auto& device = m_views->add(member.id, owner, member.class_index, setup_row(m_setup, member.id));
             m_publications.add({.owner = owner,
-                                .values = &m_views->values(added),
-                                .fields = globals(m_views->class_game(member.class_index)),
+                                .values = device.values.get(),
+                                .fields = bayou::PublicationTraffic::globals(m_views->class_game(member.class_index)),
                                 .own = true});
         }
-    }
-
-    /// A class's global fields as publications carry them.
-    static std::vector<bayou::PublicationTraffic::Field> globals(const Game& game) {
-        std::vector<bayou::PublicationTraffic::Field> out;
-
-        for (std::size_t i = 0; i < game.field_count(); ++i) {
-            if (game.field(i).scope == bayou::FieldScope::Global)
-                out.push_back({.code = game.field(i).code,
-                               .kind = bayou::PublicationTraffic::Kind::Global,
-                               .index = static_cast<std::uint8_t>(i),
-                               .place = game.placement(i)});
-        }
-
-        return out;
-    }
-
-    /// The publication key of the member playing singleton class `class_id`, the first of that class.
-    std::optional<std::uint32_t> singleton(std::uint32_t class_id) const {
-        const auto& members = m_device.state().members;
-
-        for (std::size_t i = 0; i < members.size(); ++i) {
-            if (members[i].class_index + 1u == class_id)
-                return static_cast<std::uint32_t>(i + 2);
-        }
-
-        return std::nullopt;
     }
 
     /// A device adopts its committed global values from the newest publication of them it heard.

@@ -3,8 +3,11 @@
 #include "bricks/tet/bayou/publication_traffic.hpp"
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/partial/device_views.hpp"
+#include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/radio/per_device.hpp"
+#include "bricks/tet/run_control.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -13,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace bricks::tet::partial {
@@ -22,12 +26,13 @@ namespace bricks::tet::partial {
  * (tet/docs/neighborhood-interactions.md#the-root-ordering-commit-and-the-two-views): each device's records, admitted
  * in its order by upload number, and its `DeviceViews`.
  *
- * `RootPlay` archives each admitted record in the root's journal as a `D` record (the device's 6-byte id, then the
- * record) before it acknowledges it, and replays the run's `D` records through `replay` at boot, interleaved with its
- * own records, so every record is judged again against the same committed state (D10: no snapshot of the views, no
- * stored verdict). `observe.global` is answered by the singleton's committed value: the root's own state when the
- * root plays it, else that device's should view. Each device's committed global values are published at the number of
- * its newest record admitted (`values`).
+ * `RootPlay` archives each next record as a `DeviceRecord` (`archive`), with the members joined and the timeline's
+ * entries at that moment, then applies it (`admit`), live and when boot replays the archive, so every record is judged
+ * again against the same committed state and the same pauses (D10: no snapshot of the views, no stored verdict).
+ * `observe.global` is answered from the publications: the singleton's committed values, the root's own or that
+ * device's should view, among the members joined when the record was admitted. A record that no longer applies marks
+ * its device broken: its records are still archived and acknowledged, and no longer judged. Each device's committed
+ * global values are published at the number of its newest record admitted (`Values`).
  */
 class RootViews {
   public:
@@ -35,116 +40,132 @@ class RootViews {
     using State = Game::State;
     using Verdict = DeviceViews::Verdict;
 
-    static constexpr std::uint8_t record_kind = 'D';
+    /**
+     * What the archive takes per device and hour of play: `full-charging`'s pack measured 13.6 KB of records an hour
+     * with merged ticks (54 KB unmerged), plus each record's `D` header. With the package's expected hours, the size a
+     * root's journal is checked against when a run loads.
+     */
+    static constexpr std::size_t archive_bytes_per_hour = 14'000;
 
-    enum class Result : std::uint8_t { Admitted, Duplicate, Gap, Refused };
+    /// Next: admit it. Duplicate: admitted already. Gap: a record before it is missing. Unlisted: no device of the run
+    /// yet, so it is retried once the device joins.
+    enum class Result : std::uint8_t { Next, Duplicate, Gap, Unlisted };
 
     /// What a device class needs: its game, loaded once for every device of it.
     using Load = std::function<std::unique_ptr<Game>(std::size_t class_index)>;
-    /// The pauses so far, on the session clock: an event made in one was made by a device that did not hear it.
-    using Pauses = std::function<std::vector<DeviceViews::Pause>()>;
+    /// The run's timeline as the root holds it now.
+    using Timeline = std::function<const tet::Timeline&()>;
 
-    /// One device: its views, the records admitted and how many of its rules got each verdict.
+    /// Global values as the root publishes them: `state`'s at `revision()`; news while `covered()` passes the revision
+    /// sent.
+    class Values final : public bayou::PublicationTraffic::Values {
+      public:
+        using Count = std::function<std::uint32_t()>;
+
+        Values(const Game& game, const State& state, Count revision, Count covered = {})
+            : m_game(game), m_state(state), m_revision(std::move(revision)), m_covered(std::move(covered)) {}
+
+        std::uint32_t revision() const override {
+            return m_revision();
+        }
+
+        std::uint64_t value(const bayou::PublicationTraffic::Field& field) const override {
+            return m_game.value(m_state, field.index);
+        }
+
+        bool news(std::uint32_t sent) const override {
+            return m_covered && m_covered() > sent;
+        }
+
+      private:
+        const Game& m_game;
+        const State& m_state;
+        Count m_revision;
+        Count m_covered;
+    };
+
+    /// One device: its views, its published values, the records admitted and how many of its rules got each verdict.
     struct Device {
         DeviceId id = 0;
         std::uint32_t owner = 0; ///< Its publication key: its place among the members plus two.
         std::size_t class_index = 0;
-        std::vector<bayou::SetupEntry> row{};
         std::unique_ptr<DeviceViews> views{};
+        std::unique_ptr<Values> values{};
         std::uint32_t admitted = 0;
         std::array<std::uint32_t, 3> verdicts{};
+        std::string broken{}; ///< Why a record of it no longer applied; its later records are not judged.
     };
 
-    /**
-     * The views of a run whose root plays `root` with state `state`, `own` its class index. Devices of other classes
-     * join with `add`.
-     */
-    RootViews(Game& root, const State& state, std::size_t own, std::uint32_t run, Load load, Pauses pauses,
+    /// The views of a run, read through `publications`, which every device's values join.
+    RootViews(std::uint32_t run, Load load, const bayou::PublicationTraffic& publications, Timeline timeline,
               std::vector<bayou::SetupEntry> external)
-        : m_root(root), m_state(state), m_own(own), m_run(run), m_load(std::move(load)), m_pauses(std::move(pauses)),
+        : m_run(run), m_load(std::move(load)), m_publications(publications), m_timeline(std::move(timeline)),
           m_external(std::move(external)) {}
 
     RootViews(const RootViews&) = delete;
     RootViews& operator=(const RootViews&) = delete;
 
-    /// A member of the run that plays a class of its own: its views start at its class's initial state.
-    Device& add(DeviceId id, std::uint32_t owner, std::size_t class_index, std::vector<bayou::SetupEntry> row) {
+    /// A member of the run that plays a class of its own, with its setup row: its views start at its initial state.
+    Device& add(DeviceId id, std::uint32_t owner, std::size_t class_index, std::span<const bayou::SetupEntry> row) {
         auto& game = class_game(class_index);
-        auto& device = *m_devices.emplace_back(std::make_unique<Device>(
-            Device{.id = id, .owner = owner, .class_index = class_index, .row = std::move(row)}));
-        std::array<std::uint8_t, 6> mac{};
-
-        for (unsigned byte = 0; byte < 6; ++byte)
-            mac[byte] = static_cast<std::uint8_t>(id >> (8 * (5 - byte)));
-
-        device.views = std::make_unique<DeviceViews>(
-            game, m_run, id, bayou::SetupContext{.mac = mac, .run_seed = m_run, .row = device.row}, m_external);
+        auto& device = *m_devices.emplace_back(
+            std::make_unique<Device>(Device{.id = id, .owner = owner, .class_index = class_index}));
+        auto& views = *(
+            device.views = std::make_unique<DeviceViews>(
+                game, m_run, id, bayou::SetupContext{.mac = id_bytes(id), .run_seed = m_run, .row = row}, m_external));
+        device.values = std::make_unique<Values>(
+            game, views.should(), [&views] { return views.sequence() - 1; }, [&views] { return views.covered(); });
         m_index.at(id) = m_devices.size();
-        m_values.emplace_back(std::make_unique<Values>(*this, device));
         return device;
     }
 
-    /**
-     * Record `number` of device `id`, its next or one already admitted. The next is applied to its views, and must
-     * then be archived before it is acknowledged.
-     */
-    Result admit(DeviceId id, std::uint32_t number, std::span<const std::uint8_t> record) {
-        auto* device = find(id);
+    /// Where record `number` of device `id` stands.
+    Result check(DeviceId id, std::uint32_t number) const {
+        const auto* found = device(id);
 
-        if (!device)
-            return Result::Refused;
+        if (!found)
+            return Result::Unlisted;
 
-        if (number <= device->admitted)
+        if (number <= found->admitted)
             return Result::Duplicate;
 
-        if (number != device->admitted + 1)
-            return Result::Gap;
-
-        try {
-            apply(*device, record);
-        } catch (const std::runtime_error&) {
-            return Result::Refused;
-        }
-
-        return Result::Admitted;
+        return number == found->admitted + 1 ? Result::Next : Result::Gap;
     }
 
-    /// Writes record `record` of device `id` as a `D` record into `out`; nothing if it does not fit.
-    static std::optional<std::span<const std::uint8_t>> encode(DeviceId id, std::span<const std::uint8_t> record,
-                                                               std::span<std::uint8_t> out) {
-        if (out.size() < 1 + device_id_bytes + record.size())
-            return std::nullopt;
-
-        out[0] = record_kind;
-
-        for (std::size_t byte = 0; byte < device_id_bytes; ++byte)
-            out[1 + byte] = static_cast<std::uint8_t>(id >> (8 * (device_id_bytes - 1 - byte)));
-
-        std::ranges::copy(record, out.begin() + 1 + device_id_bytes);
-        return out.first(1 + device_id_bytes + record.size());
-    }
-
-    static bool is(std::span<const std::uint8_t> bytes) {
-        return bytes.size() > 1 + device_id_bytes && bytes[0] == record_kind;
+    /// Device `id`'s next record as the root archives it, with what the root knows now.
+    DeviceRecord archive(DeviceId id, std::span<const std::uint8_t> record) const {
+        return {.device = id,
+                .members = static_cast<std::uint32_t>(m_publications.joined()),
+                .timeline = static_cast<std::uint32_t>(m_timeline()._entries.size()),
+                .record = record};
     }
 
     /**
-     * A `D` record the root's journal holds, at boot.
-     * @throws std::runtime_error If it names no device of the run or no longer applies.
+     * Applies an archived record, live once it is durable and when boot replays the archive.
+     * @throws std::runtime_error If it names no device of the run.
      */
-    void replay(std::span<const std::uint8_t> bytes) {
-        DeviceId id = 0;
+    void admit(const DeviceRecord& record) {
+        auto* found = find(record.device);
 
-        for (std::size_t byte = 0; byte < device_id_bytes; ++byte)
-            id = (id << 8) | bytes[1 + byte];
-
-        auto* device = find(id);
-
-        if (!device)
+        if (!found)
             throw std::runtime_error("an archived record of a device not in the run");
 
-        apply(*device, bytes.subspan(1 + device_id_bytes));
-        ++m_replayed;
+        ++found->admitted;
+
+        if (!found->broken.empty())
+            return;
+
+        bayou::PublicationTraffic::Globals committed(m_publications);
+        committed.members = record.members;
+        const auto pauses = class_game(found->class_index).records_creation() ? this->pauses(record.timeline)
+                                                                              : std::vector<DeviceViews::Pause>{};
+
+        try {
+            for (const auto& judged : found->views->admit(record.record, committed, pauses))
+                ++found->verdicts[static_cast<std::size_t>(judged.verdict)];
+        } catch (const std::runtime_error& error) {
+            found->broken = error.what();
+        }
     }
 
     const Device* device(DeviceId id) const {
@@ -153,16 +174,6 @@ class RootViews {
 
     std::span<const std::unique_ptr<Device>> devices() const {
         return m_devices;
-    }
-
-    /// The published values of the `i`th device added.
-    const bayou::PublicationTraffic::Values& values(std::size_t i) const {
-        return *m_values[i];
-    }
-
-    /// `D` records the last boot replayed.
-    std::size_t replayed() const {
-        return m_replayed;
     }
 
     /// The game of class `class_index`, loaded at its first device.
@@ -176,80 +187,14 @@ class RootViews {
     }
 
   private:
-    /// `observe.global` as the root judges it: the singleton's committed values.
-    struct Committed final : bayou::Reads {
-        const RootViews& views;
-
-        explicit Committed(const RootViews& owner) : views(owner) {}
-
-        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
-            return 0;
-        }
-
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
-            return 0;
-        }
-
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            const auto class_index = (code >> 16) - 1;
-
-            if (class_index == views.m_own)
-                return field(views.m_root, views.m_state, code);
-
-            for (const auto& device : views.m_devices) {
-                if (device->class_index == class_index)
-                    return field(*views.m_games.at(class_index), device->views->should(), code);
-            }
-
-            return std::nullopt;
-        }
-
-        static std::optional<std::uint64_t> field(const Game& game, const State& state, std::uint32_t code) {
-            for (std::size_t i = 0; i < game.field_count(); ++i) {
-                if (game.field(i).code == code)
-                    return game.value(state, i);
-            }
-
-            return std::nullopt;
-        }
-    };
-
-    /// A device's committed global values, at the number of its newest record admitted; news when the device's own
-    /// writes reach past the revision last published.
-    class Values final : public bayou::PublicationTraffic::Values {
-      public:
-        Values(RootViews& views, const Device& device) : m_views(views), m_device(device) {}
-
-        std::uint32_t revision() const override {
-            return m_device.views->sequence() - 1;
-        }
-
-        std::uint64_t value(const bayou::PublicationTraffic::Field& field) const override {
-            return m_views.class_game(m_device.class_index).value(m_device.views->should(), field.index);
-        }
-
-        bool news(std::uint32_t sent) const override {
-            return m_device.views->covered() > sent;
-        }
-
-      private:
-        RootViews& m_views;
-        const Device& m_device;
-    };
-
-    Game& m_root;
-    const State& m_state;
-    std::size_t m_own;
     std::uint32_t m_run;
     Load m_load;
-    Pauses m_pauses;
+    const bayou::PublicationTraffic& m_publications;
+    Timeline m_timeline;
     std::vector<bayou::SetupEntry> m_external;
     std::map<std::size_t, std::unique_ptr<Game>> m_games;
     std::vector<std::unique_ptr<Device>> m_devices;
-    std::vector<std::unique_ptr<Values>> m_values;
     PerDevice<std::size_t> m_index; ///< Per device, its place in `m_devices` plus one.
-    Committed m_committed{*this};
-    std::size_t m_replayed = 0;
 
     Device* find(DeviceId id) {
         if (id == 0 || id > max_device_id)
@@ -259,15 +204,25 @@ class RootViews {
         return place ? m_devices[place - 1].get() : nullptr;
     }
 
-    void apply(Device& device, std::span<const std::uint8_t> record) {
-        const auto pauses = class_game(device.class_index).records_creation() && m_pauses
-                                ? m_pauses()
-                                : std::vector<DeviceViews::Pause>{};
+    /// The pauses among the timeline's first `entries`, on the session clock: before the first start, and from each
+    /// pause to the start after it. An event made in one was made by a device that did not hear it.
+    std::vector<DeviceViews::Pause> pauses(std::size_t entries) const {
+        std::vector<DeviceViews::Pause> out{{.from = 0, .to = 0xffffffffu}};
+        const auto& timeline = m_timeline()._entries;
 
-        for (const auto& judged : device.views->admit(record, m_committed, pauses))
-            ++device.verdicts[static_cast<std::size_t>(judged.verdict)];
+        for (const auto& entry : std::span(timeline).first(std::min(entries, timeline.size()))) {
+            if (!entry.boundary())
+                continue;
 
-        ++device.admitted;
+            const auto at = static_cast<std::uint32_t>(std::min<std::uint64_t>(entry.time, 0xffffffffu));
+
+            if (entry.type == TimelineEntry::start)
+                out.back().to = at;
+            else
+                out.push_back({.from = at, .to = 0xffffffffu});
+        }
+
+        return out;
     }
 };
 

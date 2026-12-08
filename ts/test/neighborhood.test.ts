@@ -71,7 +71,8 @@ test("by default a class that reads its own neighborhood values advertises every
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
   assert.deepEqual(neighborhoodOf(bytes!, "referee"), { advertise: undefined, listens: [] });
-  assert.deepEqual([bytes!.at(-2), bytes!.at(-1)], [0, 0], "no device types, the runtime's defaults; no publications");
+  assert.deepEqual([...bytes!.subarray(-3)], [0, 0, 8],
+    "no device types, the runtime's defaults; no publications; a run is expected to last 8 hours");
 });
 
 test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
@@ -88,7 +89,7 @@ test("timing per pair, distance per device type, and warnings for doubtful timin
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 5000 }] });
   // Device types sorted: badge, then generic; touch and near as signed bytes, then the default budgets.
-  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 6 + 1 + 7 + 6) - 1, -1);
+  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 6 + 1 + 7 + 6) - 2, -2);
   const budgets = [0x00, 0x20, 0x00, 0x08];
   assert.deepEqual([...tail],
     [2, 5, ...Buffer.from("badge"), 0xd8, 0xc4, ...budgets, 7, ...Buffer.from("generic"), 0xd3, 0xbf, ...budgets]);
@@ -99,7 +100,7 @@ test("table budgets per device type: the build prints what they hold and refuses
   deviceTypes: { generic: { neighborhoodBytes: 4096 } } });`));
   assert.deepEqual(errors, []);
   // A player's entry is 26 B and its one-byte beacon: 151 in 4 KiB, 303 in the default 8 KiB.
-  assert.deepEqual([...bytes!.subarray(bytes!.length - (1 + 1 + 7 + 6) - 1, -1)],
+  assert.deepEqual([...bytes!.subarray(bytes!.length - (1 + 1 + 7 + 6) - 2, -2)],
     [1, 7, ...Buffer.from("generic"), 0xce, 0xba, 0x00, 0x10, 0x00, 0x08]);
   assert.match(layouts, /^device type generic \(4096 B neighbors, 2048 B transactions\): player 151 neighbors \(1 B beacons\)$/m);
   assert.match(layouts, /^other device types \(8192 B neighbors, 2048 B transactions\): player 303 neighbors \(1 B beacons\)$/m);
@@ -119,4 +120,15 @@ test("the neighborhood option is checked", async () => {
   assert.match(await refused("{ pairs: [{ listener: player, neighbor: 3 }] }"), /not assignable to type .DeviceClass/);
   assert.match(await refused("{ distance: { generic: { touch: -70, near: -60 } } }"), /touch threshold \(-70 dBm\) must be above near/);
   assert.match(await refused("{ distance: { generic: { touch: -20, near: -200 } } }"), /near threshold must be a literal integer/);
+});
+
+test("a game declares how many hours a run lasts, which a full root checks its journal against", async () => {
+  const { errors, bytes } = await build(game("export default definePackage({ classes: [referee, player], expectedHours: 12 });"));
+  assert.deepEqual(errors, []);
+  assert.equal(bytes!.at(-1), 12, "the package's last byte");
+  const refused = async (hours: string) => (await build(game(
+    `export default definePackage({ classes: [referee, player], expectedHours: ${hours} });`))).errors.join("\n");
+  for (const hours of ["0", "256", "1.5"]) {
+    assert.match(await refused(hours), /Package expectedHours must be a whole number of hours from 1 to 255/, hours);
+  }
 });

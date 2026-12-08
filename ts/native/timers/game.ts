@@ -24,5 +24,5 @@ export default definePackage({
   root: "full",
   remoteReconciliation: "always",
   classes: [player],
-  adapters: { player: { generic: "./player-generic.ts" } },
+  adapters: { player: { generic: "./player-generic.ts", "s3-root": "./player-s3-root.ts" } },
 });

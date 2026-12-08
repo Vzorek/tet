@@ -273,7 +273,7 @@ t.move(card.state.n, charger.state.till, 1);`).replace("classes: [base, charger,
   assert.doesNotMatch(full, /Transaction "sale"/);
 });
 
-test("the offer and the responder's A record must fit one frame", () => {
+test("the offer and the responder's ending must fit one frame", () => {
   const datum = (name: string): Capture => ({ name, code: 1, min: 0, max: 0xffff_ffff, count: 1, payloadWord: 1 });
   const physical = (count: number): Capture[] => Array.from({ length: count }, (_, i) =>
     ({ name: `physical.p${i}`, code: i + 5, min: 0, max: 0xffff_ffff, count: 1, payloadWord: i + 5, observe: { kind: "physical", code: i } }));
@@ -285,10 +285,11 @@ test("the offer and the responder's A record must fit one frame", () => {
   });
   assert.equal(partialFrames.offerFixedBytes + 4 * 4, 45, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 21 fixed bytes and 4 a u32 value: 356 values fit 1,447 bytes (1,445), 357 do not (1,449).
-  assert.deepEqual(frameProblems([side("responder", 4, 352)], "partial"), []);
-  const [problem] = frameProblems([side("responder", 4, 353)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its journal record \(A record\) may take 1449 bytes \(21 fixed \+ 1428/);
+  // 32 fixed bytes, the data among them, and 4 a u32 physical value: 348 fit one uplink event's 1,427 bytes (1,424),
+  // 349 do not (1,428), as a full root gets the record whole.
+  assert.deepEqual(frameProblems([side("responder", 4, 348)], "partial"), []);
+  const [problem] = frameProblems([side("responder", 4, 349)], "partial");
+  assert.match(problem.message, /The response of responder to transaction "t" in its ending \(R record\) may take 1428 bytes \(32 fixed \+ 1396/);
 });
 
 test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {

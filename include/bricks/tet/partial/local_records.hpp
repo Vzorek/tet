@@ -15,8 +15,7 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A device's records in the device journal: `E` events, `C` runs of identical tick firings, `L` timeline events
- * applied, `A` a responder's answer to a transaction's offer, `G` committed global values adopted, `R` requests and `P`
- * snapshots.
+ * applied, `G` committed global values adopted, `R` requests, `H` held marks and `P` snapshots.
  *
  * Every game value is written at its declared width, little endian, with no length and no word count: the class
  * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
@@ -27,13 +26,15 @@ namespace bricks::tet::partial {
  * timeline event's number, type, the device's game time when it applied it, whether the class's reaction applied, and
  * its data, then the physical values its reaction read, if it read them; the values of both run to the record's end. A
  * `C` holds the periods it encodes and one period's firings to the record's end, each a code and its recorded values.
- * An `A` holds the offer (initiator, sequence, type, give-up time), whether it was accepted, the responder's own
- * give-up time and the rule's values (the data, then the physical values it read). A `G` holds the publication revision
+ * A `G` holds the publication revision
  * adopted and the class's global field values after it, in field order. An `R` holds one request (sequence, type, data
  * bytes as they travel) and is the only record pushed with `should_sync`; one of type 0 is a transaction part's ending
- * (`Report`). A `P` holds the device's own play (counters, the revision adopted and the number of the newest record
- * that wrote a global field, then state bytes: the apparent state, with no transaction
- * tables, which are RAM only, and no LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
+ * (`Report`), which for a responder whose rule's action applied is followed by the physical values the rule read. An
+ * `H`, a held mark, holds the 28-byte report of a part a giving responder accepted and has not ended: it applies
+ * nothing, is never synced or sent, and a boot ends the part given up if no ending follows it.
+ * A `P` holds the device's own play (counters, the revision adopted and the number of the newest record that
+ * wrote a global field, then state bytes: the apparent state, with no transaction tables, which are RAM only, and no
+ * LVar table). See tet/docs/partial-root-games.md#local-state-and-journal,
  * tet/docs/neighborhood-interactions.md#tick-merging and #the-transaction-protocol.
  */
 struct LocalRecords {
@@ -41,8 +42,8 @@ struct LocalRecords {
     static constexpr std::uint8_t timeline_event_kind = 'L';
     static constexpr std::uint8_t request_kind = 'R';
     static constexpr std::uint8_t snapshot_kind = 'P';
+    static constexpr std::uint8_t held_kind = 'H';
     static constexpr std::uint8_t run_kind = 'C';
-    static constexpr std::uint8_t answer_kind = 'A';
     static constexpr std::uint8_t adoption_kind = 'G';
     static constexpr std::size_t state_bytes = bayou::device_limits::state_bytes;
     /// Widths of the protocol integers: event sequences, game times and counters of records.
@@ -91,17 +92,6 @@ struct LocalRecords {
         std::optional<std::uint32_t> created{}; ///< In a pausable game, the session clock at its first period.
     };
 
-    /// A responder's answer to an offer: accepted or not, and the values its rule ran with.
-    struct Answer {
-        DeviceId initiator = 0;
-        std::uint32_t sequence = 0;
-        std::uint8_t type = 0;
-        std::uint32_t give_up = 0;  ///< The offer's: the initiator's game time to give up.
-        bool accepted = false;
-        std::uint32_t deadline = 0; ///< The responder's game time to give up its escrow.
-        std::span<const std::uint8_t> values{};
-    };
-
     /// Committed global values adopted: the publication's revision and the global fields' values, in field order.
     struct Adoption {
         std::uint32_t revision = 0;
@@ -114,7 +104,7 @@ struct LocalRecords {
         std::uint32_t made = 0;          ///< Requests made.
         std::uint32_t adopted = 0;       ///< The newest publication revision adopted.
         std::uint32_t covered = 0;       ///< The number of the newest own record that changed a global field.
-        std::uint32_t uploads = 0;       ///< Records made to be sent to a full root before this one (`RecordUplink`).
+        std::uint32_t uploads = 0; ///< Records journaled to be sent to a full root before this one (`RecordUplink`).
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
@@ -143,20 +133,6 @@ struct LocalRecords {
         }
 
         return run.firings.empty() ? std::nullopt : writer.written();
-    }
-
-    /// An answer's bytes, into `out`; nothing if it exceeds one frame.
-    static std::optional<std::span<const std::uint8_t>> encode(const Answer& answer, Bytes& out) {
-        bayou::detail::PacketWriter writer{std::span(out).first(max_record_bytes)};
-        writer.byte(answer_kind);
-        writer.value(answer.initiator, device_id_bytes);
-        writer.value(answer.sequence, number_width);
-        writer.byte(answer.type);
-        writer.value(answer.give_up, number_width);
-        writer.byte(answer.accepted ? 1 : 0);
-        writer.value(answer.deadline, number_width);
-        writer.bytes(answer.values);
-        return writer.written();
     }
 
     /// A timeline event's bytes, into `out`. @throws std::runtime_error If it exceeds one frame.
@@ -240,26 +216,6 @@ struct LocalRecords {
             throw std::runtime_error("malformed run record");
 
         out.firings = firings.first(count);
-        return out;
-    }
-
-    /// An `A` record's answer; its values view `bytes`. @throws std::runtime_error If malformed.
-    template <class Game> static Answer answer(std::span<const std::uint8_t> bytes, const Game& game) {
-        bayou::detail::PacketReader reader(body(bytes, answer_kind));
-        Answer out;
-        std::uint8_t accepted = 0;
-
-        if (!reader.value(out.initiator, device_id_bytes) || !reader.value(out.sequence, number_width) ||
-            !reader.byte(out.type) || !reader.value(out.give_up, number_width) || !reader.byte(accepted) ||
-            accepted > 1 || !reader.value(out.deadline, number_width))
-            throw std::runtime_error("malformed answer record");
-
-        // The rule's values; the offer's data alone when the rule did not run (a late offer, a failed poll).
-        const auto values = game.record_bytes(Game::Entry::Respond, out.type);
-        out.accepted = accepted == 1;
-        out.values = rest(reader, !out.accepted && reader.remaining() != values
-                                      ? game.data_bytes(Game::Entry::Respond, out.type)
-                                      : values);
         return out;
     }
 

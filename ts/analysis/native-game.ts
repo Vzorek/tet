@@ -191,6 +191,7 @@ export async function buildNativeGame(project: string, outDir: string, options: 
         : shared?.remoteReconciliation && shared.remoteReconciliation !== "never"
           ? { remoteReconciliation: shared.remoteReconciliation } : {}),
       requiredRoot: requiredRoot(games), ...(local ? { abi: 2 as const } : {}),
+      ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
       keys: shared?.keys ?? [], environment: shared?.environment ?? [],
       classes: games.map((g, i) => ({
         name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,

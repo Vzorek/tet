@@ -14,6 +14,7 @@ namespace {
 namespace bayou = bricks::tet::bayou;
 using Frame = bayou::PublicationFrame;
 using Kind = Frame::Kind;
+using Entry = Frame::Entry;
 using Traffic = bayou::PublicationTraffic;
 using Bytes = std::vector<std::uint8_t>;
 
@@ -45,14 +46,17 @@ Bytes global(std::uint32_t owner, std::uint32_t revision, std::uint32_t score, s
              std::uint32_t time = 0) {
     const Bytes block{static_cast<std::uint8_t>(score), static_cast<std::uint8_t>(score >> 8),
                       static_cast<std::uint8_t>(score >> 16), static_cast<std::uint8_t>(score >> 24), level};
-    return encode({.kind = Kind::Global, .epoch = epoch, .owner = owner, .revision = revision, .time = time, .block = block});
+    return encode(
+        {.epoch = epoch,
+         .entries = {{.kind = Kind::Global, .owner = owner, .revision = revision, .time = time, .block = block}}});
 }
 
 /// A history's environment frame: its component of the one environment field, a u32, at committed count `revision`.
 Bytes environment(std::uint32_t owner, std::uint32_t revision, std::uint32_t component) {
     const Bytes block{static_cast<std::uint8_t>(component), static_cast<std::uint8_t>(component >> 8),
                       static_cast<std::uint8_t>(component >> 16), static_cast<std::uint8_t>(component >> 24)};
-    return encode({.kind = Kind::Environment, .epoch = epoch, .owner = owner, .revision = revision, .block = block});
+    return encode({.epoch = epoch,
+                   .entries = {{.kind = Kind::Environment, .owner = owner, .revision = revision, .block = block}}});
 }
 
 /// Owners 2 to 5 on residents with MACs 102 to 105, playing the player class; the environment field starts at 10.
@@ -78,18 +82,22 @@ std::optional<Bytes> poll(Traffic& traffic, std::uint64_t now) {
 }
 
 void frames_round_trip_and_reject_malformed_bytes() {
-    // Tag, kind, epoch, owner, revision and time, then the block: a u32 and a u8, with no codes, widths or count.
+    // Tag and epoch, then each entry: kind, owner, revision, time, the block's length and the block, a u32 and a u8,
+    // with no codes or widths.
     const auto bytes = global(3, 41, 90'000, 7, 5);
-    require(bytes.size() == 6 + 5);
+    require(bytes.size() == 2 + 5 + 5);
     const auto decoded = Frame::decode(bytes);
-    require(decoded && decoded->kind == Kind::Global && decoded->owner == 3 && decoded->revision == 41 &&
-            decoded->time == 5 && std::ranges::equal(decoded->block, std::span(bytes).last(5)));
-    require(environment(3, 2, 1).size() == 5 + 4);
+    require(decoded && decoded->epoch == epoch && decoded->entries.size() == 1);
+    const auto& entry = decoded->entries[0];
+    require(entry.kind == Kind::Global && entry.owner == 3 && entry.revision == 41 && entry.time == 5 &&
+            std::ranges::equal(entry.block, std::span(bytes).last(5)) && entry.bytes() == bytes.size() - 2);
+    require(environment(3, 2, 1).size() == 2 + 4 + 4);
 
-    // There are no neighborhood publications (kind 1); another kind, another tag, owner 0 and a cut header are refused.
+    // There are no neighborhood publications (kind 1); another kind, another tag, owner 0, no entry and a cut entry
+    // are refused.
     for (const std::uint8_t kind : {1, 4}) {
         auto other = bytes;
-        other[1] = kind;
+        other[2] = kind;
         require(!Frame::decode(other));
     }
 
@@ -97,17 +105,28 @@ void frames_round_trip_and_reject_malformed_bytes() {
     tag[0] = 0xbb;
     require(!Frame::decode(tag));
     std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
-    require(!Frame{.kind = Kind::Global, .epoch = epoch, .owner = 0}.encode(out));
-    require(!Frame::decode(std::span(bytes).first(5)));
+    require(!Frame{.epoch = epoch, .entries = {{.owner = 0}}}.encode(out) && !Frame{.epoch = epoch}.encode(out));
+    require(!Frame::decode(std::span(bytes).first(2)) && !Frame::decode(std::span(bytes).first(bytes.size() - 1)));
 
-    // A cut block still decodes; a resident with the package reads nothing from a block that is not the layout's size.
+    // Entries of several owners and kinds in one frame.
+    const Bytes score{1, 0, 0, 0, 2}, component{1, 0, 0, 0};
+    const auto both = encode({.epoch = epoch,
+                              .entries = {{.kind = Kind::Global, .owner = 2, .revision = 1, .block = score},
+                                          {.kind = Kind::Environment, .owner = 3, .revision = 4, .block = component}}});
+    const auto two = Frame::decode(both);
+    require(two && two->entries.size() == 2 && two->entries[1].owner == 3 && two->entries[1].revision == 4);
+
+    // A resident with the package reads nothing from a block that is not the layout's size.
     Traffic traffic;
     traffic.open(run());
-    traffic.receive(103, std::span(bytes).first(bytes.size() - 1), 0);
+    const Bytes cut{1, 2, 3, 4};
+    traffic.receive(103, encode({.epoch = epoch, .entries = {{.owner = 3, .revision = 41, .block = cut}}}), 0);
     require(!traffic.global(3, code(1)));
     traffic.receive(103, global(3, 42, 90'000, 7, 5), 0);
     require(traffic.global(3, code(1)) == Traffic::Value{.value = 90'000, .revision = 42, .time = 5});
     require(traffic.global(3, code(3))->value == 7 && !traffic.global(3, code(2)) && !traffic.global(3, environment_code));
+    traffic.receive(103, both, 0);
+    require(traffic.global(2, code(3))->value == 2 && traffic.component(3, environment_code) == 1u);
 }
 
 void frames_are_kept_by_revision() {
@@ -164,14 +183,15 @@ void frames_cross_several_hops() {
         require(!traffic.environment(environment_code));
     }
 
-    // Each resident passed each frame on once: one global and one environment frame, then nothing until a refresh.
+    // Each resident passed each entry on once: one global and one environment entry, then nothing until a refresh.
     require(line[3]._forwarded == 2 && line[1]._forwarded == 2);
     const auto before = line[1]._forwarded;
     require(!poll(line[1], now));
 
-    // A refresh repeats kept frames, but only those no neighbour has repeated lately.
+    // A refresh repeats kept entries in one frame, but only those no neighbour has repeated lately.
     now += Traffic::refresh_ms;
-    require(poll(line[1], now).has_value() && line[1]._forwarded == before + 1);
+    const auto refreshed = poll(line[1], now);
+    require(refreshed && Frame::decode(*refreshed)->entries.size() == 2 && line[1]._forwarded == before + 2);
 }
 
 /// A resident without the package keeps and passes frames on as they are, and reads nothing from them.
@@ -203,7 +223,7 @@ void older_neighbours_are_answered_and_equal_ones_postpone_refresh() {
     // b hears a neighbour with revision 3: it answers with 4.
     b.receive(203, global(2, 3, 1, 0), 10);
     const auto answer = poll(b, 10);
-    require(answer && Frame::decode(*answer)->revision == 4);
+    require(answer && Frame::decode(*answer)->entries[0].revision == 4);
 
     // A refresh is due 15 s after b last sent or heard the frame; hearing it again postpones it.
     require(!poll(b, 10 + Traffic::refresh_ms - 1));
@@ -243,6 +263,63 @@ void frames_refused_past_capacity() {
     require(traffic.global(2, code(1))->value == 2);
 }
 
+/// Values of one owner that a test sets.
+struct Fixed final : Traffic::Values {
+    std::uint32_t revision_ = 1;
+    std::uint32_t score = 0;
+
+    std::uint32_t revision() const override {
+        return revision_;
+    }
+
+    std::uint64_t value(const Traffic::Field& field) const override {
+        return field.code == code(1) ? score : 0;
+    }
+};
+
+/**
+ * A full root publishing 200 devices' values: the first frames pack as many
+ * as fit, from where the last stopped; a change waits `batch_ms` after the last frame of own values and goes with the
+ * others that changed meanwhile; the refresh packs every device due.
+ */
+void own_values_are_packed_and_batched() {
+    constexpr std::uint32_t devices = 200;
+    auto many = run();
+    std::vector<Fixed> values(devices);
+    Traffic traffic;
+
+    for (std::uint32_t owner = 6; owner < 2 + devices; ++owner)
+        many.roster.push_back({.owner = owner, .mac = 1000 + owner, .class_id = player_class});
+
+    traffic.open(std::move(many));
+
+    for (std::uint32_t i = 0; i < devices; ++i)
+        traffic.add({.owner = 2 + i,
+                     .values = &values[i],
+                     .fields = {{.code = code(1), .index = 0, .place = {.offset = 0, .width = 4}},
+                                {.code = code(3), .index = 1, .place = {.offset = 4, .width = 1}}},
+                     .own = true});
+
+    const auto entries = [](const std::optional<Bytes>& bytes) {
+        return bytes ? Frame::decode(*bytes)->entries.size() : 0;
+    };
+    const auto first = poll(traffic, 0);
+    const auto second = poll(traffic, 0);
+    require(entries(first) > 100 && entries(first) + entries(second) == devices && !poll(traffic, 0));
+    require(Frame::decode(*second)->entries[0].owner == 2 + entries(first) && traffic._sent == devices);
+
+    values[3].score = 7;
+    values[150].score = 9;
+    ++values[3].revision_;
+    ++values[150].revision_;
+    require(!poll(traffic, Traffic::batch_ms - 1));
+    const auto changed = poll(traffic, Traffic::batch_ms);
+    require(entries(changed) == 2 && Frame::decode(*changed)->entries[1].owner == 152);
+
+    const auto refreshed = poll(traffic, Traffic::refresh_ms);
+    require(entries(refreshed) + entries(poll(traffic, Traffic::refresh_ms)) == devices - 2);
+}
+
 } // namespace
 
 int main() {
@@ -253,6 +330,7 @@ int main() {
     older_neighbours_are_answered_and_equal_ones_postpone_refresh();
     environment_frames_order_by_committed_count();
     frames_refused_past_capacity();
+    own_values_are_packed_and_batched();
     std::cout << "sizeof(PublicationTraffic) = " << sizeof(Traffic) << " bytes\n";
     std::cout << "Publication traffic tests passed\n";
 }

@@ -45,9 +45,9 @@ namespace bricks::tet::partial {
  * and tet/docs/neighborhood-interactions.md#reports-to-the-root.
  *
  * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
- * carries its records instead, by upload number (`RecordUplink`). Each next one goes to `views`, then is journaled as
- * a `D` record, then acknowledged; boot replays the run from its start, `D` records through `views` in their place
- * among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart).
+ * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
+ * applied to `views`, then acknowledged; boot replays the run from its start, `D` records through `views` in their
+ * place among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart).
  */
 template <chronicler::Journal Log> class BasicRootPlay final {
   public:
@@ -222,9 +222,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     }
 
     /**
-     * A device's records from a `0xc1` frame, under a full root: each next one is admitted to its views, archived as a
-     * `D` record, then acknowledged; one already admitted is acknowledged again. A gap, a record that does not apply
-     * or a full journal stops the frame.
+     * A device's records from a `0xc1` frame, under a full root: each next one is archived as a `D` record, applied to
+     * its views, then acknowledged; one already admitted is acknowledged again. A gap, a device not yet listed or a
+     * full journal stops the frame.
      */
     void records(std::span<const std::uint8_t> bytes) {
         const auto frame = UplinkFrame::read(bytes);
@@ -234,7 +234,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
         for (std::size_t i = 0; i < frame->count; ++i) {
             const auto number = frame->first + static_cast<std::uint32_t>(i);
-            const auto result = views->admit(frame->owner, number, frame->events[i]);
+            const auto result = views->check(frame->owner, number);
 
             if (result == RootViews::Result::Duplicate) {
                 ++_duplicates;
@@ -242,16 +242,18 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 continue;
             }
 
-            if (result != RootViews::Result::Admitted)
+            if (result != RootViews::Result::Next)
                 return;
 
-            const auto record = RootViews::encode(frame->owner, frame->events[i], m_buffer);
+            const auto archived = views->archive(frame->owner, frame->events[i]);
+            const auto record = archived.encode(m_buffer);
 
             if (!record || !m_journal.append(*record)) {
                 m_full = true;
                 return;
             }
 
+            views->admit(archived);
             m_acks.add(frame->owner, number);
         }
     }
@@ -601,8 +603,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 if (from && index <= *from)
                     return true;
 
-                if (views && RootViews::is(bytes)) {
-                    views->replay(bytes);
+                if (views && DeviceRecord::is(bytes)) {
+                    views->admit(DeviceRecord::decode(bytes));
                     return true;
                 }
 

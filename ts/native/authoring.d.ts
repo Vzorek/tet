@@ -582,11 +582,13 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
+  /** How many hours a run is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
+  readonly expectedHours?: number;
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
   readonly remoteReconciliation?: RemoteReconciliation;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
-  readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
+  readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn

@@ -204,6 +204,8 @@ export interface PackageMetadata {
   neighborhood?: NeighborhoodDeclaration;
   /** Table budgets of the device types the package names; others have the defaults. */
   deviceTypes?: DeviceTypeBudget[];
+  /** How many hours a run is expected to last, from definePackage's `expectedHours`. */
+  expectedHours?: number;
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";

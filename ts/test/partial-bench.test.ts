@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { buildNativeGame } from "../analysis/native-game.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// The board run's game (tet/docs/partial-root-games.md, step 10; tet/firmware/partial_bench_test.py): a partial-root package of
-// execution ABI 2 whose panel and referee have device adapters for the bench console's device type, `c3-console`, and
+// The board run's game (tet/docs/partial-root-games.md, step 10; tet/devices/semaphore/partial_bench_test.py): a partial-root package of
+// execution ABI 2 whose panel and referee have device adapters for the bench console's device type, `semaphore`, and
 // whose sensor has none, so a device assigned it stops with Error::Setup.
 const project = fileURLToPath(new URL("../../native/partial-bench/tsconfig.json", import.meta.url));
 
@@ -17,8 +17,8 @@ test("partial-bench builds as a partial-root ABI 2 package with console device a
   try {
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-panel-c3-console.js",
-      "adapter-referee-c3-console.js", "adapter-sensor-generic.js", "class-1.js", "class-2.js", "class-3.js",
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-panel-semaphore.js",
+      "adapter-referee-semaphore.js", "adapter-sensor-generic.js", "class-1.js", "class-2.js", "class-3.js",
       "package.bin"]);
 
     // Header: 'G', name, revision, not pausable, partial root, ABI 2.
@@ -39,7 +39,7 @@ test("partial-bench builds as a partial-root ABI 2 package with console device a
     assert.match(referee, /n\.add\(0, 1\);\n\s*n\.pushTimelineEvent\(1, \[n\.capture\(1, 0\)\]\);/);
 
     // The console's two inputs, and JSON output that the bench script reads.
-    const adapter = await readFile(join(dir, "adapter-panel-c3-console.js"), "utf8");
+    const adapter = await readFile(join(dir, "adapter-panel-semaphore.js"), "utf8");
     assert.match(adapter, /"tap"/);
     assert.match(adapter, /"light"/);
     assert.match(adapter, /JSON\.stringify/);

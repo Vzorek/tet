@@ -381,6 +381,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/full-charging
         DEPENDS bayou_game_package ${bayou_build_sources}
             ../ts/native/full-charging/game.ts ../ts/native/full-charging/base-generic.ts
+            ../ts/native/full-charging/base-s3-root.ts
             ../ts/native/full-charging/pack-generic.ts ../ts/native/charging/charger-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-ticks/package.bin

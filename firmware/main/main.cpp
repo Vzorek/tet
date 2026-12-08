@@ -156,8 +156,15 @@ const esp_partition_t* find_partition(const char* label) {
     return partition;
 }
 
-bricks::tet::NodeStorage storage() {
-    return {.journal = find_partition("tet_journal"),
+/// A root journals the archive of every device's records in `tet_root_journal` where the partition table has one
+/// (tet/docs/neighborhood-interactions.md#storage-and-cost-on-the-root), else in
+/// the device's `tet_journal`. External flash or an SD card to hold it is not built.
+bricks::tet::NodeStorage storage(bool is_root) {
+    const auto* root_journal =
+        is_root ? esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "tet_root_journal")
+                : nullptr;
+
+    return {.journal = root_journal ? root_journal : find_partition("tet_journal"),
             .first_library = find_partition("tet_lib_a"),
             .second_library = find_partition("tet_lib_b")};
 }
@@ -186,10 +193,16 @@ void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& fail
     }
 }
 
+/// Erases the partitions named; `tet_root_journal`, which a partition table may leave out, only where it is.
 void erase_partitions(std::initializer_list<const char*> labels) {
     for (const auto* label : labels) {
-        const auto* partition = find_partition(label);
-        ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
+        const auto* partition =
+            std::string_view(label) == "tet_root_journal"
+                ? esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label)
+                : find_partition(label);
+
+        if (partition)
+            ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
     }
 }
 
@@ -576,7 +589,7 @@ class Console {
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
-            erase_partitions({"tet_journal", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "wipelib") {
             erase_partitions({"tet_lib_a", "tet_lib_b"});
@@ -620,8 +633,8 @@ class Console {
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<ConsoleHardware>();
-    const auto owned = std::make_unique<Node>(*console_hardware, storage(), device_mac(), device_type, load_class(),
-                                              Router::max_payload_size, is_root, random_u64);
+    const auto owned = std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type,
+                                              load_class(), Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
@@ -683,10 +696,10 @@ class Console {
 void recovery_command(const std::string& name) {
     try {
         if (name == "clearlegacy") {
-            Node::clear_legacy_run_control(storage(), load_is_root());
+            Node::clear_legacy_run_control(storage(load_is_root()), load_is_root());
             restart();
         } else if (name == "wipe") {
-            erase_partitions({"tet_journal", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "restart") {
             restart();

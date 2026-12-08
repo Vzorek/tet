@@ -261,4 +261,49 @@ struct RootSnapshot {
     }
 };
 
+/**
+ * @brief A full root's `D` record: a device's record as it was admitted, with what the root knew then, so that replay
+ * judges it as it was judged live: the members joined to the publications, whose singletons `observe.global` reads,
+ * and the timeline entries, whose pauses skip events. Kind, the device's 6-byte id, the two counts as u16s, then the
+ * record as sent. See tet/docs/neighborhood-interactions.md#the-root-ordering-commit-and-the-two-views.
+ */
+struct DeviceRecord {
+    static constexpr std::uint8_t kind = 'D';
+    static constexpr std::size_t header_bytes = 1 + device_id_bytes + 2 + 2;
+
+    DeviceId device = 0;
+    std::uint32_t members = 0;
+    std::uint32_t timeline = 0;
+    std::span<const std::uint8_t> record{};
+
+    static bool is(std::span<const std::uint8_t> bytes) {
+        return bytes.size() > header_bytes && bytes[0] == kind;
+    }
+
+    /// The bytes, into `out_bytes`; nothing if they do not fit it.
+    std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
+        bayou::detail::PacketWriter out(out_bytes);
+        out.byte(kind);
+        out.value(device, device_id_bytes);
+        out.value(members, 2);
+        out.value(timeline, 2);
+        out.bytes(record);
+        return out.written();
+    }
+
+    /// Its record views `bytes`. @throws std::runtime_error If they are not a `D` record.
+    static DeviceRecord decode(std::span<const std::uint8_t> bytes) {
+        if (!is(bytes))
+            throw std::runtime_error("not a device's record");
+
+        DeviceRecord out;
+        bayou::detail::PacketReader in(bytes.subspan(1));
+        in.value(out.device, device_id_bytes);
+        in.value(out.members, 2);
+        in.value(out.timeline, 2);
+        out.record = bytes.subspan(header_bytes);
+        return out;
+    }
+};
+
 } // namespace bricks::tet::partial

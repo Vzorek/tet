@@ -59,7 +59,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0600 676f6c64656e  07000000  00 01 01  44332211
+    47  0600 676f6c64656e  07000000  04 01 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -74,6 +74,7 @@ constexpr std::string_view golden_hex = R"(
       0000 06 73637265656e 02000000 4242
     00
     00
+    08
 )";
 
 PackageSpec golden_spec() {
@@ -108,7 +109,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 175, "the golden package is 175 bytes");
+    require(bytes.size() == 176, "the golden package is 176 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -146,9 +147,11 @@ void malformed_packages() {
     // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 2 always);
     // other values are invalid.
     auto pausable = bytes;
-    pausable[1 + 2 + 6 + 4] = 1;
+    pausable[1 + 2 + 6 + 4] = 5;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
-    require(decode_package_index(pausable).reconciliation == Reconciliation::Never, "never by default");
+    pausable[1 + 2 + 6 + 4] = 1;
+    require(refusal([&] { decode_package_index(pausable); }) == "a Bayou package must reconcile remotely (\"always\")",
+            "never is LocalPlay's (ABI 2)");
     pausable[1 + 2 + 6 + 4] = 3;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "no third setting");
     pausable[1 + 2 + 6 + 4] = 4;
@@ -163,12 +166,16 @@ void malformed_packages() {
         change(spec);
         return refusal([&] { decode_package_index(test::encode_package(spec)); }) == message;
     };
-    require(rejects([](PackageSpec& spec) {
-                spec.execution = PackageIndex::Execution::Partial;
-                spec.reconciliation = Reconciliation::Always;
-            }, "a game with a partial root reconciles nothing"),
-            "only a game with a full root may relax remote reconciliation");
+    require(rejects(
+                [](PackageSpec& spec) {
+                    spec.execution = PackageIndex::Execution::Partial;
+                    spec.reconciliation = Reconciliation::Always;
+                },
+                "a LocalPlay package reconciles nothing"),
+            "LocalPlay (ABI 2) only reconciles never");
 
+    require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a run of no hours");
+    require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");
     require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
             "a device adapter for a class index past the classes");
     require(rejects([](auto& s) { s.adapters[0].device_type = "button"; },
@@ -555,6 +562,7 @@ void shared_guest_golden_package(const std::string& path) {
 void partial_header() {
     auto spec = golden_spec();
     spec.execution = PackageIndex::Execution::Partial;
+    spec.reconciliation = Reconciliation::Never;
     const auto bytes = test::encode_package(spec);
     const auto index = decode_package_index(bytes);
     require(index.execution == PackageIndex::Execution::Partial && test::encode_package(test::decode_spec(bytes)) == bytes &&

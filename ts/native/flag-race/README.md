@@ -11,7 +11,7 @@ applies the first one to arrive while the race is `open`, closes it and pushes a
 number, which every player counts; it works while paused too.
 
 Device adapters: `generic` for host tests (`pick`, `score`, `claim`; `award-red`, `award-blue` on
-the root), and `c3-console` for the bench console's two buttons: on a player `tap` scores
+the root), and `semaphore` for the bench console's two buttons: on a player `tap` scores
 and `light` picks up the flag, then claims once carrying it; on the root `tap` awards red
 and `light` blue. Console output is JSON.
 

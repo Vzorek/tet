@@ -40,5 +40,5 @@ export const sensor = new DeviceClass("sensor", {
 sensor.registerEvent("ping", sensor.state.pings.atMost(99999), sensor.state.pings.add(1));
 
 export default definePackage({ classes: [referee, panel, sensor], root: "partial",
-  adapters: { panel: { "c3-console": "./panel-console.ts" }, referee: { "c3-console": "./referee-console.ts" },
+  adapters: { panel: { semaphore: "./panel-console.ts" }, referee: { semaphore: "./referee-console.ts" },
     sensor: { generic: "./sensor-generic.ts" } } });

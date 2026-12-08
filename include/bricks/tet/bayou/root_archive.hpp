@@ -15,9 +15,12 @@
 #include <system_error>
 
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#ifndef ESP_PLATFORM
+#include <sys/file.h>
+#endif
 
 namespace bricks::tet::bayou {
 
@@ -25,12 +28,30 @@ namespace bricks::tet::bayou {
  * Exclusive POSIX file for one root stream and epoch. The byte limit covers
  * the complete archive. If it blocks a pending commit or checkpoint, reopen
  * with a higher limit where space is available.
+ *
+ * On ESP-IDF (LittleFS through the VFS) there is no `flock`, `openat` or
+ * directory fsync: one process owns the file system, and LittleFS commits a
+ * new file's name when it creates it. Its `off_t` has 32 bits, so the byte
+ * limit stays 64 KiB under 2 GiB, far above any flash partition.
  */
 class RootArchiveFile {
   public:
     explicit RootArchiveFile(const std::filesystem::path& path,
                              std::uint32_t max_bytes = std::numeric_limits<std::uint32_t>::max())
         : m_max_bytes(max_bytes) {
+#ifdef ESP_PLATFORM
+        m_max_bytes = std::min<std::uint32_t>(m_max_bytes, std::numeric_limits<off_t>::max() - 0x10000);
+        m_fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0600);
+        if (m_fd < 0)
+            fail("open Bayou archive file");
+
+        try {
+            size();
+        } catch (...) {
+            ::close(m_fd);
+            throw;
+        }
+#else
         const auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
         const int directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (directory < 0)
@@ -56,6 +77,7 @@ class RootArchiveFile {
         }
 
         ::close(directory);
+#endif
     }
 
     ~RootArchiveFile() {
@@ -239,7 +261,9 @@ class RootArchive {
     static constexpr std::size_t header_size = 20;
     static constexpr std::array<std::uint8_t, 3> signature{'B', 'A', 2};
     static constexpr std::array<std::uint8_t, 8> commit_marker{'B', 'A', 'Y', 'O', 'U', 'E', 'N', 'D'};
+#ifndef ESP_PLATFORM
     static_assert(sizeof(off_t) > sizeof(std::uint32_t));
+#endif
 
     struct Frame {
         bool checkpoint;

@@ -20,9 +20,9 @@ namespace bricks::tet::partial {
  *
  * Every record runs as it ran, guard and action, global writes split (`Writes::Split`), with no reservations,
  * every read from the record (an LVar
- * threshold that held stays true). Every record but a `G` takes the next number: `E`, each firing of a `C`, `L`, `A`
- * and a part's ending (an `R` of type 0); other `R` records and a `P` change nothing. A `G` sets the global fields. It
- * holds no play of its own: `apply` advances the `Played` it is given, and tells `on_step` each rule it ran.
+ * threshold that held stays true). Every record but a `G` takes the next number: `E`, each firing of a `C`, `L` and a
+ * part's ending (an `R` of type 0); other `R` records, an `H` and a `P` change nothing. A `G` sets the global fields.
+ * It holds no play of its own: `apply` advances the `Played` it is given, and tells `on_step` each rule it ran.
  */
 class Replay {
   public:
@@ -81,15 +81,13 @@ class Replay {
             run(played, record, on_step);
         } else if (kind == LocalRecords::timeline_event_kind) {
             timeline_event(played, LocalRecords::timeline_event(record, m_game), on_step);
-        } else if (kind == LocalRecords::answer_kind) {
-            answer(played, LocalRecords::answer(record, m_game), on_step);
         } else if (kind == LocalRecords::request_kind) {
             ending(played, LocalRecords::request(record), on_step);
         } else if (kind == LocalRecords::adoption_kind) {
             const auto adoption = LocalRecords::adoption(record, m_game);
             LocalRecords::adopt(m_game, adoption, played.state);
             played.adopted = adoption.revision;
-        } else if (kind != LocalRecords::snapshot_kind) {
+        } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind) {
             throw std::runtime_error("an unknown record of a device");
         }
     }
@@ -150,14 +148,9 @@ class Replay {
     bayou::Effects& m_effects;
     Game::RecordBytes m_values;
 
-    /**
-     * Runs `call` on `played`'s state, or on `from` when the record changed it before (a transaction's legs), as record
-     * `played.sequence`, and takes the next number.
-     */
-    void step(Played& played, const Game::Call& call, Game::Phases phases, DeviceId counterpart,
-              std::optional<std::uint32_t> made, const std::function<void(const Step&)>& on_step,
-              const State* from = nullptr) const {
-        const auto& before = from ? *from : played.state;
+    /// Runs `call` on `state` in place as record `played.sequence`, telling `on_step`.
+    void run(const Played& played, State& state, const Game::Call& call, Game::Phases phases, DeviceId counterpart,
+             std::optional<std::uint32_t> made, const std::function<void(const Step&)>& on_step) const {
         const bayou::ExecutionContext context{
             .id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = played.sequence},
             .epoch = m_run,
@@ -165,16 +158,24 @@ class Replay {
             .owner_identity = m_owner,
             .counterpart = counterpart};
         const Recorded reads{};
-        auto after = before;
+        auto after = state;
 
         if (m_game.execute(after, call, context, reads, m_effects, phases, Game::Writes::Split) !=
             Game::Outcome::Applied)
             throw std::runtime_error("a device's record no longer applies");
 
         if (on_step)
-            on_step({.call = call, .before = before, .context = context, .phases = phases, .made = made});
+            on_step({.call = call, .before = state, .context = context, .phases = phases, .made = made});
 
-        number(played, after);
+        state = after;
+    }
+
+    /// Runs `call` on `played`'s state as record `played.sequence`, and takes the next number.
+    void step(Played& played, const Game::Call& call, Game::Phases phases, DeviceId counterpart,
+              std::optional<std::uint32_t> made, const std::function<void(const Step&)>& on_step) const {
+        auto state = played.state;
+        run(played, state, call, phases, counterpart, made, on_step);
+        number(played, state);
     }
 
     /// The record that turned `played`'s state into `after` takes the next number.
@@ -227,46 +228,45 @@ class Replay {
         step(played, *call, Game::Phases::Both, 0, std::nullopt, on_step);
     }
 
-    /// An `A` record: on accept the initiator's legs, then the responder's rule's action on them.
-    void answer(Played& played, const LocalRecords::Answer& answer,
-                const std::function<void(const Step&)>& on_step) const {
-        const auto* legs = m_game.transaction(answer.type, bayou::TransactionRole::Responder);
-
-        if (!legs)
-            throw std::runtime_error("a device's answer to a transaction its class does not take");
-
-        if (!answer.accepted) {
-            number(played, played.state);
-            return;
-        }
-
-        const auto call = m_game.respond(answer.type, answer.values, m_values);
-
-        if (!call || answer.values.size() < legs->data_bytes())
-            throw std::runtime_error("a device's answer no longer applies");
-
-        auto moved = played.state;
-        move(m_game, moved, *legs, false, true);
-        step(played, *call, Game::Phases::Action, answer.initiator, std::nullopt, on_step, &moved);
-    }
-
-    /// An `R` record of type 0, a part's ending: its legs, then the initiator's action if it applied live.
+    /**
+     * An `R` record of type 0, a part's ending: a responder's part that accepted first takes the initiator's legs and
+     * runs its rule's action, if it applied live, on the data and then the physical values the record holds after the
+     * report; then the side's legs, then the initiator's action if it applied live.
+     */
     void ending(Played& played, const Outbox::Request& request, const std::function<void(const Step&)>& on_step) const {
         if (request.type != Report::type)
             return;
 
-        const auto report = Report::decode(request.data);
+        const auto data = std::span(request.data);
+        const auto report = Report::decode(data.first(std::min(data.size(), Report::bytes)));
 
         if (!report)
             throw std::runtime_error("a malformed transaction ending");
 
         auto moved = played.state;
+        const auto* legs = m_game.transaction(report->transaction, report->role);
+
+        if (legs && report->role == bayou::TransactionRole::Responder && report->ending != Ending::Refused) {
+            move(m_game, moved, *legs, false, true);
+
+            if (report->acted) {
+                std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + legs->data_bytes());
+                values.insert(values.end(), data.begin() + Report::bytes, data.end());
+                const auto call = m_game.respond(report->transaction, values, m_values);
+
+                if (!call)
+                    throw std::runtime_error("a device's answer no longer applies");
+
+                run(played, moved, *call, Game::Phases::Action, report->counterpart, std::nullopt, on_step);
+            }
+        }
+
         const auto call = settle(m_game, moved, *report, m_values);
 
         if (call && report->acted)
-            step(played, *call, Game::Phases::Both, report->counterpart, std::nullopt, on_step, &moved);
-        else
-            number(played, moved);
+            run(played, moved, *call, Game::Phases::Both, report->counterpart, std::nullopt, on_step);
+
+        number(played, moved);
     }
 };
 

@@ -78,8 +78,9 @@ function decodeSetup(bytes: Uint8Array) {
     return { deviceType, touch, near, neighborhoodBytes: u(2), transactionBytes: u(2) };
   });
   const published = Array.from({ length: u(1) }, () => ({ code: u(4), width: u(1) }));
+  const expectedHours = u(1);
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, deviceTypes, published };
+  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours };
 }
 
 const twoClasses = `
@@ -319,6 +320,7 @@ const goldenPackage: RuntimePackage = {
   revision: 7,
   allowPause: true,
   requiredRoot: "full",
+  remoteReconciliation: "always",
   keys: [
     { key: stableSetupKey("team"), name: "team", kind: "number", min: 0, max: 3,
       labels: [{ label: "red", value: 0 }, { label: "blue", value: 1 }] },
@@ -348,7 +350,7 @@ test("package bytes match the shared golden file", async () => {
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
   const decoded = decodeSetup(bytes);
-  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 1, root: 1, abi: 1 });
+  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 5, root: 1, abi: 1 });
   // Keys sort by value; required keys are indexes into that order.
   assert.deepEqual(decoded.keys.map(key => key.name), stableSetupKey("armed") < stableSetupKey("team") ? ["armed", "team"] : ["team", "armed"]);
   assert.deepEqual(decoded.classes.map(item => [item.name, item.flags, item.required.map(index => decoded.keys[index].name)]),
@@ -357,6 +359,7 @@ test("package bytes match the shared golden file", async () => {
     [[0, "badge", "b"], [0, "generic", "g"], [1, "generic", "r"]]);
   assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.deviceTypes, decoded.published],
     [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], goldenPackage.deviceTypes, goldenPackage.published]);
+  assert.equal(decoded.expectedHours, 8, "absent, a run is expected to last 8 hours");
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

@@ -282,9 +282,10 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     // A restarted root rebuilds both views from its archive, verdicts included.
     const auto actual = field.views(Ann).views->actual();
     const auto should = field.views(Ann).views->should();
+    const auto admitted = field.views(Ann).admitted;
     field.restart(Root);
     field.pass(3000ms);
-    require(field.run(Root).views()->replayed() > 0 && field.views(Ann).views->actual() == actual &&
+    require(admitted > 0 && field.views(Ann).admitted >= admitted && field.views(Ann).views->actual() == actual &&
                 field.views(Ann).views->should() == should && field.verdicts(Ann, Verdict::Dropped) == 1,
             "the restarted root replays its archive to the same views");
 
@@ -320,11 +321,34 @@ void pausable(const std::vector<std::uint8_t>& package) {
     std::cout << "a pausable game: a bust in an unheard pause is skipped; the root writes no device's state\n";
 }
 
+/**
+ * A full root warns when its journal (256 KiB here) cannot hold its members' records for the game's expected hours; it
+ * checks when a run loads, so a restart after the players joined counts them.
+ */
+void expected_hours(const std::vector<std::uint8_t>& package) {
+    const auto warning = [](const std::vector<std::uint8_t>& bytes) {
+        Field field(bytes);
+        field.open();
+        field.restart(Root);
+        field.pass(3000ms);
+        return field.node(Root).warning();
+    };
+    require(warning(package).empty(), "two players for 8 hours fit");
+
+    auto spec = decode_spec(package);
+    spec.expected_hours = 12;
+    require(warning(encode_package(spec)) == "the root's journal holds about 9 h of 2 devices' records, under the "
+                                             "game's expected 12 h; a full journal stops the run",
+            "not for 12");
+    std::cout << "a full root checks its journal against the game's expected hours\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_final_schwi_tests <bayou-js-dir>");
     final_effects(read_package(argv[1], "full-ghosts"));
     pausable(read_package(argv[1], "full-ghosts-paused"));
+    expected_hours(read_package(argv[1], "full-ghosts"));
     std::cout << "Final local effects under a full root passed\n";
 }

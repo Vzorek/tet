@@ -42,15 +42,17 @@ namespace bricks::tet::partial {
  * (`TickRun`) when the run closes: before any other record, at a pause, at the ticks' merge bound, or when a period
  * differs. An event that starts a transaction reserves its legs in RAM as its `E` record
  * applies; offers and answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the run is paused,
- * each step journaled before the frame that depends on it: an `A`, or a part's ending as an `R` record of type 0, which
- * is also its report to the root. Open transactions live in RAM only: no record holds
- * them, and a boot starts with none, the reserved units still in their fields.
+ * each step journaled before the frame that depends on it: a part's ending, an `R` record of type 0, which is also its
+ * report to the root. A responder applies nothing until its ending: its accept is RAM, and the
+ * ending applies the initiator's legs, its rule's action and its own legs at once. Open transactions live in RAM only,
+ * and a boot starts with none, the reserved units still in their fields, but for a giving
+ * responder's: its `H` held mark, which applies nothing, brings the part back at boot to end given up by its mode.
  *
  * A class with global fields (a game with a full root in the default mode) runs every action with `Writes::Split`: its
  * local part is final, and its global writes apply while they hold. The device adopts its global fields' committed
- * values from the root's publications (`adopt`), each adoption that changes a value journaled as a `G` record, so replay
- * shows what the device showed. Under such a root every record but a `P` is journaled to be synced and sent to the
- * root by `uploads` (a `RecordUplink`), the outbox's requests among them. See
+ * values from the root's publications (`adopt`), each adoption that changes a value journaled as a `G` record, so
+ * replay shows what the device showed. Under such a root every record but a `P` is journaled to be sent to the root by
+ * `uploads` (a `RecordUplink`), and a part's ending bypasses the outbox. See
  * tet/docs/partial-root-games.md#local-state-and-journal and
  * tet/docs/neighborhood-interactions.md#global-state-on-the-device.
  */
@@ -296,12 +298,8 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         Reserve out;
 
         for (const auto& escrow : m_book.escrows()) {
-            for (const auto& leg : side(escrow.type, escrow.role).leg_list()) {
-                if (leg.gives)
-                    out.out[leg.field] += leg.amount;
-                else if (escrow.role == Role::Initiator)
-                    out.in[leg.field] += leg.amount;
-            }
+            for (const auto& leg : side(escrow.type, escrow.role).leg_list())
+                (leg.gives ? out.out : out.in)[leg.field] += leg.amount;
         }
 
         return out;
@@ -359,11 +357,12 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * tet/docs/neighborhood-interactions.md#the-transaction-protocol). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
      * new initiator that finds the responder table full, or an offer that finds no room in the outbox for its report,
-     * gets no answer, and the initiator sends it again. Otherwise the `A` record is journaled, accepted or refused
-     * (late, by the rule's guard or action, without the funds for this side's legs or room for the initiator's), and on
-     * accept this side's legs are reserved, the initiator's credited and the rule's action run; a part that ends there
-     * (refused, or accepted without legs to give) journals its ending. Only then is the answer owed. Applied when an
-     * `A` record was journaled.
+     * gets no answer, and the initiator sends it again. Otherwise it is accepted or refused (late, by the rule's guard
+     * or action tried on a copy, without the funds for this side's legs or room for the initiator's). A part that ends
+     * there (refused, or accepted without legs to give) journals its ending, which applies it, and then owes its
+     * answer; an accept that gives journals its held mark, keeps an escrow in RAM that reserves its legs and room for
+     * the initiator's, applies nothing until its ending and sends its
+     * accept with the escrow's resends. Applied when it answered.
      */
     Result offer(std::size_t initiator_class, const OfferFrame& offer, bayou::DeviceTime time) {
         const auto initiator = offer.sender;
@@ -388,7 +387,6 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             return Result::Full;
 
         auto candidate = m_state;
-        auto values = offered;
         auto accepted = false;
 
         if (offer.give_up > time.game) {
@@ -401,9 +399,6 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                 call.reset(); // A failed poll refuses, like a false guard.
             }
 
-            if (call)
-                values = call->values;
-
             accepted = call && admits(*call, reads, initiator) && affords(candidate, *side);
 
             if (accepted) {
@@ -414,42 +409,38 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
         // A new escrow takes a slot: the oldest open one is given up first, and the offer weighed again after it.
         if (accepted && side->gives() && m_book.full()) {
-            if (!give_up(m_book.oldest(), time.now))
+            if (!give_up(m_book.oldest(), time))
                 return Result::Full;
 
             return this->offer(initiator_class, offer, time);
         }
 
-        const LocalRecords::Answer record{.initiator = initiator,
-                                          .sequence = offer.sequence,
-                                          .type = offer.type,
-                                          .give_up = offer.give_up,
-                                          .accepted = accepted,
-                                          .deadline = later(time.game, side->give_up_ms),
-                                          .values = values};
-        LocalRecords::Bytes bytes;
-        const auto encoded = LocalRecords::encode(record, bytes);
-        m_staged.reset();
+        Report report{.transaction = offer.type,
+                      .role = Role::Responder,
+                      .ending = accepted ? Ending::Settled : Ending::Refused,
+                      .sequence = offer.sequence,
+                      .counterpart = initiator};
+        std::ranges::copy(offered, report.data.begin());
 
-        if (!encoded || !journal(*encoded, time.now))
+        // A part that ends here (refused, or accepted without legs to give) journals its ending before it answers; one
+        // that gives journals its held mark.
+        const auto ends = !accepted || !side->gives();
+
+        if (ends ? !finish(report, time) : !hold(report))
             return Result::Full;
 
-        answered(record, *side);
-        cover(m_state, accepted ? candidate : m_state, m_sequence);
-        ++m_sequence;
-        commit(accepted ? candidate : m_state);
+        m_book.resolve(
+            {.initiator = initiator, .sequence = offer.sequence, .give_up = offer.give_up, .accepted = accepted});
 
-        if (!accepted || !side->gives()) {
-            finish({.transaction = offer.type,
-                    .role = Role::Responder,
-                    .ending = accepted ? Ending::Settled : Ending::Refused,
-                    .sequence = offer.sequence,
-                    .counterpart = initiator},
-                   time.now);
+        if (ends) {
             m_book.owe(
                 {.counterpart = initiator, .sequence = offer.sequence, .kind = accepted ? Kind::Accept : Kind::Refuse});
+            return Result::Applied;
         }
 
+        // Applies nothing until its ending: its escrow reserves its legs and room for the
+        // initiator's, and its accept goes out with the escrow's resends.
+        m_book.add(held_escrow(report, later(time.game, side->give_up_ms)));
         return Result::Applied;
     }
 
@@ -489,7 +480,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         else if (answer.kind == Kind::Abandoned)
             ending = Ending::Abandoned;
 
-        return end(*escrow, ending, time.now) ? Result::Applied : Result::Full;
+        return end(*escrow, ending, time) ? Result::Applied : Result::Full;
     }
 
     /// Gives up every open transaction whose give-up time has passed by `time.game`, settling its escrow by its mode
@@ -498,7 +489,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         std::size_t ended = 0;
 
         for (auto due = next_due(time.game); due && !m_full; due = next_due(time.game)) {
-            if (!give_up(*due, time.now))
+            if (!give_up(*due, time))
                 break;
 
             ++ended;
@@ -706,10 +697,14 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /**
      * Whether `requests` more fit the outbox's 8 unacknowledged; after a restart the journal holds the same count.
-     * @throws HardError With `Error::Requests` if they would number past `max_request_sequence`: a record's u16 sequence
-     * never wraps.
+     * Always under a full root, where no request goes through the outbox.
+     * @throws HardError With `Error::Requests` if they would number past `max_request_sequence`: a record's u16
+     * sequence never wraps.
      */
     bool room(std::size_t requests) const {
+        if (uploads)
+            return true;
+
         if (m_outbox.made() + requests > max_request_sequence)
             throw HardError(Error::Requests, "the run's 65,535 requests are made");
 
@@ -777,7 +772,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         if (started && m_book.full()) {
             const std::vector<std::uint8_t> values(call.values.begin(), call.values.end());
 
-            if (!give_up(m_book.oldest(), reads.time.now))
+            if (!give_up(m_book.oldest(), reads.time))
                 return Result::Full;
 
             return play({.entry = call.entry, .code = call.code, .values = values}, reads);
@@ -868,103 +863,114 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return applied && m_staged.count == 0 && !m_staged.started && !m_staged.overflow;
     }
 
-    /// The table changes an `A` record makes live: the initiator's last transaction, and on accept an escrow of this
-    /// side's legs, sent at once.
-    void answered(const LocalRecords::Answer& record, const Side& side) {
-        m_book.resolve({.initiator = record.initiator,
-                        .sequence = record.sequence,
-                        .give_up = record.give_up,
-                        .accepted = record.accepted});
-
-        if (!record.accepted || !side.gives())
-            return;
-
-        Transactions::Escrow escrow{.type = record.type,
-                                    .role = Role::Responder,
-                                    .initiator = record.initiator,
-                                    .sequence = record.sequence,
-                                    .counterpart = record.initiator,
-                                    .deadline = record.deadline,
-                                    .data_bytes = static_cast<std::uint8_t>(side.data_bytes())};
-        std::copy_n(record.values.begin(), escrow.data_bytes, escrow.data.begin());
-        m_book.add(escrow);
-    }
-
     /**
-     * What a part's ending does to `state` live: its legs as `Replay::settle` moves them, then an initiator's
-     * `onSettled` or `onFailed` action, if the class has one; `report.acted` is set to whether it applied (one that
-     * breaks a bound or eats into a reservation is skipped, the legs stay as they ended).
+     * What a part's ending does to `state` live at `time`. A responder's part that accepted first takes the initiator's
+     * legs and runs its rule's action, polling the physical values it reads now; then the side's legs move as
+     * `Replay::settle` moves them, then an initiator's `onSettled` or `onFailed` action runs, if the class has one.
+     * `report.acted` says whether the action applied: one that breaks a bound or eats into a reservation is skipped,
+     * the legs stay as they moved. Returns the physical values a responder's action read, which its record keeps.
      */
-    void ended(State& state, Report& report) {
-        const auto call = Replay::settle(m_game, state, report, m_values);
+    std::span<const std::uint8_t> ended(State& state, Report& report, bayou::DeviceTime time) {
+        const auto& legs = side(report.transaction, report.role);
+        std::span<const std::uint8_t> physical;
         report.acted = false;
 
-        if (!call)
-            return;
+        if (report.role == Role::Responder && report.ending != Ending::Refused) {
+            Replay::move(m_game, state, legs, false, true);
+            Live reads(m_interactions, time);
+            std::optional<Game::Call> call;
 
-        auto candidate = state;
-        const Replay::Recorded reads{};
+            try {
+                call = m_game.respond(report.transaction, std::span(report.data).first(legs.data_bytes()), m_values,
+                                      &reads);
+            } catch (const std::runtime_error&) {
+                call.reset(); // A failed poll skips the action, like a broken bound.
+            }
+
+            if (call && conclude(state, *call, reads, report, Game::Phases::Action))
+                physical = call->values.subspan(legs.data_bytes());
+        }
+
+        if (const auto call = Replay::settle(m_game, state, report, m_values))
+            conclude(state, *call, Replay::Recorded{}, report, Game::Phases::Both);
+
+        return physical;
+    }
+
+    /// Runs a part's ending's action `call` on `state`, its own escrow's legs reserving nothing as they have moved;
+    /// sets `report.acted` to whether it applied.
+    bool conclude(State& state, const Game::Call& call, const bayou::Reads& reads, Report& report,
+                  Game::Phases phases) {
+        const auto initiator = report.role == Role::Initiator ? m_owner : report.counterpart;
         const auto in_force = context(0, report.counterpart);
+        auto candidate = state;
 
-        // Its own escrow is still open, but its legs have moved: they reserve nothing.
-        for (const auto& leg : side(report.transaction, report.role).leg_list())
-            (leg.gives ? m_reserve.out : m_reserve.in)[leg.field] -= leg.amount;
+        if (m_book.find(report.role, initiator, report.sequence)) {
+            for (const auto& leg : side(report.transaction, report.role).leg_list())
+                (leg.gives ? m_reserve.out : m_reserve.in)[leg.field] -= leg.amount;
+        }
 
         m_staged.reset();
-        report.acted = m_game.execute(candidate, *call, in_force, reads, m_staged, Game::Phases::Both, split) ==
-                           Game::Outcome::Applied &&
-                       m_staged.count == 0 && !m_staged.started && !m_staged.overflow;
+        report.acted =
+            m_game.execute(candidate, call, in_force, reads, m_staged, phases, split) == Game::Outcome::Applied &&
+            m_staged.count == 0 && !m_staged.started && !m_staged.overflow;
         m_staged.reset();
 
         if (report.acted)
             state = candidate;
+
+        return report.acted;
     }
 
     /**
-     * Journals a part's ending `report` at device clock `now` as an `R` record of type 0, pushed to be synced (its
-     * report to the root), and applies it. False if the outbox or the journal has no room: the part stays open.
+     * Journals a part's ending `report` at `time` as an `R` record of type 0, pushed to be synced (its report to the
+     * root), and applies it. False if the outbox or the journal has no room: the part stays open. The outbox takes the
+     * report alone, without a responder's physical values; under a full root the record uplink carries the record,
+     * numbered 0, and the outbox never sees it.
      */
-    bool finish(Report report, std::uint64_t now) {
+    bool finish(Report report, bayou::DeviceTime time) {
         if (m_full || !room(1))
             return false;
 
         auto candidate = m_state;
-        ended(candidate, report);
+        const auto physical = ended(candidate, report, time);
         const auto encoded = report.encode();
-        typename Outbox::Request request{
-            .sequence = m_outbox.made() + 1, .type = Report::type, .data = {encoded.begin(), encoded.end()}};
+        typename Outbox::Request request{.sequence = uploads ? 0 : m_outbox.made() + 1,
+                                         .type = Report::type,
+                                         .data = {encoded.begin(), encoded.end()}};
+        request.data.insert(request.data.end(), physical.begin(), physical.end());
         LocalRecords::Bytes bytes;
-        request.handle = journal(LocalRecords::encode(request, bytes), now, true);
+        request.handle = journal(LocalRecords::encode(request, bytes), time.now, true);
 
         if (!request.handle)
             return false;
 
-        if (!m_outbox.push(request))
+        request.data.resize(Report::bytes);
+
+        if (!uploads && !m_outbox.push(request))
             throw std::runtime_error("a report overflows the outbox");
 
+        // An open escrow's `P` waits for its removal (`end`), so that no held mark of it follows its ending.
+        const auto initiator = report.role == Role::Initiator ? m_owner : report.counterpart;
         cover(m_state, candidate, m_sequence);
         ++m_sequence;
-        commit(candidate);
+        commit(candidate, !m_book.find(report.role, initiator, report.sequence));
         return true;
     }
 
     /**
-     * Ends `escrow` live with `ending` at device clock `now`: journals and applies its ending, then owes the answer
-     * that depends on it. False if the outbox or the journal has no room.
+     * Ends `escrow` live with `ending` at `time`: journals and applies its ending, then owes the answer that depends on
+     * it. False if the outbox or the journal has no room.
      */
-    bool end(Transactions::Escrow escrow, Ending ending, std::uint64_t now) {
-        Report report{.transaction = escrow.type,
-                      .role = escrow.role,
-                      .ending = ending,
-                      .sequence = escrow.sequence,
-                      .counterpart = escrow.counterpart};
-        std::ranges::copy(escrow.values(), report.data.begin());
-
-        if (!finish(report, now))
+    bool end(Transactions::Escrow escrow, Ending ending, bayou::DeviceTime time) {
+        if (!finish(reported(escrow, ending), time))
             return false;
 
         const auto initiator = escrow.role == Role::Initiator;
         m_book.remove(escrow.role, escrow.initiator, escrow.sequence);
+
+        if (m_since >= snapshot_every)
+            snapshot();
 
         if (initiator)
             m_book.close(
@@ -980,9 +986,49 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         return true;
     }
 
-    /// Gives `escrow` up at device clock `now`, settling it by its mode. False if there is no room.
-    bool give_up(const Transactions::Escrow& escrow, std::uint64_t now) {
-        return end(escrow, Ending::GivenUp, now);
+    /// `escrow`'s part as its ending `ending` reports it.
+    static Report reported(const Transactions::Escrow& escrow, Ending ending) {
+        Report report{.transaction = escrow.type,
+                      .role = escrow.role,
+                      .ending = ending,
+                      .sequence = escrow.sequence,
+                      .counterpart = escrow.counterpart};
+        std::ranges::copy(escrow.values(), report.data.begin());
+        return report;
+    }
+
+    /// The escrow of a giving responder's part `report`, which gives up at game time `deadline`.
+    Transactions::Escrow held_escrow(const Report& report, std::uint32_t deadline) const {
+        return {.type = report.transaction,
+                .role = Role::Responder,
+                .initiator = report.counterpart,
+                .sequence = report.sequence,
+                .counterpart = report.counterpart,
+                .deadline = deadline,
+                .data_bytes = static_cast<std::uint8_t>(side(report.transaction, Role::Responder).data_bytes()),
+                .data = report.data};
+    }
+
+    /**
+     * Journals a giving responder's accepted part `report` as held, an `H` record, before its accept leaves:
+     * it applies and shows nothing, and is neither synced nor sent, so the root never sees
+     * half a part; a boot that finds no ending after it ends the part given up (`recover`). False if the journal
+     * refused it, which leaves the device full.
+     */
+    bool hold(const Report& report) {
+        if (m_full)
+            return false;
+
+        std::array<std::uint8_t, 1 + Report::bytes> bytes{LocalRecords::held_kind};
+        const auto encoded = report.encode();
+        std::ranges::copy(encoded, bytes.begin() + 1);
+        m_full = !m_journal.append(bytes);
+        return !m_full;
+    }
+
+    /// Gives `escrow` up at `time`, settling it by its mode. False if there is no room.
+    bool give_up(const Transactions::Escrow& escrow, bayou::DeviceTime time) {
+        return end(escrow, Ending::GivenUp, time);
     }
 
     /// The first open escrow whose give-up time has passed by `game_time`.
@@ -1240,12 +1286,13 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             m_covered = number;
     }
 
-    void commit(const State& candidate) {
+    /// Makes `candidate` the state, sends its requests and, if due and `snapshots`, writes a `P`.
+    void commit(const State& candidate, bool snapshots = true) {
         m_state = candidate;
         send();
         publish();
 
-        if (m_since >= snapshot_every)
+        if (snapshots && m_since >= snapshot_every)
             snapshot();
     }
 
@@ -1273,8 +1320,9 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
     /**
      * Writes a `P` record of the device's own play: its apparent state, without its transaction tables,
-     * also while transactions are open, since a reservation changes no field. Only a boot
-     * shortcut: one that finds no room is skipped.
+     * also while transactions are open, since a reservation changes no field. Each part
+     * still open as a giving responder has its held mark journaled again after it, as boot reads none before the
+     * newest `P`. Only a boot shortcut: one that finds no room is skipped.
      */
     void snapshot() {
         LocalRecords::Snapshot snapshot{.next_sequence = m_sequence,
@@ -1282,7 +1330,7 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                                         .made = m_outbox.made(),
                                         .adopted = m_adopted,
                                         .covered = m_covered,
-                                        .uploads = uploads ? uploads->made() : 0,
+                                        .uploads = uploads ? uploads->journaled() : 0,
                                         .state = std::span(m_state).first(m_game.state_bytes())};
         std::array<std::uint8_t, LocalRecords::max_snapshot_bytes> bytes{};
         const auto encoded = LocalRecords::encode(snapshot, bytes);
@@ -1295,6 +1343,11 @@ template <chronicler::Journal Log> class BasicLocalPlay {
 
         if (uploads)
             uploads->snapshotted(handle->entry_id);
+
+        for (const auto& escrow : m_book.escrows()) {
+            if (escrow.role == Role::Responder)
+                hold(reported(escrow, Ending::GivenUp));
+        }
     }
 
     /// Gives the carrier this device's own LVar components and its beacon.
@@ -1359,11 +1412,16 @@ template <chronicler::Journal Log> class BasicLocalPlay {
      * Rebuilds the device from its run: newest first to the newest `P`, then forward from it, replaying its records
      * through the class as `Replay` does, guards included, with no reservations. The outbox
      * gets the `R` records from the oldest unsynced one on (acks are cumulative and marked in order); a request replay
-     * makes whose `R` record is missing (power cut right after its event) is journaled again. The transaction tables
-     * start empty: a boot restores no open transaction, and its reserved units stay in its fields.
+     * makes whose `R` record is missing (power cut right after its event) is journaled again. A boot restores no open
+     * transaction, and its reserved units stay in its fields, but for a giving responder's: each
+     * `H` after the newest `P` with no ending after it is ended given up, by its mode, at the first `expire`.
+     * The responder table is rebuilt from the responders' endings and held marks after the
+     * newest `P`, so a resent offer is answered from it, not accepted afresh; their give-up times are unknown, so a
+     * new initiator may take their entries first.
      */
     void recover() {
         Boot boot{.first_unsynced = m_journal.log().get_unsynced()};
+        std::vector<Report> held;
         std::optional<std::size_t> from;
 
         m_journal.records(
@@ -1393,17 +1451,36 @@ template <chronicler::Journal Log> class BasicLocalPlay {
                 if (index < start)
                     return true;
 
+                if (bytes[0] == LocalRecords::held_kind) {
+                    const auto report = Report::decode(bytes.subspan(1));
+
+                    if (!report)
+                        throw std::runtime_error("a malformed held mark");
+
+                    if (index >= after)
+                        held.push_back(*report);
+
+                    return true;
+                }
+
                 if (bytes[0] == LocalRecords::request_kind) {
                     auto request = LocalRecords::request<typename Outbox::Request>(bytes);
                     request.handle = entry.handle;
+
+                    // The outbox takes a part's ending as its report alone, without a responder's physical values.
+                    if (request.type == Report::type)
+                        request.data.resize(Report::bytes);
+
                     std::erase_if(boot.pending, [&](const auto& made) { return made.sequence <= request.sequence; });
                     boot.made = std::max(boot.made, request.sequence);
 
                     if (boot.first_unsynced && index >= *boot.first_unsynced)
                         boot.unsynced.push_back(request);
 
-                    if (index >= after)
+                    if (index >= after) {
                         replay.apply(played, bytes);
+                        resolved(request, held);
+                    }
 
                     return true;
                 }
@@ -1424,12 +1501,22 @@ template <chronicler::Journal Log> class BasicLocalPlay {
         m_adopted = played.adopted;
         m_covered = played.covered;
 
+        // A held part ends at the first `expire`: its give-up time has passed.
+        for (const auto& report : held) {
+            m_book.resolve({.initiator = report.counterpart, .sequence = report.sequence, .accepted = true});
+            m_book.add(held_escrow(report, 0));
+        }
+
         for (auto& request : boot.pending) {
             LocalRecords::Bytes bytes;
             request.handle = upload(LocalRecords::encode(request, bytes), true);
             m_full = m_full || !request.handle;
             boot.unsynced.push_back(request);
         }
+
+        // Under a full root the record uplink sends what is unsynced.
+        if (uploads)
+            return;
 
         const auto acked = boot.unsynced.empty() ? boot.made : boot.unsynced.front().sequence - 1;
         m_outbox.open(m_run, m_owner, boot.made, acked, &m_journal);
@@ -1438,6 +1525,23 @@ template <chronicler::Journal Log> class BasicLocalPlay {
             if (!m_outbox.restore(request))
                 throw std::runtime_error("the journal's unacknowledged requests do not fit the outbox");
         }
+    }
+
+    /// A replayed request: a responder's ending goes into the responder table and ends its held mark, if any.
+    void resolved(const typename Outbox::Request& request, std::vector<Report>& held) {
+        const auto report = request.type == Report::type ? Report::decode(request.data) : std::nullopt;
+
+        if (!report || report->role != Role::Responder)
+            return;
+
+        std::erase_if(held, [&](const Report& open) {
+            return open.counterpart == report->counterpart && open.sequence == report->sequence;
+        });
+
+        if (m_book.capacity() != 0)
+            m_book.resolve({.initiator = report->counterpart,
+                            .sequence = report->sequence,
+                            .accepted = report->ending != Ending::Refused});
     }
 
     void restore(const LocalRecords::Snapshot& snapshot, Boot& boot) {

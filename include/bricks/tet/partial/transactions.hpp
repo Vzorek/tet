@@ -24,9 +24,12 @@ enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abando
  * @brief The transaction state of one device in a game with a partial root: its escrows, the transactions it closed
  * last as an initiator, its table of initiators as a responder, and the answers it owes.
  *
- * Only data, and RAM only: no record or snapshot carries
- * it, and a boot starts with every table empty. `LocalPlay` changes it as it journals the records that decide each
- * change (an `E` with a start, an `A`, an ending). Capacities are fixed:
+ * Only data, and RAM only: no snapshot carries it, and a
+ * boot starts with every table empty but for what `LocalPlay::recover` rebuilds from the records after the newest `P`:
+ * the responder table from the responders' endings, and a giving responder's escrows from its held marks with no
+ * ending. `LocalPlay` changes it as it journals the records that decide each
+ * change (an `E` with a start, an ending) and, for a responder's accept, which applies nothing until its ending, as it
+ * answers. Capacities are fixed:
  * escrows `device_limits::escrows`, the initiators table as many entries as the device
  * type's transaction budget holds. See tet/docs/neighborhood-interactions.md#the-transaction-protocol.
  */
@@ -42,9 +45,10 @@ class Transactions {
     static constexpr std::uint32_t last_backoff_ms = 8000;
 
     /**
-     * One open transaction: what this side reserves in its own state until the other side confirms. Its legs come from
-     * its type; a side that gives nothing still has an entry while it waits. Ids and the wider numbers are `Packed`, so
-     * an entry takes 52 B, not 72. The only record of what it reserves: `LocalPlay::reserved` adds them up.
+     * One open transaction: what this side reserves in its own state until the other side confirms, its giving legs
+     * and room for its receiving legs. Its legs come from its type; an initiator that gives nothing still has an entry
+     * while it waits. Ids and the wider numbers are `Packed`, so an entry takes 52 B, not 72. The only record of what
+     * it reserves: `LocalPlay::reserved` adds them up.
      */
     struct Escrow {
         std::uint8_t type = 0;
@@ -290,8 +294,11 @@ class Transactions {
  *
  * Self-contained, so that replay ends the part without an escrow: the transaction type, the side's
  * role and ending, the transaction's sequence, the counterpart (for a responder, the initiator) and the transaction's
- * data, and whether an initiator's `onSettled` or `onFailed` action applied (live, one that breaks a bound or eats into
- * a reservation is skipped, and replay has no reservations to tell). The initiator's id is the sender's or the
+ * data, and whether the side's action applied: an initiator's `onSettled` or `onFailed`, a responder's rule (live, one
+ * that breaks a bound or eats into a reservation is skipped, and replay has no reservations to tell). A responder's
+ * part is this one record: unless refused it takes the initiator's
+ * legs and runs the rule's action before its own legs move, and its journal record holds after the report the
+ * physical values that action read; the outbox takes the report alone. The initiator's id is the sender's or the
  * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b2 the `Ending`, b3
  * acted); the u32 sequence; the counterpart's 6-byte id; the data at their widths, zeros to 16 bytes. See
  * tet/docs/neighborhood-interactions.md#reports-to-the-root.

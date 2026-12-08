@@ -7,6 +7,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/device_views.hpp"
 #include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/root_views.hpp"
 
 #include <algorithm>
 #include <array>
@@ -337,6 +338,8 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
 
     auto bayou_abi = bytes;
     bayou_abi[abi] = 1;
+    require(throws([&] { bricks::tet::decode_package_index(bayou_abi); })); // Bayou reconciles "always".
+    bayou_abi[pause] = 4;
     const auto mismatched = store(library, bayou_abi);
     require(mismatched.index.execution == PackageIndex::Execution::BayouJs);
     require(throws([&] { mismatched.load("player"); }));
@@ -805,13 +808,16 @@ void views() {
     require(views.actual() == play.state());
     require(paused.value(views.should(), Score) == 2 && paused.value(views.should(), Late) == 4);
 
-    // A responder's rule is judged under its `A`'s number: applied on the committed score 0, then, after the device
+    // A responder's rule is judged under its ending's number: applied on the committed score 0, then, after the device
     // adopted a score of 0 while 3 stays committed, dropped as 90,000 more ecto breaks its bound there; the device kept
     // its own local writes.
     partial::DeviceViews answers(game, 5, 2);
     partial::LocalRecords::Bytes bytes;
-    const partial::LocalRecords::Answer answer{.initiator = 7, .sequence = 1, .type = 1, .accepted = true};
-    const Bytes accepted = copy(*partial::LocalRecords::encode(answer, bytes));
+    const partial::Report report{
+        .transaction = 1, .role = bayou::TransactionRole::Responder, .acted = true, .sequence = 1, .counterpart = 7};
+    const auto ending = report.encode();
+    const partial::Outbox::Request request{.type = partial::Report::type, .data = {ending.begin(), ending.end()}};
+    const Bytes accepted = copy(partial::LocalRecords::encode(request, bytes));
     const Bytes bust =
         copy(partial::LocalRecords::encode(partial::LocalRecords::Event{.code = 1, .values = Bytes{1}}, bytes));
     const Bytes zero = copy(
@@ -830,6 +836,121 @@ void views() {
                                             {5, Verdict::Dropped}});
     require(game.value(answers.actual(), Score) == 0 && game.value(answers.actual(), Ecto) == 5 &&
             game.value(answers.should(), Score) == 3);
+}
+
+/**
+ * A full root's `RootViews`. A record is archived with what the root knew when it admitted it, so a restart judges it
+ * the same though the singleton joined and a pause came later. A record that no longer applies marks its device broken
+ * and changes nothing; the device's later records are admitted unjudged. A device not yet listed is retried.
+ */
+void root_views() {
+    namespace partial = bricks::tet::partial;
+    using Result = partial::RootViews::Result;
+    constexpr std::uint32_t lights = 131073;
+
+    // The singleton's lights, published off.
+    struct Off final : bayou::PublicationTraffic::Values {
+        std::uint32_t revision() const override {
+            return 1;
+        }
+
+        std::uint64_t value(const bayou::PublicationTraffic::Field&) const override {
+            return 0;
+        }
+    };
+
+    const Off off;
+    const Alone alone;
+    const auto load = [](std::size_t) {
+        auto game = std::make_unique<Game>(views_logic, views_adapter);
+        game->record_creation();
+        return game;
+    };
+    const auto at = [](std::uint64_t second) {
+        const auto ms = static_cast<std::uint32_t>(second * 1000);
+        return bayou::DeviceTime{.now = ms, .game = ms, .session = ms};
+    };
+
+    // Three busts, each heard the lights on.
+    auto game = load(0);
+    Viewed device(*game, alone);
+    Published heard;
+    heard.values[lights] = 1;
+    device.play.interactions().published = &heard;
+
+    for (const std::uint64_t second : {1, 5, 7})
+        require(device.play.input("bust", at(second)) == partial::LocalPlay::Result::Applied);
+
+    std::vector<Bytes> records;
+    device.journal.records(
+        [&](const bricks::tet::DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+            records.push_back(copy(bytes));
+            return true;
+        });
+    require(records.size() == 3);
+
+    bricks::tet::Timeline timeline{._entries = {{.type = bricks::tet::TimelineEntry::start, .time = 0}}};
+    const auto join = [&](bayou::PublicationTraffic& traffic, bool singleton) {
+        traffic.join({.owner = 2, .mac = 2, .class_id = 1});
+
+        if (singleton) {
+            traffic.join({.owner = 3, .mac = 3, .class_id = 2});
+            traffic.add({.owner = 3,
+                         .values = &off,
+                         .fields = {{.code = lights, .kind = bayou::PublicationTraffic::Kind::Global, .index = 1}},
+                         .own = true});
+        }
+    };
+
+    // Live: the first bust is admitted alone, judged on its recorded lights; then the singleton joins, and the second
+    // is judged on its lights, off; then a pause from 4 s to 6 s, which the second fell in, comes.
+    bayou::PublicationTraffic traffic;
+    traffic.open({.epoch = 5});
+    join(traffic, false);
+    partial::RootViews live(5, load, traffic, [&]() -> const bricks::tet::Timeline& { return timeline; }, {});
+    require(live.check(2, 1) == Result::Unlisted);
+    live.add(2, 2, 0, {});
+    std::vector<Bytes> archive;
+    std::array<std::uint8_t, 2048> buffer{};
+
+    const auto admit = [&](std::span<const std::uint8_t> record) {
+        const auto archived = live.archive(2, record);
+        archive.push_back(copy(*archived.encode(buffer)));
+        live.admit(archived);
+    };
+
+    require(live.check(2, 1) == Result::Next && live.check(2, 2) == Result::Gap);
+    admit(records[0]);
+    join(traffic, true);
+    admit(records[1]);
+    timeline._entries.push_back({.type = bricks::tet::TimelineEntry::pause, .time = 4000});
+    timeline._entries.push_back({.type = bricks::tet::TimelineEntry::start, .time = 6000});
+    require(live.check(2, 1) == Result::Duplicate);
+
+    const auto& judged = *live.device(2);
+    require(judged.verdicts == std::array<std::uint32_t, 3>{1, 1, 0} && judged.broken.empty());
+
+    // A record that no longer applies marks the device broken and changes neither view; its next is not judged.
+    const auto actual = judged.views->actual();
+    const auto should = judged.views->should();
+    admit(Bytes{'Z'});
+    admit(records[2]);
+    require(!judged.broken.empty() && judged.admitted == 4 && judged.verdicts == std::array<std::uint32_t, 3>{1, 1, 0});
+    require(judged.views->actual() == actual && judged.views->should() == should);
+
+    // A restart: everyone has joined and the pause is known, yet the archive judges as before.
+    bayou::PublicationTraffic restarted;
+    restarted.open({.epoch = 5});
+    join(restarted, true);
+    partial::RootViews replayed(5, load, restarted, [&]() -> const bricks::tet::Timeline& { return timeline; }, {});
+    replayed.add(2, 2, 0, {});
+
+    for (const auto& bytes : archive)
+        replayed.admit(partial::DeviceRecord::decode(bytes));
+
+    const auto& again = *replayed.device(2);
+    require(again.verdicts == judged.verdicts && again.broken == judged.broken && again.admitted == 4 &&
+            again.views->actual() == actual && again.views->should() == should);
 }
 
 } // namespace
@@ -851,5 +972,6 @@ int main(int argc, char** argv) {
     widths();
     split_device();
     views();
+    root_views();
     std::cout << "partial-root runtime JsGame on the golden package passed\n";
 }

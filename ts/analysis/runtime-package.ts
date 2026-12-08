@@ -51,6 +51,8 @@ export interface RuntimePackage {
   /** Whether the full root may reconcile local state; absent means "never" (neighborhood-interactions.md). */
   remoteReconciliation?: "never" | "always";
   requiredRoot: "partial" | "full";
+  /** How many hours a run is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
+  expectedHours?: number;
   /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;
   keys: readonly SetupKey[];
@@ -253,6 +255,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.integer(value.code, 4, "published code");
     out.integer(value.width, 1, "published width");
   }
+  out.integer(game.expectedHours ?? 8, 1, "expected hours");
 
   const result = out.bytes();
   if (result.length > maxPackageSize) {

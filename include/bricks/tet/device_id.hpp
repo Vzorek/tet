@@ -20,6 +20,16 @@ inline constexpr DeviceId max_device_id = 0xffff'ffff'ffff;
 /// The writer of the environment's start values in a root's LVar table: the broadcast MAC, which no device has.
 inline constexpr DeviceId environment_id = max_device_id;
 
+/// The six bytes of `id` in order, the first most significant: a MAC as a setup context holds it.
+inline std::array<std::uint8_t, device_id_bytes> id_bytes(DeviceId id) {
+    std::array<std::uint8_t, device_id_bytes> out{};
+
+    for (std::size_t byte = 0; byte < device_id_bytes; ++byte)
+        out[byte] = static_cast<std::uint8_t>(id >> (8 * (device_id_bytes - 1 - byte)));
+
+    return out;
+}
+
 /**
  * @brief A `T` kept in its low `Bytes` bytes with no alignment, for the entries of tables that hold many: an entry of
  * them packs with no padding. Read and written by copying the bytes (`std::memcpy`), so no unaligned load is made.

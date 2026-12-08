@@ -91,6 +91,7 @@ export default definePackage({ classes: [base, charger, pack], root: "full", all
     distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in full_neighbor_schwi_tests' field
   },
   adapters: {
-    base: { generic: "./base-generic.ts" }, charger: { generic: "../charging/charger-generic.ts" },
+    base: { generic: "./base-generic.ts", "s3-root": "./base-s3-root.ts" },
+    charger: { generic: "../charging/charger-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
   } });

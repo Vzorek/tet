@@ -39,10 +39,10 @@ export const partialFrames = {
    */
   offerFixedBytes: 29,
   /**
-   * The responder's journal record `A`: u8 kind, the initiator's 6-byte id, u32 transaction sequence, u8 type, the
-   * offer's u32 give-up time, u8 accepted, its own u32 give-up time; then the data and the physical values its rule read.
+   * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 28-byte
+   * report, which holds the data; then the physical values its rule read. It travels to a full root as one uplink event.
    */
-  answerRecordFixedBytes: 21,
+  endingRecordFixedBytes: 32,
   /** A recorded game time is a u32. */
   gameTimeBytes: 4,
   /**
@@ -167,15 +167,15 @@ export function frameProblems(games: readonly NativeGame[], kind: "partial" | "f
         partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values",
         record);
     }
-    // An initiator's offer carries the data; the responder's A record the data and the physical values its rule reads.
+    // An initiator's offer carries the data; the responder's ending the data and the physical values its rule reads.
     for (const part of game.transactions ?? []) {
       if (part.role === "initiator") {
         check(part.sourceNode, `Transaction "${part.name}" in a 0xc5 offer frame`, partialFrames.offerFixedBytes,
           valueBytes(part.data), "its data");
       } else {
-        check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its journal record (A record)`,
-          partialFrames.answerRecordFixedBytes, valueBytes(part.data) + valueBytes(part.respond?.physical ?? []),
-          "its data and the physical values its rule reads", record);
+        check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its ending (R record)`,
+          partialFrames.endingRecordFixedBytes, valueBytes(part.respond?.physical ?? []),
+          "the physical values its rule reads", uplinkEventBytes);
       }
     }
     for (const request of game.requests ?? []) {

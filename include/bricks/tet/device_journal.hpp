@@ -248,6 +248,11 @@ class BasicDeviceJournal {
         return m_log->max_record_size() - 1;
     }
 
+    /// About the bytes of records the ring holds: one record's room in each data sector.
+    std::size_t capacity() const {
+        return m_sectors * m_log->max_record_size();
+    }
+
   private:
     typename Log::Partition m_flash;
     std::optional<Log> m_log;

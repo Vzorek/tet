@@ -358,39 +358,6 @@ class FullRun final : public Run {
         FullRun& m_run;
     };
 
-    /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
-    /// (tet/docs/neighborhood-interactions.md#global-reads).
-    class Globals final : public bayou::Reads {
-      public:
-        explicit Globals(const FullRun& run) : m_run(run) {}
-
-        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
-            throw std::runtime_error("a game with a full root reads no LVar");
-        }
-
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
-            throw std::runtime_error("a game with a full root reads no neighborhood value");
-        }
-
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            const auto value = published(code);
-            return value ? std::optional(value->value) : std::nullopt;
-        }
-
-        std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code) const override {
-            const auto value = kind == bayou::Observation::Global ? published(code) : std::nullopt;
-            return value ? std::optional(value->time) : std::nullopt;
-        }
-
-      private:
-        const FullRun& m_run;
-
-        std::optional<bayou::PublicationTraffic::Value> published(std::uint32_t code) const {
-            const auto owner = m_run.singleton(code >> 16);
-            return owner ? m_run.m_publications.global(*owner, code) : std::nullopt;
-        }
-    };
-
     using Period = std::span<const std::pair<std::uint64_t, std::size_t>>;
 
     /// The root class reads no neighborhood values and has none (scope rule), so its carrier knows no owners, hears
@@ -438,12 +405,13 @@ class FullRun final : public Run {
     std::unique_ptr<partial::RootPlay> m_root;
     std::vector<bayou::SetupEntry> m_start; ///< Environment start values the root resolved for the session.
     std::vector<Airtime::Source*> m_attached;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_owners; ///< Owner ids and class codes, of every member.
     std::size_t m_members = 0;    ///< Members of the register added so far.
     std::optional<Setup> m_setup; ///< On a member, the setup values its histories start from.
     std::uint64_t m_package = 0;  ///< On a member, the game's version id.
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
-    Globals m_heard{*this};
+    /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
+    /// (tet/docs/neighborhood-interactions.md#global-reads).
+    bayou::PublicationTraffic::Globals m_heard{m_publications};
     // This device's own class among its neighbors, as under a partial root: the roster names the advertisers, the
     // carrier keeps the neighbor table and sends the advertisement, and what the class reads goes through `m_live`.
     std::unique_ptr<partial::Roster> m_roster;
@@ -455,19 +423,9 @@ class FullRun final : public Run {
     std::uint64_t m_now =
         0; ///< Local time of the poll or frame being handled: a timeline event applied then is stamped with it.
 
-    /// The owner of the singleton class `class_id`, if the setup has one.
-    std::optional<std::uint32_t> singleton(std::uint32_t class_id) const {
-        for (const auto& [owner, type] : m_owners) {
-            if (type == class_id)
-                return owner;
-        }
-
-        return std::nullopt;
-    }
-
     /// The logic of class `class_id` this resident holds: its own, or on the root another owner's.
     const bayou::SessionGame* class_game(std::uint32_t class_id) const {
-        if (m_game && m_local_owner && singleton(class_id) == m_local_owner)
+        if (m_game && m_local_owner && m_publications.singleton(class_id) == m_local_owner)
             return m_game.get();
 
         return m_classes && m_classes->contains(class_id) ? &m_classes->at(class_id) : nullptr;
@@ -612,27 +570,14 @@ class FullRun final : public Run {
     static std::vector<bayou::PublicationTraffic::Field> published_fields(const bayou::SessionGame& game, bool own) {
         using Kind = bayou::PublicationTraffic::Kind;
         using Scope = bayou::FieldScope;
-        std::vector<bayou::PublicationTraffic::Field> fields;
+        auto fields = own ? bayou::PublicationTraffic::globals(game) : std::vector<bayou::PublicationTraffic::Field>{};
 
         const auto kind = [own](Scope scope) -> std::optional<Kind> {
             if (scope == Scope::Environment)
                 return Kind::Environment;
 
-            if (!own || scope != Scope::Global)
-                return std::nullopt;
-
-            return Kind::Global;
+            return own && scope == Scope::Global ? std::optional(Kind::Global) : std::nullopt;
         };
-
-        for (std::size_t i = 0; i < game.field_count(); ++i) {
-            const auto field = game.field(i);
-
-            if (const auto published = kind(field.scope); published && *published != Kind::Environment)
-                fields.push_back({.code = field.code,
-                                  .kind = *published,
-                                  .index = static_cast<std::uint8_t>(i),
-                                  .place = game.placement(i)});
-        }
 
         for (std::size_t i = 0; i < game.target_count(); ++i) {
             const auto target = game.target(i);
@@ -733,7 +678,6 @@ class FullRun final : public Run {
         const auto class_id = static_cast<std::uint32_t>(member.class_index + 1);
         const auto own = member.id == m_resident.mac;
 
-        m_owners.emplace_back(owner_id, class_id);
         m_publications.join({.owner = owner_id, .mac = member.id, .class_id = class_id});
 
         if (!m_resident.is_root)
@@ -809,11 +753,6 @@ class FullRun final : public Run {
     /// Setup values a class resolves for device `mac` in this run, from its setup entry if it has one; `row` keeps
     /// them.
     bayou::SetupContext context(DeviceId mac, std::vector<bayou::SetupEntry>& row) const {
-        std::array<std::uint8_t, 6> bytes{};
-
-        for (unsigned byte = 0; byte < 6; ++byte)
-            bytes[byte] = static_cast<std::uint8_t>(mac >> (8 * (5 - byte)));
-
         row.clear();
 
         if (const auto* entry = m_setup->find(mac)) {
@@ -821,7 +760,7 @@ class FullRun final : public Run {
                 row.push_back({.key = value.key, .value = value.value});
         }
 
-        return {.mac = bytes, .run_seed = static_cast<std::uint32_t>(m_device.state().run), .row = row};
+        return {.mac = id_bytes(mac), .run_seed = static_cast<std::uint32_t>(m_device.state().run), .row = row};
     }
 
     /// Root: the root class's play, replayed from the device journal, and the timeline events it serves.

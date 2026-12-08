@@ -50,6 +50,6 @@ player.on(bonus, player.state.bonuses.atMost(999),
 
 export default definePackage({ classes: [referee, player], root: "partial",
   adapters: {
-    player: { generic: "./player-generic.ts", "c3-console": "./player-console.ts" },
-    referee: { generic: "./referee-generic.ts", "c3-console": "./referee-console.ts" },
+    player: { generic: "./player-generic.ts", semaphore: "./player-console.ts" },
+    referee: { generic: "./referee-generic.ts", semaphore: "./referee-console.ts" },
   } });

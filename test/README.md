@@ -105,7 +105,7 @@ For real ESP32-C3 tests, [firmware_native](firmware_native/README.md) contains
 the ESP-IDF fixture and Benchd driver for the generated native game. Its physical
 scenario includes full-capacity admission, actual ESP-NOW duplicate delivery,
 checkpoint/reboot recovery and measured packet/RAM bounds. The board run of a game
-with a partial root is `tet/firmware/partial_bench_test.py`.
+with a partial root is `tet/devices/semaphore/partial_bench_test.py`.
 
 `finite_set_tests` covers lattice laws, positive thresholds, invalid input,
 and runtime universe sizes from 1 to 257 members. The universe size is supplied
@@ -247,11 +247,13 @@ transactions between neighbors ([the transaction
 protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the example's
 `sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line
 whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
-modes; a refusal; a restart after each record and an `A` torn at each of its first four
-flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;
+modes; a refusal; a restart after each record, a responder's restart between its accept
+and its ending (its held mark brings the part back to end given up by its mode, the
+initiator's units credited, one ending journaled; in both modes) and its ending torn at
+each of its first four flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;
 the responder table's duplicates, stale answers, silence when full and expiry; the escrow
-ring giving up its oldest; and snapshots written mid-transaction, which replay with no
-escrow. On the barter test game
+ring giving up its oldest, and the table rebuilt at boot; and snapshots written
+mid-transaction, which replay with no escrow and are followed by the open parts' held marks. On the barter test game
 ([`ts/native/barter`](../ts/native/barter/game.ts): `swap`, doubling, and `sell`, loss,
 each with legs both ways) it checks
 [reservations](../docs/neighborhood-interactions.md#reservations) against the holders' own
@@ -261,7 +263,8 @@ rules: a doubling give-up after the holder's rule filled the field loses nothing
 both modes. One randomized harness (20 seeds by default each) runs both games with
 walking, loss, cut links and restarts, the barter holders' rules adding to and taking from
 reserved fields. Every case counts the units on both sides, reserved units
-once: loss never doubles, doubling never loses.
+once: loss never doubles but for what an initiator's reboot allows, doubling never loses,
+across reboots too.
 
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
 `DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks

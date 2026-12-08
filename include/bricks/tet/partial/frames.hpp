@@ -22,7 +22,6 @@ inline constexpr std::size_t reaction_fixed_bytes = 9;  ///< Journal record `L`:
 inline constexpr std::size_t request_fixed_bytes = 20;  ///< A request alone in a `0xc1` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 22;   ///< A `0xc0` frame with no beacon and no LVar entries.
 inline constexpr std::size_t offer_fixed_bytes = 29;    ///< A `0xc5` frame without its data.
-inline constexpr std::size_t answer_fixed_bytes = 21;   ///< Journal record `A` without its values.
 
 /**
  * A request's sequence in records (`R`, the root's `Q` and `P`) is a u16: a device makes at most 65,535 requests in a

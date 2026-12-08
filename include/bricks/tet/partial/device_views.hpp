@@ -64,16 +64,20 @@ class DeviceViews {
      * Applies the device's next record to both views. `committed` answers `observe.global` with the singleton's
      * committed values; `unheard` lists the pauses the device did not hear, which only a pausable game's records can
      * fall in. Returns the verdicts of the rules it ran.
-     * @throws std::runtime_error If the record is malformed or no longer applies.
+     * @throws std::runtime_error If the record is malformed or no longer applies; the views are unchanged.
      */
     std::vector<Judged> admit(std::span<const std::uint8_t> record, const bayou::Reads& committed,
                               std::span<const Pause> unheard = {}) {
         std::vector<Judged> out;
+        auto actual = m_actual;
+        auto should = m_should;
 
-        m_replay.apply(m_actual, record, [&](const Replay::Step& step) {
-            out.push_back({.number = step.context.id.sequence, .verdict = judge(step, committed, unheard)});
+        m_replay.apply(actual, record, [&](const Replay::Step& step) {
+            out.push_back({.number = step.context.id.sequence, .verdict = judge(step, committed, unheard, should)});
         });
 
+        m_actual = actual;
+        m_should = should;
         return out;
     }
 
@@ -130,7 +134,9 @@ class DeviceViews {
     Replay::Played m_actual;
     State m_should{};
 
-    Verdict judge(const Replay::Step& step, const bayou::Reads& committed, std::span<const Pause> unheard) {
+    /// Judges `step` in the should view `should`.
+    Verdict judge(const Replay::Step& step, const bayou::Reads& committed, std::span<const Pause> unheard,
+                  State& should) {
         const auto paused = step.made && std::ranges::any_of(unheard, [&](const Pause& pause) {
                                 return *step.made >= pause.from && *step.made < pause.to;
                             });
@@ -139,31 +145,26 @@ class DeviceViews {
             return Verdict::Skipped;
 
         const Judging reads(committed);
-        auto judged = should(step.before);
+        auto judged = step.before;
+        globals(should, judged);
 
         if (m_game.execute(judged, step.call, step.context, reads, m_ignored, step.phases, Game::Writes::Split) ==
                 Game::Outcome::Applied &&
             !m_game.global_failed()) {
-            globals(judged, m_should);
+            globals(judged, should);
             return Verdict::Applied;
         }
 
         // An event's merge action belongs to it: it reads the same state before it, and writes global fields only.
-        auto merged = should(step.before);
+        auto merged = step.before;
+        globals(should, merged);
 
         if (step.call.entry == Game::Entry::Event &&
             m_game.execute(merged, step.call, step.context, reads, m_ignored, Game::Phases::Merge,
                            Game::Writes::Global) == Game::Outcome::Applied)
-            globals(merged, m_should);
+            globals(merged, should);
 
         return Verdict::Dropped;
-    }
-
-    /// `actual` with the should view's global values.
-    State should(const State& actual) const {
-        auto out = actual;
-        globals(m_should, out);
-        return out;
     }
 
     /// Copies `from`'s global fields into `to`.

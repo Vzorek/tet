@@ -331,10 +331,7 @@ class Host {
         for (const auto& value : matched ? std::span(matched->values) : std::span<const tet::Setup::Value>{})
             values.push_back({.key = value.key, .value = value.value});
 
-        SetupContext setup{.mac = {}, .run_seed = m_run, .row = values};
-
-        for (unsigned byte = 0; byte < 6; ++byte)
-            setup.mac[byte] = static_cast<std::uint8_t>(*id >> (8 * (5 - byte)));
+        const SetupContext setup{.mac = id_bytes(*id), .run_seed = m_run, .row = values};
 
         const CardImage::Slot state{.state = hosted->game->initial(setup), .targets = hosted->game->initial_targets(setup)};
         const auto commit = store(card, *hosted).provision(state, header);

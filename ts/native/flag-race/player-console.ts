@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
 
-// The bench console (tet/firmware) has two buttons: `light` picks up the flag and, once carrying it, claims the win;
+// The bench console (tet/devices/semaphore) has two buttons: `light` picks up the flag and, once carrying it, claims the win;
 // `tap` scores. The output is JSON for bench scripts.
 defineAdapter<typeof player>(game => ({
   input(event) {

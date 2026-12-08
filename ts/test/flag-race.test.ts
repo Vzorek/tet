@@ -8,7 +8,7 @@ import { buildNativeGame } from "../analysis/native-game.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of tet/docs/partial-root-games.md (step 9; tet/test/flag_race_schwi_tests.cpp plays it): a partial-root package of
-// execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `c3-console`
+// execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `semaphore`
 // device adapters for the bench.
 const project = fileURLToPath(new URL("../../native/flag-race/tsconfig.json", import.meta.url));
 
@@ -18,8 +18,8 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     const result = await buildNativeGame(project, dir, { backend: "runtime" });
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-c3-console.js",
-      "adapter-player-generic.js", "adapter-referee-c3-console.js", "adapter-referee-generic.js", "class-1.js",
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
+      "adapter-player-semaphore.js", "adapter-referee-generic.js", "adapter-referee-semaphore.js", "class-1.js",
       "class-2.js", "package.bin"]);
 
     // Header: 'G', name, revision, not pausable, partial root, ABI 2.
@@ -47,7 +47,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     assert.match(referee, /n\.add\(0, 1\);\n\s*n\.contribute\(0, n\.capture\(1, 0\), 5\);\n\s*n\.pushTimelineEvent\(1, \[n\.read\(0\), n\.capture\(1, 0\)\]\);/);
 
     // The console's two inputs on both classes, with JSON output for bench scripts.
-    for (const adapter of ["adapter-player-c3-console.js", "adapter-referee-c3-console.js"]) {
+    for (const adapter of ["adapter-player-semaphore.js", "adapter-referee-semaphore.js"]) {
       const code = await readFile(join(dir, adapter), "utf8");
       assert.match(code, /"tap"/);
       assert.match(code, /"light"/);

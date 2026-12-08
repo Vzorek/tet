@@ -189,11 +189,12 @@ export function readDeviceClasses(
   let adaptersNode: ts.Expression | undefined;
   let neighborhoodNode: ts.Expression | undefined;
   let deviceTypesNode: ts.Expression | undefined;
+  let expectedHours: number | undefined;
   if (wrapper) {
     if (wrapper.arguments.length !== 1) throw new InvalidDefinition(wrapper, "definePackage requires one static object.");
     const options = properties(wrapper.arguments[0],
-      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood", "deviceTypes"],
-      "package");
+      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood", "deviceTypes",
+        "expectedHours"], "package");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
     const root = options.get("root");
@@ -214,6 +215,12 @@ export function readDeviceClasses(
       throw new InvalidDefinition(reconciliationNode, 'Package remoteReconciliation must be "never" or "always".');
     }
     reconciliation = remote as RemoteReconciliation | undefined;
+    const hoursNode = options.get("expectedHours");
+    const hours = hoursNode && expr.literal(hoursNode);
+    if (hoursNode && !(Number.isInteger(hours) && (hours as number) >= 1 && (hours as number) <= 255)) {
+      throw new InvalidDefinition(hoursNode, "Package expectedHours must be a whole number of hours from 1 to 255.");
+    }
+    expectedHours = hours as number | undefined;
     adaptersNode = options.get("adapters");
     const why = "every game with a partial root may be paused, and pausing drops nothing";
     if (pausable) fullOnly.push({ node: pausable, what: "allowPause", why });
@@ -773,6 +780,7 @@ export function readDeviceClasses(
     keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(),
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
+    ...(expectedHours !== undefined ? { expectedHours } : {}),
   };
 
   // Timing per interaction and distance thresholds per device type; see tet/docs/neighborhood-interactions.md.
