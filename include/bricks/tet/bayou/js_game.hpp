@@ -844,12 +844,13 @@ class JsGame final {
 
     /**
      * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now, guestType, guestId, guestRefused)`, the last three undefined while no guest is on the
-     * reader, and `guestId` and `guestRefused` while unknown. The pause, `now`, the guest and the game time are
-     * presentation context only; actions and replay never receive them. The strings are made once per engine, so a
-     * frame allocates nothing in JS.
+     * `renderer(paused, now, reason, guestType, guestId, guestRefused)`, the last three undefined while no guest is on
+     * the reader, and `guestId` and `guestRefused` while unknown. The pause, `now`, the reason, the guest and the game
+     * time are presentation context only; actions and replay never receive them. The strings are made once per engine,
+     * so a frame allocates nothing in JS.
      */
-    std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {}) {
+    std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {},
+                       RenderReason reason = RenderReason::Changed) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
@@ -857,14 +858,15 @@ class JsGame final {
         Invocation active(*this, snapshot, time.game);
         m_machine.resetWatchdog();
         const auto none = jac::Value::undefined(m_machine.context());
+        const auto why = interned(name(reason));
+        const auto now = static_cast<double>(time.now);
 
         if (!guest)
-            return m_renderer->template call<std::string>(paused, static_cast<double>(time.now), none, none, none);
+            return m_renderer->template call<std::string>(paused, now, why, none, none, none);
 
         const auto id = guest->id ? jac::Value::from(m_machine.context(), static_cast<double>(*guest->id)) : none;
         const auto refused = guest->refused.empty() ? none : interned(guest->refused);
-        return m_renderer->template call<std::string>(paused, static_cast<double>(time.now), interned(name(guest->type)),
-                                                      id, refused);
+        return m_renderer->template call<std::string>(paused, now, why, interned(name(guest->type)), id, refused);
     }
 
     /**

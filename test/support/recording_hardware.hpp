@@ -13,7 +13,7 @@
 #include <vector>
 
 // A `Hardware` for host tests and Schwi: it posts named events on request, holds the physical readings a test sets, and
-// records what each render tick handed it. See tet/docs/runtime.md#hardware.
+// records what each render handed it. See tet/docs/runtime.md#hardware.
 namespace bricks::tet::test {
 
 /// Generic host hardware's buttons, by the names the test packages' `generic` device adapters know.
@@ -39,7 +39,7 @@ class RecordingHardware {
     using Events = utility::type_list::type<Posted...>;
     using State = std::optional<std::string>;
 
-    std::size_t _ticks = 0;            ///< Render ticks handed to this hardware.
+    std::size_t _renders = 0;          ///< Renderer results handed to this hardware.
     State _shown;                      ///< The last state applied.
     std::optional<Error> _error;       ///< The hard error of the last tick, if it was one.
     std::vector<State> _states;        ///< Every state applied that differed from the one before.
@@ -59,7 +59,7 @@ class RecordingHardware {
     }
 
     void apply(const State& state) {
-        ++_ticks;
+        ++_renders;
 
         if (_error || _states.empty() || state != _shown)
             _states.push_back(state);
@@ -96,8 +96,6 @@ class RecordingHardware {
     }
 
     void error(Error error) {
-        ++_ticks;
-
         if (_error != error)
             _errors.push_back(error);
 

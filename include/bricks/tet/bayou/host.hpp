@@ -79,8 +79,8 @@ class Host {
         Visiting(const Reads& host_reads, DeviceId guest, std::uint32_t class_index, const SessionGame& game,
                  const SessionGame::State& state, const Own* host_play = nullptr, DeviceId host = 0,
                  std::uint32_t host_class = 0)
-            : m_host(host_reads), m_guest(guest), m_class(class_index), m_game(game), m_state(state),
-              m_play(host_play), m_visited(host), m_visited_class(host_class) {}
+            : m_host(host_reads), m_guest(guest), m_class(class_index), m_game(game), m_state(state), m_play(host_play),
+              m_visited(host), m_visited_class(host_class) {}
 
         /// Field `code` of `state`, a state of `game`, or `absent` if `game` has no such field.
         static std::uint64_t value(const SessionGame& game, const SessionGame::State& state, std::uint32_t code,
@@ -299,8 +299,8 @@ class Host {
         auto next = image.slot;
         const auto class_index = hosted->class_id - 1;
         const Visiting reads(turn.reads, image.header.card, class_index, *hosted->game, next.state);
-        const Visiting guest_reads(turn.reads, image.header.card, class_index, *hosted->game, next.state, &own,
-                                   m_host, m_class);
+        const Visiting guest_reads(turn.reads, image.header.card, class_index, *hosted->game, next.state, &own, m_host,
+                                   m_class);
         Guest guest{.game = *hosted->game,
                     .card = image.header.card,
                     .class_index = class_index,

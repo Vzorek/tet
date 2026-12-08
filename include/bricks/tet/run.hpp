@@ -43,7 +43,11 @@ class Run {
     virtual void poll(std::uint64_t local_ms) = 0;
 
     /// Current hardware output, or nothing if this device plays no part. `guest` is the guest on the reader, if any.
-    virtual std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) = 0;
+    virtual std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
+                                              RenderReason reason) = 0;
+
+    /// The state the renderer reads, for `Node` to tell when it changed.
+    virtual std::span<const std::uint8_t> view() const = 0;
 
     /// The hard error that stops this run, if any; `problem` says why.
     virtual std::optional<Error> error() const = 0;

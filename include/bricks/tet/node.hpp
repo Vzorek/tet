@@ -52,8 +52,9 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * `partial::PartialRun` for a package of ABI 2 (a partial root, or a full root in the default mode), a `FullRun` for a
  * game with a full root under `remoteReconciliation: "always"` (ABI 1). A device that declares
  * no class reports itself unassigned without waiting for the game. The
- * hardware's events reach the run's device adapter by name; each render tick (`tick`) hands the renderer's result to
- * the hardware, or, while a hard error stops the game, the error. The device journal is a `Log`
+ * hardware's events reach the run's device adapter by name; a render tick (`tick`) runs the renderer when what it
+ * reads changed, a visit finished or its period passed, and hands its result to the hardware, or, while a hard error
+ * stops the game, the error. The device journal is a `Log`
  * (`chronicler::Journal`); games with a full root need `chronicler::Chronicler`, as their Bayou histories write to it
  * directly. See tet/docs/runtime.md.
  */
@@ -376,17 +377,22 @@ class Node {
         m_airtime.poll(local_ms);
     }
 
+    /// The renderer runs at least this often while nothing it reads changes.
+    static constexpr std::uint64_t render_period_ms = 1000;
+
     /**
-     * @brief One render tick: the renderer's result to the hardware, or, while a hard error stops the game, the
-     * error instead. The renderer does not run then: for several hard errors it cannot.
+     * @brief One render tick: the renderer's result to the hardware if it is due (`due`), or, while a hard error stops
+     * the game, the error instead. The renderer does not run then: for several hard errors it cannot.
      */
     void tick(std::uint64_t local_ms) {
         if (const auto failed = error()) {
             m_hardware.error(*failed);
+            m_shown.reset();
             return;
         }
 
-        m_hardware.apply(typename H::State(render(local_ms)));
+        if (const auto reason = due(local_ms))
+            m_hardware.apply(typename H::State(render(local_ms, *reason)));
     }
 
     /**
@@ -406,6 +412,8 @@ class Node {
         }
 
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
+        using Outcome = bayou::Host::Visit::Outcome;
+        m_done = result.outcome != Outcome::NotCommitted && result.outcome != Outcome::Ambiguous;
         return result;
     }
 
@@ -488,27 +496,18 @@ class Node {
      * @brief Current hardware output, or nothing if no session runs here.
      *
      * The renderer learns whether local input is gated, so the device adapter decides how a paused game looks,
-     * the device's time and game time, so it can show clocks and animations, and the guest the hardware says is on
-     * its reader: its type, then its card id and why it was refused once the last `visit` read it. See
-     * tet/docs/guests.md#rendering-a-visit.
+     * the device's time and game time, so it can show clocks and animations, `reason`, why it runs now (`tick` says;
+     * a direct call, as the console's `status`, renders as for a change), and the guest the hardware says is on its
+     * reader: its type, then its card id and why it was refused once the last `visit` read it. See
+     * tet/docs/runtime.md#presentation and tet/docs/guests.md#rendering-a-visit.
      */
-    std::optional<std::string> render(std::uint64_t local_ms) {
+    std::optional<std::string> render(std::uint64_t local_ms, RenderReason reason = RenderReason::Changed) {
         m_now = local_ms;
-        const auto present = m_hardware.guest();
-
-        // What the last visit read belongs to the guest on the reader; once none is, it is forgotten.
-        if (!present || (m_visited && m_visited->type != *present))
-            m_visited.reset();
-
-        std::optional<Guest> guest;
-
-        if (present)
-            guest = m_visited.value_or(Guest{.type = *present, .id = std::nullopt, .refused = {}});
-
+        const auto shown = guest();
         std::optional<std::string> out;
 
         if (m_run)
-            guard([&] { out = m_run->render(local_ms, guest); });
+            guard([&] { out = m_run->render(local_ms, shown, reason); });
 
         return m_run ? out : std::nullopt;
     }
@@ -664,6 +663,18 @@ class Node {
     std::optional<Error> m_error; ///< The hard error that stopped the run `m_run_id`.
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
     std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
+    bool m_done = false;            ///< A visit finished since the last render: the next is `RenderReason::GuestDone`.
+
+    /// What the renderer read when it last ran, for `due`; none before the first and after a hard error.
+    struct Shown {
+        const Run* run = nullptr;
+        bool paused = false;
+        std::optional<Guest> guest;
+        std::vector<std::uint8_t> view;
+        std::uint64_t at = 0;
+    };
+
+    std::optional<Shown> m_shown;
     std::optional<bayou::CardLabel> m_label; ///< Labelling mode: what the next card's persistent page gets.
     std::optional<std::pair<std::uint64_t, std::uint64_t>> m_followed; ///< Session and library version last pinned.
     Library m_library;
@@ -675,6 +686,44 @@ class Node {
     std::unique_ptr<Run> m_run;
     FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
     PartialRun* m_partial = nullptr; ///< m_run, for what only partial-root runs offer.
+
+    /// The guest on the reader as the renderer learns of it: what the last visit read of it, once one did.
+    std::optional<Guest> guest() {
+        const auto present = m_hardware.guest();
+
+        // What the last visit read belongs to the guest on the reader; once none is, it is forgotten.
+        if (!present || (m_visited && m_visited->type != *present))
+            m_visited.reset();
+
+        if (!present)
+            return std::nullopt;
+
+        return m_visited.value_or(Guest{.type = *present, .id = std::nullopt, .refused = {}});
+    }
+
+    /**
+     * Why the renderer runs at `local_ms`, if it does: a visit finished, what it reads changed (the run, the pause, the
+     * guest or the state), or its period passed with nothing changed.
+     */
+    std::optional<RenderReason> due(std::uint64_t local_ms) {
+        const auto view = m_run ? m_run->view() : std::span<const std::uint8_t>{};
+        const auto paused = !m_device.active();
+        const auto guest = this->guest();
+        const auto changed = !m_shown || m_shown->run != m_run.get() || m_shown->paused != paused ||
+                             m_shown->guest != guest || !std::ranges::equal(m_shown->view, view);
+        const auto done = std::exchange(m_done, false);
+
+        if (!done && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
+            return std::nullopt;
+
+        auto& shown = m_shown ? *m_shown : m_shown.emplace();
+        shown.run = m_run.get();
+        shown.paused = paused;
+        shown.guest = guest;
+        shown.view.assign(view.begin(), view.end());
+        shown.at = local_ms;
+        return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
+    }
 
     /// Root: refuse a command that would pause a run of a game that does not allow pausing.
     void require_pausable(std::uint64_t session_id) const {

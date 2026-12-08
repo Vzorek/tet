@@ -263,11 +263,20 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_root->due(time(local_ms));
     }
 
-    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) override {
+    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
+                                      RenderReason reason) override {
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
-        return m_game->render(m_local ? m_local->state() : m_root->state(), !m_device.active(), time(local_ms), guest);
+        return m_game->render(m_local ? m_local->state() : m_root->state(), !m_device.active(), time(local_ms), guest,
+                              reason);
+    }
+
+    std::span<const std::uint8_t> view() const override {
+        if (m_local)
+            return m_local->state();
+
+        return m_root ? std::span<const std::uint8_t>(m_root->state()) : std::span<const std::uint8_t>{};
     }
 
     std::optional<Error> error() const override {

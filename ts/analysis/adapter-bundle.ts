@@ -97,8 +97,8 @@ export function defineAdapter(factory) {
   if (!adapter || typeof adapter.input !== "function" || typeof adapter.render !== "function")
     throw new Error("defineAdapter must return input and render functions");
   api.adapter(function (name, now, host) { var words = adapter.input(name, now, host); return words === undefined ? [] : words; });
-  api.renderer(function (paused, now, guestType, guestId, guestRefused) {
-    return String(adapter.render(paused, now, guestType, guestId, guestRefused));
+  api.renderer(function (paused, now, reason, guestType, guestId, guestRefused) {
+    return String(adapter.render(paused, now, reason, guestType, guestId, guestRefused));
   });
 }
 var hardware = {

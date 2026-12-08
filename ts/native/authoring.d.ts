@@ -685,12 +685,19 @@ export interface Adapter {
    */
   input(event: string, now: number, host?: DeviceId): AdapterInput | undefined;
   /**
-   * Presentation only; `paused` is the run's pause status and `now` the device's local clock in ms. On a host,
-   * `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its UID's six serial
-   * bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it. Game rules never see them.
+   * Presentation only; `paused` is the run's pause status, `now` the device's local clock in ms, and `reason` why it runs
+   * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
+   * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
+   * Game rules never see them.
    */
-  render(paused: boolean, now: number, guestType?: GuestType, guestId?: DeviceId, guestRefused?: GuestRefusal): string;
+  render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
+    guestRefused?: GuestRefusal): string;
 }
+/**
+ * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
+ * a second), or a visit to this host finished and its guest may leave (`"guestDone"`, once per visit).
+ */
+export type RenderReason = "changed" | "periodic" | "guestDone";
 /** A kind of guest on a host's reader; each new kind adds a member. */
 export type GuestType = "card";
 /**

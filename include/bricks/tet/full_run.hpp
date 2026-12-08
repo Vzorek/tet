@@ -187,13 +187,22 @@ class FullRun final : public Run {
     }
 
     /// The renderer learns whether local input is gated, the device's time and game time, and the guest on its reader.
-    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest) override {
+    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
+                                      RenderReason reason) override {
         if (m_root)
             return m_game->has_renderer() ? std::optional(m_game->render(m_root->state(), !m_device.active(),
-                                                                         device_time(local_ms), guest))
+                                                                         device_time(local_ms), guest, reason))
                                           : std::nullopt;
 
-        return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest) : std::nullopt;
+        return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest, reason) : std::nullopt;
+    }
+
+    std::span<const std::uint8_t> view() const override {
+        if (m_root)
+            return m_root->state();
+
+        return m_local ? std::span<const std::uint8_t>(m_local->replica().last_view())
+                       : std::span<const std::uint8_t>{};
     }
 
     /// The root class's journal full, or its snapshot too large for one record, stops the run.

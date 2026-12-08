@@ -73,6 +73,7 @@ constexpr std::uint8_t radio_channel = 6;
 /// sdkconfig.defaults.
 constexpr std::int8_t radio_power = 8;
 constexpr std::size_t max_queued_packets = 32;
+/// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
 constexpr TickType_t loop_period = pdMS_TO_TICKS(20);
 
 /// Packets from the ESP-NOW callback, drained by the main loop.
@@ -347,10 +348,11 @@ struct Light {
 };
 
 /**
- * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
- * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
- * `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and battery.
+ * The serial console as the board's hardware. `in <event>` posts a named event; each renderer result `Node::tick` hands
+ * it is printed as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or
+ * changes, instead of the output. Its physical readings are placeholders a bench script sets with `set <reading>
+ * <value>`: a `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and
+ * battery.
  */
 class ConsoleHardware {
   public:

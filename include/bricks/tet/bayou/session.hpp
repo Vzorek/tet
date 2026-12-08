@@ -106,7 +106,8 @@ class OwnerSession {
     virtual std::uint32_t holds() const {
         return 0;
     }
-    virtual std::optional<std::string> render(bool paused, DeviceTime, const std::optional<Guest>& guest) = 0;
+    virtual std::optional<std::string> render(bool paused, DeviceTime, const std::optional<Guest>& guest,
+                                              RenderReason reason) = 0;
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
     virtual TimePoint recovered_time() const = 0;
@@ -225,12 +226,13 @@ template <class Journal> class JournalSession : public OwnerSession {
         return m_replica.progress().received[m_replica.local_origin() == 0 ? 1 : 0];
     }
 
-    std::optional<std::string> render(bool paused, DeviceTime time, const std::optional<Guest>& guest) override {
+    std::optional<std::string> render(bool paused, DeviceTime time, const std::optional<Guest>& guest,
+                                      RenderReason reason) override {
         if (!m_game.has_renderer())
             return std::nullopt;
 
         // Rendering never waits for a rebuild of the view; it shows the last complete one meanwhile.
-        return m_game.render(m_replica.last_view(), paused, time, guest);
+        return m_game.render(m_replica.last_view(), paused, time, guest, reason);
     }
 
     WriteResult checkpoint() override {

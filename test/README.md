@@ -88,7 +88,8 @@ of a device session. See [device limits](../docs/runtime.md#device-limits).
 between two box hosts and an office root, full and partial: state continuity and the
 root's card views, removal during every write of a visit, a host dying before its
 record, host reboot, refused cards, and guest requests through a host's outbox until
-it is full. It prints the host RAM of a guest class. See [guests](../docs/guests.md).
+it is full. It prints the host RAM of a guest class, and how often an idle host's renderer
+runs ([presentation](../docs/runtime.md#presentation)). See [guests](../docs/guests.md).
 
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures

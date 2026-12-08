@@ -794,8 +794,8 @@ void both_sides_enter_and_the_host_leaves(Field& field) {
 
 /**
  * A truck's `onEnter` reads its box's neighborhood field `seen`, the cargo of the truck that left it last:
- * the value lands on the card, and in the root's view of the
- * card through the box's `V`, as the root replays no guest logic.
+ * the value lands on the card, and in the root's view of
+ * the card through the box's `V`, as the root replays no guest logic.
  */
 void truck_reads_its_box(Field& field) {
     auto& reader = field.a().hardware();
@@ -936,6 +936,30 @@ void rendering_a_visit(Field& field) {
     // The tick hands the same text to the hardware.
     host.tick(field._now);
     require(reader._shown == served);
+
+    // Once a visit finished, the next tick renders it done, the card free to leave; then it is no longer done.
+    reader._guest = tet::GuestType::Card;
+    require(field.visit(host, card, "").outcome == Outcome::Committed);
+    host.tick(field._now);
+    require(reader._shown == served + " card " + std::to_string(card.id()) + " done");
+    field.run(field._now + tet::test::Node::render_period_ms);
+    host.tick(field._now);
+    require(reader._shown == served + " card " + std::to_string(card.id()));
+    reader._guest.reset();
+
+    // An idle host renders when its period passes, not at every tick: 10 s of ticks every 20 ms.
+    host.tick(field._now);
+    const auto renders = reader._renders;
+
+    for (int i = 0; i < 500; ++i) {
+        if (i % 5 == 0)
+            field.run(field._now + 100);
+
+        host.tick(field._now + i % 5 * 20);
+    }
+
+    std::cout << "an idle host's renderer: " << reader._renders - renders << " calls in 10 s of 500 ticks\n";
+    require(reader._renders - renders <= 11);
 }
 
 /// What a host holds for guest classes besides its own session, measured on the build machine.
@@ -1072,7 +1096,8 @@ void guest_enters_with_a_purchase(Field& field) {
             std::vector<std::uint8_t>{Records::request_kind, Records::event_kind, Records::request_kind,
                                       Records::request_kind});
     const auto state = field.a().partial()->local()->state();
-    const auto requests = outbox.requests();
+    // A copy: the reboot destroys the outbox the span views.
+    const std::vector requests(outbox.requests().begin(), outbox.requests().end());
     require(requests.size() == 3);
     field.reboot_a();
     require(field.a().partial()->local()->state() == state);

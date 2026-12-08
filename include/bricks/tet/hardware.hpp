@@ -79,7 +79,8 @@ constexpr std::string_view name(GuestType) {
 }
 
 /**
- * @brief A guest on this device's reader, as its renderer learns of it: plain arguments after `paused` and `now`.
+ * @brief A guest on this device's reader, as its renderer learns of it: plain arguments after `paused`, `now` and the
+ * reason.
  *
  * Presentation only; game rules never see it. See tet/docs/guests.md#rendering-a-visit.
  */
@@ -87,7 +88,28 @@ struct Guest {
     GuestType type = GuestType::Card;
     std::optional<DeviceId> id; ///< The card id, once the host has read the card.
     std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
+
+    bool operator==(const Guest&) const = default;
 };
+
+/**
+ * @brief Why the renderer runs: what it reads changed, its period passed, or a visit to this host finished and the
+ * guest may leave. See tet/docs/runtime.md#presentation.
+ */
+enum class RenderReason : std::uint8_t { Changed, Periodic, GuestDone };
+
+constexpr std::string_view name(RenderReason reason) {
+    switch (reason) {
+    case RenderReason::Periodic:
+        return "periodic";
+    case RenderReason::GuestDone:
+        return "guestDone";
+    case RenderReason::Changed:
+        break;
+    }
+
+    return "changed";
+}
 
 /**
  * @brief The hardware's physical side as a run reads it: its readings by name, and a version its `update()` raises.
