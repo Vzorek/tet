@@ -66,7 +66,8 @@ export type Predicate = {
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
     | "equal" | "differs" | "container";
   code: number; value: number;
-  test?: "has" | "atLeast" | "atMost" | "is" | "isNot";
+  /** `inBits` / `notInBits`: bit `element` of the operand is 1 / 0 (0 for an element of 32 or more). */
+  test?: "has" | "atLeast" | "atMost" | "is" | "isNot" | "inBits" | "notInBits";
   index?: number;
   valueField?: number;
   capture?: number;
@@ -106,7 +107,8 @@ export type Capture = {
 /**
  * `start`: start transaction `code` with the neighbor whose owner id is capture `capture`, `args` its data in
  * capture-name order; the build moves it out of `apply` into `Operation.start` (tet/docs/neighborhood-interactions.md).
- * `schedule`: field `code` becomes the event's recorded game time plus `value` ms; fails past u32.
+ * `schedule`: field `code` becomes the event's recorded game time plus the operand, in ms (`value`, or info field
+ * `valueField`); fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
  * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).

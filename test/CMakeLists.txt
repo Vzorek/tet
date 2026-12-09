@@ -167,8 +167,8 @@ if (TET_BUILD_RUNTIME_TESTS)
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/routing-game/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/routing
         DEPENDS game_build ${game_build_sources}
-            ../ts/games/routing-game/game.ts ../ts/games/routing-game/router-generic.ts
-            ../ts/games/routing-game/truck-generic.ts
+            ../ts/games/routing-game/game.ts ../ts/games/routing-game/organizer-generic.ts
+            ../ts/games/routing-game/router-generic.ts ../ts/games/routing-game/truck-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -467,6 +467,18 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 600)
 
+    # The routing game through Node over the Schwi radio, in the default mode (tet/docs/routing-game.md).
+    add_executable(routing_game_schwi_tests routing_game_schwi_tests.cpp)
+    add_dependencies(routing_game_schwi_tests bayou_js_packages)
+    target_include_directories(routing_game_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(routing_game_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(routing_game_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME routing_game_schwi_tests COMMAND routing_game_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(routing_game_schwi_tests PROPERTIES TIMEOUT 900)
+
     # Ticks and physical state through Node over the Schwi radio, on the partial-packs example.
     add_executable(partial_packs_schwi_tests partial_packs_schwi_tests.cpp)
     add_dependencies(partial_packs_schwi_tests bayou_js_packages)
@@ -576,11 +588,6 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(node_loading_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
-
-    add_executable(routing_game_tests routing_game_tests.cpp)
-    add_dependencies(routing_game_tests bayou_js_packages)
-    target_link_libraries(routing_game_tests PRIVATE tet_runtime)
-    add_test(NAME routing_game_tests COMMAND routing_game_tests ${BAYOU_JS_DIR})
 
     add_executable(library_tests library_tests.cpp)
     target_link_libraries(library_tests PRIVATE tet_runtime)

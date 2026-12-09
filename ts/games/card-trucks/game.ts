@@ -56,8 +56,9 @@ const host = neighbor(box);
 truck.registerEvent("inspect", host, present(host),
   sequence(truck.state.inspections.add(1), truck.state.watched.set(host.state.seen)));
 
-// The box owns a visit: it counts its trucks and their cargo as they dock and leave. A truck applies the shifts it
-// missed, each scheduling a rest that a card never reaches: the pending time shows when the last shift applied.
+// The box owns a visit: it counts its trucks as they dock and leave, and notes the cargo of each that docks (its
+// onLeave sees only the truck's id). A truck applies the shifts it missed, each scheduling a rest that a card never
+// reaches: the pending time shows when the last shift applied.
 const guest = neighbor(truck);
 // Wares change hands within a visit, each trade whole (tet/docs/guests.md): a box takes a ware from each truck that docks,
 // and a truck buys one from the box it visits.
@@ -70,8 +71,7 @@ const seller = neighbor(box);
 truck.registerEvent("buy", seller, present(seller), buy.start(seller));
 box.onEnter("dock", guest, all(present(guest), box.state.docked.atMost(999999)),
   sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo), trade.start(guest)));
-box.onLeave("undock", guest, box.state.undocked.atMost(999999),
-  sequence(box.state.undocked.add(1), box.state.seen.set(guest.state.cargo)));
+box.onLeave("undock", guest, box.state.undocked.atMost(999999), box.state.undocked.add(1));
 truck.registerEvent("rest", due(), truck.state.rests.add(1));
 truck.on(shift, truck.state.shifts.atMost(254),
   sequence(truck.state.shifts.add(1), truck.state.last.set(shift.data.n), truck.schedule("rest", seconds(60))));

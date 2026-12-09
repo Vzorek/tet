@@ -329,20 +329,20 @@ class RootViews {
         if (visit.state.size() != game.state_bytes())
             throw std::runtime_error("malformed visit record");
 
+        State state{};
+        std::ranges::copy(visit.state, state.begin());
         auto* guest = find(visit.card);
 
         if (!guest) {
             guest = m_devices.emplace_back(std::make_unique<Device>(Device{.id = visit.card, .class_index = visit.class_index}))
                         .get();
-            guest->view = std::make_unique<DeviceView>(game, m_run, visit.card, m_committed);
+            guest->view = std::make_unique<DeviceView>(game, m_run, visit.card, m_committed, state);
             m_index.at(visit.card) = m_devices.size();
         }
 
         if (visit.class_index != guest->class_index || visit.number <= guest->admitted)
             return;
 
-        State state{};
-        std::ranges::copy(visit.state, state.begin());
         guest->view->set(state);
         guest->admitted = visit.number;
     }

@@ -125,7 +125,7 @@ export async function buildGame(project: string, outDir: string, options: BuildO
   // (tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox). Only "always" stays on Bayou histories.
   const local = partial || (classes?.[0]?.package?.kind === "full" &&
     (classes[0].package.remoteReconciliation ?? "never") === "never");
-  const unbuilt = (classes ?? []).map(fullRootConstruct).find(item => item);
+  const unbuilt = (classes ?? []).map(item => fullRootConstruct(item, local)).find(item => item);
   if (unbuilt && !partial) {
     const message = `${unbuilt.message} A game with a full root cannot have it (tet/docs/game-build.md#partial-or-full).`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
@@ -258,8 +258,11 @@ export function isRootClass(game: Game): boolean {
  * `readDeviceClasses`. Its histories still cannot hold Max or KeyedCounter fields, recorded reads, LVar thresholds or
  * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
  * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
+ * In the default mode (`local`) the devices play in `LocalPlay`, whose carrier spreads environment Flags and GCounters
+ * as LVars under either kind of root, so an event's threshold guards and contributions inside its action are built
+ * there; `observe.environment` and a reaction's are not, as no game with a full root runs them yet.
  */
-function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
+function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
   if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs the partial-root runtime.` };
@@ -272,8 +275,10 @@ function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | un
 
   for (const operation of game.operations) {
     // Neighborhood, physical and global reads are recorded under both kinds of root; LVars are the partial root's
-    // (neighborhood-interactions.md#both-kinds-of-root).
+    // (neighborhood-interactions.md#both-kinds-of-root), but for an event's threshold guards and contributions in the
+    // default mode.
     const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "an LVar read (observe.environment)"
+      : local ? undefined
       : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
       : operation.apply.some(item => item.kind === "contribute") ? "a contribution inside its action" : undefined;
     if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };

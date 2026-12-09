@@ -2,9 +2,9 @@ import { defineAdapter } from "../authoring.js";
 import type { truck } from "./game.js";
 
 /*
- * A truck card on a router's reader (device type "generic"). The reader's inputs name the truck's events: a tap tries
- * `first`, `hop1`, `hop2` and then `crash` until one applies, then `unload1` and `unload2`, then `load`
- * while it applies. Its render is the card's colour and load, or "crashed".
+ * A truck card on a router's reader (device type "generic"). The reader's inputs name the truck's events: a tap runs
+ * the arrival that applies (`first`, `hop`, `stay` or `crash`), then `unload1`–`unload3`, and only if no unload applied,
+ * `load`, then `settle`, whose visit's router `onEnter` takes what the unload or load handed over. Its render is the card's colour and load, or "crashed".
  */
 defineAdapter<typeof truck>(game => ({
   input(event, now, host) {

@@ -431,16 +431,15 @@ class FullRun final : public Run {
         }
 
         /// Submits the `onLeave` for the guest's class to this host's history.
-        void leave(const bayou::Host::Visit& guest, bayou::DeviceTime time) override {
+        void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
             auto& game = *m_run.m_game;
-            const auto code = game.trigger(bayou::SessionGame::Encounter::Leave, guest.class_id - 1);
+            const auto code = game.trigger(bayou::SessionGame::Encounter::Leave, guest.class_index);
             m_run.live(time);
-            const bayou::Host::Visiting reads(*m_run.m_live, guest.card_id, guest.class_id - 1, *guest.game,
-                                              guest.slot.state);
+            const bayou::Host::Visiting reads(*m_run.m_live, guest);
 
             try {
                 const auto payload =
-                    code ? game.encounter(*code, guest.card_id, m_run.m_local->replica().view(), time.game, reads)
+                    code ? game.encounter(*code, guest.card, m_run.m_local->replica().view(), time.game, reads)
                          : std::nullopt;
 
                 if (payload)

@@ -46,12 +46,13 @@ const minGiveUpAfter = 1000;
 const maxGiveUpAfter = 3_600_000;
 /** Framework calls that are predicates, where an event takes its guard. */
 const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
-  "ContainerField.has",
+  "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
 /** A container test by the predicate it calls (tet/docs/state-layout.md#containers). */
 const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
-  "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot" };
+  "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot",
+  "ElementValue.is": "is", "ElementValue.isNot": "isNot", "ElementValue.inBits": "inBits", "ElementValue.notInBits": "notInBits" };
 /** A binding's `range`, by its code in the package (`partial::Distance`). */
 const ranges = ["touch", "near", "far"] as const;
 
@@ -75,10 +76,16 @@ export const frameSizeCode = 1013;
  * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
  */
 export const reconciliationCode = 1016;
+/** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (tet/docs/guests.md). */
+export const leaveReadCode = 1018;
 const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
-type Construct = { node: ts.Node; what: string; why?: string };
+/**
+ * `local`: a construct `LocalPlay` runs, so a game with a full root has it too in the default mode, where its devices
+ * play in `LocalPlay` (tet/docs/neighborhood-interactions.md#both-kinds-of-root); only `"always"` refuses it.
+ */
+type Construct = { node: ts.Node; what: string; why?: string; local?: boolean };
 
 export function readDeviceClasses(
   program: ts.Program, authoringFiles: readonly string[], diagnostics: ts.Diagnostic[],
@@ -303,7 +310,8 @@ export function readDeviceClasses(
     ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
     ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
-    ["DeviceField.present", 0], ["DeviceField.absent", 0],
+    ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
+    ["ElementValue.inBits", 1], ["ElementValue.notInBits", 1],
   ]);
   const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   const eventsByClass = new Map(constructors.map(definition => [definition, new Map<string, ts.CallExpression>()]));
@@ -1353,7 +1361,7 @@ export function readDeviceClasses(
      * `neighbor(cls, { range, where })`: its owner word first; each value it reads, and its heard time, as the event
      * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
      */
-    function neighborBinding(call: ts.CallExpression, encounter: boolean): Binding {
+    function neighborBinding(call: ts.CallExpression, encounter?: "enter" | "leave"): Binding {
       if (definition === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
@@ -1363,7 +1371,7 @@ export function readDeviceClasses(
       if (!bound) fail(call.arguments[0], "Bind a device class of this package.");
       // A visit binds a guest's event to its host, and a host's onEnter and onLeave to the guest it hosts (guests.md).
       const visiting = game.guest ? game.guest.hosts.includes(bound.classInfo!.code - 1)
-        : encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
+        : !!encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
       if (game.guest && !visiting) {
         fail(call, "A guest class has no radio and hears no residents: it binds only its host.");
       }
@@ -1393,6 +1401,10 @@ export function readDeviceClasses(
         if (!ts.isPropertyAccessExpression(target) || target.questionDotToken || target.name.text !== "state" ||
             expr.resolve(target.expression) !== call) return;
         const name = access.name.text;
+        // Out of reach, the neighbor has no values to read.
+        if (encounter === "leave") {
+          fail(access, `onLeave sees only the neighbor's id: read "${name}" in onEnter, or record the id.`, leaveReadCode);
+        }
         const field = [...bound.fields, ...bound.targets].find(item =>
           item.name === name && item.section === "state" && item.scope === "neighborhood");
         if (!field) {
@@ -1475,7 +1487,7 @@ export function readDeviceClasses(
       };
     }
 
-    function binding(input: ts.Expression, encounter = false): Binding {
+    function binding(input: ts.Expression, encounter?: "enter" | "leave"): Binding {
       const call = expr.resolve(input);
       const kind = ts.isCallExpression(call) && callKind(call);
       if (ts.isCallExpression(call) && kind === "neighbor") return neighborBinding(call, encounter);
@@ -1762,7 +1774,7 @@ export function readDeviceClasses(
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a timeline event's replay records no read.");
           if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
-          if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard" });
+          if (context === "event") partialOnly.push({ node: guard, what: "an LVar threshold guard", local: true });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(guard.arguments[0], captures), ...(slot ? { slot } : {}) });
         }
@@ -1831,7 +1843,7 @@ export function readDeviceClasses(
       const kind = callKind(call);
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
         const code = contributionCode(call, target);
-        if (!onRoot(context)) partialOnly.push({ node: call, what: "a contribution inside a guarded or reacting action" });
+        if (!onRoot(context)) partialOnly.push({ node: call, what: "a contribution inside a guarded or reacting action", local: true });
         return { code, kind: "contribute", ...read() };
       };
       switch (kind) {
@@ -1847,9 +1859,15 @@ export function readDeviceClasses(
           }
           scheduled.add(target);
           if (kind === "DeviceClass.cancel") return { code, kind: "set", value: 0 };
-          const delay = milliseconds(call.arguments[1]);
-          if (delay < minScheduleDelay) fail(call.arguments[1], `A schedule delay must be at least ${minScheduleDelay} ms.`);
-          return { code, kind: "schedule", value: delay };
+          // A delay is a literal or a setup value of this class (an info field), whose declared minimum bounds it.
+          const field = scalarCode(call.arguments[1]);
+          const info = field === undefined ? undefined : game.fields[field - 1];
+          if (info && info.section !== "info") fail(call.arguments[1], "A schedule delay is a literal or an info field of this class.");
+          const delay = info ? info.min ?? 0 : milliseconds(call.arguments[1]);
+          if (delay < minScheduleDelay) {
+            fail(call.arguments[1], `A schedule delay must be at least ${minScheduleDelay} ms${info ? ": declare the info field's min so" : ""}.`);
+          }
+          return info ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
         }
         case "FlagField.raise": return contribution("flag", () => ({ value: 1 }));
         case "GCounterField.add": return contribution("counter", () => operand(call.arguments[0], captures));
@@ -2052,7 +2070,7 @@ export function readDeviceClasses(
         fullOnly.push({ node: merge, what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
       } else unmerged.push({ node: event, name, game, tick: !!tickNode, encounter: !!encounter });
       // Without captures an event still gets a binding of its own, which holds the physical values it reads.
-      const captures: Binding = capturesNode ? binding(capturesNode, !!encounter) : { call: event, slots: new Map() };
+      const captures: Binding = capturesNode ? binding(capturesNode, encounter) : { call: event, slots: new Map() };
       const { guards } = dependencies.get(name) ?? { guards: [] };
       const due = dueFields.get(name);
       if (encounter && due !== undefined) fail(dependency, `Event "${name}" is made when a neighbor enters or leaves; it cannot be scheduled.`);
@@ -2311,9 +2329,13 @@ export function readDeviceClasses(
       }
       return "partial";
     }
+    // The default mode plays every device in LocalPlay, which runs the `local` constructs under a full root too.
+    const refused = (item: Construct) => !item.local || reconciliation === "always";
+    const where = (item: Construct) => item.local ? 'a game with a partial root or remoteReconciliation: "never"' : "a game with a partial root";
     if (declaredRoot === "full") {
-      for (const item of partialOnly) {
-        report(item.node, 1003, `${capitalized(item.what)} needs a game with a partial root; this package declares root: "full".`, error);
+      for (const item of partialOnly.filter(refused)) {
+        report(item.node, 1003, `${capitalized(item.what)} needs ${where(item)}; this package declares root: "full"` +
+          `${item.local ? ' and remoteReconciliation: "always"' : ""}.`, error);
       }
       return "full";
     }
@@ -2325,8 +2347,8 @@ export function readDeviceClasses(
     }
     report(first.node, derivedRootCode, `This package is a game with a full root: it has ${first.what}, which a game with a partial root cannot ` +
       `have (${first.why}).`, ts.DiagnosticCategory.Message);
-    for (const item of partialOnly) {
-      report(item.node, 1003, `${capitalized(item.what)} needs a game with a partial root, but ${first.what} makes this package full-root.`, error);
+    for (const item of partialOnly.filter(refused)) {
+      report(item.node, 1003, `${capitalized(item.what)} needs ${where(item)}, but ${first.what} makes this package full-root.`, error);
     }
     return "full";
   }

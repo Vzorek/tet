@@ -10,7 +10,7 @@ import { readDeviceClasses } from "../analysis/device-class.js";
 import { neighborhoodPlan } from "../analysis/neighborhood.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems } from "../analysis/partial-frames.js";
-import type { GameModel } from "../analysis/game-model.js";
+import { InvalidDefinition, type GameModel } from "../analysis/game-model.js";
 
 // tet/docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
 
@@ -37,8 +37,8 @@ export default definePackage({ classes: [charger, player]${options} });
 `;
 }
 
-/** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
-async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
+/** The device classes of `source`, or the build's error messages (never the diagnostics themselves) and a refusal's code. */
+async function read(source: string): Promise<{ games?: GameModel[]; errors: string[]; code?: number }> {
   const dir = await mkdtemp(join(tmpdir(), "tet-bindings-"));
   try {
     const file = join(dir, "game.ts");
@@ -54,7 +54,7 @@ async function read(source: string): Promise<{ games?: GameModel[]; errors: stri
         .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
       return { games, errors };
     } catch (error) {
-      return { errors: [(error as Error).message] };
+      return { errors: [(error as Error).message], code: error instanceof InvalidDefinition ? error.code : undefined };
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
@@ -125,6 +125,23 @@ player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.cha
   // Always bound: one 6-byte id.
   assert.deepEqual([arrive.captures![0]!.count, arrive.captures![0]!.observe!.range], [1, 0]);
   assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
+});
+
+test("onLeave sees only the neighbor's id: a read of its fields is refused, a radio neighbor's or a guest's", async () => {
+  // Out of reach, the neighbor has no values to read.
+  const refused = (out: { errors: string[]; code?: number }, where: string) => assert.deepEqual([out.errors, out.code],
+    [['onLeave sees only the neighbor\'s id: read "level" in onEnter, or record the id.'], 1018], where);
+  const radio = (body: string) => read(game(`const dock = neighbor(charger);\n${body}`));
+  refused(await radio(`player.onLeave("depart", dock, player.state.charge.atLeast(dock.state.level), player.state.charge.add(1));`),
+    "in its guard");
+  refused(await radio(`player.onLeave("depart", dock, player.state.charge.add(dock.state.level));`), "in its action");
+  assert.deepEqual((await radio(`player.onLeave("depart", dock, player.state.seen.set(dock.id));
+player.onEnter("arrive", dock, player.state.charge.add(dock.state.level));`)).errors, [], "its id, and onEnter's reads");
+  refused(await read(game(`export const card = new DeviceClass("card", { state: object({
+  level: neighborhood.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+const visitor = neighbor(card);
+charger.onLeave("out", visitor, charger.state.level.set(visitor.state.level));`)
+    .replace("classes: [charger, player]", "classes: [card, charger, player]")), "a card guest's");
 });
 
 test("the build refuses what a binding cannot mean", async () => {

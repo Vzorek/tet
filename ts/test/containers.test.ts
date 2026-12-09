@@ -68,6 +68,18 @@ test("containers follow the scalar fields, packed at their element bits, and the
   assert.doesNotMatch(logic, /peek|poke|container/);
 });
 
+test("a number element is compared for equality and tested as a member of a set given as bits", async () => {
+  const { errors, logic } = await build(player(`mask: local.number({ min: 0, max: 0xffff }, 6), moves: local.stack(3, { max: 40 })`,
+    `player.registerEvent("in", all(${p}.moves.last().inBits(${p}.mask), ${p}.moves.at(0).is(3)), ${p}.score.add(1));
+player.registerEvent("out", all(${p}.moves.last().notInBits(${p}.mask), ${p}.moves.at(0).isNot(${p}.score)), ${p}.score.add(1));`));
+  assert.deepEqual(errors, []);
+  for (const line of [
+    // An element of 32 or more is in no set: JavaScript's shift would take it modulo 32.
+    "if (phase === 0) return (n.read(0, 2, 0) < 32 && ((n.read(0) >>> n.read(0, 2, 0)) & 1) === 1) && n.read(0, 1, 0) === 3;",
+    "if (phase === 0) return !(n.read(0, 2, 0) < 32 && ((n.read(0) >>> n.read(0, 2, 0)) & 1) === 1) && n.read(0, 1, 0) !== n.read(1);",
+  ]) assert.ok(logic.includes(line), `${line}\n${logic}`);
+});
+
 test("the build refuses a container element whose range reaches the empty slot, and a merge but under \"always\"", async () => {
   const full = (await build(player(`moves: local.stack(3, { bits: 4, max: 15 })`, "", `root: "partial"`))).errors;
   assert.deepEqual(full.map(item => item.code), [1005]);

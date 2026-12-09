@@ -147,11 +147,21 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_full_root)
             open_publications(static_cast<std::uint32_t>(control.run), *index);
 
-        open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
-        attach();
+        // A run that cannot open (a guest class that does not load, a journal it cannot replay) leaves no pointer to
+        // itself behind: its destructor does not run. `open_records` hands the journal one, `attach` the airtime.
+        try {
+            open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
 
-        if (m_local)
-            open_host(*index, code, own->class_index, bayou::CardStore::run_tag(control.session, control.run));
+            if (m_local)
+                open_host(*index, code, own->class_index, bayou::CardStore::run_tag(control.session, control.run));
+        } catch (...) {
+            if (m_local && m_full_root)
+                m_device.journal().use(nullptr);
+
+            throw;
+        }
+
+        attach();
 
         if (m_views)
             m_capacity = archive_warning(std::max({setup.entries.size(), control.members.size(), std::size_t{1}}) - 1,

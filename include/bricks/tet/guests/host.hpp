@@ -25,8 +25,9 @@ namespace bricks::tet::bayou {
  */
 class Host {
   public:
-    /// JS arena of one hosted class: guest logic and its device adapter are small. 12 KiB on a 32-bit board.
-    static constexpr std::size_t arena_bytes = SessionGame::arena_bytes / 2;
+    /// JS arena of one hosted class: three quarters of a session's, 18 KiB on a 32-bit board; the routing game's
+    /// truck needs 25,344 B of a 64-bit build's 36,864 (tet/docs/guests.md#memory-and-timing).
+    static constexpr std::size_t arena_bytes = SessionGame::arena_bytes * 3 / 4;
 
     /// What a visit did.
     struct Visit {
@@ -66,21 +67,31 @@ class Host {
         }
     };
 
+    /// A guest that entered, until it leaves: all its host's `onLeave` sees of it.
+    struct Leaving {
+        DeviceId card = 0;
+        std::uint32_t class_index = 0;
+    };
+
     class Own;
 
     /**
      * What a visit reads: the host's reads, with the guest a neighbor of class `class_index` whose values are its
      * state's. A binding of the guest's class binds the guest; for the guest, one of the host's class, `host_class`,
      * binds the host `host`, whose values are its play's (`Own::value`); any other reads the host's neighbors.
-     * Aggregates do not count the guest.
+     * Aggregates do not count the guest. Leaving, the guest has no state: it reads as absent, as the build lets no
+     * `onLeave` read it.
      */
     class Visiting final : public Reads {
       public:
         Visiting(const Reads& host_reads, DeviceId guest, std::uint32_t class_index, const SessionGame& game,
                  const SessionGame::State& state, const Own* host_play = nullptr, DeviceId host = 0,
                  std::uint32_t host_class = 0)
-            : m_host(host_reads), m_guest(guest), m_class(class_index), m_game(game), m_state(state), m_play(host_play),
-              m_visited(host), m_visited_class(host_class) {}
+            : m_host(host_reads), m_guest(guest), m_class(class_index), m_game(&game), m_state(&state),
+              m_play(host_play), m_visited(host), m_visited_class(host_class) {}
+
+        Visiting(const Reads& host_reads, const Leaving& guest)
+            : m_host(host_reads), m_guest(guest.card), m_class(guest.class_index) {}
 
         /// Field `code` of `state`, a state of `game`, or `absent` if `game` has no such field.
         static std::uint64_t value(const SessionGame& game, const SessionGame::State& state, std::uint32_t code,
@@ -130,11 +141,11 @@ class Host {
         const Reads& m_host;
         DeviceId m_guest;
         std::uint32_t m_class;
-        const SessionGame& m_game;
-        const SessionGame::State& m_state;
-        const Own* m_play;
-        DeviceId m_visited;
-        std::uint32_t m_visited_class;
+        const SessionGame* m_game = nullptr;
+        const SessionGame::State* m_state = nullptr;
+        const Own* m_play = nullptr;
+        DeviceId m_visited = 0;
+        std::uint32_t m_visited_class = 0;
     };
 
     /// The guest of a visit, which a transaction with its host changes: its class, id and reads, what the host reads
@@ -222,8 +233,8 @@ class Host {
         /// the visit; true once durable.
         virtual bool journal(const Visit& visit, std::uint64_t now) = 0;
 
-        /// The guest of `visit`, the last committed one, left: the host's `onLeave`, reading the card as `visit` left it.
-        virtual void leave(const Visit& visit, DeviceTime time) = 0;
+        /// `guest`, of the last committed visit, left: the host's `onLeave`, which sees only its id.
+        virtual void leave(const Leaving& guest, DeviceTime time) = 0;
     };
 
     /**
@@ -329,7 +340,7 @@ class Host {
         result.slot = next;
         result.number = next.events;
         result.journaled = own.journal(result, time.now);
-        m_guest = result;
+        m_guest = Leaving{.card = result.card_id, .class_index = class_index};
         return result;
     }
 
@@ -357,7 +368,7 @@ class Host {
     std::span<const tet::Setup::Card> m_cards;
     std::uint32_t m_default = 0; ///< The class a card gets that no card row names; 0: none.
     std::vector<Hosted> m_classes;
-    std::optional<Visit> m_guest; ///< The last committed visit, until its guest leaves.
+    std::optional<Leaving> m_guest; ///< The guest of the last committed visit, until it leaves.
 
     static Visit::Outcome outcome(CardStore::Commit commit) {
         switch (commit) {
@@ -544,7 +555,7 @@ class Host {
 
 inline std::uint64_t Host::Visiting::neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const {
     if (owner == m_guest)
-        return value(m_game, m_state, code, absent);
+        return m_game ? value(*m_game, *m_state, code, absent) : absent;
 
     return m_play && owner == m_visited ? m_play->value(code, absent) : m_host.neighbor_value(owner, code, absent);
 }

@@ -32,8 +32,13 @@ class DeviceView {
     /// `observe.global`, environment values and when the run ran in the should view.
     DeviceView(Game& game, std::uint32_t run, DeviceId owner, const Replay::Committed& committed,
                const bayou::SetupContext& setup = {}, std::span<const bayou::SetupEntry> external = {})
+        : DeviceView(game, run, owner, committed, game.initial(setup, external)) {}
+
+    /// The views of a device that starts at `start`: a guest, whose card the root first sees in a visit, after its
+    /// setup row (which the root does not resolve for cards) gave its first values.
+    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const Replay::Committed& committed, const State& start)
         : m_replay(game, run, owner, m_ignored, m_values), m_judge(game, run, owner, m_ignored, m_values, &committed),
-          m_actual{.state = game.initial(setup, external)}, m_should(m_actual) {
+          m_actual{.state = start}, m_should(m_actual) {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
     }

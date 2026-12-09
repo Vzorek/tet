@@ -147,6 +147,28 @@ player.registerEvent("ring", pins, due(), ring, ring);
   assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
 player.registerEvent("ring", all(due(), due()), ring, ring);
 `), /An event uses due\(\) at most once/);
+  const imports = header.split("\n")[0] + "\n";
+  // A delay may be a setup value, an info field whose declared minimum is at least a second, and no other field.
+  const timed = (min: number, delay: string) => `const timer = new DeviceClass("timer", {
+  info: object({ wait: local.number({ min: ${min}, max: 60000 }, 5000) }),
+  state: object({ rings: local.number({ min: 0, max: 9 }, 0) }),
+});
+timer.registerEvent("arm", timer.state.rings.atLeast(0), timer.schedule("ring", ${delay}));
+timer.registerEvent("ring", due(), timer.state.rings.add(1));
+export default definePackage({ root: "full", classes: [timer] });
+`;
+  await scratch(`${imports}${timed(1000, "timer.info.wait")}`, async (project, dir) => {
+    const runtime = await buildGame(project, join(dir, "runtime"));
+    assert.deepEqual(errors(runtime.diagnostics), []);
+    const logic = await readFile(join(dir, "runtime", "class-1.js"), "utf8");
+    assert.match(logic, /n\.set\(2, n\.eventTime\(\)\); n\.add\(2, n\.read\(0\)\);/);
+  });
+  for (const [min, delay, error] of [[999, "timer.info.wait", /at least 1000 ms: declare the info field's min so/],
+    [1000, "timer.state.rings", /A schedule delay is a literal or an info field of this class/]] as const) {
+    await scratch(`${imports}${timed(min, delay)}`, async (project, dir) => {
+      assert.match(errors((await buildGame(project, join(dir, "out"))).diagnostics).join("\n"), error);
+    });
+  }
   // A self-scheduling event and a cancel build.
   await scratch(`${header}player.registerEvent("tick", due(), sequence(ring, player.schedule("tick", seconds(1))), ring);
 player.registerEvent("stop", player.state.rings.atLeast(0), player.cancel("tick"), ring);

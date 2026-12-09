@@ -243,14 +243,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /// Plays this device's `onLeave` for the guest's class.
-    void leave(const bayou::Host::Visit& guest, bayou::DeviceTime time) override {
-        const auto code = m_game.trigger(Game::Encounter::Leave, guest.class_id - 1);
+    void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
+        const auto code = m_game.trigger(Game::Encounter::Leave, guest.class_index);
         Live live(m_interactions, time);
-        const bayou::Host::Visiting reads(live, guest.card_id, guest.class_id - 1, *guest.game, guest.slot.state);
+        const bayou::Host::Visiting reads(live, guest);
         std::optional<Game::Call> call;
 
         try {
-            call = code ? m_game.encounter(*code, guest.card_id, m_state, time.game, reads, m_values) : std::nullopt;
+            call = code ? m_game.encounter(*code, guest.card, m_state, time.game, reads, m_values) : std::nullopt;
         } catch (const std::runtime_error&) {
             return; // A failed poll: refused, like a false guard.
         }

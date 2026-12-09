@@ -2,6 +2,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/partial/local_records.hpp"
+#include "bricks/tet/partial/root_views.hpp"
 #include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -136,7 +137,7 @@ class Lost final : public bayou::Host::Own {
         return false;
     }
 
-    void leave(const bayou::Host::Visit&, bayou::DeviceTime) override {}
+    void leave(const bayou::Host::Leaving&, bayou::DeviceTime) override {}
 
   private:
     struct Unheard final : bayou::Reads {
@@ -697,8 +698,8 @@ void missed_timeline_events(Field& field) {
 /**
  * The box owns a visit: its `onEnter` reads the truck's cargo before the event, journaled as the box's `E` with what
  * it read, so the root's view of the box and the box's replay after a reboot match its state. The box's `onLeave` runs
- * at the first poll after its reader empties, reading the cargo the visit left on the card; before the next visit if
- * the reader never empties; and only once the run resumes if it empties while paused.
+ * at the first poll after its reader empties, seeing only the truck's id; before the next visit if the reader never
+ * empties; and only once the run resumes if it empties while paused.
  */
 void the_host_enters_and_leaves(Field& field) {
     auto& reader = field.a().hardware();
@@ -715,7 +716,7 @@ void the_host_enters_and_leaves(Field& field) {
 
     reader._guest.reset();
     field.run(field._now + 100);
-    require(box(field.a(), Box::undocked) == undocked + 1 && box(field.a(), Box::seen) == 2);
+    require(box(field.a(), Box::undocked) == undocked + 1 && box(field.a(), Box::seen) == 0);
 
     // The reader never reports empty: the truck leaves before it enters again.
     reader._guest = tet::GuestType::Card;
@@ -732,7 +733,7 @@ void the_host_enters_and_leaves(Field& field) {
     require(box(field.a(), Box::undocked) == undocked + 2);
     field.root().start(field._now);
     field.run(field._now + 2000);
-    require(box(field.a(), Box::undocked) == undocked + 3 && box(field.a(), Box::seen) == 2);
+    require(box(field.a(), Box::undocked) == undocked + 3 && box(field.a(), Box::seen) == 4);
 
     field.settle();
     const auto state = field.a().partial()->local()->state();
@@ -932,6 +933,93 @@ void done_ends_with_a_hard_error(Field& field) {
     field.a().tick(field._now);
     require(!reader._error && reader._shown && !reader._shown->ends_with(" done"));
     reader._guest.reset();
+}
+
+/**
+ * A guest class that does not load in its host's arena fails the run's opening on the host, which stops with a hard
+ * error and keeps polling: the failed run left no airtime source or journal pointer to itself behind (it crashed the
+ * host's next poll; tet/docs/guests.md#memory-and-timing). The truck's logic holds a large array as it loads.
+ */
+void oversized_guest_class(const std::string& packages) {
+    auto spec = tet::test::decode_spec(tet::test::read_package(packages, "trucks"));
+    spec.name = "trucks-oversized";
+    spec.classes[truck_class].logic =
+        "var pad = []; for (var i = 0; i < 20000; ++i) pad.push({ i: i });\n" + spec.classes[truck_class].logic;
+    const auto bytes = tet::test::encode_package(spec);
+    Flash root_flash, a_flash;
+    std::uint64_t now = 0, nonce = 7;
+    tet::test::Node root(root_flash.storage(), root_mac, "laptop", "office", tet::bayou::link_datagram_bytes, true,
+                         [&nonce] { return ++nonce; }, tet::RootType::Full);
+    tet::test::Node a(a_flash.storage(), a_mac, "reader", "box", tet::bayou::link_datagram_bytes, false,
+                      [] { return a_mac; }, tet::RootType::Full);
+    tet::test::wire(root, [&](const auto& packet) { a.receive(root_mac, packet, now); });
+    tet::test::wire(a, [&](const auto& packet) { root.receive(a_mac, packet, now); });
+    const tet::Setup setup{.name = "oversized", .revision = 1, .game = spec.name, .entries = {}};
+    const auto id = root.library().put(tet::encode(setup));
+    root.library().put(bytes);
+    a.library().put(bytes);
+    a.library().put(tet::encode(setup));
+    const auto session = root.create_session(id, now);
+    require(session != 0);
+    a.library().put(root.library().read(session));
+
+    for (; now < 5000; now += 100) {
+        root.poll(now);
+        a.poll(now);
+    }
+
+    require(a.status() == tet::test::Node::Status::Failed && a.error() == tet::Error::Package &&
+            a.problem().find("out of memory") != std::string::npos);
+
+    for (; now < 10'000; now += 100) {
+        root.poll(now);
+        a.poll(now);
+    }
+
+    require(a.status() == tet::test::Node::Status::Failed);
+}
+
+/**
+ * A full root's view of a card starts at the state its first `V` carries: the root does not resolve a card's setup
+ * row, and the routing game's truck, whose `colour` is a setup key with no default, has no initial state without one.
+ * Its view was once built from that, which threw and marked the host broken (tet/docs/guests.md#root-view).
+ */
+void card_view_starts_at_its_first_visit(const std::string& packages) {
+    const auto bytes = tet::test::read_package(packages, "routing");
+    const auto index = tet::decode_package_index(bytes);
+    const tet::PackageCode code = [&bytes](tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    const auto load = [&](std::size_t at) {
+        return bayou::load_class<bayou::SessionGame>(index, code, at, index.adapter_range(at, "generic"),
+                                                     bayou::SessionGame::arena_bytes);
+    };
+    const auto organizer = *index.find_class("organizer");
+    const auto truck = *index.find_class("truck");
+    bool refused = false;
+
+    try {
+        load(truck)->initial({});
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused);
+
+    // The host is listed as the organizer: the class of a `V`'s sender does not matter.
+    tet::partial::RootViews views(1, load, {}, {});
+    views.add(a_mac, 1, organizer, {});
+    std::array<std::uint8_t, bayou::SessionGame::State{}.size()> state{};
+    state[0] = 2; // A blue truck, its first visit logged.
+    const tet::partial::LocalRecords::Visit visit{
+        .card = 0x0123'4567'89ab, .class_index = static_cast<std::uint8_t>(truck), .number = 1, .state =
+            std::span(state).first(load(truck)->state_bytes())};
+    tet::partial::LocalRecords::Bytes buffer{};
+    const auto record = tet::partial::LocalRecords::encode(visit, buffer);
+    views.admit({.device = a_mac, .record = record});
+    require(views.device(a_mac)->broken.empty());
+    const auto* card = views.device(visit.card);
+    require(card && card->class_index == truck && card->admitted == 1 && card->view->actual() == state);
 }
 
 /// What a host holds for guest classes besides its own session, measured on the build machine.
@@ -1166,18 +1254,18 @@ std::vector<std::uint64_t> list(Field& field, std::uint64_t mac, std::uint8_t of
  * Under "always" the card moves
  * A, B, A, A with its state; each box's `onEnter` and `onLeave` are events of its own history, which the root commits:
  * its view of the box matches the box's. The truck's `inspect` reads the box's `seen` as its `onEnter` left it. A dock
- * the box refuses, past two, is not made, as a refused event of its history, and the visit still commits. The root keeps
- * no view of the card. The box's ring and stack note
- * the cargo of each truck that docked and left, are committed at the root with the rest of its state, and a reboot
- * replays them.
+ * the box refuses, past two, is not made, as a refused event of its history, and the visit still commits. The root
+ * keeps no view of the card. The box's ring and stack
+ * note the cargo of each truck that docked and the box's count as each left, are committed at the root with the rest of
+ * its state, and a reboot replays them.
  */
 void guests_under_always(Field& field) {
     FakeCard card(2000);
     auto visit = field.visit(field.a(), card, "load");
     require(visit.outcome == Outcome::Committed && visit.number == 1 && visit.journaled);
     require(box(field, a_mac, AlwaysBox::docked) == 1 && box(field, a_mac, AlwaysBox::seen) == 0);
-    field.run(field._now + 100); // The reader is empty: A's `onLeave` notes the cargo the card left with.
-    require(box(field, a_mac, AlwaysBox::undocked) == 1 && box(field, a_mac, AlwaysBox::seen) == 2);
+    field.run(field._now + 100); // The reader is empty: A's `onLeave` notes how many trucks left before.
+    require(box(field, a_mac, AlwaysBox::undocked) == 1 && box(field, a_mac, AlwaysBox::seen) == 0);
 
     visit = field.visit(field.b(), card, "load");
     require(visit.number == 2 && visit.slot.state[AlwaysTruck::cargo] == 4);
@@ -1199,7 +1287,7 @@ void guests_under_always(Field& field) {
     require(box(field, a_mac, AlwaysBox::docked, true) == 2);
     require(box(field, a_mac, AlwaysBox::undocked, true) == 3 && box(field, b_mac, AlwaysBox::docked, true) == 1);
     require(list(field, a_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{0, 4});
-    require(list(field, a_mac, AlwaysBox::leaves, true) == std::vector<std::uint64_t>{2, 4, 2});
+    require(list(field, a_mac, AlwaysBox::leaves, true) == std::vector<std::uint64_t>{0, 1, 2});
     require(list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
     require(field.root().partial() == nullptr);
     require(std::ranges::none_of(field.root().device().state().members,
@@ -1271,6 +1359,8 @@ int main(int argc, char** argv) {
     setup_card_rows(packages);
     card_store_checks_cards(packages);
     host_memory(packages);
+    oversized_guest_class(packages);
+    card_view_starts_at_its_first_visit(packages);
     {
         Field field(packages, "trucks", tet::RootType::Full);
         card_moves_between_hosts(field);

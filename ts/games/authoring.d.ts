@@ -172,8 +172,9 @@ export type NeighborState<C> = C extends { readonly state: infer H } ? {
 } : never;
 /**
  * One neighbor of class `C` in an event, a capture binding (`neighbor`). In an `onEnter` or `onLeave` event it is the
- * neighbor that entered or left; in any other event the nearest that matches when the event is made. The event records
- * its owner id (0 when none matched) and each advertised value it reads; replay reads them from the record.
+ * neighbor that entered or left (an `onLeave` reads only its `id`); in any other event the nearest that matches when
+ * the event is made. The event records its owner id (0 when none matched) and each advertised value it reads; replay
+ * reads them from the record.
  */
 export interface Neighbor<C> extends CaptureBinding {
   readonly [neighborBrand]: C;
@@ -363,7 +364,16 @@ export interface DeviceField<S extends FieldScope = FieldScope> extends Readable
  * A container element as a rule reads it, tested as a number or device field is: past the container's size the guard
  * is false and an action fails.
  */
-type ElementOf<T> = T extends DeviceId ? Pick<DeviceField, "is" | "isNot"> & Captured<DeviceId> : ReadableU32Field & Captured<number>;
+type ElementOf<T> = T extends DeviceId ? Pick<DeviceField, "is" | "isNot"> & Captured<DeviceId> : ElementValue;
+/** A number element: tested as a number field is, or as a member of a set of numbers below 32 given as bits. */
+export interface ElementValue extends ReadableU32Field, Captured<number> {
+  is(value: U32PredicateOperand): Predicate;
+  isNot(value: U32PredicateOperand): Predicate;
+  /** Holds when bit `value` of `mask` is 1, the element one of the numbers `mask` lists; never for an element of 32 or more. */
+  inBits(mask: U32PredicateOperand): Predicate;
+  /** Holds when bit `value` of `mask` is 0; always for an element of 32 or more. */
+  notInBits(mask: U32PredicateOperand): Predicate;
+}
 type ElementOperand<T> = T extends DeviceId ? DeviceIdOperand : U32Operand;
 /** Elements packed from index 0: the size counts them up to the first empty slot (tet/docs/state-layout.md#containers). */
 export interface ContainerField<T> extends Scoped<"local"> {
@@ -901,9 +911,10 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   /**
    * Schedule this class's event `event` (whose guard uses `due()`) at this event's recorded game time plus
    * `delay` ms. One time is pending per scheduled event: scheduling again replaces it. An event may schedule
-   * itself, which makes a periodic flow. `delay` is a build-time constant of at least one second.
+   * itself, which makes a periodic flow. `delay` is a build-time constant of at least one second, or an info field
+   * of this class (a setup value, such as a process's duration) declared with a `min` of at least one second.
    */
-  schedule(event: string, delay: number): Action;
+  schedule(event: string, delay: number | ReadableU32Field): Action;
   /**
    * An event the runtime makes when a neighbor matching `binding` enters this device's neighborhood: is first heard, or
    * heard again after leaving, and is within the binding's range with values that pass its `where` (or later comes within
@@ -917,8 +928,9 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /**
    * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
-   * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, with the values it advertised
-   * last. Owned as `onEnter` is; a guest class has none.
+   * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, of which it sees only the id:
+   * the build refuses `binding.state` here (GAME1018).
+   * Owned as `onEnter` is; a guest class has none.
    */
   onLeave(event: string, binding: Neighbor<any>, action: Action): void;
   onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;

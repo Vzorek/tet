@@ -19,7 +19,7 @@ export const box = new DeviceClass("box", {
     undocked: local.number({ min: 0, max: 1000000 }, 0),
     seen: neighborhood.number({ min: 0, max: 20 }, 0), // the cargo of the last truck that entered, which a truck reads
     docks: local.ring(4, { max: 20 }), // the cargo of the last four trucks that entered
-    leaves: local.stack(4, { max: 20 }), // the cargo of the first four trucks that left
+    leaves: local.stack(4, { max: 20 }), // the box's undocked count as each of the first four trucks left
   }),
 });
 box.registerEvent("serve", box.state.served.atLeast(0), box.state.served.add(1), box.state.served.add(1));
@@ -55,7 +55,7 @@ const guest = neighbor(truck);
 box.onEnter("dock", guest, box.state.docked.atMost(1),
   sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo), box.state.docks.append(guest.state.cargo)));
 box.onLeave("undock", guest, box.state.undocked.atMost(999999),
-  sequence(box.state.undocked.add(1), box.state.seen.set(guest.state.cargo), box.state.leaves.append(guest.state.cargo)));
+  sequence(box.state.undocked.add(1), box.state.leaves.append(box.state.undocked)));
 
 export default definePackage({
   root: "full",

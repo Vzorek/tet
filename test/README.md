@@ -184,9 +184,10 @@ recovery and object validation with envelope-only fixtures. `bayou_node_tests`
 also runs a laptop root that has no device adapter for its device type and replays the
 player device's state exactly, and a scoped session whose random environment start value
 is the same for the root's own headless part, the loaded classes it replays the players with, and both player devices.
-`routing_game_tests` plays a short round of the [routing game example](../docs/routing-game.md)
-through `Node`: four routers, trucks as device adapter card text, a crash and a win,
-with the root's replay of every router equal to the router's own state.
+`routing_game_schwi_tests` plays the v3 round of the [routing game example](../docs/routing-game.md)
+through `Node` over the Schwi radio in the default mode: sixteen routers, truck guests on
+NTAG213 cards, a crash, a refused early `finish` and a win every router shows, the twelve
+out of the root's reach too, with the root's view of every router equal to its state.
 
 Runtime tests read the `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys

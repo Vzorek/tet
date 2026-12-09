@@ -341,7 +341,8 @@ function partialGuard(predicate: Predicate): string {
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
-      : `${containerRead(predicate.code, predicate.index)} ${comparisons[predicate.test!]} ${operand(predicate)}`;
+      : predicate.test === "inBits" || predicate.test === "notInBits" ? bitTest(predicate)
+      : `${containerRead(predicate.code, predicate.index)} ${comparisons[predicate.test as keyof typeof comparisons]} ${operand(predicate)}`;
     default: return guard(predicate);
   }
 }
@@ -369,6 +370,13 @@ function guard(predicate: Predicate): string {
 
 const comparisons = { has: "", atLeast: ">=", atMost: "<=", is: "===", isNot: "!==" } as const;
 
+/** Whether bit `element` of the operand is 1 (`inBits`) or 0; no bit from 32 up is 1. */
+function bitTest(predicate: Predicate): string {
+  const element = containerRead(predicate.code, predicate.index);
+  const set = `(${element} < 32 && ((${operand(predicate)} >>> ${element}) & 1) === 1)`;
+  return predicate.test === "inBits" ? set : `!${set}`;
+}
+
 /** Container `code` (1-based): element `position`, -1 its last, none its size; read(container, op, at). */
 function containerRead(code: number, position: number | undefined): string {
   return `n.read(${code - 1}, ${position === undefined ? "0, 0" : position < 0 ? "2, 0" : `1, ${position}`})`;
@@ -390,7 +398,7 @@ function addsClamped(actions: readonly Action[]): boolean {
 
 function statement(action: Action): string {
   // The runtime's add fails the action past u32, so a schedule beyond the clock never takes effect.
-  if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${action.value});`;
+  if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${operand(action)});`;
   if (containerActions.includes(action.kind)) return partialStatement(action);
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
