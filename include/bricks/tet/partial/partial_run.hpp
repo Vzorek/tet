@@ -135,6 +135,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const auto plan = carrier_plan(*index, own->class_index, m_resident.device_type);
         m_full_root = index->required_root == RootType::Full;
         m_setup = setup;
+        m_keys = index->keys;
 
         for (const auto& type : index->classes)
             m_guests.push_back(type.guest.has_value());
@@ -164,8 +165,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         attach();
 
         if (m_views)
-            m_capacity = archive_warning(std::max({setup.entries.size(), control.members.size(), std::size_t{1}}) - 1,
-                                         index->expected_hours);
+            m_capacity = archive_warning(
+                std::max({static_cast<std::size_t>(std::ranges::count_if(setup.rows, &Setup::Row::device)),
+                          control.members.size(), std::size_t{1}}) -
+                    1,
+                index->expected_hours);
     }
 
     ~BasicPartialRun() override {
@@ -276,8 +280,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
-        return m_game->render(m_local ? m_local->state() : m_root->state(), !m_device.active(), time(local_ms), guest,
-                              reason);
+        if (!m_local)
+            return m_game->render(m_root->state(), !m_device.active(), time(local_ms), guest, reason);
+
+        // The adapter reads the environment's LVars as this device heard them.
+        const Interactions::Live reads(m_local->interactions(), time(local_ms));
+        return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
     }
 
     std::span<const std::uint8_t> view() const noexcept override {
@@ -507,6 +515,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     Exchange m_exchange{m_local};
     bool m_full_root = false; ///< A game with a full root in the default mode.
     Setup m_setup;
+    std::vector<PackageIndex::Key> m_keys; ///< The package's setup keys, for `setup_row`.
     std::unique_ptr<bayou::Host> m_host; ///< The guest classes this device hosts, reading `m_setup`'s card rows.
     std::vector<bool> m_guests;          ///< By class index: a guest class, which no resident plays.
     RecordUplink m_records;
@@ -614,7 +623,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_run = run;
         m_class_index = own;
 
-        const auto row = setup_row(setup, m_resident.mac);
+        const auto row = setup_row(m_resident.mac);
         std::vector<bayou::SetupEntry> external;
 
         for (const auto& value : session.environment)
@@ -735,8 +744,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /// The guest classes this device's class hosts, with their device adapters for its device type.
     void open_host(const PackageIndex& index, const PackageCode& code, std::size_t own, std::uint32_t tag) {
-        auto host = std::make_unique<bayou::Host>(index, code, own, m_resident.device_type, tag, m_resident.mac,
-                                                  m_setup.cards);
+        auto host =
+            std::make_unique<bayou::Host>(index, code, own, m_resident.device_type, tag, m_resident.mac, &m_setup);
 
         if (!host->empty())
             m_host = std::move(host);
@@ -771,7 +780,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         // A device's initial state, for `conserved`, from the setup as it joined (`join_members`).
         auto initial = [this, run, external](const Invariants::Device& device) {
-            const auto row = setup_row(m_setup, device.id);
+            const auto row = setup_row(device.id);
             return device.game->initial({.mac = id_bytes(device.id), .run_seed = run, .row = row}, external);
         };
 
@@ -851,16 +860,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                " h; a full journal stops the run";
     }
 
-    /// The values `setup` holds for device `mac`.
-    static std::vector<bayou::SetupEntry> setup_row(const Setup& setup, DeviceId mac) {
-        std::vector<bayou::SetupEntry> out;
-
-        if (const auto* entry = setup.find(mac)) {
-            for (const auto& value : entry->values)
-                out.push_back({.key = value.key, .value = value.value});
-        }
-
-        return out;
+    /// The setup values of member `mac`, from the row it joined with.
+    std::vector<bayou::SetupEntry> setup_row(DeviceId mac) const {
+        const auto* member = m_device.state().member(mac);
+        return setup_entries(m_keys, m_setup, member ? m_setup.row(member->row) : nullptr);
     }
 
     /**
@@ -888,7 +891,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 continue;
             }
 
-            const auto& device = m_views->add(member.id, owner, member.class_index, setup_row(m_setup, member.id));
+            const auto& device = m_views->add(member.id, owner, member.class_index, setup_row(member.id));
             m_publications.add({.owner = owner,
                                 .values = device.values.get(),
                                 .fields = bayou::PublicationTraffic::globals(m_views->class_game(member.class_index)),

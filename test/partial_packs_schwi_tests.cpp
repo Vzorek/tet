@@ -137,7 +137,7 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "partial-packs", .revision = 1, .game = index.name, .entries = {}};
+        const tet::Setup plan{.name = "partial-packs", .revision = 1, .game = index.name};
 
         for (std::size_t i = 0; i < count; ++i)
             node(i).library().put(package);

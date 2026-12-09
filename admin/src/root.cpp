@@ -304,7 +304,7 @@ RootResult RootProxy::execute(std::string_view form) {
                 package = package_json(index, bytes);
             } else {
                 auto setup = tet::decode_setup(bytes);
-                if (setup.entries.empty())
+                if (std::none_of(setup.rows.begin(), setup.rows.end(), [](const auto& row) { return row.device(); }))
                     throw std::invalid_argument("Setup has no devices");
             }
         }

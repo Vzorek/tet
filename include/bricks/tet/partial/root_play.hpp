@@ -205,6 +205,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
         try {
             call = m_game.input(event, m_state, time, reads, m_values);
+
+            if (call)
+                call = first_arm(*call, reads, time.game);
         } catch (const std::runtime_error&) {
             return Result::Refused;
         }
@@ -221,7 +224,11 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             return Result::Full;
 
         Live reads(*this);
-        const auto call = m_game.due(m_state, time.game, reads, m_values);
+        auto call = m_game.due(m_state, time.game, reads, m_values);
+
+        if (call)
+            call = first_arm(*call, reads, time.game);
+
         return call ? event_record(*call) : Result::Ignored;
     }
 
@@ -538,6 +545,22 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 .epoch = m_run,
                 .origin_identity = owner,
                 .owner_identity = owner};
+    }
+
+    /// Of the arms of a branched root event, the first whose guard holds on the root's state; the first arm if none.
+    std::optional<Game::Call> first_arm(const Game::Call& call, const bayou::Reads& reads, std::uint32_t game_time) {
+        struct Quiet final : bayou::Effects {
+            void request(std::uint32_t, std::span<const std::uint8_t>) override {}
+            void push_timeline_event(std::uint32_t, std::span<const std::uint8_t>) override {}
+            void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
+        };
+
+        return m_game.first_arm(call, m_state, game_time, reads, m_values, [&](const Game::Call& arm) {
+            auto probe = m_state;
+            Quiet quiet;
+            return m_game.execute(probe, arm, context(m_owner, m_events + 1), reads, quiet, Game::Phases::Guard) ==
+                   Game::Outcome::Applied;
+        });
     }
 
     Result event_record(const Game::Call& call) {

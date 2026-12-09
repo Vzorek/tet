@@ -190,9 +190,10 @@ class FullRun final : public Run {
     std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
                                       RenderReason reason) override {
         if (m_root)
-            return m_game->has_renderer() ? std::optional(m_game->render(m_root->state(), !m_device.active(),
-                                                                         device_time(local_ms), guest, reason))
-                                          : std::nullopt;
+            return m_game->has_renderer()
+                       ? std::optional(m_game->render(m_root->state(), !m_device.active(), device_time(local_ms), guest,
+                                                      reason, m_live.get()))
+                       : std::nullopt;
 
         return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest, reason) : std::nullopt;
     }
@@ -387,37 +388,34 @@ class FullRun final : public Run {
         }
 
         /// The `onEnter` for `guest`, kept for `journal`, its result on the history's view kept for the guest's reads
-        /// (`value`). If the root refuses it at commit, it does nothing.
+        /// (`value`): of its arms, in order, the first the history would take. If the root refuses it at commit, it
+        /// does nothing.
         bool enter(bayou::Host::Guest& guest, bayou::DeviceTime time) override {
             auto& game = *m_run.m_game;
             const auto& view = m_run.m_local->replica().view();
-            const auto code = game.trigger(bayou::SessionGame::Encounter::Enter, guest.class_index);
-            std::optional<bayou::SessionGame::Payload> payload;
 
-            try {
-                payload = code ? game.encounter(*code, guest.card, view, time.game, guest.host_reads) : std::nullopt;
-            } catch (const std::runtime_error&) {
-                return false; // A failed poll: not made.
+            for (const auto& trigger : game.triggers()) {
+                if (trigger.kind != bayou::SessionGame::Encounter::Enter ||
+                    trigger.query.class_index != guest.class_index)
+                    continue;
+
+                std::optional<bayou::SessionGame::Payload> payload;
+
+                try {
+                    payload = game.encounter(trigger.code, guest.card, view, time.game, guest.host_reads);
+                } catch (const std::runtime_error&) {
+                    continue; // A failed poll: not made.
+                }
+
+                // Refused like any of its events, which the history rejects at submission when their guard fails.
+                if (!payload || !m_run.admits(*payload, time, m_entered))
+                    continue;
+
+                m_enter = Entered{.payload = *payload, .game_time = time.game};
+                return true;
             }
 
-            if (!payload)
-                return false;
-
-            const auto owner = static_cast<DeviceId>(m_run.m_local_owner);
-            const bayou::ExecutionContext context{.epoch = static_cast<std::uint32_t>(m_run.m_device.state().run),
-                                                  .origin_identity = owner,
-                                                  .owner_identity = game.owner_scoped() ? owner : 0};
-            const auto recorded = game.record(*payload, time.game, m_run.m_device.time(time.now));
-            auto app = game.application();
-            m_entered = view;
-
-            // Refused like any of its events, which the history rejects at submission when their guard fails.
-            if (!app.check(m_entered, recorded, context))
-                return false;
-
-            app.apply(m_entered, recorded, context);
-            m_enter = Entered{.payload = *payload, .game_time = time.game};
-            return true;
+            return false;
         }
 
         /// Submits the kept `onEnter`; the guest is then in this host's neighborhood until `leave`.
@@ -430,22 +428,30 @@ class FullRun final : public Run {
                    bayou::Result::Applied;
         }
 
-        /// Submits the `onLeave` for the guest's class to this host's history.
+        /// Submits the `onLeave` for the guest's class to this host's history: of its arms, in order, the first the
+        /// history would take.
         void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
             auto& game = *m_run.m_game;
-            const auto code = game.trigger(bayou::SessionGame::Encounter::Leave, guest.class_index);
             m_run.live(time);
             const bayou::Host::Visiting reads(*m_run.m_live, guest);
 
-            try {
-                const auto payload =
-                    code ? game.encounter(*code, guest.card, m_run.m_local->replica().view(), time.game, reads)
-                         : std::nullopt;
+            for (const auto& trigger : game.triggers()) {
+                if (trigger.kind != bayou::SessionGame::Encounter::Leave ||
+                    trigger.query.class_index != guest.class_index)
+                    continue;
 
-                if (payload)
-                    m_run.m_local->submit(*payload, m_run.m_device.time(time.now), time.game);
-            } catch (const std::runtime_error&) {
-                // A failed poll: not made.
+                try {
+                    const auto payload =
+                        game.encounter(trigger.code, guest.card, m_run.m_local->replica().view(), time.game, reads);
+                    bayou::SessionGame::State after;
+
+                    if (payload && m_run.admits(*payload, time, after)) {
+                        m_run.m_local->submit(*payload, m_run.m_device.time(time.now), time.game);
+                        return;
+                    }
+                } catch (const std::runtime_error&) {
+                    // A failed poll: not made.
+                }
             }
         }
 
@@ -506,6 +512,7 @@ class FullRun final : public Run {
     std::vector<Airtime::Source*> m_attached;
     std::size_t m_members = 0;    ///< Members of the register added so far.
     std::optional<Setup> m_setup; ///< On a member, the setup values its histories start from.
+    std::vector<PackageIndex::Key> m_keys; ///< The package's setup keys, for `context`.
     std::uint64_t m_package = 0;  ///< On a member, the game's version id.
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
     /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
@@ -737,6 +744,7 @@ class FullRun final : public Run {
 
         load_games(session, control, index);
         m_setup = setup;
+        m_keys = index.keys;
         m_package = session.game;
         m_discard = discard_paused(index);
 
@@ -779,11 +787,13 @@ class FullRun final : public Run {
         auto& game = own ? *m_game : m_classes->at(class_id);
         std::vector<bayou::SetupEntry> row;
         const bayou::OwnerSessionConfig config{
-            .epoch = {.epoch = static_cast<std::uint32_t>(m_device.state().run), .members = {1, owner_id}, .authority = 0},
+            .epoch = {.epoch = static_cast<std::uint32_t>(m_device.state().run),
+                      .members = {1, owner_id},
+                      .authority = 0},
             .local = static_cast<bayou::Origin>(m_resident.is_root ? 0 : 1),
             .class_id = class_id,
             .package_id = m_package,
-            .setup = context(member.id, row),
+            .setup = context(member, row),
             .external = m_start,
             .commitment = m_services.commitment,
             // Node exposes owner-local submissions, with no pending cross-owner outbox.
@@ -839,23 +849,17 @@ class FullRun final : public Run {
         m_airtime.flood().adapt(true);
     }
 
-    /// Setup values a class resolves for device `mac` in this run, from its setup entry if it has one; `row` keeps
-    /// them.
-    bayou::SetupContext context(DeviceId mac, std::vector<bayou::SetupEntry>& row) const {
-        row.clear();
-
-        if (const auto* entry = m_setup->find(mac)) {
-            for (const auto& value : entry->values)
-                row.push_back({.key = value.key, .value = value.value});
-        }
-
-        return {.mac = id_bytes(mac), .run_seed = static_cast<std::uint32_t>(m_device.state().run), .row = row};
+    /// Setup values a class resolves for `member` in this run, from the row it joined with; `row` keeps them.
+    bayou::SetupContext context(const Member& member, std::vector<bayou::SetupEntry>& row) const {
+        row = setup_entries(m_keys, *m_setup, m_setup->row(member.row));
+        return {.mac = id_bytes(member.id), .run_seed = static_cast<std::uint32_t>(m_device.state().run), .row = row};
     }
 
     /// Root: the root class's play, replayed from the device journal, and the timeline events it serves.
     void open_root_class(std::uint32_t run) {
         std::vector<bayou::SetupEntry> row;
-        const auto setup = context(m_resident.mac, row);
+        const auto* own = m_device.state().member(m_resident.mac);
+        const auto setup = context(own ? *own : Member{.id = m_resident.mac}, row);
 
         m_slots = partial::lvar_slots(*m_game);
         m_carrier = std::make_unique<partial::StateCarrier>(m_resident.random, m_directory, m_slots,
@@ -911,9 +915,9 @@ class FullRun final : public Run {
         m_interactions->sensors = &m_sensors;
         m_interactions->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
         m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
-        auto host = std::make_unique<bayou::Host>(index, m_library.package_code(m_package), own_class,
-                                                  m_resident.device_type, bayou::CardStore::run_tag(control.session, control.run),
-                                                  m_resident.mac, m_setup->cards);
+        auto host = std::make_unique<bayou::Host>(
+            index, m_library.package_code(m_package), own_class, m_resident.device_type,
+            bayou::CardStore::run_tag(control.session, control.run), m_resident.mac, &*m_setup);
 
         if (!host->empty())
             m_host = std::move(host);
@@ -958,14 +962,42 @@ class FullRun final : public Run {
 
         live(time);
 
+        // The first arm of the binding the history would take runs, and no other.
         for (const auto& change : m_interactions->meet(local_ms, resumed)) {
-            try {
-                if (const auto payload =
-                        m_game->encounter(change.code, change.owner, m_local->replica().view(), time.game, *m_live))
-                    m_local->submit(*payload, now, time.game);
-            } catch (const std::runtime_error&) {
+            for (const auto code : change.codes) {
+                try {
+                    const auto payload =
+                        m_game->encounter(code, change.owner, m_local->replica().view(), time.game, *m_live);
+                    bayou::SessionGame::State after;
+
+                    if (payload && admits(*payload, time, after)) {
+                        m_local->submit(*payload, now, time.game);
+                        break;
+                    }
+                } catch (const std::runtime_error&) {
+                }
             }
         }
+    }
+
+    /**
+     * Whether this device's history would take `payload`, made at `time`, on its view, as it checks an event at
+     * submission: `after` is the view with it applied.
+     */
+    bool admits(const bayou::SessionGame::Payload& payload, bayou::DeviceTime time, bayou::SessionGame::State& after) {
+        const auto owner = static_cast<DeviceId>(m_local_owner);
+        const bayou::ExecutionContext context{.epoch = static_cast<std::uint32_t>(m_device.state().run),
+                                              .origin_identity = owner,
+                                              .owner_identity = m_game->owner_scoped() ? owner : 0};
+        const auto recorded = m_game->record(payload, time.game, m_device.time(time.now));
+        auto app = m_game->application();
+        after = m_local->replica().view();
+
+        if (!app.check(after, recorded, context))
+            return false;
+
+        app.apply(after, recorded, context);
+        return true;
     }
 
     /// One period's ticks, all due at its game time, each its own operation.
@@ -976,9 +1008,22 @@ class FullRun final : public Run {
 
         for (const auto& [at, i] : ticks) {
             try {
-                if (const auto payload = m_game->tick(m_interactions->ticks()[i].code, m_local->replica().view(),
-                                                      game_time, *m_live))
-                    m_local->submit(*payload, now, game_time);
+                auto payload =
+                    m_game->tick(m_interactions->ticks()[i].code, m_local->replica().view(), game_time, *m_live);
+
+                // Of a branched tick's arms, the first the history takes.
+                while (payload && m_local->submit(*payload, now, game_time) == bayou::Result::Invalid) {
+                    std::optional<bayou::SessionGame::Payload> made;
+
+                    for (auto next = m_game->next_arm((*payload)[0]); next && !made; next = m_game->next_arm(*next)) {
+                        made = m_game->arm(*next, *payload, m_local->replica().view(), game_time, m_live.get());
+
+                        if (made)
+                            break;
+                    }
+
+                    payload = made;
+                }
             } catch (const std::runtime_error&) {
                 // A failed poll: the firing waits for the next period.
             }

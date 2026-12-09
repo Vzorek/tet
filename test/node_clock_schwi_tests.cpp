@@ -138,10 +138,7 @@ class Field {
             connect(i);
         }
 
-        const tet::Setup setup{.name = "clock",
-                               .revision = 1,
-                               .game = tet::decode_package_index(package_bytes).name,
-                               .entries = {}};
+        const tet::Setup setup{.name = "clock", .revision = 1, .game = tet::decode_package_index(package_bytes).name};
         for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package_bytes);
             m_setup = node(i).library().put(tet::encode(setup));

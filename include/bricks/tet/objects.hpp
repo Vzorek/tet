@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,17 +25,19 @@ enum class ObjectKind : std::uint8_t {
 };
 
 /**
- * @brief A reusable lineup: a game and the setup values of the devices it lists. A device declares its class itself
- * when it joins a run (tet/docs/distribution.md#joining); one the setup does not list has no setup values. A card's
- * class and values come from the first card row that matches it (tet/docs/guests.md#provisioning).
+ * @brief A reusable lineup: a game, its game-wide values (`info`) and its rows. A row matches devices or cards by an
+ * inherent identifier and gives them a class and values (tet/docs/distribution.md#setup): a device by its MAC or its
+ * persistent name, a card by its UID or by its persistent page's colour and/or marking. A device that no row matches,
+ * or whose row names no class, plays the class it declares; a card no row matches gets its host's default.
  *
- * Wire format, little endian: 'S', str16 name, u32 revision, str16 game,
- * u16 entries x {u64 mac, values}, u16 cards x {u8 match, [6 B UID], [u8 colour], [u16 marking], str8 class, values};
- * values are u8 x {u32 key, u32 value}. A card row's match bits say which of UID (b0), colour (b1) and marking (b2)
- * follow, in that order.
+ * Wire format, little endian: 'S', str16 name, u32 revision, str16 game, values info,
+ * u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
+ * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
+ * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking.
  */
 struct Setup {
-    static constexpr std::size_t max_values = 64; ///< Per entry, as `bayou::max_setup_entries`.
+    static constexpr std::size_t max_values = 64; ///< Per row and for `info`, as `bayou::max_setup_entries`.
+    static constexpr std::size_t max_rows = 255;  ///< So that a member names its row in one byte.
 
     struct Value {
         std::uint32_t key;
@@ -43,40 +47,55 @@ struct Setup {
     };
 
     /**
-     * @brief One device's setup values.
+     * @brief A row: the class and values of the devices or cards it matches.
      */
-    struct Entry {
-        std::uint64_t mac;
-        std::vector<Value> values{};
-
-        bool operator==(const Entry&) const = default;
-    };
-
-    /**
-     * @brief A card row: the class and values of the cards it matches, by UID or by their persistent page.
-     */
-    struct Card {
-        static constexpr std::uint8_t uid_match = 1, colour_match = 2, marking_match = 4;
+    struct Row {
+        static constexpr std::uint8_t mac_match = 1, name_match = 2, uid_match = 4, colour_match = 8,
+                                      marking_match = 16;
+        static constexpr std::uint8_t device_matches = mac_match | name_match;
 
         std::uint8_t match = 0;
-        std::uint64_t uid = 0; ///< The card's id, its UID's six serial bytes.
+        std::uint64_t id = 0; ///< A device's MAC, or a card's id: its UID's six serial bytes.
+        std::string name{};   ///< A device's persistent name (tet/docs/device-linking.md).
         std::uint8_t colour = 0;
         std::uint16_t marking = 0;
-        std::string class_name{};
+        std::string class_name{}; ///< Empty in a device row: the device plays the class it declares.
         std::vector<Value> values{};
 
-        bool operator==(const Card&) const = default;
+        /// A row that matches devices, not cards.
+        bool device() const {
+            return (match & device_matches) != 0;
+        }
+
+        bool operator==(const Row&) const = default;
     };
 
     std::string name;           ///< Stable across revisions.
     std::uint32_t revision = 0; ///< Increases per revision of the same name.
     std::string game;           ///< Game name, not a version.
-    std::vector<Entry> entries;
-    std::vector<Card> cards{}; ///< In the order a host tries them, after a row naming the card's UID.
+    std::vector<Value> info{};  ///< Game-wide values, which every class reads (`game.info`).
+    std::vector<Row> rows{};    ///< In the order a host tries them for a card, after a row naming the card's UID.
 
-    const Entry* find(std::uint64_t mac) const {
-        const auto it = std::find_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.mac == mac; });
-        return it == entries.end() ? nullptr : &*it;
+    /// The row of the device with MAC `mac` and persistent name `device_name` (empty: none): one naming its MAC, else
+    /// one naming its name.
+    std::optional<std::uint8_t> device_row(std::uint64_t mac, std::string_view device_name) const {
+        const auto find = [&](auto matches) -> std::optional<std::uint8_t> {
+            const auto it = std::find_if(rows.begin(), rows.end(), matches);
+            return it == rows.end() ? std::nullopt : std::optional(static_cast<std::uint8_t>(it - rows.begin()));
+        };
+
+        if (const auto found = find([&](const Row& row) { return row.match == Row::mac_match && row.id == mac; }))
+            return found;
+
+        if (device_name.empty())
+            return std::nullopt;
+
+        return find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; });
+    }
+
+    /// Row `index`, or none for `Member::no_row` or an index past the rows.
+    const Row* row(std::uint8_t index) const {
+        return index < rows.size() ? &rows[index] : nullptr;
     }
 
     bool operator==(const Setup&) const = default;
@@ -148,29 +167,30 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
     detail::put_string(out, setup.name, 2);
     detail::put(out, setup.revision, 4);
     detail::put_string(out, setup.game, 2);
-    detail::put_count(out, setup.entries.size());
+    detail::put_setup_values(out, setup.info);
 
-    for (const auto& entry : setup.entries) {
-        detail::put(out, entry.mac, 8);
-        detail::put_setup_values(out, entry.values);
-    }
+    if (setup.rows.size() > Setup::max_rows)
+        throw std::runtime_error("setup row capacity exceeded");
 
-    detail::put_count(out, setup.cards.size());
+    detail::put_count(out, setup.rows.size());
 
-    for (const auto& card : setup.cards) {
-        detail::put(out, card.match, 1);
+    for (const auto& row : setup.rows) {
+        detail::put(out, row.match, 1);
 
-        if (card.match & Setup::Card::uid_match)
-            detail::put(out, card.uid, 6);
+        if (row.match & (Setup::Row::mac_match | Setup::Row::uid_match))
+            detail::put(out, row.id, 6);
 
-        if (card.match & Setup::Card::colour_match)
-            detail::put(out, card.colour, 1);
+        if (row.match & Setup::Row::name_match)
+            detail::put_string(out, row.name, 1);
 
-        if (card.match & Setup::Card::marking_match)
-            detail::put(out, card.marking, 2);
+        if (row.match & Setup::Row::colour_match)
+            detail::put(out, row.colour, 1);
 
-        detail::put_string(out, card.class_name, 1);
-        detail::put_setup_values(out, card.values);
+        if (row.match & Setup::Row::marking_match)
+            detail::put(out, row.marking, 2);
+
+        detail::put_string(out, row.class_name, 1);
+        detail::put_setup_values(out, row.values);
     }
 
     return out;
@@ -227,7 +247,8 @@ inline std::vector<Setup::Value> read_setup_values(Reader& in) {
 } // namespace detail
 
 /**
- * @throws std::runtime_error If the bytes are malformed or a device is listed twice.
+ * @throws std::runtime_error If the bytes are malformed or a MAC, name or UID is listed twice. Which rows make sense
+ * for the game is `validate_setup`'s to check.
  */
 inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     detail::Reader in{.bytes = bytes};
@@ -240,36 +261,42 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     out.revision = static_cast<std::uint32_t>(in.get(4));
     out.game = in.get_string(2);
 
-    const auto entry_count = in.get(2);
+    out.info = detail::read_setup_values(in);
+    const auto count = in.get(2);
 
-    for (std::uint64_t i = 0; i < entry_count; ++i) {
-        Setup::Entry entry{.mac = in.get(8), .values = {}};
-        entry.values = detail::read_setup_values(in);
+    if (count > Setup::max_rows)
+        throw std::runtime_error("setup row capacity exceeded");
 
-        if (out.find(entry.mac))
-            throw std::runtime_error("device listed twice in a setup");
+    for (std::uint64_t i = 0; i < count; ++i) {
+        using Row = Setup::Row;
+        Row row{.match = static_cast<std::uint8_t>(in.get(1))};
 
-        out.entries.push_back(std::move(entry));
-    }
+        if (row.match > 31)
+            throw std::runtime_error("invalid setup row match");
 
-    for (auto count = in.get(2); count; --count) {
-        Setup::Card card{.match = static_cast<std::uint8_t>(in.get(1))};
+        if (row.match & (Row::mac_match | Row::uid_match))
+            row.id = in.get(6);
 
-        if (card.match > 7)
-            throw std::runtime_error("invalid setup card match");
+        if (row.match & Row::name_match)
+            row.name = in.get_string(1);
 
-        if (card.match & Setup::Card::uid_match)
-            card.uid = in.get(6);
+        if (row.match & Row::colour_match)
+            row.colour = static_cast<std::uint8_t>(in.get(1));
 
-        if (card.match & Setup::Card::colour_match)
-            card.colour = static_cast<std::uint8_t>(in.get(1));
+        if (row.match & Row::marking_match)
+            row.marking = static_cast<std::uint16_t>(in.get(2));
 
-        if (card.match & Setup::Card::marking_match)
-            card.marking = static_cast<std::uint16_t>(in.get(2));
+        row.class_name = in.get_string(1);
+        row.values = detail::read_setup_values(in);
+        const auto alone = row.match == Row::mac_match || row.match == Row::name_match || row.match == Row::uid_match;
+        const auto twice = alone && std::ranges::any_of(out.rows, [&](const Row& other) {
+                               return other.match == row.match && other.id == row.id && other.name == row.name;
+                           });
 
-        card.class_name = in.get_string(1);
-        card.values = detail::read_setup_values(in);
-        out.cards.push_back(std::move(card));
+        if (twice)
+            throw std::runtime_error("identifier listed twice in a setup");
+
+        out.rows.push_back(std::move(row));
     }
 
     if (in.remaining() != 0)

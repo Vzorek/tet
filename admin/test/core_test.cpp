@@ -28,8 +28,8 @@ int main() {
          {"op=create-session&revision=0&name=x&seed=1&setup=missing",
           "op=save-setup&revision=0&id=&name=x&game=y&assignments=FFFFFFFFFFFF",
           "op=save-setup&revision=0&id=&name=x&game=y&assignments=020000000001%0A020000000001",
-          // A device declares its class itself; a row naming one is refused.
-          "op=save-setup&revision=0&id=&name=x&game=y&assignments=020000000001+scout", "op=list&op=list"})
+          // A device row names at most one class, which the device plays instead of the one it declares.
+          "op=save-setup&revision=0&id=&name=x&game=y&assignments=020000000001+scout+rider", "op=list&op=list"})
         assert(execute("", invalid).status == 400);
 
     auto dir = std::filesystem::temp_directory_path() / ("bricks-admin-test-" + std::to_string(getpid()));

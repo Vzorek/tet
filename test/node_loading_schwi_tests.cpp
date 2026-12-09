@@ -211,7 +211,7 @@ struct Games {
 };
 
 Setup lineup(const std::string& game, std::uint32_t revision) {
-    return {.name = game + "-lineup", .revision = revision, .game = game, .entries = {}};
+    return {.name = game + "-lineup", .revision = revision, .game = game};
 }
 
 void blank_residents_fetch_everything(const Games& games, double loss) {

@@ -1,10 +1,10 @@
-#include "bricks/tet/console_library.hpp"
 // RG box ESP32 display/touch firmware, based on the semaphore console.
-// One image for every board: a device plays the class it declares (`class`, kept in NVS) once it joins. Inputs, outputs
-// and root commands remain available over UART0. BoxHardware connects the native display and touch
-// to the same runtime hardware boundary (tet/docs/rg-box.md).
+// One image for every board: a device plays the class its setup row gives, else the one it declares (`class`, kept in
+// NVS), once it joins. Inputs, outputs and root commands remain available over UART0. BoxHardware connects the native
+// display and touch to the same runtime hardware boundary (tet/docs/rg-box.md).
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
+#include "bricks/tet/console_library.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
 #include "../../common/corrections_console.hpp"
@@ -517,12 +517,6 @@ class Console {
                 m_node.set_identifier(m_hardware.identifier());
             }
             printf("TET IDENTIFIER %s\n", m_hardware.identifier().c_str());
-        } else if (name == "linkDeviceByIdentifier") {
-            std::string identifier;
-            in >> identifier;
-            const auto mac = m_node.linkDeviceByIdentifier(identifier, now_ms());
-            if (!mac) throw std::runtime_error("identifier not discovered");
-            printf("TET LINK %s %012llx\n", identifier.c_str(), static_cast<unsigned long long>(*mac));
         } else if (name == "label") {
             // `label <colour> <marking>` labels each card the reader reads next; `label off` ends it.
             std::string colour;

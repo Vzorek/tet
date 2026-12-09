@@ -30,9 +30,12 @@ class Interactions {
   public:
     using Game = bayou::SessionGame;
 
-    /// A neighbor `owner` entered or left the binding of `onEnter` or `onLeave` event `code`.
+    /**
+     * A neighbor `owner` entered or left a binding: `codes` are the arms of the binding's `onEnter` or `onLeave`, in
+     * order. The first whose guard holds runs, and no other.
+     */
     struct Change {
-        std::uint32_t code = 0;
+        std::vector<std::uint32_t> codes{};
         DeviceId owner = 0;
     };
 
@@ -161,7 +164,7 @@ class Interactions {
      * The neighbors that entered or left a binding of an `onEnter` or `onLeave` event since the last call, in the order
      * found: a neighbor is in a binding while it is present, at most the binding's range away and its advertised values
      * pass the binding's `where`; a neighbor of this device's own class only if its id is higher (`owns`). Each change
-     * is reported once. Call it only while the run is active: a change during a
+     * is reported once, with every rule of its binding. Call it only while the run is active: a change during a
      * pause is found at the first call after it, so a neighbor still there is entered then and nothing fires late.
      * `resumed` says the run was paused since the last call: a neighbor in a binding that left and came back meanwhile
      * is then the same visit, not a leave and an enter.
@@ -191,7 +194,7 @@ class Interactions {
 
             for (const auto owner : left) {
                 if (trigger.kind == Game::Encounter::Leave)
-                    out.push_back({.code = trigger.code, .owner = owner});
+                    add(out, t, owner);
             }
 
             for (const auto& neighbor : table.neighbors()) {
@@ -204,7 +207,7 @@ class Interactions {
                 members.push_back({.owner = neighbor.owner, .visit = neighbor.visit});
 
                 if (trigger.kind == Game::Encounter::Enter)
-                    out.push_back({.code = trigger.code, .owner = neighbor.owner});
+                    add(out, t, neighbor.owner);
             }
         }
 
@@ -254,6 +257,36 @@ class Interactions {
     }
 
   private:
+    /// Whether triggers `a` and `b` are rules of one binding: the same kind, class, range and `where`.
+    bool same_binding(std::size_t a, std::size_t b) const {
+        const auto& x = m_triggers[a];
+        const auto& y = m_triggers[b];
+        const auto same = [](const bayou::NeighborCondition& c, const bayou::NeighborCondition& d) {
+            return c.code == d.code && c.min == d.min && c.max == d.max;
+        };
+
+        return x.kind == y.kind && x.query.class_index == y.query.class_index && x.query.range == y.query.range &&
+               std::ranges::equal(x.query.where, y.query.where, same);
+    }
+
+    /// Adds trigger `t`'s rule for `owner` to `out`: to the change of an earlier rule of its binding, if any.
+    void add(std::vector<Change>& out, std::size_t t, DeviceId owner) const {
+        const auto code = m_triggers[t].code;
+
+        for (auto& change : out) {
+            const auto first = static_cast<std::size_t>(std::ranges::find(m_triggers, change.codes.front(),
+                                                                           &Game::Trigger::code) -
+                                                        m_triggers.begin());
+
+            if (change.owner == owner && same_binding(first, t)) {
+                change.codes.push_back(code);
+                return;
+            }
+        }
+
+        out.push_back({.codes = {code}, .owner = owner});
+    }
+
     /// A neighbor in an `onEnter` or `onLeave` binding, and which time it entered.
     struct Member {
         DeviceId owner = 0;

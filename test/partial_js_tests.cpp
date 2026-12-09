@@ -440,6 +440,60 @@ void widths() {
 }
 
 /**
+ * A request rule whose action branches (tet/docs/game-build.md): after its own guard, the first of its arms whose
+ * guard holds runs, and none refuses it; the guard phase alone answers the rule's own guard. A branched reaction's
+ * arms are its own.
+ */
+void branched_rules() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(true, 1, 2);
+            n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
+            n.event(1, true, 0, 255, 0, 255, 0);
+            n.rule(2, 1);
+            n.on(3, 1);
+            n.arm(2, 4, 2);
+            n.arm(3, 6, 1);
+            n.install(function(entry, phase) {
+                switch (entry) {
+                    case 1: if (phase === 0) return true; n.set(0, 1); return true;
+                    case 2: return phase !== 0 || n.read(0) < 10;
+                    case 3: return true;
+                    case 4: if (phase === 0) return n.read(0) === 1; n.add(0, 1); return true;
+                    case 5: if (phase === 0) return n.read(0) === 2; n.add(0, 5); return true;
+                    case 6: if (phase === 0) return n.read(0) === 7; n.set(0, 20); return true;
+                }
+                return false;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(logic, std::nullopt);
+    auto state = game.initial();
+    Heard heard;
+    Emitted emitted;
+    const auto run = [&](Entry entry, Game::Phases phases = Game::Phases::Both) {
+        return game.execute(state, {.entry = entry, .code = 1}, {}, heard, emitted, phases);
+    };
+
+    // At 0 no arm holds; the rule's own guard does.
+    require(run(Entry::Request) == Outcome::Refused && run(Entry::Request, Game::Phases::Guard) == Outcome::Applied);
+    require(run(Entry::Reaction) == Outcome::Refused && run(Entry::Event) == Outcome::Applied);
+
+    // At 1 the first arm, at 2 the second; at 7 neither, and the reaction's only arm holds.
+    require(run(Entry::Request) == Outcome::Applied && game.value(state, 0) == 2);
+    require(run(Entry::Request) == Outcome::Applied && game.value(state, 0) == 7);
+    require(run(Entry::Request) == Outcome::Refused && run(Entry::Reaction) == Outcome::Applied &&
+            game.value(state, 0) == 20);
+
+    // Past its own guard, no arm is asked.
+    require(run(Entry::Request) == Outcome::Refused && game.value(state, 0) == 20);
+
+    auto broken = logic;
+    broken.replace(broken.find("n.arm(2, 4, 2)"), 14, "n.arm(1, 4, 2)"); // An event's arms are events.
+    require(throws([&] { Game(broken, std::nullopt); }));
+}
+
+/**
  * Every write to a number clamps to its field's bounds, local and global alike, to a nonzero minimum too:
  * a local u8 of 10 to 200
  * and a global u16 of 5 to 1,000, by `add`, `subtract` and `set` past either bound. The root class's own events run
@@ -700,7 +754,7 @@ void random_draws() {
  * The full-root class of `views`: local `ecto` (a u16), global `score` (at most 3) and `late`. `bust` reads the
  * singleton's `lights` with `observe.global`, guarded on it, and adds to ecto and score; `copy`, guarded on score, sets
  * late to score and adds to score and ecto; the `drain` tick adds to ecto and late every second. Its reaction to
- * timeline event 1 adds to score; its rule as the responder of transaction 1, whose leg brings it one ecto, adds
+ * timeline event 1 branches: on a score it adds to ecto, else to score; its rule as the responder of transaction 1, whose leg brings it one ecto, adds
  * 30,000 ecto for each point of score.
  */
 const std::string views_logic = R"(
@@ -718,14 +772,17 @@ const std::string views_logic = R"(
         n.tick(3, 1000, 10000);
         n.on(4, 1);
         n.respond(5, 1);
+        n.arm(4, 6, 2);
+        n.arm(5, 8, 1);
         n.message(1, 1, 0, 0, 0);
         n.install(function(event, phase) {
-            if (phase === 0) return event === 1 ? n.capture(1, 0) === 1 : event !== 2 || n.read(1) >= 1;
+            if (phase === 0) return event === 1 ? n.capture(1, 0) === 1 : (event !== 2 && event !== 6) || n.read(1) >= 1;
             if (event === 1) { n.add(0, 1); n.add(1, 1); }
             if (event === 2) { n.set(2, n.read(1)); n.add(1, 1); n.add(0, 1); }
             if (event === 3) { n.add(0, 1); n.add(2, 1); }
-            if (event === 4) n.add(1, 1);
-            if (event === 5) n.add(0, n.read(1) * 30000);
+            if (event === 6) n.add(0, 1);
+            if (event === 7) n.add(1, 1);
+            if (event === 8) n.add(0, n.read(1) * 30000);
             return true;
         });
     })(__mjaculusModules["tet-bayou"]);
@@ -980,6 +1037,7 @@ int main(int argc, char** argv) {
     atomic_events();
     widths();
     clamps();
+    branched_rules();
     containers();
     global_device();
     random_draws();

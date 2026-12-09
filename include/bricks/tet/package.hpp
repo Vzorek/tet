@@ -39,23 +39,23 @@ struct PackageSource {
  * Wire format, little endian; strN is a uN length followed by that many bytes:
  * 'G', str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 partial),
  * u32 setup schema hash,
- * u16 keys x {u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels x {str8 label, u32 value}},
+ * u16 keys x {u32 key, str8 name, u8 kind (b0 flag, b1-b2 source), u32 min, u32 max, u8 labels x {str8 label,
+ * u32 value}},
  * u8 environment x {u32 code, u8 init kind, u32 a, u32 b},
  * u16 classes x {str16 name, u8 flags, [guest], [advertises], [hears], [responds], [provisions],
  * u8 required x u16 key index, str32 logic},
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
- * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending (tet/docs/publications.md#frames).
- * u8 expected hours, 1 to 255 (definePackage's `expectedHours`; tet/docs/game-build.md#package-format).
- * str32 invariants: the code a full root checks its game invariants with, empty for none
- * (tet/docs/neighborhood-interactions.md#game-invariants).
- * Class flags: b0 singleton, b1 owner scoped, b2 guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class
- * has its card layout after the flags: u32 host class mask, u8 state pages. See
- * tet/docs/guests.md#card-layout. A class another class hears (b3)
- * then has u32 advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that
- * hears others (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to
- * transactions (b5) a u32 mask of the classes that initiate them; a host class that provisions cards (b6) the u8 index of
- * the guest class it gives a card no setup row names (tet/docs/guests.md#provisioning). Device types are sorted by their bytes, unique,
+ * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending
+ * (tet/docs/publications.md#frames). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
+ * tet/docs/game-build.md#package-format). str32 invariants: the code a full root checks its game invariants with, empty
+ * for none (tet/docs/neighborhood-interactions.md#game-invariants). Class flags: b0 singleton, b1 owner scoped, b2
+ * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
+ * host class mask, u8 state pages. See tet/docs/guests.md#card-layout. A class another class hears (b3) then has u32
+ * advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that hears others
+ * (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to transactions (b5) a
+ * u32 mask of the classes that initiate them; a host class that provisions cards (b6) the u8 index of the guest class
+ * it gives a card no setup row names (tet/docs/guests.md#provisioning). Device types are sorted by their bytes, unique,
  * touch above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
@@ -84,6 +84,13 @@ struct PackageIndex {
 
     enum class KeyKind : std::uint8_t { Number = 0, Flag = 1 };
 
+    /**
+     * @brief Where a key's value comes from (tet/docs/distribution.md#setup): the device's or card's setup row, the
+     * setup's game-wide values (`game.info`), or the identifier the row matched by: a device's persistent name, through
+     * the key's labels, or a card's colour.
+     */
+    enum class KeySource : std::uint8_t { Row = 0, Game = 1, Identifier = 2 };
+
     struct Label {
         std::string name;
         std::uint32_t value;
@@ -92,9 +99,10 @@ struct PackageIndex {
     };
 
     /**
-     * @brief A setup key: a value that every device of the classes requiring it takes from its setup row.
+     * @brief A setup key: a value that every device of the classes requiring it takes from its source.
      *
-     * With labels, only their values are allowed; otherwise any value in `min..max`.
+     * With labels, only their values are allowed; otherwise any value in `min..max`. An identifier key has labels: a
+     * device's name must be one of them, and a card's colour one of their values.
      */
     struct Key {
         std::uint32_t key;
@@ -103,6 +111,7 @@ struct PackageIndex {
         std::uint32_t min;
         std::uint32_t max;
         std::vector<Label> labels;
+        KeySource source = KeySource::Row;
 
         bool operator==(const Key&) const = default;
     };
@@ -411,12 +420,15 @@ inline void read_keys(RangedReader& in, PackageIndex& out) {
         const auto kind = in.get(1);
         key.min = static_cast<std::uint32_t>(in.get(4));
         key.max = static_cast<std::uint32_t>(in.get(4));
-        const auto flag = kind == static_cast<std::uint8_t>(PackageIndex::KeyKind::Flag);
+        const auto flag = (kind & 1) != 0;
+        const auto source = kind >> 1;
 
-        if (kind > static_cast<std::uint8_t>(PackageIndex::KeyKind::Flag) || key.min > key.max || (flag && key.max > 1))
+        if (source > static_cast<std::uint8_t>(PackageIndex::KeySource::Identifier) || key.min > key.max ||
+            (flag && key.max > 1))
             throw std::runtime_error("invalid package setup key");
 
-        key.kind = static_cast<PackageIndex::KeyKind>(kind);
+        key.kind = flag ? PackageIndex::KeyKind::Flag : PackageIndex::KeyKind::Number;
+        key.source = static_cast<PackageIndex::KeySource>(source);
 
         const auto label_count = in.get(1);
         labels += label_count;
@@ -436,6 +448,9 @@ inline void read_keys(RangedReader& in, PackageIndex& out) {
 
             key.labels.push_back(std::move(label));
         }
+
+        if (key.source == PackageIndex::KeySource::Identifier && key.labels.empty())
+            throw std::runtime_error("an identifier setup key needs labels");
 
         // Sorted by key, so keys are distinct; class key indexes refer to this order.
         const auto unordered = !out.keys.empty() && out.keys.back().key >= key.key;

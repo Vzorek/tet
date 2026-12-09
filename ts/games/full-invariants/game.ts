@@ -1,5 +1,5 @@
 import {
-  definePackage, DeviceClass, object, local, global, sequence, invariant, total, exactlyOne, conserved,
+  definePackage, DeviceClass, object, local, global, invariant, total, exactlyOne, conserved,
 } from "../authoring.js";
 
 // Game invariants under a full root (tet/docs/neighborhood-interactions.md#game-invariants), for
@@ -26,7 +26,7 @@ export const player = new DeviceClass("player", {
 });
 
 player.registerEvent("bust", player.state.ecto.atMost(99),
-  sequence(player.state.ecto.add(1), player.state.score.add(1)));
+  [player.state.ecto.add(1), player.state.score.add(1)]);
 player.registerEvent("take", player.state.token.atMost(0), player.state.token.set(1));
 player.registerEvent("drop", player.state.token.atLeast(1), player.state.token.set(0));
 player.invariant("ectoplasm at most 3", state => state.ecto <= 3);

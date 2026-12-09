@@ -1,9 +1,9 @@
-#include "bricks/tet/console_library.hpp"
-// One image for every board: a device plays the class it declares (`class`, kept in NVS) once it joins. Inputs, outputs
-// and root commands go over the serial console, one command per line: the console is the board's
-// `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
+// One image for every board: a device plays the class its setup row gives, else the one it declares (`class`, kept in
+// NVS), once it joins. Inputs, outputs and root commands go over the serial console, one command per line: the
+// console is the board's `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
+#include "bricks/tet/console_library.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
 #include "../../common/corrections_console.hpp"

@@ -235,7 +235,8 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
     assert.equal(code, await readFile(join(output, "adapter-player-esp32-badge.js"), "utf8"));
     assert.deepEqual(es5Violations(code), []);
     assert.doesNotThrow(() => new Script(code));
-    assert.doesNotMatch(code, /\b(registerEvent|DeviceClass|definePackage|storms|season)\b/);
+    // The environment's monotonic fields are named for the adapter to read (`game.environment`); nothing else leaks.
+    assert.doesNotMatch(code, /\b(registerEvent|DeviceClass|definePackage|season)\b/);
     // Module comments are relative to the device adapter, so the bytes do not depend on the checkout location.
     assert.ok(!code.includes(dirname(output)), "the bundle names no absolute path");
 

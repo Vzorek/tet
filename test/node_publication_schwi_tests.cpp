@@ -146,8 +146,7 @@ class Field {
             place(i, 0.5 * static_cast<double>(i));
         }
 
-        const tet::Setup setup{
-            .name = "publications", .revision = 1, .game = tet::decode_package_index(game).name, .entries = {}};
+        const tet::Setup setup{.name = "publications", .revision = 1, .game = tet::decode_package_index(game).name};
 
         for (std::size_t i = 0; i < count; ++i) {
             node(i).library().put(game);

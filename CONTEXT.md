@@ -167,8 +167,10 @@ the components merge monotonically, so they never conflict.
 _Avoid_: shared state
 
 **Setup**:
-A _game_ and the setup values of its _devices_, by MAC. A _device_ declares its own
-_device class_ when it joins a _run_.
+A _game_, its game-wide values and its rows. A row matches _devices_ by MAC or
+persistent name, or cards by UID, colour or marking, and gives them setup values and,
+optionally for a _device_, a _device class_; a _device_ whose row names none plays the
+class it declares when it joins a _run_.
 _Avoid_: lineup, plan
 
 **Session**:

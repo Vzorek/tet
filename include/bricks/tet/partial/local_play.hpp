@@ -129,13 +129,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         publish();
     }
 
-    /// Hardware input through the class's device adapter.
+    /// Hardware input through the class's device adapter: of a branched event's arms, the first whose guard holds.
     Result input(const std::string& event, bayou::DeviceTime time) {
         Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
             call = m_game.input(event, m_state, time, reads, m_values);
+
+            if (call)
+                call = first_arm(*call, m_state, time.game, reads);
         } catch (const std::runtime_error&) {
             return Result::Refused;
         }
@@ -167,18 +170,28 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return true;
     }
 
-    /// Runs this device's `onEnter` for a visit's guest on a candidate of its state, and the transaction it starts
-    /// with the guest, kept for `journal`.
+    /**
+     * Runs this device's `onEnter` for a visit's guest on a candidate of its state, and the transaction it starts
+     * with the guest, kept for `journal`: of its arms, in order, the first whose guard holds, applied or refused.
+     */
     bool enter(Guest& guest, bayou::DeviceTime time) override {
-        const auto code = m_game.trigger(Game::Encounter::Enter, guest.class_index);
         Candidate record{.made = time.session, .state = current()};
         std::optional<Game::Call> call;
 
-        try {
-            call = code ? m_game.encounter(*code, guest.card, record.state, time.game, guest.host_reads, m_values)
-                        : std::nullopt;
-        } catch (const std::runtime_error&) {
-            return false; // A failed poll: refused, like a false guard.
+        for (const auto& trigger : m_game.triggers()) {
+            if (trigger.kind != Game::Encounter::Enter || trigger.query.class_index != guest.class_index)
+                continue;
+
+            try {
+                call = m_game.encounter(trigger.code, guest.card, record.state, time.game, guest.host_reads, m_values);
+            } catch (const std::runtime_error&) {
+                call.reset(); // A failed poll: like a false guard.
+            }
+
+            if (call && holds(record.state, *call, context(ahead()), guest.host_reads))
+                break;
+
+            call.reset();
         }
 
         if (!call ||
@@ -242,21 +255,28 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return true;
     }
 
-    /// Plays this device's `onLeave` for the guest's class.
+    /// Plays this device's `onLeave` for the guest's class: of its arms, in order, the first whose guard holds.
     void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
-        const auto code = m_game.trigger(Game::Encounter::Leave, guest.class_index);
         Live live(m_interactions, time);
         const bayou::Host::Visiting reads(live, guest);
-        std::optional<Game::Call> call;
 
-        try {
-            call = code ? m_game.encounter(*code, guest.card, m_state, time.game, reads, m_values) : std::nullopt;
-        } catch (const std::runtime_error&) {
-            return; // A failed poll: refused, like a false guard.
+        for (const auto& trigger : m_game.triggers()) {
+            if (trigger.kind != Game::Encounter::Leave || trigger.query.class_index != guest.class_index)
+                continue;
+
+            std::optional<Game::Call> call;
+
+            try {
+                call = m_game.encounter(trigger.code, guest.card, m_state, time.game, reads, m_values);
+            } catch (const std::runtime_error&) {
+                continue; // A failed poll: like a false guard.
+            }
+
+            if (call && holds(m_state, *call, context(), reads)) {
+                play(*call, reads, time);
+                return;
+            }
         }
-
-        if (call)
-            play(*call, reads, time);
     }
 
     /// The scheduled event due at this game time, if any.
@@ -266,6 +286,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         try {
             call = m_game.due(m_state, time.game, reads, m_values);
+
+            if (call)
+                call = first_arm(*call, m_state, time.game, reads);
         } catch (const std::runtime_error&) {
             return Result::Refused; // A failed poll.
         }
@@ -342,8 +365,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * left and came back meanwhile is then the same visit, not a leave and an enter.
      */
     void meet(bayou::DeviceTime time, bool resumed = false) {
-        for (const auto& change : m_interactions.meet(time.now, resumed))
-            encounter(change.code, change.owner, time);
+        for (const auto& change : m_interactions.meet(time.now, resumed)) {
+            // The first arm of the binding whose guard holds runs, and no other.
+            for (const auto code : change.codes) {
+                if (encounter(code, change.owner, time))
+                    break;
+            }
+        }
     }
 
     /**
@@ -909,19 +937,42 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return true;
     }
 
-    /// Makes `onEnter` or `onLeave` event `code` for neighbor `owner`.
-    void encounter(std::uint32_t code, DeviceId owner, bayou::DeviceTime time) {
+    /// Makes `onEnter` or `onLeave` arm `code` for neighbor `owner`, applied or refused; false if its guard is false.
+    bool encounter(std::uint32_t code, DeviceId owner, bayou::DeviceTime time) {
         Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
             call = m_game.encounter(code, owner, m_state, time.game, reads, m_values);
         } catch (const std::runtime_error&) {
-            return; // A failed poll: refused, like a false guard.
+            return false; // A failed poll: refused, like a false guard.
         }
 
-        if (call)
-            play(*call, reads, reads.time);
+        if (!call || !holds(m_state, *call, context(), reads))
+            return false;
+
+        play(*call, reads, reads.time);
+        return true;
+    }
+
+    /**
+     * Of the arms of `call`'s branched event or tick, the first whose guard holds on `state`, in `m_values`; the first
+     * arm when none does (tet/docs/neighborhood-interactions.md#encounters). `call` when its event does not branch.
+     */
+    std::optional<Game::Call> first_arm(const Game::Call& call, const State& state, std::uint32_t game_time,
+                                        const bayou::Reads& reads,
+                                        std::optional<bayou::ExecutionContext> at = std::nullopt) {
+        const auto checked = at ? *at : context();
+        return m_game.first_arm(call, state, game_time, reads, m_values,
+                                [&](const Game::Call& arm) { return holds(state, arm, checked, reads); });
+    }
+
+    /// Whether `call`'s guard holds on `state`; nothing changes.
+    bool holds(const State& state, const Game::Call& call, const bayou::ExecutionContext& context,
+               const bayou::Reads& reads) {
+        auto probe = state;
+        bayou::Host::Held sent;
+        return m_game.execute(probe, call, context, reads, sent, Game::Phases::Guard) == Game::Outcome::Applied;
     }
 
     /// The values of the state, the scalar fields and then the own components, as records and frames carry them.
@@ -1362,6 +1413,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             try {
                 call = m_game.tick(m_interactions.ticks()[i].code, m_state, time.game, reads, m_values);
+
+                if (call)
+                    call = first_arm(*call, m_state, time.game, reads);
             } catch (const std::runtime_error&) {
                 continue;
             }
@@ -1396,6 +1450,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             try {
                 call = m_game.tick(tick.code, candidate, time.game, reads, m_values);
+
+                if (call)
+                    call = first_arm(*call, candidate, time.game, reads,
+                                     context(static_cast<std::uint32_t>(firings.size())));
             } catch (const std::runtime_error&) {
                 continue;
             }

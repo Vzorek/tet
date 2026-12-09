@@ -4,7 +4,7 @@ export type FieldScope = "local" | "neighborhood" | "global" | "environment";
 export type Initializer =
   | { kind: "literal"; value: number }
   /** `key` is the stable setup key. */
-  | { kind: "bundle"; key: number; name: string }
+  | { kind: "bundle"; key: number; name: string; source?: SetupSource }
   | { kind: "random"; min: number; max: number };
 export type FieldMetadata = {
   scope?: FieldScope;
@@ -139,8 +139,12 @@ export type Operation = {
   /** Optional conjunction; predicate retains the first index for old single guards. */
   predicates?: number[];
   sourceNode?: ts.Node;
+  /** An arm of a branched event's action: its own place, the innermost arm it takes, where build output says it is. */
+  armNode?: ts.Node;
   apply: Action[];
   reconcile: Action[];
+  /** A merge action that branches: its arms, `reconcile` then empty. */
+  reconcileArms?: RuleArm[];
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
@@ -150,6 +154,14 @@ export type Operation = {
   due?: number;
   /** Made by the runtime when a neighbor enters (`onEnter`) or leaves (`onLeave`) its binding, never by the adapter. */
   encounter?: "enter" | "leave";
+  /** Unique within its class, which orders the codes; `name` is human-facing and may repeat (an arm's). */
+  key?: string;
+  /** An arm of a branched event's action, or an encounter's: its place among the arms, which the runtime tries in order. */
+  arm?: number;
+  /** An arm of a branched event or tick: the event's registered name, by which its device adapter submits the first. */
+  event?: string;
+  /** An arm of a branched event or tick: the code of its next arm, tried when its guard does not hold. */
+  next?: number;
   /** A tick: made by the runtime every `period` ms of game time; a merged run of it spans at most `maxMerge` ms. */
   tick?: { period: number; maxMerge: number };
   /**
@@ -158,6 +170,11 @@ export type Operation = {
    */
   start?: { code: number; owner: number; args: Operand[] };
 };
+/**
+ * An arm of a branched action that is no event: a reaction's, a request rule's, a transaction rule's or a merge's. The
+ * first whose predicates hold runs; with none the rule does not apply (a merge does nothing).
+ */
+export type RuleArm = { predicates: number[]; apply: Action[] };
 /**
  * A class's part in one transaction (tet/docs/neighborhood-interactions.md#transactions): its role, the failure mode,
  * the counterpart class (package class index), its own field of each leg in declaration order (0-based scalar field
@@ -170,9 +187,9 @@ export type TransactionRole = {
   /** A leg's amount is the literal `amount`, or data word `datum` (from 1); `upTo`: at most that, as much as fits. */
   legs: { field: number; amount: number; gives: boolean; datum?: number; upTo?: boolean }[];
   data: Capture[];
-  respond?: { predicates: number[]; apply: Action[]; physical?: Capture[] };
-  settled?: { apply: Action[] };
-  failed?: { apply: Action[] };
+  respond?: { predicates: number[]; apply: Action[]; arms?: RuleArm[]; physical?: Capture[] };
+  settled?: { apply: Action[]; arms?: RuleArm[] };
+  failed?: { apply: Action[]; arms?: RuleArm[] };
   sourceNode?: ts.Node;
 };
 /** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */
@@ -181,15 +198,20 @@ export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: n
 export type RootTimelineEvent = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
 /** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
 export type RootRequest = {
-  name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; sourceNode?: ts.Node;
+  name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; arms?: RuleArm[]; sourceNode?: ts.Node;
 };
 /** A device class's reaction to timeline event `timelineEvent` (its code); `captures` are the timeline event's data. */
 /** `timed`: the action schedules an event, from the game time the device recorded when it applied the timeline event. */
 /** `physical`: the physical values it reads, recorded after the timeline event's data. */
 export type Reaction = {
-  timelineEvent: number; predicates: number[]; apply: Action[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
+  timelineEvent: number; predicates: number[]; apply: Action[]; arms?: RuleArm[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
 };
-/** A setup row key, shared by every field initialized from it. */
+/**
+ * Where a setup key's value comes from (tet/docs/distribution.md#setup): the device's or card's row, the setup's
+ * game-wide values (`defineGameInfo`), or the persistent name a device row matched, through the key's labels.
+ */
+export type SetupSource = "row" | "game" | "identifier";
+/** A setup key, shared by every field initialized from it. */
 export type SetupKey = {
   key: number;
   name: string;
@@ -197,6 +219,8 @@ export type SetupKey = {
   min: number;
   max: number;
   labels: { label: string; value: number }[];
+  /** Absent: from the row. */
+  source?: Exclude<SetupSource, "row">;
 };
 /** Environment start value, resolved once by the root when it creates a session. */
 export type EnvironmentInitializer =
@@ -286,6 +310,24 @@ export interface GameModel {
 export class InvalidDefinition extends Error {
   /** `related`: the calls of the definition's own functions that led to `node`, innermost first. */
   constructor(readonly node: ts.Node, message: string, readonly code = 1003, readonly related: readonly ts.Node[] = []) { super(message); }
+}
+
+/**
+ * The ways a rule runs, each with every predicate it needs: its arms, after the rule's own guard, or the rule itself.
+ * A responder's own guard is read before the legs move and its arms after the initiator's came in.
+ */
+export function ruleArms(rule: { predicates?: number[]; apply: Action[]; arms?: RuleArm[] }): RuleArm[] {
+  const predicates = rule.predicates ?? [];
+  return rule.arms?.map(arm => ({ predicates: [...predicates, ...arm.predicates], apply: arm.apply })) ?? [{ predicates, apply: rule.apply }];
+}
+
+/** A rule's human-facing name and where its source is, `enter(factory, any) [game.ts:42]`. */
+export function located({ name, sourceNode, armNode }: { name: string; sourceNode?: ts.Node; armNode?: ts.Node }): string {
+  const node = armNode ?? sourceNode;
+  if (!node) return name;
+  const file = node.getSourceFile();
+  const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+  return `${name} [${file.fileName.split("/").pop()}:${line + 1}]`;
 }
 
 /** Normalize legacy single guards and scoped conjunctions. Indices are one-based. */

@@ -1,5 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
-import { containerActions, operationPredicates, type GameModel, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type Target } from "./game-model.js";
+import { containerActions, operationPredicates, ruleArms, type GameModel, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -10,8 +10,7 @@ import { containerActions, operationPredicates, type GameModel, type Action, typ
 export function runtimeGameSource(game: GameModel): string {
   const reactions = game.reactions ?? [];
   const timelineEvents = game.package?.timelineEvents ?? [];
-  const clamps = addsClamped([...game.operations.flatMap(operation => [...operation.apply, ...operation.reconcile]),
-    ...reactions.flatMap(reaction => reaction.apply)]);
+  const clamps = addsClamped([...ruleActions(game), ...game.operations.flatMap(item => item.reconcile)]);
   const lines = [
     '// Generated executable Bayou game. State and transaction validation remain native.',
     '(function(api) {',
@@ -48,6 +47,7 @@ export function runtimeGameSource(game: GameModel): string {
     if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
     if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
+    if (operation.next) lines.push(`  api.arm(${index + 1}, ${operation.next});`);
     if (operation.tick) lines.push(`  api.tick(${index + 1}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
   }
   for (const [index, reaction] of reactions.entries()) {
@@ -76,6 +76,7 @@ export function runtimeGameSource(game: GameModel): string {
     for (const action of operation.apply) lines.push(`        ${statement(action)}`);
     lines.push('      } else {');
     for (const action of operation.reconcile) lines.push(`        ${statement(action)}`);
+    branch(operation.reconcileArms ?? []);
     lines.push('      }', '      return true;');
   }
   for (const [index, reaction] of reactions.entries()) {
@@ -84,10 +85,21 @@ export function runtimeGameSource(game: GameModel): string {
     lines.push('      if (phase === 0) return true;');
     lines.push(`      if (${guards.map(bayouGuard).join(' && ') || 'true'}) {`);
     for (const action of reaction.apply) lines.push(`        ${statement(action)}`);
+    branch(reaction.arms ?? []);
     lines.push('      }', '      return true;');
   }
   lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
+
+  /** A branched action: the first arm whose guard holds, before any of it runs; none changes nothing. */
+  function branch(arms: readonly RuleArm[]): void {
+    for (const [index, arm] of arms.entries()) {
+      const guards = arm.predicates.map(code => game.predicates[code - 1]);
+      lines.push(`        ${index ? "else " : ""}if (${guards.map(bayouGuard).join(" && ") || "true"}) {`);
+      for (const action of arm.apply) lines.push(`          ${statement(action)}`);
+      lines.push("        }");
+    }
+  }
 
   /** An entry's recorded reads in word order, with a binding's tests of advertised values. */
   function observe(entry: number, captures: readonly Capture[]): void {
@@ -132,10 +144,12 @@ function placed(layout: Layout, index: number): readonly [number, number] {
  * (tet/docs/state-layout.md#device-ids-as-values).
  */
 function ids(game: GameModel): string {
-  const operands = [...game.predicates, ...game.operations.flatMap(item => item.apply), ...(game.reactions ?? []).flatMap(item => item.apply),
-    ...(game.requests ?? []).flatMap(item => item.apply), ...transactionRules(game).flatMap(item => item.apply)];
+  const operands = [...game.predicates, ...ruleActions(game)];
+  // A bit test is written once, as `n.bit`, which keeps the routing truck's many arms small in its package.
+  const bits = game.predicates.some(item => item.test === "inBits" || item.test === "notInBits");
   return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
-    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}`;
+    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}${
+    bits ? ", bit: function (v, m) { return v < 32 && ((m >>> v) & 1) === 1; }" : ""}`;
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
@@ -147,9 +161,7 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
  * state word after the scalar fields, a KeyedCounter one per slot (tet/docs/partial-root-games.md#the-state-carrier).
  */
 export function ownComponents(game: GameModel): number[] {
-  const actions = [...game.operations.flatMap(operation => operation.apply), ...(game.requests ?? []).flatMap(rule => rule.apply),
-    ...(game.reactions ?? []).flatMap(reaction => reaction.apply), ...transactionRules(game).flatMap(rule => rule.apply)];
-  const contributed = new Set([...actions.filter(item => item.kind === "contribute").map(item => item.code),
+  const contributed = new Set([...ruleActions(game).filter(item => item.kind === "contribute").map(item => item.code),
     ...game.operations.flatMap(operation => operation.contribution ? [operation.contribution.code] : [])]);
   return game.targets.flatMap((target, index) =>
     contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
@@ -162,13 +174,19 @@ export function ownComponents(game: GameModel): number[] {
  * it reads.
  */
 export function transactionRules(game: GameModel): { kind: "respond" | "settled" | "failed"; code: number; captures: Capture[];
-  predicates: number[]; apply: Action[] }[] {
+  predicates: number[]; apply: Action[]; arms?: RuleArm[] }[] {
   return (game.transactions ?? []).flatMap(part => [
     ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...part.data, ...part.respond.physical ?? []],
-      predicates: part.respond.predicates, apply: part.respond.apply }] : [],
-    ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: part.data, predicates: [], apply: part.settled.apply }] : [],
-    ...part.failed ? [{ kind: "failed" as const, code: part.code, captures: part.data, predicates: [], apply: part.failed.apply }] : [],
+      predicates: part.respond.predicates, apply: part.respond.apply, arms: part.respond.arms }] : [],
+    ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: part.data, predicates: [], ...part.settled }] : [],
+    ...part.failed ? [{ kind: "failed" as const, code: part.code, captures: part.data, predicates: [], ...part.failed }] : [],
   ]);
+}
+
+/** Every action the class's rules may run but its merges: each event's, request rule's, reaction's and transaction rule's. */
+function ruleActions(game: GameModel): Action[] {
+  return [...game.operations, ...[...game.requests ?? [], ...game.reactions ?? [], ...transactionRules(game)].flatMap(ruleArms)]
+    .flatMap(item => item.apply);
 }
 
 /** Slots of a target: a KeyedCounter's key values, else one. */
@@ -191,7 +209,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   const parts = game.transactions ?? [];
   // Only a class that starts transactions has `start`, so that other classes' logic keeps its bytes.
   const starts = parts.some(part => part.role === "initiator");
-  const clamps = addsClamped([...game.operations, ...rules, ...reactions, ...transactionRules(game)].flatMap(item => item.apply));
+  const clamps = addsClamped(ruleActions(game));
   const containers = game.containers ?? [];
   const lines = [
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
@@ -248,12 +266,20 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
   const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"] }[] = [];
+  const guardsOf = (rule: RuleArm) => rule.predicates.map(index => game.predicates[index - 1]);
+  /** A rule's handler entry, the last registered; a branched one's arms are handler codes after every entry's. */
+  const branched: { entry: number; arms: RuleArm[] }[] = [];
+  const addRule = (rule: RuleArm & { arms?: RuleArm[] }) => {
+    entries.push({ guards: guardsOf(rule), apply: rule.apply });
+    if (rule.arms) branched.push({ entry: entries.length, arms: rule.arms });
+  };
   for (const operation of game.operations) {
     const entry = entries.length + 1;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
     define(entry, operation.captures ?? [], !!operation.timed);
     if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
     if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
+    if (operation.next) lines.push(`  api.arm(${entry}, ${operation.next});`);
     if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
@@ -265,20 +291,25 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const entry = entries.length + 1;
     lines.push(`  api.rule(${entry}, ${rule.code});`);
     define(entry, rule.captures, false);
-    entries.push({ guards: rule.predicates.map(index => game.predicates[index - 1]), apply: rule.apply });
+    addRule(rule);
   }
   for (const reaction of reactions) {
     const entry = entries.length + 1;
     lines.push(`  api.on(${entry}, ${reaction.timelineEvent});`);
     define(entry, [...timelineEvents.find(item => item.code === reaction.timelineEvent)!.data, ...reaction.physical ?? []],
       !!reaction.timed);
-    entries.push({ guards: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply });
+    addRule(reaction);
   }
   for (const rule of transactionRules(game)) {
     const entry = entries.length + 1;
     lines.push(`  api.${rule.kind}(${entry}, ${rule.code});`);
     define(entry, rule.captures, false);
-    entries.push({ guards: rule.predicates.map(index => game.predicates[index - 1]), apply: rule.apply });
+    addRule(rule);
+  }
+
+  for (const { entry, arms } of branched) {
+    lines.push(`  api.arm(${entry}, ${entries.length + 1}, ${arms.length});`);
+    entries.push(...arms.map(arm => ({ guards: guardsOf(arm), apply: arm.apply })));
   }
 
   for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
@@ -308,7 +339,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
 
 export function messageLayouts(game: GameModel, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
-  const actions = [...game.operations, ...game.requests ?? [], ...game.reactions ?? []].flatMap(item => item.apply);
+  const actions = ruleActions(game);
   const timelineEvents = game.package?.timelineEvents ?? [];
   const sent = [...new Set(actions.filter(item => item.kind === "send").map(item => item.code))];
   const groups = (kind: 0 | 1, type: number, data: readonly Capture[]) => data.length
@@ -376,7 +407,7 @@ const comparisons = { has: "", atLeast: ">=", atMost: "<=", is: "===", isNot: "!
 /** Whether bit `element` of the operand is 1 (`inBits`) or 0; no bit from 32 up is 1. */
 function bitTest(predicate: Predicate): string {
   const element = containerRead(predicate.code, predicate.index);
-  const set = `(${element} < 32 && ((${operand(predicate)} >>> ${element}) & 1) === 1)`;
+  const set = `n.bit(${element}, ${operand(predicate)})`;
   return predicate.test === "inBits" ? set : `!${set}`;
 }
 
@@ -434,14 +465,16 @@ function definition(game: GameModel, field: Field | Target, index: number, place
 }
 
 /**
- * An onEnter or onLeave event's place among its class's encounter events in declaration order, from 0: a guest's
- * onEnter events are tried in this order in a visit (tet/docs/guests.md#a-visit), while codes follow names.
+ * An onEnter or onLeave event's place among its class's encounter events, from 0: in declaration order, and an
+ * encounter's arms in their order. A neighbor's arrival tries its binding's arms in this order, and a guest's visit
+ * its host's (tet/docs/guests.md#a-visit), while codes follow the build's internal keys.
  */
 function sourceRank(game: GameModel, operation: Operation): number {
-  const position = (item: Operation) => [item.sourceNode?.getSourceFile().fileName ?? "", item.sourceNode?.getStart() ?? 0] as const;
+  const position = (item: Operation) =>
+    [item.sourceNode?.getSourceFile().fileName ?? "", item.sourceNode?.getStart() ?? 0, item.arm ?? 0] as const;
   const before = (a: Operation, b: Operation) => {
     const [x, y] = [position(a), position(b)];
-    return x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
+    return x[0] < y[0] || (x[0] === y[0] && (x[1] < y[1] || (x[1] === y[1] && x[2] < y[2])));
   };
   return game.operations.filter(item => item.encounter && before(item, operation)).length;
 }

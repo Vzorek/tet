@@ -107,12 +107,13 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
         services);
     tet::test::Node red(red_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
     tet::test::Node blue(blue_flash.storage(), 33, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 10; });
-    const tet::Setup setup{.name = "environment",
-                           .revision = 1,
-                           .game = name,
-                           .entries = {{.mac = 11, .values = {{.key = season_key, .value = 5}}},
-                                       {.mac = 22, .values = {{.key = team_key, .value = 0}}},
-                                       {.mac = 33, .values = {{.key = team_key, .value = 1}}}}};
+    const tet::Setup setup{
+        .name = "environment",
+        .revision = 1,
+        .game = name,
+        .rows = {{.match = tet::Setup::Row::mac_match, .id = 11, .values = {{.key = season_key, .value = 5}}},
+                 {.match = tet::Setup::Row::mac_match, .id = 22, .values = {{.key = team_key, .value = 0}}},
+                 {.match = tet::Setup::Row::mac_match, .id = 33, .values = {{.key = team_key, .value = 1}}}}};
     const auto setup_id = root.library().put(tet::encode(setup));
     root.library().put(bytes);
 
@@ -120,7 +121,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
 
     auto wrong = setup;
     wrong.revision = 2;
-    wrong.entries[0].values.clear();
+    wrong.rows[0].values.clear();
     std::string refused;
     try {
         root.create_session(root.library().put(tet::encode(wrong)), 0);
@@ -207,7 +208,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
             root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services());
         tet::test::Node player(player_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const tet::Setup setup{
-            .name = "timers", .revision = 1, .game = name, .entries = {{.mac = 22}}};
+            .name = "timers", .revision = 1, .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
         const auto setup_id = root.library().put(tet::encode(setup));
         root.library().put(bytes);
         player.library().put(bytes);
@@ -298,7 +299,7 @@ struct RootField {
             partial.library().put(tet::encode(tet::Setup{.name = "schedule",
                                                          .revision = 1,
                                                          .game = tet::decode_package_index(bytes).name,
-                                                         .entries = {{.mac = 44}}}));
+                                                         .rows = {{.match = tet::Setup::Row::mac_match, .id = 44}}}));
         partial.library().put(bytes);
         session = partial.library().read(partial.create_session(setup_id, 0));
         setup = partial.library().read(setup_id);
@@ -478,7 +479,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
             root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services());
         tet::test::Node player(player_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const tet::Setup setup{
-            .name = "paused", .revision = 1, .game = name, .entries = {{.mac = 22}}};
+            .name = "paused", .revision = 1, .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
         const auto setup_id = root.library().put(tet::encode(setup));
         root.library().put(bytes);
         player.library().put(bytes);
@@ -584,8 +585,10 @@ int main(int argc, char** argv) {
 
         tet::test::Node root(flash.storage(), 11, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
         root.library().put(bytes);
-        const tet::Setup setup{
-            .name = "policy", .revision = 1, .game = package.name, .entries = {{.mac = 22}}};
+        const tet::Setup setup{.name = "policy",
+                               .revision = 1,
+                               .game = package.name,
+                               .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
         root.create_session(root.library().put(tet::encode(setup)), 0);
         root.receive(22,
                      tet::JoinFrame{.run = static_cast<std::uint32_t>(root.device().state().run),
@@ -632,8 +635,10 @@ int main(int argc, char** argv) {
         tet::test::Node player(player_flash.storage(), 22, "generic", "game", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const auto game = root.library().put(bytes);
         require(player.library().put(bytes) == game);
-        const tet::Setup setup{
-            .name = "combat", .revision = 1, .game = package.name, .entries = {{.mac = 22}}};
+        const tet::Setup setup{.name = "combat",
+                               .revision = 1,
+                               .game = package.name,
+                               .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
         const auto setup_id = root.library().put(tet::encode(setup));
         player.library().put(tet::encode(setup));
         std::uint64_t now = 0;

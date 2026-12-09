@@ -124,8 +124,7 @@ class Field {
         }
 
         const auto& package = game ? *game : full_package;
-        tet::Setup setup{
-            .name = "relay", .revision = 1, .game = tet::decode_package_index(package).name, .entries = {}};
+        tet::Setup setup{.name = "relay", .revision = 1, .game = tet::decode_package_index(package).name};
 
         for (std::size_t i = 0; i < count; ++i) {
             node(i).library().put(package);

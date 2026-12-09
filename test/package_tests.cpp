@@ -21,6 +21,12 @@ using test::PackageSpec;
 using Code = SetupProblem::Code;
 using Init = PackageIndex::InitKind;
 
+/// The row of the device with MAC `mac`, or none.
+const Setup::Row* row_of(const Setup& setup, std::uint64_t mac) {
+    const auto index = setup.device_row(mac, "");
+    return index ? setup.row(*index) : nullptr;
+}
+
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
     if (!condition) {
         std::cerr << where.file_name() << ':' << where.line() << ": " << message << '\n';
@@ -385,11 +391,12 @@ void library_ranges() {
 }
 
 void setups_and_sessions() {
-    const Setup setup{.name = "evening",
-                      .revision = 2,
-                      .game = "golden",
-                      .entries = {{.mac = 0x10, .values = {{.key = 0x80000002, .value = 1}}},
-                                  {.mac = 0x20, .values = {{.key = 0x80000001, .value = 0}}}}};
+    const Setup setup{
+        .name = "evening",
+        .revision = 2,
+        .game = "golden",
+        .rows = {{.match = Setup::Row::mac_match, .id = 0x10, .values = {{.key = 0x80000002, .value = 1}}},
+                 {.match = Setup::Row::mac_match, .id = 0x20, .values = {{.key = 0x80000001, .value = 0}}}}};
     const auto bytes = encode(setup);
     require(decode_setup(bytes) == setup, "setup round trip");
 
@@ -397,10 +404,10 @@ void setups_and_sessions() {
         require(!refusal([&] { decode_setup(std::span(bytes).first(size)); }).empty(), "truncations");
 
     auto crowded = setup;
-    crowded.entries[0].values.clear();
+    crowded.rows[0].values.clear();
 
     for (std::uint32_t key = 0; key <= Setup::max_values; ++key)
-        crowded.entries[0].values.push_back({.key = key, .value = 0});
+        crowded.rows[0].values.push_back({.key = key, .value = 0});
 
     require(!refusal([&] { encode(crowded); }).empty(), "a row has at most 64 values");
 }
@@ -441,7 +448,7 @@ void setup_validation() {
     constexpr std::uint64_t root = 0x10, button = 0x20, lamp = 0x30;
     const auto team = [](std::uint32_t value) { return Setup::Value{.key = 0x80000001, .value = value}; };
     const auto armed = [](std::uint32_t value) { return Setup::Value{.key = 0x80000002, .value = value}; };
-    const Setup::Entry root_entry{.mac = root, .values = {armed(1)}};
+    const Setup::Row root_entry{.match = Setup::Row::mac_match, .id = root, .values = {armed(1)}};
 
     const std::vector<Case> joins{
         {"valid", button, "button", "player", {team(1)}, {}},
@@ -460,28 +467,33 @@ void setup_validation() {
     };
 
     for (const auto& c : joins) {
-        Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
+        Setup setup{.name = "s", .revision = 1, .game = "golden", .rows = {root_entry}};
 
         if (!c.values.empty())
-            setup.entries.push_back({.mac = c.mac, .values = c.values});
+            setup.rows.push_back({.match = Setup::Row::mac_match, .id = c.mac, .values = c.values});
 
-        expect(c.name, join_problems(index, setup, root, c.mac, c.device_type, c.class_name), c.expected);
+        expect(c.name, join_problems(index, root, c.mac, row_of(setup, c.mac), c.device_type, c.class_name),
+               c.expected);
     }
 
-    const Setup with_root{.name = "s", .revision = 1, .game = "golden", .entries = {root_entry}};
-    const Setup empty{.name = "s", .revision = 1, .game = "golden", .entries = {}};
-    expect("valid setup", validate_setup(index, with_root, root, "root"), {});
-    expect("no singleton", validate_setup(index, empty, root, ""),
-           {{Code::SingletonNotOnRoot, 0}, {Code::MissingKey, root}});
+    const Setup with_root{.name = "s", .revision = 1, .game = "golden", .rows = {root_entry}};
+    const Setup empty{.name = "s", .revision = 1, .game = "golden"};
+    expect("valid setup", validate_setup(index, with_root, row_of(with_root, root), "root"), {});
+    expect("no singleton", validate_setup(index, empty, nullptr, ""),
+           {{Code::SingletonNotOnRoot, 0}, {Code::MissingKey, 0}});
     // The root's own class is its own join's to check, as any device's.
-    expect("environment key missing", validate_setup(index, empty, root, "root"), {{Code::MissingKey, root}});
+    expect("environment key missing", validate_setup(index, empty, nullptr, "root"), {{Code::MissingKey, 0}});
 
     // The root may play a class without a device adapter for its device type: it runs headless.
     auto headless = golden_spec();
     headless.classes[1].singleton = false;
     headless.environment.pop_back();
-    const Setup root_plays{.name = "s", .revision = 1, .game = "golden", .entries = {{.mac = root, .values = {team(0)}}}};
-    require(join_problems(decode_package_index(test::encode_package(headless)), root_plays, root, root, "lamp", "player")
+    const Setup root_plays{.name = "s",
+                           .revision = 1,
+                           .game = "golden",
+                           .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {team(0)}}}};
+    require(join_problems(decode_package_index(test::encode_package(headless)), root, root, row_of(root_plays, root),
+                          "lamp", "player")
                 .empty(),
             "a headless root");
 
@@ -493,15 +505,16 @@ void setup_validation() {
 
 void environment_start_values() {
     const auto index = decode_package_index(from_hex(golden_hex));
-    const Setup setup{.name = "s",
-                      .revision = 1,
-                      .game = "golden",
-                      .entries = {{.mac = 0x10, .values = {{.key = 0x80000002, .value = 1}}}}};
-    const auto values = resolve_environment(index, setup, 0x10, 0x0123456789abcdefull);
+    const Setup setup{
+        .name = "s",
+        .revision = 1,
+        .game = "golden",
+        .rows = {{.match = Setup::Row::mac_match, .id = 0x10, .values = {{.key = 0x80000002, .value = 1}}}}};
+    const auto values = resolve_environment(index, row_of(setup, 0x10), 0x0123456789abcdefull);
     require(values.size() == 2 && values[0].code == 131074 && values[1].code == 131075, "one value per initializer");
     require(values[0].value >= 1 && values[0].value <= 10, "a random value in its range");
     require(values[1].value == 1, "a value from the root's row");
-    require(resolve_environment(index, setup, 0x10, 0x0123456789abcdefull) == values, "deterministic");
+    require(resolve_environment(index, row_of(setup, 0x10), 0x0123456789abcdefull) == values, "deterministic");
 
     // The derivation the TypeScript reference must reproduce; see tet/docs/scoped-setup.md.
     const auto word = environment_word(0x0123456789abcdefull, 131074);
@@ -513,12 +526,10 @@ void environment_start_values() {
     std::set<std::uint32_t> drawn;
 
     for (std::uint64_t nonce = 1; nonce <= 64; ++nonce)
-        drawn.insert(resolve_environment(index, setup, 0x10, nonce << 32 | nonce)[0].value);
+        drawn.insert(resolve_environment(index, row_of(setup, 0x10), nonce << 32 | nonce)[0].value);
 
     require(drawn.size() > 5, "the nonce changes the draw");
-    require(!refusal([&] {
-                 resolve_environment(index, {.name = "s", .revision = 1, .game = "golden", .entries = {}}, 0x10, 1);
-             }).empty(),
+    require(!refusal([&] { resolve_environment(index, nullptr, 1); }).empty(),
             "a root-row value needs the root's entry");
 }
 
@@ -568,14 +579,17 @@ void partial_header() {
 
     constexpr std::uint64_t root = 0x10;
     const auto team = Setup::Value{.key = 0x80000001, .value = 1};
-    Setup setup{.name = "s", .revision = 1, .game = "golden", .entries = {{.mac = root, .values = {{.key = 0x80000002, .value = 1}}}}};
+    Setup setup{.name = "s",
+                .revision = 1,
+                .game = "golden",
+                .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {{.key = 0x80000002, .value = 1}}}}};
 
-    for (std::uint64_t mac = 0x100; mac < 0x100 + 300; ++mac)
-        setup.entries.push_back({.mac = mac, .values = {team}});
+    for (std::uint64_t mac = 0x100; mac < 0x100 + 254; ++mac)
+        setup.rows.push_back({.match = Setup::Row::mac_match, .id = mac, .values = {team}});
 
-    require(validate_setup(index, setup, root, "root").empty() &&
-                join_problems(index, setup, root, 0x100 + 299, "button", "player").empty(),
-            "a setup of 301 devices, each of which may join");
+    require(validate_setup(index, setup, row_of(setup, root), "root").empty() &&
+                join_problems(index, root, 0x100 + 253, row_of(setup, 0x100 + 253), "button", "player").empty(),
+            "a setup of 255 rows, the most, each of whose devices may join");
 }
 
 int main(int argc, char** argv) {

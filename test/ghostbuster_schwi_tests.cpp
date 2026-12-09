@@ -147,16 +147,19 @@ struct Field {
             .name = "ghostbuster",
             .revision = 1,
             .game = index.name,
-            .entries = {
-                {.mac = mac(Artefact),
-                 .values = values({{"goal", 9000},
-                                   {"green", 90},
-                                   {"artefactHaunted", 100},
-                                   {"artefactChargeRate", 1},
-                                   {"artefactDrainRate", 2}})},
-                {.mac = mac(Portal),
-                 .values = values({{"portalAttack", 1}, {"portalBlast", 10}, {"portalStart", 3333}})},
-                {.mac = mac(Pat), .values = values({{"packDrain", 1}, {"packFireDrain", 5}, {"packHaunted", 40}})}}};
+            .rows = {{.match = tet::Setup::Row::mac_match,
+                      .id = mac(Artefact),
+                      .values = values({{"goal", 9000},
+                                        {"green", 90},
+                                        {"artefactHaunted", 100},
+                                        {"artefactChargeRate", 1},
+                                        {"artefactDrainRate", 2}})},
+                     {.match = tet::Setup::Row::mac_match,
+                      .id = mac(Portal),
+                      .values = values({{"portalAttack", 1}, {"portalBlast", 10}, {"portalStart", 3333}})},
+                     {.match = tet::Setup::Row::mac_match,
+                      .id = mac(Pat),
+                      .values = values({{"packDrain", 1}, {"packFireDrain", 5}, {"packHaunted", 40}})}}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);

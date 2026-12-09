@@ -14,10 +14,10 @@ import { dirname, extname, resolve } from "./virtual-path.js";
 export type Bundler = (options: BuildOptions) => Promise<BuildResult>;
 
 /**
- * One step from a call to a part of it: an argument, a property of an object, an element of an array, the receiver, or
- * the object a property is read from (`card` of `card.state`).
+ * One step from a call to a part of it: an argument, a property of an object, an element of an array, the receiver, the
+ * object a property is read from (`card` of `card.state`), or what a callback returns (an encounter's action).
  */
-export type Step = { arg: number } | { key: string } | { index: number } | { owner: true } | { object: true };
+export type Step = { arg: number } | { key: string } | { index: number } | { owner: true } | { object: true } | { body: true };
 /** Where a value was given: in `call` (or at `site`, a stack taken by the library, or from `start`, a root's export), along `path`. */
 export interface Loc { call?: Call; site?: Error; start?: ts.Node; path: readonly Step[] }
 /** A value of the definition and where the source gives it. */
@@ -60,13 +60,13 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     .map(file => [resolve(file.fileName), file]));
   const authoring = new Set(authoringFiles.map(file => resolve(file)));
   const checker = program.getTypeChecker();
-  refuseLogicalOperators([...sources.values()], checker, authoring);
+  refuseRuntimeConditions([...sources.values()], checker, authoring);
   // A file that only registers a device adapter is not part of the definition: the adapter is bundled on its own.
   const rootFiles = program.getRootFileNames().map(name => sources.get(resolve(name)))
     .filter(file => file !== undefined && !adapterOnly(file, checker, authoring)) as ts.SourceFile[];
   const fallback = rootFiles[0] ?? [...sources.values()][0];
   if (!fallback) throw new Error("The project has no TypeScript game source.");
-  const { api, trace, close } = createAuthoring();
+  const { api, trace, runCallbacks, running, close } = createAuthoring();
 
   const candidate = (path: string): string | undefined => {
     const stem = path.replace(/\.([cm]?)js(x?)$/, "");
@@ -120,9 +120,15 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
       ? nodeAt(file, file.getPositionOfLineAndCharacter(location.line - 1, 0) + location.column) : undefined;
     throw new InvalidDefinition(at ?? exportStatement(fallback) ?? fallback, `The game definition does not bundle: ${messages.join("; ")}`);
   }
-  const code = output.outputFiles!.find(file => file.path.endsWith(".js"))!.text;
   const map = JSON.parse(output.outputFiles!.find(file => file.path.endsWith(".map"))!.text) as { sources: string[]; mappings: string };
   const lines = decodeMappings(map.mappings);
+  /** The source position of a place in the bundle (both 0-based). */
+  const sourceOf = (line: number, column: number) => {
+    const segment = lines[line]?.filter(item => item[0] <= column).pop();
+    const file = segment && sources.get(resolve("/", map.sources[segment[1]]));
+    return file && { file, position: file.getPositionOfLineAndCharacter(segment[2], segment[3]) };
+  };
+  const code = withLexicalDeclarations(output.outputFiles!.find(file => file.path.endsWith(".js"))!.text, sourceOf);
   const shadows = deterministicGlobals();
   const parameters = [libraryName, ...Object.keys(shadows)];
   const offset = lineOffset(parameters);
@@ -130,11 +136,7 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   const calls = new Map<Call, ts.Node>();
   const roots: Root[] = [];
   /** The source position of a bundle frame. */
-  const position = (frame: { line: number; column: number }) => {
-    const segment = lines[frame.line - offset - 1]?.filter(item => item[0] <= frame.column - 1).pop();
-    const file = segment && sources.get(resolve("/", map.sources[segment[1]]));
-    return file && { file, position: file.getPositionOfLineAndCharacter(segment[2], segment[3]) };
-  };
+  const position = (frame: { line: number; column: number }) => sourceOf(frame.line - offset - 1, frame.column - 1);
   const located = (site: Error): ts.Node | undefined => {
     const at = framesOf(site).map(position)[0];
     return at && callAt(at.file, at.position);
@@ -180,6 +182,7 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   let failure: { error: unknown } | undefined;
   try {
     result = new Function(...parameters, `${code}\n//# sourceURL=${bundleName}\nreturn ${globalName};`)(api, ...Object.values(shadows));
+    runCallbacks();
   } catch (error) {
     failure = { error };
   } finally {
@@ -190,7 +193,10 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   const changed = restoreBuiltins(builtins);
   if (failure) {
     const { error } = failure;
-    const site = error instanceof Error ? error : new Error(String(error));
+    const thrown = error instanceof Error ? error : new Error(String(error));
+    // An encounter's callback runs after the definition, so its stack lacks where the encounter was registered.
+    const encounter = running();
+    const site = encounter ? { stack: `${stackOf(thrown)}\n${stackOf(encounter.site)}` } as Error : thrown;
     throw new InvalidDefinition(located(site) ?? exportStatement(fallback) ?? fallback,
       `Running the game definition failed: ${error instanceof Error ? error.message : String(error)}`, undefined, callersOf(site));
   }
@@ -215,15 +221,18 @@ function exportStatement(file: ts.SourceFile): ts.ExportAssignment | undefined {
     ts.isExportAssignment(statement) && !statement.isExportEquals);
 }
 
+/** An error's stack; none when reading it fails. */
+function stackOf(error: Error): string {
+  try {
+    return String(error.stack ?? "");
+  } catch {
+    return "";
+  }
+}
+
 /** The bundle's lines and columns (1-based) in a stack: the frames of the game's code, innermost first. */
 function framesOf(error: Error): { line: number; column: number }[] {
-  let stack: unknown;
-  try {
-    stack = error.stack;
-  } catch {
-    return [];
-  }
-  return String(stack ?? "").split("\n").flatMap(line => {
+  return stackOf(error).split("\n").flatMap(line => {
     const match = framePattern.exec(line);
     return match ? [{ line: Number(match[1]), column: Number(match[2]) }] : [];
   });
@@ -305,29 +314,93 @@ function restoreBuiltins(before: Snapshot): string[] {
 }
 
 /**
- * Refuses `&&`, `||` and `??` (and their assignments) whose operand is a framework value, anywhere in the project's
- * sources: a predicate, action or handle is an object, so JavaScript would run the expression to one operand and the
- * build would never see the other. Found by type, so a const, a helper or a callback cannot hide it.
+ * Refuses JavaScript that decides on a framework value, anywhere in the project's sources: `&&`, `||` and `??` (and their
+ * assignments), the condition of an `if`, `?:`, `while`, `do` or `for`, a prefix operator such as `!`, an equality or
+ * ordering comparison, a `switch` and its cases, and a template string. A predicate, action or handle is an object, so
+ * each would take one way when the definition runs, whatever the game's state, and the build would never see the other.
+ * Found by type, so a const, a helper or a callback cannot hide it; a value typed `any` or by an unconstrained type
+ * parameter can. A comparison with `undefined` or `null` is allowed: it asks whether a helper was given a value.
  */
-function refuseLogicalOperators(files: readonly ts.SourceFile[], checker: ts.TypeChecker, authoring: ReadonlySet<string>): void {
-  const operators = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
+function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.TypeChecker, authoring: ReadonlySet<string>): void {
+  const logical = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
     ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken]);
+  const equality = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+    ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
+  const ordering = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken,
+    ts.SyntaxKind.GreaterThanEqualsToken]);
+  const declared = (declaration: ts.Declaration) => authoring.has(resolve(declaration.getSourceFile().fileName));
   // A framework value's type carries one of authoring.d.ts's brands; a device id is a number, and stays one.
   const branded = (declaration: ts.Declaration) => {
     const name = ts.getNameOfDeclaration(declaration);
     return !!name && ts.isComputedPropertyName(name) && ts.isIdentifier(name.expression) && name.expression.text !== "deviceIdBrand" &&
-      authoring.has(resolve(declaration.getSourceFile().fileName));
+      declared(declaration);
   };
+  // The neighbor of an encounter's callback, which is not the class it meets, carries no brand.
+  const party = (symbol: ts.Symbol | undefined) =>
+    !!symbol && (symbol.name === "Met" || symbol.name === "Left") && !!symbol.declarations?.some(declared);
   const framework = (type: ts.Type): boolean => type.isUnionOrIntersection() ? type.types.some(framework)
-    : checker.getPropertiesOfType(type).some(property => property.declarations?.some(branded));
+    : party(type.symbol) || checker.getPropertiesOfType(type).some(property => property.declarations?.some(branded));
+  const isFramework = (node: ts.Expression) => framework(checker.getTypeAtLocation(node));
+  const absent = (input: ts.Expression) => {
+    const node = unwrap(input);
+    return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === "undefined");
+  };
+  /** The part of `node` that decides on a framework value. */
+  const decision = (node: ts.Node): ts.Node | undefined => {
+    const condition = ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isSwitchStatement(node) ||
+      ts.isCaseClause(node) || ts.isTemplateSpan(node) ? node.expression
+      : ts.isConditionalExpression(node) || ts.isForStatement(node) ? node.condition : undefined;
+    if (condition) return isFramework(condition) ? condition : undefined;
+    if (ts.isPrefixUnaryExpression(node)) return isFramework(node.operand) ? node : undefined;
+    if (!ts.isBinaryExpression(node)) return;
+    const operator = node.operatorToken.kind;
+    if (!ordering.has(operator) && !(equality.has(operator) && !absent(node.left) && !absent(node.right))) return;
+    return isFramework(node.left) || isFramework(node.right) ? node : undefined;
+  };
   const visit = (node: ts.Node): void => {
-    if (ts.isBinaryExpression(node) && operators.has(node.operatorToken.kind) &&
-      (framework(checker.getTypeAtLocation(node.left)) || framework(checker.getTypeAtLocation(node.right)))) {
+    if (ts.isBinaryExpression(node) && logical.has(node.operatorToken.kind) && (isFramework(node.left) || isFramework(node.right))) {
       throw new InvalidDefinition(node, "Device classes support only static expressions.");
+    }
+    const decided = decision(node);
+    if (decided) {
+      throw new InvalidDefinition(decided, "A condition on game state is decided on the device, but this is decided once, when the " +
+        "build runs the definition: use guards or match.");
     }
     ts.forEachChild(node, visit);
   };
   for (const file of files) visit(file);
+}
+
+/**
+ * The bundle with each module's top-level `const`, `let` and class a `let` again: esbuild makes them `var` to bundle them,
+ * so that one read too early would be `undefined` instead of the error JavaScript gives. Both words are as long, so the
+ * source map holds.
+ */
+function withLexicalDeclarations(code: string,
+  sourceOf: (line: number, column: number) => { file: ts.SourceFile; position: number } | undefined): string {
+  const bundle = ts.createSourceFile(bundleName, code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const lexical = (statement: ts.Statement): boolean => {
+    if (!ts.isVariableStatement(statement) || statement.declarationList.flags & ts.NodeFlags.BlockScoped) return false;
+    const { line, character } = bundle.getLineAndCharacterOfPosition(statement.getStart(bundle));
+    const at = sourceOf(line, character);
+    let node = at && nodeAt(at.file, at.position);
+    while (node && !ts.isStatement(node)) node = node.parent;
+    // Not an enum, which esbuild's output reads while it declares it.
+    return !!node && (ts.isClassDeclaration(node) ||
+      (ts.isVariableStatement(node) && !!(node.declarationList.flags & ts.NodeFlags.BlockScoped)));
+  };
+  let result = code;
+  const visit = (node: ts.Node): void => {
+    // The modules' statements are those of the bundle's one wrapping function.
+    if (!ts.isArrowFunction(node)) return ts.forEachChild(node, visit);
+    if (!ts.isBlock(node.body)) return;
+    for (const statement of node.body.statements.filter(lexical)) {
+      const start = statement.getStart(bundle);
+      result = `${result.slice(0, start)}let${result.slice(start + "var".length)}`;
+    }
+  };
+  visit(bundle);
+  return result;
 }
 
 /** Whether a file's only values from the authoring API are `defineAdapter` and `definePoll`: a device adapter's file. */
@@ -432,6 +505,17 @@ function unwrap(node: ts.Node): ts.Node {
   return node;
 }
 
+/** A function body's `return` statements, at any depth but in a function of its own. */
+function returnsOf(node: ts.Node): ts.ReturnStatement[] {
+  const found: ts.ReturnStatement[] = [];
+  const visit = (item: ts.Node): void => {
+    if (ts.isReturnStatement(item)) found.push(item);
+    else if (!ts.isFunctionLike(item)) ts.forEachChild(item, visit);
+  };
+  visit(node);
+  return found;
+}
+
 /** One step into a call's source; undefined when the source does not spell it out (a reference, a spread). */
 function stepInto(input: ts.Node, step: Step): ts.Node | undefined {
   const node = unwrap(input);
@@ -442,6 +526,12 @@ function stepInto(input: ts.Node, step: Step): ts.Node | undefined {
   if ("object" in step) return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node.expression : undefined;
   if ("owner" in step) {
     return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
+  }
+  if ("body" in step) {
+    if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return;
+    if (!ts.isBlock(node.body)) return node.body;
+    const returns = returnsOf(node.body);
+    return returns.length === 1 ? returns[0].expression : undefined;
   }
   if ("index" in step) {
     if (!ts.isArrayLiteralExpression(node) || node.elements.slice(0, step.index + 1).some(ts.isSpreadElement)) return;

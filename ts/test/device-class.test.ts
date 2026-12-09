@@ -157,5 +157,12 @@ test("the authoring library implements every value of authoring.d.ts", async () 
     }
   };
   check(file.statements, api, "", false);
+  // A device class's members too: the encounters, its ranges and its id among them.
+  const deviceClass = file.statements.find((item): item is ts.ClassDeclaration => ts.isClassDeclaration(item) && item.name?.text === "DeviceClass")!;
+  const construct = api.DeviceClass as new (name: string, schema: unknown) => object;
+  const instance = new construct("probe", { state: (api.object as (codecs: unknown) => unknown)({}) });
+  for (const member of deviceClass.members) {
+    if (member.name && ts.isIdentifier(member.name) && !(member.name.text in instance)) missing.push(`DeviceClass.${member.name.text}`);
+  }
   assert.deepEqual(missing, []);
 });

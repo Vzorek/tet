@@ -269,14 +269,17 @@ struct Timeline {
 };
 
 /**
- * @brief A device that joined the run, with the class it declared (tet/docs/distribution.md#joining). Under a full
- * root its owner number is its position among the members plus two.
+ * @brief A device that joined the run, with its class and the setup row that matched it, by which every device finds
+ * its values (tet/docs/distribution.md#joining). Under a full root its owner number is its position among the members
+ * plus two.
  */
 struct Member {
-    static constexpr std::size_t bytes = device_id_bytes + 1;
+    static constexpr std::size_t bytes = device_id_bytes + 2;
+    static constexpr std::uint8_t no_row = 0xff; ///< No setup row matched the device.
 
     DeviceId id = 0;
     std::uint8_t class_index = 0;
+    std::uint8_t row = no_row;
 
     bool operator==(const Member&) const = default;
 };
@@ -286,8 +289,8 @@ struct Member {
  * list, which only grows.
  *
  * Journal format, little endian: 'R', u64 seq, u64 session, u64 run, u64 root, a varint count of members, each a 6-byte
- * id and a u8 class index, then a varint count of timeline entries, each: u8 type, the time as a varint (the first
- * absolute, the others the difference from the one before), and for a game event a u8 argument count and the
+ * id, a u8 class index and a u8 setup row, then a varint count of timeline entries, each: u8 type, the time as a varint
+ * (the first absolute, the others the difference from the one before), and for a game event a u8 argument count and the
  * arguments. On the air the members go in their own `MembersPacket`, so they take nothing from `Timeline::capacity`.
  */
 struct Register {
@@ -324,7 +327,7 @@ struct RegisterPacket {
 /**
  * @brief The run's members, all of them, as the root and every device pass them on (tet/docs/distribution.md#joining).
  *
- * Wire format, little endian: 'M', u32 run, then each member's 6-byte id and u8 class index.
+ * Wire format, little endian: 'M', u32 run, then each member's 6-byte id, u8 class index and u8 setup row.
  */
 struct MembersPacket {
     static constexpr std::uint8_t magic = 'M';
@@ -363,12 +366,16 @@ inline void put_members(std::vector<std::uint8_t>& out, std::span<const Member> 
     for (const auto& member : members) {
         put(out, member.id, device_id_bytes);
         out.push_back(member.class_index);
+        out.push_back(member.row);
     }
 }
 
 inline void get_members(Reader& in, std::uint64_t count, std::vector<Member>& members) {
-    for (std::uint64_t i = 0; i < count; ++i)
-        members.push_back({.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))});
+    for (std::uint64_t i = 0; i < count; ++i) {
+        Member member{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
+        member.row = static_cast<std::uint8_t>(in.get(1));
+        members.push_back(member);
+    }
 }
 
 /// Appends `count` entries to `events`, the first's time after the last one there, or absolute if there is none.
@@ -488,24 +495,26 @@ inline std::optional<MembersPacket> decode_members_packet(std::span<const std::u
 }
 
 /**
- * @brief `0xc3`: a device asks the root to join the run with the class it declares, by Flood until the register lists
- * it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining).
+ * @brief `0xc3`: a device asks the root to join the run with its class and the setup row that matched it, by Flood
+ * until the register lists it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining).
  *
- * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index.
+ * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row.
  */
 struct JoinFrame {
     static constexpr std::uint8_t tag = 0xc3;
-    static constexpr std::size_t bytes = 1 + 4 + device_id_bytes + 1;
+    static constexpr std::size_t bytes = 1 + 4 + device_id_bytes + 2;
 
     std::uint32_t run = 0;
     DeviceId id = 0;
     std::uint8_t class_index = 0;
+    std::uint8_t row = Member::no_row;
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
         detail::put(out, run, 4);
         detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
+        out.push_back(row);
         return out;
     }
 
@@ -516,6 +525,7 @@ struct JoinFrame {
         detail::Reader in{.bytes = frame, .offset = 1};
         JoinFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
         out.class_index = static_cast<std::uint8_t>(in.get(1));
+        out.row = static_cast<std::uint8_t>(in.get(1));
         return out.id != 0 ? std::optional(out) : std::nullopt;
     }
 };

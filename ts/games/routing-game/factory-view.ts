@@ -1,0 +1,27 @@
+import type { AdapterGame } from "../authoring.js";
+import type { factory } from "./game.js";
+import { ready, type Router } from "./router-view.js";
+
+/** A factory as its adapters show it: up to two inputs and an output. */
+export function factoryView(game: AdapterGame<typeof factory>): Router {
+  const { info, state } = game;
+  const busy = state.busy.get();
+  const inputs = [
+    { colour: state.in1.get(), stock: state.stock1.get(), amount: info.in1Amount.get() },
+    { colour: state.in2.get(), stock: state.stock2.get(), amount: info.in2Amount.get() },
+  ];
+  return {
+    role: "factory",
+    letter: state.id.get(),
+    inputs,
+    output: { colour: state.out.get(), stock: state.stockOut.get(), amount: info.outAmount.get() },
+    capacity: info.capacity.get(),
+    duration: info.duration.get(),
+    busy: busy > 0,
+    // Read only by a render: the adapter's input reads no LVar and no due time.
+    get completed() { return state.completed.get(); },
+    get won() { return (game.environment.won?.get() ?? 0) > 0; },
+    ready: ready(busy, inputs),
+    get due() { return game.scheduled("finish").get(); },
+  };
+}

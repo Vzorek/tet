@@ -1,5 +1,5 @@
 import {
-  definePackage, DeviceClass, object, local, neighborhood, environment, event, neighbor, present, all, sequence, seconds,
+  definePackage, DeviceClass, object, local, neighborhood, environment, event, neighbor, present, all, seconds,
   transaction,
 } from "../authoring.js";
 
@@ -25,9 +25,9 @@ export const stall = new DeviceClass("stall", {
   }),
 });
 stall.registerEvent("make", all(stall.state.goods.atMost(19), stall.state.gems.atMost(19)),
-  sequence(stall.state.goods.add(1), stall.state.gems.add(1), stall.state.made.add(1)));
+  [stall.state.goods.add(1), stall.state.gems.add(1), stall.state.made.add(1)]);
 stall.registerEvent("use", all(stall.state.goods.atLeast(1), stall.state.gems.atLeast(1)),
-  sequence(stall.state.goods.subtract(1), stall.state.gems.subtract(1), stall.state.used.add(1)));
+  [stall.state.goods.subtract(1), stall.state.gems.subtract(1), stall.state.used.add(1)]);
 
 export const trader = new DeviceClass("trader", {
   state: object({
@@ -42,9 +42,9 @@ export const trader = new DeviceClass("trader", {
   }),
 });
 trader.registerEvent("earn", all(trader.state.coins.atMost(19), trader.state.gold.atMost(19)),
-  sequence(trader.state.coins.add(1), trader.state.gold.add(1), trader.state.earned.add(1)));
+  [trader.state.coins.add(1), trader.state.gold.add(1), trader.state.earned.add(1)]);
 trader.registerEvent("spend", all(trader.state.coins.atLeast(1), trader.state.gold.atLeast(1)),
-  sequence(trader.state.coins.subtract(1), trader.state.gold.subtract(1), trader.state.spent.add(1)));
+  [trader.state.coins.subtract(1), trader.state.gold.subtract(1), trader.state.spent.add(1)]);
 trader.registerEvent("leak", trader.state.leaking.atMost(0), trader.state.leaking.set(1));
 trader.registerEvent("seal", trader.state.leaking.atLeast(1), trader.state.leaking.set(0));
 trader.tick("drip", seconds(1), trader.state.leaking.atLeast(1), trader.state.coins.subtractClamped(3));

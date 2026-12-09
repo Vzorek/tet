@@ -58,7 +58,8 @@ Setup lineup(std::uint32_t revision) {
     return {.name = "evening",
             .revision = revision,
             .game = "beacon",
-            .entries = {{.mac = 1}, {.mac = 2, .values = {{.key = 0x80000001u, .value = 1}}}}};
+            .rows = {{.match = Setup::Row::mac_match, .id = 1},
+                     {.match = Setup::Row::mac_match, .id = 2, .values = {{.key = 0x80000001u, .value = 1}}}}};
 }
 
 struct Flash {
@@ -89,7 +90,7 @@ void hashes() {
 
 void objects() {
     auto setup = lineup(3);
-    setup.entries[0].values = {{.key = 7, .value = 42}};
+    setup.rows[0].values = {{.key = 7, .value = 42}};
     const Session session{.nonce = 1,
                           .game = 2,
                           .setup = 3,
@@ -114,12 +115,8 @@ void objects() {
     require(throws([&] { decode_session(invalid_session); }), "invalid root role rejected");
 
     auto invalid_values = setup;
-    invalid_values.entries[0].values.push_back({.key = 7, .value = 9});
+    invalid_values.rows[0].values.push_back({.key = 7, .value = 9});
     require(throws([&] { decode_setup(encode(invalid_values)); }), "duplicate setup key rejected");
-
-    auto twice = setup;
-    twice.entries[1].mac = 1;
-    require(throws([&] { decode_setup(encode(twice)); }), "a device has one entry");
 
     auto repeated = session;
     repeated.environment.push_back({.code = 131074, .value = 1});

@@ -1,5 +1,5 @@
 import {
-  definePackage, DeviceClass, environment, event, global, local, neighborhood, object, random, sequence, setup,
+  definePackage, DeviceClass, environment, event, global, local, neighborhood, object, random, setup,
 } from "../../authoring.js";
 
 const root = new DeviceClass("root", {
@@ -22,94 +22,94 @@ const root = new DeviceClass("root", {
   }),
 }, { singleton: true });
 
-const advanceDay = sequence(
+const advanceDay = [
   root.state.daysElapsed.add(1),
   root.state.airQuality.subtractClamped(2),
-);
+];
 root.registerEvent("advanceDay", root.state.daysElapsed.atLeast(0), advanceDay, advanceDay);
 
-const stormWarning = sequence(
+const stormWarning = [
   root.state.stormLevel.add(25),
   root.state.radioRadius.subtractClamped(15),
   root.state.airQuality.subtractClamped(10),
-);
+];
 root.registerEvent("stormWarning", root.state.stormLevel.atLeast(0), stormWarning, stormWarning);
 
-const stormPasses = sequence(
+const stormPasses = [
   root.state.stormLevel.subtractClamped(25),
   root.state.smokeDensity.subtractClamped(12),
   root.state.airQuality.add(10),
-);
+];
 root.registerEvent("stormPasses", root.state.stormLevel.atLeast(0), stormPasses, stormPasses);
 
-const flashFlood = sequence(
+const flashFlood = [
   root.state.floodDepth.add(20),
   root.state.gridPower.subtractClamped(10),
-);
-const reconcileFlashFlood = sequence(
+];
+const reconcileFlashFlood = [
   root.state.floodDepth.add(20),
   root.state.gridPower.subtractClamped(10),
-);
+];
 root.registerEvent("flashFlood", root.state.stormLevel.atLeast(10), flashFlood, reconcileFlashFlood);
 
-const drainFloodwater = sequence(
+const drainFloodwater = [
   root.state.floodDepth.subtract(10),
   root.state.airQuality.add(5),
-);
-const reconcileDrainFloodwater = sequence(
+];
+const reconcileDrainFloodwater = [
   root.state.floodDepth.subtractClamped(10),
   root.state.airQuality.add(5),
-);
+];
 root.registerEvent("drainFloodwater", root.state.floodDepth.atLeast(10), drainFloodwater, reconcileDrainFloodwater);
 
-const receiveRelief = sequence(
+const receiveRelief = [
   root.state.reliefStock.add(20),
-);
+];
 root.registerEvent("receiveRelief", root.state.daysElapsed.atLeast(0), receiveRelief, receiveRelief);
 
-const releaseRelief = sequence(
+const releaseRelief = [
   root.state.reliefStock.subtract(15),
-);
-const reconcileReleaseRelief = sequence(
+];
+const reconcileReleaseRelief = [
   root.state.reliefStock.subtractClamped(15),
-);
+];
 root.registerEvent("releaseRelief", root.state.reliefStock.atLeast(15), releaseRelief, reconcileReleaseRelief);
 
-const restoreGrid = sequence(
+const restoreGrid = [
   root.state.repairBudget.subtract(10),
   root.state.gridPower.add(20),
-);
-const reconcileRestoreGrid = sequence(
+];
+const reconcileRestoreGrid = [
   root.state.repairBudget.subtractClamped(10),
   root.state.gridPower.add(20),
-);
+];
 root.registerEvent("restoreGrid", root.state.repairBudget.atLeast(10), restoreGrid, reconcileRestoreGrid);
 
-const gridFailure = sequence(
+const gridFailure = [
   root.state.gridPower.subtractClamped(30),
   root.state.radioRadius.subtractClamped(10),
-);
+];
 root.registerEvent("gridFailure", root.state.gridPower.atLeast(0), gridFailure, gridFailure);
 
-const collectRepairGrant = sequence(
+const collectRepairGrant = [
   root.state.repairBudget.add(15),
-);
+];
 root.registerEvent("collectRepairGrant", root.state.repairBudget.atLeast(0), collectRepairGrant, collectRepairGrant);
 
-const boostRadio = sequence(
+const boostRadio = [
   root.state.gridPower.subtract(10),
   root.state.radioRadius.add(15),
-);
-const reconcileBoostRadio = sequence(
+];
+const reconcileBoostRadio = [
   root.state.gridPower.subtractClamped(10),
   root.state.radioRadius.add(15),
-);
+];
 root.registerEvent("boostRadio", root.state.gridPower.atLeast(10), boostRadio, reconcileBoostRadio);
 
-const airborneDust = sequence(
+const airborneDust = [
   root.state.smokeDensity.add(20),
   root.state.airQuality.subtractClamped(15),
-);
+];
 root.registerEvent("airborneDust", root.state.airQuality.atLeast(0), airborneDust, airborneDust);
 
 root.registerEvent("recordRoute", root.state.routesMapped.add(1));
@@ -148,139 +148,139 @@ const exploration = event.capture({
   finds: random.list(3, random.u32(2, 6)),
 });
 
-const explorationFinds = sequence(
+const explorationFinds = [
   player.state.ore.add(exploration.finds.at(0)),
   player.state.food.add(exploration.finds.at(1)),
   player.state.scrap.add(exploration.finds.at(2)),
   player.state.campSupplies.add(exploration.routeSupplies.at(0)),
   player.state.campSupplies.add(exploration.routeSupplies.at(1)),
   player.state.sectorsSurveyed.add(1),
-);
+];
 player.registerEvent(
   "explore", exploration, player.state.fuel.atLeast(exploration.fuelCost),
-  sequence(player.state.fuel.subtract(exploration.fuelCost), explorationFinds),
-  sequence(player.state.fuel.subtractClamped(exploration.fuelCost), explorationFinds),
+  [player.state.fuel.subtract(exploration.fuelCost), explorationFinds],
+  [player.state.fuel.subtractClamped(exploration.fuelCost), explorationFinds],
 );
 
-const drainFuel = sequence(
+const drainFuel = [
   player.state.fuel.subtractClamped(100),
-);
+];
 player.registerEvent("drainFuel", player.state.fuel.atLeast(0), drainFuel, drainFuel);
 
-const refuel = sequence(
+const refuel = [
   player.state.fuel.add(10),
-);
+];
 player.registerEvent("refuel", player.state.fuel.atLeast(0), refuel, refuel);
 
-const eatRation = sequence(
+const eatRation = [
   player.state.food.subtract(2),
   player.state.health.add(6),
-);
-const reconcileEatRation = sequence(
+];
+const reconcileEatRation = [
   player.state.food.subtractClamped(2),
   player.state.health.add(6),
-);
+];
 player.registerEvent("eatRation", player.state.food.atLeast(2), eatRation, reconcileEatRation);
 
-const drinkWater = sequence(
+const drinkWater = [
   player.state.water.subtract(3),
   player.state.hydration.add(15),
-);
-const reconcileDrinkWater = sequence(
+];
+const reconcileDrinkWater = [
   player.state.water.subtractClamped(3),
   player.state.hydration.add(15),
-);
+];
 player.registerEvent("drinkWater", player.state.water.atLeast(3), drinkWater, reconcileDrinkWater);
 
-const fillBottle = sequence(
+const fillBottle = [
   player.state.water.add(8),
-);
+];
 player.registerEvent("fillBottle", player.state.water.atLeast(0), fillBottle, fillBottle);
 
-const heatExposure = sequence(
+const heatExposure = [
   player.state.health.subtractClamped(12),
   player.state.hydration.subtractClamped(18),
-);
+];
 player.registerEvent("heatExposure", player.state.health.atLeast(0), heatExposure, heatExposure);
 
-const treatWound = sequence(
+const treatWound = [
   player.state.medicine.subtract(1),
   player.state.health.add(20),
-);
-const reconcileTreatWound = sequence(
+];
+const reconcileTreatWound = [
   player.state.medicine.subtractClamped(1),
   player.state.health.add(20),
-);
+];
 player.registerEvent("treatWound", player.state.medicine.atLeast(1), treatWound, reconcileTreatWound);
 
-const assembleTool = sequence(
+const assembleTool = [
   player.state.scrap.subtract(5),
   player.state.tools.add(1),
-);
-const reconcileAssembleTool = sequence(
+];
+const reconcileAssembleTool = [
   player.state.scrap.subtractClamped(5),
   player.state.tools.add(1),
-);
+];
 player.registerEvent("assembleTool", player.state.scrap.atLeast(5), assembleTool, reconcileAssembleTool);
 
-const salvageParts = sequence(
+const salvageParts = [
   player.state.tools.subtract(1),
   player.state.parts.add(player.info.carrySkill),
-);
-const reconcileSalvageParts = sequence(
+];
+const reconcileSalvageParts = [
   player.state.tools.subtractClamped(1),
   player.state.parts.add(player.info.carrySkill),
-);
+];
 player.registerEvent("salvageParts", player.state.tools.atLeast(1), salvageParts, reconcileSalvageParts);
 
-const repairRadio = sequence(
+const repairRadio = [
   player.state.parts.subtract(3),
   player.state.radioCharge.add(20),
-);
-const reconcileRepairRadio = sequence(
+];
+const reconcileRepairRadio = [
   player.state.parts.subtractClamped(3),
   player.state.radioCharge.add(20),
-);
+];
 player.registerEvent("repairRadio", player.state.parts.atLeast(3), repairRadio, reconcileRepairRadio);
 
-const transmitRescue = sequence(
+const transmitRescue = [
   player.state.radioCharge.subtract(8),
   player.state.rescues.add(1),
-);
-const reconcileTransmitRescue = sequence(
+];
+const reconcileTransmitRescue = [
   player.state.radioCharge.subtractClamped(8),
   player.state.rescues.add(1),
-);
+];
 player.registerEvent("transmitRescue", player.state.radioCharge.atLeast(8), transmitRescue, reconcileTransmitRescue);
 
-const cacheFood = sequence(
+const cacheFood = [
   player.state.food.subtract(4),
   player.state.campSupplies.add(4),
-);
-const reconcileCacheFood = sequence(
+];
+const reconcileCacheFood = [
   player.state.food.subtractClamped(4),
   player.state.campSupplies.add(4),
-);
+];
 player.registerEvent("cacheFood", player.state.food.atLeast(4), cacheFood, reconcileCacheFood);
 
-const tradeOre = sequence(
+const tradeOre = [
   player.state.ore.subtract(6),
   player.state.medicine.add(2),
-);
-const reconcileTradeOre = sequence(
+];
+const reconcileTradeOre = [
   player.state.ore.subtractClamped(6),
   player.state.medicine.add(2),
-);
+];
 player.registerEvent("tradeOre", player.state.ore.atLeast(6), tradeOre, reconcileTradeOre);
 
-const shelterRest = sequence(
+const shelterRest = [
   player.state.campSupplies.subtract(2),
   player.state.health.add(12),
-);
-const reconcileShelterRest = sequence(
+];
+const reconcileShelterRest = [
   player.state.campSupplies.subtractClamped(2),
   player.state.health.add(12),
-);
+];
 player.registerEvent("shelterRest", player.state.campSupplies.atLeast(2), shelterRest, reconcileShelterRest);
 
 player.registerEvent("publishNotes", player.state.fieldNotes.add(1));
@@ -310,107 +310,107 @@ const station = new DeviceClass("station", {
   }),
 });
 
-const collectRain = sequence(
+const collectRain = [
   station.state.rawWater.add(14),
-);
+];
 station.registerEvent("collectRain", station.state.rawWater.atLeast(0), collectRain, collectRain);
 
-const purifyWater = sequence(
+const purifyWater = [
   station.state.filters.subtract(1),
   station.state.rawWater.subtractClamped(8),
   station.state.cleanWater.add(station.info.filterEfficiency),
-);
-const reconcilePurifyWater = sequence(
+];
+const reconcilePurifyWater = [
   station.state.filters.subtractClamped(1),
   station.state.rawWater.subtractClamped(8),
   station.state.cleanWater.add(station.info.filterEfficiency),
-);
+];
 station.registerEvent("purifyWater", station.state.filters.atLeast(1), purifyWater, reconcilePurifyWater);
 
-const deliverWater = sequence(
+const deliverWater = [
   station.state.cleanWater.subtract(8),
   station.state.supplyCrates.add(1),
-);
-const reconcileDeliverWater = sequence(
+];
+const reconcileDeliverWater = [
   station.state.cleanWater.subtractClamped(8),
   station.state.supplyCrates.add(1),
-);
+];
 station.registerEvent("deliverWater", station.state.cleanWater.atLeast(8), deliverWater, reconcileDeliverWater);
 
-const installFilters = sequence(
+const installFilters = [
   station.state.scrap.subtract(10),
   station.state.filters.add(4),
-);
-const reconcileInstallFilters = sequence(
+];
+const reconcileInstallFilters = [
   station.state.scrap.subtractClamped(10),
   station.state.filters.add(4),
-);
+];
 station.registerEvent("installFilters", station.state.scrap.atLeast(10), installFilters, reconcileInstallFilters);
 
-const chargeStorage = sequence(
+const chargeStorage = [
   station.state.power.add(20),
-);
+];
 station.registerEvent("chargeStorage", station.state.power.atLeast(0), chargeStorage, chargeStorage);
 
-const refrigerateMedicine = sequence(
+const refrigerateMedicine = [
   station.state.power.subtract(5),
   station.state.medicalStock.add(4),
-);
-const reconcileRefrigerateMedicine = sequence(
+];
+const reconcileRefrigerateMedicine = [
   station.state.power.subtractClamped(5),
   station.state.medicalStock.add(4),
-);
+];
 station.registerEvent("refrigerateMedicine", station.state.power.atLeast(5), refrigerateMedicine, reconcileRefrigerateMedicine);
 
-const treatPatient = sequence(
+const treatPatient = [
   station.state.medicalStock.subtract(2),
   station.state.patientsTreated.add(1),
-);
-const reconcileTreatPatient = sequence(
+];
+const reconcileTreatPatient = [
   station.state.medicalStock.subtractClamped(2),
   station.state.patientsTreated.add(1),
-);
+];
 station.registerEvent("treatPatient", station.state.medicalStock.atLeast(2), treatPatient, reconcileTreatPatient);
 
-const makeBeds = sequence(
+const makeBeds = [
   station.state.parts.subtract(3),
   station.state.bedSpaces.add(2),
-);
-const reconcileMakeBeds = sequence(
+];
+const reconcileMakeBeds = [
   station.state.parts.subtractClamped(3),
   station.state.bedSpaces.add(2),
-);
+];
 station.registerEvent("makeBeds", station.state.parts.atLeast(3), makeBeds, reconcileMakeBeds);
 
-const stormDamage = sequence(
+const stormDamage = [
   station.state.integrity.subtractClamped(18),
   station.state.bedSpaces.subtractClamped(2),
-);
+];
 station.registerEvent("stormDamage", station.state.integrity.atLeast(0), stormDamage, stormDamage);
 
-const patchRoof = sequence(
+const patchRoof = [
   station.state.scrap.subtract(6),
   station.state.integrity.add(20),
-);
-const reconcilePatchRoof = sequence(
+];
+const reconcilePatchRoof = [
   station.state.scrap.subtractClamped(6),
   station.state.integrity.add(20),
-);
+];
 station.registerEvent("patchRoof", station.state.scrap.atLeast(6), patchRoof, reconcilePatchRoof);
 
-const acceptFoodCrate = sequence(
+const acceptFoodCrate = [
   station.state.rations.add(12),
-);
+];
 station.registerEvent("acceptFoodCrate", station.state.rations.atLeast(0), acceptFoodCrate, acceptFoodCrate);
 
-const dispatchRations = sequence(
+const dispatchRations = [
   station.state.rations.subtract(8),
   station.state.supplyCrates.add(1),
-);
-const reconcileDispatchRations = sequence(
+];
+const reconcileDispatchRations = [
   station.state.rations.subtractClamped(8),
   station.state.supplyCrates.add(1),
-);
+];
 station.registerEvent("dispatchRations", station.state.rations.atLeast(8), dispatchRations, reconcileDispatchRations);
 
 station.registerEvent("logInspection", station.state.inspections.add(1));

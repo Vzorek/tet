@@ -1,6 +1,6 @@
 import {
   all, definePackage, DeviceClass, invariant, local, lowest, neighbor, neighborhood, object, physical, present, seconds,
-  sequence, setup,
+  setup,
 } from "../authoring.js";
 
 /*
@@ -82,9 +82,9 @@ const held = pack.physical.button;
 // Standby drain `p_dis`, beam drain `p_active_dis` a loop. GAP (tuning): the charger node's broadcast rates.
 // The original lets an idle pack's charge go below zero, which was not intended; here it stops at 0.
 pack.tick("drain", seconds(1), all(held.atMost(0), p.charge.atLeast(1)),
-  sequence(p.charge.subtractClamped(pi.drain), p.charge.subtractClamped(pi.drain)));
+  [p.charge.subtractClamped(pi.drain), p.charge.subtractClamped(pi.drain)]);
 pack.tick("fire", seconds(1), all(held.atLeast(1), p.charge.atLeast(1)),
-  sequence(p.beam.set(1), p.charge.subtractClamped(pi.fireDrain), p.charge.subtractClamped(pi.fireDrain)));
+  [p.beam.set(1), p.charge.subtractClamped(pi.fireDrain), p.charge.subtractClamped(pi.fireDrain)]);
 // The beam stops when the button is released or the charge is spent: a guard has no "or", so one tick for each.
 pack.tick("release", seconds(1), all(held.atMost(0), p.beam.atLeast(1)), p.beam.set(0));
 pack.tick("spent", seconds(1), all(p.charge.atMost(0), p.beam.atLeast(1)), p.beam.set(0));
@@ -97,7 +97,7 @@ pack.tick("recharge", seconds(1), dock, all(present(dock), p.charge.atMost(packN
 // each one.
 const haunt = neighbor(ghost, { range: "near", where: ghost.state.angry.atLeast(1) });
 pack.tick("haunt", seconds(1), haunt, all(present(haunt), p.charge.atLeast(1)),
-  sequence(p.charge.subtractClamped(pi.haunted), p.charge.subtractClamped(pi.haunted)));
+  [p.charge.subtractClamped(pi.haunted), p.charge.subtractClamped(pi.haunted)]);
 
 // The artefact (`fw-artefact`): charge up to 10,000, shown green above `green`. Its rates start at the charger node's
 // `a_char` and `a_dis` and are tuned by its own buttons. GAP (tuning): the charger node's broadcast rates. `goal` is
@@ -116,15 +116,15 @@ export const artefact = new DeviceClass("artefact", {
 });
 const a = artefact.state;
 artefact.tick("fade", seconds(1), a.charge.atLeast(1),
-  sequence(a.charge.subtractClamped(a.drainRate), a.charge.subtractClamped(a.drainRate)));
+  [a.charge.subtractClamped(a.drainRate), a.charge.subtractClamped(a.drainRate)]);
 // A beaming pack at −50 dBm or stronger charges it. GAP (one neighbor): the nearest beaming pack counts.
 const beamer = neighbor(pack, { range: "touch", where: pack.state.beam.atLeast(1) });
 artefact.tick("absorb", seconds(1), beamer, all(present(beamer), a.charge.atMost(artefactNotFull)),
-  sequence(a.charge.addClamped(a.chargeRate), a.charge.addClamped(a.chargeRate)));
+  [a.charge.addClamped(a.chargeRate), a.charge.addClamped(a.chargeRate)]);
 // `angry` takes `haunted` a message. GAP (distance): the original's −60 dBm is between tet's two thresholds; this is −70.
 const spook = neighbor(ghost, { range: "near", where: ghost.state.angry.atLeast(1) });
 artefact.tick("haunt", seconds(1), spook, all(present(spook), a.charge.atLeast(1)),
-  sequence(a.charge.subtractClamped(artefact.info.haunted), a.charge.subtractClamped(artefact.info.haunted)));
+  [a.charge.subtractClamped(artefact.info.haunted), a.charge.subtractClamped(artefact.info.haunted)]);
 // Its buttons: Left and Right the charge rate, Up and Down the drain rate, Enter empties it. The original's rates have
 // no bounds, so a negative charge rate would let a beam drain it; here they stop at 0.
 artefact.registerEvent("slower", a.chargeRate.atLeast(1), a.chargeRate.subtract(1));
@@ -154,9 +154,9 @@ portal.tick("boost", seconds(1), admin, all(present(admin), open), o.boost.set(5
 portal.tick("cool", seconds(1), o.boost.atLeast(1), o.boost.subtract(1));
 const attacker = neighbor(pack, { range: "touch", where: pack.state.beam.atLeast(1) });
 portal.tick("attack", seconds(1), attacker, all(present(attacker), open, o.boost.atMost(0)),
-  sequence(o.energy.subtractClamped(portal.info.attack), o.energy.subtractClamped(portal.info.attack)));
+  [o.energy.subtractClamped(portal.info.attack), o.energy.subtractClamped(portal.info.attack)]);
 portal.tick("blast", seconds(1), attacker, all(present(attacker), open, o.boost.atLeast(1)),
-  sequence(o.energy.subtractClamped(portal.info.blast), o.energy.subtractClamped(portal.info.blast)));
+  [o.energy.subtractClamped(portal.info.blast), o.energy.subtractClamped(portal.info.blast)]);
 // Its button cycles the colour while it is open; a guard has no modulo, so the last colour wraps by its own event.
 portal.registerEvent("next", all(open, o.hue.atMost(3)), o.hue.add(1));
 portal.registerEvent("wrap", all(open, o.hue.atLeast(4)), o.hue.set(0));

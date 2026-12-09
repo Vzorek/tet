@@ -44,7 +44,7 @@ export function cardLayout(game: GameModel): { layout?: CardLayout; problems: Ca
 
 /**
  * Refusals of `host.provisions(guest)`: at most one per host class, naming a guest class that lists the host and reads
- * no setup row, since a card no row names has none.
+ * no setup row, since a card no row names has none; it may read the game-wide values.
  */
 export function provisionProblems(games: readonly GameModel[]): CardLayoutProblem[] {
   const problems: CardLayoutProblem[] = [];
@@ -57,7 +57,8 @@ export function provisionProblems(games: readonly GameModel[]): CardLayoutProble
     const name = guest.classInfo?.name ?? "game";
     const message = !guest.guest ? `${name} is no guest class; a host provisions only guest classes`
       : !guest.guest.hosts.includes(index) ? `Guest class ${name} does not list ${host} among its hosts`
-      : [...guest.fields, ...guest.targets].some(field => field.initializer?.kind === "bundle")
+      : [...guest.fields, ...guest.targets].some(field => field.initializer?.kind === "bundle" &&
+          field.initializer.source !== "game")
         ? `Guest class ${name} reads a setup row; a card no row names has none, so ${host} cannot provision it`
         : undefined;
     if (message) problems.push({ node: first.node, message });

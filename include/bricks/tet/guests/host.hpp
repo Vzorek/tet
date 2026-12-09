@@ -4,6 +4,7 @@
 #include "bricks/tet/guests/card.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/run_control.hpp"
+#include "bricks/tet/setup_validation.hpp"
 
 #include <memory>
 #include <optional>
@@ -26,7 +27,7 @@ namespace bricks::tet::bayou {
 class Host {
   public:
     /// JS arena of one hosted class: three quarters of a session's, 18 KiB on a 32-bit board; the routing game's
-    /// truck needs 25,344 B of a 64-bit build's 36,864 (tet/docs/guests.md#memory-and-timing).
+    /// truck, its 23 arms, needs 21,248 B of a 64-bit build's 36,864 (tet/docs/guests.md#memory-and-timing).
     static constexpr std::size_t arena_bytes = SessionGame::arena_bytes * 3 / 4;
 
     /// What a visit did.
@@ -238,16 +239,19 @@ class Host {
     };
 
     /**
-     * Load every guest class that `host_class` (a class index) may host, with its device adapter for `device_type`.
+     * Load every guest class that `host_class` (a class index) may host, with its device adapter for `device_type`,
+     * when the session loads: a visit then needs no flash read and no load, which could fail at tap time. Each hosted
+     * class's engine takes its own arena.
      * @param run The run's tag on cards (`CardStore::run_tag`).
      * @param host This host's MAC, the device adapter's `host` argument.
-     * @param cards The setup's card rows, kept by reference, which give a provisioned card its class and values.
+     * @param setup The setup, kept by reference: its card rows give a provisioned card its class and values, beside
+     * its game-wide values. None: every card gets this host's default.
      * @throws std::runtime_error If a class's code disagrees with its card layout, or too many classes are hosted.
      */
     Host(const PackageIndex& index, const PackageCode& code, std::size_t host_class, std::string_view device_type,
-         std::uint32_t run, DeviceId host, std::span<const tet::Setup::Card> cards = {},
-         std::size_t arena = arena_bytes)
-        : m_run(run), m_host(host), m_class(static_cast<std::uint32_t>(host_class)), m_cards(cards) {
+         std::uint32_t run, DeviceId host, const tet::Setup* setup = nullptr, std::size_t arena = arena_bytes)
+        : m_index(index), m_run(run), m_host(host),
+          m_class(static_cast<std::uint32_t>(host_class)), m_setup(setup) {
         if (const auto provisions = index.classes[host_class].provisions)
             m_default = *provisions + 1u;
 
@@ -260,16 +264,10 @@ class Host {
             if (m_classes.size() == device_limits::hosted_classes)
                 throw std::runtime_error("host hosts too many guest classes");
 
-            auto game = load_class<SessionGame>(index, code, i, index.adapter_range(i, device_type), arena);
-
-            if (game->state_bytes() > 4 * std::size_t{guest->state_pages} ||
-                4 * std::size_t{guest->state_pages} > game->state_bytes() + 3)
-                throw std::runtime_error("guest class code does not match its card layout");
-
             m_classes.push_back({.class_id = static_cast<std::uint32_t>(i + 1),
                                  .name = index.classes[i].name,
                                  .layout = *guest,
-                                 .game = std::move(game)});
+                                 .game = load(index, code, i, *guest, index.adapter_range(i, device_type), arena)});
         }
     }
 
@@ -316,10 +314,10 @@ class Host {
 
         auto next = image.slot;
         const auto class_index = hosted->class_id - 1;
-        const Visiting reads(turn.reads, image.header.card, class_index, *hosted->game, next.state);
-        const Visiting guest_reads(turn.reads, image.header.card, class_index, *hosted->game, next.state, &own, m_host,
+        const Visiting reads(turn.reads, image.header.card, class_index, game(*hosted), next.state);
+        const Visiting guest_reads(turn.reads, image.header.card, class_index, game(*hosted), next.state, &own, m_host,
                                    m_class);
-        Guest guest{.game = *hosted->game,
+        Guest guest{.game = game(*hosted),
                     .card = image.header.card,
                     .class_index = class_index,
                     .reads = guest_reads,
@@ -362,13 +360,31 @@ class Host {
         return {card, hosted.layout, hosted.class_id, m_run};
     }
 
+    PackageIndex m_index;
     std::uint32_t m_run;
     DeviceId m_host;
     std::uint32_t m_class; ///< The host's class index.
-    std::span<const tet::Setup::Card> m_cards;
-    std::uint32_t m_default = 0; ///< The class a card gets that no card row names; 0: none.
+    const tet::Setup* m_setup;
+    std::uint32_t m_default = 0; ///< The class a card gets that no row matches; 0: none.
     std::vector<Hosted> m_classes;
     std::optional<Leaving> m_guest; ///< The guest of the last committed visit, until it leaves.
+
+    /// Guest class `index`'s engine with `layout` on its cards.
+    static std::unique_ptr<SessionGame> load(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
+                                             const PackageIndex::Guest& layout,
+                                             const std::optional<PackageIndex::Range>& adapter, std::size_t arena) {
+        auto game = load_class<SessionGame>(index, code, class_index, adapter, arena);
+
+        if (game->state_bytes() > 4 * std::size_t{layout.state_pages} ||
+            4 * std::size_t{layout.state_pages} > game->state_bytes() + 3)
+            throw std::runtime_error("guest class code does not match its card layout");
+
+        return game;
+    }
+
+    static SessionGame& game(const Hosted& hosted) {
+        return *hosted.game;
+    }
 
     static Visit::Outcome outcome(CardStore::Commit commit) {
         switch (commit) {
@@ -402,19 +418,22 @@ class Host {
     }
 
     /// The first card row that matches: one naming the card's UID, else the first matching its persistent page.
-    const tet::Setup::Card* matching_row(DeviceId id, const std::optional<CardLabel>& label) const {
-        using Card = tet::Setup::Card;
+    const tet::Setup::Row* matching_row(DeviceId id, const std::optional<CardLabel>& label) const {
+        using Row = tet::Setup::Row;
 
-        for (const auto& row : m_cards) {
-            if (row.match == Card::uid_match && row.uid == id)
+        if (!m_setup)
+            return nullptr;
+
+        for (const auto& row : m_setup->rows) {
+            if (row.match == Row::uid_match && row.id == id)
                 return &row;
         }
 
-        for (const auto& row : m_cards) {
-            const auto page = row.match && !(row.match & Card::uid_match);
+        for (const auto& row : m_setup->rows) {
+            const auto page = row.match && !(row.match & ~(Row::colour_match | Row::marking_match));
 
-            if (label && page && (!(row.match & Card::colour_match) || row.colour == label->colour) &&
-                (!(row.match & Card::marking_match) || row.marking == label->marking))
+            if (label && page && (!(row.match & Row::colour_match) || row.colour == label->colour) &&
+                (!(row.match & Row::marking_match) || row.marking == label->marking))
                 return &row;
         }
 
@@ -464,15 +483,12 @@ class Host {
             return hosted;
         }
 
-        std::vector<SetupEntry> values;
-
-        for (const auto& value : matched ? std::span(matched->values) : std::span<const tet::Setup::Value>{})
-            values.push_back({.key = value.key, .value = value.value});
+        const auto values = m_setup ? tet::setup_entries(m_index.keys, *m_setup, matched) : std::vector<SetupEntry>{};
 
         const SetupContext setup{.mac = id_bytes(*id), .run_seed = m_run, .row = values};
 
         // A card provisioned mid-run has missed no timeline event: it starts with the run's state of play.
-        const CardImage::Slot state{.timeline = timeline, .state = hosted->game->initial(setup)};
+        const CardImage::Slot state{.timeline = timeline, .state = game(*hosted).initial(setup)};
         const auto commit = store(card, *hosted).provision(state, header);
 
         if (commit != CardStore::Commit::Committed) {
@@ -543,6 +559,11 @@ class Host {
 
         try {
             call = game.input(input, next.state, time, guest.reads, turn.values, m_host);
+
+            // Of a branched event's arms, the first whose guard holds.
+            if (call)
+                call = game.first_arm(*call, next.state, time.game, guest.reads, turn.values,
+                                      [&](const SessionGame::Call& arm) { return holds(guest, arm); });
         } catch (const std::runtime_error&) {
             refused = true;
         }
@@ -554,9 +575,9 @@ class Host {
     }
 
     /**
-     * The guest's `onEnter` events binding this host's class, in declaration order, until one applies: the card decides
-     * what its visit does, and starts a transaction to change its host. Declaration order, and
-     * running one only, are fixed; a game gives them exclusive guards where it can.
+     * The guest's `enter` for this host's class: its events,
+     * one per arm of its `guards` and `match`, in their order; the first whose guard holds runs, applied or refused, and
+     * no other. The card decides what its visit does, and starts a transaction to change its host.
      */
     void arrive(Guest& guest, DeviceTime time, const Own::Turn& turn, Own& own) const {
         for (const auto& trigger : guest.game.triggers()) {
@@ -568,12 +589,23 @@ class Host {
             try {
                 call = guest.game.encounter(trigger.code, m_host, guest.slot.state, time.game, guest.reads, turn.values);
             } catch (const std::runtime_error&) {
-                continue; // A failed poll: refused, like a false guard.
+                continue; // A failed poll: its guard does not hold.
             }
 
-            if (call && apply(guest, *call, own))
-                return;
+            if (!call || !holds(guest, *call))
+                continue;
+
+            apply(guest, *call, own);
+            return;
         }
+    }
+
+    /// Whether `call`'s guard holds on the guest's state; nothing changes.
+    static bool holds(Guest& guest, const SessionGame::Call& call) {
+        auto probe = guest.slot.state;
+        Held held;
+        return guest.game.execute(probe, call, guest.context(), guest.reads, held, SessionGame::Phases::Guard) ==
+               SessionGame::Outcome::Applied;
     }
 };
 

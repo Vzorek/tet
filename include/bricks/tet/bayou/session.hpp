@@ -139,7 +139,7 @@ template <class Journal> class JournalSession : public OwnerSession {
 
     bool input(const std::string& event, TimePoint now, DeviceTime time) override {
         const auto payload = m_game.input(event, m_replica.view(), time, std::nullopt, m_heard);
-        return payload && append(m_game.record(*payload, time.game, now), now) == Result::Applied;
+        return payload && first_arm(*payload, now, time.game) == Result::Applied;
     }
 
     /**
@@ -167,7 +167,7 @@ template <class Journal> class JournalSession : public OwnerSession {
         if (m_refused && m_refused->revision == revision && game_time - m_refused->game_time < refire_ms)
             return std::nullopt;
 
-        const auto result = append(m_game.record(*payload, game_time, now), now);
+        const auto result = first_arm(*payload, now, game_time);
         if (result == Result::Applied)
             m_refused.reset();
         else
@@ -231,7 +231,8 @@ template <class Journal> class JournalSession : public OwnerSession {
             return std::nullopt;
 
         // Rendering never waits for a rebuild of the view; it shows the last complete one meanwhile.
-        return m_game.render(m_replica.last_view(), paused, time, guest, reason);
+        // Its LVars, the class's own monotonic fields and the environment's, read as the device heard them.
+        return m_game.render(m_replica.last_view(), paused, time, guest, reason, m_heard);
     }
 
     WriteResult checkpoint() override {
@@ -277,6 +278,34 @@ template <class Journal> class JournalSession : public OwnerSession {
      * the committed prefix and retry, then rewrite the image if the log itself ran out of space and retry once more.
      * When neither can free anything the refusal costs no execution and no write.
      */
+    /**
+     * Appends `payload`, or of the arms of its branched event or tick from it on, the first the history takes, as a
+     * full root's encounters do (tet/docs/neighborhood-interactions.md#encounters): an arm it refuses is followed by
+     * the next. The last arm's result when none is taken.
+     */
+    Result first_arm(SessionGame::Payload payload, TimePoint now, std::uint32_t game_time) {
+        for (;;) {
+            const auto result = append(m_game.record(payload, game_time, now), now);
+            std::optional<SessionGame::Payload> made;
+
+            // An arm whose reads fail or are out of range is skipped, as a false guard.
+            for (auto next = m_game.next_arm(payload[0]); next && !made; next = m_game.next_arm(*next)) {
+                try {
+                    made = m_game.arm(*next, payload, m_replica.view(), game_time, m_heard);
+                } catch (const std::runtime_error&) {
+                }
+
+                if (made)
+                    break;
+            }
+
+            if (result != Result::Invalid || !made)
+                return result;
+
+            payload = *made;
+        }
+    }
+
     Result append(const SessionGame::Payload& payload, TimePoint now) {
         advance(now);
         auto result = m_replica.submit(payload, m_now);

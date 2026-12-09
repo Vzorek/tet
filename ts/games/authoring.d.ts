@@ -187,7 +187,7 @@ export interface NeighborOptions {
   /** At most this far; omitted, anywhere in reach. */
   readonly range?: Range;
   /**
-   * Tests of its advertised values, `atLeast` and `atMost` of literals on the class's neighborhood fields, alone or in
+   * Tests of its advertised values, `atLeast`, `atMost` and `is` of literals on the class's neighborhood fields, alone or in
    * `all`: written on the class itself, as `charger.state.open.atLeast(1)`.
    */
   readonly where?: Predicate;
@@ -199,6 +199,49 @@ export interface NeighborOptions {
  * makes this class listen to it.
  */
 export declare function neighbor<C extends DeviceClass<any, any>>(cls: C, options?: NeighborOptions): Neighbor<C>;
+declare const reachBrand: unique symbol;
+/** A class an encounter meets at most this far (`charger.near`), and whose advertised values pass its `where`. */
+export interface Reach<C> {
+  readonly [reachBrand]: C;
+  /**
+   * Narrowed to neighbors whose advertised values pass `test`: `atLeast` and `atMost` of literals on the class's
+   * neighborhood fields, alone or in `all`, written on the class itself, as `charger.near.where(charger.state.open.atLeast(1))`.
+   */
+  where(test: Predicate): Reach<C>;
+}
+/** The neighbor an `onEnter` met, its callback's second parameter: its advertised fields and its id. */
+export interface Met<C> {
+  readonly state: NeighborState<C>;
+  readonly id: Captured<DeviceId>;
+}
+/** The neighbor an `onLeave` saw leave: only its id. */
+export interface Left {
+  readonly id: Captured<DeviceId>;
+}
+declare const wildcardBrand: unique symbol;
+/** The catch-all of `guards` and `match`: it always holds. */
+export declare const any: { readonly [wildcardBrand]: true };
+/**
+ * Ordered guards: the first arm whose condition holds runs its
+ * action, and no other; `any` always holds. An action, allowed wherever an action is.
+ * Arms nest and sequence; an event's, a tick's and an encounter's arms
+ * are events of their own (tet/docs/neighborhood-interactions.md#encounters).
+ *
+ * When none of its arms holds:
+ * - as a step of a sequence with other steps (`[log, guards(...)]`), it does nothing and the other steps still run;
+ * - as the whole action of an arm of an enclosing `guards` or `match`, that arm does not hold either, and the next is
+ *   tried;
+ * - as the whole action of the event or rule, nothing happens: it is refused (a guest's visit too). A responder's
+ *   action refuses the offer; a merge, an `onSettled` and an `onFailed` do nothing.
+ */
+export declare function guards(...arms: readonly (readonly [Predicate | typeof any, ActionTree])[]): Action;
+/**
+ * A case-of on equality: the first arm whose value the subject (a number or device field of this class, an element of
+ * its container, or a physical number) equals runs its action; `any` matches anything. `guards` whose conditions are `subject.is(value)`,
+ * and the same when none holds.
+ */
+export declare function match(subject: ReadableU32Field | DeviceField | ElementValue,
+  ...arms: readonly (readonly [U32Operand | DeviceIdOperand | typeof any, ActionTree])[]): Action;
 /** Holds when the event bound a neighbor. An action that uses a binding's values or id needs it in its guard. */
 export declare function present(binding: Neighbor<any>): Predicate;
 /** Holds when the event bound no neighbor. */
@@ -256,17 +299,17 @@ export interface Transaction<I, R, D extends TransactionDataMap> {
    * to LVars, but sends no request and schedules nothing.
    */
   respond(): void;
-  respond(action: Action): void;
-  respond(dependency: Predicate, action?: Action): void;
+  respond(action: ActionTree): void;
+  respond(dependency: Predicate, action?: ActionTree): void;
   /** The initiator's action when it learns that the transaction settled; it reads its own fields and `data`. */
-  onSettled(action: Action): void;
+  onSettled(action: ActionTree): void;
   /** The initiator's action when it learns that the transaction was refused, or it gave up. */
-  onFailed(action: Action): void;
+  onFailed(action: ActionTree): void;
   /**
    * Start it with the bound neighbor `binding` of the responder class, from an action of an initiator event whose guard
    * tests `present(binding)`. The initiator's giving legs, and room for what it receives, are reserved at once.
    */
-  start(binding: Neighbor<R>, data?: { readonly [K in keyof D]: U32Operand }): Action;
+  start(binding: Neighbor<R> | Met<R> | R, data?: { readonly [K in keyof D]: U32Operand }): Action;
 }
 /** Declare a transaction between an initiator class and a responder class, with its failure mode. */
 export declare function transaction<I extends DeviceClass<any, any, any>, R extends DeviceClass<any, any, any>,
@@ -284,6 +327,16 @@ export declare namespace setup {
   function fromBundle<T extends number | boolean = never>(
     name: string, options?: { readonly values: Readonly<Record<string, T>> },
   ): SetupValue<T>;
+  /**
+   * Read an initializer from the identifier the device's setup row matched it by (tet/docs/distribution.md#setup): a
+   * device's persistent name (tet/docs/device-linking.md), as the value of the label that is the name, e.g.
+   * `setup.fromIdentifier("letter", { values: { A: 0, B: 1 } })` gives 1 to a device matched by name `B`; for a card,
+   * the colour of the row that matched it (a colour row, which matches the colour on the card's persistent page), as
+   * the number it is, which must be one of the labels' values. A card matched by a UID or marking-only row has no
+   * colour, and its setup fails. `name` names the key, as in `fromBundle`.
+   */
+  function fromIdentifier(name: string, options: { readonly values: Readonly<Record<string, number>> }):
+    SetupValue<number>;
   namespace random {
     /** Draw a u32 at setup time with inclusive bounds. */
     function u32(min: number, max: number): SetupValue<number>;
@@ -324,9 +377,9 @@ export interface ReadableU32Field extends ReadableField<number> {
    * root class's fields in its events and request rules; in games with a partial or a full root.
    */
   atMost(value: U32PredicateOperand): Predicate;
-  /** Equal to `value`; only on a number field of the device class whose event tests it, as `atMost`. */
+  /** Equal to `value`; only on a number field, physical ones included, of the device class whose rule tests it, as `atMost`. */
   is(value: U32PredicateOperand): Predicate;
-  /** Not equal to `value`; as `is`. */
+  /** Not equal to `value`; as `is`, but not of a physical field. */
   isNot(value: U32PredicateOperand): Predicate;
 }
 /**
@@ -500,6 +553,17 @@ export type StateHandles<S extends CodecMap> = {
     : S[K] extends ContainerCodec<"array", infer T> ? ArrayField<T>
     : S[K] extends NumberCodec<infer Sc> ? U32Field<Sc> : U32Field;
 };
+/** The game-wide setup values that `defineGameInfo` declares, which every class reads as its own info. */
+export interface GameInfo<I extends CodecMap> {
+  readonly info: InfoHandles<I>;
+}
+/**
+ * Declare the game-wide setup values (tet/docs/distribution.md#setup): one set per setup, which every class, device and
+ * guest reads, e.g. `export const game = defineGameInfo(object({ duty: local.number({ min: 0, max: 15 },
+ * setup.fromBundle("duty")) }))` and then `game.info.duty` in any class's rules. Each field is a local number or Flag,
+ * a literal or `setup.fromBundle`, whose key the setup's game-wide values give, not a row; at most one per package.
+ */
+export declare function defineGameInfo<const I extends CodecMap>(info: ObjectCodec<I>): GameInfo<I>;
 export type InfoHandles<I extends CodecMap> = {
   readonly [K in keyof I]: I[K] extends FlagCodec ? ReadableField<boolean> : ReadableU32Field;
 };
@@ -746,10 +810,15 @@ export interface AdapterValue<T> {
 export type AdapterInfo<C> = C extends { readonly info: infer H } ? {
   readonly [K in keyof H]: AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
 } : never;
-/** Numeric state, device ids and containers: monotonic Flags and GCounters live in the replica's ledger. */
+/**
+ * Numeric state, device ids and containers, and the class's own monotonic Flags and GCounters: a Flag as a boolean, a
+ * GCounter as its value as this device knows it.
+ */
 export type AdapterState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends U32Field | DeviceField | ContainerField<any> ? K : never]:
-    H[K] extends ContainerField<any> ? AdapterContainer : AdapterValue<number>;
+  readonly [K in keyof H as H[K] extends U32Field | DeviceField | ContainerField<any> | FlagField<any> | GCounterField<any>
+    ? K : never]:
+    H[K] extends ContainerField<any> ? AdapterContainer : H[K] extends FlagField<any> ? AdapterValue<boolean>
+      : AdapterValue<number>;
 } : never;
 /** A container as a device adapter reads it, without allocating: `at` and `last` past its size are undefined. */
 export interface AdapterContainer {
@@ -767,6 +836,16 @@ export interface AdapterGame<C> {
    * Read-only and not replicated; rules see only the game time their event recorded.
    */
   readonly time: AdapterValue<number>;
+  /**
+   * The game's environment Flags and GCounters, by name, as this device knows them: a Flag 1 once raised, else 0. The
+   * singleton class declares them, so the adapter of any other class names them here, untyped.
+   */
+  readonly environment: Readonly<Record<string, AdapterValue<number>>>;
+  /**
+   * The game time at which this class's scheduled event `event` is due, from the rules' own record of it, or undefined
+   * while it is not scheduled (tet/docs/game-time.md#scheduled-events).
+   */
+  scheduled(event: string): AdapterValue<number | undefined>;
 }
 /**
  * UI state that is not part of the game (cursors, menus, animation phases) belongs in
@@ -783,11 +862,21 @@ export interface Adapter {
   /**
    * Presentation only; `paused` is the run's pause status, `now` the device's local clock in ms, and `reason` why it runs
    * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
-   * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
+   * UID's six serial bytes, a 48-bit number) once the host has read the card, `guestRefused` why the host refused it,
+   * and `guest` the card as its last visit left it, when that visit committed something (undefined when nothing
+   * applied).
    * Game rules never see them.
    */
   render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
-    guestRefused?: GuestRefusal): string;
+    guestRefused?: GuestRefusal, guest?: GuestView): string;
+}
+/**
+ * The card on a host's reader as its last visit left it: its class, and its number and Flag state fields by name
+ * (`guest.state("crashed")`), undefined for a name its class does not have. One object, reused between frames.
+ */
+export interface GuestView {
+  readonly className: string;
+  state(field: string): number | boolean | undefined;
 }
 /**
  * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
@@ -885,6 +974,12 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
   readonly info: InfoHandles<I>;
   readonly state: StateHandles<S>;
   readonly physical: PhysicalHandles<P>;
+  /** This device's id, as `self.id` in an encounter's callback. */
+  readonly id: Captured<DeviceId>;
+  /** This class met at most this far, as an encounter's binding (`charger.near`); `where` narrows it further. */
+  readonly touch: Reach<DeviceClass<S, I, P>>;
+  readonly near: Reach<DeviceClass<S, I, P>>;
+  readonly far: Reach<DeviceClass<S, I, P>>;
   constructor(name: string, schema: DeviceClassSchema<I, S, P>, options?: DeviceClassOptions);
   /** @deprecated Pass a schema with a state property. */
   constructor(name: string, codec: ObjectCodec<S>);
@@ -893,14 +988,16 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * take no merge argument (a refused input is refused at once), nor do games with a full root under `"never"`; only
    * `"always"` keeps it. The root class's events are
    * its organizer inputs: they run on the root against its own state, take no merge in either kind of game, may read
-   * LVar thresholds, contribute to LVars and emit at most one timeline event.
+   * LVar thresholds, contribute to LVars and emit at most one timeline event. An action that branches with `guards` or
+   * `match` makes each arm an event of its own: the input runs the first arm that holds (under a full root's
+   * "always", the first its history accepts), and is refused if none does.
    */
-  registerEvent(event: string, action: Action): void;
-  registerEvent(event: string, dependency: Predicate, action: Action): void;
-  registerEvent(event: string, captures: CaptureBinding, action: Action): void;
-  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: Action): void;
-  registerEvent(event: string, dependency: Predicate, action: Action, merge: Action): void;
-  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: Action, merge: Action): void;
+  registerEvent(event: string, action: ActionTree): void;
+  registerEvent(event: string, dependency: Predicate, action: ActionTree): void;
+  registerEvent(event: string, captures: CaptureBinding, action: ActionTree): void;
+  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: ActionTree): void;
+  registerEvent(event: string, dependency: Predicate, action: ActionTree, merge: ActionTree): void;
+  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: ActionTree, merge: ActionTree): void;
   /**
    * Declare a timeline event type on the singleton, which makes it the root class: its `local` fields are the root's
    * state, changed only by its own events and its request rules. Data are event inputs.
@@ -911,15 +1008,15 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * order. The rule reads root state, the request data and LVar thresholds; its action updates root state,
    * contributes to LVars and emits at most one timeline event. A request has no reply.
    */
-  request<C extends CaptureBinding>(name: string, captures: C, action: Action): Request<C>;
-  request<C extends CaptureBinding>(name: string, captures: C, dependency: Predicate, action: Action): Request<C>;
+  request<C extends CaptureBinding>(name: string, captures: C, action: ActionTree): Request<C>;
+  request<C extends CaptureBinding>(name: string, captures: C, dependency: Predicate, action: ActionTree): Request<C>;
   /**
    * React to a timeline event on a device class, at most once per timeline event. The guard tests only this class's fields
    * and `timelineEvent.data` (no LVars, no timers); the action may update this class's state, contribute to LVars and
    * send requests, and schedule this class's events from the game time the device records with the timeline event.
    */
-  on(timelineEvent: TimelineEventHandle, action: Action): void;
-  on(timelineEvent: TimelineEventHandle, dependency: Predicate, action: Action): void;
+  on(timelineEvent: TimelineEventHandle, action: ActionTree): void;
+  on(timelineEvent: TimelineEventHandle, dependency: Predicate, action: ActionTree): void;
   /**
    * Schedule this class's event `event` (whose guard uses `due()`) at this event's recorded game time plus
    * `delay` ms. One time is pending per scheduled event: scheduling again replaces it. An event may schedule
@@ -928,30 +1025,45 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    */
   schedule(event: string, delay: number | ReadableU32Field): Action;
   /**
-   * An event the runtime makes when a neighbor matching `binding` enters this device's neighborhood: is first heard, or
-   * heard again after leaving, and is within the binding's range with values that pass its `where` (or later comes within
-   * them). Its binding is that neighbor. Like any event it is journaled with what it reads and refused while the run is
-   * paused; a neighbor still there when the run resumes enters then. The class whose onEnter, onLeave or tick binds a
-   * class owns the pair; the other may not bind it back in them, but may start a transaction from its own events. Of
-   * two devices of one class only the lower id runs it. Under remoteReconciliation "always" it takes no merge action: as
-   * a tick's firing, a refused encounter does nothing.
+   * `cls.onEnter(other, (self, other) => action)`: an event the runtime makes when a neighbor of class `other` enters
+   * this device's neighborhood: is first heard, or heard again after leaving, and is within the binding's range with
+   * values that pass its `where` (`other.near.where(test)`), or later comes within them. Its binding is that
+   * neighbor. Like any event it is journaled with what it reads and refused while the run is paused; a neighbor still
+   * there when the run resumes enters then. One per binding:
+   * branch inside it with `guards` or `match`.
+   *
+   * The build calls the callback once, after the rest of the definition, with recording handles, and what it returns is
+   * the action; it declares nothing. No device runs it, so JavaScript cannot branch on a condition, a field or an id:
+   * the build refuses an `if`, `?:`, `switch`, `!`, `&&` or comparison on one
+   * (tet/docs/neighborhood-interactions.md#encounters). Its first parameter stands for this class, its second for the
+   * neighbor (for a guest, its host), in this encounter only: `other.state.f` reads the neighbor's advertised field,
+   * `other.id` is its id, `self.state.f` and `self.id` are this device's. An array of actions is a sequence.
+   *
+   * Each arm of its `guards` and `match` is an event of its own, numbered on the wire, so its record says which arm
+   * ran; the build names it from its source, `enter(<class>, <start of the arm's conditions>…)`, for the build output
+   * and diagnostics only (tet/docs/neighborhood-interactions.md#encounters). The runtime tries the arms in order and
+   * runs the first whose conditions hold, applied or refused; when none holds, nothing happens (a guest's visit is
+   * refused). The build warns of an arm that never runs.
+   *
+   * The class whose onEnter, onLeave or tick binds a class owns the pair; the other may not bind it back in them, but
+   * may start a transaction from its own events. Of two devices of one class only the lower id runs it. Under
+   * remoteReconciliation "always" it takes no merge action: as a tick's firing, a refused encounter does nothing.
    *
    * On a guest class it binds the host, and runs in every visit on the card's state, before the device adapter's
    * event: the card decides what the visit does, reading its own fields and its host's
-   * neighborhood fields, and starts a transaction to change the host. Of a guest's onEnter events the first in
-   * declaration order that applies runs, and no other: give them exclusive guards, or put a fallback last.
+   * neighborhood fields, and starts a transaction to change the host.
    */
-  onEnter(event: string, binding: Neighbor<any>, action: Action): void;
-  onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
+  onEnter<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
+    action: (self: DeviceClass<S, I, P>, other: Met<C>) => ActionTree): void;
   /**
-   * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
-   * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, of which it sees only the id:
-   * the build refuses `binding.state` here (GAME1018),
-   * and it starts no transaction with it (GAME1018). Its `where` decides when it
-   * fires. Owned as `onEnter` is; a guest class has none.
+   * `cls.onLeave(other, (self, other) => action)`: an event the runtime makes when a neighbor that matched the binding
+   * leaves: it is not heard for the leave time of the pair, or goes out of the binding's range or `where`. Of the
+   * neighbor it sees only the id, `other.id`: the build refuses its fields here (GAME1018),
+   * and it starts no transaction with
+   * it (GAME1018). One per binding, owned and branched as `onEnter`'s; a guest class has none.
    */
-  onLeave(event: string, binding: Neighbor<any>, action: Action): void;
-  onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
+  onLeave<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
+    action: (self: DeviceClass<S, I, P>, other: Left) => ActionTree): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
   /**
@@ -966,10 +1078,11 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * neighbor binding, bound to the nearest match at each firing, or recorded reads, never device adapter inputs. A firing whose guard is false is not journaled and is tried again at the next period. Nothing
    * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
    * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
-   * does.
+   * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
+   * own; a firing where none holds is not journaled.
    */
-  tick(event: string, period: number, dependency: Predicate, action: Action, options?: TickOptions): void;
-  tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: Action,
+  tick(event: string, period: number, dependency: Predicate, action: ActionTree, options?: TickOptions): void;
+  tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: ActionTree,
     options?: TickOptions): void;
   /**
    * A game invariant over one device's state and setup values, checked for every device of this class

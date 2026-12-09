@@ -137,7 +137,9 @@ function keyTable(keys: readonly SetupKey[]): Uint8Array {
   for (const key of keys) {
     out.integer(key.key, 4, "setup key");
     out.string(key.name, 1, "setup key name");
-    out.integer(key.kind === "flag" ? 1 : 0, 1, "setup key kind");
+    // b0 a flag, b1-b2 where the value comes from: 0 the row, 1 the game-wide values, 2 the identifier the row matched.
+    const source = key.source === "game" ? 1 : key.source === "identifier" ? 2 : 0;
+    out.integer((key.kind === "flag" ? 1 : 0) | source << 1, 1, "setup key kind");
     out.integer(key.min, 4, "setup key minimum");
     out.integer(key.max, 4, "setup key maximum");
     out.integer(key.labels.length, 1, "label count");

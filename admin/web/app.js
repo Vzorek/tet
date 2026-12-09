@@ -10,7 +10,7 @@ function view(name) {
 }
 function edit(setup) {
   if (dirty && !confirm('Discard unsaved setup edits?')) return;
-  for (const key of ['id','name','game','assignments','cards']) setupForm.elements[key].value = setup?.[key] ?? '';
+  for (const key of ['id','name','game','info','assignments','cards']) setupForm.elements[key].value = setup?.[key] ?? '';
   cardRowCount(); dirty = false;
 }
 function cardRowCount() {
@@ -39,7 +39,7 @@ function render() {
     const option = document.createElement('option'); option.value = session.id; option.textContent = session.name; $('root-draft').append(option);
     const item = row(session.name, session.setup.name + ' · Seed ' + session.seed + ' · Draft');
     const details = document.createElement('details'), summary = document.createElement('summary'), bytes = document.createElement('pre');
-    summary.textContent = 'Setup snapshot'; bytes.textContent = session.setup.game + '\n' + session.setup.assignments + (session.setup.cards ? '\nCard rows:\n' + session.setup.cards : '');
+    summary.textContent = 'Setup snapshot'; bytes.textContent = session.setup.game + (session.setup.info ? ' ' + session.setup.info : '') + '\n' + session.setup.assignments + (session.setup.cards ? '\nCard rows:\n' + session.setup.cards : '');
     details.append(summary, bytes); item.append(details);
     for (const a of session.associations || []) {
       const history = document.createElement('pre');

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace bricks::tet {
 
@@ -88,6 +89,8 @@ struct Guest {
     GuestType type = GuestType::Card;
     std::optional<DeviceId> id; ///< The card id, once the host has read the card.
     std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
+    std::uint32_t class_index = 0;   ///< The card's class index, once the host has read the card.
+    std::vector<std::uint32_t> state{}; ///< The card's scalar fields after its visit, by index; empty if unread.
 
     bool operator==(const Guest&) const = default;
 };

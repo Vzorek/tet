@@ -181,7 +181,7 @@ struct Engine::Impl {
         const auto index = decode_package_index(package);
         std::set<std::uint64_t> unique;
         std::vector<std::uint64_t> macs;
-        Setup plan{.name = "Browser simulation", .revision = 1, .game = index.name, .entries = {}};
+        Setup plan{.name = "Browser simulation", .revision = 1, .game = index.name};
         for (std::size_t i = 0; i < scenario.devices.size(); ++i) {
             auto& device = scenario.devices[i];
             coordinate(device.x);
@@ -196,8 +196,9 @@ struct Engine::Impl {
                 device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
 
             macs.push_back(device.mac);
-            // A device declares its class itself (`DeviceConfig::class_name`, given to its node); the setup holds its values.
-            Setup::Entry entry{.mac = device.mac, .values = {}};
+            // A device declares its class itself (`DeviceConfig::class_name`, given to its node); its row holds its
+            // values.
+            Setup::Row entry{.match = Setup::Row::mac_match, .id = device.mac};
             for (const auto& [name, value] : device.values) {
                 const auto key = std::find_if(index.keys.begin(), index.keys.end(),
                                               [&](const auto& key) { return key.name == name; });
@@ -208,7 +209,7 @@ struct Engine::Impl {
             }
 
             if (!entry.values.empty())
-                plan.entries.push_back(std::move(entry));
+                plan.rows.push_back(std::move(entry));
         }
 
         const auto type = sim.add_device_class(

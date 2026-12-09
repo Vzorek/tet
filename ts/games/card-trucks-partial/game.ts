@@ -1,4 +1,4 @@
-import { definePackage, DeviceClass, object, local, event, neighbor, present, sequence, transaction } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, event, neighbor, present, transaction, guards } from "../authoring.js";
 
 // The card trucks under a partial root (tet/docs/guests.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
@@ -38,15 +38,15 @@ const load = event.capture({ amount: event.u32(1, 5), box: event.device() });
 truck.registerEvent("load", load, truck.state.cargo.atLeast(0), truck.state.cargo.add(load.amount));
 
 const unload = event.capture({ amount: event.u32(1, 5), box: event.device() });
-truck.registerEvent("unload", unload, truck.state.cargo.atLeast(unload.amount), sequence(
+truck.registerEvent("unload", unload, truck.state.cargo.atLeast(unload.amount), [
   truck.state.cargo.subtract(unload.amount), truck.state.delivered.add(unload.amount),
-  delivered.send({ amount: unload.amount })));
+  delivered.send({ amount: unload.amount })]);
 
 truck.registerEvent("visit", truck.state.visits.add(1));
 truck.registerEvent("inspect", truck.state.inspections.atLeast(0), truck.state.inspections.add(1));
 export const buy = transaction("buy", { initiator: truck, responder: box, onPart: "loss" });
 buy.move(box.state.wares, truck.state.wares, 1);
-box.onEnter("dock", neighbor(truck), box.state.served.atLeast(1), docked.send({ n: 1 }));
+box.onEnter(truck, self => guards([self.state.served.atLeast(1), docked.send({ n: 1 })]));
 const seller = neighbor(box);
 truck.registerEvent("buy", seller, present(seller), buy.start(seller));
 

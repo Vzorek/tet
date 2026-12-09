@@ -45,9 +45,9 @@ Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
 assets at CMake configure time: rerun configuration after editing web files.
 
-Admin 0.7.0 reads BADMIN01 through BADMIN04 workspaces and writes BADMIN05, which adds card rows, on the next save;
-reading one before BADMIN04 drops the class word from its assignment rows, as a device declares its class itself.
-Upgrade all writers together. Draft seeds are planning metadata; TET’s root still
+Admin 0.8.0 reads BADMIN01 through BADMIN05 workspaces and writes BADMIN06, which adds the game's values to each
+setup, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
+[workspace doc](docs/workspace.md#current-workflow) describes the setup rows and the format history. Draft seeds are planning metadata; TET’s root still
 chooses the actual session nonce. Exports require root validation before deployment.
 
 To enable Root control, append the root's serial path to the service command:

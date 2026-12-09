@@ -14,7 +14,7 @@ import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
+import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -188,13 +188,14 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   const logicFiles = program.getSourceFiles()
     .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
     .map(source => source.fileName);
-  const bundled = await host.bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map(adapterTables), {
+  const bundled = await host.bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map((game, index) => adapterTables(game, index, games)), {
     compilerOptions: program.getCompilerOptions(), logicFiles, authoringFiles,
   });
   diagnostics.push(...bundled.diagnostics);
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
-  const sources = games.map(g => onPartial(g) ? partialGameSource(g, requests)
-    : runtimeGameSource(g));
+  // Without indentation, as the device adapters (adapter-core.ts `lower`): the package a device caches holds 64 KiB.
+  const sources = games.map(g => (onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g))
+    .replace(/^[ \t]+/gm, ""));
   // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
   const neighborhood = neighborhoodPlan(games, onPartial);
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
@@ -299,8 +300,8 @@ function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; messag
     if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };
   }
 
-  const reaction = (game.reactions ?? []).find(item => item.apply.some(action => action.kind === "contribute") ||
-    item.predicates.some(code => game.predicates[code - 1]?.source === "lvar"));
+  const reaction = (game.reactions ?? []).find(item => ruleArms(item).some(arm => arm.apply.some(action => action.kind === "contribute") ||
+    arm.predicates.some(code => game.predicates[code - 1]?.source === "lvar")));
   if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} contributes or reads an LVar threshold, which needs the partial-root runtime.` };
 }
 

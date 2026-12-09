@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -30,7 +32,7 @@ struct SetupProblem {
         SingletonPlacement, ///< A device other than the root declares the singleton class.
         NoAdapter,          ///< The class has no device adapter for the device's type.
         GuestClass,         ///< A resident declares a guest class, whose devices visit hosts.
-        CardRow,            ///< A card row matches nothing, repeats a UID, or names a class that is no guest class.
+        Row,                ///< A row matches by nothing valid, repeats an identifier, or names a class unfit for it.
     };
 
     Code code;
@@ -58,50 +60,117 @@ inline std::string key_name(const PackageIndex& index, std::uint32_t key) {
     return known ? known->name : std::to_string(key);
 }
 
-/// The values of a setup entry or card row against the keys `type` requires: each present once, in range.
-template <class Add>
-void value_problems(const PackageIndex& index, const PackageIndex::Class& type, const std::vector<Setup::Value>& values,
-                    const Add& add) {
+/**
+ * The value of identifier key `key` for what `row` matched: for a device row matched by name, the value of the label
+ * of that name; for a card row matched by colour, the colour, if a label has it. Nothing for any other row.
+ */
+inline std::optional<std::uint32_t> identifier_value(const PackageIndex::Key& key, const Setup::Row* row) {
+    using Row = Setup::Row;
+
+    if (row && row->match == Row::name_match) {
+        const auto found = std::ranges::find(key.labels, row->name, &PackageIndex::Label::name);
+        return found == key.labels.end() ? std::nullopt : std::optional(found->value);
+    }
+
+    if (row && (row->match & Row::colour_match)) {
+        const auto found = std::ranges::find(key.labels, std::uint32_t{row->colour}, &PackageIndex::Label::value);
+        return found == key.labels.end() ? std::nullopt : std::optional(found->value);
+    }
+
+    return std::nullopt;
+}
+
+/// A value against its key: in range and, if the key has labels, one of them.
+template <class Add> void range_problems(const PackageIndex::Key& key, std::uint32_t value, const Add& add) {
     using Code = SetupProblem::Code;
+    const auto labelled = std::ranges::any_of(key.labels, [&](const auto& label) { return label.value == value; });
+    const auto text = "setup key " + key.name + " value " + std::to_string(value);
+
+    if (value < key.min || value > key.max)
+        add(Code::OutOfRange, text + " is outside " + std::to_string(key.min) + ".." + std::to_string(key.max));
+    else if (!key.labels.empty() && !labelled)
+        add(Code::LabelNotAllowed, text + " is not one of its labels");
+}
+
+/**
+ * The values of a row (none: no row) against the keys `type` requires from it: each row key present once and in
+ * range, and the identifier the row matched by among the labels of each identifier key. Game-wide keys are the whole
+ * setup's, which `validate_setup` checks.
+ */
+template <class Add>
+void value_problems(const PackageIndex& index, const PackageIndex::Class& type, const Setup::Row* row, const Add& add) {
+    using Code = SetupProblem::Code;
+    using Source = PackageIndex::KeySource;
+    static const std::vector<Setup::Value> none;
+    const auto& values = row ? row->values : none;
 
     for (const auto required : type.required) {
         const auto& key = index.keys[required];
+        if (key.source == Source::Identifier && !identifier_value(key, row))
+            add(Code::MissingKey, "class " + type.name + " reads setup key " + key.name +
+                                      " from the name or colour its row matched, which must be one of its labels");
 
-        if (std::none_of(values.begin(), values.end(), [&](const auto& value) { return value.key == key.key; }))
+        if (key.source == Source::Row && std::ranges::none_of(values, [&](const auto& v) { return v.key == key.key; }))
             add(Code::MissingKey, "class " + type.name + " requires setup key " + key.name);
     }
 
     for (const auto& value : values) {
-        const auto used = std::find_if(type.required.begin(), type.required.end(),
-                                       [&](auto required) { return index.keys[required].key == value.key; });
+        const auto used = std::ranges::find_if(type.required, [&](auto required) {
+            return index.keys[required].key == value.key && index.keys[required].source == Source::Row;
+        });
 
         if (used == type.required.end()) {
-            add(Code::ExtraKey, "class " + type.name + " does not use setup key " + detail::key_name(index, value.key));
+            add(Code::ExtraKey, "class " + type.name + " does not take setup key " +
+                                    detail::key_name(index, value.key) + " from its row");
             continue;
         }
 
-        const auto& key = index.keys[*used];
-        const auto labelled = std::any_of(key.labels.begin(), key.labels.end(),
-                                          [&](const auto& label) { return label.value == value.value; });
-        const auto text = "setup key " + key.name + " value " + std::to_string(value.value);
-
-        if (value.value < key.min || value.value > key.max)
-            add(Code::OutOfRange, text + " is outside " + std::to_string(key.min) + ".." + std::to_string(key.max));
-        else if (!key.labels.empty() && !labelled)
-            add(Code::LabelNotAllowed, text + " is not one of its labels");
+        range_problems(index.keys[*used], value.value, add);
     }
 }
 
 } // namespace detail
 
+/// The class a device plays: its row's, if the row names one, else the one it declares.
+inline const std::string& played_class(const Setup::Row* row, const std::string& declared) {
+    return row && !row->class_name.empty() ? row->class_name : declared;
+}
+
 /**
- * @brief Why device `mac` of type `device_type` cannot join a run with class `class_name`: the class must be the
- * game's, a resident class, the singleton only on the root, have a device adapter for the type (the root may run
- * headless), and the device's setup entry, or none, must hold exactly the keys the class requires, in range. Each
- * device checks itself before it joins, the root when it lists itself (tet/docs/distribution.md#joining).
+ * @brief The values a device or card with row `row` (none: no row) resolves its setup initializers from: its row's,
+ * the setup's game-wide values, and each identifier key's value of the name or colour the row matched by.
+ * `keys` are the package's.
  */
-inline std::vector<SetupProblem> join_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
-                                               std::uint64_t mac, std::string_view device_type,
+inline std::vector<bayou::SetupEntry> setup_entries(std::span<const PackageIndex::Key> keys, const Setup& setup,
+                                                    const Setup::Row* row) {
+    std::vector<bayou::SetupEntry> out;
+    const auto add = [&](std::uint32_t key, std::uint32_t value) { out.push_back({.key = key, .value = value}); };
+
+    for (const auto& value : row ? std::span(row->values) : std::span<const Setup::Value>{})
+        add(value.key, value.value);
+
+    for (const auto& value : setup.info)
+        add(value.key, value.value);
+
+    for (const auto& key : keys) {
+        if (key.source != PackageIndex::KeySource::Identifier)
+            continue;
+
+        if (const auto value = detail::identifier_value(key, row))
+            add(key.key, *value);
+    }
+
+    return out;
+}
+
+/**
+ * @brief Why device `mac` of type `device_type`, matched by `row` (none: no row), cannot join a run with class
+ * `class_name`: the class must be the game's, a resident class, the singleton only on the root, have a device adapter
+ * for the type (the root may run headless), and the row must hold exactly the keys the class takes from it, in range.
+ * Each device checks itself before it joins, the root when it lists itself (tet/docs/distribution.md#joining).
+ */
+inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::uint64_t root_mac, std::uint64_t mac,
+                                               const Setup::Row* row, std::string_view device_type,
                                                const std::string& class_name) {
     using Code = SetupProblem::Code;
     std::vector<SetupProblem> out;
@@ -126,76 +195,98 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, const 
     if (mac != root_mac && !index.adapter_range(*class_index, device_type))
         add(Code::NoAdapter, "class " + class_name + " has no device adapter for " + std::string(device_type));
 
-    static const std::vector<Setup::Value> none;
-    const auto* entry = setup.find(mac);
-    detail::value_problems(index, type, entry ? entry->values : none, add);
+    detail::value_problems(index, type, row, add);
     return out;
 }
 
 /**
- * @brief Every problem that keeps a setup from being played with a game by root `root_mac`, which declares
- * `root_class` (empty: none): every singleton class must be the root's, the environment's setup keys must be in
- * the root's entry, and each card row must match by UID alone or by its persistent page, name a guest class and hold
- * exactly its keys; no UID may be listed twice. Classes are each device's own to check, the root's included, with
- * `join_problems`.
+ * @brief Every problem that keeps a setup from being played with a game by the root, matched by `root_row` (none: no
+ * row), which plays `root_class` (empty: none): every singleton class must be the root's, the environment's setup keys
+ * must be in the root's row, the game-wide values must hold exactly the game's game-wide keys, in range, and each row
+ * must match by one identifier: a device row by MAC or name alone, naming a resident class or none, a card row by UID
+ * alone or by colour and/or marking, naming a guest class and holding exactly its keys (`decode_setup` refuses a MAC,
+ * name or UID listed twice), and no row may give more setup values with the game's and its identifier's than a device
+ * resolves (`bayou::max_setup_entries`). Each device checks its own class and row with `join_problems`, the root's included.
  */
-inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup, std::uint64_t root_mac,
-                                                const std::string& root_class) {
+inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup,
+                                                const Setup::Row* root_row, const std::string& root_class) {
     using Code = SetupProblem::Code;
+    using Row = Setup::Row;
     std::vector<SetupProblem> out;
+    const auto whole = [&](Code code, std::string text) {
+        out.push_back({.code = code, .mac = 0, .text = std::move(text)});
+    };
 
     for (const auto& type : index.classes) {
         if (type.singleton && type.name != root_class)
-            out.push_back({.code = Code::SingletonNotOnRoot,
-                           .mac = 0,
-                           .text = "singleton class " + type.name + " must be declared by the root"});
+            whole(Code::SingletonNotOnRoot, "singleton class " + type.name + " must be played by the root");
     }
-
-    const auto* root = setup.find(root_mac);
 
     for (const auto& initializer : index.environment) {
-        const auto present = root && std::any_of(root->values.begin(), root->values.end(),
-                                                 [&](const auto& v) { return v.key == initializer.a; });
+        const auto present =
+            root_row && std::ranges::any_of(root_row->values, [&](const auto& v) { return v.key == initializer.a; });
 
         if (initializer.kind == PackageIndex::InitKind::RootRow && !present)
-            out.push_back({.code = Code::MissingKey,
-                           .mac = root_mac,
-                           .text = "the environment needs setup key " + detail::key_name(index, initializer.a) +
-                                   " in the root's entry"});
+            whole(Code::MissingKey,
+                  "the environment needs setup key " + detail::key_name(index, initializer.a) + " in the root's row");
     }
 
-    for (std::size_t row = 0; row < setup.cards.size(); ++row) {
-        const auto& card = setup.cards[row];
-        const auto uid = (card.match & Setup::Card::uid_match) != 0;
+    for (const auto& key : index.keys) {
+        const auto found = std::ranges::find(setup.info, key.key, &Setup::Value::key);
+
+        if (key.source == PackageIndex::KeySource::Game && found == setup.info.end())
+            whole(Code::MissingKey, "the game info needs setup key " + key.name);
+        else if (key.source == PackageIndex::KeySource::Game)
+            detail::range_problems(key, found->value, whole);
+    }
+
+    for (const auto& value : setup.info) {
+        const auto* key = index.find_key(value.key);
+
+        if (!key || key->source != PackageIndex::KeySource::Game)
+            whole(Code::ExtraKey, "the game info does not take setup key " + detail::key_name(index, value.key));
+    }
+
+    for (std::size_t at = 0; at < setup.rows.size(); ++at) {
+        const auto& row = setup.rows[at];
         const auto add = [&](Code code, std::string text) {
-            out.push_back({.code = code, .mac = uid ? card.uid : 0, .text = "card row " + std::to_string(row) + ": " + text});
+            out.push_back({.code = code,
+                           .mac = row.match & (Row::mac_match | Row::uid_match) ? row.id : 0,
+                           .text = "row " + std::to_string(at) + ": " + text});
         };
-        const auto earlier = std::span(setup.cards).first(row);
-        const auto repeated = uid && std::any_of(earlier.begin(), earlier.end(), [&](const auto& other) {
-            return (other.match & Setup::Card::uid_match) && other.uid == card.uid;
-        });
+        const auto alone = row.match == Row::mac_match || row.match == Row::name_match || row.match == Row::uid_match;
+        const auto label = row.match && !(row.match & ~(Row::colour_match | Row::marking_match));
 
-        if (!card.match || (uid && card.match != Setup::Card::uid_match))
-            add(Code::CardRow, "a row matches by UID alone or by colour and marking");
+        if (!alone && !label)
+            add(Code::Row, "a row matches by a MAC, a name or a UID alone, or by colour and/or marking");
 
-        if (repeated)
-            add(Code::CardRow, "the UID is listed twice");
+        if (row.match == Row::name_match && (row.name.empty() || !valid_device_identifier(row.name)))
+            add(Code::Row, "a name is 1 to 12 ASCII letters, digits, '-' or '_'");
 
-        const auto class_index = index.find_class(card.class_name);
+        // What a device or card of this row resolves its setup from, as `resolve_setup` takes at most.
+        if (const auto entries = setup_entries(index.keys, setup, &row).size(); entries > bayou::max_setup_entries)
+            add(Code::Row, "its values, the game's values and its identifier's together are " + std::to_string(entries) +
+                               " setup values, over the " + std::to_string(bayou::max_setup_entries) +
+                               " a device resolves");
+
+        if (row.device() && row.class_name.empty())
+            continue;
+
+        const auto class_index = index.find_class(row.class_name);
 
         if (!class_index) {
-            add(Code::UnknownClass, "unknown class " + card.class_name);
+            add(Code::UnknownClass, "unknown class " + row.class_name);
             continue;
         }
 
         const auto& type = index.classes[*class_index];
 
-        if (!type.guest) {
-            add(Code::CardRow, "class " + card.class_name + " is no guest class");
-            continue;
-        }
-
-        detail::value_problems(index, type, card.values, add);
+        if (row.device() && type.guest)
+            add(Code::Row, "class " + row.class_name + " is a guest class, which cards play");
+        else if (!row.device() && !type.guest)
+            add(Code::Row, "class " + row.class_name + " is no guest class");
+        else if (!row.device())
+            detail::value_problems(index, type, &row, add);
     }
 
     return out;
@@ -220,8 +311,8 @@ constexpr std::uint32_t environment_word(std::uint64_t nonce, std::uint32_t code
  * @brief The environment start values of a new session, resolved once by its root.
  * @throws std::runtime_error If a value comes from a root setup row that lacks it; `validate_setup` reports that.
  */
-inline std::vector<Session::Value> resolve_environment(const PackageIndex& index, const Setup& setup,
-                                                       std::uint64_t root_mac, std::uint64_t nonce) {
+inline std::vector<Session::Value> resolve_environment(const PackageIndex& index, const Setup::Row* root_row,
+                                                       std::uint64_t nonce) {
     std::vector<Session::Value> out;
 
     for (const auto& initializer : index.environment) {
@@ -232,13 +323,11 @@ inline std::vector<Session::Value> resolve_environment(const PackageIndex& index
                 bayou::detail::bounded_capture(environment_word(nonce, initializer.code), initializer.a, initializer.b);
 
         if (initializer.kind == PackageIndex::InitKind::RootRow) {
-            const auto* root = setup.find(root_mac);
-            const auto found = root ? std::find_if(root->values.begin(), root->values.end(),
-                                                   [&](const auto& v) { return v.key == initializer.a; })
-                                    : std::vector<Setup::Value>::const_iterator{};
+            const auto found = root_row ? std::ranges::find(root_row->values, initializer.a, &Setup::Value::key)
+                                        : std::vector<Setup::Value>::const_iterator{};
 
-            if (!root || found == root->values.end())
-                throw std::runtime_error("the environment needs a setup key missing from the root's entry");
+            if (!root_row || found == root_row->values.end())
+                throw std::runtime_error("the environment needs a setup key missing from the root's row");
 
             value = found->value;
         }

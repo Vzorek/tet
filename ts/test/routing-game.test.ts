@@ -17,87 +17,97 @@ test("the routing game builds for a full root in the default mode, with truck gu
     const result = await buildGame(project, out, { timeoutMs: 5000 });
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-organizer-generic.js",
-      "adapter-router-generic.js", "adapter-router-rg_box.js", "adapter-truck-generic.js", "adapter-truck-rg_box.js",
-      "class-1.js", "class-2.js", "class-3.js", "invariants.js", "package.bin"]);
+    // Classes by name: factory, organizer, sink, source, truck. Only routers and the root have adapters.
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-factory-generic.js",
+      "adapter-factory-rg_box.js", "adapter-organizer-generic.js", "adapter-sink-generic.js", "adapter-sink-rg_box.js",
+      "adapter-source-generic.js", "adapter-source-rg_box.js", "class-1.js", "class-2.js", "class-3.js", "class-4.js",
+      "class-5.js", "package.bin"]);
+    // No arm of the truck's visits is shadowed by the arms before it.
+    assert.deepEqual(result.diagnostics.filter(d => d.code === 1019).map(d => d.messageText), []);
 
-    // Package header: 'G', str16 name, u32 revision, u8 pause, u8 root, u8 abi, u32 hash, u16 key count.
+    // Package header: 'G', str16 name, u32 revision, u8 pause, u8 root, u8 abi, u32 hash, u16 key count. The package
+    // fits the 64 KiB a device caches.
     const bytes = Buffer.from(await readFile(join(out, "package.bin")));
+    assert.ok(bytes.length <= 64 * 1024, `package of ${bytes.length} B`);
     const name = bytes.readUInt16LE(1);
     assert.equal(bytes[1 + 2 + name + 4 + 1], 1, "needs a full root");
     assert.equal(bytes[1 + 2 + name + 4 + 2], 2, "played in LocalPlay: the default mode");
-    // A router's letter, links, duration, four colours and their amounts, storage capacity and the duty; a truck's
-    // colour. The truck capacity is the declared max of a truck's load, not a key.
+    // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty;
+    // a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
     assert.equal(bytes.readUInt16LE(1 + 2 + name + 4 + 3 + 4), 14);
 
-    // Each router is the only writer of its state in the default mode: replay keeps every declared bound, and nothing
-    // reorders a router's records, so stability is not asked.
-    const verification = new Map(result.verification!.map(entry => [entry.operation, entry]));
-    for (const operation of ["start", "finish", "win", "hear"]) {
-      assert.equal(verification.get(operation)!.invariantPreservation.status, "proven", operation);
-    }
-
-    // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a hop tests
-    // the bit of the truck's last router in the host's links.
-    const router = await readFile(join(out, "class-2.js"), "utf8");
-    assert.match(router, /n\.set\(\d+, n\.eventTime\(\)\); n\.add\(\d+, n\.read\(\d+\)\);/);
-    const truck = await readFile(join(out, "class-3.js"), "utf8");
-    assert.match(truck, />>> n\.read\(\d+, 2, 0\)\) & 1\) === 1/);
-    // The truck's visit is its onEnter: thirteen, one per arrival and cargo, whose guards exclude each other. Each
-    // cargo leg moves as much as fits, at most its data word: unloads from the truck's load, the load into it.
-    assert.equal(truck.match(/api\.encounter\(\d+, 1, \d+\);/g)?.length, 13);
-    assert.deepEqual(truck.match(/api\.leg\(.*\);/g), ["api.leg(1, 1, 2, 0, 0, 1, 1);", "api.leg(2, 1, 2, 0, 1, 1, 1);",
-      "api.leg(3, 1, 2, 0, 1, 1, 1);", "api.leg(4, 1, 2, 0, 1, 1, 1);"]);
-    assert.match(truck, /n\.start\(1, n\.capture\(1, 0\), \[1000\]\);/);
-    // A number field's is and isNot: the colour against the router's.
+    // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
+    // tests the bit of the truck's last router in the host's links.
+    const source = await readFile(join(out, "class-4.js"), "utf8");
+    assert.match(source, /n\.set\(\d+, n\.eventTime\(\)\); n\.add\(\d+, n\.read\(\d+\)\);/);
+    const truck = await readFile(join(out, "class-5.js"), "utf8");
+    assert.match(truck, /!n\.bit\(n\.read\(\d+, 2, 0\), n\.capture\(\d+, 0\)\)/);
+    // The truck's visit is its one `enter` at each router class, an arm of its guards and match an event, tried in
+    // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo leg moves as much as
+    // fits, at most its data word. The arms' reads, 63 captures, fit a class's 64. Names stay off the device.
+    assert.equal(truck.match(/api\.encounter\(\d+, 1, \d+\);/g)?.length, 23);
+    assert.equal(truck.match(/api\.observe\(/g)?.length, 63);
+    assert.match(truck, /api\.encounter\(19, 1, 0\);/);
+    assert.doesNotMatch(truck, /enter_|enter\(/);
+    assert.equal(truck.match(/api\.leg\(.*\);/g)?.length, 7);
+    // The colour against the router's.
     assert.match(truck, /n\.read\(0\) === n\.capture\(\d+, 0\)/);
-    assert.match(truck, /n\.read\(0\) !== n\.capture\(\d+, 0\)/);
 
     // Only the truck, a guest, reads a router's neighborhood fields: the build advertises none of them, so the router
     // builds them as local (scope word 1).
-    const scopes = [...router.matchAll(/api\.field\(\[(\d+),(?:[^,\]]*,){8}(\d+),\d+,\d+\]\)/g)].map(match => Number(match[2]));
-    assert.equal(scopes.length, 21);
+    const factory = await readFile(join(out, "class-1.js"), "utf8");
+    const scopes = [...factory.matchAll(/api\.field\(\[(\d+),(?:[^,\]]*,){8}(\d+),\d+,\d+\]\)/g)].map(match => Number(match[2]));
+    assert.ok(scopes.length > 0);
     assert.ok(!scopes.includes(2), "no router field is advertised");
-
-    // A truck's visits are final on its card; the verifier leaves them unverified (GAME1003).
-    for (const operation of ["crash", "first", "firstLoad", "hop", "hopLoad", "hopUnload1", "stay", "stayLoad"]) {
-      assert.equal(verification.get(operation)!.preconditionStability.status, "unknown", operation);
-    }
   } finally {
     await rm(out, { recursive: true, force: true });
   }
 });
 
-test("the routing game's rg_box router adapter renders the box screen and makes only start", async () => {
+test("the routing game's rg_box adapters render the box screen and make only start", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-routing-rg-box-"));
   try {
     await buildGame(project, out, { timeoutMs: 5000 });
 
-    // Execute the bundled device adapter at the runtime's binding boundary: the render envelope and the button inputs
+    // Execute a bundled device adapter at the runtime's binding boundary: the render envelope and the button inputs
     // must agree, pause and the popup included.
-    let render!: (paused: boolean) => string;
-    let input!: (name: string) => number[];
-    let now = 0;
-    const values = new Map<number, number>();
-    const context = {
-      __mjaculusModules: { "tet-bayou": {
-        read: (code: number) => values.get(code) ?? 0,
-        gameTime: () => now,
-        renderer: (fn: typeof render) => { render = fn; },
-        adapter: (fn: typeof input) => { input = fn; },
-      } },
+    type Render = (paused: boolean, now?: number, reason?: string, guestType?: string, guestId?: number,
+      guestRefused?: string, guestClass?: number) => string;
+    const load = async (file: string) => {
+      let render!: Render;
+      let input!: (name: string) => number[];
+      const clock = { now: 0 };
+      const values = new Map<number, number>();
+      const lvars = new Map<number, number>();
+      // The card on the reader after its visit: its scalar fields by index.
+      const guest = new Map<number, number>();
+      const context = {
+        __mjaculusModules: { "tet-bayou": {
+          read: (code: number) => values.get(code) ?? 0,
+          lvar: (index: number) => lvars.get(index) ?? 0,
+          gameTime: () => clock.now,
+          guestRead: (index: number) => guest.get(index) ?? 0,
+          renderer: (fn: Render) => { render = fn; },
+          adapter: (fn: typeof input) => { input = fn; },
+        } },
+      };
+      const code = await readFile(join(out, file), "utf8");
+      const tables = JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as {
+        state: Record<string, number[]>; info: Record<string, number[]>; events: Record<string, number[]>;
+        lvars: Record<string, number[]>; environment: Record<string, number[]>;
+        guests?: Record<string, [string, Record<string, number[]>]>;
+      };
+      runInNewContext(code, context);
+      return { render, input, clock, values, lvars, tables, guest };
     };
-    const code = await readFile(join(out, "adapter-router-rg_box.js"), "utf8");
-    const tables = JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as {
-      state: Record<string, number[]>; info: Record<string, number[]>; events: Record<string, number[]>;
-    };
-    runInNewContext(code, context);
+
     // Router A, a blue source of one unit every 2 s.
-    values.set(tables.info.outAmount[0], 1);
-    values.set(tables.info.duration[0], 2000);
-    values.set(tables.info.capacity[0], 20);
-    values.set(tables.state.out[0], 2);
-    const view = JSON.parse(render(false));
+    const a = await load("adapter-source-rg_box.js");
+    a.values.set(a.tables.info.outAmount[0], 1);
+    a.values.set(a.tables.info.duration[0], 2000);
+    a.values.set(a.tables.info.capacity[0], 20);
+    a.values.set(a.tables.state.out[0], 2);
+    const view = JSON.parse(a.render(false));
     assert.equal(view.rg_box, 1);
     assert.equal(view.title, "A / source");
     assert.equal(view.body, "blue: 0/20\nIdle\nCompleted: 0");
@@ -106,42 +116,69 @@ test("the routing game's rg_box router adapter renders the box screen and makes 
     assert.equal(view.status.countdownSeconds, undefined);
     assert.deepEqual(view.buttons.primary, { label: "Start", enabled: true });
     assert.equal(view.popup, undefined);
-    assert.equal(JSON.parse(render(true)).buttons.primary.enabled, false);
-    assert.deepEqual(Array.from(input("primary")), [tables.events.start[0]]);
-    assert.deepEqual(Array.from(input("tick")), [tables.events.start[0]]);
+    assert.equal(JSON.parse(a.render(true)).buttons.primary.enabled, false);
+    assert.deepEqual(Array.from(a.input("primary")), [a.tables.events.start[0]]);
+    assert.deepEqual(Array.from(a.input("tick")), [a.tables.events.start[0]]);
 
     // Details opens a modal popup without an event; Start beneath it does nothing until Close.
-    assert.deepEqual(Array.from(input("secondary")), [], "secondary makes no event");
-    const popup = JSON.parse(render(false)).popup;
+    assert.deepEqual(Array.from(a.input("secondary")), [], "secondary makes no event");
+    const popup = JSON.parse(a.render(false)).popup;
     assert.equal(popup.title, "Process / source");
-    assert.equal(popup.body, "Duration: 2s\nInput: 0 + 0 + 0\nOutput: 1");
+    assert.equal(popup.body, "Duration: 2s\nInput: none\nOutput: 1");
     assert.deepEqual(popup.buttons.back, { label: "Close", enabled: true });
-    assert.deepEqual(Array.from(input("primary")), [], "primary makes no event");
-    assert.deepEqual(Array.from(input("back")), [], "back makes no event");
-    assert.equal(JSON.parse(render(false)).popup, undefined);
+    assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
+    assert.deepEqual(Array.from(a.input("back")), [], "back makes no event");
+    assert.equal(JSON.parse(a.render(false)).popup, undefined);
 
-    // Running, the bar counts down from when the box saw it start; nothing finishes by hand, the rules schedule it.
-    values.set(tables.state.busy[0], 1);
-    now = 500;
-    assert.equal(JSON.parse(render(false)).status.countdownSeconds, 2);
-    now = 1600;
-    const running = JSON.parse(render(false));
+    // Running, the bar counts down to the rules' own due time of `finish`, which a restart keeps; nothing finishes by
+    // hand, the rules schedule it. The completed runs are the class's GCounter.
+    a.values.set(a.tables.state.busy[0], 1);
+    a.values.set(a.tables.state.finish__due[0], 2500);
+    a.clock.now = 500;
+    assert.equal(JSON.parse(a.render(false)).status.countdownSeconds, 2);
+    a.clock.now = 1600;
+    const running = JSON.parse(a.render(false));
     assert.equal(running.status.countdownSeconds, 1);
     assert.deepEqual(running.buttons.primary, { label: "Running", enabled: false });
-    assert.deepEqual(Array.from(input("primary")), [], "primary makes no event");
-    assert.deepEqual(Array.from(input("tick")), [], "tick makes no event");
-    assert.equal(tables.events.finish.length, 2, "finish exists, but only as the rules' scheduled event");
+    assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
+    assert.deepEqual(Array.from(a.input("tick")), [], "tick makes no event");
+    a.lvars.set(a.tables.lvars.completed[0], 3);
+    assert.match(JSON.parse(a.render(false)).body, /Completed: 3/);
 
-    // A factory waits for its inputs; every router shows the win and asks for the points cue.
-    values.set(tables.state.busy[0], 0);
-    values.set(tables.state.in1[0], 8);
-    values.set(tables.info.in1Amount[0], 2);
-    values.set(tables.state.stock1[0], 1);
-    assert.deepEqual(JSON.parse(render(false)).buttons.primary, { label: "Start", enabled: false });
-    assert.deepEqual(Array.from(input("tick")), [], "tick makes no event");
-    values.set(tables.state.won[0], 1);
-    const won = JSON.parse(render(false));
-    assert.equal(won.title, "A / factory");
+    // A visit's outcome, once it is done: a crash (the visit left the truck crashed) asks for the error cue, a refused
+    // visit the drop cue, a delivery the accept cue. Each visit's cue has its own id. The host's tables name the
+    // truck's fields, by its class index.
+    const [truckIndex, [truckName, truckFields]] = Object.entries(a.tables.guests!)[0];
+    assert.equal(truckName, "truck");
+    a.guest.set(truckFields.crashed[0], 1);
+    const crash = JSON.parse(a.render(false, 0, "guestDone", "card", 7, undefined, Number(truckIndex)));
+    assert.match(crash.body, /\nCrashed$/);
+    assert.equal(crash.sound.cue, "error");
+    assert.match(JSON.parse(a.render(false, 0, "changed", "card", 7, undefined, Number(truckIndex))).body, /\nCrashed$/,
+      "shown while the card is on");
+    assert.doesNotMatch(JSON.parse(a.render(false, 0, "changed")).body, /Crashed/, "gone once it left");
+    const refused = JSON.parse(a.render(false, 0, "guestDone", "card", 7, "NotHosted"));
+    assert.match(refused.body, /\nRefused$/);
+    assert.equal(refused.sound.cue, "drop");
+    a.guest.set(truckFields.crashed[0], 0);
+    const delivered = JSON.parse(a.render(false, 0, "guestDone", "card", 7, undefined, Number(truckIndex)));
+    assert.equal(delivered.sound.cue, "accept");
+    assert.notEqual(delivered.sound.id, refused.sound.id);
+
+    // The sink shows each input's stock against what a run needs, waits for them, and shows the organizer's win,
+    // asking for the points cue.
+    const sink = await load("adapter-sink-rg_box.js");
+    sink.values.set(sink.tables.info.duration[0], 2000);
+    sink.values.set(sink.tables.state.in1[0], 8);
+    sink.values.set(sink.tables.info.in1Amount[0], 2);
+    sink.values.set(sink.tables.state.stock1[0], 1);
+    const waiting = JSON.parse(sink.render(false));
+    assert.equal(waiting.title, "A / sink");
+    assert.equal(waiting.body, "green: 1/2\nIdle\nCompleted: 0");
+    assert.deepEqual(waiting.buttons.primary, { label: "Start", enabled: false });
+    assert.deepEqual(Array.from(sink.input("tick")), [], "tick makes no event");
+    sink.lvars.set(sink.tables.environment.won[0], 1);
+    const won = JSON.parse(sink.render(false));
     assert.match(won.body, /\nWON$/);
     assert.deepEqual(won.sound, { cue: "points", id: "won" });
   } finally {

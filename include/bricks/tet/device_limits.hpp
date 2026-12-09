@@ -20,7 +20,8 @@ inline constexpr std::size_t events = 64;
 /// mark byte and the recorded values at their widths. One compact checkpoint still holds
 /// 16 worst-case operations with it (`session.hpp` asserts it). See tet/docs/state-layout.md#budgets.
 inline constexpr std::size_t payload_bytes = 96;
-/// Capture definitions of one class over all its events.
+/// Capture definitions of one class over all its events. The routing game's truck, whose visit is 23 `onEnter` arms each
+/// binding its router and reading its values, needs 63 (tet/docs/routing-game.md#trucks).
 inline constexpr std::size_t captures = 64;
 /// Slots of one KeyedCounter LVar: the values of its setup key.
 inline constexpr std::size_t keyed_slots = 16;
@@ -43,7 +44,7 @@ inline constexpr std::size_t card_models = 3;
 /// Each model's page count, as GET_VERSION gives it; its last five pages are configuration, not user memory.
 inline constexpr std::array<std::size_t, card_models> card_model_pages{45, 135, 231};
 inline constexpr std::size_t card_config_pages = 5;
-/// Guest classes one host can run.
+/// Guest classes one host can run, each in an engine of its own (tet/docs/guests.md#memory-and-timing).
 inline constexpr std::size_t hosted_classes = 4;
 
 /// The default RAM budget of one device's neighbor table (`partial::Neighborhood::bytes`), which a package may set per

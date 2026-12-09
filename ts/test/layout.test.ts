@@ -20,7 +20,7 @@ const authoring = join(here, "../../games/authoring.d.ts");
 /** A partial-root game of a dock and a player around `body`, which may use every authoring name. */
 function game(body: string, root = "partial"): string {
   return `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, neighbor, present, all,
-  sequence, transaction, self } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  sequence, transaction, self, guards } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const dock = new DeviceClass("dock", { state: object({
   open: neighborhood.Flag(),
   owner: neighborhood.device(),
@@ -64,8 +64,7 @@ const named = (games: GameModel[], name: string) => games.find(item => item.clas
 
 test("a field's width follows its range; fields pack in declaration order, then own components", async () => {
   const { games, errors } = await read(game(`
-const at = neighbor(dock, { range: "touch" });
-player.onEnter("arrive", at, sequence(player.state.station.set(at.id), player.state.raised.raise()));`));
+player.onEnter(dock.touch, (self, at) => [self.state.station.set(at.id), self.state.raised.raise()]);`));
   assert.deepEqual(errors, []);
   const layout = layoutOf(named(games!, "player"), true);
   assert.deepEqual(layout.entries.map(({ name, width, offset }) => [name, width, offset]), [
@@ -86,15 +85,13 @@ player.onEnter("arrive", at, sequence(player.state.station.set(at.id), player.st
 
 test("a device id field: set from a binding, self, a counterpart or an input; compared only for equality", async () => {
   const { games, errors } = await read(game(`
-const at = neighbor(dock, { range: "touch" });
-player.onEnter("arrive", at, all(player.state.station.isNot(at.id), at.state.owner.atLeast(0) as never),
-  player.state.station.set(at.id));`));
+player.onEnter(dock.touch, (self, at) => guards([all(self.state.station.isNot(at.id), at.state.owner.atLeast(0) as never),
+  self.state.station.set(at.id)]));`));
   assert.ok(errors.length, "a bound neighbor's device id is no number to test with atLeast");
 
   const built = await read(game(`
-const at = neighbor(dock, { range: "touch" });
 const card = event.capture({ host: event.device() });
-player.onEnter("arrive", at, player.state.station.isNot(at.id), player.state.station.set(at.id));
+player.onEnter(dock.touch, (self, at) => guards([self.state.station.isNot(at.id), self.state.station.set(at.id)]));
 player.registerEvent("claim", card, player.state.station.absent(), player.state.station.set(card.host));
 player.registerEvent("mine", all(player.state.station.present(), player.state.station.is(self.id) as never),
   player.state.station.clear());
@@ -119,12 +116,11 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
 
 test("a bound neighbor's device id field is recorded as a device id in six bytes", async () => {
   const built = await read(game(`
-const at = neighbor(dock, { range: "touch" });
-player.onEnter("arrive", at, all(player.state.station.absent(), player.state.station.isNot(at.state.owner)),
-  player.state.station.set(at.state.owner));`));
+player.onEnter(dock.touch, (self, at) => guards([all(self.state.station.absent(), self.state.station.isNot(at.state.owner)),
+  self.state.station.set(at.state.owner)]));`));
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
-  const owner = player.operations.find(item => item.name === "arrive")!.captures!.find(item => item.name === "state.owner")!;
+  const owner = player.operations.find(item => item.key === "enter_dock")!.captures!.find(item => item.name === "state.owner")!;
   assert.deepEqual([owner.id, owner.count, owner.payloadWord], [true, 1, 2], "after the binding's id");
   const source = partialGameSource(player, []);
   assert.match(source, /api\.observe\(1, 2, 0, 281474976710655, 5, 65538, 0, 1\);/,
@@ -140,8 +136,7 @@ player.registerEvent("loud", loud, player.state.level.atMost(0), player.state.le
 
 test("the build refuses a device id used as a number, and a number used as an id", async () => {
   const errors = async (body: string) => (await read(game(body))).errors.join("\n");
-  const at = `const at = neighbor(dock, { range: "touch" });\n`;
-  assert.match(await errors(`${at}player.onEnter("arrive", at, player.state.free.add(at.id));`),
+  assert.match(await errors(`player.onEnter(dock.touch, (self, at) => self.state.free.add(at.id as never));`),
     /A device id is no number: it only sets or is compared with a device field/);
   assert.match(await errors(`player.registerEvent("me", player.state.free.set(self.id));`),
     /A device id is no number/);

@@ -168,8 +168,12 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/routing
         DEPENDS game_build ${game_build_sources}
             ../ts/games/routing-game/game.ts ../ts/games/routing-game/organizer-generic.ts
-            ../ts/games/routing-game/router-generic.ts ../ts/games/routing-game/truck-generic.ts
-            ../ts/games/routing-game/router-rg-box.ts ../devices/rg_box/screen.js ../devices/rg_box/screen.d.ts
+            ../ts/games/routing-game/router-view.ts ../ts/games/routing-game/source-view.ts
+            ../ts/games/routing-game/factory-view.ts ../ts/games/routing-game/sink-view.ts
+            ../ts/games/routing-game/source-generic.ts ../ts/games/routing-game/factory-generic.ts
+            ../ts/games/routing-game/sink-generic.ts ../ts/games/routing-game/source-rg-box.ts
+            ../ts/games/routing-game/factory-rg-box.ts ../ts/games/routing-game/sink-rg-box.ts
+            ../devices/rg_box/screen.js ../devices/rg_box/screen.d.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -484,6 +488,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(routing_game_rg_box_tests routing_game_rg_box_tests.cpp)
     add_dependencies(routing_game_rg_box_tests bayou_js_packages)
     target_link_libraries(routing_game_rg_box_tests PRIVATE tet_runtime)
+    target_compile_options(routing_game_rg_box_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME routing_game_rg_box_tests COMMAND routing_game_rg_box_tests ${BAYOU_JS_DIR})
 
     # Ticks and physical state through Node over the Schwi radio, on the partial-packs example.

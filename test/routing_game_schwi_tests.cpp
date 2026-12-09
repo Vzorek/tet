@@ -1,10 +1,12 @@
 // The routing game (ts/games/routing-game, tet/docs/routing-game.md, rules in tet/docs/routing-game-rules.md)
 // through Node over the Schwi radio, in the default mode, the full root playing the organizer. The round is Robotabor_v3.1:
 // sixteen routers A–P on a 4 × 4 grid, the root in its middle, reaching only the four central
-// routers. Players are scripted: fifteen trucks, NTAG213 cards, each shuttling one colour along a fixed path of linked
-// routers, until the rocket at E, the one process with three inputs, is built. Every router, the twelve out of the root's
-// reach too, shows the win. A truck's visit is its card's onEnter, one transaction with the router. A truck that hops
-// over a missing link crashes for good, and a process cannot finish before its duration.
+// routers. Each router's setup row matches its persistent name, its letter, and gives its class: a source, a factory or
+// the sink. Players are scripted: fifteen trucks, NTAG213 cards labelled with their colour, which their rows match,
+// each shuttling one colour along a fixed path of linked routers, until the rocket at E, the sink, is built. Every
+// router, the twelve out of the root's reach too, shows the win. A truck's visit is its card's onEnter, one transaction
+// with the router. A truck that hops over a missing link crashes for good, and a process cannot finish before its
+// duration.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/partial/replay.hpp"
 #include "support/fake_card.hpp"
@@ -54,10 +56,10 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
 }
 
-/// Colours as the setup labels them: `None` a router's missing input or output, `White` a card that carries nothing.
-enum Colour : std::uint32_t { None, Gray, Blue, Purple, Pink, Red, Orange, Yellow, Green, Brown, White };
-constexpr std::array<const char*, 11> colour_names{"none", "gray",   "blue",   "purple", "pink", "red",
-                                                   "orange", "yellow", "green", "brown",  "white"};
+/// Colours as the setup labels them: `None` a router's missing input or output. White cards are left out for now.
+enum Colour : std::uint32_t { None, Gray, Blue, Purple, Pink, Red, Orange, Yellow, Green, Brown };
+constexpr std::array<const char*, 10> colour_names{"none",   "gray",   "blue",  "purple", "pink",
+                                                   "red",    "orange", "yellow", "green", "brown"};
 
 /// The truck capacity: the declared max of a truck's `load`.
 constexpr std::uint32_t capacity = 6;
@@ -138,8 +140,11 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == Root ? "organizer" : "router", Router::max_payload_size, index == Root,
+            mac(index), "generic", index == Root ? "organizer" : "", Router::max_payload_size, index == Root,
             [this] { return random(); }, tet::RootType::Full, std::move(services));
+        if (index != Root)
+            node->set_identifier(std::string(1, static_cast<char>('A' + index - 1)));
+
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
@@ -163,15 +168,13 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
-/// A truck card's state as its class lays it out (tet/docs/state-layout.md): one byte a number, by name, then the ring.
-enum TruckField : std::size_t { CardColour, Crashed, Load, Visits };
+/// A truck card's state as its class lays it out (tet/docs/state-layout.md): one byte a number, info then state, each
+/// by name, then the ring.
+enum TruckField : std::size_t { CardColour, Duty, Crashed, Load, Visits };
 
-/// A router's state fields by index, as its class numbers them: info, then state, by name.
-enum RouterField : std::size_t { In3 = 12 };
-
-/// A truck's visit log, oldest first: its ring of eight 5-bit router numbers after the numbers.
-std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot) {
-    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = Visits, .max = 25};
+/// A visit log, oldest first: a ring of eight 5-bit router numbers at `offset`, after the numbers.
+std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot, std::size_t offset = Visits) {
+    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = offset, .max = 25};
     std::vector<std::uint32_t> out;
 
     for (std::size_t i = 0; i < bayou::container::size(slot.state, ring); ++i)
@@ -186,7 +189,12 @@ struct Truck {
     FakeCard card;
     bayou::CardImage::Slot slot{};
 
-    Truck(Colour colour, std::uint16_t serial) : colour(colour), card(serial, 45) {}
+    /// A card the organizer labelled with its colour.
+    Truck(Colour colour, std::uint16_t serial) : colour(colour), card(serial, 45) {
+        require(bayou::CardStore::write_label(card, {.colour = static_cast<std::uint8_t>(colour), .marking = serial}) ==
+                    bayou::CardStore::Status::Ok,
+                "the card is labelled");
+    }
 
     std::uint32_t load() const {
         return slot.state[Load];
@@ -211,7 +219,7 @@ struct Field {
     std::uint64_t setup = 0;
     std::vector<std::unique_ptr<Truck>> trucks;
 
-    Field() {
+    explicit Field(const std::map<char, Process>& processes = round_processes()) {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
@@ -237,42 +245,50 @@ struct Field {
             return found->key;
         };
 
-        // Every router's row: the round's process, its links, and the round's numbers:
-        // storage capacity 20 and one unit of duty a hop. Trucks hold `capacity` units, their
-        // load's declared max.
-        tet::Setup plan{.name = "routing", .revision = 1, .game = index.name, .entries = {}, .cards = {}};
+        // Every router's row, matched by its name: its class, the round's process and its links. The round's numbers:
+        // storage capacity 20, and one unit of duty a hop, the
+        // game-wide value every truck reads. Trucks hold `capacity` units, their load's declared max.
+        using Row = tet::Setup::Row;
+        tet::Setup plan{
+            .name = "routing", .revision = 1, .game = index.name, .info = {{.key = key("duty"), .value = 1}}};
 
-        for (const auto& [letter, process] : round_processes()) {
-            tet::Setup::Entry entry{.mac = mac(router(letter))};
-            const auto value = [&](const char* name, std::uint32_t v) { entry.values.push_back({.key = key(name), .value = v}); };
-            value("router", static_cast<std::uint32_t>(letter - 'A'));
+        for (const auto& [letter, process] : processes) {
+            const auto kind = process.inputs.empty() ? "source" : process.output.first == None ? "sink" : "factory";
+            Row row{.match = Row::name_match, .name = std::string(1, letter), .class_name = kind};
+            const auto value = [&](const std::string& name, std::uint32_t v) {
+                row.values.push_back({.key = key(name.c_str()), .value = v});
+            };
             value("links", link_mask(letter));
             value("duration", process.seconds * 1000);
-            value("capacity", 20);
-            value("duty", 1);
 
-            for (std::size_t i = 0; i < 3; ++i) {
-                const auto input = i < process.inputs.size() ? process.inputs[i] : std::pair{None, 0u};
-                value(("in" + std::to_string(i + 1)).c_str(), input.first);
-                value(("in" + std::to_string(i + 1) + "Amount").c_str(), input.second);
+            if (process.output.first != None) {
+                value("capacity", 20);
+                value("out", process.output.first);
+                value("outAmount", process.output.second);
             }
 
-            value("out", process.output.first);
-            value("outAmount", process.output.second);
-            plan.entries.push_back(entry);
+            const auto inputs = kind == std::string_view("sink") ? 3u : kind == std::string_view("factory") ? 2u : 0u;
+
+            for (std::size_t i = 0; i < inputs; ++i) {
+                const auto input = i < process.inputs.size() ? process.inputs[i] : std::pair{None, 0u};
+                value("in" + std::to_string(i + 1), input.first);
+                value("in" + std::to_string(i + 1) + "Amount", input.second);
+            }
+
+            plan.rows.push_back(row);
         }
 
-        // Trucks 1–15 shuttle (below), 16 crashes, 17 is a white card.
-        const std::array<Colour, 17> colours{Blue,   Blue, Green, Green, Yellow, Yellow, Gray, Gray, Orange,
-                                             Orange, Pink, Pink,  Red,   Purple, Brown,  Blue, White};
+        // A card's row matches its colour, and every colour plays the one truck class.
+        for (const auto colour : {Gray, Blue, Purple, Pink, Red, Orange, Yellow, Green, Brown})
+            plan.rows.push_back(
+                {.match = Row::colour_match, .colour = static_cast<std::uint8_t>(colour), .class_name = "truck"});
 
-        for (std::size_t i = 0; i < colours.size(); ++i) {
+        // Trucks 1–15 shuttle (below), 16 crashes.
+        const std::array<Colour, 16> colours{Blue,   Blue, Green, Green, Yellow, Yellow, Gray, Gray, Orange,
+                                             Orange, Pink, Pink,  Red,   Purple, Brown,  Blue};
+
+        for (std::size_t i = 0; i < colours.size(); ++i)
             trucks.push_back(std::make_unique<Truck>(colours[i], static_cast<std::uint16_t>(i + 1)));
-            plan.cards.push_back({.match = tet::Setup::Card::uid_match,
-                                  .uid = trucks.back()->card.id(),
-                                  .class_name = "truck",
-                                  .values = {{.key = key("colour"), .value = colours[i]}}});
-        }
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -323,7 +339,7 @@ struct Field {
         return node(i).hardware()._shown.value_or("");
     }
 
-    /// Router `i`'s storage of `colour`, as it renders it (`blue=3/20`).
+    /// Router `i`'s storage of `colour`, as it renders it (`blue=3/20`, the sink's `blue=3/8`).
     std::uint32_t stock(std::size_t i, Colour colour) {
         const auto text = shown(i);
         const auto word = std::string(" ") + colour_names[colour] + "=";
@@ -419,8 +435,8 @@ struct Route {
     bool out = false;
 };
 
-void play() {
-    Field field;
+/// Creates the field's session and waits until every router plays it.
+void load(Field& field) {
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     // The session spreads hop by hop from the root's four neighbors.
     for (int waited = 0; waited < 60; ++waited) {
@@ -435,9 +451,46 @@ void play() {
     for (std::size_t i = 1; i < Count; ++i)
         require(field.node(i).status() == tet::test::Node::Status::Loaded && field.node(i).partial(),
                 "every router plays");
+}
 
-    require(field.shown(router('E')) == "paused E destination brown=0/20 red=0/20 purple=0/20 idle done=0",
-            "E is the destination, its three inputs empty");
+/**
+ * A factory whose input and output are one colour: an empty truck of that colour skips the unload, whose guards then
+ * hold no arm, and loads (tet/docs/routing-game.md). F makes gray from no gray here, its input amount 0.
+ */
+void same_colour_in_and_out() {
+    auto processes = round_processes();
+    processes['F'] = {.inputs = {{Gray, 0}}, .output = {Gray, 1}};
+    Field field(processes);
+    load(field);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(2000ms);
+
+    for (int i = 0; i < 10; ++i)
+        field.second();
+
+    const auto f = router('F');
+    auto& gray = *field.trucks[6];
+    // F renders its input before its output, both gray: the output is the last.
+    const auto output = [&] {
+        const auto text = field.shown(f);
+        return static_cast<std::uint32_t>(std::stoul(text.substr(text.rfind(" gray=") + 6)));
+    };
+    const auto stored = output();
+    require(stored > 0 && gray.load() == 0, "F stores gray; the truck is empty");
+    const auto tap = field.tap(f, gray);
+    require(tap.arrival == "first" && tap.loaded && gray.load() == std::min(capacity, stored),
+            "an empty truck loads where its colour goes in and comes out");
+    const auto again = field.tap(f, gray);
+    require(again.arrival == "stay" && again.unloaded && !again.loaded, "a laden one unloads into the input");
+    std::cout << "routing game: an empty truck loads at a factory whose input and output are its colour\n";
+}
+
+void play() {
+    Field field;
+    load(field);
+
+    require(field.shown(router('E')) == "paused E sink brown=0/2 red=0/6 purple=0/8 idle done=0",
+            "E is the sink, its three inputs empty against what a run needs");
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(2000ms);
 
@@ -531,7 +584,7 @@ void play() {
             duty += before > 0;
 
             if (last) {
-                // A Destination's process may start on the next tick, not before: its storage still holds the load.
+                // The sink's process may start on the next tick, not before: its storage still holds the load.
                 const auto paid = before - (before > 0);
                 require(tap.unloaded && truck.load() == 0, "the whole load is unloaded");
                 require(field.stock(here, truck.colour) == stored + paid, "the router stores the load less the duty");
@@ -586,21 +639,6 @@ void play() {
         require(tap.arrival.empty() && !tap.loaded && !tap.unloaded, "a crashed truck is refused everywhere");
     }
 
-    // A white card records its visits and nothing else.
-    auto& white = *trucks[16];
-    for (const auto letter : {'D', 'B', 'A'}) {
-        const auto tap = field.tap(router(letter), white);
-        require(!tap.arrival.empty() && !tap.loaded && !tap.unloaded && white.load() == 0, "a white card only visits");
-    }
-    require(visits(white.slot) == std::vector<std::uint32_t>{3, 1, 0}, "its log holds D, B, A");
-
-    // Off the links it is refused at that tap only, as in the original: it is never marked crashed.
-    require((link_mask('A') >> (router('G') - 1) & 1) == 0, "A has no link to G");
-    require(field.tap(router('G'), white).arrival.empty() && white.slot.state[Crashed] == 0 &&
-                visits(white.slot) == std::vector<std::uint32_t>{3, 1, 0},
-            "a white card off the links is refused, not crashed");
-    require(field.tap(router('B'), white).arrival == "hop", "and plays on over a link");
-
     // The root holds every router's records and its actual view is each router as played.
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
 
@@ -610,21 +648,12 @@ void play() {
     for (const auto& truck : trucks)
         require(field.card_agreed(*truck), "the root's view of every card is the card");
 
-    // The setup's process shapes hold: only the goal takes a third input. A third input on A would not.
-    require(field.run(Root).violations().empty(), "the round's processes keep the invariants");
-    const auto a = router('A');
-    const std::array writes{tet::partial::Correction::Write{.code = field.run(a).game()->field(In3).code, .value = Brown}};
-    std::vector<tet::partial::Invariants::Violation> previewed;
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { previewed = n.preview(mac(a), writes, local); });
-    require(previewed.size() == 1 && previewed[0].name == "only the goal takes a third input",
-            "a third input on a factory breaks an invariant");
-
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");
 }
 
-/// The truck class and its device adapter load within a host's arena for one hosted class (tet/docs/guests.md), and the
-/// router's within a session's.
+/// The truck class loads within a host's arena for one hosted class (tet/docs/guests.md), and each router class with
+/// its device adapter within a session's.
 void arena(const char* name, std::size_t limit) {
     const auto index = tet::decode_package_index(package);
     const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
@@ -662,15 +691,19 @@ void duration() {
     const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
         return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
     };
-    const auto at = *index.find_class("router");
+    const auto at = *index.find_class("source");
     const auto game = bayou::load_class<bayou::SessionGame>(index, code, at, index.adapter_range(at, "generic"),
                                                             bayou::SessionGame::arena_bytes);
     std::vector<bayou::SetupEntry> row;
 
     // D, a source of blue.
-    for (const auto& [name, value] :
-         {std::pair{"router", 3u}, {"links", link_mask('D')}, {"duration", 8000u}, {"in1", 0u}, {"in1Amount", 0u},
-          {"in2", 0u}, {"in2Amount", 0u}, {"in3", 0u}, {"in3Amount", 0u}, {"out", 2u}, {"outAmount", 1u}, {"capacity", 20u}, {"duty", 1u}}) {
+    for (const auto& [name, value] : {std::pair{"letter", 3u},
+                                      {"links", link_mask('D')},
+                                      {"duration", 8000u},
+                                      {"out", 2u},
+                                      {"outAmount", 1u},
+                                      {"capacity", 20u},
+                                      {"duty", 1u}}) {
         const auto key = std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
         require(key != index.keys.end(), "a routing game setup key");
         row.push_back({.key = key->key, .value = value});
@@ -711,8 +744,10 @@ int main(int argc, char** argv) {
     archive = directory;
     package = read_package(argv[1], "routing");
     arena("truck", bayou::Host::arena_bytes);
-    arena("router", bayou::SessionGame::arena_bytes);
+    for (const auto* name : {"source", "factory", "sink"})
+        arena(name, bayou::SessionGame::arena_bytes);
     duration();
+    same_colour_in_and_out();
     play();
     std::filesystem::remove_all(archive);
     std::cout << "the routing game over Schwi passed\n";

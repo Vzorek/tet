@@ -1,4 +1,5 @@
 #include "bricks/admin/core.hpp"
+#include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/sha256.hpp"
 #include <iomanip>
@@ -173,33 +174,68 @@ void sort_values(std::vector<bricks::tet::Setup::Value>& values) {
 }
 
 /**
+ * One device row, `MAC|name=NAME [class] [key=value ...]`: the device whose MAC or persistent name it names plays the
+ * class, else the one it declares, with the values (tet/docs/distribution.md#setup).
+ */
+bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& first, Keys& keys) {
+    using Row = bricks::tet::Setup::Row;
+    Row device;
+    if (first.starts_with("name=")) {
+        device.match = Row::name_match;
+        device.name = first.substr(5);
+        // TET refuses any other name at deployment (`validate_setup`); refusing it here keeps the draft deployable.
+        if (device.name.empty() || !bricks::tet::valid_device_identifier(device.name))
+            throw std::runtime_error("A device row's name= is 1 to 12 ASCII letters, digits, '-' or '_'");
+    } else {
+        device.match = Row::mac_match;
+        device.id = mac_digits(first);
+        if (!device.id || device.id == 0xffffffffffffULL)
+            throw std::runtime_error("A device row names a MAC other than 000000000000 and ffffffffffff");
+    }
+
+    std::string token;
+    while (row >> token) {
+        if (token.find('=') != std::string::npos)
+            keys.add(token, device.values);
+        else if (device.class_name.empty() && device.values.empty()) {
+            text(token, 64);
+            device.class_name = token;
+        } else
+            throw std::runtime_error("A device row names its class before its values, at most once");
+    }
+
+    sort_values(device.values);
+    return device;
+}
+
+/**
  * One card row, `[uid=UID] [colour=N] [marking=N] class [key=value ...]`: the match tokens before the class word, the
  * values after it (tet/docs/guests.md#provisioning). A row matches by UID alone or by colour and/or marking.
  */
-bricks::tet::Setup::Card card_row(std::istringstream& row, std::string first, Keys& keys) {
-    using Card = bricks::tet::Setup::Card;
-    Card card;
+bricks::tet::Setup::Row card_row(std::istringstream& row, std::string first, Keys& keys) {
+    using Row = bricks::tet::Setup::Row;
+    Row card;
     std::string token = std::move(first);
     while (token.find('=') != std::string::npos) {
         auto eq = token.find('=');
         auto name = token.substr(0, eq);
         auto value = std::string_view(token).substr(eq + 1);
-        auto bit = name == "uid"       ? Card::uid_match
-                   : name == "colour"  ? Card::colour_match
-                   : name == "marking" ? Card::marking_match
+        auto bit = name == "uid"       ? Row::uid_match
+                   : name == "colour"  ? Row::colour_match
+                   : name == "marking" ? Row::marking_match
                                        : 0;
         if (!bit || (card.match & bit))
             throw std::runtime_error("A card row starts with uid=, colour= or marking=, each at most once");
 
         card.match |= bit;
-        if (bit == Card::uid_match)
-            card.uid = mac_digits(value);
+        if (bit == Row::uid_match)
+            card.id = mac_digits(value);
         else {
             auto n = number(value);
-            if (n > (bit == Card::colour_match ? 0xffu : 0xffffu))
+            if (n > (bit == Row::colour_match ? 0xffu : 0xffffu))
                 throw std::runtime_error("A card colour fits 0-255 and a marking 0-65535");
 
-            if (bit == Card::colour_match)
+            if (bit == Row::colour_match)
                 card.colour = static_cast<std::uint8_t>(n);
             else
                 card.marking = static_cast<std::uint16_t>(n);
@@ -209,7 +245,7 @@ bricks::tet::Setup::Card card_row(std::istringstream& row, std::string first, Ke
             throw std::runtime_error("A card row names a class after its match");
     }
 
-    if (!card.match || ((card.match & Card::uid_match) && card.match != Card::uid_match))
+    if (!card.match || ((card.match & Row::uid_match) && card.match != Row::uid_match))
         throw std::runtime_error("A card row matches by uid= alone or by colour= and/or marking=");
 
     text(token, 64);
@@ -221,42 +257,49 @@ bricks::tet::Setup::Card card_row(std::istringstream& row, std::string first, Ke
     return card;
 }
 
+/**
+ * The TET setup of `s`: its device rows, then its card rows in their order, which a host tries them in
+ * (tet/docs/guests.md#provisioning), and the game's values.
+ */
 bricks::tet::Setup deployment_setup(const Setup& s) {
+    using Row = bricks::tet::Setup::Row;
     text(s.id, 32);
     text(s.name);
     text(s.game, 64);
-    if (s.assignments.size() > 4096 || s.cards.size() > 4096)
-        throw std::runtime_error("Assignments or card rows too large");
+    if (s.assignments.size() > 4096 || s.cards.size() > 4096 || s.info.size() > 4096)
+        throw std::runtime_error("Device rows, card rows or game values too large");
 
-    bricks::tet::Setup result{.name = s.name, .revision = s.revision, .game = s.game, .entries = {}};
+    bricks::tet::Setup result{.name = s.name, .revision = s.revision, .game = s.game};
+    Keys keys;
+    std::istringstream info(s.info);
+    for (std::string token; info >> token;)
+        keys.add(token, result.info);
+
+    sort_values(result.info);
+
     std::istringstream input(s.assignments);
     std::string line;
     std::set<std::uint64_t> macs;
-    Keys keys;
+    std::set<std::string> names;
     while (std::getline(input, line)) {
         std::istringstream row(line);
-        std::string mac, value;
-        if (!(row >> mac))
+        std::string first;
+        if (!(row >> first))
             continue;
 
-        auto address = mac_digits(mac);
-        if (!address || address == 0xffffffffffffULL || !macs.insert(address).second || macs.size() > 32)
-            throw std::runtime_error("Duplicate/reserved MAC or more than 32 devices");
+        auto device = device_row(row, first, keys);
+        if (device.match == Row::mac_match ? !macs.insert(device.id).second : !names.insert(device.name).second)
+            throw std::runtime_error("A device MAC or name is listed twice");
 
-        // A device declares its class itself when it joins (tet/docs/distribution.md#joining), so a row names none.
-        bricks::tet::Setup::Entry entry{address};
-        while (row >> value)
-            keys.add(value, entry.values);
+        if (macs.size() + names.size() > 32)
+            throw std::runtime_error("More than 32 device rows");
 
-        sort_values(entry.values);
-        result.entries.push_back(std::move(entry));
+        result.rows.push_back(std::move(device));
     }
 
-    std::sort(result.entries.begin(), result.entries.end(), [](auto& a, auto& b) { return a.mac < b.mac; });
-
-    // Card rows keep their order: a host tries them in it (tet/docs/guests.md#provisioning).
     std::istringstream card_input(s.cards);
     std::set<std::uint64_t> uids;
+    std::size_t cards = 0;
     while (std::getline(card_input, line)) {
         std::istringstream row(line);
         std::string first;
@@ -264,13 +307,13 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
             continue;
 
         auto card = card_row(row, first, keys);
-        if ((card.match & bricks::tet::Setup::Card::uid_match) && !uids.insert(card.uid).second)
+        if ((card.match & Row::uid_match) && !uids.insert(card.id).second)
             throw std::runtime_error("A card UID is listed twice");
 
-        if (result.cards.size() == 32)
+        if (++cards > 32)
             throw std::runtime_error("More than 32 card rows");
 
-        result.cards.push_back(std::move(card));
+        result.rows.push_back(std::move(card));
     }
 
     return result;
@@ -282,7 +325,7 @@ void setup_valid(const Setup& s) {
 
 std::string artifact(const Setup& s) {
     auto setup = deployment_setup(s);
-    if (setup.entries.empty())
+    if (std::none_of(setup.rows.begin(), setup.rows.end(), [](const auto& row) { return row.device(); }))
         throw std::runtime_error("Assign devices before exporting a setup");
 
     const auto bytes = bricks::tet::encode(setup);
@@ -315,6 +358,7 @@ void put(std::string& out, const Setup& s) {
     put(out, s.assignments);
     put(out, s.cards);
     put(out, s.revision);
+    put(out, s.info);
 }
 
 std::uint32_t checksum(std::string_view s) {
@@ -355,6 +399,7 @@ struct Reader {
     bool legacy = false;  ///< BADMIN01: setups have no revision.
     bool classes = false; ///< Before BADMIN04: assignment rows name a class.
     bool cards = false;   ///< From BADMIN05: setups have card rows.
+    bool info = false;    ///< From BADMIN06: setups have game values.
     std::uint32_t n() {
         if (bytes.size() < 4)
             throw std::runtime_error("Truncated workspace");
@@ -385,6 +430,9 @@ struct Reader {
         if (!legacy)
             s.revision = n();
 
+        if (info)
+            s.info = str();
+
         if (classes)
             s.assignments = without_classes(s.assignments);
 
@@ -411,7 +459,7 @@ void association_valid(const Association& a) {
 }
 
 std::string pack(const State& state) {
-    std::string raw = "BADMIN05";
+    std::string raw = "BADMIN06";
     put(raw, state.revision);
     put(raw, state.next_id);
     put(raw, static_cast<std::uint32_t>(state.setups.size()));
@@ -463,14 +511,14 @@ State unpack(std::string_view snapshot) {
 
     const auto format = raw.substr(0, std::min<std::size_t>(raw.size(), 8));
     const auto version = format.starts_with("BADMIN0") ? format.back() - '0' : 0;
-    if (raw.size() < 24 || version < 1 || version > 5)
+    if (raw.size() < 24 || version < 1 || version > 6)
         throw std::runtime_error("Unsupported workspace format");
 
     Reader check{std::string_view(raw).substr(raw.size() - 4)};
     if (check.n() != checksum(std::string_view(raw).substr(0, raw.size() - 4)))
         throw std::runtime_error("Workspace checksum mismatch");
 
-    Reader r{std::string_view(raw).substr(8, raw.size() - 12), version == 1, version < 4, version >= 5};
+    Reader r{std::string_view(raw).substr(8, raw.size() - 12), version == 1, version < 4, version >= 5, version >= 6};
     state.revision = r.n();
     state.next_id = r.n();
     auto count = r.n();
@@ -519,7 +567,7 @@ State unpack(std::string_view snapshot) {
 
 std::string json(const Setup& s) {
     return "{\"id\":" + quote(s.id) + ",\"name\":" + quote(s.name) + ",\"game\":" + quote(s.game) +
-           ",\"assignments\":" + quote(s.assignments) + ",\"cards\":" + quote(s.cards) +
+           ",\"assignments\":" + quote(s.assignments) + ",\"cards\":" + quote(s.cards) + ",\"info\":" + quote(s.info) +
            ",\"revision\":" + std::to_string(s.revision) + "}";
 }
 
@@ -614,12 +662,17 @@ Result execute(std::string_view snapshot, std::string_view command) {
             throw std::runtime_error("Workspace counter exhausted");
 
         if (op == "save-setup") {
-            // Card rows are optional: a setup saved without them has none.
-            if (f.size() != (f.contains("cards") ? 7u : 6u))
+            // Card rows and game values are optional: a setup saved without them has none.
+            if (f.size() != 6u + f.contains("cards") + f.contains("info"))
                 throw std::runtime_error("Unexpected fields");
 
-            Setup s{f.at("id"), f.at("name"), f.at("game"), f.at("assignments"),
-                    f.contains("cards") ? f.at("cards") : ""};
+            Setup s{f.at("id"),
+                    f.at("name"),
+                    f.at("game"),
+                    f.at("assignments"),
+                    f.contains("cards") ? f.at("cards") : "",
+                    0,
+                    f.contains("info") ? f.at("info") : ""};
             if (s.id.empty()) {
                 if (state.setups.size() == 16)
                     throw std::runtime_error("Setup limit reached");

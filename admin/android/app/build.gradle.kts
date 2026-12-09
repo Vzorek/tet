@@ -11,8 +11,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.7.0"
+        versionCode = 4
+        versionName = "0.8.0"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
         externalNativeBuild { cmake { cppFlags += "-std=c++20" } }
     }

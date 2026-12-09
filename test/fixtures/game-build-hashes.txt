@@ -1,9 +1,9 @@
-barter/class-1.js 48d91c3895d4cf3ca6c249c638b5fb24573b6945f993260705955d13b6f5ad2d
-barter/class-2.js d3895c2c73ce6ba34f64fc7ae46d03e0f09f70b4a9fbaa15df3f6a3b8ce77861
-barter/class-3.js a5264b7ee6bd2443e988bf6d06e1f2f5e6a6179eb96cfee33d0734e73a1c55bc
-barter/adapter-stall-generic.js 002a14571871631b8e06bc31a65d756949a21f990af91bd49cae1d726c3c5d01
-barter/adapter-trader-generic.js 111daaa8741435577e2f5ba50fbac1551de44b257c0b830591fc7ad64c8d4286
-barter/package.bin 36778379c78e2079588510c1f7819d434ca510c8b542b67ac78a6f7035421a07
+barter/class-1.js f680ff0024ae650a4f920733cff84eaa5a3269c7758babd2c9e7621ec365f5a5
+barter/class-2.js 02ad0fd479970f7fae9c725eddad1bd2a93d556a4ac0b9aaf6058f7e2eb41c27
+barter/class-3.js 36170daec74261e4855172b06468a772226955446d7ef68d28a3b3ba3e95bce8
+barter/adapter-stall-generic.js 11599c18c504c694d71e7af33a804b0880748d879a6af7dda28fb93ae0b85a25
+barter/adapter-trader-generic.js c60883a232f1d3987d5e4c0e69305f08441981090e4287bb98c35f040c7d6ffe
+barter/package.bin 4547136b7ea076e8166f1588b1096a958fb4317695aec0d92f05938428ef42b7
 card-trucks-always message GAME1015 ts/games/card-trucks-always/game.ts:10:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:25:28 serve -> serveDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:42:35 load -> loadDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
@@ -11,203 +11,206 @@ card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:44:39 un
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:46:30 visit -> visitDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:48:38 inspect -> inspectDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:50:29 rest -> restDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:55:28 dock -> dockDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:57:30 undock -> undockDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:10:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-card-trucks-always/class-1.js 749d75fd144858deff7760449905fb16f0b311cdace59d5ad5012398707aa481
-card-trucks-always/class-2.js 17d3a5e9bef8f2ee09f645200b601832634e29316e484e05dd59321543cc628c
-card-trucks-always/class-3.js 43eb9041398fe5e12d3d6a9ed13dce95e9b00362fbfe97afd501820bb08e1d7a
-card-trucks-always/adapter-office-laptop.js 3aeb7adcfa7f9aac2c0ecebb36a0471c15f054ef5139a68444b8ae972630a9be
-card-trucks-always/adapter-box-reader.js 0cd5953a631cf7f83416c62cfd14bf088109e12e96aee8902bd34386c46a5cfd
-card-trucks-always/adapter-truck-reader.js 19bf9012a882a28b1c464ca646355e1cc59ebccd262d53f296364d0cbf366a76
-card-trucks-always/package.bin 5b0055960f7ca37a82bb160799d9d4d203628cb7d14637bf491878a3446cfd65
-card-trucks-partial/class-1.js 2f443b4e6776d578cadc0c265468f29fddc494b643a1d92df4236d8cb073d686
-card-trucks-partial/class-2.js 3098618a208c4c700fb46c62ea4db5bd90501cc17d0eec9159bb668bf4cf1b26
-card-trucks-partial/class-3.js cbfc3e73d74c13d71aaa6c42f3b8789013b9653c320a6429a78140abc09c1b96
-card-trucks-partial/adapter-box-reader.js 13e51eff788a68b2d401121e6b87df2766d5c5b1b743248c6eb5315d96ecbd5c
-card-trucks-partial/adapter-truck-reader.js d2a94be28598b01c7fe86063d8d93f3c07b5faa8c832ec603b32d89581670456
-card-trucks-partial/package.bin 75edec6d926c76f13dfcdadac64ddfda23252be6b8d699c55dfcb812b0281a0c
+card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:54:1 enter(truck) -> enter(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
+card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:56:1 leave(truck) -> leave(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
+card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:10:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:11] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+card-trucks-always/class-1.js c7edf59ed93bc7778f75226113447af60072aa33a6b2f008f2f3dbcbf7f7e441
+card-trucks-always/class-2.js 6849e8c0bdcb90fdf8c13edf708e5faf5a3667a367d043791bd69edb79d98b36
+card-trucks-always/class-3.js 92c00fca481ccdb2993ff6fefbf34da89f6dddfa76f7e1143e9cd24cc1538594
+card-trucks-always/adapter-office-laptop.js 67096d11a1150d980e27cde176f3ce901d8a1ca6d3f1a3b8331d57d9f3cc7005
+card-trucks-always/adapter-box-reader.js 343f2100549b5b02673219431046e65204acf33a09cb82ee62b6b8ae5706182d
+card-trucks-always/adapter-truck-reader.js 26d51dc1193baf0f2605fd79ee7ef343789798a7a5308b13c26f581154b50ceb
+card-trucks-always/package.bin b9cd4ed9dd3f86652f6e137ad540069f7c5dc93145d0175c4fca1e587fb8bf49
+card-trucks-partial/class-1.js afaf390d1b12ba77799757f1859a8be2ea0856ee41168d1f98fdf8f1f156f0a3
+card-trucks-partial/class-2.js 84c8202a91278f494ceff1d9f7b5e8bf4c117e2c8b22ccc3eba0e76adcdcb089
+card-trucks-partial/class-3.js fb0f0220773ebf751c8910506cea0f71d186b1f144a5497137318d0f6f262abd
+card-trucks-partial/adapter-box-reader.js 1510a0b06b919e58ef6b511f41e3d9d0306691822396394a6ecbb26fdcae4ee9
+card-trucks-partial/adapter-truck-reader.js 945742ccd575e2e86f0ffa5971599da6d7304e7e185297b2e51d23a7395f8b06
+card-trucks-partial/package.bin a7b65b54f6cee3e3ab2035ec69a188193b913a419ec81b7fe9c081555ed08b8c
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:11:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-card-trucks warning GAME1015 ts/games/card-trucks/game.ts:11:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-card-trucks/class-1.js d9ecbe3776095c1ac4b0557ee13a36aebd779d34358fd817e49361b2950192de
-card-trucks/class-2.js 17d3a5e9bef8f2ee09f645200b601832634e29316e484e05dd59321543cc628c
-card-trucks/class-3.js ee5fc1c9fdf1f32a304e470d1574c7a924b496ae0f9fbb05bde6fe9a3b88222c
-card-trucks/adapter-office-laptop.js 3aeb7adcfa7f9aac2c0ecebb36a0471c15f054ef5139a68444b8ae972630a9be
-card-trucks/adapter-box-reader.js 6162f1dc2b8e59530dcea77ccbc76cf8f50bede7140b6aedc4266109e2839f86
-card-trucks/adapter-truck-reader.js 7faa1b0f5cd94fbcbc81d769c4b5803642a9a896ec22a1ecf0714a03f175175f
-card-trucks/package.bin 5b0689097cd8e3d8877fd112b9f1decec98a74a3bbcbaa122fc36ea5c62946ce
-charging/class-1.js 48d91c3895d4cf3ca6c249c638b5fb24573b6945f993260705955d13b6f5ad2d
-charging/class-2.js 330051330e56c13db72f88061f9c12a9eceb0c316c8b185303ea5fb607d97243
-charging/class-3.js 20894486c8e60defea55cd78572c5a9e78c6c730b023d32ced99b33e96f5e73c
-charging/adapter-charger-generic.js 2dff03400356e2dd5b0935b6484da85823a4581da87b043bc1a8b30c8a363e40
-charging/adapter-player-generic.js ec1a3e2a641ada52cfedbb33d78fb515f8ceb54ce7ccdb8f8f6999a7c020ca23
-charging/package.bin 7cf8aa56397067e55d29ec18496d4b475a783929cdcc8900179c38d134050d59
+card-trucks warning GAME1015 ts/games/card-trucks/game.ts:11:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:12] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+card-trucks/class-1.js feb1a32b6a7f6f9035b5c34989a4ce66f7f279f82f0e4a9054dec52f12466ae3
+card-trucks/class-2.js 6849e8c0bdcb90fdf8c13edf708e5faf5a3667a367d043791bd69edb79d98b36
+card-trucks/class-3.js dda770a999a258cee147799827394103a93989c04d7ec60577cccf1ea1f8dd07
+card-trucks/adapter-office-laptop.js 67096d11a1150d980e27cde176f3ce901d8a1ca6d3f1a3b8331d57d9f3cc7005
+card-trucks/adapter-box-reader.js f6395394cece5c3d282cb7b1340cd934607f879fa17cdb1b7333882c148cacb7
+card-trucks/adapter-truck-reader.js 7779feb71a15efa8733597e2f98fdf1aeda316e173fc2dff2a78e7c89bc3c124
+card-trucks/package.bin de036e9f5b8e189879dee6c6fe2a0f2885a0eb7bfc08da16bb3b0fce95013bb6
+charging/class-1.js f680ff0024ae650a4f920733cff84eaa5a3269c7758babd2c9e7621ec365f5a5
+charging/class-2.js f87d17fa07fb399185806052ba44a04c2dcb833b7cfc9feafb19d140748964e0
+charging/class-3.js a59c74ba4f46eeb55470f2e6736abf1410616fd56d1e6cf33407648a5bccfcc0
+charging/adapter-charger-generic.js 80749e4c1ce1834323ae95efa58629e6e3707fbda41765f515eac26ae8786650
+charging/adapter-player-generic.js fe58655a3c0d8e917b3e817131b8a1566a3561c71029c5c255aff8340aa78376
+charging/package.bin 70168e155c7402b2459f252a56995d735e9f30456d9abf016f1b391cfba0a36a
 flag-race message GAME1015 ts/games/flag-race/game.ts:19:22 The timeline holds at least 136 timeline events of the widest type, "bonus" (10 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-flag-race warning GAME1015 ts/games/flag-race/game.ts:19:22 Timeline event "bonus" may be pushed an unbounded number of times in one run (after award emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-flag-race/class-1.js 810ba2e92bbf6f67caa838939c6b93ddd9b1c4bda0b0af2acc69fb8fb7349165
-flag-race/class-2.js 1d256dfcf022dd70d4cf56e6a00adbb5f5254c13faf43d3ace4576763603e986
-flag-race/adapter-player-generic.js f4422307c01c6a5a56f1b5a1a30e6dac48cba3d2da05fd896d4b7904a7f723aa
-flag-race/adapter-player-semaphore.js 4dca01682c2cb83bd6fa926d209949f96663c508eaa19a6e559634ace50c138c
-flag-race/adapter-referee-generic.js 5068f756e61609bea02570b3bdc0a45c2b6350f8f9c4580f234f1511957bfacf
-flag-race/adapter-referee-semaphore.js e4569fc2e917c7bbe31017dcd69f4c5db5ef56383c33f0b0f6d1098e5dd0a6c6
-flag-race/package.bin 661bc3998c759e5ef3824413d3153a282e92893297ddb2d86d0bdb311dd1cdbd
+flag-race warning GAME1015 ts/games/flag-race/game.ts:19:22 Timeline event "bonus" may be pushed an unbounded number of times in one run (after award [game.ts:27] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+flag-race/class-1.js ac34c497ed7f06a8b00981f1f7325f0f62cf075b5827251a730f403d40d884f1
+flag-race/class-2.js 1c76ceb26ea2afc5f8c4e62aad1040242cb916af8a38869a93152d39c889bf57
+flag-race/adapter-player-generic.js 64589794dc9c274ef7e6efe6795b45abce46da17f2ec6d2dcc0e9f4886bc7b7c
+flag-race/adapter-player-semaphore.js 46a52236f0397d31604cbe252e7e6625ab865991b37978bdcc897955cc16e625
+flag-race/adapter-referee-generic.js 8e03bb697b3632183914abfef8c9d3851f8fc8a1af00058cbd148cfc471f16dd
+flag-race/adapter-referee-semaphore.js c0883858f22581cd889df93c41da620ffc73d521b970c6d8ec971877def51977
+flag-race/package.bin 1db7b137628f43b1bd392857a43af9e23bd35a611893e146dddba49ef0e0a2cd
 full-charging message GAME1015 ts/games/full-charging/game.ts:27:22 The timeline holds at least 151 timeline events of the widest type, "storm" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-full-charging warning GAME1015 ts/games/full-charging/game.ts:27:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-full-charging/class-1.js 7257a9a1848497f7e8cb27603d01ec1a6a84e19aaa90b7fccf0764b5c43793bf
-full-charging/class-2.js 2579acc2874dcff711465f08c8b44391dd8aeee02ae2ddccaf1d647e20d88727
-full-charging/class-3.js 5f70abbe4f6aaa6a73a730fed1d60bad024f2b440310e4f483bed81f9afc8f4a
-full-charging/adapter-base-generic.js 58fa157e3bf92b91261a797e2c1cc8580a6b587a38755e7801d427d15060a26b
-full-charging/adapter-base-s3-root.js d156684a44c837bfc2049cbd21da2370b8e16dcc03edf4c4e1e72ccff0da124b
-full-charging/adapter-charger-generic.js 8d4ec112f39f9e91df5ecc06f024a44c1741651b6b4314f4bca54b30ced4a55f
-full-charging/adapter-pack-generic.js 8bf632cf6bf373459815937ea9e9bb80624b28574cc1012f760b6e5bbf7603c0
-full-charging/invariants.js 5fada5074b536d29c1efdbc877d7c8c4a76b471d0ab7611a081e7a8d656122bc
-full-charging/package.bin 64f9fd7ba033a6be0de7517dfbdf410ae5f7ad9348842c038ae5c9182197d2d8
+full-charging warning GAME1015 ts/games/full-charging/game.ts:27:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:28] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+full-charging/class-1.js 53ef9d69fe7b745f825404f295b05ed2f4686412cddd8c733e00e17f7006ac44
+full-charging/class-2.js 8adb7df7422ae279a2a7c3b854bd1ed1c2a656574f68337e0f0ac3b340cd23df
+full-charging/class-3.js 6e5800a032a619e8148debfbf650454d292675b0986ba9e087af4e770dfc5521
+full-charging/adapter-base-generic.js f0c7c460e7067fef718b7ff41384a2a6fe2c1afa006711ede6aa4924ba59023c
+full-charging/adapter-base-s3-root.js 4254c9583d65876fa99c37893e2f1fb25204d1be735827c8de3e388a09bcd09e
+full-charging/adapter-charger-generic.js 2bb612ef11ee388e31ed447b4b631efa81dcbfd37b6e42ef58dcf20fd8ef0694
+full-charging/adapter-pack-generic.js e4cfb3e25ea55d74e8e8c9bbae69c27c7c12a86a755770731d260abd62959662
+full-charging/invariants.js 037773a6243e69042e1c21e0f6e1fcabe3c57861cc6787da3991a13a8c8cc78c
+full-charging/package.bin 4de11d5be47a71c727dcbdea984e6d764130d45c525bdff62bda4be3499559ef
 full-claims message GAME1015 ts/games/full-claims/game.ts:16:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-full-claims/class-1.js 4419038ff682479af3432dfa8a0806dca252dbd595eb07e5347489661c1fbcb4
-full-claims/class-2.js 56dc3f3588474665ef249cd7d8fca6c4e40ac5320cbb6f6be572557f16255fba
-full-claims/adapter-player-generic.js 1edfbaa63e41bb806ae2227f20a3d2d599381cb1068e0265270ca7f5a4271363
-full-claims/adapter-referee-generic.js 6a04fb377dcbf94ce1ec505fb4cd9a009abb4d72e332d2ff26784ed69e23506f
-full-claims/package.bin ef00d6bacadcfd4c6c5c0ad03a812378fb43b76f6ea51746a084e33b79ec7548
-full-invariants/class-1.js 9e69ab4efc3ccf1e8d228f171d693ad971d9b8188ca049032e868ac2a156e5ae
-full-invariants/class-2.js 5716acb6cc39d29feb25f27b1644a66bc27c97988edb9e4a3262fe02c1721090
-full-invariants/adapter-player-generic.js 649d7f61a9bb41851b1cb7e464b6a4d1ac0ef500b40421e2b5793deaf69c5352
+full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call [game.ts:17] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+full-claims/class-1.js bddd59d215d35b491a2a1877cf12746e50ecea8230b25e8cd08efd20f4650041
+full-claims/class-2.js cb30d018ab6821e40c161b2553116c69e2c8e800198bb3c9d78d5e6547f5555f
+full-claims/adapter-player-generic.js 5a9cd876a0e3bbc80d0e51d000567ded900e36adc2e4c6cd9c537a455ee10f1d
+full-claims/adapter-referee-generic.js c51b0b5ad45c512b5c1c2af57560138026c7aae31d01ace084fe3f2921b4b903
+full-claims/package.bin d0efc4b35a4e3e42e90223201139ee5cec62fd7ff8bd0fb635f46ab3f0a9fca1
+full-invariants/class-1.js 2c33b96df90e61a77aac6c1665e89b206306fb4ca410774c3e00bdf40db3ea09
+full-invariants/class-2.js 545c319a54754d337c32934734117e681862d1c31f1eda4ff11d0193110a0030
+full-invariants/adapter-player-generic.js ec8dd2aa393f8b3bc13f531677aa2ec468a3603db602c1ee8470ba2e7cdbbe40
 full-invariants/invariants.js 26a2133021c33bf71e9792221239a925cc28ebb3dbbe18d67635b916a593ccb4
-full-invariants/package.bin bce183dc51400dfc667fb7a536eac6c6103a0c87df1228e70a301130dbb9bf53
+full-invariants/package.bin a3636594da7bc4bdb200d97619cad57d5b3a9c9699d2c724cae363eb77834b3b
 full-ticks warning GAME1001 ts/games/full-ticks/game.ts:17:29 empty -> emptyDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 full-ticks warning GAME1001 ts/games/full-ticks/game.ts:18:31 fire -> fireDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-full-ticks/class-1.js 94ad4098bf1263a64b840367f1d0c63d9d49c4e7e60eca0df3239fd525ffcefb
-full-ticks/class-2.js 72c2c1b051578ad2fa28a06864b24c48ed4783d19832316494da68dac9b5869f
-full-ticks/adapter-base-generic.js 15f4b1ebcebc55c4a88a7ff2fe6ace54e65bd00ffd58ccdb9d3accc85bbd789e
-full-ticks/adapter-pack-generic.js 265e27462cd5c8931027a7f9decc5c51cc3d4ecb66c58701cde20639306f8abf
-full-ticks/package.bin 1a488ac9ea180a5991876dec1b6fc932336ef27419c752c214ef799eae59673a
-ghostbuster/class-1.js 3c060f11a1554d2841c3240da0b5f951f15fd5f0c18067eab8bef1435bef1847
-ghostbuster/class-2.js 83291e7d331ccc27fc53c8c1d96c5c58bac46a39252bf80595f50eee4faf37ff
-ghostbuster/class-3.js 3ad7142e961e024148786141315a8ecd595078641332d56bd7335a0df46f5ec5
-ghostbuster/class-4.js c43540e63ee7a1ca6a0b8730c4330cc4f6e1eb814a1292a6dd44d66db8c0a20d
-ghostbuster/class-5.js 12a544525213cd0d16828e02ed93191195838a0bcaf3ceeda08fbf42b982b1fb
-ghostbuster/class-6.js b4998662b8353740f0b8556879a4628f1cdc3df288f7e07fd9e7d29b980b81e7
-ghostbuster/adapter-artefact-generic.js 59edc83ba2a894c9f5d1598c7d00b57dcad217fdc4020408dc9071236c35f42d
-ghostbuster/adapter-charger-generic.js 185ba9a30f6bad1ef0ccaa40cd1bafd508d9315f232ee6f4fb0f581084bc3452
-ghostbuster/adapter-ghost-generic.js f13523dfab1fc924e672d247a1b5cc527a58f505c1c0385f35a042e7e36d1b62
-ghostbuster/adapter-organizer-generic.js 892d582ff9d8f49cb4959349bd8354d41f89b1820e42a8e35e446920c6f020c3
-ghostbuster/adapter-pack-generic.js 14efe11b7bf009f1441ce2a4a1b6e500b289780a613d508e0e958123e4fca448
-ghostbuster/adapter-portal-generic.js d3accd94928762b454e86d4f3b64d2429bf7ec8f810044c5e3fce7480a7084ea
+full-ticks/class-1.js f10a57391e27d43b764ff2354273150b19259e3062d64c846782aa69238d939f
+full-ticks/class-2.js 9ebe6ca10e038f189ec687dfa7139fa2ae112921bd2d70aa3d4e21236bf8886d
+full-ticks/adapter-base-generic.js 6a4b7c67994e7b58c74b4e501da0ad923602c4aa150716a5211abe2cdc9c1743
+full-ticks/adapter-pack-generic.js 398eb5744b434e00af801fcd50b6ee69f79b52d9d17be156f8d5d7c203dac992
+full-ticks/package.bin ccdc99322242ef8c74a73214ac351c36a33397a8942aef1439beaeec47e38bab
+ghostbuster/class-1.js 6964ccbbe65d4b129856128101fb6bd5c0585a5ad9ce01008e6dd1cbd0575448
+ghostbuster/class-2.js 15f6b5a68e28a4c3647bb1bd7f5cf4b60ddcb06e324e75e91275b936ef59fb2e
+ghostbuster/class-3.js 035ee0c027c707cd2ac8952a581b93aedb9b6305219adfa7644be6da1a36aba3
+ghostbuster/class-4.js 2a3bcde7f1579d170f9eaacacc9ca46ab3adf293caa2084ce4674572bb887b2c
+ghostbuster/class-5.js e58656a0d1341789cfbcb1bded7335054e75a0d19e58341f7d87f02a063c106d
+ghostbuster/class-6.js 9d1c21a82f42a64add3dbc7fb2a207df3c10abd433144a87088cf1feb06fbfbc
+ghostbuster/adapter-artefact-generic.js acb8d03eb85a10d0f4ec7ffa446a4c258b111096e560afa725c1073d043464e6
+ghostbuster/adapter-charger-generic.js 9510e7e787c6679983506bf737947473b9c73670e97c483d35ab63d17b886390
+ghostbuster/adapter-ghost-generic.js 0424cefac4fa90b675b49e9684dba5809a2239a7cbfd65592cbabfede3558e64
+ghostbuster/adapter-organizer-generic.js ad6a00cf38d696e0f154bb63592c6487433aa7db1fcbe74078f76c2137f67455
+ghostbuster/adapter-pack-generic.js db37a5d31aa2fac89a6b0c22ad6e4f53b692ace41245993a252fe7d719432fb6
+ghostbuster/adapter-portal-generic.js 27e1ec2e492db28c1e084c8bb458da2f5c820d3ecbd1a1d7b61af7a3d3121771
 ghostbuster/invariants.js dc846dea464521240840da23c32811d9a6aebd1d209845fa95aec20002671295
-ghostbuster/package.bin ad916bba202b57c959d9b9652cb45fc0e5b414e1a252f7982420b3f9a551800a
-lights-score-paused/class-1.js 639b60b26b879804bab84add8bf397a25b1ef585ec78a5bac056f94cec79d111
-lights-score-paused/class-2.js ba27394d208dcff63c66cfc1fb74a11c9cb4644100925b41868136f76849ae46
-lights-score-paused/adapter-house-generic.js 11014cec54b076fbd9d6afd1b8527c8439e34c0c35de07dbbe3de26c51bf3bc5
-lights-score-paused/adapter-player-generic.js 6a3363a8577a124dbb65373ab3842ecc7fa20361f1baf0031d16d6b1ef3ef4a9
-lights-score-paused/package.bin 5dd9c1829907aa180bb07d8684aee0fff80dffabd5c6c57e051e4327bcb287f1
-lights-score/class-1.js 6c68473b994cbe7f0f9ec31594170bc6433d76bd51a7c7c0a0d9d850832f988d
-lights-score/class-2.js d0aebc93bb1c44367654280ea64f20a92bc792f08ce343a9606ca8b391c7f507
-lights-score/adapter-house-generic.js 11014cec54b076fbd9d6afd1b8527c8439e34c0c35de07dbbe3de26c51bf3bc5
-lights-score/adapter-player-generic.js 6a3363a8577a124dbb65373ab3842ecc7fa20361f1baf0031d16d6b1ef3ef4a9
-lights-score/package.bin 30b785fba3de915cabd26057746c80aff5b5a75709b1a3d862afe312d71059bf
+ghostbuster/package.bin 94771250ef40882298115018b9832e03b4892c38199b1c901e17b075643eb05f
+lights-score-paused/class-1.js 3708b90b765331d0ebe63c360357015269aea7620eafb361bd4e42a17a4abbcb
+lights-score-paused/class-2.js b5ace6952443685cbfbc1d9b4d6732e4bb1a2908e68bc5e9eff189a80de200d7
+lights-score-paused/adapter-house-generic.js ce3cae7488747f54791c92d76d7abb4b0884b56162ce25d0812cba35c3eb5e2d
+lights-score-paused/adapter-player-generic.js 749ab9435343c7997b0655a855053c6a06390cbaedd5de01164bb586a551c982
+lights-score-paused/package.bin fa2a46851176629f50af5205f9a4436a45cb2f2e485548cef0f0d76a3eac03c4
+lights-score/class-1.js 79b385d8cd99cef63295070d80c8319c6f37712237cc4f1061e79dd22ab8629b
+lights-score/class-2.js be0b1095fabde35c59c61005789dfcaef1ae21abd600f0598f8267e785b091d5
+lights-score/adapter-house-generic.js 6b5782bb00e6a9a22e53cc9af32f3803da9a30d0f2f192df2e970740915a273d
+lights-score/adapter-player-generic.js 00360a49d9e88b5c995c67d2183080d9d3ab8eb861191701d4b3f249096ebd0c
+lights-score/package.bin b8bb3da038c447fe46c74927aa5a6d44b65c36457458f9db5069fe591d5b9127
 owner-combat warning GAME1001 ts/games/owner-combat/game.ts:15:31 storm -> stormDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 owner-combat warning GAME1001 ts/games/owner-combat/game.ts:20:36 fire -> fireDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 owner-combat warning GAME1001 ts/games/owner-combat/game.ts:28:39 hit -> hitDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-owner-combat/class-1.js ae3806427f5241d315fb5683408ee70ec6fcabf677139520b2ac859fc9ac66b2
-owner-combat/class-2.js ada0f535ecaace5ac09f693aea0381774886df930419e83f58cea81a5c9500cd
-owner-combat/package.bin 32a39df6c59aee36fca6d96e1f3ee75d0f46f950ddcc7eaba55d358508b43d8d
+owner-combat/class-1.js f16bf459d3c1ccf1f67bc0cb2c1fb2de9210d0c76d6390ff14b56f78221df0a9
+owner-combat/class-2.js 17343466b8965653f05b1e39ccc104e8d643eae1af83737e5b08b0b2648bf8b8
+owner-combat/package.bin 436c811b49cdc483ce470579055ee3e23cdc07bd2d3cb3f650b12d2479a7a505
 partial-bench message GAME1015 ts/games/partial-bench/game.ts:14:21 The timeline holds at least 123 timeline events of the widest type, "rang" (11 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed an unbounded number of times in one run (after ring emit "rang", a later root input can emit "rang" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-bench/class-1.js 43dc506dcbfb782dfeca963c1f7f0c6f3a272e5fd5e3ae4c28d6c07439212e4f
-partial-bench/class-2.js 6a05739917d00f7c3c7e297143cd77f39bd5018c9fc07116deb805844a1dff03
-partial-bench/class-3.js 0605648ba74aeab5a9b7af5ceb84d977cd679f6844d535d14f137062008406a3
-partial-bench/adapter-panel-semaphore.js 601f3430cc6c03fc068cc05cca5b0ffc63ad81718bde48e74512f4c4ca7f9726
-partial-bench/adapter-referee-semaphore.js e60a5346d2ce0b7d9c43152115c3cdd576ffb5839677c8d5529c3506a704944d
-partial-bench/adapter-sensor-generic.js 09194062e2c14e640423659fa41dbcb70f49f6f70ca4d8140e2c1e4cc984df8e
-partial-bench/package.bin 3e7205783cc1bda690f0b0775d6195cf3ea1482f13653bc1f470891a67c67442
+partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed an unbounded number of times in one run (after ring [game.ts:16] emit "rang", a later root input can emit "rang" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+partial-bench/class-1.js 0ad0ab3a055068604d994cc34a4be5c47a7e423e908f6c1b69742b407c9165a2
+partial-bench/class-2.js 726851f449eb6c593de0e1614499947e65900933a47c56e5343a819c376b0cab
+partial-bench/class-3.js b5e473c77309a7fe5b88f0329ed1c1bea18bfcfebe2ad8fd635f6e6a0bd268b1
+partial-bench/adapter-panel-semaphore.js d88230a20def7d01334f1a695eedc9fe4f14b1ba4caad250b124440fe8de68d1
+partial-bench/adapter-referee-semaphore.js a1679081cfe7d184cc46a8b8ac99c77f9271fa440dd3d55de7b4e84348e49fb1
+partial-bench/adapter-sensor-generic.js c7f9276d9f42beca2810304a27a01ec4c393895710e16bb3a1a189d6fe405f69
+partial-bench/package.bin f42f4dfd4fe47b8f8483f2d6bc32b03333b2dc4c745302f58158e350dac0c9cf
 partial-counter message GAME1010 ts/games/partial-counter/game.ts:7:1 This package is a game with a partial root: every construct is allowed under a partial root.
-partial-counter/class-1.js c0476ccd7911e6fffe317de6229042ab0388997fbf093b3eced69ce5def1e9ce
-partial-counter/adapter-player-generic.js 34ce68255e28368f27fe07c6f506ec5c326c010333cee6a492febffdc51be603
-partial-counter/package.bin 89e0e7c181bffc2d03fbf6d5e7f1bc9810aff295687f17b2d118d84596d7be5c
+partial-counter/class-1.js 41637c387e38f59ba413159291d3d962a11d4bcd2114fc750c1148332745a27c
+partial-counter/adapter-player-generic.js deefd9f3322b7b75397370406803475cd8aee84426d5ac47fe8627f4075c674f
+partial-counter/package.bin a75877991e4bcd88315343255f7de359db235635d697bbd5b351b6aa02f1d0db
 partial-packs message GAME1015 ts/games/partial-packs/game.ts:26:22 The timeline holds at least 170 timeline events of the widest type, "storm" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-partial-packs warning GAME1015 ts/games/partial-packs/game.ts:26:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-packs/class-1.js 0a84dca43d854a5d6b4a81dc92754921a7627c4ceae030250d4ae3091ac962c4
-partial-packs/class-2.js 3ac1440fd1f5f12847d7dd0ea43543eb29b9a1fb2a08b60f753b7a8365c0e817
-partial-packs/class-3.js 53b6abedf5a681c64b3559f4f2d3b95446885b827c98f9913cde3370981d35e5
-partial-packs/class-4.js f7ea69bed899a02311324dfd29500698ac963edd9055ac0f72d8fe3b9ec4f82e
-partial-packs/adapter-charger-generic.js 8539aabe271a80bec45f7ff2ea43a0edfb85a800720e15b11be31ee41443dddf
-partial-packs/adapter-ghost-generic.js 25ff644172bd71c048660f5d4061288b6857eecc496b0551f45fde76e55fbf47
-partial-packs/adapter-pack-generic.js 5aa5998fed797c49fa4884c1cdfb4c35e060dc1b5009d46dde80c7dd1f528756
-partial-packs/package.bin 3e6c3168ea6cc94afec97113d9ce50c42cd9b7d30fe6b1b6c33dac5f5b5010ee
-partial-publications/class-1.js 753c9b3a9b4700539cc04db05ce3035ea19d14d771f5edf5e45fb55746cb6faa
-partial-publications/class-2.js 5a9a9e4c17822b299df03d0105450bb0d6bc9d99fe421ceef645f887972596e3
-partial-publications/adapter-player-generic.js dca066b668861e7f7d7b16a3e2c787b2982bf1c4c710f8081545c449f18cb6b3
-partial-publications/package.bin de1b77bb70d49243e263f97d5480275e167bd78eac0bb23f3c564f304b158099
+partial-packs warning GAME1015 ts/games/partial-packs/game.ts:26:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:28] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+partial-packs/class-1.js e4bcb25d6dc8520ec59fd7e8ed7aed1f32781fa04deafaa2112c212380b391b1
+partial-packs/class-2.js d20df7f176661061a185cfc276aee68835fd967ea5655255506b42928a7090d6
+partial-packs/class-3.js 93bd60125de9d4028f3ee67e2805d51144bb25d71b63c2106d46660c77f89579
+partial-packs/class-4.js d6c94683b31bfc03ea3077824f51d9cde129c9765f677988545dd9d748e74737
+partial-packs/adapter-charger-generic.js 6c917a7b2a3d48d90a4b0b0c30a3521e11042c0ef560293bacb60043d138ffd0
+partial-packs/adapter-ghost-generic.js 4cd08870df7ecbb05216a394fc70824a925d99e41575ee51c30f5a274719102b
+partial-packs/adapter-pack-generic.js 2390787efd0ed55c20f00391a73c88c5d6d724111c289db08aa92926041ba2b5
+partial-packs/package.bin 120155f10a16bdd08bdccb685f32a651be0ccc2bc68977f92f96a63c73b5f3e4
+partial-publications/class-1.js 54e79c051837d0d7e0ee4c95ee9df9b92a9eaee9930827592a5db14b8b3ca41d
+partial-publications/class-2.js 4586b64d8fbc4d787fb3d5c5f4886d448da7ae59b1761f83f4a23bfe1caf2557
+partial-publications/adapter-player-generic.js a49a099c11896fb6815b053d655e8ad5b0c6a5bbab1e5e69f3e2d0282e6794a4
+partial-publications/package.bin 2c1078b40f165152f9186671823f0465477fdf15347791c0b3f7786a5e6544d7
 partitioned-combat warning GAME1001 ts/games/partitioned-combat/game.ts:16:12 killA -> bAlive: A concurrent operation may invalidate this mutable field predicate before replay.
 partitioned-combat warning GAME1001 ts/games/partitioned-combat/game.ts:24:12 killB -> aAlive: A concurrent operation may invalidate this mutable field predicate before replay.
-partitioned-combat/game.js 9468bd24d7b3a1a28e2e2a579c69899470db8359cd7ff2f7358285266249c851
-partitioned-combat/package.bin a6c784ea432374a734c12d44c25d5d064883d978b06694a943b98960372d31a6
+partitioned-combat/game.js 7a826e38b6af787b54b753a722e037fd88d12bbb09340b0d040de6708d499853
+partitioned-combat/package.bin e8cdcfc49750ccf36ad25fef62b3a305548369b1ea99993f29a6aa11c54881c2
 publications message GAME1010 ts/games/publications/game.ts:14:12 This package is a game with a full root: it has global field "score", which a game with a partial root cannot have (games with a partial root have no global scope).
 publications warning GAME1001 ts/games/publications/game.ts:22:30 ping -> pingDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 publications warning GAME1001 ts/games/publications/game.ts:24:31 score -> scoreDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 publications warning GAME1001 ts/games/publications/game.ts:29:36 echo -> echoDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-publications/class-1.js b2416d5fd809704a38456149534cac95cf2779425a84de8bc1d85c7cb0ed0b28
-publications/class-2.js 9b5bd629b57c2c2449aaabc26a639e6b26dccd1351ad7a02f312e4244bc29f16
-publications/adapter-player-generic.js 43d94d295ede7eeb6175bba2f707b9a7984f0151600725f74fadc11792714a08
-publications/package.bin 3c2fd698ef319cbcfbc249e387db0dca69ea4dad7765e9e72b2316bb2f7a6fa9
-routing-game/class-1.js 46666765ae3c54ffff87abd9d1aeb4ef7c5747efa1e483a6ca24eac680c57625
-routing-game/class-2.js 6016215af9dec46aa93b67748e54990c7d3140949562bcf9cccd7cf2e6043cac
-routing-game/class-3.js 22f50a4c9ea43a9ebfe782566d782be1be20555c6e6205d41982150bf33a04cd
-routing-game/adapter-organizer-generic.js 892d582ff9d8f49cb4959349bd8354d41f89b1820e42a8e35e446920c6f020c3
-routing-game/adapter-router-generic.js 8b0d344512c24a42831b69a1ad2b7a03527304e4b82757231d96705d5fd0f2f4
-routing-game/adapter-router-rg_box.js 06fae736c33a6031c2450d5598dbef363c7ee99a752ca90e6bcfdaab7c642314
-routing-game/adapter-truck-generic.js ec9a40cb4056eb25b4d1087183875296c1c1375a1045aa8af0fb57efa3f673ef
-routing-game/adapter-truck-rg_box.js ec9a40cb4056eb25b4d1087183875296c1c1375a1045aa8af0fb57efa3f673ef
-routing-game/invariants.js 8b4a474883fedc36932618085e33b3599e0b7780f5a7dce15ce78207910d9149
-routing-game/package.bin c9ea154bd997e95df21f50801928da21c1e8ae8a08d717cea4568690ef0c18b6
+publications/class-1.js 343f1425c19cf2014da5b45320d1a8cd66be26bf52fc2578ccdbf336daeb9e7b
+publications/class-2.js e1046ea79b82aa5281383f14043298cef3f3a9cc03bba746f494a4f58a7253ba
+publications/adapter-player-generic.js 7bd016f4ceb0e641102c5652506eed249791161c04dddd2bda36883b880c4423
+publications/package.bin 084a31aca8799890233694fe5c02d3d8058152d19b92cbe5257018375c3b9576
+routing-game/class-1.js c619a5d893851ede0390c1d071e910553ac83227b72497f1e7baae19001cc336
+routing-game/class-2.js 8c3d0ca4c8b71e1e1a850c509b25c2a39c07adb0b1468b10c64a4c174d33e4d6
+routing-game/class-3.js f977f5ef89e5dfa824885638e97798b5708477bdd8c165332b27a5616344cf2f
+routing-game/class-4.js 95509ca99963f66d9219a0453953b1493528f03c610e2e2b435c97c4e4a41525
+routing-game/class-5.js 7016c7efd6f40351669d0cd5783ac2375549bec6338364cad90417bb3abe9fb9
+routing-game/adapter-organizer-generic.js efa10bb3aafa7770e78c2b5b26671bab2b2fbb0189f71ec1c57b29c66343a647
+routing-game/adapter-source-generic.js 28aa943674a9fcf0e6952cf984fefd8fa74c08a1be12ef3b7077378bdb7bbb11
+routing-game/adapter-source-rg_box.js 94a0654caf0eccbc10abab70c6166096279a6971bedb3690395448810c321652
+routing-game/adapter-factory-generic.js 463bd9fd8c02b14e2b8b714a49688f65144298a5937e21d28486f82fd1a1c66d
+routing-game/adapter-factory-rg_box.js 22bc4fa2ad3cf7db010232d53f514519a4bca1fc8cc52a69a43ee8f0fcf55167
+routing-game/adapter-sink-generic.js 61d8694c6eaeef41c8e7a254e4d3725bc4a4d7af987e600abd5fe243e6dacf4c
+routing-game/adapter-sink-rg_box.js 71c4189871cdb58e8b0979dacfab9b103d7a5dd7ca7bf5366ae6542fbc83e57a
+routing-game/package.bin 91c1f5a18d6d61b7d2565ef5d6e9625e9fbca8a1ddff1fc927cffef817214d9a
 schedule message GAME1010 ts/games/schedule/game.ts:7:14 This package is a game with a full root: it has global field "presses", which a game with a partial root cannot have (games with a partial root have no global scope).
 schedule warning GAME1001 ts/games/schedule/game.ts:16:31 press -> pressDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 schedule warning GAME1001 ts/games/schedule/game.ts:18:30 ring -> ringDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 schedule warning GAME1001 ts/games/schedule/game.ts:25:30 tick -> tickDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-schedule/class-1.js df094a5b29a638433f7a3e2c881bb1c9afd4188de55cc1561f1643121c566401
-schedule/adapter-player-generic.js 66ca973d643f47c172b6e12ba95c4c42d4398015422a7b2c9c92e9261ac6a219
-schedule/package.bin c4828c73b4da09db92b51ec5656a56cb34552383ffba0f9c9d56a86ee39b71f4
+schedule/class-1.js b799f2088acca8623299e9b29e3e5ae90c09381ebc516b134e4e9c121906bcda
+schedule/adapter-player-generic.js 908197c30e9201635a82ed5b24e07427fe319900138168692533a19389e70fd8
+schedule/package.bin f115df68cdbc67bb882bd97595e19ddb9e717647c1d212bcbb23482d8cf109ab
 scoped-setup warning GAME1001 ts/games/scoped-setup/game.ts:23:31 award -> awardDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-scoped-setup/class-1.js 47ef43208a3d451ecb304704f7cd5dc2751a03676d2e1da95e78cae909a1c462
-scoped-setup/class-2.js ef83f7ae9db02e5905fe6a08dc02cdff5896e1a95961b3393f7f2eb431aad85f
-scoped-setup/adapter-player-generic.js 6fcc52f3ec9c65eedea4ff192c34816bae2cf4b17f881d7ebc9f07ec5d9b34bb
-scoped-setup/package.bin 55a9b56e09bace1a5b922137bbe3aa02456c326817d855f72fd785fa3c467788
-stress-games/quest/class-1.js f7280f010170d0801a4f7083c03c860a2b86e94e5df62d2956272bd6e193915c
-stress-games/quest/class-2.js 0e0aeb8730bd3e2ef135e238e45d79ead792814690309a41d3ccfdd52cfe5ebf
-stress-games/quest/class-3.js 7030bd3a58ede520e63a3056e53c9fb60b5bcd77b259140e904c9c2607f46026
-stress-games/quest/package.bin 05a57eb5e390431981d6ea3cab92dead76c8232612198cd16b4e6762a1aab227
-stress-games/survival/class-1.js f2b776263b109fb72d3313cfc7a89086c2556d77d5827e13075a51c1b21a3c66
-stress-games/survival/class-2.js ea9a5bc868e7bacbc3f6d78786b366cbfe97b8a3516e9555e4ff8e19b8d7b974
-stress-games/survival/class-3.js 685c3adbea240d0a0c3fffa80ed27653d9c5084c3de483c507141282cd2ee6c5
-stress-games/survival/package.bin 1029a1561429c1fa49d5d016da39659c093c31b1a715c3d15aabfcbc008522e7
-stress-games/territory/class-1.js b3a278e31823c4efe9c9eeb4e84eb385f51788560d25867b7c78466a2a303d3c
-stress-games/territory/class-2.js f372be2b8c786c018f37cc22695783d597e01451716324c523edaeaa3e596f89
-stress-games/territory/class-3.js 4c980bdd86c38e7b291dcc80ffe1c24106fa4e6697cf9db56289386e93cba7de
-stress-games/territory/package.bin b2d68c59e27f152484b61ecab7c6273574a3d77d06b46481f7b1c045c3e277a9
+scoped-setup/class-1.js 61cbcbe8a9284b0fdded408ff193a8468b1618ea1b1ee07b65d57c774ae42333
+scoped-setup/class-2.js 7caa359cc30e6f40ef4b12afe8231392a78be90e301b69e07671937154174257
+scoped-setup/adapter-player-generic.js 53996f5fe9d2cb0dc1d0a1baab265ca5586cdc9eb381cecc7838fe01a991feb0
+scoped-setup/package.bin e8bd4106da8513d8b16254dd4d0ef8140f0ec41cdd74527c65e0e3d53f9de93f
+stress-games/quest/class-1.js e8561bee7405f1a8aa3f1a2cdfb581c1de63d7133af411c9a2e6fed7f96557d6
+stress-games/quest/class-2.js 565aec53dc93523916a2c923d40edeb2841e96ef00be034979542aff0215b107
+stress-games/quest/class-3.js 6a36c60031e0301b38b60429d39f35c1047273241d969fc9a088e1599940d28e
+stress-games/quest/package.bin 7af45a9fcd0c41c85d9b1b543d1ea86fcd755b6d2cd7cb6026194f47b0ff0af8
+stress-games/survival/class-1.js 41dd4b3dabbd21820cf95a3870cc811299969157c2016c26e58c99b53d879478
+stress-games/survival/class-2.js a00ed525a3a7f8924d4c25fe4fe85e71d593aaf5a6d7de199d3d780d6cca29fa
+stress-games/survival/class-3.js 9186e5f240a76da3a6601eec2350c13221d5dbd6585476622dc5fde71804ea0e
+stress-games/survival/package.bin ae763c975eb8a21a261c775ebdcb4ec1cd7d3f3ffe66cd56169ab9775ea1bf9e
+stress-games/territory/class-1.js 6dd879003114dcb4c99541b64029bc10bc67965f88a5822a46fab7a6f3f7d358
+stress-games/territory/class-2.js d20157ab28e068e4d4decfa46c9c90855cef5bca46fcb3ba5c7c9fe608c0e013
+stress-games/territory/class-3.js 4c3ef9d5cfced2b5592358a5c438683b08cb9139c2c83963eeac6470c80a7ccb
+stress-games/territory/package.bin 22ad5741e406b9255d5f294551aae815f58911222dd20a30b1eeb68c55630c6a
 timers warning GAME1001 ts/games/timers/game.ts:19:39 score -> scoreDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-timers/class-1.js c1941c4bec808db4bca62fe89ee99e995c34c3ab8fde9147a2afa35d4bd121d4
-timers/adapter-player-generic.js 191c87c04884577db9850c498d9c31a4dc25822c22c92a70a0aeb43b9ba1d07f
-timers/adapter-player-s3-root.js ddee8e4c9124dfce5b334cf0f0cc1e3d8b6d164f164894e725b6edc1dfdb3963
-timers/package.bin 54cd511b3508b203ba572160d08116b6d360295d9703e0315351b481afcdb2c9
+timers/class-1.js a113d2e8876e2dbe88ab80a54d1823c956f22d622178f655152f88621dfb7af8
+timers/adapter-player-generic.js 3897507cc11b11c632528b6e795c82c1c3fe4aa5966b0366b7fc616a0e71e3e1
+timers/adapter-player-s3-root.js 1cecf8c9e1c6a22a4012a250d9dc67f2f0d0c87c7b82ef6cae4571734ebc61b2
+timers/package.bin 2387e8b77a288ed69b200f094c7648e8be468efffd78902bc4ea06b2a275b410
 economy warning GAME1001 ts/games/partitioned-game.ts:11:12 spend -> hasSupply: A concurrent operation may invalidate this mutable field predicate before replay.
-economy/game.js ff777982f0fedc3d253bcc623adffd5db7761c8c92b5617c5e5b05d15396d1d9
-economy/package.bin 7ceb022570b33069774aff51f2d6109c425d8696d5527f1ae31d05d447727fdf
+economy/game.js bad82e4ab10bf6ed50fc7b4670aaff11bc2a5a89e2a648dee8c090351e70a409
+economy/package.bin c48bdd57588b74a22f8d0ddabe09cef6b2012e767143f00cf3de3fc12c531d73
 widths warning GAME1003 ts/games/widths/game.ts:19:39 store -> storeDependency: Precondition stability is unverified. A device id operand the input does not read
 widths warning GAME1003 ts/games/widths/game.ts:23:30 grow -> growDependency: Precondition stability is unverified. A device id operand the input does not read
 widths warning GAME1003 ts/games/widths/game.ts:27:31 claim -> claimDependency: Precondition stability is unverified. A device id operand the input does not read
 widths warning GAME1003 ts/games/widths/game.ts:29:37 visit -> visitDependency: Precondition stability is unverified. A device id operand the input does not read
 widths warning GAME1003 ts/games/widths/game.ts:32:33 release -> releaseDependency: Precondition stability is unverified. A device id operand the input does not read
-widths/class-1.js 48b2464c716075c066391a3bfbd9b10c44b731c0e6a308b86eaaa75878409068
-widths/package.bin b3eb04ee22f0907c787434ea3affd2c86e7fb709065c17e1a93e2dd98945dee7
+widths/class-1.js 6f65f22297c5455e247d19aac99da6f8b7b89affecb3d3af6b4b53d3e7ff8da7
+widths/package.bin fc79f228641a692a15bbe1e2a384249c232077deacd1d0588d8139d549a1c9d1
 combat+adapter warning GAME1001 ts/games/partitioned-combat/game.ts:16:12 killA -> bAlive: A concurrent operation may invalidate this mutable field predicate before replay.
 combat+adapter warning GAME1001 ts/games/partitioned-combat/game.ts:24:12 killB -> aAlive: A concurrent operation may invalidate this mutable field predicate before replay.
-combat+adapter/game.js 9468bd24d7b3a1a28e2e2a579c69899470db8359cd7ff2f7358285266249c851
-combat+adapter/adapter-game-generic.js 99aec88b0ab7531edf674dc8257eb5941e5eb87c8ef3f448939ea0c3f373b062
-combat+adapter/package.bin 8f9f60a194c96371b3992f60940d3ca3ab8b8ad1f2c794ae8dd6d1105f10b7a6
+combat+adapter/game.js 7a826e38b6af787b54b753a722e037fd88d12bbb09340b0d040de6708d499853
+combat+adapter/adapter-game-generic.js baed2c7d9ebe428498f1fc6bec77c58846b7846d0d108acfc2f0a6cf54bf89dc
+combat+adapter/package.bin 769c2a535e8dee4c3fcd8af3a070ec8e02a475a5c2e9a1f8d0a57166b95244b7
 schedule-pausable message GAME1010 ts/games/schedule/game.ts:7:14 This package is a game with a full root: it has global field "presses", which a game with a partial root cannot have (games with a partial root have no global scope).
 schedule-pausable warning GAME1001 ts/games/schedule/game.ts:16:31 press -> pressDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 schedule-pausable warning GAME1001 ts/games/schedule/game.ts:18:30 ring -> ringDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 schedule-pausable warning GAME1001 ts/games/schedule/game.ts:25:30 tick -> tickDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-schedule-pausable/class-1.js df094a5b29a638433f7a3e2c881bb1c9afd4188de55cc1561f1643121c566401
-schedule-pausable/adapter-player-generic.js 66ca973d643f47c172b6e12ba95c4c42d4398015422a7b2c9c92e9261ac6a219
-schedule-pausable/package.bin fce3e89625981eed35c0886e767c40896be3c93898a6c8ba23333e629feab225
+schedule-pausable/class-1.js b799f2088acca8623299e9b29e3e5ae90c09381ebc516b134e4e9c121906bcda
+schedule-pausable/adapter-player-generic.js 908197c30e9201635a82ed5b24e07427fe319900138168692533a19389e70fd8
+schedule-pausable/package.bin f196d3363dc2826468bf79bfe6c9164805ec7b0675867ce7c5ac4c1921bf915b

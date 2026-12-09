@@ -141,10 +141,7 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(game);
-        const tet::Setup plan{.name = "full-charging",
-                              .revision = 1,
-                              .game = index.name,
-                              .entries = {}};
+        const tet::Setup plan{.name = "full-charging", .revision = 1, .game = index.name};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(game);
@@ -279,7 +276,7 @@ void walk() {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(5000ms);
     require(field.pack(Pat, "docked") == 0 && field.pack(Quin, "docked") == 0, "far chargers dock nobody");
-    require(!field.input(Pat, "arrive"), "no button makes an arrival");
+    require(!field.input(Pat, "enter_charger:0"), "no button makes an arrival");
     require(field.pack(Pat, "charge") < 60, "the pack drains a charge a second");
 
     // Pat walks up to charger A: it enters, near and open, and recharges ten a second while there.
@@ -312,7 +309,8 @@ void walk() {
     // Pat walks off: still in reach, but far, so it leaves the dock; the nearest open charger heard lately is still A.
     field.move(Pat, {4.5, 5});
     field.pass(8000ms);
-    require(field.pack(Pat, "undocked") == 1, "Pat undocks when A is far");
+    require(field.pack(Pat, "undocked") == 1 && field.pack(Pat, "parted") == 0,
+            "Pat undocks when A is far, by the first arm");
 
     // A closes: Quin walking up does not dock until it opens.
     require(field.input(ChargerA, "close"), "A closes");
@@ -333,11 +331,13 @@ void walk() {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(3000ms);
     require(field.pack(Pat, "docked") == 2 && field.pack(Pat, "station") == mac(ChargerB), "B enters at resume");
+    require(field.pack(Pat, "returns") == 1 && field.pack(Quin, "returns") == 0, "a second arrival takes the second arm");
 
     // Pat walks out of everyone's reach but the root's: B is not heard for the leave time.
     field.move(Pat, {5, 0});
     field.pass(6000ms);
-    require(field.pack(Pat, "undocked") == 2, "a charger not heard for 4 s left");
+    require(field.pack(Pat, "undocked") == 2 && field.pack(Pat, "parted") == 1,
+            "a charger not heard for 4 s left, by the second arm after a return");
     require(!field.input(Pat, "draw"), "nobody to draw from");
 
     // Quin surveys the best level among the chargers it hears, every one heard in the last 10 s.

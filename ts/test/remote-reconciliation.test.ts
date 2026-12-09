@@ -78,10 +78,9 @@ test("ticks under always need no merge action: a refused firing does nothing", a
 });
 
 test("encounters under always take no merge action: a refused one does nothing", async () => {
-  const met = await build(`import { neighbor } from ${JSON.stringify(authoring)};
-    const other = neighbor(player);
-    player.onEnter("meet", other, player.state.ecto.atMost(99), player.state.ecto.add(1));
-    player.onLeave("part", other, player.state.ecto.add(1));
+  const met = await build(`import { guards } from ${JSON.stringify(authoring)};
+    player.onEnter(player, self => guards([self.state.ecto.atMost(99), self.state.ecto.add(1)]));
+    player.onLeave(player, self => self.state.ecto.add(1));
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.equal(met.errors, "");
   assert.ok(met.logic.replace(/\s+/g, "").includes("n.add(0,1);}else{}"));
@@ -106,7 +105,7 @@ test("observe.global records a singleton's value and the owner's game time at pu
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.equal(read.errors, "");
   // The lights (kind 8, field code 65537), then the time they were published (kind 6, of capture 1), then the event's time.
-  assert.match(read.logic, /api\.observe\(1, 1, 0, 1, 8, 65537, 0, 0\);\n  api\.observe\(1, 2, 0, 4294967295, 6, 0, 0, 1\);\n  api\.recordTime\(1\);/);
+  assert.match(read.logic, /api\.observe\(1, 1, 0, 1, 8, 65537, 0, 0\);\n\s*api\.observe\(1, 2, 0, 4294967295, 6, 0, 0, 1\);\n\s*api\.recordTime\(1\);/);
   assert.match(read.logic, /return n\.capture\(1, 0\) >= 1 && n\.eventTime\(\) <= n\.capture\(2, 0\) \+ 60000;/);
 
   const own = await build(`const seen = event.capture({ score: observe.global(player.state.score) });

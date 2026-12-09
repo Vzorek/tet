@@ -2,7 +2,7 @@ import ts from "typescript";
 import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
 import {
-  operationPredicates, type Action, type Capture, type GameModel, type Operand, type Operation, type Predicate,
+  located, operationPredicates, ruleArms, type RuleArm, type Action, type Capture, type GameModel, type Operand, type Operation, type Predicate,
   type RootTimelineEvent, type RootRequest, type Target,
 } from "./game-model.js";
 
@@ -162,10 +162,12 @@ const maxKey = (target: Target) => `max:${targetId(target)}`;
 interface Input {
   role: ScopedRole;
   name: string;
+  /** Its name with where its source is, as messages show it. */
+  located: string;
   predicates: (Predicate | undefined)[];
   apply: readonly Action[];
   /** The merge of a game with a full root, which its replay may run instead. */
-  reconcile?: readonly Action[];
+  reconcile?: readonly (readonly Action[])[];
   captures: readonly Capture[];
   timed: boolean;
   /** The sender key whose proof bounds these captures: request data or timeline event data. */
@@ -177,26 +179,30 @@ function isRootClass(game: GameModel): boolean {
   return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.timelineEvents?.length);
 }
 
+/** The ways an event's merge runs, in order. */
+const merges = (operation: Operation): RuleArm[] => operation.reconcileArms ?? [{ predicates: [], apply: operation.reconcile }];
+
 function inputsOf(game: GameModel, catalog: Catalog): Input[] {
   const root = isRootClass(game);
   return [
     ...game.operations.map((operation): Input => ({
-      role: root ? "root-event" : "event", name: operation.name, predicates: operationPredicates(game, operation),
-      apply: operation.apply, reconcile: operation.reconcile, captures: operation.captures ?? [], timed: !!operation.timed, operation,
+      role: root ? "root-event" : "event", name: operation.name, located: located(operation), predicates: operationPredicates(game, operation),
+      apply: operation.apply, reconcile: merges(operation).map(arm => arm.apply), captures: operation.captures ?? [], timed: !!operation.timed, operation,
     })),
-    ...(game.requests ?? []).map((request): Input => ({
-      role: "request", name: request.name, predicates: request.predicates.map(index => game.predicates[index - 1]),
-      apply: request.apply, captures: request.captures, timed: false, consumes: `request:${request.code}`,
-    })),
-    ...(game.reactions ?? []).map((reaction): Input => {
+    ...(game.requests ?? []).flatMap(request => ruleArms(request).map((arm): Input => ({
+      role: "request", name: request.name, located: located(request), predicates: arm.predicates.map(index => game.predicates[index - 1]),
+      apply: arm.apply, captures: request.captures, timed: false, consumes: `request:${request.code}`,
+    }))),
+    ...(game.reactions ?? []).flatMap(reaction => ruleArms(reaction).map((arm): Input => {
       const note = catalog.timelineEvents.get(reaction.timelineEvent);
+      const name = `on ${note?.name ?? reaction.timelineEvent}`;
       return {
-        role: "reaction", name: `on ${note?.name ?? reaction.timelineEvent}`,
-        predicates: reaction.predicates.map(index => game.predicates[index - 1]), apply: reaction.apply,
+        role: "reaction", name, located: located({ ...reaction, name }),
+        predicates: arm.predicates.map(index => game.predicates[index - 1]), apply: arm.apply,
         captures: [...note?.data ?? [], ...reaction.physical ?? []], timed: !!reaction.timed,
         consumes: `push:${reaction.timelineEvent}`,
       };
-    }),
+    })),
   ];
 }
 
@@ -283,7 +289,7 @@ function captureVars(game: GameModel, input: Input, space: Space, prefix: string
   }
   if (input.timed) values.set("time", space.int(`${prefix}${index}`, 0, wordMax, [0, wordMax]));
   // Device ids that are not recorded, fixed for the input: any id, compared only for equality, so a word models it.
-  const operands = [...input.predicates, ...input.apply, ...input.reconcile ?? []];
+  const operands = [...input.predicates, ...input.apply, ...(input.reconcile ?? []).flat()];
   for (const key of ["self", "counterpart"] as const) {
     if (operands.some(item => item?.[key])) values.set(key, space.int(`${prefix}${key}`, 0, wordMax, [0, wordMax]));
   }
@@ -579,11 +585,11 @@ export function scopedModel(game: GameModel, operation: Operation, catalog: Cata
   };
   // In a game with a full root, reactions are operations of the same histories, so the concurrent choice includes them. A reaction
   // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
-  const reactions = (game.reactions ?? []).map((reaction): Operation => ({
-    name: `on ${reaction.timelineEvent}`, predicate: 0, predicates: reaction.predicates, apply: reaction.apply, reconcile: [],
+  const reactions = (game.reactions ?? []).flatMap(reaction => ruleArms(reaction).map((arm): Operation => ({
+    name: `on ${reaction.timelineEvent}`, predicate: 0, predicates: arm.predicates, apply: arm.apply, reconcile: [],
     captures: [...catalog.timelineEvents.get(reaction.timelineEvent)?.data ?? [], ...reaction.physical ?? []],
     timed: !!reaction.timed,
-  }));
+  })));
   const concurrentOperations = [...game.operations, ...reactions];
   const ownCaptures = captures(operation, "a", true);
   // One independent event's capture vector suffices for the nondeterministic concurrent choice.
@@ -603,9 +609,13 @@ export function scopedModel(game: GameModel, operation: Operation, catalog: Cata
       const replay = initial.map((original, index) => choose(and(field(pick), apply.valid), apply.state[index], original));
       return { guard, enabled: apply.valid, replay, apply: apply.state };
     }
-    const reconcile = actionsOf(game, op.reconcile, values, initial, catalog);
+    const merged = merges(op).reduceRight<readonly Expr[]>((otherwise, arm) => {
+      const merge = actionsOf(game, arm.apply, values, initial, catalog);
+      const holds = guardOf(game, arm.predicates.map(code => game.predicates[code - 1]), values, initial);
+      return initial.map((original, index) => choose(holds, choose(merge.valid, merge.state[index], original), otherwise[index]));
+    }, initial);
     const enabled = and(guard, apply.valid);
-    const replay = initial.map((original, index) => choose(enabled, apply.state[index], choose(reconcile.valid, reconcile.state[index], original)));
+    const replay = initial.map((_, index) => choose(enabled, apply.state[index], merged[index]));
     return { guard, enabled, replay, apply: apply.state };
   }
   const own = semantics(operation, ownCaptures.map);
@@ -716,7 +726,7 @@ async function verifySingleWriter(game: GameModel, input: Input, result: ScopedO
  */
 async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, catalog: Catalog,
   options: VerificationOptions): Promise<Map<string, VerificationResult>> {
-  const paths = [input.apply, ...replayed && input.reconcile ? [input.reconcile] : []];
+  const paths = [input.apply, ...replayed ? input.reconcile ?? [] : []];
   const keys = [...new Set(paths.flatMap(items => outputKeys(game, items)))];
   const results = new Map<string, VerificationResult>();
   if (!keys.length) return results;
@@ -734,7 +744,7 @@ async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, c
         const holds = actions.outputs.filter(item => item.key === key).map(item => item.holds);
         if (!holds.length) continue;
         const result = label(await implies(space, and(...space.domain, guard, actions.valid), and(...holds), options),
-          `${input.name} sends ${key} outside its declared range`);
+          `${input.located} sends ${key} outside its declared range`);
         if (results.get(key)?.status !== "disproven") results.set(key, combine([results.get(key) ?? proven, result]));
       }
     }
@@ -771,7 +781,7 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
   const senders = plans.flatMap(({ game, inputs }) => inputs.map(({ input, merged }) =>
     ({ game, input, merge: merged, results: new Map<string, VerificationResult>() })));
   const produced = new Set(senders.flatMap(({ game, input, merge }) =>
-    [input.apply, ...merge && input.reconcile ? [input.reconcile] : []].flatMap(items => outputKeys(game, items))));
+    [input.apply, ...merge ? input.reconcile ?? [] : []].flatMap(items => outputKeys(game, items))));
   const narrowed = new Set<string>();
   const unproven = () => new Set([...produced].filter(key => !narrowed.has(key)));
   for (;;) {
@@ -859,7 +869,7 @@ async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates:
         fires(next, lower(next, captureVars(game, inputs[next], space, `b${next}_`, catalog), fired.state, later), fired.state));
       const premise = and(fires(first, fired, state), later.grows(now));
       const result = await implies(space, and(...space.domain, premise), not(or(...again)), options);
-      results.push(label(result, `after ${inputs[first].name} ${what}, a later root input can ${what} again`));
+      results.push(label(result, `after ${inputs[first].located} ${what}, a later root input can ${what} again`));
       if (result.status !== "proven") return combine(results);
     }
     for (const [index, input] of inputs.entries()) {
@@ -876,7 +886,7 @@ async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates:
       const quiet = candidates.includes(index) ? not(fires(index, step, state)) : yes;
       const premise = and(step.guard, step.valid, quiet, later.grows(now));
       const result = await implies(space, and(...space.domain, premise), not(or(...reopened)), options);
-      results.push(label(result, `${input.name} can make a root input ${what} again after it no longer could`));
+      results.push(label(result, `${input.located} can make a root input ${what} again after it no longer could`));
       if (result.status !== "proven") return combine(results);
     }
   } catch (error) {
@@ -913,7 +923,7 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
         const guard = guardOf(game, inputs[index].predicates, values, state, new Lvars(space, "l", game, catalog));
         const actions = actionsOf(game, inputs[index].apply, values, state, catalog);
         const result = await implies(space, and(...space.domain, guard, actions.valid), bin("ge", actions.state[code], state[code]), options);
-        neverDecreases = label(result, `${inputs[index].name} lowers ${item.name}`);
+        neverDecreases = label(result, `${inputs[index].located} lowers ${item.name}`);
         if (result.status !== "proven") break;
       }
     } catch (error) {

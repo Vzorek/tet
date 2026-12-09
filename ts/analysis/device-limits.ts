@@ -5,6 +5,9 @@ import { valueBytes } from "./partial-frames.js";
 import { messageLayouts, ownComponents, targetSlots, transactionRules } from "./runtime-game.js";
 import type { RuntimePackage } from "./runtime-package.js";
 
+/** Handler codes are one byte on the device (`JsGame`'s `api.arm`). */
+const maxHandlerCode = 255;
+
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
  * `tet/include/bricks/tet/device_limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
@@ -20,7 +23,7 @@ export const deviceLimits = {
    * and its recorded values at their widths (tet/docs/state-layout.md#budgets).
    */
   payloadBytes: 96,
-  /** Capture definitions over all events of one class. */
+  /** Capture definitions over all events of one class (`device_limits::captures`). */
   captures: 64,
   /** Partial-root runtime: slots of one KeyedCounter. */
   keyedSlots: 16,
@@ -162,6 +165,9 @@ function partialLimitProblems(game: GameModel, requests: readonly RootRequest[])
   const parts = transactionRules(game);
   over(game.operations.length + rules.length + reactions.length + parts.length, deviceLimits.events,
     "events, request rules, reactions and transaction rules");
+  // The arms of branched rules take handler codes after the entries', which are bytes.
+  over([...rules, ...reactions, ...parts].reduce((sum, rule) => sum + (rule.arms?.length ?? 0),
+    game.operations.length + rules.length + reactions.length + parts.length), maxHandlerCode, "handler codes, the arms of branched rules included");
   const timelineEvents = game.package?.timelineEvents ?? [];
   const captures = game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
     rules.reduce((sum, rule) => sum + rule.captures.length, 0) +

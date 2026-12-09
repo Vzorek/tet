@@ -17,11 +17,20 @@ export interface Call {
   readonly owner?: unknown;
   /** Where it was called: the stack when it was made, mapped to the game's source by definition.ts. */
   readonly site: Error;
+  /** What an `onEnter` or `onLeave` callback returned when the build called it: the encounter's action. */
+  returned?: unknown;
 }
 
-/** What a handle stands for. A neighbor binding's `id` is its capture named "id"; `data` captures are a transaction's or a timeline event's. */
+/**
+ * What a handle stands for. A neighbor binding's `id` is its capture named "id"; `data` captures are a transaction's or a
+ * timeline event's. A field's `cls` is its class, or the `defineGameInfo` value for a game-wide one; `classId` is a
+ * class's `id` (`self.id`, or the neighbor's in an encounter meeting that class, by the class's own name); `any` is the
+ * catch-all of `guards` and `match`.
+ */
 export type Ref =
   | { readonly kind: "field"; readonly cls: object; readonly section: "info" | "state" | "physical"; readonly name: string }
+  | { readonly kind: "classId"; readonly cls: object }
+  | { readonly kind: "any" }
   | { readonly kind: "capture"; readonly binding: object; readonly name: string; readonly data?: boolean }
   | { readonly kind: "neighborValue"; readonly binding: object; readonly name: string }
   | { readonly kind: "self" }
@@ -72,6 +81,8 @@ const elementMethods: Methods = {
 };
 const observed: Methods = { atLeast: "ObservedValue.atLeast" };
 const stale: Methods = { atLeast: "ObservedValue.atLeast", heardWithin: "Stale.heardWithin" };
+/** A class met at a range (`charger.near`), narrowed by `where`. */
+const reachMethods: Methods = { where: "Reach.where" };
 
 /** How many stack frames a call site keeps: the call, and the helpers that led to it. */
 const siteFrames = 32;
@@ -95,22 +106,48 @@ export function siteError(): Error {
   }
 }
 
-/**
- * A new authoring API and the trace it records into. `close` ends the run: the definition runs synchronously, and what
- * it calls after it returned goes to `trace.late`.
- */
-export function createAuthoring(): { api: Record<string, unknown>; trace: Trace; close(): void } {
+/** Calls that declare a part of the game besides the statements: refused, as those are, in an encounter's callback. */
+const declarations = new Set(["DeviceClass", "defineGame", "defineGameInfo", "definePackage"]);
+
+export interface Authoring {
+  api: Record<string, unknown>;
+  trace: Trace;
+  /** Calls each encounter's callback, once the definition has run. */
+  runCallbacks(): void;
+  /** The encounter whose callback is running, or threw. */
+  running(): Call | undefined;
+  /** Ends the run: the definition runs synchronously, and what it calls after it returned goes to `trace.late`. */
+  close(): void;
+}
+
+/** A new authoring API and the trace it records into. */
+export function createAuthoring(): Authoring {
   const trace: Trace = { calls: [], statements: [], classes: [], problems: [], late: [] };
   let closed = false;
+  let running: Call | undefined;
+  const callbacks: { call: Call; run(): unknown }[] = [];
+
+  /** Where the definition is: in a callback, also where its encounter was registered, as if it had been called there. */
+  function here(): Error {
+    const site = siteError();
+    if (running) site.stack = `${site.stack}\n${running.site.stack}`;
+    return site;
+  }
 
   /** A record of a call: `target` (new by default) gets the call under its key and `methods` as recording methods. */
   function record<T extends object>(kind: string, args: readonly unknown[], owner?: unknown, methods: Methods = {},
     target: T = {} as T, statement = false): T {
-    const call: Call = { kind, args: [...args], ...(owner !== undefined ? { owner } : {}), site: siteError() };
+    const call: Call = { kind, args: [...args], ...(owner !== undefined ? { owner } : {}), site: here() };
     Object.defineProperty(target, callKey, { value: call });
     withMethods(target, methods);
     if (closed) {
       trace.late.push(call);
+      return target;
+    }
+    if (running && (statement || declarations.has(kind))) {
+      const name = kind === "DeviceClass" ? "new DeviceClass" : kind.split(".").pop()!;
+      trace.problems.push({ site: call.site, arg: -1, message: `${name} declares a part of the game, and an encounter's callback ` +
+        "only returns the encounter's action: call it outside the callback." });
       return target;
     }
     trace.calls.push(call);
@@ -147,9 +184,11 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
    */
   function field(cls: object, section: "info" | "state" | "physical", name: string, codec: unknown): object {
     const ref: Ref = { kind: "field", cls, section, name };
-    const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...methods });
-    if (section !== "state") return own(ref, section === "info" && kindOf(codec)?.endsWith(".Flag") ? {} : u32Reads);
     const [scope, factory] = (kindOf(codec) ?? "").split(".");
+    // A neighborhood field of the class an encounter meets is the neighbor's, heard at a time (device-class.ts).
+    const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
+    const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
+    if (section !== "state") return own(ref, section === "info" && kindOf(codec)?.endsWith(".Flag") ? {} : u32Reads);
     const environment = scope === "environment";
     switch (factory) {
       case "device": return own(ref, deviceMethods);
@@ -207,7 +246,7 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
   /** `seconds(n)` and `minutes(n)` are numbers; a bad `n` is reported where it was given. */
   function duration(name: "seconds" | "minutes", unit: number) {
     return (...args: unknown[]): number => {
-      const site = siteError();
+      const site = here();
       const most = Math.floor(0xffff_ffff / unit);
       const n = args[0];
       if (args.length !== 1) trace.problems.push({ site, arg: -1, message: `${name} requires 1 arguments.` });
@@ -229,7 +268,7 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
 
     constructor(...args: unknown[]) {
       record("DeviceClass", args, undefined, {}, this);
-      if (!closed) trace.classes.push(this);
+      if (!closed && !running) trace.classes.push(this);
       const schema = args[1];
       const sections = callOf(schema)?.kind === "object" ? { state: schema } : plain(schema) ? schema : {};
       for (const section of ["info", "state", "physical"] as const) {
@@ -239,9 +278,15 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
       }
     }
 
+    /** This device's id: `self.id` in an encounter's callback, or the neighbor's when the encounter meets this class. */
+    get id(): object { return handle({ kind: "classId", cls: this }); }
+    get touch(): object { return record("Reach", ["touch"], this, reachMethods); }
+    get near(): object { return record("Reach", ["near"], this, reachMethods); }
+    get far(): object { return record("Reach", ["far"], this, reachMethods); }
+
     registerEvent(...args: unknown[]): void { record("DeviceClass.registerEvent", args, this, {}, {}, true); }
-    onEnter(...args: unknown[]): void { record("DeviceClass.onEnter", args, this, {}, {}, true); }
-    onLeave(...args: unknown[]): void { record("DeviceClass.onLeave", args, this, {}, {}, true); }
+    onEnter(...args: unknown[]): void { encounter("DeviceClass.onEnter", args, this); }
+    onLeave(...args: unknown[]): void { encounter("DeviceClass.onLeave", args, this); }
     tick(...args: unknown[]): void { record("DeviceClass.tick", args, this, {}, {}, true); }
     on(...args: unknown[]): void { record("DeviceClass.on", args, this, {}, {}, true); }
     provisions(...args: unknown[]): void { record("DeviceClass.provisions", args, this, {}, {}, true); }
@@ -260,12 +305,33 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
     }
   }
 
-  function neighbor(...args: unknown[]): object {
-    const binding = record("neighbor", args, undefined, {}, {} as Record<string, unknown>);
+  /**
+   * `cls.onEnter(other, (self, other) => action)`: recorded, and its callback called once, when the definition has run
+   * (`runCallbacks`), its return kept as the encounter's action (tet/docs/neighborhood-interactions.md#encounters).
+   * `self` is this class, the second parameter this encounter's binding, so that its handles mean nothing in another
+   * rule. An `onLeave`'s neighbor records its reads too, so that the reader refuses them (GAME1018) rather than the run
+   * failing on them.
+   */
+  function encounter(kind: string, args: unknown[], owner: object): void {
+    const binding = record(kind, args, owner, {}, {} as Record<string, unknown>, true);
+    if (closed || running) return;
+    const call = callOf(binding)!;
+    bindNeighbor(binding);
+    const callback = args[1];
+    if (typeof callback === "function") callbacks.push({ call, run: () => callback(owner, binding) });
+  }
+
+  /** The `id` and `state` of a neighbor binding. */
+  function bindNeighbor(binding: Record<string, unknown>): void {
     binding.id = handle({ kind: "capture", binding, name: "id" });
     binding.state = new Proxy({}, {
       get: (_, name) => typeof name === "string" ? handle({ kind: "neighborValue", binding, name }, stale) : undefined,
     });
+  }
+
+  function neighbor(...args: unknown[]): object {
+    const binding = record("neighbor", args, undefined, {}, {} as Record<string, unknown>);
+    bindNeighbor(binding);
     return binding;
   }
 
@@ -291,12 +357,23 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
   const declaration = (kind: string) => (...args: unknown[]) =>
     record(kind, args, undefined, {}, plain(args[0]) ? { ...args[0] } : {});
 
+  /** `defineGameInfo(object({...}))`: `info` holds a handle per game-wide value, a field of this value (device-class.ts). */
+  function defineGameInfo(...args: unknown[]): object {
+    const game = record("defineGameInfo", args, undefined, {}, {} as Record<string, unknown>);
+    const info: Record<string, object> = {};
+    for (const [name, item] of Object.entries(codecs(args[0]))) info[name] = field(game, "info", name, item);
+    game.info = info;
+    return game;
+  }
+
   const api: Record<string, unknown> = {
     DeviceClass,
     defineGame: declaration("defineGame"),
+    defineGameInfo,
     definePackage: declaration("definePackage"),
     object: (...args: unknown[]) => record("object", args, undefined, {}, { properties: args[0] }),
-    sequence: plainCall("sequence"), all: plainCall("all"), elapsed: plainCall("elapsed"), due: plainCall("due"),
+    sequence: plainCall("sequence"), guards: plainCall("guards"), match: plainCall("match"), any: handle({ kind: "any" }),
+    all: plainCall("all"), elapsed: plainCall("elapsed"), due: plainCall("due"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),
     neighbor, present: plainCall("present"), absent: plainCall("absent"), transaction,
     self: { id: handle({ kind: "self" }) },
@@ -304,7 +381,10 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
     count: aggregate("count"), exactlyOne: plainCall("exactlyOne"), conserved: plainCall("conserved"),
     random: { ...codec("random", ["u32", "list"]), capture: capturing("random.capture") },
     event: { ...codec("event", ["u32", "device", "list"]), capture: capturing("event.capture") },
-    setup: { fromBundle: plainCall("setup.fromBundle"), random: codec("setup.random", ["u32"]) },
+    setup: {
+      fromBundle: plainCall("setup.fromBundle"), fromIdentifier: plainCall("setup.fromIdentifier"),
+      random: codec("setup.random", ["u32"]),
+    },
     local: codec("local", [...scoped, "ring", "stack", "array"]),
     neighborhood: codec("neighborhood", scoped),
     global: codec("global", scoped),
@@ -318,5 +398,16 @@ export function createAuthoring(): { api: Record<string, unknown>; trace: Trace;
       neighborhood: codec("observe.neighborhood", ["max", "sum"]),
     },
   };
-  return { api, trace, close: () => { closed = true; } };
+  return {
+    api, trace,
+    runCallbacks() {
+      for (const item of callbacks) {
+        running = item.call;
+        item.call.returned = item.run();
+      }
+      running = undefined;
+    },
+    running: () => running,
+    close: () => { closed = true; },
+  };
 }

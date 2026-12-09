@@ -103,7 +103,7 @@ std::uint32_t at(const bayou::SessionGame::State& state, std::uint16_t offset, s
 
 /// Where the box's fields are in its state, in name order.
 struct Box {
-    static constexpr std::size_t docked = 0, seen = 1, undocked = 3, wares = 4;
+    static constexpr std::size_t docked = 0, follows = 1, laden = 2, seen = 3, undocked = 5, wares = 6;
 };
 
 constexpr std::uint64_t root_mac = 11, a_mac = 22, b_mac = 33;
@@ -154,11 +154,11 @@ class Lost final : public bayou::Host::Own {
 
 /// The guest classes host A would load, outside any run.
 std::unique_ptr<bayou::Host> host_a(const std::vector<std::uint8_t>& bytes, const tet::PackageIndex& index,
-                                    std::uint32_t run_tag, std::span<const tet::Setup::Card> rows = {}) {
+                                    std::uint32_t run_tag, const tet::Setup* setup = nullptr) {
     const auto code = [&bytes](tet::PackageIndex::Range range) {
         return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
     };
-    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac, rows);
+    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac, setup);
 }
 
 /// A root of the office class and two box hosts, A and B, under a full root (`trucks`) or a partial one
@@ -197,7 +197,7 @@ class Field {
         });
         boot(_a, _a_flash, a_mac);
         boot(_b, _b_flash, b_mac);
-        const tet::Setup setup{.name = "trucks", .revision = 1, .game = _index.name, .entries = {}};
+        const tet::Setup setup{.name = "trucks", .revision = 1, .game = _index.name};
         _setup = _root->library().put(tet::encode(setup));
         _root->library().put(_bytes);
 
@@ -311,45 +311,41 @@ void package_carries_the_card_layout(const std::string& packages) {
     require(!refused([](auto& s) { s.classes[box_class].provisions.reset(); }));
 
     // A resident cannot join with a guest class.
-    const tet::Setup setup{.name = "wrong", .revision = 1, .game = index.name, .entries = {}};
-    const auto problems = tet::join_problems(index, setup, 1, 5, "reader", "truck");
+    const auto problems = tet::join_problems(index, 1, 5, nullptr, "reader", "truck");
     require(problems.size() == 1 && problems[0].code == tet::SetupProblem::Code::GuestClass);
 }
 
 /// A setup's card rows travel with it and are checked against the game: a guest class, a match, its keys.
 void setup_card_rows(const std::string& packages) {
-    using Card = tet::Setup::Card;
+    using Card = tet::Setup::Row;
     using Code = tet::SetupProblem::Code;
     const auto index = tet::decode_package_index(tet::test::read_package(packages, "trucks"));
-    const tet::Setup setup{.name = "cards",
-                           .revision = 1,
-                           .game = index.name,
-                           .entries = {},
-                           .cards = {{.match = Card::uid_match, .uid = 0x1122'3344'5566, .class_name = "truck"},
-                                     {.match = Card::colour_match | Card::marking_match,
-                                      .colour = 3,
-                                      .marking = 700,
-                                      .class_name = "truck"}}};
+    const tet::Setup setup{
+        .name = "cards",
+        .revision = 1,
+        .game = index.name,
+        .rows = {
+            {.match = Card::uid_match, .id = 0x1122'3344'5566, .class_name = "truck"},
+            {.match = Card::colour_match | Card::marking_match, .colour = 3, .marking = 700, .class_name = "truck"}}};
     require(tet::decode_setup(tet::encode(setup)) == setup);
-    require(tet::validate_setup(index, setup, root_mac, "office").empty());
+    require(tet::validate_setup(index, setup, nullptr, "office").empty());
 
     const auto problems = [&](Card row) {
         auto copy = setup;
-        copy.cards.push_back(std::move(row));
+        copy.rows.push_back(std::move(row));
         std::vector<Code> out;
 
-        for (const auto& problem : tet::validate_setup(index, copy, root_mac, "office"))
+        for (const auto& problem : tet::validate_setup(index, copy, nullptr, "office"))
             out.push_back(problem.code);
 
         return out;
     };
-    require(problems({.match = Card::uid_match, .uid = 0x1122'3344'5566, .class_name = "truck"}) ==
-            std::vector{Code::CardRow});
-    require(problems({.match = 0, .class_name = "truck"}) == std::vector{Code::CardRow});
-    require(problems({.match = Card::uid_match | Card::colour_match, .uid = 9, .class_name = "truck"}) ==
-            std::vector{Code::CardRow});
+    require(problems({.match = 0, .class_name = "truck"}) == std::vector{Code::Row});
+    require(problems({.match = Card::uid_match | Card::colour_match, .id = 9, .class_name = "truck"}) ==
+            std::vector{Code::Row});
     require(problems({.match = Card::colour_match, .class_name = "ghost"}) == std::vector{Code::UnknownClass});
-    require(problems({.match = Card::colour_match, .class_name = "box"}) == std::vector{Code::CardRow});
+    require(problems({.match = Card::colour_match, .class_name = "box"}) == std::vector{Code::Row});
+    require(problems({.match = Card::mac_match, .id = 7, .class_name = "truck"}) == std::vector{Code::Row});
     require(problems({.match = Card::colour_match, .class_name = "truck", .values = {{.key = 1, .value = 2}}}) ==
             std::vector{Code::ExtraKey});
 }
@@ -564,12 +560,15 @@ void card_leaves_during_every_write(Field& field) {
  * its class for the run when it is relabelled.
  */
 void precedence(Field& field) {
-    using Card = tet::Setup::Card;
+    using Card = tet::Setup::Row;
     FakeCard named(600), red(601), marked(602), plain(603);
-    const std::vector<Card> rows{{.match = Card::uid_match, .uid = named.id(), .class_name = "box"},
-                                 {.match = Card::colour_match, .colour = 3, .class_name = "truck"},
-                                 {.match = Card::marking_match, .marking = 7, .class_name = "box"}};
-    const auto host = host_a(field._bytes, field._index, field.run_tag(), rows);
+    const tet::Setup setup{.name = "cards",
+                           .revision = 1,
+                           .game = field._index.name,
+                           .rows = {{.match = Card::uid_match, .id = named.id(), .class_name = "box"},
+                                    {.match = Card::colour_match, .colour = 3, .class_name = "truck"},
+                                    {.match = Card::marking_match, .marking = 7, .class_name = "box"}}};
+    const auto host = host_a(field._bytes, field._index, field.run_tag(), &setup);
     Lost own;
     const auto visit = [&](bayou::Host& host, FakeCard& card) {
         return host.visit(card, "load", {.now = field._now, .game = 0}, true, own, {});
@@ -955,7 +954,7 @@ void oversized_guest_class(const std::string& packages) {
                       [] { return a_mac; }, tet::RootType::Full);
     tet::test::wire(root, [&](const auto& packet) { a.receive(root_mac, packet, now); });
     tet::test::wire(a, [&](const auto& packet) { root.receive(a_mac, packet, now); });
-    const tet::Setup setup{.name = "oversized", .revision = 1, .game = spec.name, .entries = {}};
+    const tet::Setup setup{.name = "oversized", .revision = 1, .game = spec.name};
     const auto id = root.library().put(tet::encode(setup));
     root.library().put(bytes);
     a.library().put(bytes);
@@ -982,7 +981,7 @@ void oversized_guest_class(const std::string& packages) {
 
 /**
  * A full root's view of a card starts at the state its first `V` carries: the root does not resolve a card's setup
- * row, and the routing game's truck, whose `colour` is a setup key with no default, has no initial state without one.
+ * row, and the routing game's truck, whose `colour` is the colour its row matched, has no initial state without one.
  * Its view was once built from that, which threw and marked the host broken (tet/docs/guests.md#root-view).
  */
 void card_view_starts_at_its_first_visit(const std::string& packages) {
@@ -1007,9 +1006,13 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
 
     require(refused);
 
-    // The host is listed as the organizer: the class of a `V`'s sender does not matter.
+    // The host is listed as the organizer, with the game-wide duty every class reads: the class of a `V`'s sender
+    // does not matter.
+    const auto duty = std::ranges::find(index.keys, std::string_view("duty"), [](const auto& k) { return k.name; });
+    require(duty != index.keys.end());
+    const std::array entries{bayou::SetupEntry{.key = duty->key, .value = 1}};
     tet::partial::RootViews views(1, load, {}, {});
-    views.add(a_mac, 1, organizer, {});
+    views.add(a_mac, 1, organizer, entries);
     std::array<std::uint8_t, bayou::SessionGame::State{}.size()> state{};
     state[0] = 2; // A blue truck, its first visit logged.
     const tet::partial::LocalRecords::Visit visit{
@@ -1154,7 +1157,9 @@ void refused_purchase(Field& field) {
 
 /**
  * A truck carrying more than 10 cargo refuses the box's trade by its rule: the box's `onEnter` still applies with its
- * part refused, the ware stays on the card, and the truck's part takes no card event number.
+ * part refused, the ware stays on the card, and the truck's part takes no card event number. Its departure takes the
+ * second arm of the box's `onLeave`, and the next truck's arrival the second arm of its `onEnter`; the root replays
+ * both.
  */
 void laden_truck_refuses_a_trade(Field& field) {
     auto& host = box(field.a(), Box::wares) > 0 ? field.a() : field.b();
@@ -1163,14 +1168,27 @@ void laden_truck_refuses_a_trade(Field& field) {
     for (int i = 0; i < 6; ++i)
         require(field.visit(host, card, "load").journaled);
 
+    const auto laden = box(host, Box::laden);
+    const auto follows = box(host, Box::follows);
     auto visit = field.visit(host, card, "buy");
     require(visit.slot.state[Truck::wares] == 1 && visit.slot.state[Truck::cargo] == 12);
+    require(box(host, Box::seen) == 12 && box(host, Box::laden) == laden && box(host, Box::follows) == follows);
     const auto wares = box(host, Box::wares);
     const auto docked = box(host, Box::docked);
+    const auto undocked = box(host, Box::undocked);
     const auto number = visit.number;
     visit = field.visit(host, card, "inspect");
     require(visit.journaled && visit.slot.state[Truck::wares] == 1 && visit.number == number + 1);
     require(box(host, Box::wares) == wares && box(host, Box::docked) == docked + 1);
+    require(box(host, Box::undocked) == undocked + 1 && box(host, Box::laden) == laden + 1 &&
+            box(host, Box::follows) == follows + 1);
+
+    host.hardware()._guest.reset();
+    field.run(field._now + 100);
+    require(box(host, Box::undocked) == undocked + 2 && box(host, Box::laden) == laden + 2);
+    field.settle();
+    const auto mac = &host == &field.a() ? a_mac : b_mac;
+    require(field.root().partial()->views()->device(mac)->view->actual() == host.partial()->local()->state());
 }
 
 /**

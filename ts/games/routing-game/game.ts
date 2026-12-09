@@ -1,188 +1,199 @@
-import { all, definePackage, DeviceClass, due, environment, event, global, local, neighbor, neighborhood, object, present,
-  seconds, sequence, setup, transaction } from "../authoring.js";
+import { all, any, definePackage, defineGameInfo, DeviceClass, due, environment, event, global, guards, local, match,
+  neighborhood, object, setup, transaction } from "../authoring.js";
 
 /*
  * The routing game ("Build a Rocket") from the outdoor game, rules only (tet/docs/routing-game-rules.md): routers
  * run one process that turns input cargo into output cargo over time, and RFID cards (trucks) carry one colour of cargo
- * between linked routers. Source, Factory and Destination are not separate rules: as in the original `rg::get_active`, a
- * router without process inputs is a Source, one without outputs a Destination, any other a Factory. The round is won
- * when a Destination completes its process (`rg::is_victory`), and every router shows it. See tet/docs/routing-game.md
- * for the mapping and the gaps.
+ * between linked routers. A router is a source (an output only), a factory (up to two inputs and an output) or the
+ * sink, the goal (up to three inputs, no output), each its own class.
+ * The round is won when the sink completes its process once, and
+ * every router shows it. See tet/docs/routing-game.md for the mapping and the gaps.
  *
- * A truck is a guest (tet/docs/guests.md): its colour, load, crash mark and visit log live on the card. The card decides
- * what a visit does: its onEnter at a router runs the whole visit, and the cargo it moves is one
- * transaction with the router, resolved whole within the visit.
+ * A truck is a guest (tet/docs/guests.md): a card whose cargo's colour is the colour of the setup row that matched it,
+ * a colour row matching the colour written on the card's persistent page;
+ * a card matched by a UID or marking-only row has none, and its setup fails. Every card
+ * plays the one `truck` class for now; white cards are left out.
+ * One class per colour waits for class templates
+ * (tet/docs/routing-game.md#trucks). Its load, crash mark and visit log live on the card. The card decides what a
+ * visit does: its `enter` at a router runs the whole visit, and the cargo it moves is one transaction with the router,
+ * resolved whole within the visit.
  */
-const letters = { values: {
-  A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12,
-  N: 13, O: 14, P: 15, Q: 16, R: 17, S: 18, T: 19, U: 20, V: 21, W: 22, X: 23, Y: 24, Z: 25,
-} };
-// Card colours, and a router's: none for an input or output it does not have. A white card carries nothing: its 10 is
-// no router's colour, so it never matches an input or output, nor none.
-const colours = { values: {
-  gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9, white: 10,
-} };
-const slots = { values: {
-  none: 0, gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9,
-} };
+
+// A router's letter is its persistent name (tet/docs/device-linking.md), which its setup row matches.
+const letters = { values: { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14, P: 15, Q: 16, R: 17, S: 18, T: 19, U: 20, V: 21, W: 22, X: 23, Y: 24, Z: 25 } };
+// A router's colours, and a card's. An input a router does not have is none.
+const colours = { values: { gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9 } };
+const slots = { values: { none: 0, gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9 } };
 
 // The bound on storage and on what one visit moves: it only keeps the arithmetic bounded, as the original's storage
 // capacity is shown, never enforced.
 const most = 1000;
 
-// The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
-// an environment Flag that a Destination raises and every router hears, as the original's `GameWasWon` broadcast.
-export const organizer = new DeviceClass("organizer", { state: object({ won: environment.Flag() }) }, { singleton: true });
+// The round's game-wide values: the duty of a hop, which every
+// truck reads.
+export const game = defineGameInfo(object({ duty: local.number({ min: 0, max: 15 }, setup.fromBundle("duty")) }));
 
-export const router = new DeviceClass("router", {
-  info: object({
-    // The process: its duration in ms (the round's seconds × 1000), and the units of each input and of the output per run.
-    duration: local.number({ min: 1000, max: 3_600_000 }, setup.fromBundle("duration")),
-    in1Amount: local.number({ min: 0, max: most }, setup.fromBundle("in1Amount")),
+// The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
+// an environment Flag that the sink raises and every router reads, as the original's `GameWasWon` broadcast.
+export const organizer = new DeviceClass("organizer", { state: object({ won: environment.Flag() }) }, { singleton: true });
+const won = organizer.state.won;
+
+// What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
+// both ways, so both routers list it), are neighborhood state that only a visiting truck reads, so the build advertises
+// neither over the radio. Completed runs (`executions_complete`) only grow: an unbounded counter. It becomes
+// `monotonic.counter({}, 0)` once the monotonic scope is built.
+const id = neighborhood.number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
+const links = neighborhood.number({ min: 0, max: 0x3ff_ffff }, setup.fromBundle("links"));
+const busy = local.number({ min: 0, max: 1 }, 0);
+const completed = global.GCounter(0);
+// The process's duration in ms (the round's seconds × 1000), storage capacity of each colour, which the router shows
+// and the original never enforces, and the units of each input and of the output per run.
+const duration = local.number({ min: 1000, max: 3_600_000 }, setup.fromBundle("duration"));
+const capacity = local.number({ min: 0, max: most }, setup.fromBundle("capacity"));
+const stock = local.number({ min: 0, max: most }, 0);
+
+export const source = new DeviceClass("source", {
+  info: object({ duration, capacity, outAmount: local.number({ min: 0, max: most }, setup.fromBundle("outAmount")) }),
+  state: object({ id, links, busy, completed, stockOut: stock,
+    out: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("out", colours)) }),
+});
+export const factory = new DeviceClass("factory", {
+  info: object({ duration, capacity, in1Amount: local.number({ min: 0, max: most }, setup.fromBundle("in1Amount")),
     in2Amount: local.number({ min: 0, max: most }, setup.fromBundle("in2Amount")),
-    in3Amount: local.number({ min: 0, max: most }, setup.fromBundle("in3Amount")),
-    outAmount: local.number({ min: 0, max: most }, setup.fromBundle("outAmount")),
-    // Storage capacity of each colour, which the router shows; the original never enforces it, and neither does the port.
-    capacity: local.number({ min: 0, max: most }, setup.fromBundle("capacity")),
-  }),
-  state: object({
-    // Router letter, its links as a bit per linked router (bit 0 for A; a link works both ways, so both routers list
-    // it), and the process's colours: at most two inputs and one output, and a third input for the goal, a Destination,
-    // only, which the invariants below check. A visiting truck reads them, so
-    // they are neighborhood state that no rule writes; setup gives them. Only the truck, a guest, reads them, so the
-    // build advertises none of them over the radio.
-    id: neighborhood.number({ min: 0, max: 25 }, setup.fromBundle("router", letters)),
-    links: neighborhood.number({ min: 0, max: 0x3ff_ffff }, setup.fromBundle("links")),
-    in1: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in1", slots)),
+    outAmount: local.number({ min: 0, max: most }, setup.fromBundle("outAmount")) }),
+  state: object({ id, links, busy, completed, stock1: stock, stock2: stock, stockOut: stock,
+    in1: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("in1", colours)),
     in2: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in2", slots)),
-    in3: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in3", slots)),
-    out: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("out", slots)),
-    // The round's duty of a hop, which a visiting truck reads. Every router's row must give the same value, which
-    // nothing checks: a truck pays the duty of the router it arrives at.
-    duty: neighborhood.number({ min: 0, max: 15 }, setup.fromBundle("duty")),
-    // Storage of each input and of the output, which a visit's transaction fills or empties. The original's
-    // per-material capacity is shown but never enforced; the range only keeps the arithmetic bounded.
-    stock1: local.number({ min: 0, max: most }, 0),
-    stock2: local.number({ min: 0, max: most }, 0),
-    stock3: local.number({ min: 0, max: most }, 0),
-    stockOut: local.number({ min: 0, max: most }, 0),
-    // The process is running.
-    busy: local.number({ min: 0, max: 1 }, 0),
-    // Completed runs (`executions_complete`). A Destination with one completed run has won the round.
-    completed: global.number({ min: 0, max: 100000 }, 0),
-    // This router shows the win: its own Destination completed, or it heard the organizer's `won`.
-    won: local.number({ min: 0, max: 1 }, 0),
-  }),
+    out: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("out", colours)) }),
+});
+// The goal.
+export const sink = new DeviceClass("sink", {
+  info: object({ duration, in1Amount: local.number({ min: 0, max: most }, setup.fromBundle("in1Amount")),
+    in2Amount: local.number({ min: 0, max: most }, setup.fromBundle("in2Amount")),
+    in3Amount: local.number({ min: 0, max: most }, setup.fromBundle("in3Amount")) }),
+  state: object({ id, links, busy, completed, stock1: stock, stock2: stock, stock3: stock,
+    in1: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("in1", colours)),
+    in2: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in2", slots)),
+    in3: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in3", slots)) }),
 });
 
-const r = router;
-
-// The setup's process shape, which a truck's guards cannot check: only the goal, a router without an output, takes a
-// third input, and the goal takes at least its first. Checked by the root as game invariants.
-r.invariant("only the goal takes a third input", state => state.in3 === 0 || state.out === 0);
-r.invariant("the goal fills its first input", state => state.out > 0 || state.in1 > 0);
-// A truck's visit matches one of a router's colours at most, so its onEnter guards exclude each other.
-r.invariant("a router's colours differ", state =>
-  (state.in1 === 0 || (state.in1 !== state.in2 && state.in1 !== state.in3 && state.in1 !== state.out)) &&
-  (state.in2 === 0 || (state.in2 !== state.in3 && state.in2 !== state.out)) && (state.in3 === 0 || state.in3 !== state.out));
-
-// The process starts when it is not running and storage holds its inputs (`handle_tick`), consuming them; a Source has
-// no inputs, so only `busy` guards it. It finishes `duration` after the game time its start recorded: `start` schedules
+// The process starts when it is not running and storage holds its inputs (`handle_tick`), consuming them; a source has
+// none, so only `busy` guards it. It finishes `duration` after the game time its start recorded: `start` schedules
 // `finish`, which the router then makes itself, and whose guard replay checks (tet/docs/game-time.md#scheduled-events).
-r.registerEvent("start",
-  all(r.state.busy.atMost(0), r.state.stock1.atLeast(r.info.in1Amount), r.state.stock2.atLeast(r.info.in2Amount),
-    r.state.stock3.atLeast(r.info.in3Amount)),
-  sequence(r.state.busy.set(1), r.state.stock1.subtract(r.info.in1Amount), r.state.stock2.subtract(r.info.in2Amount),
-    r.state.stock3.subtract(r.info.in3Amount), r.schedule("finish", r.info.duration)));
-r.registerEvent("finish", all(due(), r.state.busy.atLeast(1)), sequence(r.state.busy.set(0), r.state.completed.add(1),
-  r.state.stockOut.add(r.info.outAmount)));
+source.registerEvent("start", source.state.busy.atMost(0),
+  [source.state.busy.set(1), source.schedule("finish", source.info.duration)]);
+source.registerEvent("finish", all(due(), source.state.busy.atLeast(1)), [source.state.busy.set(0),
+  source.state.completed.add(1), source.state.stockOut.add(source.info.outAmount)]);
 
-// The win, after one completion of a Destination (inputs, no output), as the rules word it: it raises the organizer's
-// Flag, which spreads from neighbor to neighbor to every router, however far from the Destination or the root, and
-// each router shows it. The ticks' one-second period is the port's polling of a flag, not a number of the rules.
-const won = organizer.state.won;
-r.tick("win", seconds(1),
-  all(r.state.completed.atLeast(1), r.state.in1.atLeast(1), r.state.out.atMost(0), r.state.won.atMost(0)),
-  sequence(r.state.won.set(1), won.raise()));
-r.tick("hear", seconds(1), all(won.atLeast(1), r.state.won.atMost(0)), r.state.won.set(1));
+const f = factory.state;
+factory.registerEvent("start", all(f.busy.atMost(0), f.stock1.atLeast(factory.info.in1Amount),
+  f.stock2.atLeast(factory.info.in2Amount)), [f.busy.set(1), f.stock1.subtract(factory.info.in1Amount),
+  f.stock2.subtract(factory.info.in2Amount), factory.schedule("finish", factory.info.duration)]);
+factory.registerEvent("finish", all(due(), f.busy.atLeast(1)), [f.busy.set(0), f.completed.add(1),
+  f.stockOut.add(factory.info.outAmount)]);
 
-// A truck card: one colour (its setup row's), a load, a crash mark, and its last eight routers. The truck capacity is
-// the declared max of `load`, which
-// caps what a visit loads.
+// The sink's completion wins the round, as the rules word it: it raises the organizer's Flag, which spreads from
+// neighbor to neighbor to every router, however far from the sink or the root, and each router shows it.
+const s = sink.state;
+sink.registerEvent("start", all(s.busy.atMost(0), s.stock1.atLeast(sink.info.in1Amount),
+  s.stock2.atLeast(sink.info.in2Amount), s.stock3.atLeast(sink.info.in3Amount)), [s.busy.set(1),
+  s.stock1.subtract(sink.info.in1Amount), s.stock2.subtract(sink.info.in2Amount), s.stock3.subtract(sink.info.in3Amount),
+  sink.schedule("finish", sink.info.duration)]);
+sink.registerEvent("finish", all(due(), s.busy.atLeast(1)), [s.busy.set(0), s.completed.add(1), won.raise()]);
+
+/*
+ * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, a crash mark and its last eight routers. The
+ * truck capacity is the declared max of
+ * `load`, which caps what a visit loads.
+ */
 export const truck = new DeviceClass("truck", {
+  info: object({ colour: local.number({ min: 1, max: 9 }, setup.fromIdentifier("colour", colours)) }),
   state: object({
-    colour: local.number({ min: 1, max: 10 }, setup.fromBundle("colour", colours)),
     load: local.number({ min: 0, max: 6 }, 0),
     crashed: local.number({ min: 0, max: 1 }, 0),
     visits: local.ring(8, { max: 25 }),
   }),
-}, { guest: { hosts: ["router"] } });
+}, { guest: { hosts: ["source", "factory", "sink"] } });
 
 // The cargo of a visit, one transaction with the router: the whole load into the storage of the input that takes its
 // colour, or as much as fits from the output's storage. Each moves as much as fits, at most `moved`, which then holds
 // what moved: the load after the duty, or what the router stores and the truck has room for, up to its capacity.
-const cargo = { initiator: truck, responder: router, onPart: "loss", data: { moved: event.u32(0, most) } } as const;
-export const unload1 = transaction("unload1", cargo);
-unload1.moveUpTo(truck.state.load, router.state.stock1, unload1.data.moved);
-export const unload2 = transaction("unload2", cargo);
-unload2.moveUpTo(truck.state.load, router.state.stock2, unload2.data.moved);
-export const unload3 = transaction("unload3", cargo);
-unload3.moveUpTo(truck.state.load, router.state.stock3, unload3.data.moved);
-export const load = transaction("load", cargo);
-load.moveUpTo(router.state.stockOut, truck.state.load, load.data.moved);
+const data = { moved: event.u32(0, most) };
+export const loadSource = transaction("loadSource", { initiator: truck, responder: source, onPart: "loss", data });
+loadSource.moveUpTo(source.state.stockOut, truck.state.load, loadSource.data.moved);
+export const unload1Factory = transaction("unload1Factory", { initiator: truck, responder: factory, onPart: "loss", data });
+unload1Factory.moveUpTo(truck.state.load, factory.state.stock1, unload1Factory.data.moved);
+export const unload2Factory = transaction("unload2Factory", { initiator: truck, responder: factory, onPart: "loss", data });
+unload2Factory.moveUpTo(truck.state.load, factory.state.stock2, unload2Factory.data.moved);
+export const loadFactory = transaction("loadFactory", { initiator: truck, responder: factory, onPart: "loss", data });
+loadFactory.moveUpTo(factory.state.stockOut, truck.state.load, loadFactory.data.moved);
+export const unload1Sink = transaction("unload1Sink", { initiator: truck, responder: sink, onPart: "loss", data });
+unload1Sink.moveUpTo(truck.state.load, sink.state.stock1, unload1Sink.data.moved);
+export const unload2Sink = transaction("unload2Sink", { initiator: truck, responder: sink, onPart: "loss", data });
+unload2Sink.moveUpTo(truck.state.load, sink.state.stock2, unload2Sink.data.moved);
+export const unload3Sink = transaction("unload3Sink", { initiator: truck, responder: sink, onPart: "loss", data });
+unload3Sink.moveUpTo(truck.state.load, sink.state.stock3, unload3Sink.data.moved);
 
 /*
- * A visit, decided by the truck in the rules' order: its onEnter at the router runs the one of these whose guard holds
- * (a paused run refuses the visit). The arrival: a first visit, a hop over a link, which pays the duty, or a tap again
- * at the same router; a hop over no link crashes the truck. A crashed truck, or a white card off the links, matches
- * none, and the visit is refused. Then the cargo: unload where the router takes the truck's colour, load where it makes
- * it, else nothing. The host tries them in this order and runs the first that applies. Their guards exclude each
- * other: the arrivals do, and a truck's colour is at most one of a router's distinct colours (the invariant above).
- * Should a setup break that invariant, the order still keeps the rules' order: an unload (step 5) before the load.
+ * A visit, decided by the truck in the rules' order: its one `enter` at each router class (a paused run refuses the
+ * visit). First the arrival, by guards: a hop over no link crashes the truck (which the routers' adapters show, from
+ * the truck's `crashed`), and a crashed truck holds no arm, so its visit is refused; a tap again at the same router logs
+ * it; any other arrival, over a link or the first of the round, logs it and pays the duty (on the first, from an empty
+ * load: nothing). Then the cargo, by match on the truck's colour: unload where the router takes it, if the truck
+ * carries cargo (step 5), else load where it makes it (step 6), else nothing. An empty truck at a factory whose input
+ * and output are its colour skips the unload's arm, whose guards then hold no arm, and loads.
+ *
+ * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty ring fails a
+ * condition. The hop does not test the links: the crash before it already did.
  */
-const t = truck.state;
-const host = neighbor(router);
-const h = host.state;
-const last = t.visits.last();
-const fresh = all(present(host), t.crashed.atMost(0));
-const first = all(fresh, t.visits.size().atMost(0));
-const hop = all(fresh, last.inBits(h.links), last.isNot(h.id));
-const stay = all(fresh, last.is(h.id));
-const logged = t.visits.append(h.id);
-const paid = sequence(logged, t.load.subtractClamped(h.duty));
-const idle = all(t.colour.isNot(h.in1), t.colour.isNot(h.in2), t.colour.isNot(h.in3), t.colour.isNot(h.out));
-const give1 = unload1.start(host, { moved: t.load });
-const give2 = unload2.start(host, { moved: t.load });
-const give3 = unload3.start(host, { moved: t.load });
-const take = load.start(host, { moved: most });
+const fresh = truck.state.crashed.atMost(0);
+const last = truck.state.visits.last();
+const crash = truck.state.crashed.set(1);
+const pay = truck.state.load.subtractClamped(game.info.duty);
+const carries = truck.state.load.atLeast(1);
 
-// A white card is never marked: as in the original, a white card off the links is refused at that visit only.
-truck.onEnter("crash", host, all(fresh, t.colour.atMost(9), last.notInBits(h.links), last.isNot(h.id)),
-  t.crashed.set(1));
-// The first visit of the round starts the truck empty, as provisioning left it: it has nothing to unload.
-truck.onEnter("firstLoad", host, all(first, t.colour.is(h.out)), sequence(logged, take));
-truck.onEnter("first", host, all(first, t.colour.isNot(h.out)), logged);
-truck.onEnter("hopUnload1", host, all(hop, t.colour.is(h.in1)), sequence(paid, give1));
-truck.onEnter("hopUnload2", host, all(hop, t.colour.is(h.in2)), sequence(paid, give2));
-truck.onEnter("hopUnload3", host, all(hop, t.colour.is(h.in3)), sequence(paid, give3));
-truck.onEnter("hopLoad", host, all(hop, t.colour.is(h.out)), sequence(paid, take));
-truck.onEnter("hop", host, all(hop, idle), paid);
-truck.onEnter("stayUnload1", host, all(stay, t.colour.is(h.in1)), sequence(logged, give1));
-truck.onEnter("stayUnload2", host, all(stay, t.colour.is(h.in2)), sequence(logged, give2));
-truck.onEnter("stayUnload3", host, all(stay, t.colour.is(h.in3)), sequence(logged, give3));
-truck.onEnter("stayLoad", host, all(stay, t.colour.is(h.out)), sequence(logged, take));
-truck.onEnter("stay", host, all(stay, idle), logged);
+truck.onEnter(source, (self, router) => guards(
+  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crash],
+  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id),
+    match(self.info.colour, [router.state.out, loadSource.start(router, { moved: most })], [any, []])]],
+  [fresh, [self.state.visits.append(router.state.id), pay,
+    match(self.info.colour, [router.state.out, loadSource.start(router, { moved: most })], [any, []])]],
+));
+
+truck.onEnter(factory, (self, router) => guards(
+  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crash],
+  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.info.colour,
+    [router.state.in1, guards([carries, unload1Factory.start(router, { moved: self.state.load })])],
+    [router.state.in2, guards([carries, unload2Factory.start(router, { moved: self.state.load })])],
+    [router.state.out, loadFactory.start(router, { moved: most })], [any, []])]],
+  [fresh, [self.state.visits.append(router.state.id), pay, match(self.info.colour,
+    [router.state.in1, guards([carries, unload1Factory.start(router, { moved: self.state.load })])],
+    [router.state.in2, guards([carries, unload2Factory.start(router, { moved: self.state.load })])],
+    [router.state.out, loadFactory.start(router, { moved: most })], [any, []])]],
+));
+
+truck.onEnter(sink, (self, router) => guards(
+  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crash],
+  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.info.colour,
+    [router.state.in1, unload1Sink.start(router, { moved: self.state.load })],
+    [router.state.in2, unload2Sink.start(router, { moved: self.state.load })],
+    [router.state.in3, unload3Sink.start(router, { moved: self.state.load })], [any, []])]],
+  [fresh, [self.state.visits.append(router.state.id), pay, match(self.info.colour,
+    [router.state.in1, unload1Sink.start(router, { moved: self.state.load })],
+    [router.state.in2, unload2Sink.start(router, { moved: self.state.load })],
+    [router.state.in3, unload3Sink.start(router, { moved: self.state.load })], [any, []])]],
+));
 
 // The round ends when the root pauses the run.
 export default definePackage({
   root: "full",
   allowPause: true,
   pausedEvents: "discard",
-  classes: [organizer, router, truck],
+  classes: [organizer, source, factory, sink, truck],
   adapters: {
     organizer: { generic: "./organizer-generic.ts" },
-    // An rg_box router hosts trucks too: a host loads its guests' adapters for its own device type.
-    router: { generic: "./router-generic.ts", rg_box: "./router-rg-box.ts" },
-    truck: { generic: "./truck-generic.ts", rg_box: "./truck-generic.ts" },
+    source: { generic: "./source-generic.ts", rg_box: "./source-rg-box.ts" },
+    factory: { generic: "./factory-generic.ts", rg_box: "./factory-rg-box.ts" },
+    sink: { generic: "./sink-generic.ts", rg_box: "./sink-rg-box.ts" },
   },
 });

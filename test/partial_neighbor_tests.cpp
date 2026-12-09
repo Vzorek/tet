@@ -45,7 +45,9 @@ void require(bool ok, const char* what, std::source_location where = std::source
 /// player's state words and events, in name order.
 constexpr std::uint32_t level = 131073, open = 131074, warden = 131075, arrivals = 65537;
 enum Word : std::size_t { Best, Charge, Docked, Drawn, Station, Undocked, Ward, Arrivals };
-enum Event : std::uint32_t { Arrive = 1, Depart, Draw, Home, Survey, Watch };
+/// Each arm of the player's onEnter and onLeave is an event of its own: Arrive and Return are enter_charger's, Depart and
+/// Away leave_charger's.
+enum Event : std::uint32_t { Draw = 1, Arrive, Return, Home, Depart, Away, Survey, Watch };
 
 /// Owners 3 to 5 play chargers.
 struct Setup final : partial::StateCarrier::Directory {
@@ -240,7 +242,16 @@ void entering_and_leaving(const std::function<std::unique_ptr<bayou::SessionGame
     require(r[Docked] == 2 && r[Undocked] == 2, "closing leaves the binding");
     r.hear(3, 1, 10, -32, 15'000, true);
     r.meet(15'000);
-    require(r[Docked] == 3, "opening enters it again");
+    require(r[Docked] == 3 && r[Arrivals] == 3, "opening enters it again");
+
+    // A fourth arrival takes the second arm, which counts nothing on the base; the third departure the second too.
+    r.hear(3, 0, 10, -32, 15'100, true);
+    r.meet(15'100);
+    require(r[Undocked] == 3 && r.last_event().first == Away, "a departure after the second takes the second arm");
+    r.hear(3, 1, 10, -32, 15'200, true);
+    r.meet(15'200);
+    require(r[Docked] == 4 && r[Arrivals] == 3 && r.last_event().first == Return,
+            "an arrival after the third takes the second arm");
 
     // Moving off: the smoothed strength crosses near's threshold and its hysteresis after a few frames.
     for (std::uint64_t at = 15'500; at <= 17'000; at += 500) {
@@ -248,22 +259,22 @@ void entering_and_leaving(const std::function<std::unique_ptr<bayou::SessionGame
         r.meet(at);
     }
 
-    require(r[Undocked] == 3 && r[Docked] == 3, "out of range is leaving");
+    require(r[Undocked] == 4 && r[Docked] == 4, "out of range is leaving");
 
     // Paused: nothing happens; a charger that came and went meanwhile fires nothing at resume, one still there enters.
     r.hear(4, 1, 10, -32, 18'000);
     r.hear(5, 1, 10, -32, 18'000);
     r.hear(5, 1, 10, -32, 21'000);
     r.meet(23'000, true);
-    require(r[Docked] == 4 && r[Station] == 5, "only the charger still there at resume enters");
+    require(r[Docked] == 5 && r[Station] == 5, "only the charger still there at resume enters");
 
     // A charger in the binding that left and came back during a pause is still the same visit at resume.
     r.meet(24'000);
     r.hear(5, 1, 10, -32, 26'000);
     r.meet(29'000, true);
-    require(r[Docked] == 4 && r[Undocked] == 3, "no leave and enter for one there before and after a pause");
+    require(r[Docked] == 5 && r[Undocked] == 4, "no leave and enter for one there before and after a pause");
     r.meet(31'000);
-    require(r[Undocked] == 4, "and it leaves like any other");
+    require(r[Undocked] == 5, "and it leaves like any other");
 
     // Replay never consults the neighbor table: a restarted player, whose table is empty, comes back the same.
     const auto before = r.play->state();

@@ -81,7 +81,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   // Classes in name order: player is class 1, referee class 2. Each line below was checked against the source.
   const player = files.get("class-1.js")!.toString("utf8");
   const referee = files.get("class-2.js")!.toString("utf8");
-  const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n  ")), lines.join("\n"));
+  const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n")), lines.join("\n"));
   has(player, "api.configure(true, 1, 2);");
   // Targets in declaration order: referee.best (Max 0..300), referee.points (KeyedCounter, slots 0 and 1) and the
   // player's local GCounter picks. The player class contributes to all three, so it keeps a component word for each.
@@ -104,8 +104,8 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   has(player, "api.message(0, 1, 0, 1, 1);", "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);",
     "api.message(1, 2, 0, 1, 1);");
   // claim: an LVar threshold in the guard (no payload word), then the request.
-  assert.ok(player.includes("if (phase === 0) return n.lvar(1, n.read(0)) >= 10;\n      n.request(1, [n.read(0)]);"));
-  assert.ok(player.includes("n.contribute(1, n.read(0), 1);\n      n.contribute(0, 0, n.capture(3, 0));"));
+  assert.ok(player.includes("if (phase === 0) return n.lvar(1, n.read(0)) >= 10;\nn.request(1, [n.read(0)]);"));
+  assert.ok(player.includes("n.contribute(1, n.read(0), 1);\nn.contribute(0, 0, n.capture(3, 0));"));
   assert.ok(player.includes("return n.capture(1, 0) >= 1 && n.read(3) <= 0;"));
   assert.ok(player.includes("n.set(4, n.eventTime()); n.add(4, 1000);"));
   // The referee: award is an organizer event, then the rule for claim (request type 1).

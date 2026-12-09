@@ -154,30 +154,12 @@ class Node {
         Device::clear_legacy_storage(storage.journal);
     }
 
-    /// Advertised alias for discovery/setup linking; MAC remains this node's protocol identity.
-    void set_identifier(std::string identifier) { m_replicator.set_identifier(std::move(identifier)); }
-
-    std::optional<std::uint64_t> linkDeviceByIdentifier(std::string_view identifier, std::uint64_t local_ms) const {
-        return m_replicator.linkDeviceByIdentifier(identifier, local_ms);
-    }
-
     /**
-     * Bind setup values to a currently discovered device by its persistent alias.
-     * Resolve once, while preparing the setup: saved sessions keep concrete MACs.
-     * Missing or ambiguous aliases fail before modifying the setup; an existing row
-     * for the resolved MAC is refused rather than silently replaced.
+     * @brief Sets this device's persistent name, by which a setup row may match it (tet/docs/device-linking.md). Its
+     * MAC stays its identity on the network and in journals.
      */
-    std::uint64_t linkDeviceByIdentifier(Setup& setup, std::string_view identifier,
-                                         std::vector<Setup::Value> values, std::uint64_t local_ms) const {
-        const auto mac = linkDeviceByIdentifier(identifier, local_ms);
-        if (!mac)
-            throw std::runtime_error("device identifier not discovered: " + std::string(identifier));
-        if (setup.find(*mac))
-            throw std::runtime_error("device already linked in setup: " + std::string(identifier));
-        if (values.size() > Setup::max_values)
-            throw std::invalid_argument("too many device setup values");
-        setup.entries.push_back({.mac = *mac, .values = std::move(values)});
-        return *mac;
+    void set_identifier(std::string identifier) {
+        m_replicator.set_identifier(std::move(identifier));
     }
 
     /**
@@ -204,12 +186,13 @@ class Node {
 
         // Environment start values are resolved once, here, so that every device starts from the same ones.
         const auto nonce = m_random();
-        const auto id = m_library.put(encode(Session{.nonce = nonce,
-                                                     .game = *game,
-                                                     .setup = setup_id,
-                                                     .root = m_mac,
-                                                     .root_type = m_root_capability,
-                                                     .environment = resolve_environment(index, setup, m_mac, nonce)}));
+        const auto id =
+            m_library.put(encode(Session{.nonce = nonce,
+                                         .game = *game,
+                                         .setup = setup_id,
+                                         .root = m_mac,
+                                         .root_type = m_root_capability,
+                                         .environment = resolve_environment(index, own_row(setup), nonce)}));
         load_session(id, local_ms);
         return id;
     }
@@ -455,8 +438,17 @@ class Node {
                 guard([&] { result = m_run->visit(card, input, local_ms); });
         }
 
-        m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
         using Outcome = bayou::Host::Visit::Outcome;
+        m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
+
+        // What the card holds after a visit that committed, which its host's renderer may show (`guest.state`).
+        if (result.game && result.outcome == Outcome::Committed) {
+            m_visited->class_index = result.class_id - 1;
+
+            for (std::size_t i = 0; i < result.game->field_count(); ++i)
+                m_visited->state.push_back(static_cast<std::uint32_t>(result.game->value(result.slot.state, i)));
+        }
+
         m_done = result.outcome != Outcome::NotCommitted && result.outcome != Outcome::Ambiguous;
         return result;
     }
@@ -663,16 +655,18 @@ class Node {
             if (++m_tries > max_tries)
                 return std::nullopt;
 
-            const auto bytes =
-                JoinFrame{.run = static_cast<std::uint32_t>(control.run), .id = m_node.m_mac, .class_index = m_class}
-                    .encode();
+            const auto bytes = JoinFrame{.run = static_cast<std::uint32_t>(control.run),
+                                         .id = m_node.m_mac,
+                                         .class_index = m_member.class_index,
+                                         .row = m_member.row}
+                                   .encode();
             std::copy(bytes.begin(), bytes.end(), output.begin());
             return Airtime::Frame{.bytes = bytes.size(), .nearby = false};
         }
 
-        /// Joins with `class_index` from now on, as a new run's first try.
-        void start(std::uint8_t class_index) {
-            m_class = class_index;
+        /// Joins as `member` from now on, as a new run's first try.
+        void start(const Member& member) {
+            m_member = member;
             m_next = 0;
             m_tries = 0;
         }
@@ -684,7 +678,7 @@ class Node {
 
       private:
         Node& m_node;
-        std::uint8_t m_class = 0;
+        Member m_member{};
         std::uint64_t m_next = 0;
         std::size_t m_tries = 0;
     };
@@ -795,7 +789,7 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        require_none(validate_setup(index, setup, m_mac, m_class_name));
+        require_none(validate_setup(index, setup, own_row(setup), played_class(own_row(setup), m_class_name)));
         check_environment(index, session);
     }
 
@@ -872,11 +866,12 @@ class Node {
 
     /// The setup's problems for this root, its own class's included.
     std::vector<SetupProblem> root_problems(const PackageIndex& index, const Setup& setup) const {
-        auto out = validate_setup(index, setup, m_mac, m_class_name);
+        const auto* row = own_row(setup);
+        const auto& played = played_class(row, m_class_name);
+        auto out = validate_setup(index, setup, row, played);
 
-        if (!m_class_name.empty())
-            std::ranges::move(join_problems(index, setup, m_mac, m_mac, m_device_type, m_class_name),
-                              std::back_inserter(out));
+        if (!played.empty())
+            std::ranges::move(join_problems(index, m_mac, m_mac, row, m_device_type, played), std::back_inserter(out));
 
         return out;
     }
@@ -1006,11 +1001,28 @@ class Node {
         return false;
     }
 
+    /// The setup row that matches this device by its MAC or its persistent name, or none.
+    const Setup::Row* own_row(const Setup& setup) const {
+        const auto index = setup.device_row(m_mac, m_replicator.identifier());
+        return index ? setup.row(*index) : nullptr;
+    }
+
+    /// This device's membership with the class it plays: its row's, else the one it declares.
+    Member own_member(const PackageIndex& index, const Setup& setup) const {
+        const auto row = setup.device_row(m_mac, m_replicator.identifier());
+        const auto& played = played_class(row ? setup.row(*row) : nullptr, m_class_name);
+        return {.id = m_mac,
+                .class_index = static_cast<std::uint8_t>(*index.find_class(played)),
+                .row = row.value_or(Member::no_row)};
+    }
+
     /// Why this device cannot join with its class, or empty. Whole-setup problems are the root's to report.
     std::string own_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root) const {
         std::string out;
+        const auto* row = own_row(setup);
 
-        for (const auto& problem : join_problems(index, setup, root, m_mac, m_device_type, m_class_name)) {
+        for (const auto& problem :
+             join_problems(index, root, m_mac, row, m_device_type, played_class(row, m_class_name))) {
             out += out.empty() ? "" : "; ";
             out += problem.text;
         }
@@ -1020,18 +1032,21 @@ class Node {
 
     /// Root: its own membership, once its class passes the checks every device runs on itself; none without a class.
     std::optional<Member> self_member(const PackageIndex& index, const Setup& setup) const {
-        if (m_class_name.empty())
+        const auto* row = own_row(setup);
+        const auto& played = played_class(row, m_class_name);
+
+        if (played.empty())
             return std::nullopt;
 
-        require_none(join_problems(index, setup, m_mac, m_mac, m_device_type, m_class_name));
-
-        return Member{.id = m_mac, .class_index = static_cast<std::uint8_t>(*index.find_class(m_class_name))};
+        require_none(join_problems(index, m_mac, m_mac, row, m_device_type, played));
+        return own_member(index, setup);
     }
 
     /**
-     * Root: lists a device whose join names this run and a class another device may play: a resident class, not the
-     * singleton. Devices are trusted to have checked the rest themselves. A refused device is not listed and gives up
-     * after `Joiner::max_tries`. The members' push is the device's acknowledgement, pushed again to a listed device.
+     * Root: lists a device whose join names this run, a class another device may play: a resident class, not the
+     * singleton, and a row of the setup or none. Devices are trusted to have checked the rest themselves. A refused
+     * device is not listed and gives up after `Joiner::max_tries`. The members' push is the device's acknowledgement,
+     * pushed again to a listed device.
      */
     void join(const JoinFrame& frame, std::uint64_t local_ms) {
         const auto& control = m_device.state();
@@ -1041,12 +1056,14 @@ class Node {
 
         const auto session = decode_session(m_library.read(control.session));
         const auto index = decode_package_index(m_library.package_source(session.game));
+        const auto setup = decode_setup(m_library.read(session.setup));
+        const auto row = frame.row == Member::no_row || frame.row < setup.rows.size();
 
         if (frame.class_index >= index.classes.size() || index.classes[frame.class_index].guest ||
-            index.classes[frame.class_index].singleton)
+            index.classes[frame.class_index].singleton || !row)
             return;
 
-        if (m_device.join({.id = frame.id, .class_index = frame.class_index}, local_ms))
+        if (m_device.join({.id = frame.id, .class_index = frame.class_index, .row = frame.row}, local_ms))
             push(local_ms);
     }
 
@@ -1067,7 +1084,7 @@ class Node {
         const bool listed = control.member(m_mac) != nullptr;
 
         // A resident without a part still relays and passes publications on for the others in a full-root session.
-        if (!m_is_root && !listed && m_class_name.empty()) {
+        if (!m_is_root && !listed && played_class(own_row(setup), m_class_name).empty()) {
             open_run(control, session, setup, nullptr);
             settle(Status::Unassigned, "unassigned");
             return;
@@ -1107,7 +1124,7 @@ class Node {
                 open_run(control, session, setup, nullptr);
 
             if (!std::exchange(m_joining, true)) {
-                m_joiner.start(static_cast<std::uint8_t>(*index.find_class(m_class_name)));
+                m_joiner.start(own_member(index, setup));
                 m_airtime.flood().adapt(true);
             }
 

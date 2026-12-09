@@ -428,13 +428,14 @@ test("partial-packs: sale and trap build; the package marks responders; starting
     const files = await readdir(out);
     assert.ok(files.includes("adapter-ghost-generic.js"));
     const lines = (name: string) => classes.find(item => item.name === name)!.logic.split("\n")
-      .filter(line => /api\.(transaction|leg|transactionData|respond|settled|failed)\(|n\.start\(/.test(line));
-    assert.deepEqual(lines("charger"), ["  api.transaction(1, 2, 0, 20000, 3);", "  api.leg(1, 2, 2, 10, 0, 0, 0);",
-      "  api.leg(1, 2, 1, 100, 1, 0, 0);", "  api.respond(3, 1);"]);
-    assert.deepEqual(lines("ghost"), ["  api.transaction(2, 1, 1, 20000, 3);", "  api.leg(2, 1, 1, 1, 1, 0, 0);",
-      "      n.start(2, n.capture(1, 0), []);"]);
-    assert.deepEqual(lines("pack"), ["  api.transaction(1, 1, 0, 20000, 1);", "  api.leg(1, 1, 4, 10, 1, 0, 0);",
-      "  api.leg(1, 1, 3, 100, 0, 0, 0);", "  api.transaction(2, 2, 1, 20000, 2);", "  api.leg(2, 2, 7, 1, 0, 0, 0);",
-      "  api.respond(9, 2);", "      n.start(1, n.capture(1, 0), []);"]);
+      .filter(line => /api\.(transaction|leg|transactionData|respond|settled|failed)\(|n\.start\(/.test(line))
+      .map(line => line.trim());
+    assert.deepEqual(lines("charger"), ["api.transaction(1, 2, 0, 20000, 3);", "api.leg(1, 2, 2, 10, 0, 0, 0);",
+      "api.leg(1, 2, 1, 100, 1, 0, 0);", "api.respond(3, 1);"]);
+    assert.deepEqual(lines("ghost"), ["api.transaction(2, 1, 1, 20000, 3);", "api.leg(2, 1, 1, 1, 1, 0, 0);",
+      "n.start(2, n.capture(1, 0), []);"]);
+    assert.deepEqual(lines("pack"), ["api.transaction(1, 1, 0, 20000, 1);", "api.leg(1, 1, 4, 10, 1, 0, 0);",
+      "api.leg(1, 1, 3, 100, 0, 0, 0);", "api.transaction(2, 2, 1, 20000, 2);", "api.leg(2, 2, 7, 1, 0, 0, 0);",
+      "api.respond(9, 2);", "n.start(1, n.capture(1, 0), []);"]);
   } finally { await rm(out, { recursive: true, force: true }); }
 });

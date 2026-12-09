@@ -248,10 +248,11 @@ struct Field {
         const auto key =
             std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
         require(key != index.keys.end(), "flag-race has a team key");
-        tet::Setup plan{.name = "race", .revision = 1, .game = index.name, .entries = {}};
+        tet::Setup plan{.name = "race", .revision = 1, .game = index.name};
 
         for (std::size_t i = 1; i < count; ++i)
-            plan.entries.push_back({.mac = mac(i), .values = {{.key = key->key, .value = team(i)}}});
+            plan.rows.push_back(
+                {.match = tet::Setup::Row::mac_match, .id = mac(i), .values = {{.key = key->key, .value = team(i)}}});
 
         for (std::size_t i = 0; i < count; ++i) {
             if (std::find(blank.begin(), blank.end(), i) == blank.end())

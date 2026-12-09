@@ -1,6 +1,6 @@
 import {
   definePackage, DeviceClass, object, local, neighborhood, environment, physical, event, neighbor, present, all,
-  sequence, seconds, transaction,
+  seconds, transaction,
 } from "../authoring.js";
 
 // A synthetic fixture for a partial root, not a port of any game (GhostBuster is ../ghostbuster): ticks and
@@ -26,7 +26,7 @@ export const base = new DeviceClass("base", {
 export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
 const warning = event.capture({ level: event.u32(0, 10) });
 export const warn = base.request("warn", warning, base.state.storms.atMost(999),
-  sequence(base.state.storms.add(1), storm.push({ level: warning.level })));
+  [base.state.storms.add(1), storm.push({ level: warning.level })]);
 
 export const charger = new DeviceClass("charger", {
   state: object({
@@ -68,7 +68,7 @@ const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeas
 pack.tick("recharge", seconds(1), dock, all(present(dock), pack.state.charge.atMost(350)),
   pack.state.charge.addClamped(10));
 pack.tick("fire", seconds(1), all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)),
-  sequence(pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1), base.state.shots.add(1)));
+  [pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1), base.state.shots.add(1)]);
 pack.tick("idle", seconds(1), pack.physical.trigger.atMost(0), pack.state.beam.set(0));
 pack.registerEvent("check", pack.state.cell.atMost(100), pack.state.cell.set(pack.physical.battery));
 pack.registerEvent("alarm", pack.state.shots.atMost(100000), warn.send({ level: 3 }));

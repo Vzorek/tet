@@ -1,4 +1,4 @@
-import { definePackage, DeviceClass, object, local, global, environment, event, observe, all, sequence, seconds } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, global, environment, event, observe, all, seconds } from "../authoring.js";
 
 // The lights-score fixture, pausable: the root may pause it, and while paused writes a player's state only through the
 // organizer's pause corrections (tet/docs/neighborhood-interactions.md#pause-corrections). Otherwise as lights-score,
@@ -21,7 +21,7 @@ export const player = new DeviceClass("player", {
 
 const seen = event.capture({ lights: observe.global(house.state.lights) });
 player.registerEvent("bust", seen, all(seen.lights.atLeast(1), seen.lights.heardWithin(seconds(60))),
-  sequence(player.state.ecto.add(1), player.state.score.add(1)));
+  [player.state.ecto.add(1), player.state.score.add(1)]);
 // The root may not send this down into a player's history, not even while paused.
 player.registerEvent("reset", player.state.ecto.set(0));
 

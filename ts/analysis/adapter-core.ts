@@ -26,8 +26,19 @@ export interface AdapterTables {
   /** Field name -> [native field index, 1 for a flag]; a container's -> [its index, 2]. */
   info: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
+  /**
+   * Monotonic Flags and GCounters by name -> [target index, 1 for a flag]: the class's own (`state`) and the
+   * environment's, which the adapter reads through the native LVar binding.
+   */
+  lvars: Record<string, [number, number]>;
+  environment: Record<string, [number, number]>;
   /** Physical field names in index order: what the poll function returns, as words. */
   physical: string[];
+  /**
+   * On a host: each guest class it hosts, by its class index, as its name and its scalar fields by name -> [native
+   * field index, 1 for a flag], which the renderer reads of the card on its reader (`guest.state`).
+   */
+  guests?: Record<number, [string, Record<string, [number, number]>]>;
 }
 
 export interface AdapterBundleOptions {
@@ -49,22 +60,33 @@ export interface BundledAdapter {
   code: string;
 }
 
-export function adapterTables(game: GameModel): AdapterTables {
+export function adapterTables(game: GameModel, _index = 0, games: readonly GameModel[] = []): AdapterTables {
   const tables: AdapterTables = {
-    className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {},
+    className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {}, lvars: {}, environment: {},
     physical: (game.physical ?? []).map(field => field.name),
   };
+  const hosted = games.filter(guest => game.classInfo && guest.guest?.hosts.includes(game.classInfo.code - 1));
+  if (hosted.length) {
+    tables.guests = Object.fromEntries(hosted.map(guest => [guest.classInfo!.code - 1, [guest.classInfo!.name,
+      Object.fromEntries(guest.fields.map((field, index) => [field.name, [index, Number(field.codecKind === "flag")]]))]]));
+  }
+  const later = new Set(game.operations.map(operation => operation.next));
   for (const [index, operation] of game.operations.entries()) {
     // The runtime makes onEnter and onLeave events when neighbors come and go, and ticks; the device adapter cannot.
-    if (operation.encounter || operation.tick) continue;
+    // An event that branches is submitted by its name as its first arm; the runtime tries the next arms.
+    if (operation.encounter || operation.tick || later.has(index + 1)) continue;
     // The device records reads (observe) itself, after the inputs the device adapter supplies.
     const inputs = (operation.captures ?? []).filter(capture => capture.payloadWord && !capture.observe);
-    tables.events[operation.name] = [index + 1, inputs.reduce((sum, capture) => sum + capture.count, 0)];
+    tables.events[operation.event ?? operation.name] = [index + 1, inputs.reduce((sum, capture) => sum + capture.count, 0)];
   }
   for (const [index, field] of game.fields.entries()) {
     tables[field.section ?? "state"][field.name] = [index, Number(field.codecKind === "flag")];
   }
   for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
+  for (const [index, target] of game.targets.entries()) {
+    if (target.kind !== "flag" && target.kind !== "counter") continue;
+    tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, Number(target.kind === "flag")];
+  }
   return tables;
 }
 
@@ -87,6 +109,9 @@ function value(entry) {
   if (entry[1] === 2) return container(entry[0]);
   return { get: function () { var word = read(entry[0]); return entry[1] ? word !== 0 : word; } };
 }
+function lvar(entry) {
+  return { get: function () { var word = api.lvar(entry[0], 0); return entry[1] ? word !== 0 : word; } };
+}
 function container(code) {
   return {
     size: function () { return read(code, 0, 0); },
@@ -101,18 +126,36 @@ function table(source, make) {
   return result;
 }
 export function defineAdapter(factory) {
+  var state = table(__tetClass.state, function (name, entry) { return value(entry); });
+  var own = table(__tetClass.lvars, function (name, entry) { return lvar(entry); });
+  for (var name in own) if (Object.prototype.hasOwnProperty.call(own, name)) state[name] = own[name];
   var game = {
     events: table(__tetClass.events, event),
     info: table(__tetClass.info, function (name, entry) { return value(entry); }),
-    state: table(__tetClass.state, function (name, entry) { return value(entry); }),
-    time: { get: function () { return gameTime(); } }
+    state: state,
+    environment: table(__tetClass.environment, function (name, entry) { return lvar([entry[0], 0]); }),
+    time: { get: function () { return gameTime(); } },
+    scheduled: function (name) {
+      var due = __tetClass.state[name + "__due"];
+      if (!due) throw new Error("No scheduled event " + name);
+      return { get: function () { var word = read(due[0]); return word === 0 ? undefined : word; } };
+    }
   };
   var adapter = factory(game);
   if (!adapter || typeof adapter.input !== "function" || typeof adapter.render !== "function")
     throw new Error("defineAdapter must return input and render functions");
   api.adapter(function (name, now, host) { var words = adapter.input(name, now, host); return words === undefined ? [] : words; });
-  api.renderer(function (paused, now, reason, guestType, guestId, guestRefused) {
-    return String(adapter.render(paused, now, reason, guestType, guestId, guestRefused));
+  // The card on a host's reader, by its class's fields after its visit: one object, its class set per frame.
+  var guest = { className: "", fields: {}, state: function (name) {
+    var entry = guest.fields[name];
+    if (!entry) return undefined;
+    var word = api.guestRead(entry[0]);
+    return entry[1] ? word !== 0 : word;
+  } };
+  api.renderer(function (paused, now, reason, guestType, guestId, guestRefused, guestClass) {
+    var known = guestClass !== undefined && __tetClass.guests && __tetClass.guests[guestClass];
+    if (known) { guest.className = known[0]; guest.fields = known[1]; }
+    return String(adapter.render(paused, now, reason, guestType, guestId, guestRefused, known ? guest : undefined));
   });
 }
 var hardware = {
@@ -209,7 +252,7 @@ export async function bundleAdapters(
         entry.node);
     }
     if (isolation.problems.length || tables.physical.length !== 0 !== isolation.polls) continue;
-    const code = lower(`(function () {\n${prelude(tables)}${bundled.code}})();\n`);
+    const code = lower(`(function () {\n${prelude(tables)}${unused(bundled.code, tables)}})();\n`);
     const syntax = es5Violations(code);
     if (syntax.length) {
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
@@ -227,7 +270,9 @@ export async function bundleAdapters(
 
 function prelude(tables: AdapterTables): string {
   return `// Device adapter for class ${tables.className}; tables name only this class's events and fields.\n` +
-    `var __tetClass = ${JSON.stringify({ events: tables.events, info: tables.info, state: tables.state, physical: tables.physical })};\n`;
+    `var __tetClass = ${JSON.stringify({ events: tables.events, info: tables.info, state: tables.state,
+      lvars: tables.lvars, environment: tables.environment, physical: tables.physical,
+      ...tables.guests ? { guests: tables.guests } : {} })};\n`;
 }
 
 function formatMessage(message: Message): string {
@@ -258,10 +303,33 @@ export function synchronousOnly(path: string, contents: string): { text: string;
   return errors;
 }
 
+/**
+ * The shim without what this class cannot use: containers when its state has none, `scheduled` when it schedules no
+ * event. Adapters are most of a package's bytes, and each carries the shim (the routing game's 64 KiB). It matches the
+ * shim's text above: if that changes shape, nothing is removed and only the saving is lost, silently.
+ */
+function unused(code: string, tables: { state: Record<string, readonly number[]> }): string {
+  const entries = Object.entries(tables.state);
+  let out = code;
+  if (!entries.some(([, entry]) => entry[1] === 2)) {
+    out = out.replace(/\n\s*if \(entry\[1\] === 2\) return container\(entry\[0\]\);/, "")
+      .replace(/\n\s*function container\(code\) \{\n[\s\S]*?\n\s*\};\n\s*\}/, "");
+  }
+  if (!entries.some(([name]) => name.endsWith("__due"))) {
+    out = out.replace(/,\n\s*scheduled: function \(name\) \{\n[\s\S]*?\n\s*\}\n(\s*\};)/, "\n$1");
+  }
+  return out;
+}
+
+/**
+ * ES5, without comments or each line's indentation: the package a device caches holds at most 64 KiB, and they were a
+ * third of a bundle. ES5 has no template literals, so no string spans lines and stripping indentation changes no value,
+ * unless a string continues a line with a backslash, which would lose the next line's indentation.
+ */
 function lower(source: string): string {
   return ts.transpileModule(source, { compilerOptions: {
-    target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, downlevelIteration: false, removeComments: false,
-  } }).outputText;
+    target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, downlevelIteration: false, removeComments: true,
+  } }).outputText.replace(/^[ \t]+/gm, "");
 }
 
 /** Syntax that ES5 lacks. Empty for code an ES5 parser accepts. */

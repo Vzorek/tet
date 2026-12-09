@@ -35,7 +35,14 @@ class BoxHardware {
     using Events = bricks::utility::type_list::type<Tap, Light, Primary, Secondary, Back, Tick>;
     using State = std::optional<std::string>;
 
-    BoxHardware() { m_identifier = Settings::load_identifier(); m_display.init(); m_display.identifier(m_identifier); m_cards.init(); m_audio.init(); }
+    BoxHardware() {
+        m_identifier = Settings::load_identifier();
+        m_display.init();
+        m_display.identifier(m_identifier);
+
+        m_cards.init();
+        m_audio.init();
+    }
 
     void poll() {
         m_display.service();
@@ -75,8 +82,10 @@ class BoxHardware {
             m_display.service(); // Touches queue only; do not dispatch them inside a card workflow.
             return result;
         });
-        if (outcome && !plan.empty())
-            m_audio.play(outcome->stopped ? "drop" : outcome->applied ? "accept" : "beep");
+        // What a finished visit did, a delivery, a crash or a refusal, is the game's: its renderer asks for the cue
+        // once the visit is done (tet/docs/rg-box.md#sound). A workflow the card left mid-way is the firmware's to cue.
+        if (outcome && !plan.empty() && outcome->stopped)
+            m_audio.play("drop");
         if (m_audio.failed())
             throw std::runtime_error("DAC audio playback failed");
         const bool present = m_cards.present();

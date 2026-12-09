@@ -1,0 +1,141 @@
+import type { Adapter, AdapterInput, GuestRefusal, GuestType, GuestView } from "../authoring.js";
+import { screen } from "../../../devices/rg_box/screen.js";
+
+/*
+ * What the three router classes' device adapters share: a router as they show it, the `generic` one-line render and the
+ * `rg_box` screen (tet/docs/rg-box.md). Each class has its own adapter files, as a device adapter serves one class; they
+ * only read their class's fields into a `Router`.
+ */
+
+const colours = ["-", "gray", "blue", "purple", "pink", "red", "orange", "yellow", "green", "brown"];
+const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** One colour a router stores: its colour (0 none), its stock and the units per run. */
+export interface Store {
+  colour: number;
+  stock: number;
+  amount: number;
+}
+
+/** A router as its adapters show it. */
+export interface Router {
+  role: "source" | "factory" | "sink";
+  letter: number;
+  inputs: Store[];
+  output?: Store;
+  /** Storage capacity of each colour, shown only; the sink shows each input against its amount instead. */
+  capacity?: number;
+  duration: number;
+  busy: boolean;
+  completed: number;
+  /** The organizer's environment Flag: the sink completed. */
+  won: boolean;
+  /** `start`'s guard would hold: not running, and storage holds every input amount. */
+  ready: boolean;
+  /** The game time `finish` is due, while the process runs. */
+  due?: number;
+}
+
+/** Whether `start`'s guard would hold for a router's stores. */
+export function ready(busy: number, inputs: readonly Store[]): boolean {
+  return busy === 0 && inputs.every(input => input.stock >= input.amount);
+}
+
+/** A store against the capacity, or for the sink against what a run needs (tet/docs/routing-game-rules.md#displays). */
+function shown(router: Router, store: Store): string {
+  return `${colours[store.colour]}=${store.stock}/${router.capacity ?? store.amount}`;
+}
+
+/** A router's stores: its inputs, then its output. */
+function stored(router: Router): Store[] {
+  return router.output ? router.inputs.concat(router.output) : router.inputs;
+}
+
+/** `generic`: input `tick` makes `start` while its guard would hold; the render is one text line. */
+export function lineAdapter(read: () => Router, start: () => AdapterInput): Adapter {
+  return {
+    input(event) {
+      return event === "tick" && read().ready ? start() : undefined;
+    },
+    render(paused) {
+      const router = read();
+      const stores = stored(router).filter(store => store.colour > 0);
+      let line = `${paused ? "paused " : ""}${letters.charAt(router.letter)} ${router.role}`;
+      for (const store of stores) line += ` ${shown(router, store)}`;
+      line += `${router.busy ? " busy" : " idle"} done=${router.completed}`;
+      return router.won ? `${line} WON` : line;
+    },
+  };
+}
+
+/**
+ * `rg_box`: the touch screen shows the router's letter, role, stores and process, and the native status bar its letter
+ * and the process's remaining seconds, from the rules' due time of `finish`. `tick` is the generic adapter's one-second
+ * `handle_tick`; the Start button (`primary`) is a manual attempt of the same `start`, enabled while its guard would
+ * hold. Details (`secondary`) opens a recipe popup that Close (`back`) closes; neither makes an event. A truck card's tap
+ * is one visit, which its onEnter decides; when it is done the screen says what it was and asks for a cue while the card
+ * is on the reader: the drop cue for a refused visit, the error cue for a crash (the visit left the truck `crashed`),
+ * the accept cue otherwise.
+ */
+export function boxAdapter(read: () => Router, start: () => AdapterInput, time: () => number): Adapter {
+  let details = false;
+  // The last visit's outcome, shown while its card is on the reader, and a number per visit for its cue's id.
+  let visit: { text: string; cue: "accept" | "drop" | "error" } | undefined;
+  let visits = 0;
+
+  // A crashed truck holds no arm of its `enter` (game.ts), so a visit that left it crashed is the crash itself.
+  function outcome(refused?: GuestRefusal, guest?: GuestView) {
+    ++visits;
+    if (refused || !guest) return { text: "Refused", cue: "drop" as const };
+    return guest.state("crashed") === 1 ? { text: "Crashed", cue: "error" as const }
+      : { text: "", cue: "accept" as const };
+  }
+
+  return {
+    input(event) {
+      if (event === "secondary") { details = true; return undefined; }
+      if (event === "back") { details = false; return undefined; }
+      // The popup is modal: its buttons replace the main panel's.
+      if (details && event === "primary") return undefined;
+      if (event !== "tick" && event !== "primary") return undefined;
+      return read().ready ? start() : undefined;
+    },
+    render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal, guest?: GuestView) {
+      const router = read();
+      const letter = letters.charAt(router.letter);
+      if (reason === "guestDone") visit = outcome(guestRefused, guest);
+      else if (guestType === undefined) visit = undefined;
+
+      let body = paused ? "Paused\n" : "";
+      for (const store of stored(router)) {
+        if (store.colour > 0) body += `${colours[store.colour]}: ${shown(router, store).split("=")[1]}\n`;
+      }
+      body += router.busy ? "Processing" : "Idle";
+      body += `\nCompleted: ${router.completed}`;
+      if (visit?.text) body += `\n${visit.text}`;
+      if (router.won) body += "\nWON";
+      const remaining = router.busy && router.due !== undefined
+        ? Math.max(0, Math.ceil((router.due - time()) / 1000)) : undefined;
+      // The visit on the reader asks for its cue; else every router asks for the win's, once (its id is the same).
+      const sound = visit ? { cue: visit.cue, id: `visit${visits}` }
+        : router.won ? { cue: "points" as const, id: "won" } : undefined;
+      return screen({
+        title: `${letter} / ${router.role}`,
+        body,
+        status: { label: letter, countdownSeconds: remaining },
+        popup: details ? {
+          title: `Process / ${router.role}`,
+          body: `Duration: ${Math.floor(router.duration / 1000)}s\nInput: ` +
+            (router.inputs.map(input => input.amount).join(" + ") || "none") +
+            `\nOutput: ${router.output ? router.output.amount : "none"}`,
+          buttons: { back: { label: "Close", enabled: !paused } },
+        } : undefined,
+        sound,
+        buttons: {
+          primary: { label: router.busy ? "Running" : "Start", enabled: !paused && router.ready },
+          secondary: { label: "Details", enabled: !paused },
+        },
+      });
+    },
+  };
+}

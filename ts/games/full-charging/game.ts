@@ -1,6 +1,6 @@
 import {
-  definePackage, DeviceClass, object, local, neighborhood, physical, event, observe, neighbor, present,
-  all, sequence, seconds, self, invariant, total,
+  definePackage, DeviceClass, object, local, neighborhood, physical, event, observe, neighbor, present, guards,
+  all, seconds, self, invariant, total,
 } from "../authoring.js";
 
 // The charging and partial-packs neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
@@ -26,7 +26,7 @@ export const base = new DeviceClass("base", {
 
 export const storm = base.timelineEvent("storm", { n: event.u32(0, 1000) });
 base.registerEvent("warn", base.state.storms.atMost(999),
-  sequence(base.state.storms.add(1), storm.push({ n: base.state.storms })));
+  [base.state.storms.add(1), storm.push({ n: base.state.storms })]);
 
 export const charger = new DeviceClass("charger", {
   state: object({
@@ -51,6 +51,8 @@ export const pack = new DeviceClass("pack", {
     shots: local.number({ min: 0, max: 100_000 }, 0),
     docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
     undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one
+    returns: local.number({ min: 0, max: 1000 }, 0),  // arrivals after the first
+    parted: local.number({ min: 0, max: 1000 }, 0),   // departures after a return
     station: local.device(), // the charger last docked at
     best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
     cell: local.number({ min: 0, max: 100 }, 0),      // the battery when last checked
@@ -59,17 +61,24 @@ export const pack = new DeviceClass("pack", {
   }),
 });
 
-const dock = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
-pack.onEnter("arrive", dock, pack.state.docked.atMost(999),
-  sequence(pack.state.docked.add(1), pack.state.station.set(dock.id)));
-pack.onLeave("depart", dock, pack.state.undocked.atMost(999), pack.state.undocked.add(1));
+const dock = charger.near.where(charger.state.open.atLeast(1));
+// A pack's arrivals after its first count as returns, and its departures after a return as partings: each arm is an
+// event of its own, which the root replays (tet/docs/neighborhood-interactions.md#encounters).
+pack.onEnter(dock, (self, station) => guards(
+  [self.state.docked.atMost(0), [self.state.docked.add(1), self.state.station.set(station.id)]],
+  [all(self.state.docked.atMost(999), self.state.returns.atMost(999)),
+    [self.state.docked.add(1), self.state.station.set(station.id), self.state.returns.add(1)]]));
+pack.onLeave(dock, self => guards(
+  [all(self.state.returns.atMost(0), self.state.undocked.atMost(999)), self.state.undocked.add(1)],
+  [all(self.state.undocked.atMost(999), self.state.parted.atMost(999)),
+    [self.state.undocked.add(1), self.state.parted.add(1)]]));
 
 pack.tick("drain", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));
 const near = neighbor(charger, { range: "near", where: charger.state.open.atLeast(1) });
 pack.tick("recharge", seconds(1), near, all(present(near), pack.state.charge.atMost(990)),
   pack.state.charge.addClamped(10));
 pack.tick("fire", seconds(1), all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)),
-  sequence(pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1)));
+  [pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1)]);
 pack.tick("idle", seconds(1), all(pack.physical.trigger.atMost(0), pack.state.beam.atLeast(1)), pack.state.beam.set(0));
 
 const plug = neighbor(charger, { where: charger.state.open.atLeast(1) });

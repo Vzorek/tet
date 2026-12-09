@@ -1,4 +1,4 @@
-import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, sequence } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe } from "../authoring.js";
 
 // The board run's game (tet/docs/partial-root-games.md, step 10): every partial-root runtime path the bench console can drive
 // with its two buttons. A tap is a local event that contributes to an LVar and sends a request; the root's rule
@@ -14,7 +14,7 @@ export const referee = new DeviceClass("referee", {
 export const rang = referee.timelineEvent("rang", { n: event.u32(0, 100000) });
 const rung = event.capture({ n: event.u32(0, 100000) });
 export const ring = referee.request("ring", rung, referee.state.rings.atMost(99999),
-  sequence(referee.state.rings.add(1), rang.push({ n: rung.n })));
+  [referee.state.rings.add(1), rang.push({ n: rung.n })]);
 
 export const panel = new DeviceClass("panel", {
   state: object({
@@ -26,11 +26,11 @@ export const panel = new DeviceClass("panel", {
 });
 
 panel.registerEvent("tap", panel.state.taps.atMost(99999),
-  sequence(panel.state.taps.add(1), referee.state.taps.add(1), ring.send({ n: panel.state.taps })));
+  [panel.state.taps.add(1), referee.state.taps.add(1), ring.send({ n: panel.state.taps })]);
 panel.on(rang, panel.state.heard.atMost(99999), panel.state.heard.add(1));
 const lit = event.capture({ others: observe.neighborhood.sum(panel.state.lit) });
-panel.registerEvent("on", lit, panel.state.lit.atMost(0), sequence(panel.state.lit.set(1), panel.state.near.set(lit.others)));
-panel.registerEvent("off", lit, panel.state.lit.atLeast(1), sequence(panel.state.lit.set(0), panel.state.near.set(lit.others)));
+panel.registerEvent("on", lit, panel.state.lit.atMost(0), [panel.state.lit.set(1), panel.state.near.set(lit.others)]);
+panel.registerEvent("off", lit, panel.state.lit.atLeast(1), [panel.state.lit.set(0), panel.state.near.set(lit.others)]);
 
 // A class the console has no device adapter for: a device assigned it while the root had not heard it stops with
 // Error::Setup, which the board run uses to check the failure log.

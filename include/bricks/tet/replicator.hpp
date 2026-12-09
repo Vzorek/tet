@@ -28,8 +28,8 @@ namespace bricks::tet {
  * once its hash matches.
  *
  * Wire formats, little endian:
- * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, [str8 identifier for v2],
- * u8 count x {u8 kind, u64 id}; an empty identifier emits v1; receivers accept both.
+ * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none),
+ * u8 count x {u8 kind, u64 id}.
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
@@ -68,36 +68,22 @@ class Replicator final : public Airtime::Source {
             throw std::runtime_error("transport packets are too small");
     }
 
+    /// Sets the persistent name this device advertises (tet/docs/device-linking.md); empty: none.
     void set_identifier(std::string identifier) {
         if (!valid_device_identifier(identifier))
             throw std::invalid_argument("identifier must be at most 12 ASCII letters, digits, '-' or '_'");
+
         if (identifier == m_identifier)
             return;
-        // Both discovery versions must fit before computing the object count.
-        if (13 + m_device_type.size() + (identifier.empty() ? 0 : 1 + identifier.size()) > m_limit)
+
+        if (13 + m_device_type.size() + 1 + identifier.size() > m_limit)
             throw std::invalid_argument("identifier does not fit the discovery frame");
+
         m_identifier = std::move(identifier);
         m_next_advertise_ms = 0;
     }
 
     const std::string& identifier() const { return m_identifier; }
-
-    /// Resolve a current, unique alias. Missing/stale aliases return none; duplicates are errors.
-    std::optional<std::uint64_t> linkDeviceByIdentifier(std::string_view identifier, std::uint64_t now) const {
-        if (identifier.empty() || !valid_device_identifier(identifier))
-            throw std::invalid_argument("link needs a nonempty valid device identifier");
-        std::optional<std::uint64_t> found;
-        if (identifier == m_identifier)
-            found = m_mac;
-        for (const auto& [mac, peer] : _peers) {
-            if (mac == m_mac || peer.identifier != identifier || now < peer.heard_ms || now - peer.heard_ms > 30'000)
-                continue;
-            if (found && *found != mac)
-                throw std::runtime_error("duplicate device identifier: " + std::string(identifier));
-            found = mac;
-        }
-        return found;
-    }
 
     /**
      * @brief Objects this device needs, most important first.
@@ -119,11 +105,11 @@ class Replicator final : public Airtime::Source {
             const auto magic = in.get(1);
 
             const auto version = in.get(1);
-            if (version != s_version && !(magic == advertise_magic && version == 2))
+            if (version != s_version)
                 return;
 
             if (magic == advertise_magic)
-                receive_advertise(in, now, version);
+                receive_advertise(in, now);
             else if (magic == want_magic)
                 receive_want(in, now);
             else if (magic == chunk_magic)
@@ -183,7 +169,7 @@ class Replicator final : public Airtime::Source {
         std::uint64_t due_ms;
     };
 
-    static constexpr std::uint8_t s_version = 1;
+    static constexpr std::uint8_t s_version = 2;
     static constexpr std::size_t s_chunk_header = 1 + 1 + 8 + 4 + 2;
     static constexpr std::uint64_t s_advertise_period_ms = 2000;
     static constexpr std::uint64_t s_offer_timeout_ms = 30'000;
@@ -232,12 +218,11 @@ class Replicator final : public Airtime::Source {
 
     /// One packet's worth of objects at a time, in turn.
     std::vector<std::uint8_t> advertise() {
-        std::vector<std::uint8_t> out{advertise_magic, static_cast<std::uint8_t>(m_identifier.empty() ? 1 : 2)};
+        std::vector<std::uint8_t> out{advertise_magic, s_version};
         detail::put(out, m_mac, 8);
         detail::put_string(out, m_device_type, 1);
         detail::put(out, m_is_root, 1);
-        if (!m_identifier.empty())
-            detail::put_string(out, m_identifier, 1);
+        detail::put_string(out, m_identifier, 1);
 
         const auto& items = m_library.items();
         const auto room = std::min<std::size_t>((m_limit - out.size() - 1) / 9, 255);
@@ -253,19 +238,24 @@ class Replicator final : public Airtime::Source {
         return out;
     }
 
-    void receive_advertise(detail::Reader& in, std::uint64_t now, std::uint64_t version) {
+    void receive_advertise(detail::Reader& in, std::uint64_t now) {
         const auto mac = in.get(8);
         auto device_type = in.get_string(1);
         const bool is_root = in.get(1) != 0;
-        auto identifier = version == 2 ? in.get_string(1) : std::string{};
-        if (!valid_device_identifier(identifier) || (version == 2 && identifier.empty()))
+        auto identifier = in.get_string(1);
+
+        if (!valid_device_identifier(identifier))
             return;
+
         const auto count = in.get(1);
 
         if (in.remaining() != count * 9)
             return;
 
-        _peers[mac] = {.device_type = std::move(device_type), .is_root = is_root, .heard_ms = now, .identifier = std::move(identifier)};
+        _peers[mac] = {.device_type = std::move(device_type),
+                       .is_root = is_root,
+                       .heard_ms = now,
+                       .identifier = std::move(identifier)};
 
         for (std::uint64_t i = 0; i < count; ++i) {
             const auto kind = static_cast<ObjectKind>(in.get(1));

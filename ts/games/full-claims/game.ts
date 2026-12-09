@@ -1,4 +1,4 @@
-import { definePackage, DeviceClass, object, local, environment, event, all, sequence } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, environment, event, all } from "../authoring.js";
 
 // A game with a full root and a root class (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root). A player device's claim
 // is a stable event of its own history that adds to the `claims` LVar. The organizer calls a round at the referee with a
@@ -15,7 +15,7 @@ export const referee = new DeviceClass("referee", {
 
 export const round = referee.timelineEvent("round", { n: event.u32(0, 1000) });
 referee.registerEvent("call", all(referee.state.claims.atLeast(3), referee.state.rounds.atMost(999)),
-  sequence(referee.state.rounds.add(1), round.push({ n: referee.state.rounds })));
+  [referee.state.rounds.add(1), round.push({ n: referee.state.rounds })]);
 
 export const player = new DeviceClass("player", {
   state: object({
@@ -25,7 +25,7 @@ export const player = new DeviceClass("player", {
 });
 
 player.registerEvent("claim", referee.state.claims.add(1));
-player.on(round, player.state.heard.atMost(999), sequence(player.state.heard.add(1), player.state.last.set(round.data.n)));
+player.on(round, player.state.heard.atMost(999), [player.state.heard.add(1), player.state.last.set(round.data.n)]);
 
 export default definePackage({ classes: [referee, player], root: "full", remoteReconciliation: "always",
   adapters: { player: { generic: "./player-generic.ts" }, referee: { generic: "./referee-generic.ts" } } });

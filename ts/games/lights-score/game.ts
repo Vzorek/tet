@@ -1,4 +1,4 @@
-import { definePackage, DeviceClass, object, local, global, event, observe, all, sequence, seconds } from "../authoring.js";
+import { definePackage, DeviceClass, object, local, global, event, observe, all, seconds } from "../authoring.js";
 
 // A synthetic fixture, not a port of any game: one writer per field under a full root
 // (tet/docs/commitment-engine.md). A bust counts for the team only with the house's lights on, as the player last heard
@@ -20,7 +20,7 @@ export const player = new DeviceClass("player", {
 
 const seen = event.capture({ lights: observe.global(house.state.lights) });
 player.registerEvent("bust", seen, all(seen.lights.atLeast(1), seen.lights.heardWithin(seconds(60))),
-  sequence(player.state.ecto.add(1), player.state.score.add(1)));
+  [player.state.ecto.add(1), player.state.score.add(1)]);
 // The root may not send this down into a player's history: under remoteReconciliation "never" nothing but the
 // device's own events writes its state.
 player.registerEvent("reset", player.state.ecto.set(0));

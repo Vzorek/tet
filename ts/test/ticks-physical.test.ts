@@ -82,7 +82,7 @@ pack.registerEvent("fire", all(pack.physical.trigger.atLeast(1), pack.physical.b
   assert.deepEqual(reads(games!, "check"), [{ name: "physical.battery", min: 0, max: 100, observe: { kind: "physical", code: 0 } }]);
   assert.deepEqual(reads(games!, "fire").map(item => item.observe), [{ kind: "physical", code: 1 }, { kind: "physical", code: 0 }]);
   const source = partialGameSource(pack(games!), []);
-  assert.match(source, /api\.physical\(0, 0, 100\);\n  api\.physical\(1, 0, 1\);/);
+  assert.match(source, /api\.physical\(0, 0, 100\);\n\s*api\.physical\(1, 0, 1\);/);
   assert.match(source, /api\.observe\(\d+, \d+, 0, 100, 7, 0, 0, 0\)/, "a physical read is observation kind 7");
   assert.match(source, /capture\(\d+, 0\) <= 90/, "atMost on a physical read");
 });

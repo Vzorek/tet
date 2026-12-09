@@ -152,13 +152,13 @@ struct Field {
             std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
         require(key != index.keys.end(), "the golden package has a team key");
         const auto player = [&](std::size_t i, std::uint32_t team) {
-            return tet::Setup::Entry{.mac = mac(i), .values = {{.key = key->key, .value = team}}};
+            return tet::Setup::Row{
+                .match = tet::Setup::Row::mac_match, .id = mac(i), .values = {{.key = key->key, .value = team}}};
         };
-        const tet::Setup plan{
-            .name = "flags",
-            .revision = 1,
-            .game = index.name,
-            .entries = {player(Red, 0), player(Rose, 0), player(Blue, 1)}};
+        const tet::Setup plan{.name = "flags",
+                              .revision = 1,
+                              .game = index.name,
+                              .rows = {player(Red, 0), player(Rose, 0), player(Blue, 1)}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);

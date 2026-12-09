@@ -119,7 +119,7 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "charging", .revision = 1, .game = index.name, .entries = {}};
+        const tet::Setup plan{.name = "charging", .revision = 1, .game = index.name};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -191,7 +191,7 @@ void walk() {
     field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
     field.pass(5000ms);
     require(field.player(Pat, "docked") == 0 && field.player(Quin, "docked") == 0, "far chargers dock nobody");
-    require(!field.input(Pat, "arrive"), "no button makes an arrival");
+    require(!field.input(Pat, "enter_charger_0"), "no button makes an arrival");
 
     // Pat walks up to charger A: it enters, at touch and open.
     field.move(Pat, {1, 5});

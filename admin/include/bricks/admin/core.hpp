@@ -5,9 +5,11 @@
 #include <vector>
 namespace bricks::admin {
 struct Setup {
-    std::string id, name, game, assignments;
-    std::string cards{}; ///< Card rows, one `[uid=…] [colour=…] [marking=…] class [key=value ...]` per line.
+    std::string id, name, game;
+    std::string assignments{}; ///< Device rows, one `MAC|name=NAME [class] [key=value ...]` per line.
+    std::string cards{};       ///< Card rows, one `[uid=…] [colour=…] [marking=…] class [key=value ...]` per line.
     std::uint32_t revision = 0;
+    std::string info{}; ///< The game's values, `key=value ...`, which every class reads (`game.info`).
 };
 struct Association {
     std::string root, session, run, game, setup;

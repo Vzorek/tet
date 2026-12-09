@@ -11,6 +11,7 @@
 #include <jac/machine/machine.h>
 
 #include <algorithm>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -691,7 +692,7 @@ class JsGame final {
 
         // The event translation function supplies the inputs, not the reads, times or reactions the device records.
         if (code == 0 || code > m_event_count || m_events[code - 1].entry != Entry::Event ||
-            m_events[code - 1].encounter != Encounter::None || m_events[code - 1].period != 0 ||
+            m_events[code - 1].encounter != Encounter::None || m_events[code - 1].period != 0 || m_later.test(code - 1) ||
             values.length() - 1 > m_events[code - 1].adapter_inputs)
             throw std::runtime_error("invalid event payload from the event translation function");
 
@@ -819,7 +820,8 @@ class JsGame final {
 
         for (std::size_t i = 0; i < m_event_count; ++i) {
             const auto field = m_events[i].due_field;
-            if (field == no_due_field)
+            // The arms of a scheduled event share its due time; it fires as its first arm.
+            if (field == no_due_field || m_later.test(i))
                 continue;
 
             const auto at = value(state, field);
@@ -839,29 +841,44 @@ class JsGame final {
 
     /**
      * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now, reason, guestType, guestId, guestRefused)`, the last three undefined while no guest is on
-     * the reader, and `guestId` and `guestRefused` while unknown. The pause, `now`, the reason, the guest and the game
+     * `renderer(paused, now, reason, guestType, guestId, guestRefused, guestClass)`, the last four undefined while no
+     * guest is on the reader, and the last three while unknown; `guestClass` is the card's class index once the host
+     * read it, and `guestRead(index)` its scalar field `index` after the visit while the frame renders. The pause, `now`, the reason, the guest and the game
      * time are presentation context only; actions and replay never receive them. The strings are made once per engine,
-     * so a frame allocates nothing in JS.
+     * so a frame allocates nothing in JS. `reads` gives the environment's and other owners' LVars the adapter reads;
+     * without it they read 0.
      */
     std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {},
-                       RenderReason reason = RenderReason::Changed) {
+                       RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
+        m_reads = reads;
         m_machine.resetWatchdog();
         const auto none = jac::Value::undefined(m_machine.context());
         const auto why = interned(name(reason));
         const auto now = static_cast<double>(time.now);
 
         if (!guest)
-            return m_renderer->template call<std::string>(paused, now, why, none, none, none);
+            return m_renderer->template call<std::string>(paused, now, why, none, none, none, none);
 
         const auto id = guest->id ? jac::Value::from(m_machine.context(), static_cast<double>(*guest->id)) : none;
         const auto refused = guest->refused.empty() ? none : interned(guest->refused);
-        return m_renderer->template call<std::string>(paused, now, why, interned(name(guest->type)), id, refused);
+        // The card's class, whose fields `guestRead` reads while this frame renders.
+        const auto read = guest->state.empty()
+                              ? none
+                              : jac::Value::from(m_machine.context(), static_cast<double>(guest->class_index));
+        m_guest = &guest->state;
+        const struct Clear {
+            const std::vector<std::uint32_t>*& guest;
+            ~Clear() {
+                guest = nullptr;
+            }
+        } clear{m_guest};
+        return m_renderer->template call<std::string>(paused, now, why, interned(name(guest->type)), id, refused,
+                                                      read);
     }
 
     /**
@@ -893,7 +910,8 @@ class JsGame final {
 
             code = word(values.template get<double>(0u));
             if (code == 0 || code > m_event_count || m_events[code - 1].encounter != Encounter::None ||
-                m_events[code - 1].period != 0 || values.length() - 1 > m_events[code - 1].adapter_inputs)
+                m_events[code - 1].period != 0 || m_later.test(code - 1) ||
+                values.length() - 1 > m_events[code - 1].adapter_inputs)
                 throw std::runtime_error("invalid event payload from the event translation function");
 
             std::fill_n(out.begin(), m_events[code - 1].input_bytes, 0);
@@ -925,7 +943,109 @@ class JsGame final {
         return complete((*payload)[0], state, game_time, reads, out);
     }
 
-    /// Partial-root runtime: the class's `onEnter` and `onLeave` events, in declaration order.
+    /// The next arm of branched event or tick `code` after it, tried when its guard does not hold; nothing after the
+    /// last, or for an event that does not branch.
+    std::optional<std::uint32_t> next_arm(std::uint32_t code) const {
+        if (code == 0 || code > m_event_count || m_events[code - 1].next_arm == 0 ||
+            m_events[code - 1].next_arm > m_event_count)
+            return std::nullopt;
+
+        return m_events[code - 1].next_arm;
+    }
+
+    /**
+     * Partial-root runtime: arm `code` of the event `from` made, in `out`, which holds `from`'s values: its inputs from
+     * the event translation function are `from`'s, and its reads and game time are recorded for it. Nothing if a value
+     * is out of its range.
+     */
+    std::optional<Call> arm(std::uint32_t code, const Call& from, const State& state, std::uint32_t game_time,
+                            const Reads& reads, RecordBytes out) const {
+        if (code == 0 || code > m_event_count || from.code == 0 || from.code > m_event_count)
+            return std::nullopt;
+
+        const auto& source = m_events[from.code - 1];
+        const auto& target = m_events[code - 1];
+        std::array<std::uint64_t, device_limits::captures> inputs{};
+        const auto count = std::min<std::size_t>({source.adapter_inputs, target.adapter_inputs, inputs.size()});
+
+        for (std::size_t i = 0; i < count; ++i)
+            inputs[i] = load_value(from.values, input_placement(source, i));
+
+        std::fill_n(out.begin(), target.input_bytes, 0);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!store_value(out, input_placement(target, i), inputs[i]))
+                return std::nullopt;
+        }
+
+        return complete(code, state, game_time, reads, out);
+    }
+
+    /**
+     * Partial-root runtime: of the arms of `call`'s event from it on, in order, the first that `holds` (its guard, on
+     * the state the caller checks), remade in `out`; the first arm's call when none does, which its caller then refuses
+     * as it would any event whose guard is false. `call` itself when its event does not branch. An arm whose reads
+     * fail or are out of range is skipped, as a false guard.
+     */
+    template <class Holds>
+    std::optional<Call> first_arm(const Call& call, const State& state, std::uint32_t game_time, const Reads& reads,
+                                  RecordBytes out, Holds&& holds) const {
+        if (!next_arm(call.code))
+            return call;
+
+        auto last = call;
+
+        for (auto code = std::optional(call.code); code; code = next_arm(*code)) {
+            std::optional<Call> made;
+
+            try {
+                made = *code == call.code ? std::optional(call) : arm(*code, last, state, game_time, reads, out);
+            } catch (const std::runtime_error&) {
+                // A failed poll: like a false guard.
+            }
+
+            if (!made)
+                continue;
+
+            if (holds(*made))
+                return made;
+
+            last = *made;
+        }
+
+        return last.code == call.code ? std::optional(last) : arm(call.code, last, state, game_time, reads, out);
+    }
+
+    /**
+     * Game with a full root: arm `code` of event `from`, as its device submits it: `from`'s inputs from the event
+     * translation function, and its own reads from `reads` and game time. Nothing if a value is out of its range, or it
+     * reads and there is no `reads`.
+     */
+    std::optional<Payload> arm(std::uint32_t code, const Payload& from, const State& state, std::uint32_t game_time,
+                               const Reads* reads) const {
+        if (m_abi != bayou_abi || code == 0 || code > m_event_count || !valid_payload(from))
+            return std::nullopt;
+
+        const auto& source = m_events[from[0] - 1];
+        const auto& target = m_events[code - 1];
+        Payload payload{static_cast<std::uint8_t>(code)};
+        const auto count = std::min(source.adapter_inputs, target.adapter_inputs);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!store_value(std::span(payload).subspan(2), input_placement(target, i),
+                             load_value(std::span(from).subspan(2), input_placement(source, i))))
+                return std::nullopt;
+        }
+
+        if ((target.observed_bytes && !reads) || !record_reads(target, payload, state, game_time, reads))
+            return std::nullopt;
+
+        payload = record_time(payload, game_time);
+        return valid_payload(payload) ? std::optional(payload) : std::nullopt;
+    }
+
+    /// Partial-root runtime: the class's `onEnter` and `onLeave` events, each arm its own, in the order the build ranked
+    /// them (`api.encounter`'s rank): a binding's arms in source order.
     std::vector<Trigger> triggers() const {
         std::vector<Trigger> out;
 
@@ -942,23 +1062,13 @@ class JsGame final {
         return out;
     }
 
-    /// Partial-root runtime: the code of the class's first `onEnter` or `onLeave` event, as `kind` says, binding class
-    /// `class_index`.
-    std::optional<std::uint32_t> trigger(Encounter kind, std::uint32_t class_index) const {
-        for (const auto& trigger : triggers()) {
-            if (trigger.kind == kind && trigger.query.class_index == class_index)
-                return trigger.code;
-        }
-
-        return std::nullopt;
-    }
-
     /// Partial-root runtime: the class's ticks, in code order.
     std::vector<Tick> ticks() const {
         std::vector<Tick> out;
 
         for (std::size_t i = 0; i < m_event_count; ++i) {
-            if (m_events[i].period != 0)
+            // A branched tick fires as its first arm, which tries the next ones.
+            if (m_events[i].period != 0 && !m_later.test(i))
                 out.push_back({.code = static_cast<std::uint32_t>(i + 1),
                                .period = m_events[i].period,
                                .max_merge = m_events[i].max_merge});
@@ -1172,9 +1282,13 @@ class JsGame final {
         if (phases == Phases::Guard)
             return Outcome::Applied;
 
+        const auto action = rule_arm(code);
+        if (!action)
+            return Outcome::Refused;
+
         m_mutable = true;
         ++m_logic_calls;
-        if (!m_handler->template call<bool>(code, 1) || !m_valid)
+        if (!m_handler->template call<bool>(*action, 1) || !m_valid)
             return Outcome::Failed;
 
         // A field keeps the units and the room its open transactions reserve.
@@ -1192,6 +1306,25 @@ class JsGame final {
     }
 
   private:
+    /// The handler code of the running entry's action: entry `code`, or of a rule that branches the first of its arms
+    /// whose guard holds on the state its action reads; nothing when none does.
+    std::optional<std::uint32_t> rule_arm(std::uint32_t code) {
+        const auto& entry = m_events[code - 1];
+
+        if (entry.arm_count == 0)
+            return code;
+
+        for (std::uint32_t arm = entry.next_arm; arm < std::uint32_t{entry.next_arm} + entry.arm_count; ++arm) {
+            m_valid = true;
+            ++m_logic_calls;
+
+            if (m_handler->template call<bool>(arm, 0) && m_valid)
+                return arm;
+        }
+
+        return std::nullopt;
+    }
+
     /// Logic registers first and is sealed before the device adapter runs, so the device adapter cannot add or replace
     /// logic.
     enum class Phase { Logic, Adapter, Sealed };
@@ -1224,6 +1357,9 @@ class JsGame final {
         bool timed = false; ///< After the recorded inputs, a u32 holds the game time of its creation.
         Encounter encounter = Encounter::None;
         std::uint8_t rank = 0; ///< An encounter event's place in declaration order among the class's.
+        std::uint8_t next_arm = 0; ///< An arm of a branched event or tick: the code of the next arm, 0 for the last.
+                                   ///< Of a branched rule: its first arm's handler code.
+        std::uint8_t arm_count = 0; ///< A branched rule's arms (`rule_arm`).
         Entry entry = Entry::Event;
         std::uint8_t type = 0;    ///< The request or timeline event type of a rule or reaction.
         std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
@@ -1341,6 +1477,7 @@ class JsGame final {
     std::optional<jac::Function> m_adapter;
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
     std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the renderer is given, made once.
+    std::bitset<Events> m_later{}; ///< By code less one: an arm after the first of a branched event or tick.
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
     std::array<Lattice, Targets> m_targets{};
@@ -1377,6 +1514,7 @@ class JsGame final {
     std::size_t m_entry = no_entry;            ///< The entry running, while one runs.
     std::span<const std::uint8_t> m_values{}; ///< Its recorded values, after its code (and mark).
     const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
+    const std::vector<std::uint32_t>* m_guest = nullptr; ///< While a host renders: its guest's scalar fields.
     Effects* m_effects = nullptr;
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
@@ -1784,6 +1922,32 @@ class JsGame final {
             operation.encounter = static_cast<Encounter>(which);
             operation.rank = static_cast<std::uint8_t>(word(rank));
         }));
+        // The last event is an arm of a branched event or tick, and `next` the arm the runtime tries after it when its
+        // guard does not hold: arm(event, next). The device adapter submits only the first. A partial-root class's rule
+        // `entry` whose action branches, after every entry: arm(entry, first, count), the handler codes of its arms.
+        module.addExport("arm", ff.newFunction([this](double event, double next, jac::Value count) {
+            registration(Phase::Logic);
+            const auto to = word(next);
+            if (!count.isUndefined()) {
+                const auto arms = word(count.to<double>());
+                const auto entry = word(event);
+                if (m_abi != partial_abi || entry <= m_event_count || entry > m_entry_count || arms == 0 ||
+                    to <= m_entry_count || to + arms > 0x100 || m_events[entry - 1].arm_count != 0)
+                    throw std::runtime_error("invalid arm descriptor");
+
+                m_events[entry - 1].next_arm = static_cast<std::uint8_t>(to);
+                m_events[entry - 1].arm_count = static_cast<std::uint8_t>(arms);
+                return;
+            }
+
+            if (word(event) != m_entry_count || m_entry_count != m_event_count || m_entry_count == 0 || to == 0 ||
+                to > Events || to == m_entry_count || m_events[m_entry_count - 1].next_arm != 0 ||
+                m_events[m_entry_count - 1].encounter != Encounter::None || m_later.test(to - 1))
+                throw std::runtime_error("invalid arm descriptor");
+
+            m_events[m_entry_count - 1].next_arm = static_cast<std::uint8_t>(to);
+            m_later.set(to - 1);
+        }));
         // The class's physical field `index`, in index order before its events, with its range.
         module.addExport("physical", ff.newFunction([this](double index, double min, double max) {
             registration(Phase::Logic);
@@ -2008,6 +2172,14 @@ class JsGame final {
         module.addExport("counterpart",
                          ff.newFunction([this] { return static_cast<double>(m_context.counterpart); }));
         // Device adapters, input and renderer, read the device's game time, as part of their read-only snapshot.
+        // guestRead(index): scalar field `index` of the guest on a host's reader after its visit, while the host renders.
+        module.addExport("guestRead", ff.newFunction([this](double index) {
+            const auto at = word(index);
+            if (!m_guest || at >= m_guest->size())
+                throw std::runtime_error("guest read outside a host's renderer or its fields");
+
+            return static_cast<double>((*m_guest)[at]);
+        }));
         module.addExport("gameTime", ff.newFunction([this] {
             if (!m_game_time)
                 throw std::runtime_error("game time outside a device adapter");
@@ -2608,8 +2780,15 @@ class JsGame final {
         if (!definition.external)
             return static_cast<std::uint32_t>(load_value(*m_before, component_placement(lvar, index)));
 
+        // A renderer reads what this device knows, or 0 without reads, and records nothing.
+        if (!m_reads)
+            return 0;
+
         const auto value = m_reads->lvar(definition.field.code, slot);
-        m_effects->read(definition.field.code, slot, value);
+
+        if (m_effects)
+            m_effects->read(definition.field.code, slot, value);
+
         return value;
     }
 

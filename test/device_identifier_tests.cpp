@@ -1,71 +1,148 @@
+// A device's persistent name (tet/docs/device-linking.md): its advertisement, and the setup rows that match it.
+#include "bricks/tet/setup_validation.hpp"
 #include "support/recording_hardware.hpp"
+
+#include <algorithm>
 #include <array>
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
+#include <source_location>
 
 namespace tet = bricks::tet;
 
+namespace {
+
+void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
+    if (!condition) {
+        std::cerr << where.file_name() << ':' << where.line() << ": " << message << '\n';
+        std::abort();
+    }
+}
+
 struct Flash {
     esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
+
     tet::test::Node::Storage storage() { return {&journal, &a, &b}; }
 };
 
-int main() {
-    assert(tet::valid_device_identifier("A-01_blue"));
-    assert(tet::valid_device_identifier(""));
+/// The name's alphabet and length.
+void names() {
+    require(tet::valid_device_identifier("A-01_blue") && tet::valid_device_identifier(""), "valid names");
+
     for (const auto* invalid : {"A B", "1234567890123", "A\n", "é", "a/b"})
-        assert(!tet::valid_device_identifier(invalid));
-    Flash root_flash, a_flash, b_flash;
+        require(!tet::valid_device_identifier(invalid), "invalid name refused");
+}
+
+/// One advertisement format, whose identifier is always present and empty for none; a malformed one changes nothing.
+void advertisements() {
+    Flash root_flash, a_flash;
     tet::test::Node root(root_flash.storage(), 1, "root", "", 1470, true, [] { return 1; });
     tet::test::Node a(a_flash.storage(), 2, "rg_box", "router", 1470, false, [] { return 2; });
-    tet::test::Node b(b_flash.storage(), 3, "rg_box", "router", 1470, false, [] { return 3; });
-    a.set_identifier("A");
-    b.set_identifier("A");
-    tet::Setup setup{.name = "round", .revision = 1, .game = "routing", .entries = {}};
-    assert(!root.linkDeviceByIdentifier("A", 0));
     const auto advertise = [&](const auto& source, std::uint64_t now) {
-        // Exercise real encoded discovery through Node::receive, including its airtime demultiplexer.
+        // Real encoded discovery through Node::receive, its airtime demultiplexer included.
         auto& replicator = const_cast<tet::Replicator&>(source.replicator());
         std::array<std::uint8_t, 1470> buffer{};
         const auto frame = replicator.poll(now, buffer);
-        assert(frame && buffer[0] == tet::Replicator::advertise_magic);
-        root.receive(99, std::span(buffer).first(frame->bytes), now);
-        return std::vector<std::uint8_t>(buffer.begin(), buffer.begin() + frame->bytes);
+        require(frame && buffer[0] == tet::Replicator::advertise_magic, "an advertisement");
+        const std::vector<std::uint8_t> bytes(buffer.begin(), buffer.begin() + frame->bytes);
+        root.receive(99, bytes, now);
+        return bytes;
     };
-    const auto v2 = advertise(a, 1000);
-    assert(v2[1] == 2);
-    assert(root.linkDeviceByIdentifier("A", 1000) == 2);
-    assert(root.linkDeviceByIdentifier(setup, "A", {{123, 7}}, 1000) == 2);
-    assert(setup.entries.size() == 1 && setup.find(2)->values[0].value == 7);
+
+    const auto none = advertise(a, 1000);
+    require(root.replicator()._peers.at(2).identifier.empty(), "no name advertised");
+
+    a.set_identifier("A");
+    const auto named = advertise(a, 2000);
+    require(none[1] == named[1] && named.size() == none.size() + 1, "one version, the name a str8 in both");
+    require(root.replicator()._peers.at(2).identifier == "A", "the name heard");
+
+    root.receive(2, std::span(none).first(none.size() - 1), 3000);
+    require(root.replicator()._peers.at(2).identifier == "A" && root.replicator()._peers.at(2).heard_ms == 2000,
+            "a truncated advertisement is ignored");
+
     bool refused = false;
-    try { root.linkDeviceByIdentifier(setup, "A", {}, 1000); } catch (const std::runtime_error&) { refused = true; }
-    assert(refused && setup.entries.size() == 1);
-    assert(root.linkDeviceByIdentifier("A", 31'000) == 2);
-    assert(!root.linkDeviceByIdentifier("A", 31'001));
-    refused = false;
-    try { root.linkDeviceByIdentifier(setup, "missing", {}, 1000); } catch (const std::runtime_error&) { refused = true; }
-    assert(refused && setup.entries.size() == 1);
-    advertise(b, 2000);
-    refused = false;
-    try { root.linkDeviceByIdentifier("A", 2000); } catch (const std::runtime_error&) { refused = true; }
-    assert(refused);
-    b.set_identifier("B");
-    advertise(b, 2100);
-    assert(root.linkDeviceByIdentifier("A", 2100) == 2);
-    assert(root.linkDeviceByIdentifier("B", 2100) == 3);
-    // Truncated/malformed discovery must not overwrite previously accepted aliases.
-    root.receive(2, std::span(v2).first(v2.size() - 1), 3000);
-    assert(root.linkDeviceByIdentifier("A", 31'001) == std::nullopt);
-    a.set_identifier("");
-    const auto v1 = advertise(a, 3100);
-    assert(v1[1] == 1 && !root.linkDeviceByIdentifier("A", 3100));
-    assert(root.replicator()._peers.at(2).identifier.empty());
-    root.set_identifier("Base");
-    assert(root.linkDeviceByIdentifier("Base", 4000) == 1);
-    b.set_identifier("Base");
-    advertise(b, 4100);
-    refused = false;
-    try { root.linkDeviceByIdentifier("Base", 4100); } catch (const std::runtime_error&) { refused = true; }
-    assert(refused); // Local device also participates in ambiguity detection.
-    std::cout << "device identifier discovery/linking tests passed\n";
+
+    try {
+        a.set_identifier("no spaces");
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+
+    require(refused, "an invalid name is refused");
+}
+
+/// A device's row: one naming its MAC, else one naming its persistent name; the rows round-trip and are checked.
+void rows() {
+    using Row = tet::Setup::Row;
+    using Code = tet::SetupProblem::Code;
+    tet::Setup setup{
+        .name = "round",
+        .revision = 1,
+        .game = "routing",
+        .info = {{.key = 9, .value = 2}},
+        .rows = {{.match = Row::name_match, .name = "B", .class_name = "factory"},
+                 {.match = Row::mac_match, .id = 3, .values = {{.key = 7, .value = 1}}},
+                 {.match = Row::uid_match, .id = 0x0411'2233'4455, .class_name = "truck"},
+                 {.match = Row::colour_match | Row::marking_match, .colour = 2, .marking = 9, .class_name = "truck"}}};
+    require(tet::decode_setup(tet::encode(setup)) == setup, "rows and game info round-trip");
+    require(setup.device_row(3, "B") == 1, "a MAC row before a name row");
+    require(setup.device_row(4, "B") == 0 && !setup.device_row(4, "") && !setup.device_row(4, "C"), "by name");
+
+    const auto codes = [](const tet::Setup& setup) {
+        std::vector<Code> out;
+
+        for (const auto& problem : tet::validate_setup(tet::PackageIndex{}, setup, nullptr, ""))
+            out.push_back(problem.code);
+
+        return out;
+    };
+    auto twice = setup;
+    twice.info.clear();
+    twice.rows.resize(2);
+    twice.rows[0].class_name.clear();
+    twice.rows[1] = {.match = Row::name_match, .name = "B"};
+    bool refused = false;
+
+    try {
+        tet::decode_setup(tet::encode(twice));
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused, "a name listed twice is never decoded");
+
+    twice.rows[1] = {.match = Row::name_match | Row::mac_match, .id = 4, .name = "C"};
+    require(codes(twice) == std::vector{Code::Row}, "a row matches by one device identifier");
+
+    twice.rows[1] = {.match = Row::name_match, .name = "no spaces"};
+    require(codes(twice) == std::vector{Code::Row}, "a name in the name alphabet");
+
+    // A row's values and the game's are each at most 64, but a device resolves at most 64 of them together.
+    auto many = setup;
+    many.rows.resize(1);
+    many.rows[0] = {.match = Row::mac_match, .id = 3};
+    many.info.clear();
+
+    for (std::uint32_t key = 1; key <= 40; ++key)
+        many.rows[0].values.push_back({.key = key, .value = 0});
+
+    for (std::uint32_t key = 41; key <= 64; ++key)
+        many.info.push_back({.key = key, .value = 0});
+
+    const auto counted = [&](const tet::Setup& setup) {
+        return std::ranges::count(codes(setup), Code::Row);
+    };
+    require(counted(many) == 0, "64 setup values together resolve");
+    many.info.push_back({.key = 65, .value = 0});
+    require(counted(many) == 1, "65 setup values together are refused");
+}
+
+} // namespace
+
+int main() {
+    names();
+    advertisements();
+    rows();
+    std::cout << "device identifier tests passed\n";
 }

@@ -115,8 +115,8 @@ std::vector<std::uint8_t> listing(std::uint64_t run) {
     return tet::encode(tet::MembersPacket{.run = static_cast<std::uint32_t>(run), .members = {{.id = player_mac}}});
 }
 
-tet::Setup lineup(const std::string& game, std::uint32_t revision, std::vector<tet::Setup::Entry> entries) {
-    return {.name = "lineup", .revision = revision, .game = game, .entries = std::move(entries)};
+tet::Setup lineup(const std::string& game, std::uint32_t revision, std::vector<tet::Setup::Row> rows) {
+    return {.name = "lineup", .revision = revision, .game = game, .rows = std::move(rows)};
 }
 
 bool wants(const std::vector<std::vector<std::uint8_t>>& sent, std::uint64_t id) {
@@ -187,8 +187,8 @@ void invalid_assignments_do_not_run(const Packages& packages) {
                            const std::string& device_type, const std::string& problem) {
         Resident resident(player_mac, device_type, class_name);
         resident.put(packages.partial);
-        const auto setup =
-            resident.put(tet::encode(lineup(packages.partial_name, 1, {{.mac = player_mac, .values = values}})));
+        const auto setup = resident.put(tet::encode(lineup(
+            packages.partial_name, 1, {{.match = tet::Setup::Row::mac_match, .id = player_mac, .values = values}})));
         const auto session =
             resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
         resident.follow(1, session, 1, 0, false);
@@ -205,7 +205,7 @@ void invalid_assignments_do_not_run(const Packages& packages) {
 
     check("ghost", {}, "generic", "unknown class ghost");
     check("player", {}, "door", "class player has no device adapter for door");
-    check("player", {{.key = 9, .value = 1}}, "generic", "class player does not use setup key 9");
+    check("player", {{.key = 9, .value = 1}}, "generic", "class player does not take setup key 9 from its row");
 }
 
 void missing_objects_are_retried(const Packages& packages) {
@@ -346,9 +346,10 @@ void the_root_validates_setups(const Packages& packages) {
                 "invalid setup: device 000000000021: unknown class ghost",
             "a root declaring an unknown class is refused");
     require(refusal([&] {
-                root.library().put(
-                    tet::encode(lineup(packages.partial_name, 3, {{.mac = player_mac}, {.mac = player_mac}})));
-            }) == "device listed twice in a setup",
+                root.library().put(tet::encode(lineup(packages.partial_name, 3,
+                                                      {{.match = tet::Setup::Row::mac_match, .id = player_mac},
+                                                       {.match = tet::Setup::Row::mac_match, .id = player_mac}})));
+            }) == "identifier listed twice in a setup",
             "a setup listing a device twice is never stored");
     require(root.library().items().size() == items + 1, "a refused setup creates no session");
 
