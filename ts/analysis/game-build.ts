@@ -1,7 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import type ts from "typescript";
 import { bundleAdapters } from "./adapter-bundle.js";
+import { runDefinition, type Definition } from "./definition.js";
 import { compileGame, type BuildOptions, type CompileResult } from "./game-compiler.js";
 import { loadProject } from "./project.js";
 
@@ -31,7 +34,7 @@ export async function buildGame(project: string, outDir: string, options: BuildO
     resolved.package = { ...options.package, adapters };
   }
   const { artifacts, runtimePackage: _, ...result } = await compileGame(program, resolved,
-    { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), bundleAdapters }, compilerDiagnostics);
+    { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), build, bundleAdapters }, compilerDiagnostics);
   const files: string[] = [];
   if (artifacts) {
     const output = resolve(outDir);
@@ -42,4 +45,9 @@ export async function buildGame(project: string, outDir: string, options: BuildO
     }
   }
   return { ...result, files };
+}
+
+/** Runs a type-checked program's game definition with Node's esbuild (tests read its classes with readDeviceClasses). */
+export function runGameDefinition(program: ts.Program, authoring: readonly string[] = authoringFiles): Promise<Definition> {
+  return runDefinition(program, authoring, build);
 }

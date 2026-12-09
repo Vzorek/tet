@@ -2,13 +2,13 @@ import { fieldWidth, formatLayout, layoutOf, targetWidth } from "./layout.js";
 import ts from "typescript";
 import type { Expr, VerificationQuery, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
-import { expressions, type Literal } from "./expressions.js";
 import { capacityProblems, encodeRuntimePackage, type DeviceTypeSettings, type RuntimePackage } from "./runtime-package.js";
 import { adapterTables, type AdapterBundleOptions, type AdapterEntry, type AdapterTables, type BundledAdapter } from "./adapter-core.js";
 import { resolve } from "./virtual-path.js";
 import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { readDeviceClasses } from "./device-class.js";
+import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinition, type Bundler, type Definition, type Expr as Given } from "./definition.js";
 import { deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
@@ -43,6 +43,8 @@ export interface GameCompilerHost {
   authoringFiles: readonly string[];
   /** The package name when BuildOptions names none: the project's directory name on the filesystem. */
   defaultPackageName: string;
+  /** esbuild's `build`, which bundles the game's definition to run it (definition.ts). */
+  build: Bundler;
   /** Bundles, lowers and probes the device adapters (adapter-core.ts `bundleAdapters` with the host's platform). */
   bundleAdapters(entries: readonly AdapterEntry[], classes: readonly AdapterTables[],
     options: AdapterBundleOptions): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }>;
@@ -103,8 +105,9 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
 }
 
 /**
- * Compiles a type-checked game program into a runtime package in memory: each class's JS, its adapters and
- * `package.bin` (tet/docs/game-build.md). Uses no Node API, so the filesystem build and Studio share it.
+ * Compiles a type-checked game program into a runtime package in memory: runs its definition, then builds each class's
+ * JS, its adapters and `package.bin` from what the definition built (tet/docs/game-build.md). Uses no Node API, so the
+ * filesystem build and Studio share it.
  */
 export async function compileGame(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
   compilerDiagnostics: readonly ts.Diagnostic[] = []): Promise<CompileResult> {
@@ -114,12 +117,15 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   let game: Game | undefined;
   let classes: Game[] | undefined;
   try {
-    classes = readDeviceClasses(program, authoringFiles, diagnostics,
+    const definition = await runDefinition(program, authoringFiles, host.build);
+    classes = readDeviceClasses(definition, diagnostics,
       { setupKeyHash: options.setupKeyHash, allowPause: options.package?.allowPause });
-    if (!classes) game = await readGame(program, options, authoringFiles, diagnostics);
+    if (!classes) game = await readGame(definition, options, diagnostics);
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
-    diagnostics.push(diagnostic(error.node, error.code, error.message));
+    diagnostics.push({ ...diagnostic(error.node, error.code, error.message), ...error.related.length ? {
+      relatedInformation: error.related.map(node => ({ ...diagnostic(node, error.code, callerMessage), category: ts.DiagnosticCategory.Message })),
+    } : {} });
     return { diagnostics };
   }
   if (diagnostics.some(isError)) return { diagnostics };
@@ -307,128 +313,103 @@ export function requiredRoot(games: readonly Game[]): "partial" | "full" {
   return games.every(g => g.classInfo && g.requiredRoot === "partial") ? "partial" : "full";
 }
 
-async function readGame(program: ts.Program, options: BuildOptions, authoringFiles: readonly string[],
-  diagnostics: ts.Diagnostic[]): Promise<Game> {
-  const checker = program.getTypeChecker();
-  const sources = program.getSourceFiles().filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source));
-  const expr = expressions(checker, sources, { rejectDuplicateProperties: true });
-  const factories = new Set<ts.Symbol>();
-  for (const candidate of authoringFiles) {
-    const file = program.getSourceFile(candidate);
-    const module = file && checker.getSymbolAtLocation(file);
-    const factory = module && checker.getExportsOfModule(module).find(symbol => symbol.name === "defineGame");
-    if (factory) factories.add(factory.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(factory) : factory);
-  }
-
-  function isFactory(call: ts.CallExpression): boolean {
-    const symbol = expr.referenceSymbol(expr.resolve(call.expression));
-    return symbol !== undefined && factories.has(symbol);
-  }
-
-  expr.scanEscapes(isFactory);
-  const entryFiles = new Set(program.getRootFileNames().map(file => resolve(file)));
-  const entries = sources.filter(source => entryFiles.has(resolve(source.fileName)));
-  const definitions: ts.CallExpression[] = [];
-  for (const source of entries) {
-    for (const statement of source.statements) {
-      if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
-      const call = expr.resolve(statement.expression);
-      if (ts.isCallExpression(call) && isFactory(call)) definitions.push(call);
-    }
-  }
+/** A legacy single-object game: the default export of `defineGame(definition)`, read as plain data. */
+async function readGame(source: Definition, options: BuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
+  const definitions = source.roots.flatMap(root => callIn(root.exports.default, "defineGame") ?? []);
   if (definitions.length !== 1) {
-    const source = definitions[1] ?? entries[0] ?? sources[0];
-    if (!source) throw new Error("The project has no TypeScript game source.");
-    throw new InvalidDefinition(source, "The project must default-export one statically resolved framework defineGame declaration.");
+    const at = definitions[1] ? source.node(definitions[1]) : source.roots[0]?.file;
+    if (!at) throw new Error("The project has no TypeScript game source.");
+    throw new InvalidDefinition(at, "The project must default-export one statically resolved framework defineGame declaration.");
   }
   const definition = definitions[0];
-  const root = properties(definition.arguments[0], "game definition");
-  assertKeys(root, ["fields", "targets", "predicates", "operations"], definition);
+  const node = (expr: Given | undefined) => source.node(expr?.at ?? definition);
+  const root = properties(argOf(definition, 0), "game definition");
+  assertKeys(root, ["fields", "targets", "predicates", "operations"]);
 
-  function properties(node: ts.Expression | undefined, label: string): Map<string, ts.Expression> {
-    const entries = node && expr.properties(node);
-    if (!entries) throw new InvalidDefinition(node ?? definition, `The ${label} must be a static object with distinct keys.`);
+  function properties(expr: Given | undefined, label: string): Map<string, Given> {
+    const entries = entriesOf(expr);
+    if (!entries) throw new InvalidDefinition(node(expr), `The ${label} must be a static object with distinct keys.`);
     return entries;
   }
 
-  function assertKeys(entries: ReadonlyMap<string, ts.Expression>, keys: readonly string[], fallback: ts.Node): void {
-    for (const [key, node] of entries) {
-      if (!keys.includes(key)) throw new InvalidDefinition(node ?? fallback, `Unsupported defineGame property "${key}".`);
+  function assertKeys(entries: ReadonlyMap<string, Given>, keys: readonly string[]): void {
+    for (const [key, expr] of entries) {
+      if (!keys.includes(key)) throw new InvalidDefinition(node(expr), `Unsupported defineGame property "${key}".`);
     }
   }
 
-  function requireValue(node: ts.Expression | undefined, label: string): Literal {
-    const value = node && expr.literal(node);
-    if (value === undefined) throw new InvalidDefinition(node ?? definition, `The ${label} must be literal data.`);
+  function requireValue(expr: Given | undefined, label: string): unknown {
+    const value = literalOf(expr);
+    if (value === undefined) throw new InvalidDefinition(node(expr), `The ${label} must be literal data.`);
     return value;
   }
 
-  function u32(node: ts.Expression | undefined, label: string, min = 0): number {
-    const value = requireValue(node, label);
+  function u32(expr: Given | undefined, label: string, min = 0): number {
+    const value = requireValue(expr, label);
     if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > maxU32) {
-      throw new InvalidDefinition(node ?? definition, `The ${label} must be an unsigned 32-bit integer of at least ${min}.`);
+      throw new InvalidDefinition(node(expr), `The ${label} must be an unsigned 32-bit integer of at least ${min}.`);
     }
     return value;
   }
 
-  function named(entries: Map<string, ts.Expression>, category: string): [string, ts.Expression][] {
-    if (entries.size > maxTableSize) throw new InvalidDefinition(definition, `At most ${maxTableSize} ${category} can be declared.`);
+  function named(entries: Map<string, Given>, category: string): [string, Given][] {
+    if (entries.size > maxTableSize) throw new InvalidDefinition(source.node(definition), `At most ${maxTableSize} ${category} can be declared.`);
     return [...entries.keys()].sort().map(name => {
-      const node = entries.get(name)!;
+      const expr = entries.get(name)!;
       if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) || name.includes("__")) {
-        throw new InvalidDefinition(node, `Invalid identifier "${name}" in the ${category} table.`);
+        throw new InvalidDefinition(node(expr), `Invalid identifier "${name}" in the ${category} table.`);
       }
-      return [name, node];
+      return [name, expr];
     });
   }
 
-  function code(node: ts.Expression | undefined, table: readonly { name: string }[], label: string): number {
-    const value = requireValue(node, label);
+  function code(expr: Given | undefined, table: readonly { name: string }[], label: string): number {
+    const value = requireValue(expr, label);
     const index = table.findIndex(entry => entry.name === value);
-    if (index < 0) throw new InvalidDefinition(node ?? definition, `Unknown ${label}: ${String(value)}.`);
+    if (index < 0) throw new InvalidDefinition(node(expr), `Unknown ${label}: ${String(value)}.`);
     return index + 1;
   }
 
   const fields = named(properties(root.get("fields"), "field table"), "fields")
     .map(([name, value]) => ({ name, value: u32(value, `initial value of ${name}`) }));
-  const targets = named(properties(root.get("targets"), "target table"), "targets").map(([name, node]): Target => {
-    const kind = requireValue(node, "target kind");
-    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node, "defineGame targets are flags and counters.");
+  const targets = named(properties(root.get("targets"), "target table"), "targets").map(([name, expr]): Target => {
+    const kind = requireValue(expr, "target kind");
+    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node(expr), "defineGame targets are flags and counters.");
     return { name, kind };
   });
-  const predicates = named(properties(root.get("predicates"), "predicate table"), "predicates").map(([name, node]): Predicate => {
-    const fieldsOfPredicate = properties(node, "predicate");
-    assertKeys(fieldsOfPredicate, ["source", "name", "atLeast"], node);
+  const predicates = named(properties(root.get("predicates"), "predicate table"), "predicates").map(([name, expr]): Predicate => {
+    const fieldsOfPredicate = properties(expr, "predicate");
+    assertKeys(fieldsOfPredicate, ["source", "name", "atLeast"]);
     const source = requireValue(fieldsOfPredicate.get("source"), "predicate source");
-    if (source !== "field" && source !== "target") throw new InvalidDefinition(node, "Predicate source must be a field or target.");
+    if (source !== "field" && source !== "target") throw new InvalidDefinition(node(expr), "Predicate source must be a field or target.");
     const sourceCode = code(fieldsOfPredicate.get("name"), source === "field" ? fields : targets, source);
     const value = u32(fieldsOfPredicate.get("atLeast"), "predicate threshold", source === "target" ? 1 : 0);
     if (source === "target" && targets[sourceCode - 1].kind === "flag" && value !== 1) {
-      throw new InvalidDefinition(node, "A flag threshold must be 1.");
+      throw new InvalidDefinition(node(expr), "A flag threshold must be 1.");
     }
     return { name, source, code: sourceCode, value };
   });
   const operations: Operation[] = [];
 
-  function actions(node: ts.Expression | undefined, label: string): Action[] {
-    if (!node) return [];
-    const array = expr.resolve(node);
-    if (!ts.isArrayLiteralExpression(array) || array.elements.length > maxActions) {
-      throw new InvalidDefinition(node, `The ${label} must be an array of at most ${maxActions} literal actions.`);
+  function actions(expr: Given | undefined, label: string): Action[] {
+    if (!expr) return [];
+    const array = itemsOf(expr);
+    if (!array || array.length > maxActions) {
+      throw new InvalidDefinition(node(expr), `The ${label} must be an array of at most ${maxActions} literal actions.`);
     }
-    return array.elements.map(element => {
+    return array.map(element => {
       const action = properties(element, "field update");
-      assertKeys(action, ["field", "kind", "value"], element);
+      assertKeys(action, ["field", "kind", "value"]);
       const field = code(action.get("field"), fields, "field");
       const kind = requireValue(action.get("kind"), "update kind");
-      if (kind !== "add" && kind !== "subtract") throw new InvalidDefinition(element, "Unsupported field update.");
+      if (kind !== "add" && kind !== "subtract") throw new InvalidDefinition(node(element), "Unsupported field update.");
       return { code: field, kind, value: u32(action.get("value"), "update amount") };
     });
   }
 
-  for (const [name, node] of named(properties(root.get("operations"), "operation table"), "operations")) {
-    const fieldsOfOperation = properties(node, "operation");
-    assertKeys(fieldsOfOperation, ["predicate", "apply", "reconcile", "contribution", "requiresStable", "verification"], node);
+  for (const [name, expr] of named(properties(root.get("operations"), "operation table"), "operations")) {
+    const fieldsOfOperation = properties(expr, "operation");
+    assertKeys(fieldsOfOperation, ["predicate", "apply", "reconcile", "contribution", "requiresStable", "verification"]);
     const predicateName = fieldsOfOperation.get("predicate");
     const predicate = predicateName ? code(predicateName, predicates, "predicate") : 0;
     const guard = predicates[predicate - 1];
@@ -436,17 +417,17 @@ async function readGame(program: ts.Program, options: BuildOptions, authoringFil
     const reconcile = actions(fieldsOfOperation.get("reconcile"), "reconcile list");
     const requiredNode = fieldsOfOperation.get("requiresStable");
     const required = requiredNode ? requireValue(requiredNode, "stability requirement") : false;
-    if (typeof required !== "boolean") throw new InvalidDefinition(requiredNode ?? node, "requiresStable must be boolean.");
+    if (typeof required !== "boolean") throw new InvalidDefinition(node(requiredNode ?? expr), "requiresStable must be boolean.");
 
     const contributionNode = fieldsOfOperation.get("contribution");
     let contribution: Contribution | undefined;
     if (contributionNode) {
       const data = properties(contributionNode, "permanent contribution");
-      assertKeys(data, ["target", "value"], contributionNode);
+      assertKeys(data, ["target", "value"]);
       const target = code(data.get("target"), targets, "target");
       const value = u32(data.get("value"), "contribution amount", 1);
       if (targets[target - 1].kind === "flag" && value !== 1) {
-        throw new InvalidDefinition(contributionNode, "A flag contribution must be 1.");
+        throw new InvalidDefinition(node(contributionNode), "A flag contribution must be 1.");
       }
       contribution = { code: target, value };
     }
@@ -454,31 +435,31 @@ async function readGame(program: ts.Program, options: BuildOptions, authoringFil
     const stableByConstruction = contribution !== undefined && guard?.source !== "field" && !apply.length && !reconcile.length;
     if ((required || contribution) && !stableByConstruction) {
       const path = guard ? `${name} -> ${guard.name}` : name;
-      diagnostics.push(diagnostic(node, 1001,
+      diagnostics.push(diagnostic(node(expr), 1001,
         `${path}: No permanent contribution is established by this operation's guard and updates.`));
     }
     if (!required && !contribution && guard?.source === "field") {
-      diagnostics.push(diagnostic(node, 1001,
+      diagnostics.push(diagnostic(node(expr), 1001,
         `${name} -> ${guard.name}: A concurrent operation may invalidate this mutable field predicate before replay.`,
         false));
     }
     if (!contribution && guard?.source === "target") {
-      diagnostics.push(diagnostic(predicateName ?? node, 1003,
+      diagnostics.push(diagnostic(node(predicateName ?? expr), 1003,
         `${name}: A ledger guard requires a permanent contribution in a defineGame game.`));
     }
 
     const verification = fieldsOfOperation.get("verification");
     if (verification) {
-      const raw = expr.literal(verification);
+      const raw = literalOf(verification);
       const queries = raw === undefined ? [undefined] : Array.isArray(raw) ? raw : [raw];
       for (const query of queries) {
         const result = await verifyDefinedGame(query, options.timeoutMs);
         if (result.status === "disproven") {
-          diagnostics.push(diagnostic(verification, 1002,
+          diagnostics.push(diagnostic(node(verification), 1002,
             `${name}: The property is false in the supplied model. Counterexample: ${JSON.stringify(result.counterexample)}`,
             required || contribution !== undefined));
         } else if (result.status === "unknown") {
-          diagnostics.push(diagnostic(verification, 1003, `${name}: The property could not be established in the supplied model. ${result.reason}`,
+          diagnostics.push(diagnostic(node(verification), 1003, `${name}: The property could not be established in the supplied model. ${result.reason}`,
             required || contribution !== undefined));
         }
       }
@@ -488,7 +469,7 @@ async function readGame(program: ts.Program, options: BuildOptions, authoringFil
   return { fields, targets, predicates, operations };
 }
 
-async function verifyDefinedGame(value: Literal | undefined, timeoutMs?: number): Promise<VerificationResult> {
+async function verifyDefinedGame(value: unknown, timeoutMs?: number): Promise<VerificationResult> {
   if (value === undefined || !value || typeof value !== "object" || Array.isArray(value)) {
     return { status: "unknown", reason: "A defineGame proof must be literal model data." };
   }

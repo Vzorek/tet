@@ -45,6 +45,7 @@ npm --prefix studio run test:projects
 npm --prefix studio run test:scenario
 npm --prefix studio run test:deployment-browser
 npm --prefix studio run test:runtime-problems
+npm --prefix studio run test:definition-diagnostics
 ```
 
 `PLAYWRIGHT_MODULE`, `CHROMIUM_PATH` and `STUDIO_URL` select the browser harness.

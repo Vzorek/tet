@@ -16,6 +16,8 @@ export interface BrowserDiagnostic {
   column?: number;
   start?: number;
   length?: number;
+  /** Where else it applies: the calls of the definition's helpers that led to it (tet/docs/game-build.md#running-the-definition). */
+  related?: BrowserDiagnostic[];
 }
 
 export interface BrowserBuildOptions {
@@ -101,7 +103,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     const result = await compileGame(program, {
       timeoutMs: options.timeoutMs, package: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
     }, {
-      authoringFiles: [authoring], defaultPackageName: options.name ?? "browser-game",
+      authoringFiles: [authoring], defaultPackageName: options.name ?? "browser-game", build,
       bundleAdapters: (entries, classes, adapterOptions) => bundleAdapters(entries, classes,
         { ...adapterOptions, compilerHost }, {
           bundle: browserBundle(virtual, build, compilerOptions), probe: options.platform?.probe ?? probeBrowserAdapter,
@@ -128,6 +130,7 @@ function browserDiagnostic(item: ts.Diagnostic): BrowserDiagnostic {
     ...(item.file ? { file: item.file.fileName } : {}),
     ...(position ? { line: position.line + 1, column: position.character + 1 } : {}),
     start: item.start, length: item.length,
+    ...(item.relatedInformation?.length ? { related: item.relatedInformation.map(browserDiagnostic) } : {}),
   };
 }
 

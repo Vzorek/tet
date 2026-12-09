@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { formatLayout, layoutOf } from "../analysis/layout.js";
-import { buildGame } from "../analysis/game-build.js";
+import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
@@ -51,7 +51,7 @@ async function read(source: string): Promise<{ games?: GameModel[]; errors: stri
     if (types.length) return { errors: types };
     const diagnostics: ts.Diagnostic[] = [];
     try {
-      const games = readDeviceClasses(program, [authoring], diagnostics);
+      const games = readDeviceClasses(await runGameDefinition(program, [authoring]), diagnostics);
       return { games, errors: diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
         .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n")) };
     } catch (error) {

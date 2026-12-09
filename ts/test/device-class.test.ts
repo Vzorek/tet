@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readDeviceClasses } from "../analysis/device-class.js";
+import { runGameDefinition } from "../analysis/game-build.js";
 import { InvalidDefinition } from "../analysis/game-model.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
@@ -21,7 +22,7 @@ async function lower(source: string) {
     });
     const errors = ts.getPreEmitDiagnostics(program);
     assert.deepEqual(errors.map(error => ts.flattenDiagnosticMessageText(error.messageText, "\n")), []);
-    const classes = readDeviceClasses(program, [authoring], []);
+    const classes = readDeviceClasses(await runGameDefinition(program, [authoring]), []);
     assert.ok(classes);
     return classes;
   } finally {
@@ -131,4 +132,30 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
       return true;
     });
   }
+});
+
+// The library a definition runs against implements every value authoring.d.ts declares (tet/docs/game-build.md#running-the-definition).
+test("the authoring library implements every value of authoring.d.ts", async () => {
+  const { createAuthoring } = await import("../analysis/authoring.js");
+  const { api } = createAuthoring();
+  const file = ts.createSourceFile(authoring, await readFile(authoring, "utf8"), ts.ScriptTarget.ES2022, true);
+  const missing: string[] = [];
+  const exported = (node: ts.Node) => ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Export;
+  const check = (statements: readonly ts.Statement[], owner: Record<string, unknown> | undefined, prefix: string, all: boolean) => {
+    for (const statement of statements) {
+      if (!all && !exported(statement)) continue;
+      const names = ts.isVariableStatement(statement) ? statement.declarationList.declarations.map(item => item.name.getText(file))
+        : (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isModuleDeclaration(statement)) && statement.name
+          ? [statement.name.getText(file)] : [];
+      for (const name of names) {
+        const value = owner?.[name];
+        if (value === undefined) missing.push(prefix + name);
+        if (ts.isModuleDeclaration(statement) && statement.body && ts.isModuleBlock(statement.body)) {
+          check(statement.body.statements, value as Record<string, unknown> | undefined, `${prefix}${name}.`, true);
+        }
+      }
+    }
+  };
+  check(file.statements, api, "", false);
+  assert.deepEqual(missing, []);
 });

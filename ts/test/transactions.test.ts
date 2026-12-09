@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildGame } from "../analysis/game-build.js";
+import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems, partialFrames } from "../analysis/partial-frames.js";
@@ -74,7 +74,7 @@ async function read(source: string): Promise<{ games?: GameModel[]; errors: stri
     if (types.length) return { errors: types };
     const diagnostics: ts.Diagnostic[] = [];
     try {
-      const games = readDeviceClasses(program, [authoring], diagnostics);
+      const games = readDeviceClasses(await runGameDefinition(program, [authoring]), diagnostics);
       const errors = diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
         .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
       return { games, errors };
@@ -204,7 +204,7 @@ ghost.registerEvent("scare", victim, present(victim), haunt.start(victim));`));
 test("the build refuses transactions outside the rules", async () => {
   // Some are refused by the declarations' types already, before the analyzer.
   const cases: [string, RegExp][] = [
-    [`transaction("x", { initiator: pack, responder: charger, onPart: "loss" });`, /top-level const/],
+    [`transaction("x", { initiator: pack, responder: charger, onPart: "loss" });`, /moves nothing/],
     [sale("", `onPart: 1 as unknown as "loss"`), /onPart: "loss" or "doubling"/],
     [sale("", `giveUpAfter: seconds(5)`).replace(`giveUpAfter`, `onPart: "loss" as "loss", giveUpAfter`).replace("seconds(5)", "500"),
       /giveUpAfter must be from 1000 through 3600000 ms/],

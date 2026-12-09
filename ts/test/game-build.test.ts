@@ -86,22 +86,23 @@ test("builds the partitioned combat game with lethal reconciliation and mutable 
   }
 });
 
-test("rejects dynamic or duplicate defineGame definitions without writing output", async () => {
+test("rejects definitions that do not run or give no literal data, without writing output", async () => {
   await scenario(async build => {
     const dynamic = await build(`
       declare function executeGameCode(): number;
       const resources = executeGameCode();
       export default define({ fields: { resources }, targets: {}, predicates: {}, operations: {} });
     `);
-    assert.match(diagnostics(dynamic.result), /game\.ts\(.*error GAME1003: .*must be literal data/);
+    // The build runs the definition, and a declared function that does not exist fails it where it is called.
+    assert.match(diagnostics(dynamic.result), /game\.ts\(4,25\): error GAME1003: Running the game definition failed: executeGameCode is not defined/);
     assert.deepEqual(await readdir(dynamic.generated), []);
 
-    const duplicates = await build(`
-      const shared = { duplicate: { apply: [] } };
-      export default define({ fields: {}, targets: {}, predicates: {}, operations: { ...shared, duplicate: {} } });
+    const opaque = await build(`
+      const resources = new Map() as unknown as number;
+      export default define({ fields: { resources }, targets: {}, predicates: {}, operations: {} });
     `);
-    assert.match(diagnostics(duplicates.result), /error GAME1003: The operation table .* distinct keys/);
-    assert.deepEqual(await readdir(duplicates.generated), []);
+    assert.match(diagnostics(opaque.result), /game\.ts\(.*error GAME1003: .*must be literal data/);
+    assert.deepEqual(await readdir(opaque.generated), []);
   });
 });
 
@@ -179,7 +180,6 @@ test("capture validation rejects unbound, dynamic, duplicate and oversized draws
       randomClass(randomMap, 'rolls.loot.at(3)'),
       randomClass(randomMap, 'rolls.loot.at(-1)'),
       randomClass(randomMap, 'rolls.loot.at(Math.random())'),
-      randomClass('{ ...{ damage: random.u32(1, 2) }, damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }'),
       randomClass(randomMap, 'foreign.damage', 'rolls', `const foreign = random.capture(${randomMap});`),
       randomClass(randomMap, 'rolls.damage', 'foreign', `const foreign = random.capture(${randomMap});`),
       randomClass(randomMap, '(Math.random() as unknown as typeof rolls.damage)'),
@@ -200,8 +200,6 @@ test("device class rejects forged stable actions and dynamic registrations", asy
       `const p = new DeviceClass("p", object({health: local.number(100)}));
        p.registerEvent("bad", p.state.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
        export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
-      `const p = new DeviceClass("p", object({flag: global.Flag()}));
-       if (true) p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
       `const p = new DeviceClass("p", object({flag: global.Flag()}));
        p.registerEvent("bad", p.state.flag.raise()); p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
     ]) {

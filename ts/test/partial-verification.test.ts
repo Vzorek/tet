@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { buildGame, type BuildResult } from "../analysis/game-build.js";
+import { buildGame, runGameDefinition, type BuildResult } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
 import { verifyScopedPackage, type ScopedOperationVerification } from "../analysis/scoped-verification.js";
 
@@ -272,7 +272,7 @@ async function modelOf(source: string): Promise<GameModel[]> {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     const { program } = loadProject(join(dir, "tsconfig.json"));
-    const games = readDeviceClasses(program!, [fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url))], []);
+    const games = readDeviceClasses(await runGameDefinition(program!, [fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url))]), []);
     assert.ok(games);
     return games;
   } finally { await rm(dir, { recursive: true, force: true }); }

@@ -9,7 +9,6 @@ const reflectMutators = new Set(["defineProperty", "deleteProperty", "set", "set
 export function expressions(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  { rejectDuplicateProperties = false } = {},
 ) {
   const written = new Set<ts.Expression>();
   function mutableArray(node: ts.Expression): boolean {
@@ -119,7 +118,6 @@ export function expressions(
         const entries = objectProperties(resolve(property.expression, respectWrites, active), active, respectWrites);
         if (!entries) return;
         for (const [name, value] of entries) {
-          if (rejectDuplicateProperties && result.has(name)) return;
           result.set(name, value);
         }
         continue;
@@ -128,7 +126,7 @@ export function expressions(
       const name = property.name;
       const key = ts.isIdentifier(name) ? name.text : ts.isComputedPropertyName(name)
         ? staticKey(resolve(name.expression, respectWrites, active)) : staticKey(name);
-      if (key === undefined || key === "__proto__" || (rejectDuplicateProperties && result.has(key))) return;
+      if (key === undefined || key === "__proto__") return;
       result.set(key, ts.isPropertyAssignment(property) ? property.initializer : property.name);
     }
     return result;

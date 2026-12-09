@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { frameProblems, partialFrames, varintBytes } from "../analysis/partial-frames.js";
-import { buildGame } from "../analysis/game-build.js";
+import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
 import { timelineBudget, timelineShare } from "../analysis/timeline-budget.js";
 import { formatDiagnostic, loadProject } from "../analysis/project.js";
@@ -49,7 +49,7 @@ async function model(source: string): Promise<GameModel[]> {
     assert.deepEqual(diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n")), []);
     const out: ts.Diagnostic[] = [];
-    const games = readDeviceClasses(program!, [authoring], out);
+    const games = readDeviceClasses(await runGameDefinition(program!, [authoring]), out);
     assert.ok(games);
     return games;
   });
