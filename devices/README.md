@@ -11,6 +11,7 @@ way: [devices](../docs/devices.md).
 | Device type | Folder | What it is |
 | --- | --- | --- |
 | `semaphore` | [`semaphore/`](semaphore/) | ESP32-C3 bench console: ESP-NOW radio, line console over USB Serial/JTAG, a partial root or a resident |
+| `rg_box` | [`rg_box/`](rg_box/) | Original routing-system ESP32 box: 320×240 display, touch buttons, MFRC522 reader, DAC speaker and UART console; a partial root or resident ([interaction layer](../docs/rg-box.md)) |
 | `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
 
 Planned (not built): `linux` (a Raspberry Pi Zero or other Linux host as a full
@@ -40,3 +41,14 @@ benchd lease soc=esp32s3 psram=octal --ttl 20m \
 `root_bench_test.py` is the one-board run of an s3-root as a full root
 ([devices](../docs/devices.md#s3-root)); the package dirs are the output of
 `game-build-cli.js --project games/<game>/tsconfig.json`.
+
+## rg_box
+
+```sh
+source "$IDF_PATH/export.sh"
+idf.py -C tet/devices/rg_box -B /tmp/rg-box-build build
+```
+
+See [RG box display and input](../docs/rg-box.md) for the screen format,
+adapter example, native status bar, game-owned main/popup panels, pin mapping, reader workflows,
+audio cues and hardware validation limits.

@@ -169,6 +169,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/routing-game/game.ts ../ts/games/routing-game/organizer-generic.ts
             ../ts/games/routing-game/router-generic.ts ../ts/games/routing-game/truck-generic.ts
+            ../ts/games/routing-game/router-rg-box.ts ../devices/rg_box/screen.js ../devices/rg_box/screen.d.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -479,6 +480,12 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME routing_game_schwi_tests COMMAND routing_game_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(routing_game_schwi_tests PROPERTIES TIMEOUT 900)
 
+    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (tet/docs/rg-box.md).
+    add_executable(routing_game_rg_box_tests routing_game_rg_box_tests.cpp)
+    add_dependencies(routing_game_rg_box_tests bayou_js_packages)
+    target_link_libraries(routing_game_rg_box_tests PRIVATE tet_runtime)
+    add_test(NAME routing_game_rg_box_tests COMMAND routing_game_rg_box_tests ${BAYOU_JS_DIR})
+
     # Ticks and physical state through Node over the Schwi radio, on the partial-packs example.
     add_executable(partial_packs_schwi_tests partial_packs_schwi_tests.cpp)
     add_dependencies(partial_packs_schwi_tests bayou_js_packages)
@@ -593,3 +600,40 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_link_libraries(library_tests PRIVATE tet_runtime)
     add_test(NAME library_tests COMMAND library_tests)
 endif()
+
+# Device interaction transitions do not need a JS engine or panel hardware.
+add_executable(rg_box_interaction_tests rg_box_interaction_tests.cpp)
+add_test(NAME rg_box_interaction_tests COMMAND rg_box_interaction_tests)
+
+# Screen decoding uses the same cJSON as firmware. Configure rg_box once to fetch it,
+# or supply -DRG_BOX_CJSON_DIR=<cJSON source dir> for this optional host target.
+set(RG_BOX_CJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/managed_components/espressif__cjson/cJSON"
+    CACHE PATH "cJSON source directory for rg_box screen decoding tests")
+if(EXISTS "${RG_BOX_CJSON_DIR}/cJSON.c")
+    enable_language(C)
+    add_library(rg_box_cjson STATIC "${RG_BOX_CJSON_DIR}/cJSON.c")
+    target_include_directories(rg_box_cjson PUBLIC "${RG_BOX_CJSON_DIR}")
+    target_compile_definitions(rg_box_cjson PRIVATE CJSON_NESTING_LIMIT=16)
+    add_executable(rg_box_screen_tests rg_box_screen_tests.cpp)
+    target_link_libraries(rg_box_screen_tests PRIVATE rg_box_cjson)
+    add_test(NAME rg_box_screen_tests COMMAND rg_box_screen_tests)
+endif()
+
+add_executable(rg_box_hardware_tests rg_box_hardware_tests.cpp)
+add_test(NAME rg_box_hardware_tests COMMAND rg_box_hardware_tests ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME rg_box_audio_tests COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rg_box_audio_tests.py ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
+
+add_executable(rg_box_shell_tests rg_box_shell_tests.cpp)
+add_test(NAME rg_box_shell_tests COMMAND rg_box_shell_tests)
+
+if(TET_BUILD_RUNTIME_TESTS)
+    add_executable(device_identifier_tests device_identifier_tests.cpp)
+    target_link_libraries(device_identifier_tests PRIVATE tet_runtime)
+    add_test(NAME device_identifier_tests COMMAND device_identifier_tests)
+endif()
+
+add_executable(rg_box_settings_tests rg_box_settings_tests.cpp)
+target_include_directories(rg_box_settings_tests PRIVATE rg_box_settings_shim ../include ../../events/include ../../utility/include)
+add_test(NAME rg_box_settings_tests COMMAND rg_box_settings_tests)

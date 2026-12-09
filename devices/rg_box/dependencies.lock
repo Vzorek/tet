@@ -1,0 +1,76 @@
+dependencies:
+  Arduino_MFRC522v2:
+    component_hash: ef56a1b780b4897dbb2aea30f3115138fc7d21a261c4f085c34c14f918ea7aca
+    dependencies:
+    - name: idf
+      version: '>=5.4.0'
+    source:
+      git: https://github.com/haberturdeur/Arduino_MFRC522v2.git
+      path: .
+      type: git
+    version: e773b47b1d24fe64024f1a46e4912e654475e23f
+  atanisoft/esp_lcd_touch_xpt2046:
+    component_hash: 7e6381b67b6e487379118368b8e91624dc87036ef5734818de1db9eb35697998
+    dependencies:
+    - name: espressif/esp_lcd_touch
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=1.0.4'
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.6
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
+  espressif/esp_lcd_touch:
+    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.2.1
+  haberturdeur/exceptions:
+    component_hash: e71f3fde985e8168eaa737d37460bcf62615544a2df8a72fcdfd090d73adc7d6
+    dependencies:
+    - name: idf
+      version: '>=5.4.0'
+    source:
+      git: https://github.com/haberturdeur/bricks.git
+      path: exceptions
+      type: git
+    version: f1235ee0a13e7a2901dab5c4276c91c501f82aae
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  lvgl/lvgl:
+    component_hash: 17e68bfd21f0edf4c3ee838e2273da840bf3930e5dbc3bfa6c1190c3aed41f9f
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 9.4.0
+direct_dependencies:
+- Arduino_MFRC522v2
+- atanisoft/esp_lcd_touch_xpt2046
+- espressif/cjson
+- haberturdeur/exceptions
+- idf
+- lvgl/lvgl
+manifest_hash: 4ce6633983307e52a90cbd57d038460fecf62ed05a33c677517dca4a1cd793c1
+target: esp32
+version: 3.0.0

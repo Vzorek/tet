@@ -154,6 +154,32 @@ class Node {
         Device::clear_legacy_storage(storage.journal);
     }
 
+    /// Advertised alias for discovery/setup linking; MAC remains this node's protocol identity.
+    void set_identifier(std::string identifier) { m_replicator.set_identifier(std::move(identifier)); }
+
+    std::optional<std::uint64_t> linkDeviceByIdentifier(std::string_view identifier, std::uint64_t local_ms) const {
+        return m_replicator.linkDeviceByIdentifier(identifier, local_ms);
+    }
+
+    /**
+     * Bind setup values to a currently discovered device by its persistent alias.
+     * Resolve once, while preparing the setup: saved sessions keep concrete MACs.
+     * Missing or ambiguous aliases fail before modifying the setup; an existing row
+     * for the resolved MAC is refused rather than silently replaced.
+     */
+    std::uint64_t linkDeviceByIdentifier(Setup& setup, std::string_view identifier,
+                                         std::vector<Setup::Value> values, std::uint64_t local_ms) const {
+        const auto mac = linkDeviceByIdentifier(identifier, local_ms);
+        if (!mac)
+            throw std::runtime_error("device identifier not discovered: " + std::string(identifier));
+        if (setup.find(*mac))
+            throw std::runtime_error("device already linked in setup: " + std::string(identifier));
+        if (values.size() > Setup::max_values)
+            throw std::invalid_argument("too many device setup values");
+        setup.entries.push_back({.mac = *mac, .values = std::move(values)});
+        return *mac;
+    }
+
     /**
      * @brief Root: create a session of a setup with the newest version of its game, and load it paused.
      * @return The session id.

@@ -188,6 +188,9 @@ is the same for the root's own headless part, the loaded classes it replays the 
 through `Node` over the Schwi radio in the default mode: sixteen routers, truck guests on
 NTAG213 cards, a crash, a refused early `finish` and a win every router shows, the twelve
 out of the root's reach too, with the root's view of every router equal to its state.
+`routing_game_rg_box_tests` plays a short round with one router on the routing box's
+`rg_box` adapter, linked by its identifier: its screen, touch buttons and card workflow
+([RG box](../docs/rg-box.md)).
 
 Runtime tests read the `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
@@ -381,3 +384,24 @@ transfer; late assignment by a new setup revision; cache pressure on a small
 library, where only the least recently used game is dropped and setups and
 sessions stay; a game uploaded to the root while another session is played; and
 the download time of a 64 KiB game along the line under the airtime budget.
+
+## RG box native UI
+
+The regular CTest suite includes RG box interaction, screen decoding, native
+status, card workflow and audio asset checks. Its real LVGL shell/modal test is
+a separate headless build, using the firmware's downloaded LVGL 9.4 source:
+
+```sh
+cmake -S tet/test/rg_box_ui -B /tmp/rg-box-ui-build
+cmake --build /tmp/rg-box-ui-build -j4
+ctest --test-dir /tmp/rg-box-ui-build --output-on-failure
+```
+
+It writes main, popup, closed and error PPM previews into the build directory.
+See [RG box hardware and interaction](../docs/rg-box.md) for UI ownership,
+input rules and validation limits.
+
+Persistent device identifiers are covered by `device_identifier_tests` (real
+discovery frames, freshness/duplicates and setup linking), `rg_box_settings_tests`
+(NVS persistence and failed commits using a host shim), and the native LVGL
+settings dialog. See [device linking](../docs/device-linking.md) for the API.

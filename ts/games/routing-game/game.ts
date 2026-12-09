@@ -181,7 +181,8 @@ export default definePackage({
   classes: [organizer, router, truck],
   adapters: {
     organizer: { generic: "./organizer-generic.ts" },
-    router: { generic: "./router-generic.ts" },
-    truck: { generic: "./truck-generic.ts" },
+    // An rg_box router hosts trucks too: a host loads its guests' adapters for its own device type.
+    router: { generic: "./router-generic.ts", rg_box: "./router-rg-box.ts" },
+    truck: { generic: "./truck-generic.ts", rg_box: "./truck-generic.ts" },
   },
 });

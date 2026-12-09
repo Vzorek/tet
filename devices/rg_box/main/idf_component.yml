@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=6.1"
+  lvgl/lvgl: "9.4.0"
+  atanisoft/esp_lcd_touch_xpt2046: "^1.0.5"
+  espressif/cjson: "^1.7.19"
