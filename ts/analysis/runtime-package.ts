@@ -91,7 +91,7 @@ export interface RuntimePackage {
 }
 
 class Writer {
-  readonly chunks: Buffer[] = [];
+  readonly chunks: Uint8Array[] = [];
 
   signed(value: number, label: string): void {
     if (!Number.isInteger(value) || value < -128 || value > 127) throw Error(`Package ${label} ${value} does not fit in 8 bits`);
@@ -104,30 +104,37 @@ class Writer {
     if (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * bytes)) {
       throw Error(`Package ${label} ${value} does not fit in ${bytes * 8} bits`);
     }
-    const buffer = Buffer.alloc(bytes);
-    buffer.writeUIntLE(value, 0, bytes);
+    const buffer = new Uint8Array(bytes);
+    for (let i = 0; i < bytes; ++i) buffer[i] = Math.floor(value / 2 ** (i * 8)) & 255;
     this.chunks.push(buffer);
   }
 
   string(value: string, width: 1 | 2 | 4, label: string): void {
-    const bytes = Buffer.from(value, "utf8");
+    const bytes = new TextEncoder().encode(value);
     this.integer(bytes.length, width, `${label} length`);
     this.chunks.push(bytes);
   }
 
-  bytes(): Buffer {
-    return Buffer.concat(this.chunks);
+  bytes(): Uint8Array {
+    const result = new Uint8Array(this.chunks.reduce((size, chunk) => size + chunk.length, 0));
+    let offset = 0;
+    for (const chunk of this.chunks) { result.set(chunk, offset); offset += chunk.length; }
+    return result;
   }
 }
 
 const initKinds = { literal: 0, random: 1, bundle: 2 } as const;
 
 function compareBytes(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+  const left = new TextEncoder().encode(a), right = new TextEncoder().encode(b);
+  for (let i = 0; i < Math.min(left.length, right.length); ++i) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return left.length - right.length;
 }
 
 /** Key table bytes, from u16 K through the last label; also the schema hash input. */
-function keyTable(keys: readonly SetupKey[]): Buffer {
+function keyTable(keys: readonly SetupKey[]): Uint8Array {
   const out = new Writer();
   out.integer(keys.length, 2, "key count");
   for (const key of keys) {

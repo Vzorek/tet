@@ -1,0 +1,2 @@
+.deployment-toolbar { display:flex; flex-wrap:wrap; gap:.5rem; }
+.deployment-details,.deployment-logs { max-height:22rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; }

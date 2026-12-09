@@ -1,6 +1,6 @@
 /** 32-bit FNV-1a over UTF-8 bytes (or raw bytes). */
 export function fnv1a32(input: string | Uint8Array): number {
-  const bytes = typeof input === "string" ? Buffer.from(input, "utf8") : input;
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
   let hash = 0x811c9dc5;
   for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
   return hash;

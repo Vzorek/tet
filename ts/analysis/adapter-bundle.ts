@@ -1,4 +1,4 @@
-import { build, type Message, type Plugin } from "esbuild";
+import { build, type Plugin } from "esbuild";
 import { readFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -260,10 +260,6 @@ async function bundle(
   };
 }
 
-function formatMessage(message: Message): string {
-  const at = message.location;
-  return at ? `${at.file}:${at.line}:${at.column + 1}: ${message.text}` : message.text;
-}
 
 // mQuickJS runs device adapters synchronously: there is no job queue to settle a Promise.
 function synchronousOnly(path: string, contents: string): { text: string; location: { file: string; line: number; column: number } }[] {

@@ -1,0 +1,12 @@
+.scenario-editor { overflow: auto; padding: 12px; font-size: 13px; }
+.scenario-editor fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; border: 1px solid #49515d; border-radius: 5px; }
+.scenario-editor label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 110px; min-width: 0; }
+.scenario-editor input,.scenario-editor select { box-sizing: border-box; width: 100%; color: inherit; background: #19212c; border: 1px solid #596375; padding: 5px; }
+.scenario-editor button { cursor: pointer; padding: 5px 8px; }
+.scenario-editor .scenario-status { min-height: 1.2em; color: #e7be68; }
+.scenario-editor .scenario-map { width: 100%; height: 190px; background: #19212c; border: 1px solid #49515d; }
+.scenario-editor .scenario-map circle { fill: #67beed; }
+.scenario-editor .scenario-map text { fill: #e6edf7; font-size: 6px; }
+.scenario-editor .scenario-map { touch-action: none; }
+.scenario-editor .scenario-map g { cursor: grab; }
+.scenario-editor .scenario-map g:focus circle { stroke: #fff; stroke-width: 1.5; }

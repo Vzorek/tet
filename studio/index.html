@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Bricks Game Studio</title>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./">Bricks <strong>Game Studio</strong></a
+      ><span id="project-name"></span
+      ><button id="show-projects">Projects</button
+      ><button id="build">Build game</button
+      ><button id="run" disabled>Run simulation</button
+      ><button id="export-package" disabled>Export package</button>
+    </header>
+    <main>
+      <aside>
+        <div id="files" aria-label="Project Explorer"></div>
+        <div class="project-actions">
+          <button id="export-project">Export project</button
+          ><label class="button"
+            >Import project<input
+              id="import-project"
+              type="file"
+              accept=".json,application/json"
+              hidden /></label
+          ><button id="example">Restore example</button>
+          <p id="storage-status" role="status"></p>
+        </div>
+      </aside>
+      <section class="authoring">
+        <div class="panel-title">
+          <span id="file-name"></span><span id="dirty"></span>
+        </div>
+        <div id="editor" aria-label="Game source editor"></div>
+        <section class="diagnostics">
+          <h2>Build &amp; verification</h2>
+          <pre id="diagnostics" role="status">
+Open the example, then Build game.</pre
+          >
+          <div id="build-problems" aria-label="Build problems"></div>
+        </section>
+      </section>
+      <section class="simulation">
+        <div id="simulator"></div>
+        <details id="scenario-panel" class="studio-controls">
+          <summary>Scenario editor</summary>
+          <div id="scenario-editor"></div>
+        </details>
+        <details id="simulation-controls" class="studio-controls">
+          <summary>Simulation controls</summary>
+          <h2>Device input</h2>
+          <label>Device<select id="input-device"></select></label
+          ><label>Event<input id="input-event" value="claim" /></label
+          ><button id="send-input" disabled>Send input</button
+          ><button id="start" disabled>Start game</button
+          ><button id="pause" disabled>Pause game</button
+          ><button id="trace" disabled>Export trace</button>
+          <p>
+            Use <code>scenario.json</code> to assign classes, setup values and
+            movement. Drag devices in Edit positions to record movements.
+          </p>
+        </details>
+        <details id="deployment-panel" class="studio-controls">
+          <summary>Deploy &amp; monitor devices</summary>
+          <div id="deployment"></div>
+        </details>
+        <section class="inspect">
+          <h2>Device output</h2>
+          <div id="runtime-problems" aria-label="Runtime problems"></div>
+          <pre id="device-output">Select a device on the map.</pre>
+        </section>
+        <p id="status" role="status">
+          Simulation runs locally in your browser.
+        </p>
+      </section>
+    </main>
+    <dialog id="projects-dialog" aria-labelledby="projects-title">
+      <form method="dialog">
+        <button class="dialog-close" aria-label="Close projects">Close</button>
+      </form>
+      <h2 id="projects-title">Game projects</h2>
+      <form id="new-project-form">
+        <label
+          >Project name<input
+            id="new-project-name"
+            required
+            maxlength="100"
+            placeholder="My game" /></label
+        ><button>Create project</button>
+      </form>
+      <label class="archive-toggle"
+        ><input id="show-archived" type="checkbox" /> Show archived
+        projects</label
+      >
+      <div id="projects-list"></div>
+      <p id="projects-status" role="status"></p>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

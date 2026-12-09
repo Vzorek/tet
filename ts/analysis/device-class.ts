@@ -1,4 +1,4 @@
-import { dirname, resolve } from "node:path";
+import { dirname, resolve } from "./virtual-path.js";
 import ts from "typescript";
 import { expressions } from "./expressions.js";
 import {
@@ -524,7 +524,7 @@ export function readDeviceClasses(
   const keyedNodes = new Map<Target, ts.Node>();
 
   function shortString(node: ts.Node | undefined, value: string, label: string): void {
-    if (value.length === 0 || Buffer.byteLength(value, "utf8") > maxShortString) {
+    if (value.length === 0 || new TextEncoder().encode(value).length > maxShortString) {
       fail(node, `The ${label} must be 1 through ${maxShortString} UTF-8 bytes.`);
     }
   }

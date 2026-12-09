@@ -1,0 +1,51 @@
+{
+  "name": "@bricks/studio",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "tsc --noEmit",
+    "build": "vite build",
+    "test": "node --test --test-isolation=none test/*.test.mjs",
+    "assets": "node scripts/copy-assets.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "prebuild": "node scripts/copy-assets.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:explorer": "node test/explorer.mjs",
+    "build:deployment": "node scripts/build-deployment.mjs",
+    "test:projects": "node test/project-library.mjs && node test/projects-browser.mjs",
+    "test:scenario": "node test/scenario-browser.mjs",
+    "test:deployment-browser": "node test/deployment-browser.mjs",
+    "test:runtime-problems": "node test/runtime-problems-browser.mjs"
+  },
+  "dependencies": {
+    "@codingame/monaco-vscode-api": "41.0.0",
+    "@codingame/monaco-vscode-configuration-service-override": "41.0.0",
+    "@codingame/monaco-vscode-dialogs-service-override": "41.0.0",
+    "@codingame/monaco-vscode-explorer-service-override": "41.0.0",
+    "@codingame/monaco-vscode-files-service-override": "41.0.0",
+    "@codingame/monaco-vscode-json-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-keybindings-service-override": "41.0.0",
+    "@codingame/monaco-vscode-languages-service-override": "41.0.0",
+    "@codingame/monaco-vscode-model-service-override": "41.0.0",
+    "@codingame/monaco-vscode-notifications-service-override": "41.0.0",
+    "@codingame/monaco-vscode-standalone-json-language-features": "41.0.0",
+    "@codingame/monaco-vscode-standalone-typescript-language-features": "41.0.0",
+    "@codingame/monaco-vscode-textmate-service-override": "41.0.0",
+    "@codingame/monaco-vscode-theme-defaults-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-theme-service-override": "41.0.0",
+    "@codingame/monaco-vscode-theme-seti-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-typescript-basics-default-extension": "41.0.0",
+    "@codingame/monaco-vscode-views-service-override": "41.0.0",
+    "esbuild-wasm": "0.25.12",
+    "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@41.0.0",
+    "typescript": "5.9.3",
+    "vscode": "npm:@codingame/monaco-vscode-extension-api@41.0.0",
+    "z3-solver": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "vite": "^7.3.1"
+  }
+}

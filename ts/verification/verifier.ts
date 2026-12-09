@@ -21,6 +21,17 @@ let z3: ReturnType<typeof init> | undefined;
 // Every query still owns an independent solver and releases its model/solver.
 let verificationContext: Context | undefined;
 
+/** Initialize explicitly so browser builds fail if the actual solver cannot load. */
+export async function initializeVerification(overrides?: Parameters<typeof init>[0]): Promise<void> {
+  try {
+    const api = await (z3 ??= init(overrides));
+    verificationContext ??= new api.Context("main");
+  } catch (error) {
+    z3 = undefined;
+    throw error;
+  }
+}
+
 function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }

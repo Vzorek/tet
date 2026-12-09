@@ -8,6 +8,7 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
+    "esbuild-wasm": "0.25.12",
     "z3-solver": "^5.4.1"
   },
   "scripts": {

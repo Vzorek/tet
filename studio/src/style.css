@@ -1,0 +1,347 @@
+:root {
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  color: #dce4f3;
+  background: #0c1320;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+header {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #30445e;
+  flex-wrap: wrap;
+}
+.brand {
+  color: #dce4f3;
+  text-decoration: none;
+  font-size: 19px;
+  letter-spacing: -0.4px;
+}
+.brand strong {
+  color: #7ee0cf;
+}
+#project-name {
+  margin-right: auto;
+  color: #8da2bf;
+}
+button,
+.button,
+select,
+input {
+  font: inherit;
+  border: 1px solid #42556f;
+  border-radius: 5px;
+  padding: 7px 10px;
+  background: #1b2d43;
+  color: inherit;
+}
+button,
+.button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#build {
+  background: #23665e;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid #7ee0cf;
+}
+main {
+  display: grid;
+  grid-template-columns: 240px minmax(340px, 1fr) minmax(380px, 1fr);
+  height: calc(100vh - 65px);
+}
+aside {
+  padding: 16px;
+  border-right: 1px solid #30445e;
+  overflow: auto;
+}
+h2 {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9badc4;
+  margin: 0 0 12px;
+}
+.project-actions button,
+.project-actions .button {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  text-align: left;
+}
+nav button.active {
+  border-color: #7ee0cf;
+  color: #7ee0cf;
+}
+nav {
+  margin-bottom: 20px;
+}
+label {
+  display: block;
+  margin-bottom: 10px;
+}
+label select,
+label input {
+  width: 100%;
+  margin-top: 5px;
+}
+aside p {
+  font-size: 12px;
+  color: #8da2bf;
+}
+aside h2:not(:first-child) {
+  margin-top: 24px;
+}
+.authoring {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid #30445e;
+}
+.panel-title {
+  padding: 10px 16px;
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid #30445e;
+}
+#dirty {
+  color: #b4d2a4;
+}
+#editor {
+  flex: 1;
+  min-height: 280px;
+}
+.diagnostics {
+  height: 185px;
+  overflow: auto;
+  padding: 14px;
+  border-top: 1px solid #30445e;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  margin: 0;
+}
+.simulation {
+  overflow: auto;
+  padding: 16px;
+}
+.inspect {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #30445e;
+  border-radius: 8px;
+  min-height: 125px;
+}
+.simulation > p {
+  color: #9badc4;
+}
+#status.error,
+#storage-status.error {
+  color: #ffb2a8;
+}
+@media (max-width: 1100px) {
+  main {
+    grid-template-columns: 160px 1fr;
+    height: auto;
+  }
+  .authoring {
+    height: 650px;
+  }
+  .simulation {
+    grid-column: 1/-1;
+  }
+  aside {
+    grid-row: 1;
+  }
+}
+@media (max-width: 600px) {
+  header {
+    padding: 10px;
+    gap: 8px;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+  }
+  aside {
+    max-height: 300px;
+    order: 2;
+  }
+  .authoring {
+    height: 550px;
+  }
+  .simulation {
+    padding: 8px;
+  }
+  header button {
+    font-size: 12px;
+  }
+}
+
+aside {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  background: #181818;
+}
+#files {
+  flex: 1;
+  min-height: 300px;
+  overflow: hidden;
+}
+.project-actions {
+  padding: 12px;
+  border-top: 1px solid #303030;
+  flex: none;
+}
+.project-actions button,
+.project-actions .button {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+#editor {
+  position: relative;
+  overflow: hidden;
+}
+.studio-controls {
+  margin-top: 16px;
+  border: 1px solid #30445e;
+  border-radius: 8px;
+  padding: 12px;
+}
+.studio-controls summary {
+  cursor: pointer;
+  color: #9badc4;
+}
+.studio-controls h2 {
+  margin-top: 16px;
+}
+.studio-controls label {
+  max-width: 320px;
+}
+@media (max-width: 1100px) {
+  main {
+    grid-template-columns: 220px 1fr;
+  }
+  aside {
+    min-height: 650px;
+  }
+}
+
+#files,
+#editor {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+#files > .part,
+#editor > .part {
+  position: absolute;
+  inset: 0;
+}
+.authoring {
+  min-height: 0;
+  overflow: hidden;
+}
+.diagnostics {
+  flex: 0 0 185px;
+}
+
+@media (max-width: 600px) {
+  aside {
+    min-height: 300px;
+    height: 300px;
+  }
+}
+.diagnostic {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: pre-wrap;
+  margin: 6px 0;
+  font-size: 12px;
+  border-left: 3px solid #e8ba66;
+}
+.diagnostic.error,
+.runtime-problem {
+  border-left-color: #ed8e8e;
+}
+.diagnostic:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.runtime-problem {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  text-align: left;
+}
+#projects-dialog {
+  width: min(720px, 92vw);
+  max-height: 85vh;
+  background: #141d2a;
+  color: #dce4f3;
+  border: 1px solid #42556f;
+  border-radius: 10px;
+  padding: 24px;
+}
+#projects-dialog::backdrop {
+  background: #0009;
+}
+.dialog-close {
+  float: right;
+}
+#new-project-form {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  clear: both;
+}
+#new-project-form label {
+  flex: 1;
+}
+.project-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid #30445e;
+  flex-wrap: wrap;
+}
+.project-row strong {
+  margin-right: auto;
+}
+.archive-toggle {
+  margin-top: 16px;
+}
+.archive-toggle input {
+  width: auto;
+}
+#projects-status {
+  color: #ffb2a8;
+}
+#runtime-problems:empty {
+  display: none;
+}

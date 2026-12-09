@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/wasm/
+public/compiler/
+build-wasm/
+!scripts/build-wasm.mjs
+
+public/deployment-core/
+!scripts/build-deployment.mjs

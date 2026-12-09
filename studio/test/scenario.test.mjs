@@ -1,0 +1,11 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+const js = ts.transpileModule(await readFile(new URL('../src/scenario.ts',import.meta.url),'utf8'), {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const {validateScenario,validateAction,removeScenarioDevice} = await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const scenario = () => ({duration:30000,devices:[{name:'Root'},{name:'Red',values:{team:4294967295}},{name:'Blue'}],actions:[{time:0,type:'command',name:'start'},{time:5,type:'input',device:1,name:'tap'},{time:8,type:'move',device:2,x:3,y:4}],custom:{retained:true}});
+test('removing a device removes its events and repairs later references, preserves unknown fields',()=>{const s=scenario(); const next=removeScenarioDevice(s,1); assert.equal(next.devices[1].name,'Blue'); assert.equal(next.actions.length,2); assert.equal(next.actions[1].device,1); assert.deepEqual(next.custom,{retained:true}); assert.equal(s.devices.length,3); assert.throws(()=>removeScenarioDevice(s,0));});
+test('runtime schema accepts u32 setup values, rejects malformed fields and unsupported radio',()=>{assert.equal(validateScenario(scenario()).devices[1].values.team,4294967295);for(const mutate of [s=>s.seed=-1,s=>s.range=0,s=>s.deliveryDelayMs=1001,s=>s.pollMs=9,s=>s.loss=.1,s=>s.devices[1].values.team=-1,s=>s.devices[1].values=[],s=>s.devices[1].x=1000001,s=>s.actions[0].time=30001,s=>s.actions[1].device=3,s=>s.actions[0]=null]){const s=scenario();mutate(s);assert.throws(()=>validateScenario(s));}});
+test('effective generated and explicit MAC addresses must remain unique',()=>{const s=scenario();s.devices[1].mac='02:00:00:00:00:00';assert.throws(()=>validateScenario(s),/unique/);s.devices[1].mac='02-00-00-00-00-aa';assert.doesNotThrow(()=>validateScenario(s));});
+test('interactive replay shares action limits',()=>{assert.throws(()=>validateAction({type:'move',device:0,x:Infinity,y:0},1));assert.doesNotThrow(()=>validateAction({type:'command',name:'pause'},1));assert.throws(()=>validateAction({type:'command',name:'stop'},1));});
