@@ -1,0 +1,345 @@
+#include "bricks/admin/server.hpp"
+#include <sys/select.h>
+#include "bricks/admin/root.hpp"
+#include <memory>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <algorithm>
+#include <csignal>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+namespace {
+void send_response(int fd, int status, std::string_view body, std::string_view type = "application/json") {
+    std::string data = "HTTP/1.1 " + std::to_string(status) + " Response\r\nContent-Type: " + std::string(type) +
+                       "\r\nContent-Length: " + std::to_string(body.size()) +
+                       (status == 401 ? "\r\nWWW-Authenticate: Basic realm=\"Bricks organizer\"" : "") +
+                       "\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp"
+                       "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n" +
+                       std::string(body);
+    std::size_t sent = 0;
+    while (sent < data.size()) {
+        auto n = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0)
+            return;
+
+        sent += n;
+    }
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        throw std::runtime_error("Missing web asset");
+
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// Stream large Studio compiler/Wasm assets without buffering them in ESP RAM.
+void send_asset(int fd, const std::string& path, const std::string& type) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() < 0) {
+        send_response(fd, 404, "{}");
+        return;
+    }
+
+    const auto length = input.tellg();
+    input.seekg(0);
+    const std::string header =
+        "HTTP/1.1 200 OK\r\nContent-Type: " + type +
+        "\r\nContent-Length: " + std::to_string(static_cast<long long>(length)) +
+        "\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp"
+        "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n";
+    const auto write = [fd](const char* bytes, std::size_t count) {
+        while (count) {
+            const auto sent = send(fd, bytes, count, MSG_NOSIGNAL);
+            if (sent <= 0)
+                return false;
+
+            bytes += sent;
+            count -= sent;
+        }
+
+        return true;
+    };
+    if (!write(header.data(), header.size()))
+        return;
+
+    char chunk[4096];
+    while (input) {
+        input.read(chunk, sizeof(chunk));
+        if (!write(chunk, static_cast<std::size_t>(input.gcount())))
+            return;
+    }
+}
+
+std::string studio_asset_type(const std::string& path) {
+    if (path == "/studio/" || path == "/studio/index.html")
+        return "text/html; charset=utf-8";
+
+    const std::string prefix = "/studio/assets/";
+    if (path.starts_with(prefix)) {
+        const auto name = path.substr(prefix.size());
+        if (name.empty() || name.find("..") != std::string::npos ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
+                std::string::npos)
+            return {};
+
+        for (const auto& [suffix, mime] : std::map<std::string, std::string>{
+                 {".js", "text/javascript"}, {".css", "text/css"}, {".ttf", "font/ttf"}, {".woff2", "font/woff2"}})
+            if (name.ends_with(suffix))
+                return mime;
+    }
+
+    if (path == "/studio/compiler/esbuild.wasm" || path == "/studio/compiler/z3-built.wasm" ||
+        path == "/studio/wasm/tet_simulator.wasm")
+        return "application/wasm";
+
+    if (path == "/studio/compiler/z3-built.js" || path == "/studio/wasm/tet_simulator.js")
+        return "text/javascript";
+
+    return {};
+}
+
+void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigned port, bricks::admin::RootProxy* root,
+            const std::string& address, const std::string& authorization) {
+    timeval timeout{3, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    std::string input;
+    char buffer[2048];
+    std::size_t end;
+    while ((end = input.find("\r\n\r\n")) == std::string::npos) {
+        auto n = recv(fd, buffer, sizeof(buffer), 0);
+        if (n <= 0)
+            return;
+
+        input.append(buffer, n);
+        if (input.size() > 24576) {
+            send_response(fd, 413, "{}");
+            return;
+        }
+    }
+
+    if (end > 8192) {
+        send_response(fd, 431, "{}");
+        return;
+    }
+
+    std::istringstream headers(input.substr(0, end));
+    std::string method, path, version, line;
+    headers >> method >> path >> version;
+    std::getline(headers, line);
+    std::map<std::string, std::string> fields;
+    while (std::getline(headers, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+
+        auto colon = line.find(':');
+        if (colon == std::string::npos) {
+            send_response(fd, 400, "{}");
+            return;
+        }
+
+        auto key = line.substr(0, colon);
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return std::tolower(c); });
+        auto value = line.substr(colon + 1);
+        while (!value.empty() && value.front() == ' ')
+            value.erase(0, 1);
+
+        if (!fields.emplace(key, value).second) {
+            send_response(fd, 400, "{}");
+            return;
+        }
+    }
+
+    auto host = fields["host"];
+    auto suffix = port == 80 ? "" : ":" + std::to_string(port);
+    if ((host != address + suffix && !(address == "127.0.0.1" && host == "localhost" + suffix)) ||
+        fields.contains("transfer-encoding")) {
+        send_response(fd, 403, "{}");
+        return;
+    }
+
+    if (!authorization.empty() && fields["authorization"] != authorization) {
+        send_response(fd, 401, "{}");
+        return;
+    }
+
+    if (fields.contains("origin") && fields["origin"] != "http://" + host) {
+        send_response(fd, 403, "{}");
+        return;
+    }
+
+    if (path == "/api/workspace" || path == "/api/root") {
+        if (method == "GET" && path == "/api/workspace") {
+            auto r = store.transact("op=list");
+            send_response(fd, r.status, bricks::admin::response(r));
+            return;
+        }
+
+        if (method != "POST" || fields["x-bricks-admin"] != "1" ||
+            fields["content-type"] != "application/x-www-form-urlencoded") {
+            send_response(fd, 403, "{}");
+            return;
+        }
+
+        auto length = fields["content-length"];
+        if (length.empty() || length.size() > 6 || length.find_first_not_of("0123456789") != std::string::npos) {
+            send_response(fd, 400, "{}");
+            return;
+        }
+
+        auto size = std::stoul(length);
+        if (size > (path == "/api/root" ? bricks::admin::root_request_limit : 16384)) {
+            send_response(fd, 413, "{}");
+            return;
+        }
+
+        std::string body = input.substr(end + 4);
+        while (body.size() < size) {
+            auto n = recv(fd, buffer, std::min<std::size_t>(sizeof(buffer), size - body.size()), 0);
+            if (n <= 0)
+                return;
+
+            body.append(buffer, n);
+        }
+
+        if (body.size() != size) {
+            send_response(fd, 400, "{}");
+            return;
+        }
+
+        if (path == "/api/root") {
+            if (!root) {
+                bricks::admin::RootProxy offline;
+                auto r = offline.execute(body);
+                send_response(fd, r.status, r.body);
+            } else {
+                auto r = root->execute(body);
+                send_response(fd, r.status, r.body);
+            }
+
+            return;
+        }
+
+        auto r = store.transact(body);
+        send_response(fd, r.status, bricks::admin::response(r));
+        return;
+    }
+
+    if (method != "GET") {
+        send_response(fd, 405, "{}");
+        return;
+    }
+
+    path = path.substr(0, path.find('?'));
+    if (auto type = studio_asset_type(path); !type.empty()) {
+        send_asset(fd, web + (path == "/studio/" ? "/studio/index.html" : path), type);
+        return;
+    }
+
+    const std::map<std::string, std::string> assets{
+        {"/", "text/html; charset=utf-8"}, {"/app.js", "text/javascript"},  {"/browser-store.js", "text/javascript"},
+        {"/style.css", "text/css"},        {"/core.js", "text/javascript"}, {"/core.wasm", "application/wasm"}};
+    auto asset = assets.find(path);
+    if (asset == assets.end()) {
+        send_response(fd, 404, "{}");
+        return;
+    }
+
+    try {
+        send_response(fd, 200, read_file(web + (path == "/" ? "/index.html" : path)), asset->second);
+    } catch (...) {
+        send_response(fd, 404, "{}");
+    }
+}
+} // namespace
+namespace bricks::admin {
+HttpServer::HttpServer(Store& store, std::string web, unsigned port, RootProxy* root, std::string address,
+                       std::string authorization)
+    : store_(store), web_(std::move(web)), address_(std::move(address)), authorization_(std::move(authorization)),
+      port_(port), root_(root) {
+    socket_ = socket(AF_INET, SOCK_STREAM, 0);
+    if (socket_ < 0)
+        throw std::runtime_error("socket failed");
+
+    int yes = 1;
+    setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(port);
+    if (inet_pton(AF_INET, address_.c_str(), &local.sin_addr) != 1 ||
+        bind(socket_, reinterpret_cast<sockaddr*>(&local), sizeof(local)) || listen(socket_, 8)) {
+        close(socket_);
+        socket_ = -1;
+        throw std::runtime_error("Cannot listen on requested address");
+    }
+}
+
+HttpServer::~HttpServer() {
+    if (socket_ >= 0)
+        close(socket_);
+}
+
+void HttpServer::run(const std::atomic_bool& stop) {
+    while (!stop.load()) {
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(socket_, &ready);
+        timeval timeout{0, 200000};
+        if (select(socket_ + 1, &ready, nullptr, nullptr, &timeout) <= 0)
+            continue;
+
+        int client = accept(socket_, nullptr, nullptr);
+        if (client < 0)
+            continue;
+
+        try {
+            handle(client, store_, web_, port_, root_, address_, authorization_);
+        } catch (...) {
+            send_response(client, 500, "{}");
+        }
+
+        close(client);
+    }
+}
+} // namespace bricks::admin
+#ifndef BRICKS_ADMIN_EMBEDDED
+int main(int argc, char** argv) {
+    if (argc != 4 && argc != 5) {
+        std::cerr << "Usage: admin-service STORAGE_DIRECTORY WEB_DIRECTORY PORT [ROOT_SERIAL_PATH]\n";
+        return 2;
+    }
+
+    try {
+        auto port = std::stoul(argv[3]);
+        if (port < 1024 || port > 65535)
+            throw std::runtime_error("Invalid port");
+
+        bricks::admin::FileStore store(argv[1]);
+        std::unique_ptr<bricks::admin::SerialRootConsole> console;
+        std::unique_ptr<bricks::admin::RootProxy> root;
+        if (argc == 5) {
+            console = std::make_unique<bricks::admin::SerialRootConsole>(argv[4]);
+            root = std::make_unique<bricks::admin::RootProxy>(*console);
+        }
+
+        bricks::admin::HttpServer server(store, argv[2], port, root.get());
+        std::atomic_bool stop{false};
+        std::cout << "Admin: http://127.0.0.1:" << port << "/?mode=service\n" << std::flush;
+        server.run(stop);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
+
+#endif

@@ -1,0 +1,17 @@
+menu "Bricks organizer"
+config ADMIN_SSID
+    string "Private organizer access point name"
+    default "BricksOrganizer"
+config ADMIN_PASSWORD
+    string "AP and HTTP admin password (12-63 characters, required)"
+    default ""
+config ADMIN_SD_CLK
+    int "SDMMC CLK GPIO"
+    default 14
+config ADMIN_SD_CMD
+    int "SDMMC CMD GPIO"
+    default 15
+config ADMIN_SD_D0
+    int "SDMMC D0 GPIO (1-bit bus)"
+    default 2
+endmenu

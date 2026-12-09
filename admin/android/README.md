@@ -1,0 +1,45 @@
+# Bricks Organizer for Android
+
+Foreground-service host for the shared C++ organizer, with app-private persistence,
+an embedded page and optional Espressif USB Serial/JTAG root connection. See the
+[hosting contract](../docs/platform-hosting.md#android) for lifecycle and limits.
+
+Build the Wasm web directory first, then build with JDK 21, Android SDK 36,
+NDK 29.0.13113456 and CMake 3.31.6 installed:
+
+```sh
+emcmake cmake -S admin -B /tmp/bricks-admin-wasm
+cmake --build /tmp/bricks-admin-wasm -j4
+admin/android/gradlew -PwasmWebDir=/tmp/bricks-admin-wasm/web assembleDebug assembleDebugAndroidTest lintDebug
+```
+
+`ANDROID_HOME` must point to the SDK. The wrapper reuses the repository's existing
+Gradle wrapper in `disnet/android`. The APK is
+`admin/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+Use an emulator first, selecting its serial explicitly:
+
+```sh
+adb -s emulator-5556 install -r admin/android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5556 install -r admin/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5556 shell am instrument -w org.bricks.admin.test/android.test.InstrumentationTestRunner
+adb -s emulator-5556 shell am start -n org.bricks.admin/.MainActivity
+```
+
+The app starts the local server and opens service mode. Closing the activity does
+not stop hosting; Stop does. USB root asks for permission for a chosen connected
+Espressif root. Connect through a powered OTG setup appropriate for the phone and
+board; physical USB behavior is not emulator-tested. Browser storage and service
+storage remain separate. The NFC card utility is unchanged.
+
+The embedded page uses Android's native chooser for package files and the document
+picker for setup exports. Both require the user's selection; the app has no broad
+shared-storage access. Debug APKs enable WebView DevTools; release APKs do not.
+For the real WebView persistence smoke test, launch the activity, find its socket
+with `adb -s emulator-5556 shell cat /proc/net/unix` (look for
+`webview_devtools_remote_<PID>`), forward it, then run:
+
+```sh
+adb -s emulator-5556 forward tcp:9223 localabstract:webview_devtools_remote_<PID>
+node admin/test/android-webview.mjs
+```

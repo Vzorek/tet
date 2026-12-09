@@ -504,6 +504,11 @@ class Console {
         if (name.empty())
             return;
 
+        if (auto query = bricks::tet::library_query(m_node.library(), m_line)) {
+            printf("%s\n", query->c_str());
+            return;
+        }
+
         if (name == "status") {
             print_status(m_node, m_is_root);
             return;

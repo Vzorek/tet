@@ -1,0 +1,137 @@
+#include "bricks/admin/journal_store.hpp"
+#include "bricks/admin/stream_console.hpp"
+#include "bricks/tet/console_library.hpp"
+#include "bricks/tet/sha256.hpp"
+#include <cassert>
+#include <cstring>
+#include <iostream>
+using namespace bricks::admin;
+namespace {
+struct MemorySlots : Slots {
+    std::optional<std::string> slots[2];
+    std::size_t cut = SIZE_MAX;
+    std::optional<std::string> read(unsigned slot) override {
+        return slots[slot];
+    }
+
+    void write(unsigned slot, std::string_view bytes) override {
+        slots[slot] = bytes.substr(0, cut);
+        if (cut < bytes.size())
+            throw std::runtime_error("Power loss");
+    }
+};
+std::string hex(const std::vector<std::uint8_t>& bytes) {
+    std::string out;
+    for (auto byte : bytes) {
+        out += "0123456789abcdef"[byte >> 4];
+        out += "0123456789abcdef"[byte & 15];
+    }
+
+    return out;
+}
+
+struct FakeLibrary {
+    struct Item {
+        std::uint64_t id;
+        bricks::tet::ObjectKind kind;
+        std::size_t size;
+    };
+    std::uint64_t _version = 7;
+    std::vector<Item> list{{42, bricks::tet::ObjectKind::Game, 3}};
+    const auto& items() const {
+        return list;
+    }
+
+    const Item* find(std::uint64_t id) const {
+        return id == 42 ? &list[0] : nullptr;
+    }
+
+    std::vector<std::uint8_t> read(std::uint64_t, std::size_t offset, std::size_t count) const {
+        const std::vector<std::uint8_t> bytes{1, 2, 3};
+        return {bytes.begin() + offset, bytes.begin() + std::min(bytes.size(), offset + count)};
+    }
+};
+} // namespace
+int main() {
+    MemorySlots memory;
+    JournalStore store(memory);
+    const std::string save = "op=save-setup&revision=0&id=&name=A&game=test&assignments=020000000001";
+    assert(store.transact(save).status == 200);
+    const auto first = memory.slots[0];
+    auto second = store.transact("op=create-session&revision=1&name=Round&seed=1&setup=setup-1");
+    assert(second.status == 200);
+    auto length = memory.slots[1]->size();
+    for (std::size_t cut = 0; cut < length; ++cut) {
+        memory.slots[0] = first;
+        memory.slots[1].reset();
+        memory.cut = cut;
+        assert(store.transact("op=create-session&revision=1&name=Round&seed=1&setup=setup-1").status == 503);
+        JournalStore restarted(memory);
+        auto recovered = restarted.transact("op=list");
+        assert(recovered.status == 200 && recovered.body.find("\"revision\":1") != std::string::npos);
+    }
+
+    memory.cut = SIZE_MAX;
+    assert(store.transact("op=create-session&revision=1&name=Round&seed=1&setup=setup-1").status == 200);
+    assert(JournalStore(memory).transact("op=list").body.find("Round") != std::string::npos);
+    memory.slots[0] = "broken";
+    memory.slots[1] = "broken";
+    assert(store.transact("op=list").status == 503);
+    auto setup = execute("", save);
+    auto draft = execute(setup.snapshot, "op=create-session&revision=1&name=Round&seed=1&setup=setup-1");
+    auto exported = execute(draft.snapshot, "op=export-session-setup&revision=2&id=session-2");
+    std::vector<std::uint8_t> frozen;
+    for (std::size_t i = 0; i < exported.artifact.size(); i += 2)
+        frozen.push_back(std::stoul(exported.artifact.substr(i, 2), nullptr, 16));
+
+    bricks::tet::Session session;
+    session.root = 0x020000000001;
+    session.game = 1;
+    session.setup = bricks::tet::object_id(frozen);
+    const auto command = "op=record-session&revision=2&id=session-2&root=020000000001&run=0000000000000001&artifact=" +
+                         hex(bricks::tet::encode(session));
+    auto linked = execute(draft.snapshot, command);
+    assert(linked.status == 200 && linked.changed);
+    assert(execute(linked.snapshot, "op=list").body.find("\"associations\":[{\"root\":\"020000000001\"") !=
+           std::string::npos);
+    auto duplicate = command;
+    duplicate.replace(duplicate.find("revision=2"), 10, "revision=3");
+    assert(!execute(linked.snapshot, duplicate).changed);
+    session.setup++;
+    assert(execute(draft.snapshot,
+                   "op=record-session&revision=2&id=session-2&root=020000000001&run=0000000000000001&artifact=" +
+                       hex(bricks::tet::encode(session)))
+               .status == 400);
+    FakeLibrary library;
+    assert(bricks::tet::library_query(library, "games 0 -") == "TET OK games 7 2a 3");
+    assert(bricks::tet::library_query(library, "games 1 7") == "TET OK games 7 0 0");
+    assert(bricks::tet::library_query(library, "read 2a 1 100") == "TET OK read 3 0203");
+    bool rejected = false;
+    try {
+        bricks::tet::library_query(library, "games 0 6");
+    } catch (...) {
+        rejected = true;
+    }
+
+    assert(rejected);
+    rejected = false;
+    try {
+        bricks::tet::library_query(library, "read 2a 0 101");
+    } catch (...) {
+        rejected = true;
+    }
+
+    assert(rejected);
+    std::string reply = "I (42) log\r\nTET OK games 7 2a 3\r\n";
+    StreamConsole console([&](bool write, std::uint8_t* bytes, std::size_t size, int) {
+        if (write)
+            return static_cast<int>(size);
+
+        auto n = std::min<std::size_t>(3, reply.size());
+        std::memcpy(bytes, reply.data(), n);
+        reply.erase(0, n);
+        return int(n);
+    });
+    assert(console.exchange("games 0 -") == "TET OK games 7 2a 3");
+    std::cout << "SD cut-point recovery, associations, library queries and shared stream transport passed\n";
+}

@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(bricks_android LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+get_filename_component(ADMIN "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
+add_library(organizer SHARED bridge.cpp ${ADMIN}/src/core.cpp ${ADMIN}/src/root.cpp
+    ${ADMIN}/src/stream_console.cpp ${ADMIN}/src/file_store.cpp ${ADMIN}/src/server.cpp)
+target_include_directories(organizer PRIVATE ${ADMIN}/include ${ADMIN}/../tet/include)
+target_compile_definitions(organizer PRIVATE BRICKS_ADMIN_EMBEDDED)
+target_compile_options(organizer PRIVATE -Wall -Wextra -fexceptions)
+target_link_libraries(organizer android log)

@@ -1,0 +1,400 @@
+#include "bricks/admin/root.hpp"
+#include <bricks/tet/objects.hpp>
+#include <bricks/tet/sha256.hpp>
+#include <charconv>
+#include <iomanip>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+namespace bricks::admin {
+namespace {
+using Fields = std::map<std::string, std::string>;
+std::string quote(std::string_view s) {
+    std::string out = "\"";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (c < 32) {
+            out += "\\u00";
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        } else
+            out += c;
+    }
+
+    return out + '"';
+}
+
+std::uint64_t number(std::string_view text, int base) {
+    std::uint64_t value = 0;
+    auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, base);
+    if (text.empty() || error != std::errc{} || end != text.data() + text.size())
+        throw std::invalid_argument("Invalid numeric field");
+
+    return value;
+}
+
+std::string hex(std::uint64_t value, unsigned width = 16) {
+    std::ostringstream out;
+    out << std::hex << std::setfill('0') << std::setw(width) << value;
+    return out.str();
+}
+
+std::string package_json(const tet::PackageIndex& index, std::span<const std::uint8_t> bytes) {
+    std::string out = "{\"id\":" + quote(hex(tet::object_id(bytes))) + ",\"name\":" + quote(index.name) +
+                      ",\"revision\":" + std::to_string(index.revision) + ",\"size\":" + std::to_string(bytes.size()) +
+                      ",\"root\":" + quote(index.required_root == tet::RootType::Full ? "full" : "partial") +
+                      ",\"pausable\":" + (index.allow_pause ? "true" : "false") + ",\"classes\":[";
+    for (std::size_t i = 0; i < index.classes.size(); ++i) {
+        if (i)
+            out += ',';
+
+        const auto& type = index.classes[i];
+        out += "{\"name\":" + quote(type.name) + ",\"guest\":" + (type.guest ? "true" : "false") + ",\"adapters\":[";
+        bool first = true;
+        for (const auto& adapter : index.adapters)
+            if (adapter.class_index == i) {
+                if (!first)
+                    out += ',';
+
+                first = false;
+                out += quote(adapter.device_type);
+            }
+
+        out += "]}";
+    }
+
+    return out + "]}";
+}
+
+Fields parse(std::string_view form) {
+    if (form.size() > root_request_limit)
+        throw std::invalid_argument("Command too large");
+
+    Fields fields;
+    while (!form.empty()) {
+        auto end = form.find('&');
+        auto pair = form.substr(0, end);
+        auto eq = pair.find('=');
+        // This API accepts only identifiers and hex/decimal values: no escaping needed.
+        if (eq == std::string_view::npos || !fields.emplace(pair.substr(0, eq), pair.substr(eq + 1)).second)
+            throw std::invalid_argument("Invalid or duplicate field");
+
+        if (end == std::string_view::npos)
+            break;
+
+        form.remove_prefix(end + 1);
+    }
+
+    return fields;
+}
+
+struct Status {
+    std::string mac, session, run, seq, running, error;
+    std::string json() const {
+        return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"run\":" + quote(run) +
+               ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) + ",\"error\":" + quote(error) + "}";
+    }
+};
+Status status(RootConsole& console) {
+    auto line = console.exchange("status");
+    if (!line.starts_with("TET STATUS "))
+        throw std::runtime_error("Missing root status");
+
+    Fields fields;
+    std::istringstream in(line.substr(11));
+    std::string field;
+    while (in >> field) {
+        auto eq = field.find('=');
+        if (eq != std::string::npos)
+            fields.emplace(field.substr(0, eq), field.substr(eq + 1));
+    }
+
+    if (fields["root"] != "1")
+        throw std::runtime_error("Connected station is not a TET root");
+
+    Status s{hex(number(fields.at("mac"), 16), 12),
+             hex(number(fields.at("session"), 16)),
+             hex(number(fields.at("run"), 16)),
+             std::to_string(number(fields.at("seq"), 10)),
+             fields.at("running"),
+             fields.at("error")};
+    if (s.mac.size() != 12 || s.mac == "000000000000" || (s.running != "0" && s.running != "1"))
+        throw std::runtime_error("Invalid root status");
+
+    return s;
+}
+
+std::uint64_t command(RootConsole& console, const std::string& line) {
+    auto response = console.exchange(line);
+    auto prefix = "TET OK " + line.substr(0, line.find(' ')) + " ";
+    if (!response.starts_with(prefix))
+        throw std::runtime_error(response);
+
+    return number(std::string_view(response).substr(prefix.size()), 16);
+}
+
+std::vector<std::uint8_t> read_object(RootConsole& console, std::uint64_t id) {
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t total = 0;
+    do {
+        auto line = console.exchange("read " + hex(id) + " " + hex(bytes.size()) + " 100");
+        if (!line.starts_with("TET OK read "))
+            throw std::runtime_error(line);
+
+        std::istringstream in(line.substr(12));
+        std::string size, data, extra;
+        if (!(in >> size >> data) || in >> extra)
+            throw std::runtime_error("Malformed object reply");
+
+        const auto size_n = number(size, 16);
+        if (!size_n || size_n > package_size_limit || (!bytes.empty() && total != size_n))
+            throw std::runtime_error("Invalid object size");
+
+        total = size_n;
+        if (data.size() != 2 * std::min<std::uint64_t>(256, total - bytes.size()))
+            throw std::runtime_error("Truncated object range");
+
+        for (std::size_t i = 0; i < data.size(); i += 2)
+            bytes.push_back(number(std::string_view(data).substr(i, 2), 16));
+    } while (bytes.size() < total);
+    if (tet::object_id(bytes) != id)
+        throw std::runtime_error("Object content hash mismatch");
+
+    return bytes;
+}
+
+std::string runtime_session(RootConsole& console, const Status& observed) {
+    if (observed.session == "0000000000000000")
+        throw std::runtime_error("No session loaded");
+
+    const auto bytes = read_object(console, number(observed.session, 16));
+    const auto session = tet::decode_session(bytes);
+    std::string artifact;
+    for (auto byte : bytes)
+        artifact += hex(byte, 2);
+
+    if (hex(session.root, 12) != observed.mac)
+        throw std::runtime_error("Session belongs to another root");
+
+    return "{\"id\":" + quote(observed.session) + ",\"root\":" + quote(observed.mac) +
+           ",\"setup\":" + quote(hex(session.setup)) + ",\"game\":" + quote(hex(session.game)) +
+           ",\"run\":" + quote(observed.run) + ",\"artifact\":" + quote(artifact) + "}";
+}
+
+std::string catalog(RootConsole& console) {
+    std::string version = "-";
+    struct Game {
+        tet::PackageIndex index;
+        std::uint64_t id;
+        std::string json;
+    };
+    std::vector<Game> games;
+    for (unsigned i = 0;; ++i) {
+        auto line = console.exchange("games " + hex(i) + " " + version);
+        if (!line.starts_with("TET OK games "))
+            throw std::runtime_error(line);
+
+        std::istringstream in(line.substr(13));
+        std::string current, id, size, extra;
+        if (!(in >> current >> id >> size) || in >> extra)
+            throw std::runtime_error("Malformed catalog reply");
+
+        number(current, 16);
+        if (version != "-" && version != current)
+            throw std::runtime_error("Library changed during catalog read");
+
+        version = current;
+        const auto object = number(id, 16);
+        if (!object) {
+            if (number(size, 16) != 0)
+                throw std::runtime_error("Invalid catalog terminator");
+
+            break;
+        }
+
+        if (i == 64)
+            throw std::runtime_error("Catalog exceeds 64 games");
+
+        auto bytes = read_object(console, object);
+        if (bytes.size() != number(size, 16))
+            throw std::runtime_error("Catalog object size mismatch");
+
+        auto index = tet::decode_package_index(bytes);
+        games.push_back({index, object, package_json(index, bytes)});
+    }
+
+    std::string out = "[";
+    for (std::size_t i = 0; i < games.size(); ++i) {
+        const auto& g = games[i];
+        bool selected = true;
+        for (const auto& other : games)
+            if (other.index.name == g.index.name &&
+                std::pair(other.index.revision, other.id) > std::pair(g.index.revision, g.id))
+                selected = false;
+
+        if (i)
+            out += ',';
+
+        out += g.json.substr(0, g.json.size() - 1) + ",\"selected\":" + (selected ? "true" : "false") + "}";
+    }
+
+    return out + "]";
+}
+
+RootResult fail(int code, std::string_view error, bool uncertain = false) {
+    return {code, "{\"error\":" + quote(error) + ",\"uncertain\":" + (uncertain ? "true" : "false") + "}"};
+}
+} // namespace
+RootResult RootProxy::execute(std::string_view form) {
+    Fields fields;
+    std::vector<std::uint8_t> bytes;
+    std::string op, package;
+    try {
+        fields = parse(form);
+        op = fields.at("op");
+        const bool game = op == "inspect-package" || op == "install-package";
+        if (!game && form.size() > 16384)
+            throw std::invalid_argument("Command too large");
+
+        if (op == "inspect-package") {
+            if (fields.size() != 2)
+                throw std::invalid_argument("Unexpected fields");
+        } else if (op == "status" || op == "catalog" || op == "session") {
+            if (fields.size() != 1)
+                throw std::invalid_argument("Unexpected fields");
+        } else {
+            if (op != "upload" && op != "create" && op != "start" && op != "pause" && op != "install-package")
+                throw std::invalid_argument("Unknown root command");
+
+            if (fields.size() != ((op == "upload" || op == "create" || op == "install-package") ? 7 : 6))
+                throw std::invalid_argument("Unexpected fields");
+
+            for (const auto* key : {"mac", "session", "run"}) {
+                auto size = std::string_view(key) == "mac" ? 12u : 16u;
+                if (fields.at(key).size() != size)
+                    throw std::invalid_argument("Invalid identity");
+
+                number(fields.at(key), 16);
+            }
+
+            number(fields.at("seq"), 10);
+            if (fields.at("running") != "0" && fields.at("running") != "1")
+                throw std::invalid_argument("Invalid running flag");
+
+            if (op == "create") {
+                if (fields.at("setup").size() != 16 || !number(fields.at("setup"), 16))
+                    throw std::invalid_argument("Invalid setup ID");
+            }
+        }
+
+        if (op == "upload" || game) {
+            const auto& artifact = fields.at("artifact");
+            if (artifact.empty() || artifact.size() % 2 || artifact.size() > 2 * package_size_limit)
+                throw std::invalid_argument("Invalid artifact size (maximum 64 KiB)");
+
+            for (std::size_t i = 0; i < artifact.size(); i += 2)
+                bytes.push_back(number(std::string_view(artifact).substr(i, 2), 16));
+
+            if (game) {
+                auto index = tet::decode_package_index(bytes);
+                package = package_json(index, bytes);
+            } else {
+                auto setup = tet::decode_setup(bytes);
+                if (setup.entries.empty())
+                    throw std::invalid_argument("Setup has no devices");
+            }
+        }
+    } catch (const std::exception& e) {
+        return fail(400, e.what());
+    }
+
+    if (op == "inspect-package")
+        return {200, "{\"package\":" + package + "}"};
+
+    if (!console_)
+        return fail(503, "No root console configured");
+
+    if (blocked_)
+        return fail(
+            503,
+            "Console blocked after an uncertain result. Inspect the root and restart the proxy; do not replay blindly.",
+            true);
+
+    try {
+        auto observed = status(*console_);
+        if (op == "session" && observed.session == "0000000000000000")
+            return fail(409, "No session loaded");
+
+        if (op == "catalog" || op == "session") {
+            auto data = op == "catalog" ? catalog(*console_) : runtime_session(*console_, observed);
+            auto after = status(*console_);
+            if (after.json() != observed.json())
+                return fail(409, "Root changed during query; refresh");
+
+            return {200,
+                    "{\"observed\":" + after.json() + (op == "catalog" ? ",\"games\":" : ",\"runtime\":") + data + "}"};
+        }
+
+        if (op == "status")
+            return {200, "{\"observed\":" + observed.json() + "}"};
+
+        if (fields.at("mac") != observed.mac || fields.at("session") != observed.session ||
+            fields.at("run") != observed.run || fields.at("seq") != observed.seq ||
+            fields.at("running") != observed.running)
+            return fail(409, "Root changed since observation. Refresh status before deciding again.");
+
+        std::string object;
+        if (op == "install-package" && observed.running == "1")
+            return fail(409, "Pause the current run before installing a game package");
+
+        if (op == "upload" || op == "install-package") {
+            const auto& artifact = fields.at("artifact");
+            for (std::size_t offset = 0; offset < artifact.size(); offset += 256) {
+                const auto chunk = artifact.substr(offset, 256);
+                if (command(*console_, "data " + chunk) != (offset + chunk.size()) / 2)
+                    throw std::runtime_error("Unexpected upload staging size; artifact was not committed");
+            }
+
+            const auto expected = tet::object_id(bytes);
+            if (command(*console_, "put") != expected || command(*console_, "has " + hex(expected)) != 1)
+                throw std::runtime_error("Root did not verify stored object identity");
+
+            object = hex(expected);
+        } else if (op == "create") {
+            if (observed.running == "1")
+                return fail(409, "Pause the current run before creating a session");
+
+            // Prove readback support before a mutating create, especially with older console firmware.
+            tet::decode_setup(read_object(*console_, number(fields.at("setup"), 16)));
+            if (status(*console_).json() != observed.json())
+                return fail(409, "Root changed during creation preflight; refresh");
+
+            object = hex(command(*console_, "create " + fields.at("setup")));
+        } else {
+            if (observed.session == "0000000000000000")
+                return fail(409, "No session loaded");
+
+            command(*console_, op);
+        }
+
+        auto after = status(*console_);
+        if (after.mac != observed.mac || (op == "create" && (after.session != object || after.running != "0")) ||
+            ((op == "start" || op == "pause") && (after.session != observed.session || after.run != observed.run ||
+                                                  after.running != (op == "start" ? "1" : "0"))))
+            throw std::runtime_error("Acknowledged command did not match subsequent root observation");
+
+        const auto runtime = op == "create" ? runtime_session(*console_, after) : "";
+        return {200, "{\"acknowledged\":true,\"object\":" + quote(object) + ",\"observed\":" + after.json() +
+                         (package.empty() ? "" : ",\"package\":" + package) +
+                         (runtime.empty() ? "" : ",\"runtime\":" + runtime) + "}"};
+    } catch (const std::exception& e) {
+        blocked_ = true;
+        return fail(503, std::string(e.what()) + ". Outcome may be partial; inspect root before restarting proxy.",
+                    true);
+    }
+}
+} // namespace bricks::admin
