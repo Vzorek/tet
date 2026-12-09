@@ -18,8 +18,8 @@ namespace bricks::tet::bayou {
  *
  * A visit provisions a card that holds no header of this run and loads the card. For the visit's input it then runs,
  * against the card's state (a partial-root runtime class): the run's timeline events the card missed, each at its own
- * game time; the host's `onEnter` for the guest's class (on the host's own play, `Own`), and the class's device adapter
- * and logic; a transaction between the two the host's play resolves
+ * game time; the host's `onEnter` for the guest's class (on the host's own play, `Own`), the guest's `onEnter` for the
+ * host's class, and the class's device adapter and logic; a transaction between the two the host's play resolves
  * whole at once. It commits the card and only then hands the visit to the host's own play, which journals it as one
  * of its own: no later host reports it. See tet/docs/guests.md.
  */
@@ -280,7 +280,7 @@ class Host {
     /**
      * One visit in the run of `timeline`. `input` names the host's hardware event for the card's device adapter.
      * `active` false runs nothing and writes nothing but a provisioning. Whatever applied is committed: the missed
-     * timeline events and the host's `onEnter` also without an event, or before a refused one.
+     * timeline events and both `onEnter`s also without an event, or before a refused one.
      */
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
                 const Timeline& timeline) {
@@ -507,7 +507,7 @@ class Host {
 
     /**
      * Runs the visit against the guest's state: the timeline events it missed, in order at their game times;
-     * the host's `onEnter` for the guest's class, as the host owns the visit; then the device
+     * the host's `onEnter` for the guest's class; the guest's `onEnter` for the host's (`arrive`); then the device
      * adapter and the event, `refused` if it was. True if anything applied.
      */
     bool run(Guest& guest, const CardImage& image, const std::string& input, DeviceTime time, const Timeline& timeline,
@@ -538,6 +538,7 @@ class Host {
         }
 
         const auto entered = own.enter(guest, time);
+        arrive(guest, time, turn, own);
         std::optional<SessionGame::Call> call;
 
         try {
@@ -550,6 +551,29 @@ class Host {
             refused = true;
 
         return entered || next.events != image.slot.events || next.timeline != image.slot.timeline;
+    }
+
+    /**
+     * The guest's `onEnter` events binding this host's class, in declaration order, until one applies: the card decides
+     * what its visit does, and starts a transaction to change its host. Declaration order, and
+     * running one only, are fixed; a game gives them exclusive guards where it can.
+     */
+    void arrive(Guest& guest, DeviceTime time, const Own::Turn& turn, Own& own) const {
+        for (const auto& trigger : guest.game.triggers()) {
+            if (trigger.kind != SessionGame::Encounter::Enter || trigger.query.class_index != m_class)
+                continue;
+
+            std::optional<SessionGame::Call> call;
+
+            try {
+                call = guest.game.encounter(trigger.code, m_host, guest.slot.state, time.game, guest.reads, turn.values);
+            } catch (const std::runtime_error&) {
+                continue; // A failed poll: refused, like a false guard.
+            }
+
+            if (call && apply(guest, *call, own))
+                return;
+        }
     }
 };
 

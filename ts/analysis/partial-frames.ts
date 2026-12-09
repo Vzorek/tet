@@ -183,7 +183,8 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
     const code = game.classInfo?.code;
     // The beacon is the advertised values' bytes at their widths, one block (state-layout.md#frames-and-cards).
     const beacon = [...game.fields, ...game.targets]
-      .filter(field => field.scope === "neighborhood" && field.section === "state" && field.ownerClass === code)
+      .filter(field => field.scope === "neighborhood" && field.section === "state" && field.ownerClass === code &&
+        ("kind" in field || field.advertised !== false))
       .reduce((sum, field) => sum + ("kind" in field ? targetWidth(field) : fieldWidth(field)), 0);
     if (beacon) check(undefined, `The beacon of class ${name} in a 0xc0 state frame`, partialFrames.beaconFixedBytes, beacon,
       "its neighborhood values");

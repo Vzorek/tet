@@ -760,8 +760,8 @@ void truck_reads_its_box(Field& field) {
 
 /**
  * A visit resolves a transaction between the truck and its box whole: the truck's `buy` takes a ware from the box (host
- * to guest, started by the guest's event), and the box's `onEnter` takes one from a truck that docks with one (guest to
- * host). Wares are conserved over a run of visits; the root's views of the boxes and of the card agree with both
+ * to guest, started by the guest's event), and the box's `onEnter` takes up to two from a truck that docks (guest to
+ * host, `moveUpTo`): its most of 2 fits down to the 1 ware the truck has; a truck with none refuses. Wares are conserved over a run of visits; the root's views of the boxes and of the card agree with both
  * endings, and so does a box's replay after a reboot.
  */
 void transactions_within_a_visit(Field& field) {
@@ -769,11 +769,12 @@ void transactions_within_a_visit(Field& field) {
     const auto wares = [&] { return box(field.a(), Box::wares) + box(field.b(), Box::wares); };
     const auto total = wares();
 
+    const auto docked = box(field.a(), Box::docked);
     auto visit = field.visit(field.a(), card, "buy");
     require(visit.outcome == Outcome::Committed && !visit.event_refused && visit.slot.state[Truck::wares] == 1);
-    require(wares() == total - 1);
+    require(wares() == total - 1 && box(field.a(), Box::docked) == docked + 1); // A truck without wares refuses the trade.
     visit = field.visit(field.b(), card, "");
-    require(visit.slot.state[Truck::wares] == 0 && wares() == total);
+    require(visit.slot.state[Truck::wares] == 0 && wares() == total); // The trade fitted its 2 to the truck's 1.
 
     for (int i = 0; i < 20; ++i) {
         visit = field.visit(i % 2 ? field.a() : field.b(), card, i % 3 ? "buy" : "inspect");

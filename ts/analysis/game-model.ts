@@ -20,6 +20,11 @@ export type Field = FieldMetadata & {
   max?: number;
   /** `device`: a device id (tet/docs/state-layout.md#device-ids-as-values), compared only for equality. */
   codecKind?: "number" | "flag" | "counter" | "device";
+  /**
+   * A neighborhood field: whether a resident reads it over the radio, so its class's beacon carries it. The build
+   * decides it from the reads (`markAdvertised`); a field only guests read is advertised nowhere.
+   */
+  advertised?: boolean;
 };
 /**
  * A monotonic field. `max` (an LVar joined by maximum) has a range; `keyed` (a counter per value of setup key `key`)
@@ -162,7 +167,8 @@ export type Operation = {
 export type TransactionRole = {
   name: string; code: number; role: "initiator" | "responder"; onPart: "loss" | "doubling"; giveUpAfter: number;
   counterpart: number;
-  legs: { field: number; amount: number; gives: boolean }[];
+  /** A leg's amount is the literal `amount`, or data word `datum` (from 1); `upTo`: at most that, as much as fits. */
+  legs: { field: number; amount: number; gives: boolean; datum?: number; upTo?: boolean }[];
   data: Capture[];
   respond?: { predicates: number[]; apply: Action[]; physical?: Capture[] };
   settled?: { apply: Action[] };

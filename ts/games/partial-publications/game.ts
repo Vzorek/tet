@@ -20,9 +20,10 @@ export const player = new DeviceClass("player", {
 
 player.registerEvent("ping", player.state.beacon.atMost(999), player.state.beacon.add(1));
 player.registerEvent("score", player.state.score.atMost(999), player.state.score.add(1));
-// Players read each other's beacon, so the build has them advertise and keep a neighbor table
-// (tet/docs/neighborhood-interactions.md#who-advertises-and-who-listens).
-const near = event.capture({ beacon: observe.neighborhood.max(player.state.beacon) });
+// Players read each other's beacon and score, so the build has them advertise both and keep a neighbor table
+// (tet/docs/neighborhood-interactions.md#who-advertises-and-who-listens): a field nobody reads is advertised nowhere.
+const near = event.capture({ beacon: observe.neighborhood.max(player.state.beacon),
+  score: observe.neighborhood.max(player.state.score) });
 player.registerEvent("echo", near, all(near.beacon.atLeast(1), player.state.score.atMost(999)), player.state.score.add(1));
 player.registerEvent("trophy", root.state.trophies.add(1));
 player.registerEvent("alarm", root.state.alarms.add(1));

@@ -124,7 +124,7 @@ player.onLeave("depart", dock, player.state.charge.atMost(999), player.state.cha
   assert.equal(operation(games!, "depart").encounter, "leave");
   // Always bound: one 6-byte id.
   assert.deepEqual([arrive.captures![0]!.count, arrive.captures![0]!.observe!.range], [1, 0]);
-  assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1\);[\s\S]*api\.encounter\(2, 2\);/);
+  assert.match(partialGameSource(player(games!), []), /api\.encounter\(1, 1, 0\);[\s\S]*api\.encounter\(2, 2, 1\);/);
 });
 
 test("onLeave sees only the neighbor's id: a read of its fields is refused, a radio neighbor's or a guest's", async () => {
@@ -142,6 +142,17 @@ player.onEnter("arrive", dock, player.state.charge.add(dock.state.level));`)).er
 const visitor = neighbor(card);
 charger.onLeave("out", visitor, charger.state.level.set(visitor.state.level));`)
     .replace("classes: [charger, player]", "classes: [card, charger, player]")), "a card guest's");
+  // Its where decides when it fires: a neighbor leaves when it goes out of it, so where stays allowed.
+  assert.deepEqual((await radio(`const open = neighbor(charger, { where: charger.state.open.atLeast(1) });
+player.onLeave("closed", open, player.state.seen.set(open.id));`)).errors, [], "a where on onLeave");
+  // Nor does it trade with the neighbor that left: a transaction's start there is refused as a read.
+  const traded = await read(game(`import { transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+const sale = transaction("sale", { initiator: player, responder: charger, onPart: "loss" });
+sale.move(player.state.charge, charger.state.secret, 1);
+const dock = neighbor(charger);
+player.onLeave("depart", dock, sale.start(dock));`, `, root: "partial"`));
+  assert.deepEqual([traded.errors, traded.code],
+    [["onLeave sees only the neighbor's id: start a transaction with it in onEnter."], 1018], "a start in onLeave");
 });
 
 test("the build refuses what a binding cannot mean", async () => {
@@ -164,16 +175,23 @@ player.onEnter("arrive", ch, player.state.charge.add(1));`), /not assignable to 
 player.registerEvent("x", c, c.n.heardWithin(1000), player.state.charge.add(1));`), /Property 'heardWithin' does not exist/);
 });
 
-test("a guest class has no onEnter or onLeave, and binds and is bound only in a visit", async () => {
+test("a guest class's onEnter binds its host; it has no onLeave, and binds and is bound only in a visit", async () => {
   const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
   n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
 ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
   const errors = async (body: string) => (await read(guest(body))).errors.join("\n");
-  // The host owns the visit: only its onEnter and onLeave bind the guest.
-  for (const method of ["onEnter", "onLeave"]) {
-    assert.match(await errors(`card.${method}("x", neighbor(charger), card.state.n.set(1));`),
-      /A guest class has no onEnter or onLeave: its host owns the visit/);
-  }
+  // The card decides what a visit does: its onEnter binds its host and reads its neighborhood
+  // fields; it has no onLeave.
+  const entered = await read(guest(`const host = neighbor(charger);
+card.onEnter("came", host, card.state.n.atMost(8), card.state.n.set(host.state.level));`));
+  assert.deepEqual(entered.errors, []);
+  const came = entered.games!.find(item => item.classInfo?.name === "card")!.operations.find(item => item.name === "came")!;
+  assert.equal(came.encounter, "enter");
+  assert.match(await errors(`card.onLeave("x", neighbor(charger), card.state.n.set(1));`), /A guest class has no onLeave/);
+  assert.match(await errors(`card.onEnter("x", neighbor(player), card.state.n.set(1));`), /it binds only its host/);
+  // One owner per relationship: a card's onEnter and its host's onEnter for the card cannot both bind.
+  assert.match(await errors(`card.onEnter("came", neighbor(charger), card.state.n.set(1));
+charger.onEnter("in", neighbor(card), charger.state.open.set(1));`), /both bind each other/);
   assert.deepEqual(await errors(`charger.onEnter("in", neighbor(card), charger.state.open.set(1));
 charger.onLeave("out", neighbor(card), charger.state.open.set(0));`), "");
   // A guest's event reads its host's neighborhood values, but a visit binds the host: no where.
@@ -186,6 +204,55 @@ card.registerEvent("came", p, present(p), card.state.n.set(1));`), /it binds onl
   assert.match(await errors(`const c = neighbor(card);
 player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class is bound only by its host's onEnter/);
   assert.match(await errors(`player.onEnter("x", neighbor(card), player.state.charge.add(1));`), /bound only by its host's/);
+});
+
+test("the build advertises a neighborhood field only where it is read: over the radio, to guests only, or nowhere", async () => {
+  // The player reads
+  // open over the radio, in a where; a card reads level in a visit, from its
+  // host's own state; nobody reads late.
+  const { games, errors } = await read(game(`export const card = new DeviceClass("card", { state: object({
+  n: local.number({ min: 0, max: 100 }, 0) }) }, { guest: { hosts: ["charger"] } });
+const host = neighbor(charger);
+card.onEnter("came", host, card.state.n.set(host.state.level));
+const open = neighbor(charger, { where: charger.state.open.atLeast(1) });
+player.onEnter("near", open, player.state.seen.set(open.id));`).replace("classes: [charger, player]", "classes: [card, charger, player]")
+    .replace("secret: local.number({ min: 0, max: 5 }, 0),", "secret: local.number({ min: 0, max: 5 }, 0),\n  late: neighborhood.number({ min: 0, max: 5 }, 0),"));
+  assert.deepEqual(errors, []);
+  const charger = games!.find(item => item.classInfo?.name === "charger")!;
+  const advertised = Object.fromEntries(charger.fields.filter(field => field.scope === "neighborhood")
+    .map(field => [field.name, field.advertised]));
+  assert.deepEqual(advertised, { late: false, level: false, open: true });
+  // The beacon carries open alone, one byte of three, and the logic builds level and late as local (scope word 1),
+  // so the charger never sends them; the card still reads level from its host's state.
+  const plan = neighborhoodPlan(games!, () => true);
+  assert.deepEqual(plan.classes[games!.indexOf(charger)].advertise?.values.map(value => value.width), [1]);
+  const words = [...partialGameSource(charger, []).matchAll(/api\.field\(\[(\d+),(?:[^,\]]*,){8}(\d+),\d+,\d+\]\)/g)]
+    .map(match => Number(match[2]));
+  assert.deepEqual(words.filter(word => word === 2).length, 1);
+
+  // A host reads a guest's fields from the card in a visit: a guest's fields are never advertised.
+  const hosted = await read(game(`export const card = new DeviceClass("card", { state: object({
+  shown: neighborhood.number({ min: 0, max: 1 }, 0) }) }, { guest: { hosts: ["charger"] } });
+const c = neighbor(card);
+charger.onEnter("in", c, charger.state.open.set(c.state.shown));`).replace("classes: [charger, player]", "classes: [card, charger, player]"));
+  assert.deepEqual(hosted.errors, []);
+  assert.equal(hosted.games!.find(item => item.classInfo?.name === "card")!.fields[0].advertised, false);
+});
+
+test("a guest's onEnter events carry their declaration order, which a visit tries them in, not their codes' order", async () => {
+  // The rules read top to bottom, so the first declared that applies runs.
+  const { games, errors } = await read(game(`export const card = new DeviceClass("card", { state: object({
+  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+const host = neighbor(charger);
+card.onEnter("zeta", host, card.state.n.set(1));
+card.onEnter("alpha", host, card.state.n.set(2));`).replace("classes: [charger, player]", "classes: [card, charger, player]"));
+  assert.deepEqual(errors, []);
+  const card = games!.find(item => item.classInfo?.name === "card")!;
+  const code = (name: string) => card.operations.findIndex(item => item.name === name) + 1;
+  const ranks = Object.fromEntries([...partialGameSource(card, []).matchAll(/api\.encounter\((\d+), 1, (\d+)\)/g)]
+    .map(match => [Number(match[1]), Number(match[2])]));
+  assert.ok(code("alpha") < code("zeta"));
+  assert.deepEqual(ranks, { [code("zeta")]: 0, [code("alpha")]: 1 });
 });
 
 test("one class owns a pair's relationship: both binding each other in onEnter, onLeave or a tick is refused", async () => {
@@ -249,7 +316,7 @@ test("the full-charging example builds under a full root: bindings, encounters, 
     // (neighborhood-interactions.md#under-a-full-root).
     const pack = await readFile(join(dir, "class-3.js"), "utf8");
     assert.match(pack, /api\.physical\(0, 0, 100\);/);
-    assert.match(pack, /api\.encounter\(1, 1\);/);
+    assert.match(pack, /api\.encounter\(1, 1, 0\);/);
     assert.match(pack, /api\.where\(1, 131074, 1, 4294967295\);/);
     assert.match(pack, /api\.tick\(4, 1000, 10000\);/);
     assert.doesNotMatch(pack, /api\.abi\(2\)/);

@@ -22,8 +22,14 @@ export interface BuildResult extends Omit<CompileResult, "artifacts" | "runtimeP
 export async function buildGame(project: string, outDir: string, options: BuildOptions = {}): Promise<BuildResult> {
   const { program, diagnostics: compilerDiagnostics } = loadProject(project);
   if (!program) return { diagnostics: compilerDiagnostics, files: [] };
-  // compileGame resolves paths as POSIX paths from "/"; a relative authoring file is relative to the working directory.
-  const resolved = options.authoringFileName ? { ...options, authoringFileName: resolve(options.authoringFileName) } : options;
+  // compileGame resolves paths as POSIX paths from "/"; a caller's relative authoring file and adapter paths are
+  // relative to the working directory.
+  const resolved: BuildOptions = { ...options };
+  if (options.authoringFileName) resolved.authoringFileName = resolve(options.authoringFileName);
+  if (options.package?.adapters) {
+    const adapters = options.package.adapters.map(adapter => ({ ...adapter, path: resolve(adapter.path) }));
+    resolved.package = { ...options.package, adapters };
+  }
   const { artifacts, runtimePackage: _, ...result } = await compileGame(program, resolved,
     { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), bundleAdapters }, compilerDiagnostics);
   const files: string[] = [];

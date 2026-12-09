@@ -139,7 +139,6 @@ export function definePoll(poll) {
 }
 `;
 
-/** Bundles, lowers and probes every declared device adapter. */
 /** How a platform bundles one device adapter's entry with esbuild, and loads the result once in isolation. */
 export interface AdapterPlatform {
   bundle(entry: string, logic: ReadonlySet<string>, authoring: ReadonlySet<string>,

@@ -5,7 +5,8 @@
 // giving responder's held part, which a boot ends given up, the known double they allow, torn records and
 // snapshots mid-transaction; the escrow ring and the responder table. Then reservations against the holders' own rules
 // on the barter test game (tet/ts/games/barter: `swap`, doubling, and `sell`, loss, each with legs both ways): an
-// event that would eat into one is refused, clamps included. One randomized harness runs both games with loss,
+// event that would eat into one is refused, clamps included; a `tip` whose leg moves as many coins as its data word
+// says, over the radio. One randomized harness runs both games with loss,
 // partitions, walking and restarts, where loss doubles only what reboots allow.
 
 #include "bricks/tet/device_journal.hpp"
@@ -71,7 +72,7 @@ constexpr std::uint32_t give_up_ms = 20'000;
 constexpr std::size_t Stall = 1, Trader = 2;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
 enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped };
-constexpr std::uint8_t sell = 1, swap = 2; // Coded by name.
+constexpr std::uint8_t sell = 1, swap = 2, tip = 3; // Coded by name.
 constexpr std::uint32_t stall_open_code = 0x20006;
 
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
@@ -1792,6 +1793,27 @@ void reserved_units(const Loader& load) {
 }
 
 /**
+ * A leg moves as many units as its data word says, over the radio: the trader's `tip` starts with 3 coins, its escrow
+ * reserves those 3, the offer carries the word to the stall, and both sides move 3 at their endings.
+ */
+void data_word_over_radio(const Loader& load) {
+    Barter b(load);
+    auto& world = b.world;
+    auto& trader = b.trader;
+    auto& stall = b.stall;
+    world.drop = [](const Device&, std::uint8_t tag, Kind) { return tag == partial::OfferFrame::tag; };
+
+    b.press(trader, "tip");
+    require(trader[Coins] == 10 && trader.out(Coins) == 3, "the tip reserves the 3 coins its data word says");
+
+    world.drop = nullptr;
+    require(world.until([&] { return trader.escrows(tip, Role::Initiator) == 0 && stall.escrows(tip, Role::Responder) == 0; }),
+            "the tip ends");
+    require(trader[Coins] == 7 && trader.out(Coins) == 0 && stall[StallCoins] == 3, "3 coins moved");
+    require(world.reported(tip, Role::Initiator, Ending::Settled) == 1, "reported settled");
+}
+
+/**
  * The holder's own rules cannot fill reserved room: a merged tick's `addClamped` stops at the declared maximum, and
  * with an open swap one whose clamp would fill the room reserved for its good is refused, the same in replay.
  */
@@ -1940,6 +1962,7 @@ int main(int argc, char** argv) {
     refund_at_maximum(barter);
     reserved_units(barter);
     reserved_room(barter);
+    data_word_over_radio(barter);
     confirm_lost_both_ways(barter);
 
     const auto seeds = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 20;

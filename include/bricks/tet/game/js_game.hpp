@@ -353,6 +353,9 @@ class JsGame final {
         if (!m_configured || !m_handler)
             throw std::runtime_error("incomplete Bayou game logic");
 
+        if (!legs_fit_data())
+            throw std::runtime_error("invalid transaction leg");
+
         m_phase = Phase::Adapter;
 
         if (adapter)
@@ -922,7 +925,7 @@ class JsGame final {
         return complete((*payload)[0], state, game_time, reads, out);
     }
 
-    /// Partial-root runtime: the class's `onEnter` and `onLeave` events, in code order.
+    /// Partial-root runtime: the class's `onEnter` and `onLeave` events, in declaration order.
     std::vector<Trigger> triggers() const {
         std::vector<Trigger> out;
 
@@ -935,6 +938,7 @@ class JsGame final {
                 {.code = static_cast<std::uint32_t>(i + 1), .kind = m_events[i].encounter, .query = query(*binding)});
         }
 
+        std::ranges::stable_sort(out, {}, [this](const Trigger& trigger) { return m_events[trigger.code - 1].rank; });
         return out;
     }
 
@@ -1219,6 +1223,7 @@ class JsGame final {
         bool reject_on_submit = false;
         bool timed = false; ///< After the recorded inputs, a u32 holds the game time of its creation.
         Encounter encounter = Encounter::None;
+        std::uint8_t rank = 0; ///< An encounter event's place in declaration order among the class's.
         Entry entry = Entry::Event;
         std::uint8_t type = 0;    ///< The request or timeline event type of a rule or reaction.
         std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
@@ -1405,6 +1410,21 @@ class JsGame final {
             throw std::runtime_error("expected an integer");
 
         return static_cast<std::uint64_t>(value);
+    }
+
+    /**
+     * Each leg's data word, registered after the legs, is one its side declares, rather than a word that reads as 0;
+     * an up-to leg's word may be 0, as fitting it to what the sides can move may make it.
+     */
+    bool legs_fit_data() const {
+        for (const auto& side : std::span(m_transactions).first(m_transaction_count)) {
+            for (const auto& leg : side.leg_list()) {
+                if (leg.datum > side.data_count || (leg.up_to && side.data[leg.datum - 1].min != 0))
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     void registration(Phase phase) const {
@@ -1749,11 +1769,11 @@ class JsGame final {
         }));
         // The last event is made when a neighbor enters (1) or leaves (2) its first binding, never by the device
         // adapter: encounter(event, kind).
-        module.addExport("encounter", ff.newFunction([this](double event, double kind) {
+        module.addExport("encounter", ff.newFunction([this](double event, double kind, double rank) {
             registration(Phase::Logic);
             const auto which = word(kind);
             if (word(event) != m_entry_count || m_entry_count != m_event_count || m_entry_count == 0 || which < 1 ||
-                which > 2)
+                which > 2 || word(rank) > 0xff)
                 throw std::runtime_error("invalid encounter descriptor");
 
             auto& operation = m_events[m_entry_count - 1];
@@ -1762,6 +1782,7 @@ class JsGame final {
                 throw std::runtime_error("invalid encounter descriptor");
 
             operation.encounter = static_cast<Encounter>(which);
+            operation.rank = static_cast<std::uint8_t>(word(rank));
         }));
         // The class's physical field `index`, in index order before its events, with its range.
         module.addExport("physical", ff.newFunction([this](double index, double min, double max) {
@@ -1808,18 +1829,25 @@ class JsGame final {
                                                      .counterpart_class = word(counterpart)};
         }));
         // Partial-root runtime: the next leg of the transaction side registered last, on this side's scalar field
-        // `field`, which gives `amount` units (gives 1) or receives them (0): leg(type, role, field, amount, gives).
+        // `field`, which gives `amount` units (gives 1) or receives them (0), or as many as data word `datum` (from 1)
+        // says, at most that many if `up_to`: leg(type, role, field, amount, gives, datum, up_to). One leg per field, so
+        // that each leg's check of what its field holds covers all the side moves on it.
         module.addExport("leg", ff.newFunction([this](double type, double role, double field, double amount,
-                                                      double gives) {
+                                                      double gives, double datum, double up_to) {
             registration(Phase::Logic);
             auto* side = last_transaction(word(type), word(role));
             const auto index = word(field);
             if (!side || side->leg_count == side->legs.size() || index >= m_field_count || m_fields[index].readonly ||
-                word(amount) == 0 || word(gives) > 1)
+                (word(amount) == 0) == (word(datum) == 0) || word(datum) > side->data.size() || word(gives) > 1 ||
+                word(up_to) > 1 || (word(up_to) == 1 && word(datum) == 0) ||
+                std::ranges::any_of(side->leg_list(), [&](const auto& leg) { return leg.field == index; }))
                 throw std::runtime_error("invalid transaction leg");
 
-            side->legs[side->leg_count++] = {
-                .field = static_cast<std::uint8_t>(index), .amount = word(amount), .gives = word(gives) == 1};
+            side->legs[side->leg_count++] = {.field = static_cast<std::uint8_t>(index),
+                                             .amount = word(amount),
+                                             .gives = word(gives) == 1,
+                                             .datum = static_cast<std::uint8_t>(word(datum)),
+                                             .up_to = word(up_to) == 1};
         }));
         // Partial-root runtime: the next data value of the transaction side registered last, in capture-name order:
         // transactionData(type, role, min, max, count), one value at a time.

@@ -394,8 +394,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Reserve out;
 
         for (const auto& escrow : m_book.escrows()) {
-            for (const auto& leg : side(escrow.type, escrow.role).leg_list())
-                (leg.gives ? out.out : out.in)[leg.field] += leg.amount;
+            const auto& legs = side(escrow.type, escrow.role);
+
+            for (const auto& leg : legs.leg_list())
+                (leg.gives ? out.out : out.in)[leg.field] += legs.units(leg, escrow.values());
         }
 
         return out;
@@ -495,7 +497,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 call.reset(); // A failed poll refuses, like a false guard.
             }
 
-            accepted = call && decide(m_game, candidate, *side, *call, context(0, initiator), reads);
+            accepted = call && decide(m_game, candidate, *side, *call, context(0, initiator), reads, offered);
         }
 
         // A new escrow takes a slot: the oldest open one is given up first, and the offer weighed again after it.
@@ -813,27 +815,34 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto* side = m_game.transaction(start.type, Role::Responder);
         const auto* theirs = guest.game.transaction(start.type, Role::Initiator);
 
-        if (start.owner != m_owner || !side || !theirs || start.data.size() != side->data_bytes() ||
-            !affords(guest.game, guest.slot.state, *theirs, guest.context()))
+        if (start.owner != m_owner || !side || !theirs || start.data.size() != side->data_bytes())
             return false;
 
         auto trial = current();
+        auto data = start.data;
+        const auto own = context(ahead(), guest.card);
+        const auto card = guest.context();
+
+        fit({guest.game, guest.slot.state, *theirs, card}, {m_game, trial, *side, own}, data);
+
+        if (!affords(guest.game, guest.slot.state, *theirs, card, data))
+            return false;
+
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.respond(start.type, start.data, m_values, &guest.host_reads);
+            call = m_game.respond(start.type, data, m_values, &guest.host_reads);
         } catch (const std::runtime_error&) {
             call.reset(); // A failed poll refuses, like a false guard.
         }
 
-        const auto accepted =
-            call && decide(m_game, trial, *side, *call, context(ahead(), guest.card), guest.host_reads);
+        const auto accepted = call && decide(m_game, trial, *side, *call, own, guest.host_reads, data);
         Report report{.transaction = static_cast<std::uint8_t>(start.type),
                       .role = Role::Responder,
                       .ending = accepted ? Ending::Settled : Ending::Refused,
                       .sequence = guest.slot.events,
                       .counterpart = guest.card};
-        std::ranges::copy(start.data, report.data.begin());
+        std::ranges::copy(data, report.data.begin());
         stage(report, guest.host_reads);
 
         // The guest's `onSettled` or `onFailed` that applies takes the next card event number, as any run of its logic.
@@ -858,8 +867,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto* side = m_game.transaction(start.type, Role::Initiator);
         const auto* theirs = guest.game.transaction(start.type, Role::Responder);
 
-        if (start.owner != guest.card || !side || !theirs || start.data.size() != side->data_bytes() ||
-            !affords(m_game, current(), *side, context()))
+        if (start.owner != guest.card || !side || !theirs || start.data.size() != side->data_bytes())
+            return false;
+
+        auto data = start.data;
+        const auto own = context();
+        const auto card = guest.context(m_owner);
+
+        fit({m_game, current(), *side, own}, {guest.game, guest.slot.state, *theirs, card}, data);
+
+        if (!affords(m_game, current(), *side, own, data))
             return false;
 
         Report report{.transaction = static_cast<std::uint8_t>(start.type),
@@ -867,17 +884,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                       .ending = Ending::Settled,
                       .sequence = m_sequence + ahead() - 1,
                       .counterpart = m_owner};
-        std::ranges::copy(start.data, report.data.begin());
+        std::ranges::copy(data, report.data.begin());
         auto state = guest.slot.state;
         std::optional<Game::Call> call;
 
         try {
-            call = guest.game.respond(start.type, start.data, m_values, &guest.reads);
+            call = guest.game.respond(start.type, data, m_values, &guest.reads);
         } catch (const std::runtime_error&) {
             call.reset();
         }
 
-        const auto accepted = call && decide(guest.game, state, *theirs, *call, guest.context(m_owner), guest.reads);
+        const auto accepted = call && decide(guest.game, state, *theirs, *call, card, guest.reads, data);
 
         if (accepted) {
             Replay::settle(guest.game, state, report, m_values);
@@ -994,7 +1011,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto started = m_staged.started;
         const auto* starts = started ? m_game.transaction(started->type, Role::Initiator) : nullptr;
 
-        if (started && (!starts || started->owner == 0 || !affords(m_game, candidate, *starts, context())))
+        if (started && (!starts || started->owner == 0 ||
+                        !affords(m_game, candidate, *starts, context(),
+                                 std::span(started->data).first(started->data_bytes))))
             return Result::Refused;
 
         // Giving up writes the outcome action's values where `call`'s may be: they are kept apart first.
@@ -1040,23 +1059,54 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /**
      * Whether `state` of `game` holds what `side` moves beyond what `context` reserves, live what the open transactions
      * reserve: the units of its giving legs above each field's declared minimum, and room for its
-     * receiving legs below the maximum.
+     * receiving legs below the maximum. A side has one leg per field, so its legs cannot overdraw a field together.
      */
-    static bool affords(const Game& game, const State& state, const Side& side,
-                        const bayou::ExecutionContext& context) {
+    static bool affords(const Game& game, const State& state, const Side& side, const bayou::ExecutionContext& context,
+                        std::span<const std::uint8_t> data) {
         for (const auto& leg : side.leg_list()) {
-            const auto field = game.field(leg.field);
-            const auto at = game.value(state, leg.field);
-            const auto have = leg.gives ? at - std::min<std::uint64_t>(at, field.min)
-                                        : field.max - std::min<std::uint64_t>(at, field.max);
-            const auto reserved = leg.gives ? context.outgoing : context.incoming;
-            const auto held = leg.field < reserved.size() ? reserved[leg.field] : 0;
-
-            if (have < std::uint64_t{held} + leg.amount)
+            if (spare(game, state, leg, context) < side.units(leg, data))
                 return false;
         }
 
         return true;
+    }
+
+    /// The units `leg` of `game` can move in `state` beyond what `context` reserves: those above its field's declared
+    /// minimum if it gives, the room below the maximum if it receives.
+    static std::uint64_t spare(const Game& game, const State& state, const Side::Leg& leg,
+                               const bayou::ExecutionContext& context) {
+        const auto field = game.field(leg.field);
+        const auto at = game.value(state, leg.field);
+        const auto have = leg.gives ? at - std::min<std::uint64_t>(at, field.min)
+                                    : field.max - std::min<std::uint64_t>(at, field.max);
+        const auto reserved = leg.gives ? context.outgoing : context.incoming;
+        const auto held = leg.field < reserved.size() ? reserved[leg.field] : 0;
+        return have - std::min<std::uint64_t>(have, held);
+    }
+
+    /// One side of a transaction within a visit, as `fit` weighs it.
+    struct Party {
+        const Game& game;
+        const State& state;
+        const Side& side;
+        const bayou::ExecutionContext& context;
+    };
+
+    /**
+     * Lowers the data word of each of `data`'s "up to" legs to what moves within a visit: no more than it says, the
+     * giver holds or the receiver has room for, as `a` and `b`, the two sides, say (tet/docs/guests.md).
+     */
+    static void fit(const Party& a, const Party& b, std::span<std::uint8_t> data) {
+        for (std::size_t i = 0; i < a.side.leg_count && i < b.side.leg_count; ++i) {
+            const auto& leg = a.side.legs[i];
+
+            if (!leg.up_to)
+                continue;
+
+            const auto most = std::min<std::uint64_t>(a.side.units(leg, data), spare(a.game, a.state, leg, a.context));
+            a.side.set_units(leg, data,
+                             static_cast<std::uint32_t>(std::min(most, spare(b.game, b.state, b.side.legs[i], b.context))));
+        }
     }
 
     /// This class's side `role` of transaction `type`. @throws std::runtime_error If it takes none.
@@ -1075,15 +1125,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * initiator's legs came in, within its bounds and what `context` reserves.
      */
     static bool decide(Game& game, State& state, const Side& side, const Game::Call& call,
-                       const bayou::ExecutionContext& context, const bayou::Reads& reads) {
+                       const bayou::ExecutionContext& context, const bayou::Reads& reads,
+                       std::span<const std::uint8_t> data) {
         auto probe = state;
         bayou::Host::Held sent;
 
-        if (!affords(game, state, side, context) ||
+        if (!affords(game, state, side, context, data) ||
             game.execute(probe, call, context, reads, sent, Game::Phases::Guard) != Game::Outcome::Applied)
             return false;
 
-        Replay::move(game, state, side, false, true);
+        Replay::move(game, state, side, data, false, true);
         return conclude(game, state, call, context, reads, Game::Phases::Action);
     }
 
@@ -1106,11 +1157,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         // Its own escrow's legs reserve nothing in its action, as they have moved.
         if (m_book.find(report.role, initiator, report.sequence)) {
             for (const auto& leg : legs.leg_list())
-                (leg.gives ? m_reserve.out : m_reserve.in)[leg.field] -= leg.amount;
+                (leg.gives ? m_reserve.out : m_reserve.in)[leg.field] -= legs.units(leg, report.data);
         }
 
         if (report.role == Role::Responder && report.ending != Ending::Refused) {
-            Replay::move(m_game, state, legs, false, true);
+            Replay::move(m_game, state, legs, report.data, false, true);
             std::optional<Game::Call> call;
 
             try {

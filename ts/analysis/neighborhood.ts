@@ -42,11 +42,12 @@ function heardClasses(game: GameModel): Set<number> {
 }
 
 /**
- * The values a class advertises: its neighborhood-scope scalar fields and, on the partial-root runtime (`partial`), its
- * neighborhood LVars' own components, which start at 0. A full root keeps LVars in its stable ledger instead.
+ * The values a class advertises: its neighborhood-scope scalar fields that a resident reads over the radio
+ * (`Field.advertised`) and, on the partial-root runtime (`partial`), its neighborhood LVars' own components, which start
+ * at 0. A full root keeps LVars in its stable ledger instead.
  */
 export function advertisedValues(game: GameModel, partial: boolean): AdvertisedValue[] {
-  const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" ? [] : [{
+  const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" || field.advertised === false ? [] : [{
     code: (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1), width: fieldWidth(field),
     min: field.min ?? 0,
   }]);

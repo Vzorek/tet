@@ -118,14 +118,18 @@ enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
  * @brief One side of a transaction as its class registered it (partial-root runtime): its type, role, failure mode,
  * how long it waits, the other side's class, its legs and the data the initiator sends.
  *
- * A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. Legs keep their
- * declaration order on both sides. See tet/docs/neighborhood-interactions.md#transactions.
+ * A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. It moves its literal
+ * `amount`, or the data word `datum` (from 1) says how many; an `up_to` leg moves as much as fits, at most that word,
+ * which then holds what moved. Legs keep their declaration order on both sides. See
+ * tet/docs/neighborhood-interactions.md#transactions.
  */
 struct TransactionSide {
     struct Leg {
         std::uint8_t field = 0;
         std::uint32_t amount = 0;
         bool gives = false;
+        std::uint8_t datum = 0;
+        bool up_to = false;
     };
 
     struct Datum {
@@ -157,6 +161,22 @@ struct TransactionSide {
         return out;
     }
 
+    /// The units `leg` moves, with `data` the transaction's data at their widths.
+    std::uint32_t units(const Leg& leg, std::span<const std::uint8_t> data) const {
+        const auto at = datum(leg);
+        return !leg.datum                   ? leg.amount
+               : at.offset + at.width <= data.size() ? static_cast<std::uint32_t>(load_value(data, at))
+                                                     : 0;
+    }
+
+    /// Sets the units `leg` moves to `units`, in its data word in `data`.
+    void set_units(const Leg& leg, std::span<std::uint8_t> data, std::uint32_t units) const {
+        const auto at = datum(leg);
+
+        if (leg.datum && at.offset + at.width <= data.size())
+            store_value(data, at, units);
+    }
+
     /// Whether the other side gives anything, so that it holds an escrow until this side confirms.
     bool receives() const {
         return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return !leg.gives; });
@@ -165,6 +185,18 @@ struct TransactionSide {
     /// Whether this side gives anything.
     bool gives() const {
         return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return leg.gives; });
+    }
+
+    /// Where `leg`'s data word lies in the data, or nowhere (width 0).
+    Placement datum(const Leg& leg) const {
+        Placement at{};
+
+        for (std::size_t i = 0; leg.datum && i < data_count && i < leg.datum; ++i) {
+            at.offset = static_cast<std::uint16_t>(at.offset + at.width);
+            at.width = value_width(data[i].max);
+        }
+
+        return leg.datum && leg.datum <= data_count ? at : Placement{};
     }
 };
 

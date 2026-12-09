@@ -2,8 +2,9 @@
 // through Node over the Schwi radio, in the default mode, the full root playing the organizer. The round is Robotabor_v3.1:
 // sixteen routers A–P on a 4 × 4 grid, the root in its middle, reaching only the four central
 // routers. Players are scripted: fifteen trucks, NTAG213 cards, each shuttling one colour along a fixed path of linked
-// routers, until the rocket at E, the one process with three inputs, is built. Every router, the twelve out of the root's reach too, shows the win. A truck
-// that hops over a missing link crashes for good, and a process cannot finish before its duration.
+// routers, until the rocket at E, the one process with three inputs, is built. Every router, the twelve out of the root's
+// reach too, shows the win. A truck's visit is its card's onEnter, one transaction with the router. A truck that hops
+// over a missing link crashes for good, and a process cannot finish before its duration.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/partial/replay.hpp"
 #include "support/fake_card.hpp"
@@ -53,15 +54,18 @@ constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
 }
 
-/// Colours as the setup labels them; 0 is a white card, or a router's missing input or output.
-enum Colour : std::uint32_t { White, Gray, Blue, Purple, Pink, Red, Orange, Yellow, Green, Brown };
-constexpr std::array<const char*, 10> colour_names{"white", "gray", "blue",   "purple", "pink",
-                                                   "red",   "orange", "yellow", "green", "brown"};
+/// Colours as the setup labels them: `None` a router's missing input or output, `White` a card that carries nothing.
+enum Colour : std::uint32_t { None, Gray, Blue, Purple, Pink, Red, Orange, Yellow, Green, Brown, White };
+constexpr std::array<const char*, 11> colour_names{"none", "gray",   "blue",   "purple", "pink", "red",
+                                                   "orange", "yellow", "green", "brown",  "white"};
+
+/// The truck capacity: the declared max of a truck's `load`.
+constexpr std::uint32_t capacity = 6;
 
 /// One router's process in the round (`processes`, `routers` of default_v3.json).
 struct Process {
     std::vector<std::pair<Colour, std::uint32_t>> inputs;
-    std::pair<Colour, std::uint32_t> output{White, 0};
+    std::pair<Colour, std::uint32_t> output{None, 0};
     std::uint32_t seconds = 8;
 };
 
@@ -74,7 +78,7 @@ std::map<char, Process> round_processes() {
             {'B', green},
             {'C', orange},
             {'D', blue},
-            {'E', {.inputs = {{Brown, 2}, {Red, 6}, {Purple, 8}}, .output = {White, 0}, .seconds = 2}},
+            {'E', {.inputs = {{Brown, 2}, {Red, 6}, {Purple, 8}}, .output = {None, 0}, .seconds = 2}},
             {'F', gray},
             {'G', yellow},
             {'H', {.inputs = {{Orange, 1}, {Pink, 1}}, .output = {Purple, 1}}},
@@ -160,11 +164,14 @@ struct State {
 };
 
 /// A truck card's state as its class lays it out (tet/docs/state-layout.md): one byte a number, by name, then the ring.
-enum TruckField : std::size_t { At, CardColour, Crashed, Gave1, Gave2, Gave3, Load, Took };
+enum TruckField : std::size_t { CardColour, Crashed, Load, Visits };
 
-/// A truck's visit log, oldest first: its ring of eight 5-bit router numbers at byte 8.
+/// A router's state fields by index, as its class numbers them: info, then state, by name.
+enum RouterField : std::size_t { In3 = 12 };
+
+/// A truck's visit log, oldest first: its ring of eight 5-bit router numbers after the numbers.
 std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot) {
-    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = 8, .max = 25};
+    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = Visits, .max = 25};
     std::vector<std::uint32_t> out;
 
     for (std::size_t i = 0; i < bayou::container::size(slot.state, ring); ++i)
@@ -186,7 +193,7 @@ struct Truck {
     }
 };
 
-/// What a tap did: the arrival that applied (none for a crashed truck), and whether it unloaded or loaded.
+/// What a tap did, as the card shows it: the arrival (none if refused), and whether it unloaded or loaded.
 struct Tap {
     std::string arrival;
     bool unloaded = false;
@@ -231,8 +238,8 @@ struct Field {
         };
 
         // Every router's row: the round's process, its links, and the round's numbers:
-        // storage capacity 20 and one unit of duty a hop. Trucks hold six units, their load's
-        // declared max.
+        // storage capacity 20 and one unit of duty a hop. Trucks hold `capacity` units, their
+        // load's declared max.
         tet::Setup plan{.name = "routing", .revision = 1, .game = index.name, .entries = {}, .cards = {}};
 
         for (const auto& [letter, process] : round_processes()) {
@@ -245,7 +252,7 @@ struct Field {
             value("duty", 1);
 
             for (std::size_t i = 0; i < 3; ++i) {
-                const auto input = i < process.inputs.size() ? process.inputs[i] : std::pair{White, 0u};
+                const auto input = i < process.inputs.size() ? process.inputs[i] : std::pair{None, 0u};
                 value(("in" + std::to_string(i + 1)).c_str(), input.first);
                 value(("in" + std::to_string(i + 1) + "Amount").c_str(), input.second);
             }
@@ -335,10 +342,11 @@ struct Field {
         return shown(i).ends_with(" WON");
     }
 
-    /// One visit of `truck` at router `i` running `input`: whether the event applied.
-    bool visit(std::size_t i, Truck& truck, const char* input) {
+    /// One visit of `truck` at router `i`: the card's onEnter decides it, so a tap makes no event of its own. Whether
+    /// it committed.
+    bool visit(std::size_t i, Truck& truck) {
         bayou::Host::Visit result;
-        act(i, [&](tet::test::Node& n, std::uint64_t local) { result = n.visit(truck.card, input, local); });
+        act(i, [&](tet::test::Node& n, std::uint64_t local) { result = n.visit(truck.card, "tap", local); });
 
         if (result.outcome == Outcome::Committed)
             truck.slot = result.slot;
@@ -346,29 +354,25 @@ struct Field {
         return result.outcome == Outcome::Committed && !result.event_refused;
     }
 
-    /// A tap as the reader runs it (truck-generic.ts): the arrival that applies (one at most does: their guards exclude
-    /// each other), an unload, else the load, then `settle`, whose visit's router `onEnter` takes the handover.
+    /// A tap at router `i`, one visit, and what it did as the card shows it: the arrival by the log and the crash
+    /// mark, an unload when a load beyond the duty went, a load when the load grew.
     Tap tap(std::size_t i, Truck& truck) {
+        const auto before = truck.slot;
         Tap out;
 
-        for (const auto* arrival : {"first", "hop", "stay", "crash"}) {
-            if (visit(i, truck, arrival)) {
-                out.arrival = arrival;
-                break;
-            }
-        }
-
-        if (out.arrival.empty() || out.arrival == "crash")
+        if (!visit(i, truck))
             return out;
 
-        for (const auto* unload : {"unload1", "unload2", "unload3"})
-            out.unloaded = out.unloaded || visit(i, truck, unload);
-
-        if (!out.unloaded)
-            out.loaded = visit(i, truck, "load");
-
-        visit(i, truck, "settle");
         pass(100ms);
+        // A card that never committed a visit here has no log yet.
+        const auto log = before.events ? visits(before) : std::vector<std::uint32_t>{};
+        const auto had = before.state[Load];
+        out.arrival = truck.slot.state[Crashed] > before.state[Crashed] ? "crash"
+                      : log.empty()                                     ? "first"
+                      : log.back() == i - 1                             ? "stay"
+                                                                        : "hop";
+        out.loaded = truck.load() > had;
+        out.unloaded = truck.load() == 0 && had > (out.arrival == "hop" ? 1u : 0u);
         return out;
     }
 
@@ -450,7 +454,27 @@ void play() {
     field.second();
     require(field.shown(d).find("done=1") != std::string::npos, "done after its 8 s");
 
+    // A load takes as much as fits and the router gives exactly that: a first visit loads what D stores, and a later
+    // one tops the part load up, to min(capacity, load + stored).
     auto& trucks = field.trucks;
+    auto& blue = *trucks[15];
+    const auto first_stock = field.stock(d, Blue);
+    require(first_stock > 0 && first_stock < capacity, "D stores a part load");
+    require(field.tap(d, blue).arrival == "first" && blue.load() == first_stock && field.stock(d, Blue) == 0,
+            "a first visit loads what is stored");
+
+    for (int i = 0; i < 9; ++i)
+        field.second();
+
+    const auto part = blue.load();
+    const auto stored = field.stock(d, Blue);
+    const auto runs = field.completed(d);
+    const auto topped = field.tap(d, blue);
+    require(stored > 0 && topped.arrival == "stay" && topped.loaded &&
+                blue.load() == std::min(capacity, part + stored) &&
+                (field.completed(d) != runs || field.stock(d, Blue) == stored - (blue.load() - part)),
+            "a part load is topped up, the router giving exactly the gain");
+
     std::vector<Route> routes{
         {*trucks[0], {'D', 'B', 'F'}},       {*trucks[1], {'M', 'O', 'P'}},       {*trucks[2], {'B', 'A', 'C'}},
         {*trucks[3], {'O', 'K', 'L'}},       {*trucks[4], {'J', 'N'}},            {*trucks[5], {'G', 'C', 'A'}},
@@ -473,22 +497,22 @@ void play() {
 
             if (!route.out && route.at == 0) {
                 // Toward the rocket only what it still needs, plus a unit of duty a hop.
-                std::uint32_t batch = 6;
+                std::uint32_t batch = capacity;
                 if (route.path.back() == 'E') {
                     const auto stored = field.stock(e, truck.colour);
                     const auto need = rocket.at(truck.colour) > stored ? rocket.at(truck.colour) - stored : 0;
-                    batch = need ? std::min(6u, need + hops) : 7;
+                    batch = need ? std::min(capacity, need + hops) : capacity + 1;
                 }
 
                 if (truck.load() >= batch) {
                     route.out = true;
                     route.at = 1;
-                } else if (batch <= 6 && field.stock(here, truck.colour) + truck.load() >= batch) {
+                } else if (batch <= capacity && field.stock(here, truck.colour) + truck.load() >= batch) {
                     const auto before = truck.load();
                     const auto stored = field.stock(here, truck.colour);
                     const auto done = field.completed(here);
                     const auto tap = field.tap(here, truck);
-                    require(tap.loaded && truck.load() == std::min(6u, before + stored),
+                    require(tap.loaded && truck.load() == std::min(capacity, before + stored),
                             "the truck loads as much as fits");
                     // A run that finished during the tap's visits added its output too.
                     require(field.completed(here) != done ||
@@ -535,15 +559,21 @@ void play() {
             return field.won(i);
         }(), "every router shows the win");
 
-    // A tap again at the same router pays no duty, and a hop moves cargo less one unit.
-    auto& blue = *trucks[15];
-    require(field.tap(d, blue).arrival == "first", "a first visit");
-    field.tap(d, blue);
-    for (int i = 0; i < 10 && blue.load() == 0; ++i) {
+    // The blue truck fills up at D; full, it changes nothing there.
+    for (int i = 0; i < 30 && blue.load() < capacity; ++i) {
         field.second();
         field.tap(d, blue);
     }
-    // B makes green and takes nothing: blue neither loads nor unloads there.
+
+    const auto full_stock = field.stock(d, Blue);
+    const auto full_runs = field.completed(d);
+    const auto full = field.tap(d, blue);
+    require(blue.load() == capacity && full.arrival == "stay" && !full.loaded &&
+                (field.completed(d) != full_runs || field.stock(d, Blue) == full_stock),
+            "a full truck loads nothing and the router keeps its stock");
+
+    // A tap again at the same router pays no duty, and a hop moves cargo less one unit. B makes green and takes
+    // nothing: blue neither loads nor unloads there.
     const auto carried = blue.load();
     require(carried > 0 && field.tap(router('B'), blue).arrival == "hop" && blue.load() == carried - 1,
             "a hop over a link pays one unit of duty");
@@ -579,6 +609,15 @@ void play() {
 
     for (const auto& truck : trucks)
         require(field.card_agreed(*truck), "the root's view of every card is the card");
+
+    // The setup's process shapes hold: only the goal takes a third input. A third input on A would not.
+    require(field.run(Root).violations().empty(), "the round's processes keep the invariants");
+    const auto a = router('A');
+    const std::array writes{tet::partial::Correction::Write{.code = field.run(a).game()->field(In3).code, .value = Brown}};
+    std::vector<tet::partial::Invariants::Violation> previewed;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { previewed = n.preview(mac(a), writes, local); });
+    require(previewed.size() == 1 && previewed[0].name == "only the goal takes a third input",
+            "a third input on a factory breaks an invariant");
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");

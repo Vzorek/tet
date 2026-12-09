@@ -235,13 +235,21 @@ export interface Transaction<I, R, D extends TransactionDataMap> {
   /** The other side's device id, in `respond`, `onSettled` and `onFailed`. */
   readonly counterpart: Captured<DeviceId>;
   /**
-   * A leg: `amount` units of a `local.number` field of one side to a `local.number` field of the other. The giving side
+   * A leg: `amount` units of a `local.number` field of one side to a `local.number` field of the other; `amount` is a
+   * literal, or one of `data`, which the start gives. The giving side
    * must hold them when it commits its part, the receiving side must have room; otherwise it refuses. One to four legs.
    * Until it settles, the units stay in the giver's field, reserved: its own rules still read them, but `subtract` may
    * not spend them and `subtractClamped` stops above them; the initiator's room for what it receives is reserved too:
    * its own `add` may not fill it and `addClamped` stops below it.
    */
-  move(from: U32Field<"local">, to: U32Field<"local">, amount: number): void;
+  move(from: U32Field<"local">, to: U32Field<"local">, amount: number | Captured<number>): void;
+  /**
+   * A leg that moves as much as fits, never refusing: at most `most`, one of `data`, and no more than the giver holds
+   * above its minimum or the receiver has room for below its maximum, perhaps nothing. `most` then holds what moved,
+   * for `respond`, `onSettled` and the records, so its declared minimum is 0. Only between a guest and its host: a
+   * visit holds both sides' states. A transaction moves each field in one leg at most.
+   */
+  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most: Captured<number>): void;
   /**
    * The responder's rule: its guard reads the responder's own fields, its physical state and `data`; a false guard
    * refuses. Its action runs when it accepts, after the legs: it changes the responder's own state and may contribute
@@ -316,6 +324,10 @@ export interface ReadableU32Field extends ReadableField<number> {
    * root class's fields in its events and request rules; in games with a partial or a full root.
    */
   atMost(value: U32PredicateOperand): Predicate;
+  /** Equal to `value`; only on a number field of the device class whose event tests it, as `atMost`. */
+  is(value: U32PredicateOperand): Predicate;
+  /** Not equal to `value`; as `is`. */
+  isNot(value: U32PredicateOperand): Predicate;
 }
 /**
  * A number field's writes. Played by `LocalPlay` and on the root (a partial root, the default mode of a full root, and
@@ -921,16 +933,22 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * them). Its binding is that neighbor. Like any event it is journaled with what it reads and refused while the run is
    * paused; a neighbor still there when the run resumes enters then. The class whose onEnter, onLeave or tick binds a
    * class owns the pair; the other may not bind it back in them, but may start a transaction from its own events. Of
-   * two devices of one class only the lower id runs it. A guest has none. Under remoteReconciliation "always" it takes
-   * no merge action: as a tick's firing, a refused encounter does nothing.
+   * two devices of one class only the lower id runs it. Under remoteReconciliation "always" it takes no merge action: as
+   * a tick's firing, a refused encounter does nothing.
+   *
+   * On a guest class it binds the host, and runs in every visit on the card's state, before the device adapter's
+   * event: the card decides what the visit does, reading its own fields and its host's
+   * neighborhood fields, and starts a transaction to change the host. Of a guest's onEnter events the first in
+   * declaration order that applies runs, and no other: give them exclusive guards, or put a fallback last.
    */
   onEnter(event: string, binding: Neighbor<any>, action: Action): void;
   onEnter(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;
   /**
    * An event the runtime makes when a neighbor that matched `binding` leaves: it is not heard for the leave time of
    * the pair, or goes out of the binding's range or `where`. Its binding is that neighbor, of which it sees only the id:
-   * the build refuses `binding.state` here (GAME1018).
-   * Owned as `onEnter` is; a guest class has none.
+   * the build refuses `binding.state` here (GAME1018),
+   * and it starts no transaction with it (GAME1018). Its `where` decides when it
+   * fires. Owned as `onEnter` is; a guest class has none.
    */
   onLeave(event: string, binding: Neighbor<any>, action: Action): void;
   onLeave(event: string, binding: Neighbor<any>, dependency: Predicate, action: Action): void;

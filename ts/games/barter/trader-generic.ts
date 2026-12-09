@@ -13,6 +13,7 @@ defineAdapter<typeof trader>(game => ({
       case "untap": return game.events.untap();
       case "swap": return game.events.swap();
       case "sell": return game.events.sell();
+      case "tip": return game.events.tip();
       default: return undefined;
     }
   },

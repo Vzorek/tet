@@ -47,7 +47,7 @@ export const pack = new DeviceClass("pack", {
   }),
   state: object({
     charge: local.number({ min: 0, max: 1000 }, 60),
-    beam: neighborhood.number({ min: 0, max: 1 }, 0), // advertised
+    beam: neighborhood.number({ min: 0, max: 1 }, 0), // advertised nowhere: no class reads it
     shots: local.number({ min: 0, max: 100_000 }, 0),
     docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
     undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one

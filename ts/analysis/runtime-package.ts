@@ -10,7 +10,7 @@ export type DeviceTypeSettings = DistanceThreshold & { neighborhoodBytes: number
 export const maxPackageSize = 64 * 1024;
 
 /**
- * Index capacities of package v4, as C++ `PackageIndex` and `Setup::max_values` decode them: a device reserves room
+ * Index capacities of a package, as C++ `PackageIndex` and `Setup::max_values` decode them: a device reserves room
  * for the whole index, so the build refuses a package that a device would reject.
  */
 export const packageLimits = {
@@ -40,7 +40,7 @@ export function capacityProblems(game: RuntimePackage): string[] {
 }
 
 /**
- * TET package v4. Logic is stored once per class; device adapters once per
+ * A TET package. Logic is stored once per class; device adapters once per
  * (class, device type). Setup metadata lets a root validate rows without running JS.
  */
 export interface RuntimePackage {

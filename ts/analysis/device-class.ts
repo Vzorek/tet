@@ -35,7 +35,7 @@ export const minAdvertiseEvery = 1000;
 export const minTickPeriod = minScheduleDelay;
 /** The default and longest span of one merged run of a tick. */
 export const defaultMaxMerge = 10_000;
-// Package v4 stores key names, labels and device type names as str8.
+// A package stores key names, labels and device type names as str8.
 const maxShortString = 255;
 /** The most legs and data words of one transaction; their escrow is a fixed record in RAM. */
 export const maxTransactionLegs = 4;
@@ -45,7 +45,8 @@ export const defaultGiveUpAfter = 20_000;
 const minGiveUpAfter = 1000;
 const maxGiveUpAfter = 3_600_000;
 /** Framework calls that are predicates, where an event takes its guard. */
-const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ObservedValue.atLeast",
+const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ReadableU32Field.is",
+  "ReadableU32Field.isNot", "ObservedValue.atLeast",
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
@@ -303,11 +304,13 @@ export function readDeviceClasses(
     ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
-    ["ReadableU32Field.atMost", 1], ["ObservedValue.atLeast", 1], ["LvarThreshold.atLeast", 1],
+    ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
+    ["LvarThreshold.atLeast", 1],
     ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1], ["observe.global", 1],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.push", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
-    ["transaction", 2], ["Transaction.move", 3], ["Transaction.onSettled", 1], ["Transaction.onFailed", 1],
+    ["transaction", 2], ["Transaction.move", 3], ["Transaction.moveUpTo", 3], ["Transaction.onSettled", 1],
+    ["Transaction.onFailed", 1],
     ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
     ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
@@ -322,7 +325,8 @@ export function readDeviceClasses(
   // Transactions and their top-level `move`, `respond`, `onSettled` and `onFailed` statements, in source order.
   const transactionCalls: ts.CallExpression[] = [];
   const transactionMembers: ts.CallExpression[] = [];
-  const transactionStatements = ["Transaction.move", "Transaction.respond", "Transaction.onSettled", "Transaction.onFailed"];
+  const transactionStatements = ["Transaction.move", "Transaction.moveUpTo", "Transaction.respond", "Transaction.onSettled",
+    "Transaction.onFailed"];
   // `host.provisions(guest)` statements; card-layout.ts checks them once every class is known.
   const provisionCalls: ts.CallExpression[] = [];
   // `cls.invariant(name, check)` statements; invariants.ts reads them with the package's `invariants`.
@@ -1050,7 +1054,7 @@ export function readDeviceClasses(
   type DeclaredTransaction = {
     call: ts.CallExpression; name: string; code: number; initiator: ts.Expression; responder: ts.Expression;
     onPart: "loss" | "doubling"; giveUpAfter: number; data: Capture[];
-    legs: { from: LegSide; to: LegSide; amount: number }[];
+    legs: { from: LegSide; to: LegSide; amount: number; datum?: number; upTo?: boolean }[];
     respond?: ts.CallExpression; settled?: ts.CallExpression; failed?: ts.CallExpression;
   };
   const transactions = transactionCalls.map((call): DeclaredTransaction => {
@@ -1097,12 +1101,13 @@ export function readDeviceClasses(
     if (index && transactions[index - 1].name === item.name) fail(item.call, `Duplicate transaction "${item.name}".`);
     item.code = index + 1;
   });
-  const className = (definition: ts.Expression) => classes.find(item => item.definition === definition)!.name;
+  const classOf = (definition: ts.Expression) => classes.find(item => item.definition === definition)!;
+  const className = (definition: ts.Expression) => classOf(definition).name;
   for (const member of transactionMembers) {
     const kind = callKind(member)!;
     const tx = transactions.find(item => item.call === memberOwner(member));
     if (!tx) fail(member, "Use a transaction declared with transaction(name, options).");
-    if (kind === "Transaction.move") {
+    if (kind === "Transaction.move" || kind === "Transaction.moveUpTo") {
       const side = (input: ts.Expression): LegSide => {
         const field = expr.resolve(input);
         const section = ts.isPropertyAccessExpression(field) ? expr.resolve(field.expression) : undefined;
@@ -1122,10 +1127,27 @@ export function readDeviceClasses(
       const from = side(member.arguments[0]);
       const to = side(member.arguments[1]);
       if (from.owner === to.owner) fail(member, "A leg moves from one side's field to the other side's.");
+      // Each leg checks its own field's funds and room, so two legs on one field could overdraw it together.
+      if (tx.legs.some(leg => [leg.from.field, leg.to.field].some(field => field === from.field || field === to.field))) {
+        fail(member, `"${tx.name}" moves a field in one leg at most.`);
+      }
       const room = Math.min(from.field.max! - from.field.min!, to.field.max! - to.field.min!);
       if (room < 1) fail(member, "A leg's fields have no room to move a unit.");
-      const amount = u32(member.arguments[2], "leg amount", 1, room);
-      tx.legs.push({ from, to, amount });
+      // The amount is a literal, or one of the transaction's data words, which its start gives.
+      const given = member.arguments[2];
+      const word = ts.isPropertyAccessExpression(given) && ts.isPropertyAccessExpression(given.expression) &&
+        given.expression.name.text === "data" && expr.resolve(given.expression.expression) === tx.call
+        ? tx.data.findIndex(item => item.name === given.name.text) : undefined;
+      if (word === -1) fail(given, `"${(given as ts.PropertyAccessExpression).name.text}" is no data word of "${tx.name}".`);
+      // As much as fits: only a visit holds both sides' states to tell how much that is (tet/docs/guests.md).
+      const upTo = kind === "Transaction.moveUpTo";
+      if (upTo && word === undefined) fail(given, "moveUpTo takes its most as a data word, which then says what moved.");
+      if (upTo && tx.data[word!].min !== 0) fail(given, "moveUpTo may move nothing: its data word's minimum must be 0.");
+      if (upTo && !classOf(tx.initiator).guest && !classOf(tx.responder).guest) {
+        fail(member, "moveUpTo moves as much as fits, which only a visit can tell: one side must be a guest class.");
+      }
+      const amount = word === undefined ? u32(given, "leg amount", 1, room) : 0;
+      tx.legs.push({ from, to, amount, ...(word !== undefined ? { datum: word + 1 } : {}), ...(upTo ? { upTo } : {}) });
       if (tx.legs.length > maxTransactionLegs) fail(member, `A transaction has at most ${maxTransactionLegs} legs.`);
       continue;
     }
@@ -1797,6 +1819,12 @@ export function readDeviceClasses(
         }
         const guardOwner = memberOwner(guard);
         const polled = physicalSlot(guardOwner, captures);
+        // Equality of a number field of this class, as a device field's (tet/docs/state-layout.md).
+        if (kind === "ReadableU32Field.is" || kind === "ReadableU32Field.isNot") {
+          const code = polled ? undefined : scalarCode(guardOwner);
+          if (code === undefined) fail(guard, `${kind.slice("ReadableU32Field.".length)} tests a number field of this device class.`);
+          return push({ source: kind === "ReadableU32Field.is" ? "equal" : "differs", code, ...operand(guard.arguments[0], captures) });
+        }
         if (polled) {
           // A physical value is fixed in the event's record, so an upper bound holds as firmly as a lower one.
           return push({ source: kind === "ReadableU32Field.atMost" ? "captureAtMost" : "capture", code: polled.descriptor.code,
@@ -2050,8 +2078,14 @@ export function readDeviceClasses(
     for (const name of names) {
       const event = events.get(name)!;
       const { captures: capturesNode, dependency, action, merge, encounter, tick: tickNode } = shapes.get(name)!;
-      if (encounter && game.guest) {
-        fail(event, "A guest class has no onEnter or onLeave: its host owns the visit, and starts a transaction to change the guest.");
+      // The card decides what a visit does, in its onEnter; it has no onLeave.
+      if (encounter === "leave" && game.guest) {
+        fail(event, "A guest class has no onLeave: its onEnter decides the visit, and starts a transaction to change its host.");
+      }
+      // An onLeave sees only the neighbor's id, so it cannot trade with it.
+      if (encounter === "leave") {
+        const start = flatten(action, call => call, maxElements).find(call => callKind(call) === "Transaction.start");
+        if (start) fail(start, "onLeave sees only the neighbor's id: start a transaction with it in onEnter.", leaveReadCode);
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
       if (!capturesNode && !dependency && !merge) {
@@ -2193,7 +2227,8 @@ export function readDeviceClasses(
       };
       const legs = tx.legs.map(leg => {
         const side = leg.from.owner === definition ? leg.from : leg.to;
-        return { field: game.fields.indexOf(side.field), amount: leg.amount, gives: side === leg.from };
+        return { field: game.fields.indexOf(side.field), amount: leg.amount, gives: side === leg.from,
+          ...(leg.datum ? { datum: leg.datum } : {}), ...(leg.upTo ? { upTo: true } : {}) };
       });
       const part: TransactionRole = {
         name: tx.name, code: tx.code, role, onPart: tx.onPart, giveUpAfter: tx.giveUpAfter, counterpart: other.classInfo!.code - 1,
@@ -2242,6 +2277,8 @@ export function readDeviceClasses(
         "both bind each other in onEnter, onLeave or a tick: one class owns their relationship, and starts a transaction when both sides change.");
     }
   }
+
+  markAdvertised(lowered);
 
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
   // for a full root (tet/docs/partial-root-games.md step 7).
@@ -2356,4 +2393,33 @@ export function readDeviceClasses(
 
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Decides where each neighborhood field is advertised, from who reads it:
+ * over the radio, in its
+ * class's beacon, when a resident's event reads it bound, tests it in a binding's `where` or aggregates it. A guest
+ * reads its host's fields during a visit from the host's own state, which needs no advertisement, so a field only
+ * guests read, or nobody, is advertised nowhere, and so is every field of a guest, which a host reads from the card
+ * (tet/docs/neighborhood-interactions.md#who-advertises-and-who-listens).
+ */
+export function markAdvertised(games: readonly GameModel[]): void {
+  const radio = new Set<number>();
+  for (const game of games.filter(item => !item.guest)) {
+    for (const capture of game.operations.flatMap(operation => operation.captures ?? [])) {
+      const observe = capture.observe;
+      if (observe?.kind === "neighborValue" || observe?.kind === "neighborhoodMax" || observe?.kind === "neighborhoodSum") {
+        radio.add(observe.code);
+      }
+      for (const condition of observe?.where ?? []) radio.add(condition.code);
+    }
+  }
+  // A guest has no radio: a host reads its fields in a visit, from the card, so they are never advertised.
+  for (const game of games) {
+    game.fields.forEach((field, index) => {
+      if (field.scope === "neighborhood") {
+        field.advertised = !game.guest && radio.has((field.ownerClass ?? 0) * 0x1_0000 + (field.fieldCode ?? index + 1));
+      }
+    });
+  }
 }

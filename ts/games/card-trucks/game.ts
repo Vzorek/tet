@@ -60,17 +60,19 @@ truck.registerEvent("inspect", host, present(host),
 // onLeave sees only the truck's id). A truck applies the shifts it missed, each scheduling a rest that a card never
 // reaches: the pending time shows when the last shift applied.
 const guest = neighbor(truck);
-// Wares change hands within a visit, each trade whole (tet/docs/guests.md): a box takes a ware from each truck that docks,
-// and a truck buys one from the box it visits.
-export const trade = transaction("trade", { initiator: box, responder: truck, onPart: "loss" });
-trade.move(truck.state.wares, box.state.wares, 1);
-trade.respond(truck.state.cargo.atMost(10)); // A laden truck keeps its wares.
+// Wares change hands within a visit, each trade whole (tet/docs/guests.md): a box takes up to two wares from each truck
+// that docks, as many as it has, and a truck buys one from the box it visits.
+export const trade = transaction("trade", { initiator: box, responder: truck, onPart: "loss",
+  data: { most: event.u32(0, 2) } });
+trade.moveUpTo(truck.state.wares, box.state.wares, trade.data.most);
+// A laden truck keeps its wares; one with none refuses rather than give none.
+trade.respond(all(truck.state.cargo.atMost(10), truck.state.wares.atLeast(1)));
 export const buy = transaction("buy", { initiator: truck, responder: box, onPart: "loss" });
 buy.move(box.state.wares, truck.state.wares, 1);
 const seller = neighbor(box);
 truck.registerEvent("buy", seller, present(seller), buy.start(seller));
 box.onEnter("dock", guest, all(present(guest), box.state.docked.atMost(999999)),
-  sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo), trade.start(guest)));
+  sequence(box.state.docked.add(1), box.state.seen.set(guest.state.cargo), trade.start(guest, { most: 2 })));
 box.onLeave("undock", guest, box.state.undocked.atMost(999999), box.state.undocked.add(1));
 truck.registerEvent("rest", due(), truck.state.rests.add(1));
 truck.on(shift, truck.state.shifts.atMost(254),

@@ -229,7 +229,7 @@ t.move(pack.state.points, charger.state.till, 101);`, /leg amount must be a lite
 t.move(pack.state.points, charger.state.till, 0);`, /leg amount must be a literal integer from 1/],
     [sale(`sale.move(pack.state.points, charger.state.till, 1);
 sale.move(pack.state.points, charger.state.till, 1);
-sale.move(pack.state.points, charger.state.till, 1);`, `onPart: "loss"`), /at most 4 legs/],
+sale.move(pack.state.points, charger.state.till, 1);`, `onPart: "loss"`), /"sale" moves a field in one leg at most/],
     [sale(`sale.respond(); sale.respond();`, `onPart: "loss"`), /declares respond once/],
     [sale(`sale.onSettled(pack.state.fails.add(1)); sale.onSettled(pack.state.fails.add(1));`, `onPart: "loss"`),
       /declares onSettled once/],
@@ -275,6 +275,36 @@ card.registerEvent("pay", at, present(at), t.start(at));` : ""}`).replace("class
   assert.doesNotMatch(full, /Transaction "sale"/);
 });
 
+test("a leg's amount is a literal or a data word; moveUpTo moves as much as fits, only within a visit", async () => {
+  // A data word, over the radio too: the start gives it, the offer and the reports carry it.
+  const { games, errors } = await read(game(`export const t = transaction("t", { initiator: pack, responder: charger,
+  onPart: "loss", data: { a: event.u32(0, 9), n: event.u32(0, 50) } });
+t.move(pack.state.points, charger.state.till, t.data.n);
+pack.registerEvent("pay", shop, present(shop), t.start(shop, { a: 1, n: pack.state.receipt }));`));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(part(games!, "pack").legs, [{ field: 3, amount: 0, gives: true, datum: 2 }]);
+
+  // As much as fits needs both sides' states, which only a visit holds: one side is a guest.
+  const card = (other: string, leg: string) => game(`export const card = new DeviceClass("card", { state: object({
+  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+export const t = transaction("t", { initiator: card, responder: ${other}, onPart: "loss", data: { most: event.u32(0, 9) } });
+${leg}`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
+  const fits = await read(card("charger", "t.moveUpTo(charger.state.stock, card.state.n, t.data.most);"));
+  assert.deepEqual(fits.errors, []);
+  assert.deepEqual(named(fits.games!, "card").transactions![0].legs, [{ field: 0, amount: 0, gives: false, datum: 1, upTo: true }]);
+  const refusedWith = async (source: string) => (await read(source)).errors.join("\n");
+  assert.match(await refusedWith(game(`export const t = transaction("t", { initiator: pack, responder: charger, onPart: "loss",
+  data: { most: event.u32(0, 9) } });
+t.moveUpTo(pack.state.points, charger.state.till, t.data.most);`)), /only a visit can tell: one side must be a guest class/);
+  assert.match(await refusedWith(card("charger", "t.moveUpTo(charger.state.stock, card.state.n, 3 as never);")),
+    /moveUpTo takes its most as a data word/);
+  assert.match(await refusedWith(card("charger", "t.moveUpTo(charger.state.stock, card.state.n, t.data.most);")
+    .replace("most: event.u32(0, 9)", "most: event.u32(1, 9)")), /its data word's minimum must be 0/);
+  // Each leg checks its own field, so two legs on one field could overdraw it together.
+  assert.match(await refusedWith(card("charger", `t.move(card.state.n, charger.state.till, 1);
+t.move(charger.state.stock, card.state.n, 1);`)), /"t" moves a field in one leg at most/);
+});
+
 test("the offer and the responder's ending must fit one frame", () => {
   const datum = (name: string): Capture => ({ name, code: 1, min: 0, max: 0xffff_ffff, count: 1, payloadWord: 1 });
   const physical = (count: number): Capture[] => Array.from({ length: count }, (_, i) =>
@@ -317,8 +347,8 @@ ${buy}`)));
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
   assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 1);", 4), [
     "  api.transaction(1, 1, 0, 30000, 1);",
-    "  api.leg(1, 1, 3, 10, 1);",
-    "  api.leg(1, 1, 1, 100, 0);",
+    "  api.leg(1, 1, 3, 10, 1, 0, 0);",
+    "  api.leg(1, 1, 1, 100, 0, 0, 0);",
     "  api.transactionData(1, 1, 0, 255, 1);",
   ]);
   assert.ok(initiator.indexOf("  api.transactionData(1, 1, 0, 255, 1);") < initiator.findIndex(line => line.startsWith("  api.event(")));
@@ -339,8 +369,8 @@ ${buy}`)));
   assert.ok(!responder.some(line => line.includes("start: api.start")), "a responder that starts nothing keeps its n");
   assert.deepEqual(tail(responder, "  api.transaction(1, 2, 0, 30000, 3);", 4), [
     "  api.transaction(1, 2, 0, 30000, 3);",
-    "  api.leg(1, 2, 3, 10, 0);",
-    "  api.leg(1, 2, 2, 100, 1);",
+    "  api.leg(1, 2, 3, 10, 0, 0, 0);",
+    "  api.leg(1, 2, 2, 100, 1, 0, 0);",
     "  api.transactionData(1, 2, 0, 255, 1);",
   ]);
   assert.deepEqual(tail(responder, "  api.respond(1, 1);", 3), [
@@ -399,12 +429,12 @@ test("partial-packs: sale and trap build; the package marks responders; starting
     assert.ok(files.includes("adapter-ghost-generic.js"));
     const lines = (name: string) => classes.find(item => item.name === name)!.logic.split("\n")
       .filter(line => /api\.(transaction|leg|transactionData|respond|settled|failed)\(|n\.start\(/.test(line));
-    assert.deepEqual(lines("charger"), ["  api.transaction(1, 2, 0, 20000, 3);", "  api.leg(1, 2, 2, 10, 0);",
-      "  api.leg(1, 2, 1, 100, 1);", "  api.respond(3, 1);"]);
-    assert.deepEqual(lines("ghost"), ["  api.transaction(2, 1, 1, 20000, 3);", "  api.leg(2, 1, 1, 1, 1);",
+    assert.deepEqual(lines("charger"), ["  api.transaction(1, 2, 0, 20000, 3);", "  api.leg(1, 2, 2, 10, 0, 0, 0);",
+      "  api.leg(1, 2, 1, 100, 1, 0, 0);", "  api.respond(3, 1);"]);
+    assert.deepEqual(lines("ghost"), ["  api.transaction(2, 1, 1, 20000, 3);", "  api.leg(2, 1, 1, 1, 1, 0, 0);",
       "      n.start(2, n.capture(1, 0), []);"]);
-    assert.deepEqual(lines("pack"), ["  api.transaction(1, 1, 0, 20000, 1);", "  api.leg(1, 1, 4, 10, 1);",
-      "  api.leg(1, 1, 3, 100, 0);", "  api.transaction(2, 2, 1, 20000, 2);", "  api.leg(2, 2, 7, 1, 0);",
+    assert.deepEqual(lines("pack"), ["  api.transaction(1, 1, 0, 20000, 1);", "  api.leg(1, 1, 4, 10, 1, 0, 0);",
+      "  api.leg(1, 1, 3, 100, 0, 0, 0);", "  api.transaction(2, 2, 1, 20000, 2);", "  api.leg(2, 2, 7, 1, 0, 0, 0);",
       "  api.respond(9, 2);", "      n.start(1, n.capture(1, 0), []);"]);
   } finally { await rm(out, { recursive: true, force: true }); }
 });

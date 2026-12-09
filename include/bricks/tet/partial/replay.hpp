@@ -127,19 +127,21 @@ class Replay {
         }
     }
 
-    /// Moves `side`'s legs in `state`: takes its giving legs out of their fields (`give`), adds its receiving legs
-    /// (`take`).
-    static void move(const Game& game, State& state, const Side& side, bool give, bool take) {
+    /// Moves `side`'s legs in `state`, with `data` the transaction's: takes its giving legs out of their fields
+    /// (`give`), adds its receiving legs (`take`).
+    static void move(const Game& game, State& state, const Side& side, std::span<const std::uint8_t> data, bool give,
+                     bool take) {
         // Clamped, saturating: a no-op on the device and in the actual view, where escrow kept the units; the should
         // view's state may have diverged.
         for (const auto& leg : side.leg_list()) {
             const auto at = game.value(state, leg.field);
             const auto& field = game.field(leg.field);
+            const auto units = side.units(leg, data);
 
             if (leg.gives && give)
-                game.assign(state, leg.field, at >= std::uint64_t{field.min} + leg.amount ? at - leg.amount : field.min);
+                game.assign(state, leg.field, at >= std::uint64_t{field.min} + units ? at - units : field.min);
             else if (!leg.gives && take)
-                game.assign(state, leg.field, std::min<std::uint64_t>(at + leg.amount, field.max));
+                game.assign(state, leg.field, std::min<std::uint64_t>(at + units, field.max));
         }
     }
 
@@ -162,7 +164,7 @@ class Replay {
         const auto doubling = legs->mode == bayou::TransactionMode::Doubling;
         const auto keeps = report.ending == Ending::Refused || (report.ending != Ending::Settled && doubling &&
                                                                 (report.ending == Ending::GivenUp || !initiator));
-        move(game, state, *legs, !keeps, initiator && report.ending == Ending::Settled);
+        move(game, state, *legs, report.data, !keeps, initiator && report.ending == Ending::Settled);
 
         const auto entry = report.ending == Ending::Settled ? Game::Entry::Settled : Game::Entry::Failed;
         const auto data = std::span(report.data).first(legs->data_bytes());
@@ -293,7 +295,7 @@ class Replay {
         const auto* legs = m_game.transaction(report->transaction, report->role);
 
         if (legs && report->role == bayou::TransactionRole::Responder && report->ending != Ending::Refused) {
-            move(m_game, moved, *legs, false, true);
+            move(m_game, moved, *legs, report->data, false, true);
 
             if (report->acted) {
                 std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + legs->data_bytes());

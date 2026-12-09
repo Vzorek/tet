@@ -47,7 +47,7 @@ export function runtimeGameSource(game: GameModel): string {
     observe(index + 1, operation.captures ?? []);
     if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
-    if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2});`);
+    if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
     if (operation.tick) lines.push(`  api.tick(${index + 1}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
   }
   for (const [index, reaction] of reactions.entries()) {
@@ -219,11 +219,14 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
   // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling), give-up
-  // time and the counterpart's class index; its own field of each leg and whether it gives; the data's ranges.
+  // time and the counterpart's class index; its own field of each leg, whether it gives, the data word that gives its
+  // amount (0: the literal) and whether it moves only as much as fits; the data's ranges.
   for (const part of parts) {
     const role = part.role === "initiator" ? 1 : 2;
     lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart});`);
-    for (const leg of part.legs) lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)});`);
+    for (const leg of part.legs) {
+      lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)}, ${leg.datum ?? 0}, ${Number(!!leg.upTo)});`);
+    }
     for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);
   }
 
@@ -250,7 +253,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
     define(entry, operation.captures ?? [], !!operation.timed);
     if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
-    if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2});`);
+    if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
     if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
@@ -425,5 +428,20 @@ function definition(game: GameModel, field: Field | Target, index: number, place
     (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1),
     Number(field.scope === "environment" || (!!game.classInfo && field.ownerClass !== game.classInfo.code)),
     Number(field.section === "info"),
-    scopeCodes[field.scope ?? "local"], ...place];
+    // A neighborhood field no resident reads over the radio is built as local: its device never advertises it.
+    scopeCodes[field.scope === "neighborhood" && "advertised" in field && field.advertised === false ? "local"
+      : field.scope ?? "local"], ...place];
+}
+
+/**
+ * An onEnter or onLeave event's place among its class's encounter events in declaration order, from 0: a guest's
+ * onEnter events are tried in this order in a visit (tet/docs/guests.md#a-visit), while codes follow names.
+ */
+function sourceRank(game: GameModel, operation: Operation): number {
+  const position = (item: Operation) => [item.sourceNode?.getSourceFile().fileName ?? "", item.sourceNode?.getStart() ?? 0] as const;
+  const before = (a: Operation, b: Operation) => {
+    const [x, y] = [position(a), position(b)];
+    return x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
+  };
+  return game.operations.filter(item => item.encounter && before(item, operation)).length;
 }

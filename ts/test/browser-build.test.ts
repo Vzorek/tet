@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -47,6 +47,52 @@ test("browser and CLI produce identical actual runtime packages for full and par
       assert.doesNotThrow(() => structuredClone(browser));
     } finally { await rm(output, { recursive: true, force: true }); }
   }
+});
+
+test("browser and CLI produce identical packages for a non-strict project", async () => {
+  // Studio's esbuild takes alwaysStrict from the virtual tsconfig (tsconfigRaw); the CLI's esbuild reads it from disk.
+  const files = await example("partial-counter");
+  files["/tsconfig.json"] = JSON.stringify({
+    compilerOptions: { strict: false, module: "NodeNext", target: "ES2022", noEmit: true },
+    files: ["games/partial-counter/game.ts"],
+  });
+  const directory = await mkdtemp(join(tmpdir(), "tet-browser-parity-loose-"));
+  try {
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), content);
+    }
+    const browser = await buildBrowserGame(files, { ...options, authoringFileName: "/games/authoring.d.ts" });
+    assert.deepEqual(browser.diagnostics.filter(item => item.category === "error"), []);
+    assert.ok(browser.packageBytes);
+    const cli = await buildGame(join(directory, "tsconfig.json"), join(directory, "out"), {
+      authoringFileName: join(directory, "games/authoring.d.ts"),
+      package: { name: options.name!, revision: options.revision! },
+    });
+    const errors = cli.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error);
+    assert.deepEqual(errors.map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n")), []);
+    assert.deepEqual(browser.packageBytes, new Uint8Array(await readFile(join(directory, "out", "package.bin"))));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("the CLI build resolves relative paths from the working directory", async () => {
+  // compileGame resolves paths from "/"; buildGame resolves a caller's relative paths first. Under the ignored dist/,
+  // so the relative path does not climb to "/", where both would agree.
+  const directory = await mkdtemp(join(process.cwd(), "dist", "tet-relative-"));
+  try {
+    for (const [path, content] of Object.entries(await example("partial-counter"))) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), content);
+    }
+    const adapter = relative(process.cwd(), join(directory, "games/partial-counter/player-generic.ts"));
+    const cli = await buildGame(join(directory, "tsconfig.json"), join(directory, "out"), {
+      authoringFileName: relative(process.cwd(), join(directory, "games/authoring.d.ts")),
+      package: { name: "relative", revision: 1, adapters: [{ className: "player", deviceType: "other", path: adapter }] },
+    });
+    const errors = cli.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error);
+    assert.deepEqual(errors.map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n")), []);
+    assert.ok(cli.files.some(file => file.endsWith("package.bin")));
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test("browser compiler refuses an unproven once timeline event through the shared verifier", async () => {

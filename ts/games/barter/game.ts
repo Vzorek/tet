@@ -1,5 +1,5 @@
 import {
-  definePackage, DeviceClass, object, local, neighborhood, environment, neighbor, present, all, sequence, seconds,
+  definePackage, DeviceClass, object, local, neighborhood, environment, event, neighbor, present, all, sequence, seconds,
   transaction,
 } from "../authoring.js";
 
@@ -8,7 +8,7 @@ import {
 // coins for 1 of a stall's goods (`swap`, doubling) and sells 2 gold for 1 of its gems (`sell`, loss): legs both ways
 // in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with
-// a clamp while tapped.
+// a clamp while tapped. A `tip` (loss) moves as many coins as its data word says, which the offer carries.
 export const hub = new DeviceClass("hub", {
   state: object({ trades: environment.GCounter() }),
 }, { singleton: true });
@@ -62,9 +62,15 @@ sell.move(trader.state.gold, stall.state.gold, 2);
 sell.move(stall.state.gems, trader.state.gems, 1);
 sell.respond(stall.state.open.atLeast(1));
 
+export const tip = transaction("tip", { initiator: trader, responder: stall, onPart: "loss",
+  data: { coins: event.u32(1, 5) } });
+tip.move(trader.state.coins, stall.state.coins, tip.data.coins);
+tip.respond(stall.state.open.atLeast(1));
+
 const counter = neighbor(stall, { range: "near", where: stall.state.open.atLeast(1) });
 trader.registerEvent("swap", counter, all(present(counter), trader.state.coins.atLeast(2)), swap.start(counter));
 trader.registerEvent("sell", counter, all(present(counter), trader.state.gold.atLeast(2)), sell.start(counter));
+trader.registerEvent("tip", counter, all(present(counter), trader.state.coins.atLeast(3)), tip.start(counter, { coins: 3 }));
 
 export default definePackage({ classes: [hub, stall, trader], root: "partial",
   neighborhood: {

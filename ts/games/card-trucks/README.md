@@ -8,7 +8,8 @@ visit: it counts its trucks and notes their cargo, and counts them leaving when 
 empties, noting the cargo they leave with. A truck's inspection reads the cargo its box noted
 last.
 Wares change hands within a visit, each trade whole: a truck's "buy" takes a ware from its
-box, and a box takes a ware from each truck that docks with one.
+box, and a box takes up to two wares from each truck that docks with any (`moveUpTo`, fitted
+to what the truck has).
 
 `card-trucks` runs under a full root in the default mode (`remoteReconciliation: "never"`):
 each box sends the root a `V` record per visit, and the root keeps every card's views.
