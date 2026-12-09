@@ -5,6 +5,7 @@
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/console_library.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
 #include "../../common/corrections_console.hpp"
@@ -578,6 +579,11 @@ class Console {
 
         if (name.empty())
             return;
+
+        if (auto query = bricks::tet::library_query(m_node.library(), m_line)) {
+            printf("%s\n", query->c_str());
+            return;
+        }
 
         if (name == "status") {
             print_status(m_node, m_is_root);

@@ -1,8 +1,7 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
-import { bundleAdapters, shim, synchronousOnly, type AdapterPlatform } from "./adapter-core.js";
-import { compileNativeProgram } from "./native-compiler.js";
-import type { NativeCompileResult } from "./native-compiler.js";
+import { bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform } from "./adapter-core.js";
+import { compileGame, type CompileResult } from "./game-compiler.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 import { initializeVerification } from "../verification/verifier.js";
 import type { RuntimePackage } from "./runtime-package.js";
@@ -39,13 +38,16 @@ export interface BrowserBuildResult {
   diagnostics: BrowserDiagnostic[];
   packageBytes?: Uint8Array;
   metadata?: RuntimePackage;
-  verification?: NativeCompileResult["verification"];
-  rootVerification?: NativeCompileResult["rootVerification"];
+  verification?: CompileResult["verification"];
+  rootVerification?: CompileResult["rootVerification"];
 }
 
-/** Compile an in-memory project through the CLI's actual semantics, Z3 proofs and package encoder. */
+/** Compiles an in-memory project with the filesystem build's compiler (game-compiler.ts), Z3 proofs and package encoder. */
 export async function buildBrowserGame(files: Readonly<Record<string, string>>, options: BrowserBuildOptions = {}): Promise<BrowserBuildResult> {
   const virtual = new Map(Object.entries({ ...options.libraries, ...files }).map(([path, text]) => [resolve(path), text]));
+  // Standard libraries are available for resolution, but are not project roots
+  // selected by tsconfig globs (which would mix DOM and WebWorker declarations).
+  const projectFiles = new Map(Object.entries(files).map(([path, text]) => [resolve(path), text]));
   const configPath = resolve(options.project ?? "/tsconfig.json");
   const defaults: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
@@ -78,7 +80,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     const parsed = ts.getParsedCommandLineOfConfigFile(configPath, { noEmit: true }, {
       fileExists, readFile, getCurrentDirectory: () => "/", useCaseSensitiveFileNames: true,
       readDirectory: (path, extensions, excludes, includes, depth) =>
-        readVirtualDirectory(virtual, path, extensions, excludes, includes, depth),
+        readVirtualDirectory(projectFiles, path, extensions, excludes, includes, depth),
       onUnRecoverableConfigFileDiagnostic: diagnostic => configDiagnostics.push(diagnostic),
     });
     if (parsed) { roots = parsed.fileNames; compilerOptions = { ...defaults, ...parsed.options }; configDiagnostics.push(...parsed.errors); }
@@ -95,18 +97,19 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     // Fail explicitly on unavailable WASM rather than silently treating a missing solver as verified.
     await initializeVerification();
     const build = options.platform?.build ?? (await import("esbuild-wasm")).build;
-    const result = await compileNativeProgram(program, {
-      backend: "runtime", timeoutMs: options.timeoutMs, authoringFileName: resolve(options.authoringFileName ?? "/authoring.d.ts"),
-      runtimePackage: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
+    const authoring = resolve(options.authoringFileName ?? "/authoring.d.ts");
+    const result = await compileGame(program, {
+      timeoutMs: options.timeoutMs, package: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
     }, {
-      authoringFiles: [resolve(options.authoringFileName ?? "/authoring.d.ts")], defaultPackageName: options.name ?? "browser-game",
+      authoringFiles: [authoring], defaultPackageName: options.name ?? "browser-game",
       bundleAdapters: (entries, classes, adapterOptions) => bundleAdapters(entries, classes,
         { ...adapterOptions, compilerHost }, {
           bundle: browserBundle(virtual, build, compilerOptions), probe: options.platform?.probe ?? probeBrowserAdapter,
         }),
     }, diagnostics);
+    const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
-      diagnostics: result.diagnostics.map(browserDiagnostic), packageBytes: result.artifacts?.["package.bin"] as Uint8Array | undefined,
+      diagnostics: result.diagnostics.map(browserDiagnostic), packageBytes: packageBytes as Uint8Array | undefined,
       metadata: result.runtimePackage, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {
@@ -208,24 +211,20 @@ function browserBundle(files: ReadonlyMap<string, string>, build: NonNullable<Br
   };
 }
 
-/** A disposable worker supplies CPU isolation and a real timeout for untrusted adapter load code. */
+/** Loads a bundle once in a disposable worker, for CPU isolation and a real timeout (`probeVerdict`). */
 export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<string | undefined> {
   const workerSource = `onmessage = function (event) {
     var send = postMessage.bind(self);
     var push = Function.prototype.call.bind(Array.prototype.push);
-    var sort = Function.prototype.call.bind(Array.prototype.sort);
-    var join = Function.prototype.call.bind(Array.prototype.join);
     var nonce = event.data.nonce;
     var calls = [];
     var binding = new Proxy({}, { get: function (_, name) { return function () {
       push(calls, String(name));
-      if ((name === "adapter" || name === "renderer") && typeof arguments[0] !== "function") push(calls, String(name) + " without a function");
+      if ((name === "adapter" || name === "renderer" || name === "poller") && typeof arguments[0] !== "function") push(calls, String(name) + " without a function");
     }; } });
     try {
       new Function("__mjaculusModules", event.data.code)({ "tet-bayou": binding });
-      sort(calls);
-      send({ nonce: nonce, result: calls.length === 2 && calls[0] === "adapter" && calls[1] === "renderer" ? null :
-        "loading must register adapter and renderer once each and call nothing else; it called " + (join(calls, ", ") || "nothing") + "." });
+      send({ nonce: nonce, calls: calls });
     } catch (error) { send({ nonce: nonce, result: "loading failed: " + (error && error.message || String(error)) }); }
   };`;
   return new Promise(resolveProbe => {
@@ -237,7 +236,9 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<str
     const finish = (result?: string): void => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); resolveProbe(result); };
     const timer = setTimeout(() => finish(`loading failed: device adapter exceeded ${timeoutMs} ms`), timeoutMs);
     worker.onmessage = event => {
-      if (event.data?.nonce === nonce) finish(typeof event.data.result === "string" ? event.data.result : undefined);
+      if (event.data?.nonce !== nonce) return;
+      finish(typeof event.data.result === "string" ? event.data.result
+        : probeVerdict(Array.isArray(event.data.calls) ? event.data.calls.map(String) : []));
     };
     worker.onerror = event => finish(`loading failed: ${event.message}`);
     worker.postMessage({ code, nonce });

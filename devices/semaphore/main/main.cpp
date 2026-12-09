@@ -1,3 +1,4 @@
+#include "bricks/tet/console_library.hpp"
 // One image for every board: a device plays the class it declares (`class`, kept in NVS) once it joins. Inputs, outputs
 // and root commands go over the serial console, one command per line: the console is the board's
 // `Hardware` (tet/docs/runtime.md#hardware), the first one, for the bench.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { adapterTables } from "../analysis/adapter-bundle.js";
+import { adapterTables } from "../analysis/adapter-core.js";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";

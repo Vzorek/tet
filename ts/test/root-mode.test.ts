@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildGame, requiredRoot } from "../analysis/game-build.js";
+import { buildGame } from "../analysis/game-build.js";
+import { requiredRoot } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 /** The root byte of a runtime package: magic, name (u16 length), revision (u32), pause, root. */

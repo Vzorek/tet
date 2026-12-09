@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildGame, type BuildOptions, type BuildResult } from "../analysis/game-build.js";
+import { buildGame, type BuildResult } from "../analysis/game-build.js";
+import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));

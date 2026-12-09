@@ -1,5 +1,6 @@
 import ts from "typescript";
-import { es5Violations } from "./adapter-bundle.js";
+import { es5Violations } from "./adapter-core.js";
+import { utf8Length } from "./setup-keys.js";
 import type { Field } from "./game-model.js";
 
 /** GAME1017: a malformed invariant (error), or invariants that nothing checks in this package (warning). */
@@ -32,7 +33,7 @@ export function invariantBundle(
   const lowered: Lowered[] = [];
   const named = (node: ts.Expression | undefined) => {
     const name = node && reader.literal(node);
-    if (typeof name !== "string" || !name || Buffer.byteLength(name, "utf8") > 255) {
+    if (typeof name !== "string" || !name || utf8Length(name) > 255) {
       fail(node, "An invariant's name must be a literal string of 1 to 255 bytes.", invariantCode);
     }
     if (lowered.some(item => item.name === name)) fail(node, `Duplicate invariant "${name}".`, invariantCode);

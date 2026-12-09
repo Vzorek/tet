@@ -1,0 +1,88 @@
+import { readFile, readdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { build } from "esbuild";
+import {
+  buildBrowserGame,
+  probeAdapter,
+  validateScenario,
+} from "../dist/shared.mjs";
+const require = createRequire(import.meta.url);
+export async function compile(project) {
+  const lib = dirname(require.resolve("typescript/lib/lib.es2022.d.ts"));
+  const libraries = Object.fromEntries(
+    await Promise.all(
+      (await readdir(lib))
+        .filter((n) => /^lib\..*\.d\.ts$/.test(n))
+        .map(async (n) => ["/lib/" + n, await readFile(join(lib, n), "utf8")]),
+    ),
+  );
+  const config = JSON.parse(
+    project.files["game.build.json"] ?? '{"name":"tet-game","revision":1}',
+  );
+  if (
+    typeof config.name !== "string" ||
+    !/^[-a-zA-Z0-9_]{1,64}$/.test(config.name) ||
+    !Number.isInteger(config.revision) ||
+    config.revision < 1 ||
+    config.revision > 0xffffffff
+  )
+    throw Error("Invalid game.build.json name or revision");
+  return buildBrowserGame(
+    {
+      ...project.files,
+      "/authoring.d.ts": await readFile(
+        new URL("../dist/authoring.d.ts", import.meta.url),
+        "utf8",
+      ),
+      "/verification/model.ts": await readFile(
+        new URL("../dist/model.ts", import.meta.url),
+        "utf8",
+      ),
+    },
+    {
+      libraries,
+      name: config.name,
+      revision: config.revision,
+      platform: { build, probe: probeAdapter },
+    },
+  );
+}
+export async function simulate(bytes, value) {
+  const scenario = validateScenario(value);
+  const { default: factory } =
+    await import("../dist/web/wasm/tet_simulator.js");
+  const module = await factory({
+    print: () => {},
+    printErr: (s) => process.stderr.write(s + "\n"),
+  });
+  const hex = Buffer.from(bytes).toString("hex");
+  const engine = new module.TetSimulator(hex, JSON.stringify(scenario));
+  const actions = [];
+  try {
+    for (const a of [...(scenario.actions ?? [])].sort(
+      (a, b) => a.time - b.time,
+    )) {
+      engine.advanceTo(a.time);
+      let accepted;
+      if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
+      else if (a.type === "move") engine.move(a.device, a.x, a.y);
+      else engine.command(a.name);
+      actions.push({ ...a, ...(accepted === undefined ? {} : { accepted }) });
+    }
+    engine.advanceTo(scenario.duration);
+    const frame = JSON.parse(engine.readFrame());
+    const failures = frame.devices
+      .filter((d) => d.error || d.problem)
+      .map((d) => ({ device: d.index, error: d.error, problem: d.problem }));
+    return {
+      ok: failures.length === 0,
+      failures,
+      frame,
+      actions,
+      trace: JSON.parse(engine.exportTrace()),
+    };
+  } finally {
+    engine.delete();
+  }
+}

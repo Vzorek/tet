@@ -9,7 +9,7 @@ const esmPath = join(dirname(modulePath), 'tet_simulator.test.mjs');
 await copyFile(modulePath, esmPath);
 const {default: createModule} = await import(pathToFileURL(esmPath));
 const module = await createModule({wasmBinary: await readFile(join(dirname(modulePath), 'tet_simulator.wasm'))});
-const hex = await readFile(fileURLToPath(new URL('../test/fixtures/package-v4-partial-golden.hex', import.meta.url)), 'utf8');
+const hex = await readFile(fileURLToPath(new URL('../test/fixtures/package-partial-golden.hex', import.meta.url)), 'utf8');
 const scenario = {seed:42,range:6,devices:[
   {name:'Referee',className:'referee',x:0,y:0},
   {name:'Red',className:'player',x:1.5,y:0,values:{team:0}},
@@ -40,14 +40,14 @@ function play() {
     assert.equal(sim.dispatch(1,'claim'), true);
     sim.advanceTo(41000);
     assert.equal(frame().devices[0].shown, 'open 0');
-    for (const device of frame().devices) assert.equal(device.notices, 1);
+    for (const device of frame().devices) assert.equal(device.timelineEvents, 1);
     sim.command('pause');
     sim.advanceTo(42000);
     assert.equal(sim.dispatch(1,'pick'), false);
     assert.equal(sim.dispatch(0,'award-blue'), true);
     sim.advanceTo(52000);
     for (const device of frame().devices) {
-      assert.equal(device.notices, 2);
+      assert.equal(device.timelineEvents, 2);
       assert.equal(device.error, null);
     }
     assert.throws(()=>sim.advanceTo(51999));

@@ -1,0 +1,32 @@
+{
+  "name": "@tet/tooling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TET local game development, simulation and agent tools",
+  "bin": {
+    "tet": "src/cli.mjs"
+  },
+  "files": [
+    "src/*.mjs",
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare:assets": "node scripts/assemble.mjs",
+    "test": "node --test --test-isolation=none test/*.test.mjs",
+    "prepack": "npm run prepare:assets",
+    "test:browser": "node test/browser.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "esbuild": "0.25.12",
+    "serialport": "^13.0.0",
+    "typescript": "5.9.3",
+    "z3-solver": "^5.4.1",
+    "zod": "^4.6.7"
+  }
+}

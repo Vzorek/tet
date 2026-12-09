@@ -1,0 +1,239 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { Workspace, initProject } from "../src/workspace.mjs";
+import { runProject } from "../src/operations.mjs";
+import { serve } from "../src/server.mjs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+const exec = promisify(execFile);
+async function fixture(t) {
+  const base = await mkdtemp(join(tmpdir(), "tet-tools-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "game");
+  await initProject(root);
+  return new Workspace(root);
+}
+test("disk edits, conflict detection, path confinement and initialization", async (t) => {
+  const ws = await fixture(t),
+    first = await ws.read();
+  first.project.files["folder/helper.ts"] = "export const value = 2;";
+  const next = await ws.save(first.project, first.revision);
+  assert.equal(
+    await readFile(join(ws.root, "folder/helper.ts"), "utf8"),
+    "export const value = 2;",
+  );
+  await assert.rejects(
+    ws.save(first.project, first.revision),
+    /changed on disk/,
+  );
+  await assert.rejects(initProject(ws.root), /EEXIST/);
+  const bad = structuredClone(next.project);
+  bad.files["../escape.ts"] = "";
+  await assert.rejects(ws.save(bad, next.revision), /Invalid project file/);
+  const alternate = structuredClone(next.project);
+  alternate.files["notes.ts"] = "export const concurrent = true;";
+  const saves = await Promise.allSettled([
+    ws.save(alternate, next.revision),
+    new Workspace(ws.root).save(alternate, next.revision),
+  ]);
+  assert.equal(
+    saves.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  const current = await ws.read();
+  const reserved = structuredClone(next.project);
+  reserved.files["node_modules/out.ts"] = "escape";
+  await assert.rejects(
+    ws.save(reserved, current.revision),
+    /Reserved project path/,
+  );
+  await symlink(join(ws.root, "game.ts"), join(ws.root, "linked.ts"));
+  await assert.rejects(ws.read(), /symlinks/);
+});
+test("verified build, deterministic real runtime, invalid source and deadline", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const first = await runProject(project, { simulate: true });
+  assert.equal(first.ok, true);
+  assert.ok(first.packageBytes.length > 0);
+  assert.equal(first.frame.devices[1].shown, "Playing · Discoveries: 1");
+  assert.equal(first.frame.devices[2].shown, "Playing · Discoveries: 1");
+  assert.equal(first.actions[1].accepted, true);
+  const second = await runProject(project, { simulate: true });
+  assert.deepEqual(second.trace, first.trace);
+  assert.deepEqual(second.packageBytes, first.packageBytes);
+  const wrong = structuredClone(project);
+  wrong.files["expectations.json"] =
+    '[{"device":1,"field":"shown","equals":"wrong"}]';
+  const mismatch = await runProject(wrong, { simulate: true });
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.failures[0].expected, "wrong");
+  const broken = structuredClone(project);
+  broken.files["game.ts"] = "invalid typescript !";
+  const failed = await runProject(broken);
+  assert.equal(failed.ok, false);
+  assert.ok(failed.diagnostics.some((d) => d.category === "error"));
+  await assert.rejects(runProject(project, { timeout: 1 }), /deadline/);
+});
+test("local HTTP token, origin checks, disk persistence and isolation headers", async (t) => {
+  const ws = await fixture(t);
+  const host = await serve(ws);
+  t.after(() => host.close());
+  const headers = { Authorization: "Bearer " + host.token };
+  const page = await fetch(host.origin);
+  assert.equal(page.status, 200);
+  assert.equal(
+    page.headers.get("cross-origin-embedder-policy"),
+    "require-corp",
+  );
+  assert.equal((await fetch(host.origin + "/api/tet/project")).status, 401);
+  assert.equal(
+    (
+      await fetch(host.origin + "/api/tet/project", {
+        headers: { ...headers, Origin: "https://evil.example" },
+      })
+    ).status,
+    403,
+  );
+  const data = await (
+    await fetch(host.origin + "/api/tet/project", { headers })
+  ).json();
+  data.project.files["notes.ts"] = "export const ok=true;";
+  const save = () =>
+    fetch(host.origin + "/api/tet/project", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  assert.equal((await save()).status, 200);
+  assert.equal((await save()).status, 409);
+  assert.equal(
+    await readFile(join(ws.root, "notes.ts"), "utf8"),
+    "export const ok=true;",
+  );
+  assert.equal(
+    (await fetch(host.origin + "/%2e%2e%2fpackage.json")).status,
+    403,
+  );
+});
+test("MCP SDK client can initialize, edit and test a bound project", async (t) => {
+  const ws = await fixture(t);
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve("src/cli.mjs"), "mcp", ws.root],
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "tet-test", version: "1" });
+  await client.connect(transport);
+  t.after(() => client.close());
+  const tools = await client.listTools();
+  assert.deepEqual(tools.tools.map((t) => t.name).sort(), [
+    "build",
+    "read_project",
+    "run_scenario",
+    "write_project",
+  ]);
+  const read = await client.callTool({ name: "read_project", arguments: {} });
+  const data = JSON.parse(read.content[0].text);
+  data.project.files["notes.ts"] = "export const fromAgent=true;";
+  const saved = await client.callTool({
+    name: "write_project",
+    arguments: data,
+  });
+  assert.equal(saved.isError, false);
+  const conflict = await client.callTool({
+    name: "write_project",
+    arguments: data,
+  });
+  assert.equal(conflict.isError, true);
+  const run = await client.callTool({ name: "run_scenario", arguments: {} });
+  assert.equal(run.isError, false);
+  assert.equal(
+    JSON.parse(run.content[0].text).frame.devices[1].shown,
+    "Playing · Discoveries: 1",
+  );
+});
+test("CLI returns failing exit status and writes successful artifacts", async (t) => {
+  const ws = await fixture(t);
+  const cli = resolve("src/cli.mjs");
+  await exec(process.execPath, [
+    resolve("node_modules/typescript/bin/tsc"),
+    "--project",
+    join(ws.root, "tsconfig.json"),
+  ]);
+  await exec(process.execPath, [cli, "build", ws.root, "--json"]);
+  assert.ok((await readFile(join(ws.root, ".tet/game.tet"))).length > 0);
+  await writeFile(join(ws.root, "game.ts"), "broken !");
+  await assert.rejects(
+    exec(process.execPath, [cli, "build", ws.root, "--json"]),
+    (e) => e.code === 1 && JSON.parse(e.stdout).ok === false,
+  );
+});
+
+test(
+  "Node serial adapter installs through real RootProxy over a simulated PTY",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const { spawn } = await import("node:child_process");
+    const { createInterface } = await import("node:readline");
+    const { openDevice } = await import("../src/devices.mjs");
+    const python = spawn(
+      "python3",
+      [
+        "-u",
+        "-c",
+        `
+import os, pty, hashlib
+master, slave = pty.openpty()
+print(os.ttyname(slave), flush=True)
+pending = b''
+data = b''
+while True:
+    pending += os.read(master, 8192)
+    while b'\\n' in pending:
+        command, pending = pending.split(b'\\n', 1)
+        command = command.decode().strip()
+        if command == 'status':
+            reply = 'ordinary ESP log\\nTET STATUS root=1 mac=aabbccddeeff session=0 run=0 seq=0 running=0 error=none'
+        elif command.startswith('data '):
+            data += bytes.fromhex(command[5:])
+            reply = 'TET OK data ' + format(len(data),'x')
+        elif command == 'put': reply = 'TET OK put ' + hashlib.sha256(data).hexdigest()[:16]
+        elif command.startswith('has '): reply = 'TET OK has 1'
+        else: reply = 'TET ERROR unknown'
+        os.write(master, (reply+'\\r\\n').encode())
+`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    t.after(() => python.kill());
+    const lines = createInterface({ input: python.stdout });
+    const path = await new Promise((resolve, reject) => {
+      lines.once("line", resolve);
+      python.once("error", reject);
+      python.once("exit", () => reject(Error("PTY helper exited")));
+    });
+    const ws = await fixture(t);
+    const built = await runProject((await ws.read()).project);
+    const logs = [];
+    const controller = await openDevice(path, (line) => logs.push(line));
+    try {
+      await controller.request("status");
+      const reply = await controller.request(
+        "install-package",
+        built.packageBytes,
+      );
+      assert.equal(reply.acknowledged, true);
+      assert.match(reply.object, /^[0-9a-f]{16}$/);
+      assert.ok(logs.includes("ordinary ESP log"));
+    } finally {
+      await controller.close();
+      lines.close();
+    }
+  },
+);

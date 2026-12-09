@@ -10,7 +10,7 @@ import {
 import { deviceLimits } from "./device-limits.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
-import { stableSetupKey, type SetupKeyHash } from "./setup-keys.js";
+import { compareUtf8, stableSetupKey, utf8Length, type SetupKeyHash } from "./setup-keys.js";
 import { invariantBundle, invariantCode } from "./invariants.js";
 
 const maxEntries = 32;
@@ -524,7 +524,7 @@ export function readDeviceClasses(
   const keyedNodes = new Map<Target, ts.Node>();
 
   function shortString(node: ts.Node | undefined, value: string, label: string): void {
-    if (value.length === 0 || new TextEncoder().encode(value).length > maxShortString) {
+    if (value.length === 0 || utf8Length(value) > maxShortString) {
       fail(node, `The ${label} must be 1 through ${maxShortString} UTF-8 bytes.`);
     }
   }
@@ -883,7 +883,7 @@ export function readDeviceClasses(
     const byType = distanceNode && expr.properties(distanceNode);
     if (distanceNode && !byType) fail(distanceNode, "Declare distance thresholds as a static object of device types.");
     for (const [deviceType, node] of byType ?? []) {
-      if (!deviceType || Buffer.byteLength(deviceType, "utf8") > maxShortString) {
+      if (!deviceType || utf8Length(deviceType) > maxShortString) {
         fail(node, `A device type name must have 1 to ${maxShortString} UTF-8 bytes.`);
       }
       const entries = properties(node, ["touch", "near"], "distance thresholds");
@@ -899,7 +899,7 @@ export function readDeviceClasses(
       if (touch <= near) fail(node, `Device type "${deviceType}": the touch threshold (${touch} dBm) must be above near (${near} dBm).`);
       declared.distance.push({ deviceType, touch, near });
     }
-    declared.distance.sort((a, b) => Buffer.compare(Buffer.from(a.deviceType, "utf8"), Buffer.from(b.deviceType, "utf8")));
+    declared.distance.sort((a, b) => compareUtf8(a.deviceType, b.deviceType));
     return declared;
   }
 

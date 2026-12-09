@@ -62,13 +62,13 @@ std::string round_trip(const std::vector<std::uint8_t>& package, const std::stri
     engine.advance_to(41000);
     contains(engine.read_frame(), "\"shown\":\"open 0\"");
     contains(engine.read_frame(), "\"shown\":\"finished 1\"");
-    contains(engine.read_frame(), "\"notices\":1");
+    contains(engine.read_frame(), "\"timelineEvents\":1");
     engine.command("pause");
     engine.advance_to(42000);
     require(!engine.dispatch(1, "pick"), "paused player cannot pick");
     require(engine.dispatch(0, "award-blue"), "arbitrary named root input remains available paused");
     engine.advance_to(52000);
-    contains(engine.read_frame(), "\"notices\":2");
+    contains(engine.read_frame(), "\"timelineEvents\":2");
     contains(engine.read_frame(), "\"error\":null");
     contains(engine.export_trace(), "\"kind\":\"BroadcastSent\"");
     contains(engine.export_trace(), "\"kind\":\"PacketDelivered\"");

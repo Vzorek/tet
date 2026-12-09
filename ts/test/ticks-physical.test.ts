@@ -10,7 +10,8 @@ import { buildGame } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems } from "../analysis/partial-frames.js";
-import { pollIsolation, probeAdapter } from "../analysis/adapter-bundle.js";
+import { probeAdapter } from "../analysis/adapter-bundle.js";
+import { pollIsolation } from "../analysis/adapter-core.js";
 import type { GameModel } from "../analysis/game-model.js";
 
 // tet/docs/neighborhood-interactions.md: ticks, physical state and the poll function.

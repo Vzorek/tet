@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util";
+import { resolve, join } from "node:path";
+import { mkdir, writeFile, lstat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { Workspace, initProject } from "./workspace.mjs";
+import { runProject } from "./operations.mjs";
+const usage = `TET 0.1.0 — local game development
+Usage: tet <command> [directory] [options]
+  init <directory>       Create an example game in a new directory
+  studio [directory]     Serve Studio and open a browser (--no-open)
+  build [directory]      Verify and write .tet/game.tet
+  test [directory]       Build and run scenario.json; write .tet/trace.json
+  mcp [directory]        MCP server over stdio, bound to this directory
+  devices                List serial devices as JSON
+  deploy [directory] --port <device>  Build and install through RootProxy
+  monitor --port <device>            Stream serial output
+Options: --json, --listen <port> (Studio only), --no-open, --help
+Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean" },
+      json: { type: "boolean" },
+      "no-open": { type: "boolean" },
+      listen: { type: "string" },
+      port: { type: "string" },
+    },
+  });
+  const [command, directory, ...extra] = positionals;
+  if (values.help || !command) {
+    process.stdout.write(usage);
+    return;
+  }
+  if (extra.length) throw Error("Too many arguments");
+  const root = resolve(directory ?? "."),
+    workspace = new Workspace(root);
+  const output = (value) =>
+    process.stdout.write(
+      JSON.stringify(value, null, values.json ? undefined : 2) + "\n",
+    );
+  if (command === "init") {
+    if (!directory) throw Error("Provide a new directory");
+    output(await initProject(root));
+    return;
+  }
+  if (command === "devices") {
+    output(await (await import("./devices.mjs")).devices());
+    return;
+  }
+  if (command === "monitor") {
+    if (!values.port) throw Error("--port is required");
+    await (await import("./devices.mjs")).monitor(values.port);
+    return;
+  }
+  if (command === "mcp") {
+    await workspace.read();
+    await (await import("./mcp.mjs")).startMcp(workspace);
+    return;
+  }
+  if (command === "studio") {
+    await workspace.read();
+    const port = Number(values.listen ?? 0);
+    if (!Number.isInteger(port) || port < 0 || port > 65535)
+      throw Error("Invalid --listen port");
+    const host = await (
+      await import("./server.mjs")
+    ).serve(workspace, { port });
+    process.stdout.write(host.url + "\n");
+    if (!values["no-open"]) {
+      const args =
+        process.platform === "darwin"
+          ? ["open", [host.url]]
+          : process.platform === "win32"
+            ? ["rundll32", ["url.dll,FileProtocolHandler", host.url]]
+            : ["xdg-open", [host.url]];
+      const child = spawn(args[0], args[1], { stdio: "ignore" });
+      child.on("error", () =>
+        process.stderr.write("Open the printed URL in your browser.\n"),
+      );
+      child.unref();
+    }
+    const stop = () => void host.close();
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    return;
+  }
+  if (!["build", "test", "deploy"].includes(command))
+    throw Error("Unknown command: " + command);
+  if (command === "deploy" && !values.port) throw Error("--port is required");
+  const result = await runProject((await workspace.read()).project, {
+    simulate: command === "test",
+  });
+  if (result.packageBytes) {
+    const out = join(root, ".tet");
+    try {
+      const info = await lstat(out);
+      if (!info.isDirectory() || info.isSymbolicLink())
+        throw Error(".tet must be a real directory");
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      await mkdir(out);
+    }
+    // Refuse existing symlink artifacts before writing.
+    const save = async (name, data) => {
+      const path = join(out, name);
+      try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.isSymbolicLink())
+          throw Error("Invalid output " + name);
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      await writeFile(path, data);
+    };
+    await save("game.tet", result.packageBytes);
+    if (command === "test")
+      await save(
+        "trace.json",
+        JSON.stringify({ ...result, packageBytes: undefined }, null, 2),
+      );
+  }
+  if (command === "deploy" && result.ok) {
+    const controller = await (
+      await import("./devices.mjs")
+    ).openDevice(values.port);
+    try {
+      await controller.request("status");
+      result.deployment = await controller.request(
+        "install-package",
+        result.packageBytes,
+      );
+    } finally {
+      await controller.close();
+    }
+  }
+  output({ ...result, packageBytes: undefined });
+  if (!result.ok) process.exitCode = 1;
+}
+main().catch((e) => {
+  process.stderr.write(String(e.message ?? e) + "\n");
+  process.exitCode = 1;
+});

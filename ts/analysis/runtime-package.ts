@@ -1,7 +1,7 @@
 import type { CardLayout } from "./card-layout.js";
 import type { AdvertisedValue } from "./neighborhood.js";
 import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./game-model.js";
-import { fnv1a32 } from "./setup-keys.js";
+import { compareUtf8, fnv1a32 } from "./setup-keys.js";
 
 /** What a package sets for one device type. */
 export type DeviceTypeSettings = DistanceThreshold & { neighborhoodBytes: number; transactionBytes: number };
@@ -95,9 +95,7 @@ class Writer {
 
   signed(value: number, label: string): void {
     if (!Number.isInteger(value) || value < -128 || value > 127) throw Error(`Package ${label} ${value} does not fit in 8 bits`);
-    const buffer = Buffer.alloc(1);
-    buffer.writeInt8(value);
-    this.chunks.push(buffer);
+    this.chunks.push(Uint8Array.of(value & 0xff));
   }
 
   integer(value: number, bytes: 1 | 2 | 4, label: string): void {
@@ -105,12 +103,12 @@ class Writer {
       throw Error(`Package ${label} ${value} does not fit in ${bytes * 8} bits`);
     }
     const buffer = new Uint8Array(bytes);
-    for (let i = 0; i < bytes; ++i) buffer[i] = Math.floor(value / 2 ** (i * 8)) & 255;
+    for (let i = 0; i < bytes; ++i) buffer[i] = Math.floor(value / 2 ** (i * 8)) & 0xff;
     this.chunks.push(buffer);
   }
 
   string(value: string, width: 1 | 2 | 4, label: string): void {
-    const bytes = new TextEncoder().encode(value);
+    const bytes = utf8.encode(value);
     this.integer(bytes.length, width, `${label} length`);
     this.chunks.push(bytes);
   }
@@ -118,20 +116,19 @@ class Writer {
   bytes(): Uint8Array {
     const result = new Uint8Array(this.chunks.reduce((size, chunk) => size + chunk.length, 0));
     let offset = 0;
-    for (const chunk of this.chunks) { result.set(chunk, offset); offset += chunk.length; }
+    for (const chunk of this.chunks) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
     return result;
   }
 }
 
+// Plain Uint8Array and TextEncoder, not Node's Buffer: Studio's browser compiler encodes packages too.
+const utf8 = new TextEncoder();
+
 const initKinds = { literal: 0, random: 1, bundle: 2 } as const;
 
-function compareBytes(a: string, b: string): number {
-  const left = new TextEncoder().encode(a), right = new TextEncoder().encode(b);
-  for (let i = 0; i < Math.min(left.length, right.length); ++i) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return left.length - right.length;
-}
 
 /** Key table bytes, from u16 K through the last label; also the schema hash input. */
 function keyTable(keys: readonly SetupKey[]): Uint8Array {
@@ -224,7 +221,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     if (position === undefined) throw Error(`Device adapter names unknown class ${adapter.className}`);
     if (!adapter.deviceType) throw Error(`Device adapter for class ${adapter.className} has an empty device type`);
     return { ...adapter, position };
-  }).sort((a, b) => a.position - b.position || compareBytes(a.deviceType, b.deviceType));
+  }).sort((a, b) => a.position - b.position || compareUtf8(a.deviceType, b.deviceType));
   out.integer(adapters.length, 2, "device adapter count");
   for (const [i, adapter] of adapters.entries()) {
     const previous = adapters[i - 1];
@@ -236,7 +233,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.string(adapter.code, 4, "device adapter code");
   }
 
-  const deviceTypes = [...game.deviceTypes ?? []].sort((a, b) => compareBytes(a.deviceType, b.deviceType));
+  const deviceTypes = [...game.deviceTypes ?? []].sort((a, b) => compareUtf8(a.deviceType, b.deviceType));
   out.integer(deviceTypes.length, 1, "device type count");
   for (const item of deviceTypes) {
     out.string(item.deviceType, 1, "device type");

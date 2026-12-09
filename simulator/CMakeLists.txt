@@ -29,5 +29,5 @@ else()
     add_executable(tet_simulator_tests engine_tests.cpp)
     target_link_libraries(tet_simulator_tests PRIVATE tet_simulator_engine)
     add_test(NAME tet_simulator_tests COMMAND tet_simulator_tests
-        ${CMAKE_CURRENT_SOURCE_DIR}/../test/fixtures/package-v4-partial-golden.hex)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../test/fixtures/package-partial-golden.hex)
 endif()

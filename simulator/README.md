@@ -29,7 +29,7 @@ output, and the complete Schwi trace:
 
 ```sh
 /tmp/tet-simulator-native/tet_simulator_tests \
-  tet/test/fixtures/package-v4-partial-golden.hex /tmp/tet-simulator-native.json
+  tet/test/fixtures/package-partial-golden.hex /tmp/tet-simulator-native.json
 node tet/simulator/wasm_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js \
   /tmp/tet-simulator-native.json
 ```
@@ -38,10 +38,10 @@ Optional authored-package checks also exercise full-root archive files and the
 Studio starter's control-only organizer:
 
 ```sh
-node tet/ts/dist/analysis/native-build-cli.js --backend runtime \
-  --project tet/ts/native/full-claims/tsconfig.json --out-dir /tmp/tet-full-claims
+node tet/ts/dist/analysis/game-build-cli.js \
+  --project tet/ts/games/full-claims/tsconfig.json --out-dir /tmp/tet-full-claims
 /tmp/tet-simulator-native/tet_simulator_tests \
-  tet/test/fixtures/package-v4-partial-golden.hex /tmp/tet-simulator-native.json \
+  tet/test/fixtures/package-partial-golden.hex /tmp/tet-simulator-native.json \
   /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet-game
 node tet/simulator/integration_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js \
   /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet-game

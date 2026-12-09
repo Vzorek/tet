@@ -117,7 +117,7 @@ struct Resident {
 
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, config.mac,
-            config.device_type, Router::max_payload_size, index == 0, [this] { return random(); }, RootType::Full,
+            config.device_type, config.class_name, Router::max_payload_size, index == 0, [this] { return random(); }, RootType::Full,
             std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++frames;
@@ -178,9 +178,6 @@ struct Engine::Impl {
         if (scenario.poll_ms < 10 || scenario.poll_ms > 1000)
             throw std::invalid_argument("pollMs must be between 10 and 1000");
 
-        if (package.size() < 2 || package[1] != 4)
-            throw std::invalid_argument("the simulator requires a version 4 runtime package");
-
         const auto index = decode_package_index(package);
         std::set<std::uint64_t> unique;
         std::vector<std::uint64_t> macs;
@@ -199,7 +196,8 @@ struct Engine::Impl {
                 device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
 
             macs.push_back(device.mac);
-            Setup::Entry entry{.mac = device.mac, .class_name = device.class_name, .values = {}};
+            // A device declares its class itself (`DeviceConfig::class_name`, given to its node); the setup holds its values.
+            Setup::Entry entry{.mac = device.mac, .values = {}};
             for (const auto& [name, value] : device.values) {
                 const auto key = std::find_if(index.keys.begin(), index.keys.end(),
                                               [&](const auto& key) { return key.name == name; });
@@ -209,8 +207,7 @@ struct Engine::Impl {
                 entry.values.push_back({.key = key->key, .value = value});
             }
 
-            // An empty class leaves an organizer/control-only root or an unassigned relay.
-            if (!device.class_name.empty())
+            if (!entry.values.empty())
                 plan.entries.push_back(std::move(entry));
         }
 
@@ -353,27 +350,20 @@ std::string Engine::read_frame() const {
             << ",\"active\":" << (node.device().active() ? "true" : "false")
             << ",\"error\":" << (node.error() ? quote(std::string(tet::name(*node.error()))) : "null")
             << ",\"shown\":" << (hardware._shown ? quote(*hardware._shown) : "null")
-            << ",\"hardwareTicks\":" << hardware._ticks << ",\"inputsAccepted\":" << node._events
+            << ",\"renders\":" << hardware._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames;
         const bayou::SessionGame::State* state = nullptr;
         if (const auto* partial = node.partial()) {
             if (const auto* root = partial->root()) {
                 state = &root->state();
-                out << ",\"notices\":" << root->notices();
+                out << ",\"timelineEvents\":" << root->timeline_events();
             } else if (const auto* local = partial->local()) {
                 state = &local->state();
-                out << ",\"notices\":" << local->notices();
+                out << ",\"timelineEvents\":" << local->timeline_events();
             }
         } else {
-            // Logical owner IDs are sorted one-based roster positions + 1, root is 1.
-            std::vector<std::uint64_t> sorted;
-            for (const auto& device : engine.scenario.devices)
-                if (!device.class_name.empty() && device.mac != engine.scenario.devices[0].mac)
-                    sorted.push_back(device.mac);
-
-            std::sort(sorted.begin(), sorted.end());
-            const auto pos = std::find(sorted.begin(), sorted.end(), resident.config.mac);
-            const auto owner = i == 0 ? 1u : static_cast<unsigned>(pos - sorted.begin() + 2);
+            // A history's owner is the device's position among the register's members, plus two; the root is 1.
+            const auto owner = i == 0 ? 1u : tet::test::owner_of(engine.resident(0).node->device().state(), resident.config.mac);
             if (const auto* history = node.owner(owner); history && history->valid())
                 state = &history->last_view();
 

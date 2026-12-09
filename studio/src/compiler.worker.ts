@@ -2,7 +2,7 @@ import {
   initializeBrowserCompiler,
   buildBrowserGame,
 } from "../../tet/ts/analysis/browser-game";
-import authoring from "../../tet/ts/native/authoring.d.ts?raw";
+import authoring from "../../tet/ts/games/authoring.d.ts?raw";
 import model from "../../tet/ts/verification/model.ts?raw";
 const raw = import.meta.glob("../node_modules/typescript/lib/lib.*.d.ts", {
   query: "?raw",

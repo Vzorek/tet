@@ -1,3 +1,4 @@
+import { diskProjectLibrary } from "./disk-project";
 import { createProjectLibrary, type StoredProject } from "./project-library";
 import { mountProjectLibrary } from "./projects-ui";
 import { mountScenarioEditor } from "./scenario-editor";
@@ -38,7 +39,9 @@ let project: Project = exampleProject(),
   selected = 0,
   busy = false,
   storageBlocked = false;
-const library = createProjectLibrary();
+const disk = diskProjectLibrary();
+const library = disk?.library ?? createProjectLibrary();
+const savedMessage = disk ? "Saved to disk." : "Saved on this browser.";
 let projectId: string | undefined,
   switching = false;
 let deployment: ReturnType<typeof mountDeployment> | undefined;
@@ -100,9 +103,9 @@ function sources() {
 function controls() {
   deployment?.update();
   button("build").disabled = busy || switching;
-  button("show-projects").disabled = busy || switching;
-  button("example").disabled = busy || switching;
-  el<HTMLInputElement>("import-project").disabled = busy || switching;
+  button("show-projects").disabled = !!disk || busy || switching;
+  button("example").disabled = !!disk || busy || switching;
+  el<HTMLInputElement>("import-project").disabled = !!disk || busy || switching;
   button("run").disabled = busy || !packageBytes || sources() !== builtSources;
   button("export-package").disabled =
     !packageBytes || sources() !== builtSources;
@@ -124,7 +127,7 @@ function save() {
         () => {
           savedRevision = revision;
           if (revision !== saveRevision) return;
-          el("storage-status").textContent = "Saved on this browser.";
+          el("storage-status").textContent = savedMessage;
           el("storage-status").classList.remove("error");
         },
         (e) => {
@@ -450,7 +453,7 @@ async function flushAndSave() {
   await persist(projectId, project);
   if (revision === saveRevision) {
     savedRevision = revision;
-    el("storage-status").textContent = "Saved on this browser.";
+    el("storage-status").textContent = savedMessage;
   }
   return project;
 }
@@ -559,3 +562,46 @@ deployment = mountDeployment(el("deployment"), {
       : null;
   },
 });
+
+// Poll only while idle. Never overwrite dirty editor buffers with external edits.
+if (disk) {
+  document.title = "TET Studio · local workspace";
+  const reload = document.createElement("button");
+  reload.textContent = "Reload from disk";
+  reload.onclick = async () => {
+    if (busy || switching) return;
+    if (
+      saveRevision !== savedRevision &&
+      !confirm(
+        "Discard unsaved browser edits and reload disk files? Export first to keep them.",
+      )
+    )
+      return;
+    try {
+      clearTimeout(saveTimer);
+      // A rejected stale save must not poison the explicit recovery operation.
+      writes = writes.catch(() => {});
+      await writes;
+      await activateProject((await library.current())!);
+    } catch (e) {
+      storageBlocked = true;
+      status(String(e), true);
+    }
+  };
+  el("storage-status").after(reload);
+  let checking = false;
+  setInterval(async () => {
+    if (checking || busy || switching) return;
+    checking = true;
+    try {
+      if (await disk.changed()) {
+        el("storage-status").textContent =
+          "Files changed on disk. Reload to see external edits.";
+      }
+    } catch (e) {
+      el("storage-status").textContent = String(e);
+    } finally {
+      checking = false;
+    }
+  }, 2000);
+}
