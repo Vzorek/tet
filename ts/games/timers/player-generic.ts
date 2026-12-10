@@ -6,13 +6,21 @@ defineAdapter<typeof player>(game => {
   // Device-adapter-local UI state: it lasts for the session on this device and is never replicated.
   let presses = 0;
   let pressed = 0;
+  function press(now: number): void {
+    presses += 1;
+    pressed = now;
+  }
+
   return {
-    input(event, now) {
-      presses += 1;
-      pressed = now;
-      if (event === "open") return game.events.open();
-      if (event === "score") return game.events.score(3);
-      return undefined;
+    on: {
+      open(now) {
+        press(now);
+        return game.events.open();
+      },
+      score(now) {
+        press(now);
+        return game.events.score(3);
+      },
     },
     render(paused, now) {
       return `${paused ? "paused " : ""}t=${game.time.get()} now=${now} presses=${presses} since=${now - pressed} ` +

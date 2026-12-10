@@ -42,7 +42,7 @@ async function buildScenario(source: string, check: (result: BuildResult) => voi
       writeFile(join(temp, "package.json"), '{"type":"module"}'),
       writeFile(config, JSON.stringify(projectConfig)),
       writeFile(join(temp, "game.ts"), `
-        import { definePackage, DeviceClass, environment, event, global, local, object, random, sequence } from ${JSON.stringify(authoring)};
+        import { definePackage, deviceClass, environment, event, global, local, random, sequence } from ${JSON.stringify(authoring)};
         ${source}
       `),
     ]);
@@ -61,9 +61,9 @@ function fullClass(fields: number, events: number, targets = 32): string {
   const rows = Array.from({ length: fields }, (_, index) => `stock${index}: local.number(1)`);
   const counters = Array.from({ length: targets }, (_, index) => `delivery${index}: global.GCounter()`);
   const registrations = Array.from({ length: events }, (_, index) =>
-    `owner.registerEvent("spend${index}", owner.state.stock0.atLeast(1), debit, debt);`);
+    `owner.on("spend${index}", debit).precondition(owner.state.stock0.atLeast(1), debt);`);
   return `
-    const owner = new DeviceClass("owner", { state: object({ ${[...rows, ...counters].join(", ")} }) });
+    const owner = deviceClass({ name: "owner", state: { ${[...rows, ...counters].join(", ")} } });
     const debit = owner.state.stock0.subtract(1);
     const debt = owner.state.stock0.subtractClamped(1);
     ${registrations.join("\n")}
@@ -79,10 +79,10 @@ test("accepts 32 scalar fields, events and predicates and 8 monotonic fields in 
 });
 
 const captureScenario = (members: string, actions = "owner.state.stock.add(1)") => `
-  const owner = new DeviceClass("owner", { state: object({ stock: local.number(1) }) });
-  const captured = event.capture({ ${members} });
+  const owner = deviceClass({ name: "owner", state: { stock: local.number(1) } });
+  const captured = owner.input("spend", { ${members} });
   const action = sequence(${actions});
-  owner.registerEvent("spend", captured, owner.state.stock.atLeast(1), action, action);
+  owner.on(captured, action).precondition(owner.state.stock.atLeast(1), action);
   export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
 `;
 
@@ -125,22 +125,23 @@ const errors = [
   {
     title: "cross-owner scalar predicates",
     source: `
-      const root = new DeviceClass("root", { state: object({ storm: global.number(5) }) }, { singleton: true });
-      const owner = new DeviceClass("owner", { state: object({ stock: local.number(1) }) });
+      const root = deviceClass({ name: "root", singleton: true, state: { storm: global.number(5) } });
+      const owner = deviceClass({ name: "owner", state: { stock: local.number(1) } });
       const action = owner.state.stock.add(1);
-      owner.registerEvent("spend", root.state.storm.atLeast(5), action, action);
+      owner.on("spend", action).precondition(root.state.storm.atLeast(5), action);
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
     `,
-    expected: /error GAME1011: A class reads another class.s fields only through observe or an LVar threshold/,
+    expected: /error GAME1011: A class reads another class.s fields only through its neighbors, observe or an LVar threshold/,
   },
   {
     title: "a conjunction of two stock predicates",
     source: `
-      const owner = new DeviceClass("owner", {
-        state: object({ ore: local.number(10), energy: local.number(10) }),
+      const owner = deviceClass({
+        name: "owner",
+        state: { ore: local.number(10), energy: local.number(10) },
       });
       const action = owner.state.ore.subtract(1);
-      owner.registerEvent("spend", owner.state.ore.atLeast(1) && owner.state.energy.atLeast(1), action, action);
+      owner.on("spend", action).precondition(owner.state.ore.atLeast(1) && owner.state.energy.atLeast(1), action);
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
     `,
     expected: /support only static expressions/,
@@ -148,11 +149,12 @@ const errors = [
   {
     title: "two stable contributions in one event",
     source: `
-      const root = new DeviceClass("root", {
-        state: object({ shipments: environment.GCounter(), railOpen: environment.Flag() }),
-      }, { singleton: true });
-      const owner = new DeviceClass("owner", { state: object({ stock: local.number(1) }) });
-      owner.registerEvent("deliver", sequence(root.state.shipments.add(1), root.state.railOpen.raise()));
+      const root = deviceClass({
+        name: "root", singleton: true,
+        state: { shipments: environment.GCounter(), railOpen: environment.Flag() },
+      });
+      const owner = deviceClass({ name: "owner", state: { stock: local.number(1) } });
+      owner.on("deliver", sequence(root.state.shipments.add(1), root.state.railOpen.raise()));
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
     `,
     expected: /without a merge action needs remoteReconciliation: "never" or a game with a partial root/,

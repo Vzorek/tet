@@ -44,13 +44,13 @@ export function invariantBundle(
   };
   const fieldRef = (input: Expr) => {
     const ref = refOf(input.value);
-    const part = ref?.kind === "field" && (ref.section === "state" || ref.section === "info") ? ref.section : undefined;
+    const part = ref?.kind === "field" && (ref.section === "state" || ref.section === "params") ? ref.section : undefined;
     // A guest class is refused at the class the field is read from: `card` of `card.state.n`.
     const of: Expr = { value: input.value, at: { ...input.at, path: [...input.at.path, { object: true }, { object: true }] } };
     const owner = part && ref?.kind === "field" ? classOf(of, ref.cls) : undefined;
     const found = owner?.fields.find(item => (item.section ?? "state") === part && item.name === (ref as { name: string }).name);
     if (!owner || !found || (found.codecKind !== "number" && found.codecKind !== "device")) {
-      fail(input, "An invariant reads number and device id fields of a class's state or setup values, as `cls.state.field` or `cls.info.field`.", invariantCode);
+      fail(input, "An invariant reads number and device id fields of a class's state or setup values, as `cls.state.field` or `cls.params.field`.", invariantCode);
     }
     return { owner, found, section: part! };
   };

@@ -86,7 +86,7 @@ struct PackageIndex {
 
     /**
      * @brief Where a key's value comes from (tet/docs/distribution.md#setup): the device's or card's setup row, the
-     * setup's game-wide values (`game.info`), or the identifier the row matched by: a device's persistent name, through
+     * setup's game-wide values (`game.params`), or the identifier the row matched by: a device's persistent name, through
      * the key's labels, or a card's colour.
      */
     enum class KeySource : std::uint8_t { Row = 0, Game = 1, Identifier = 2 };

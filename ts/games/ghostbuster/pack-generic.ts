@@ -4,9 +4,7 @@ import type { pack } from "./game.js";
 // Device type "generic": the hardware's "button" reading is the beam button; the ticks do the rest. The original
 // shows the charge as a bar, in red at rest and in (75, 100, 50) while beaming.
 defineAdapter<typeof pack>(game => ({
-  input() {
-    return undefined;
-  },
+  on: {},
   render() {
     return `charge=${game.state.charge.get()} beam=${game.state.beam.get()}`;
   },

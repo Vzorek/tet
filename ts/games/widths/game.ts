@@ -1,35 +1,35 @@
-import { definePackage, DeviceClass, object, local, event, self, all } from "../authoring.js";
+import { definePackage, deviceClass, local, event, self, all } from "../authoring.js";
 
 // One class with every width (tet/docs/state-layout.md#widths) and device id guards; bayou_js_tests' widths::run runs it and
 // checks its state bytes.
-export const player = new DeviceClass("player", {
-  state: object({
+export const player = deviceClass({
+  name: "player",
+  state: {
     small: local.number({ min: 0, max: 200 }, 5), // u8
     medium: local.number({ min: 0, max: 60000 }, 300), // u16
     large: local.number({ min: 0, max: 100000 }, 70000), // u32
     owner: local.device(),
     host: local.device(),
-  }),
+  },
 });
 
 // Under remoteReconciliation: "always" every event declares a merge action; each here is its action again.
-const values = event.capture({ small: event.u32(0, 255), medium: event.u32(0, 65535), large: event.u32(0, 200000) });
+const values = player.input("store", { small: event.u32(0, 255), medium: event.u32(0, 65535), large: event.u32(0, 200000) });
 const store = [player.state.small.set(values.small), player.state.medium.set(values.medium),
   player.state.large.set(values.large)];
-player.registerEvent("store", values, player.state.small.atLeast(0), store, store);
+player.on(values, store).precondition(player.state.small.atLeast(0), store);
 
 const grow = [player.state.small.addClamped(100), player.state.medium.add(1000),
   player.state.large.subtractClamped(80000)];
-player.registerEvent("grow", all(player.state.small.atLeast(1), player.state.medium.atLeast(1)), grow, grow);
+player.on("grow", grow).precondition(all(player.state.small.atLeast(1), player.state.medium.atLeast(1)), grow);
 
-const card = event.capture({ host: event.device() });
+const card = player.input("visit", { host: event.device() });
 const claim = player.state.owner.set(self.id);
-player.registerEvent("claim", player.state.owner.absent(), claim, claim);
+player.on("claim", claim).precondition(player.state.owner.absent(), claim);
 const visit = player.state.host.set(card.host);
-player.registerEvent("visit", card, all(player.state.owner.is(self.id), player.state.host.isNot(card.host)), visit,
-  visit);
+player.on(card, visit).precondition(all(player.state.owner.is(self.id), player.state.host.isNot(card.host)), visit);
 const release = [player.state.owner.clear(), player.state.large.add(1)];
-player.registerEvent("release", all(player.state.owner.present(), player.state.host.present()), release, release);
+player.on("release", release).precondition(all(player.state.owner.present(), player.state.host.present()), release);
 
 export default definePackage({
   root: "full",

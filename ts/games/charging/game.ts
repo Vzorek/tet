@@ -1,5 +1,5 @@
 import {
-  definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, neighbor, present, all, seconds, self, guards,
+  definePackage, deviceClass, local, neighborhood, environment, all, seconds, self, guards,
 } from "../authoring.js";
 
 // Neighbor bindings, stale reads, and entering and leaving (tet/docs/neighborhood-interactions.md), loosely after the original GhostBuster's chargers,
@@ -10,26 +10,29 @@ import {
 // counts was heard in the last 10 s. A charger may name its warden, a device id it advertises in six bytes, which a
 // player copies from the charger it binds (`watch`). Its fields take every width (tet/docs/state-layout.md#widths): a
 // u8, u16s, a u32 and device ids.
-export const base = new DeviceClass("base", {
-  state: object({ arrivals: environment.GCounter() }),
-}, { singleton: true });
+export const base = deviceClass({
+  name: "base", singleton: true,
+  state: { arrivals: environment.GCounter() },
+});
 
-export const charger = new DeviceClass("charger", {
-  state: object({
+export const charger = deviceClass({
+  name: "charger",
+  state: {
     open: neighborhood.number({ min: 0, max: 1 }, 1),
     level: neighborhood.number({ min: 0, max: 100 }, 10), // charge one draw gives
     warden: neighborhood.device(), // the charger itself, once it guards
     welcomed: local.number({ min: 0, max: 1000 }, 0), // chargers that came near, counted by the lower id of each pair
-  }),
+  },
 });
-charger.onEnter(charger.near, self => guards([self.state.welcomed.atMost(999), self.state.welcomed.add(1)]));
-charger.registerEvent("guard", charger.state.warden.absent(), charger.state.warden.set(self.id));
-charger.registerEvent("close", charger.state.open.atLeast(1), charger.state.open.set(0));
-charger.registerEvent("open", charger.state.open.atMost(0), charger.state.open.set(1));
-charger.registerEvent("boost", charger.state.level.atMost(90), charger.state.level.add(10));
+charger.onEnter(charger.near, self => guards().when(self.state.welcomed.atMost(999), self.state.welcomed.add(1)));
+charger.on("guard", charger.state.warden.set(self.id)).precondition(charger.state.warden.absent());
+charger.on("close", charger.state.open.set(0)).precondition(charger.state.open.atLeast(1));
+charger.on("open", charger.state.open.set(1)).precondition(charger.state.open.atMost(0));
+charger.on("boost", charger.state.level.add(10)).precondition(charger.state.level.atMost(90));
 
-export const player = new DeviceClass("player", {
-  state: object({
+export const player = deviceClass({
+  name: "player",
+  state: {
     charge: local.number({ min: 0, max: 1000 }, 0),
     docked: local.number({ min: 0, max: 1000 }, 0),   // arrivals at an open charger
     undocked: local.number({ min: 0, max: 1000 }, 0), // departures from one
@@ -37,34 +40,30 @@ export const player = new DeviceClass("player", {
     best: local.number({ min: 0, max: 100 }, 0),      // the best level last surveyed
     drawn: local.number({ min: 0, max: 100000 }, 0),  // all the charge drawn
     ward: local.device(), // the warden a charger advertised
-  }),
+  },
 });
 
 const dock = charger.near.where(charger.state.open.atLeast(1));
 // A player's first three arrivals count on the base, later ones only on the player; its first two departures and the
 // rest are separate events, so its journal tells them apart. Each arm is an event of its own.
-player.onEnter(dock, (self, station) => guards(
-  [self.state.docked.atMost(2),
-    [self.state.docked.add(1), self.state.station.set(station.id), base.state.arrivals.add(1)]],
-  [self.state.docked.atMost(999), [self.state.docked.add(1), self.state.station.set(station.id)]]));
-player.onLeave(dock, self => guards([self.state.undocked.atMost(1), self.state.undocked.add(1)],
-  [self.state.undocked.atMost(999), self.state.undocked.add(1)]));
+player.onEnter(dock, (self, station) => guards()
+  .when(self.state.docked.atMost(2),
+    [self.state.docked.add(1), self.state.station.set(station.id), base.state.arrivals.add(1)])
+  .when(self.state.docked.atMost(999), [self.state.docked.add(1), self.state.station.set(station.id)]));
+player.onLeave(dock, self => guards().when(self.state.undocked.atMost(1), self.state.undocked.add(1))
+  .when(self.state.undocked.atMost(999), self.state.undocked.add(1)));
 
-const plug = neighbor(charger, { where: charger.state.open.atLeast(1) });
-player.registerEvent("draw", plug,
-  all(present(plug), plug.state.level.heardWithin(seconds(10)), player.state.charge.atMost(900)),
-  [player.state.charge.add(plug.state.level), player.state.drawn.add(plug.state.level)]);
-player.registerEvent("home", plug,
-  all(present(plug), player.state.station.is(plug.id), plug.state.level.heardWithin(seconds(10)),
-    player.state.charge.atMost(900)),
-  [player.state.charge.add(plug.state.level), player.state.drawn.add(plug.state.level)]);
+const plug = charger.far.where(charger.state.open.atLeast(1));
+player.on("draw", [player.state.charge.add(plug.state.level), player.state.drawn.add(plug.state.level)])
+  .precondition(all(plug, plug.state.level.heardWithin(seconds(10)), player.state.charge.atMost(900)));
+player.on("home", [player.state.charge.add(plug.state.level), player.state.drawn.add(plug.state.level)])
+  .precondition(all(plug, player.state.station.is(plug.id), plug.state.level.heardWithin(seconds(10)),
+    player.state.charge.atMost(900)));
 
-const around = event.capture({ level: observe.neighborhood.max(charger.state.level) });
-player.registerEvent("watch", plug, all(present(plug), player.state.ward.absent()),
-  player.state.ward.set(plug.state.warden));
+const level = charger.far.max(charger.state.level);
+player.on("watch", player.state.ward.set(plug.state.warden)).precondition(all(plug, player.state.ward.absent()));
 
-player.registerEvent("survey", around, all(around.level.atLeast(1), around.level.heardWithin(seconds(10))),
-  player.state.best.set(around.level));
+player.on("survey", player.state.best.set(level)).precondition(all(level.atLeast(1), level.heardWithin(seconds(10))));
 
 export default definePackage({ classes: [base, charger, player], root: "partial",
   neighborhood: {

@@ -187,9 +187,10 @@ void nearest() {
 
     // An aggregate's age is its oldest contributor's; one that left counts no more.
     table.hear(3, 1, 1, values, std::int8_t{-33}, 400);
-    require(table.oldest(open, 500) == 0u && table.oldest(open, 1200) == 400u && !table.oldest(open, 1400),
-            "the oldest present contributor");
-    require(!table.oldest(arrivals, 500), "nobody heard advertises a base field");
+    const auto oldest = [&](std::uint64_t now) {
+        return table.oldest([&](const partial::Neighborhood::Neighbor& n) { return table.present(n, now); });
+    };
+    require(oldest(500) == 0u && oldest(1200) == 400u && !oldest(1400), "the oldest present contributor");
 
     // Each entering is a new visit; hearing a present neighbor again is the same one.
     const auto visit = table.find(3)->visit;
@@ -321,6 +322,23 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     require(r.play->input("survey", {.now = 2000, .game = 2000}) == R::Applied && r[Best] == 90, "max over all");
     require(r.last_event().second == bytes({{90, 1}, {500}, {2000}}),
             "a max's heard time is its oldest contributor's, in the device's game time");
+
+    // An aggregate covers the neighbors in its range that pass its tests: 3 is near, 4 at touch, and 5 at touch but
+    // closed.
+    const partial::Interactions::Live live(r.play->interactions(), {.now = 2000, .game = 2000});
+    using enum bayou::Observation;
+    const std::array is_open{bayou::NeighborCondition{.code = open, .min = 1, .max = 1}};
+    const bayou::NeighborQuery touch{.class_index = 1, .range = 0}, near{.class_index = 1, .range = 1},
+        open_touch{.class_index = 1, .range = 0, .where = is_open}, players{.class_index = 2};
+    require(live.neighborhood(NeighborhoodCount, 1, near) == 3 && live.neighborhood(NeighborhoodCount, 1, touch) == 2 &&
+                live.neighborhood(NeighborhoodCount, 1, open_touch) == 1 &&
+                live.neighborhood(NeighborhoodCount, 2, players) == 0,
+            "a count");
+    require(live.neighborhood(NeighborhoodSum, level, near) == 120 && live.neighborhood(NeighborhoodSum, level, touch) == 110 &&
+                live.neighborhood(NeighborhoodMax, level, open_touch) == 20,
+            "a sum and a max");
+    require(live.heard(NeighborhoodMax, level, near) == 500u && live.heard(NeighborhoodMax, level, touch) == 750u,
+            "its age is of the neighbors it covers");
     r.play->interactions().game_time = nullptr;
 
     // Chargers 4 and 5 left; 3, heard again, is the one there.
@@ -338,7 +356,7 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
         std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
             return 0;
         }
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0;
         }
     } nothing;

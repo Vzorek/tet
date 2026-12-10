@@ -29,7 +29,7 @@ const negated = { ge: "lt", le: "gt", gt: "le", lt: "ge", eq: "ne", ne: "eq" } a
 /**
  * The arms of each binding that never run: arm k runs when its guard holds and no earlier arm's does, so it never runs
  * when its guard and the negation of every earlier guard cannot hold together over the declared bounds of what they
- * read. Setup values are unknown, so an info field ranges over its declared bounds too. A guard reading what the build
+ * read. Setup values are unknown, so a param ranges over its declared bounds too. A guard reading what the build
  * cannot bound (timers, LVars, heard times, `has`) is taken as satisfiable, and an earlier arm with one as not
  * covering anything; if the search gives up, nothing is reported. The search tries bounds, constants ±1 and labels
  * only, so "never runs" means it found no state where the arm runs. Each one names the earlier arms that can hold with

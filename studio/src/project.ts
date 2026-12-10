@@ -145,13 +145,13 @@ export function exampleProject(): Project {
         null,
         2,
       ),
-      "game.ts": `import { definePackage, DeviceClass, object, local } from "./authoring.js";
+      "game.ts": `import { definePackage, deviceClass, local } from "./authoring.js";
 
-export const player = new DeviceClass("player", {
-  state: object({ discoveries: local.number({ min: 0, max: 100000 }, 0) }),
+export const player = deviceClass({
+  name: "player",
+  state: { discoveries: local.number({ min: 0, max: 100000 }, 0) },
 });
-player.registerEvent("discover", player.state.discoveries.atMost(99999),
-  player.state.discoveries.add(1));
+player.on("discover", player.state.discoveries.add(1)).precondition(player.state.discoveries.atMost(99999));
 
 export default definePackage({
   root: "partial",
@@ -163,9 +163,7 @@ export default definePackage({
 import type { player } from "./game.js";
 
 defineAdapter<typeof player>(game => ({
-  input(event) {
-    return event === "discover" ? game.events.discover() : undefined;
-  },
+  on: { discover: () => game.events.discover() },
   render(paused) {
     return (paused ? "Paused · " : "Playing · ") +
       "Discoveries: " + game.state.discoveries.get();

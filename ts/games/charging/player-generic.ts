@@ -3,14 +3,11 @@ import type { player } from "./game.js";
 
 // Device type "generic": a button per event; arriving and departing are the runtime's, not a button's.
 defineAdapter<typeof player>(game => ({
-  input(event) {
-    switch (event) {
-      case "draw": return game.events.draw();
-      case "home": return game.events.home();
-      case "survey": return game.events.survey();
-      case "watch": return game.events.watch();
-      default: return undefined;
-    }
+  on: {
+    draw: () => game.events.draw(),
+    home: () => game.events.home(),
+    survey: () => game.events.survey(),
+    watch: () => game.events.watch(),
   },
   render() {
     return `charge=${game.state.charge.get()} docked=${game.state.docked.get()} undocked=${game.state.undocked.get()} ` +

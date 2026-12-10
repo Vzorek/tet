@@ -151,15 +151,15 @@ struct Field {
                       .id = mac(Artefact),
                       .values = values({{"goal", 9000},
                                         {"green", 90},
-                                        {"artefactHaunted", 100},
-                                        {"artefactChargeRate", 1},
-                                        {"artefactDrainRate", 2}})},
+                                        {"haunted", 100},
+                                        {"chargeRate", 1},
+                                        {"drainRate", 2}})},
                      {.match = tet::Setup::Row::mac_match,
                       .id = mac(Portal),
-                      .values = values({{"portalAttack", 1}, {"portalBlast", 10}, {"portalStart", 3333}})},
+                      .values = values({{"attack", 1}, {"blast", 10}, {"energy", 3333}})},
                      {.match = tet::Setup::Row::mac_match,
                       .id = mac(Pat),
-                      .values = values({{"packDrain", 1}, {"packFireDrain", 5}, {"packHaunted", 40}})}}};
+                      .values = values({{"drain", 1}, {"fireDrain", 5}, {"haunted", 40}})}}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
@@ -359,7 +359,7 @@ void play() {
 }
 
 /**
- * The goal invariant as the root checks it reads each artefact's goal from its setup values (`info`), 9,000 in this
+ * The goal invariant as the root checks it reads each artefact's goal from its setup values (`params`), 9,000 in this
  * setup: it holds while the lowest charge is 9,000 and breaks at 9,001.
  */
 void goal() {
@@ -375,9 +375,9 @@ void goal() {
 
     for (const auto& [name, value] : {std::pair{"goal", 9000u},
                                       {"green", 90u},
-                                      {"artefactHaunted", 100u},
-                                      {"artefactChargeRate", 1u},
-                                      {"artefactDrainRate", 2u}}) {
+                                      {"haunted", 100u},
+                                      {"chargeRate", 1u},
+                                      {"drainRate", 2u}}) {
         const auto key = std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
         require(key != index.keys.end(), "a GhostBuster setup key");
         row.push_back({.key = key->key, .value = value});

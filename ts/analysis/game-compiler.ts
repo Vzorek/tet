@@ -294,7 +294,8 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     ...runtimePackage.invariants ? [{ name: "invariants.js", content: runtimePackage.invariants }] : [],
     { name: "package.bin", content: bytes },
   ];
-  const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))),
+  const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g))) +
+    (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
   return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
     names: namesTable(games, shared?.keys ?? []) };

@@ -1,5 +1,5 @@
-import { all, any, definePackage, defineGameInfo, DeviceClass, due, environment, event, global, guards, local, match,
-  neighborhood, object, setup, transaction } from "../authoring.js";
+import { all, definePackage, defineGameParams, deviceClass, environment, event, global, guards, local, match,
+  neighborhood, setup, transaction } from "../authoring.js";
 
 /*
  * The routing game ("Build a Rocket") from the outdoor game, rules only (tet/docs/routing-game-rules.md): routers
@@ -31,11 +31,11 @@ const most = 1000;
 
 // The round's game-wide values: the duty of a hop, which every
 // truck reads.
-export const game = defineGameInfo(object({ duty: local.number({ min: 0, max: 15 }, setup.fromBundle("duty")) }));
+export const game = defineGameParams({ duty: setup.number({ min: 0, max: 15 }) });
 
 // The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
 // an environment Flag that the sink raises and every router reads, as the original's `GameWasWon` broadcast.
-export const organizer = new DeviceClass("organizer", { state: object({ won: environment.Flag() }) }, { singleton: true });
+export const organizer = deviceClass({ name: "organizer", singleton: true, state: { won: environment.Flag() } });
 const won = organizer.state.won;
 
 // What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
@@ -43,79 +43,90 @@ const won = organizer.state.won;
 // neither over the radio. Completed runs (`executions_complete`) only grow: an unbounded counter. It becomes
 // `monotonic.counter({}, 0)` once the monotonic scope is built.
 const id = neighborhood.number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
-const links = neighborhood.number({ min: 0, max: 0x3ff_ffff }, setup.fromBundle("links"));
+const links = neighborhood.number(setup.number({ min: 0, max: 0x3ff_ffff }));
 const busy = local.number({ min: 0, max: 1 }, 0);
 const completed = global.GCounter(0);
 // Crashes here, one per truck that crashed, which the box's crash cue reads: a visit's state shows the router only so.
 const crashes = local.number({ min: 0, max: 65_535 }, 0);
 // The process's duration in ms (the round's seconds × 1000), storage capacity of each colour, which the router shows
 // and the original never enforces, and the units of each input and of the output per run.
-const duration = local.number({ min: 1000, max: 3_600_000 }, setup.fromBundle("duration"));
-const capacity = local.number({ min: 0, max: most }, setup.fromBundle("capacity"));
+const duration = setup.number({ min: 1000, max: 3_600_000 });
+const capacity = setup.number({ min: 0, max: most });
 const stock = local.number({ min: 0, max: most }, 0);
 
-export const source = new DeviceClass("source", {
-  info: object({ duration, capacity, outAmount: local.number({ min: 0, max: most }, setup.fromBundle("outAmount")) }),
-  state: object({ id, links, busy, completed, crashes, stockOut: stock,
-    out: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("out", colours)) }),
+export const source = deviceClass({
+  name: "source",
+  params: { duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
+  state: { id, links, busy, completed, crashes, stockOut: stock,
+    out: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)) },
 });
-export const factory = new DeviceClass("factory", {
-  info: object({ duration, capacity, in1Amount: local.number({ min: 0, max: most }, setup.fromBundle("in1Amount")),
-    in2Amount: local.number({ min: 0, max: most }, setup.fromBundle("in2Amount")),
-    outAmount: local.number({ min: 0, max: most }, setup.fromBundle("outAmount")) }),
-  state: object({ id, links, busy, completed, crashes, stock1: stock, stock2: stock, stockOut: stock,
-    in1: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("in1", colours)),
-    in2: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in2", slots)),
-    out: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("out", colours)) }),
+export const factory = deviceClass({
+  name: "factory",
+  params: { duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
+    in2Amount: setup.number({ min: 0, max: most }),
+    outAmount: setup.number({ min: 0, max: most }) },
+  state: { id, links, busy, completed, crashes, stock1: stock, stock2: stock, stockOut: stock,
+    in1: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)),
+    in2: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)),
+    out: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)) },
 });
 // The goal.
-export const sink = new DeviceClass("sink", {
-  info: object({ duration, in1Amount: local.number({ min: 0, max: most }, setup.fromBundle("in1Amount")),
-    in2Amount: local.number({ min: 0, max: most }, setup.fromBundle("in2Amount")),
-    in3Amount: local.number({ min: 0, max: most }, setup.fromBundle("in3Amount")) }),
-  state: object({ id, links, busy, completed, crashes, stock1: stock, stock2: stock, stock3: stock,
-    in1: neighborhood.number({ min: 1, max: 9 }, setup.fromBundle("in1", colours)),
-    in2: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in2", slots)),
-    in3: neighborhood.number({ min: 0, max: 9 }, setup.fromBundle("in3", slots)) }),
+export const sink = deviceClass({
+  name: "sink",
+  params: { duration, in1Amount: setup.number({ min: 0, max: most }),
+    in2Amount: setup.number({ min: 0, max: most }),
+    in3Amount: setup.number({ min: 0, max: most }) },
+  state: { id, links, busy, completed, crashes, stock1: stock, stock2: stock, stock3: stock,
+    in1: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)),
+    in2: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)),
+    in3: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)) },
 });
 
 // The process starts when it is not running and storage holds its inputs (`handle_tick`), consuming them; a source has
 // none, so only `busy` guards it. It finishes `duration` after the game time its start recorded: `start` schedules
 // `finish`, which the router then makes itself, and whose guard replay checks (tet/docs/game-time.md#scheduled-events).
-source.registerEvent("start", source.state.busy.atMost(0),
-  [source.state.busy.set(1), source.schedule("finish", source.info.duration)]);
-source.registerEvent("finish", all(due(), source.state.busy.atLeast(1)), [source.state.busy.set(0),
-  source.state.completed.add(1), source.state.stockOut.add(source.info.outAmount)]);
+const sourceDone = source.timer("finish");
+source.on("start", [source.state.busy.set(1), sourceDone.start(source.params.duration)])
+  .precondition(source.state.busy.atMost(0));
+source.on(sourceDone, [source.state.busy.set(0),
+  source.state.completed.add(1), source.state.stockOut.add(source.params.outAmount)])
+  .precondition(source.state.busy.atLeast(1));
 
 const f = factory.state;
-factory.registerEvent("start", all(f.busy.atMost(0), f.stock1.atLeast(factory.info.in1Amount),
-  f.stock2.atLeast(factory.info.in2Amount)), [f.busy.set(1), f.stock1.subtract(factory.info.in1Amount),
-  f.stock2.subtract(factory.info.in2Amount), factory.schedule("finish", factory.info.duration)]);
-factory.registerEvent("finish", all(due(), f.busy.atLeast(1)), [f.busy.set(0), f.completed.add(1),
-  f.stockOut.add(factory.info.outAmount)]);
+const factoryDone = factory.timer("finish");
+factory.on("start", [f.busy.set(1), f.stock1.subtract(factory.params.in1Amount),
+  f.stock2.subtract(factory.params.in2Amount), factoryDone.start(factory.params.duration)])
+  .precondition(all(f.busy.atMost(0), f.stock1.atLeast(factory.params.in1Amount),
+  f.stock2.atLeast(factory.params.in2Amount)));
+factory.on(factoryDone, [f.busy.set(0), f.completed.add(1),
+  f.stockOut.add(factory.params.outAmount)])
+  .precondition(f.busy.atLeast(1));
 
 // The sink's completion wins the round, as the rules word it: it raises the organizer's Flag, which spreads from
 // neighbor to neighbor to every router, however far from the sink or the root, and each router shows it.
 const s = sink.state;
-sink.registerEvent("start", all(s.busy.atMost(0), s.stock1.atLeast(sink.info.in1Amount),
-  s.stock2.atLeast(sink.info.in2Amount), s.stock3.atLeast(sink.info.in3Amount)), [s.busy.set(1),
-  s.stock1.subtract(sink.info.in1Amount), s.stock2.subtract(sink.info.in2Amount), s.stock3.subtract(sink.info.in3Amount),
-  sink.schedule("finish", sink.info.duration)]);
-sink.registerEvent("finish", all(due(), s.busy.atLeast(1)), [s.busy.set(0), s.completed.add(1), won.raise()]);
+const sinkDone = sink.timer("finish");
+sink.on("start", [s.busy.set(1),
+  s.stock1.subtract(sink.params.in1Amount), s.stock2.subtract(sink.params.in2Amount), s.stock3.subtract(sink.params.in3Amount),
+  sinkDone.start(sink.params.duration)])
+  .precondition(all(s.busy.atMost(0), s.stock1.atLeast(sink.params.in1Amount),
+  s.stock2.atLeast(sink.params.in2Amount), s.stock3.atLeast(sink.params.in3Amount)));
+sink.on(sinkDone, [s.busy.set(0), s.completed.add(1), won.raise()]).precondition(s.busy.atLeast(1));
 
 /*
  * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The
  * truck capacity is the declared max of
  * `load`, which caps what a visit loads.
  */
-export const truck = new DeviceClass("truck", {
-  info: object({ colour: local.number({ min: 1, max: 9 }, setup.fromIdentifier("colour", colours)) }),
-  state: object({
+export const truck = deviceClass({
+  name: "truck", guest: true,
+  params: { colour: setup.number({ min: 1, max: 9 }, setup.fromIdentifier("colour", colours)) },
+  state: {
     load: local.number({ min: 0, max: 6 }, 0),
     intact: local.number({ min: 0, max: 1 }, 1),
     visits: local.ring(8, { max: 25 }),
-  }),
-}, { guest: { hosts: ["source", "factory", "sink"] } });
+  },
+});
 
 // The cargo of a visit, one transaction with the router: the whole load into the storage of the input that takes its
 // colour, or as much as fits from the output's storage. Each moves as much as fits, at most `moved`, which then holds
@@ -158,40 +169,37 @@ crashSink.move(truck.state.intact, sink.state.crashes, 1);
  */
 const fresh = truck.state.intact.atLeast(1);
 const last = truck.state.visits.last();
-const pay = truck.state.load.subtractClamped(game.info.duty);
+const pay = truck.state.load.subtractClamped(game.params.duty);
 const carries = truck.state.load.atLeast(1);
 
-truck.onEnter(source, (self, router) => guards(
-  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource.start(router)],
-  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id),
-    match(self.info.colour, [router.state.out, loadSource.start(router, { moved: most })], [any, []])]],
-  [fresh, [self.state.visits.append(router.state.id), pay,
-    match(self.info.colour, [router.state.out, loadSource.start(router, { moved: most })], [any, []])]],
-));
+truck.onEnter(source, (self, router) => guards()
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource.start(router))
+  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id),
+    match(self.params.colour).when(router.state.out, loadSource.start(router, { moved: most })).else([])])
+  .when(fresh, [self.state.visits.append(router.state.id), pay,
+    match(self.params.colour).when(router.state.out, loadSource.start(router, { moved: most })).else([])]));
 
-truck.onEnter(factory, (self, router) => guards(
-  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory.start(router)],
-  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.info.colour,
-    [router.state.in1, guards([carries, unload1Factory.start(router, { moved: self.state.load })])],
-    [router.state.in2, guards([carries, unload2Factory.start(router, { moved: self.state.load })])],
-    [router.state.out, loadFactory.start(router, { moved: most })], [any, []])]],
-  [fresh, [self.state.visits.append(router.state.id), pay, match(self.info.colour,
-    [router.state.in1, guards([carries, unload1Factory.start(router, { moved: self.state.load })])],
-    [router.state.in2, guards([carries, unload2Factory.start(router, { moved: self.state.load })])],
-    [router.state.out, loadFactory.start(router, { moved: most })], [any, []])]],
-));
+truck.onEnter(factory, (self, router) => guards()
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory.start(router))
+  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
+    .when(router.state.in1, guards().when(carries, unload1Factory.start(router, { moved: self.state.load })))
+    .when(router.state.in2, guards().when(carries, unload2Factory.start(router, { moved: self.state.load })))
+    .when(router.state.out, loadFactory.start(router, { moved: most })).else([])])
+  .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
+    .when(router.state.in1, guards().when(carries, unload1Factory.start(router, { moved: self.state.load })))
+    .when(router.state.in2, guards().when(carries, unload2Factory.start(router, { moved: self.state.load })))
+    .when(router.state.out, loadFactory.start(router, { moved: most })).else([])]));
 
-truck.onEnter(sink, (self, router) => guards(
-  [all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink.start(router)],
-  [all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.info.colour,
-    [router.state.in1, unload1Sink.start(router, { moved: self.state.load })],
-    [router.state.in2, unload2Sink.start(router, { moved: self.state.load })],
-    [router.state.in3, unload3Sink.start(router, { moved: self.state.load })], [any, []])]],
-  [fresh, [self.state.visits.append(router.state.id), pay, match(self.info.colour,
-    [router.state.in1, unload1Sink.start(router, { moved: self.state.load })],
-    [router.state.in2, unload2Sink.start(router, { moved: self.state.load })],
-    [router.state.in3, unload3Sink.start(router, { moved: self.state.load })], [any, []])]],
-));
+truck.onEnter(sink, (self, router) => guards()
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink.start(router))
+  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
+    .when(router.state.in1, unload1Sink.start(router, { moved: self.state.load }))
+    .when(router.state.in2, unload2Sink.start(router, { moved: self.state.load }))
+    .when(router.state.in3, unload3Sink.start(router, { moved: self.state.load })).else([])])
+  .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
+    .when(router.state.in1, unload1Sink.start(router, { moved: self.state.load }))
+    .when(router.state.in2, unload2Sink.start(router, { moved: self.state.load }))
+    .when(router.state.in3, unload3Sink.start(router, { moved: self.state.load })).else([])]));
 
 // The round ends when the root pauses the run.
 export default definePackage({

@@ -19,21 +19,21 @@ const authoring = join(here, "../../games/authoring.d.ts");
 
 /** A partial-root game of a dock and a player around `body`, which may use every authoring name. */
 function game(body: string, root = "partial"): string {
-  return `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, neighbor, present, all,
+  return `import { definePackage, deviceClass, local, neighborhood, environment, event, all,
   sequence, transaction, self, guards } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-export const dock = new DeviceClass("dock", { state: object({
+export const dock = deviceClass({ name: "dock", state: {
   open: neighborhood.Flag(),
   owner: neighborhood.device(),
   stock: local.number({ min: 0, max: 100_000 }, 100),
-}) });
-export const player = new DeviceClass("player", { state: object({
+} });
+export const player = deviceClass({ name: "player", state: {
   level: local.number({ min: 0, max: 255 }, 0),
   steps: local.number({ min: 0, max: 256 }, 0),
   coins: local.number({ min: 0, max: 65_536 }, 0),
   free: local.number(0),
   raised: local.Flag(),
   station: local.device(),
-}) });
+} });
 ${body}
 export default definePackage({ classes: [dock, player], root: "${root}" });
 `;
@@ -85,21 +85,21 @@ player.onEnter(dock.touch, (self, at) => [self.state.station.set(at.id), self.st
 
 test("a device id field: set from a binding, self, a counterpart or an input; compared only for equality", async () => {
   const { games, errors } = await read(game(`
-player.onEnter(dock.touch, (self, at) => guards([all(self.state.station.isNot(at.id), at.state.owner.atLeast(0) as never),
-  self.state.station.set(at.id)]));`));
+player.onEnter(dock.touch, (self, at) => guards().when(all(self.state.station.isNot(at.id), at.state.owner.atLeast(0) as never),
+  self.state.station.set(at.id)));`));
   assert.ok(errors.length, "a bound neighbor's device id is no number to test with atLeast");
 
   const built = await read(game(`
-const card = event.capture({ host: event.device() });
-player.onEnter(dock.touch, (self, at) => guards([self.state.station.isNot(at.id), self.state.station.set(at.id)]));
-player.registerEvent("claim", card, player.state.station.absent(), player.state.station.set(card.host));
-player.registerEvent("mine", all(player.state.station.present(), player.state.station.is(self.id) as never),
-  player.state.station.clear());
+const card = player.input("claim", { host: event.device() });
+player.onEnter(dock.touch, (self, at) => guards().when(self.state.station.isNot(at.id), self.state.station.set(at.id)));
+player.on(card, player.state.station.set(card.host)).precondition(player.state.station.absent());
+player.on("mine", player.state.station.clear())
+  .precondition(all(player.state.station.present(), player.state.station.is(self.id) as never));
 const sale = transaction("sale", { initiator: player, responder: dock, onPart: "loss" });
 sale.move(player.state.coins, dock.state.stock, 1);
 sale.respond(dock.state.owner.set(sale.counterpart));
-const buy = neighbor(dock);
-player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)), sale.start(buy));`));
+const buy = dock.far;
+player.on("buy", sale.start(buy)).precondition(all(buy, player.state.coins.atLeast(1)));`));
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const source = partialGameSource(player, []);
@@ -114,8 +114,8 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
 
 test("a bound neighbor's device id field is recorded as a device id in six bytes", async () => {
   const built = await read(game(`
-player.onEnter(dock.touch, (self, at) => guards([all(self.state.station.absent(), self.state.station.isNot(at.state.owner)),
-  self.state.station.set(at.state.owner)]));`));
+player.onEnter(dock.touch, (self, at) => guards().when(all(self.state.station.absent(), self.state.station.isNot(at.state.owner)),
+  self.state.station.set(at.state.owner)));`));
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const owner = player.operations.find(item => item.key === "enter_dock")!.captures!.find(item => item.name === "state.owner")!;
@@ -124,27 +124,25 @@ player.onEnter(dock.touch, (self, at) => guards([all(self.state.station.absent()
   assert.match(source, /api\.observe\(1, 2, 0, 281474976710655, 5, 65538, 0, 1\);/,
     "the read declares 2⁴⁸ − 1, marking a device id");
   assert.match(source, /n\.set\(3, n\.capture\(2, 0\)\);/, "the field takes the whole id");
-  // Aggregates and global reads take numbers.
+  // Aggregates take numbers.
   const errors = (await read(game(`
-const loud = event.capture({ owner: observe.neighborhood.max(dock.state.owner as never) });
-player.registerEvent("loud", loud, player.state.level.atMost(0), player.state.level.set(1));`)
-    .replace("neighbor, present,", "neighbor, observe, present,"))).errors.join("\n");
-  assert.match(errors, /observe\.neighborhood\.max reads numbers; "owner" is a device id field/);
+player.on("loud", player.state.level.set(1)).precondition(dock.near.max(dock.state.owner as never).atLeast(1));`))).errors.join("\n");
+  assert.match(errors, /max reads numbers; "owner" is a device id field/);
 });
 
 test("the build refuses a device id used as a number, and a number used as an id", async () => {
   const errors = async (body: string) => (await read(game(body))).errors.join("\n");
   assert.match(await errors(`player.onEnter(dock.touch, (self, at) => self.state.free.add(at.id as never));`),
     /A device id is no number: it only sets or is compared with a device field/);
-  assert.match(await errors(`player.registerEvent("me", player.state.free.set(self.id));`),
+  assert.match(await errors(`player.on("me", player.state.free.set(self.id));`),
     /A device id is no number/);
-  assert.match(await errors(`player.registerEvent("set", player.state.station.set(5 as never));`),
+  assert.match(await errors(`player.on("set", player.state.station.set(5 as never));`),
     /A device id comes from a neighbor binding's id/);
-  assert.match(await errors(`player.registerEvent("copy", player.state.station.set(player.state.level as never));`),
+  assert.match(await errors(`player.on("copy", player.state.station.set(player.state.level as never));`),
     /A device id comes from/);
-  assert.ok((await read(game(`player.registerEvent("set", player.state.station.set(5));`))).errors.length,
+  assert.ok((await read(game(`player.on("set", player.state.station.set(5));`))).errors.length,
     "the authoring types refuse a number as an id");
-  assert.match(await errors(`player.registerEvent("total", player.state.station.atLeast(1));`), /atLeast/);
+  assert.match(await errors(`player.on("total", player.state.station.atLeast(1));`), /atLeast/);
 });
 
 test("the runtime build refuses a class over the 256 B budget, and prints each class's layout", async () => {
@@ -156,20 +154,22 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
       compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true },
       include: ["game.ts"],
     }));
-    // An info u8, 30 ids and a u8 take 182 B; each KeyedCounter of 16 slots the player contributes to adds its own 64 B.
+    // A param u8, 30 ids and a u8 take 182 B; each KeyedCounter of 16 slots the player contributes to adds its own 64 B.
     const build = async (counters: number) => {
       const fields = Array.from({ length: 30 }, (_, i) => `d${String(i).padStart(2, "0")}: local.device()`);
       const keyed = Array.from({ length: counters }, (_, i) => `k${i}: environment.KeyedCounter("team", teams)`);
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, DeviceClass, object, local, environment, sequence, setup } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+        import { definePackage, deviceClass, local, environment, sequence, setup } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
         const teams = { values: { ${Array.from({ length: 16 }, (_, i) => `t${i}: ${i}`).join(", ")} } } as const;
-        export const root = new DeviceClass("root", { state: object({ ${keyed.join(", ")} }) }, { singleton: true });
-        export const player = new DeviceClass("player", {
-          info: object({ team: local.number({ min: 0, max: 15 }, setup.fromBundle("team", teams)) }),
-          state: object({ n: local.number({ min: 0, max: 9 }, 0), ${fields.join(", ")} }),
+        export const root = deviceClass({ name: "root", singleton: true, state: { ${keyed.join(", ")} } });
+        export const player = deviceClass({
+          name: "player",
+          params: { team: setup.number({ min: 0, max: 15 }, teams) },
+          state: { n: local.number({ min: 0, max: 9 }, 0), ${fields.join(", ")} },
         });
-        player.registerEvent("tap", player.state.n.atMost(8),
-          sequence(player.state.n.add(1), ${Array.from({ length: counters }, (_, i) => `root.state.k${i}.add(0, 1)`).join(", ")}));
+        player.on("tap",
+          sequence(player.state.n.add(1), ${Array.from({ length: counters }, (_, i) => `root.state.k${i}.add(0, 1)`).join(", ")}))
+          .precondition(player.state.n.atMost(8));
         export default definePackage({ root: "partial", classes: [root, player] });
       `);
       const result = await buildGame(config, join(temp, `out-${counters}`), { timeoutMs: 0 });
@@ -198,9 +198,9 @@ test("the verifier takes a u8 field over its range", async () => {
     }));
     const build = async (guard: number) => {
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, DeviceClass, object, local } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-        export const player = new DeviceClass("player", { state: object({ n: local.number({ min: 0, max: 255 }, 0) }) });
-        player.registerEvent("tap", player.state.n.atMost(${guard}), player.state.n.add(1));
+        import { definePackage, deviceClass, local } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+        export const player = deviceClass({ name: "player", state: { n: local.number({ min: 0, max: 255 }, 0) } });
+        player.on("tap", player.state.n.add(1)).precondition(player.state.n.atMost(${guard}));
         export default definePackage({ root: "partial", classes: [player] });
       `);
       const result = await buildGame(config, join(temp, `out-${guard}`));

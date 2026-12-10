@@ -98,11 +98,11 @@ test("the runtime build reports an event whose payload is too large at the event
     }));
     const build = async (count: number) => {
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, DeviceClass, event, object, local } from ${JSON.stringify(authoring)};
-        export const player = new DeviceClass("player", { state: object({ health: local.number(100) }) });
-        const inputs = event.capture({ values: event.list(${count}, event.u32(0, 100_000)) });
+        import { definePackage, deviceClass, event, local } from ${JSON.stringify(authoring)};
+        export const player = deviceClass({ name: "player", state: { health: local.number(100) } });
+        const inputs = player.input("set", { values: event.list(${count}, event.u32(0, 100_000)) });
         const set = player.state.health.set(inputs.values.at(0));
-        player.registerEvent("set", inputs, player.state.health.atLeast(0), set, set);
+        player.on(inputs, set).precondition(player.state.health.atLeast(0), set);
         export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
       const result = await buildGame(config, join(temp, `out-${count}`), { timeoutMs: 0 });

@@ -3,10 +3,9 @@ import type { panel } from "./game.js";
 
 // The bench console (tet/devices/semaphore): `tap` taps, `light` toggles the light. The output is JSON for bench scripts.
 defineAdapter<typeof panel>(game => ({
-  input(event) {
-    if (event === "tap") return game.events.tap();
-    if (event === "light") return game.state.lit.get() ? game.events.off() : game.events.on();
-    return undefined;
+  on: {
+    tap: () => game.events.tap(),
+    light: () => game.state.lit.get() ? game.events.off() : game.events.on(),
   },
   render(paused) {
     return JSON.stringify({ paused, taps: game.state.taps.get(), heard: game.state.heard.get(),

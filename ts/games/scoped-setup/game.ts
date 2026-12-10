@@ -1,30 +1,32 @@
-import { definePackage, DeviceClass, object, local, neighborhood, global, environment, setup } from "../authoring.js";
+import { definePackage, deviceClass, local, neighborhood, global, environment, setup } from "../authoring.js";
 
-const root = new DeviceClass("root", {
-  info: object({ season: global.number(setup.fromBundle("season")) }),
-  state: object({
+const root = deviceClass({
+  name: "root", singleton: true,
+  params: { season: setup.number() },
+  state: {
     storm: global.number({ min: 0, max: 100 }, 0),
     discoveries: environment.GCounter(),
-  }),
-}, { singleton: true });
-
-export const player = new DeviceClass("player", {
-  info: object({
-    team: neighborhood.number({ min: 0, max: 1 }, setup.fromBundle("team", { values: { red: 0, blue: 1 } })),
-    strength: local.number({ min: 1, max: 10 }, setup.random.u32(1, 10)),
-  }),
-  state: object({
-    health: local.number({ min: 0, max: 100 }, 100),
-    score: global.number(0),
-  }),
+  },
 });
 
-const award = player.state.score.add(player.info.strength);
-player.registerEvent("award", player.state.health.atLeast(1), award, award);
-player.registerEvent("discover", root.state.discoveries.add(1));
+export const player = deviceClass({
+  name: "player",
+  params: {
+    team: setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } }),
+    strength: setup.random.u32(1, 10),
+  },
+  state: {
+    health: local.number({ min: 0, max: 100 }, 100),
+    score: global.number(0),
+  },
+});
+
+const award = player.state.score.add(player.params.strength);
+player.on("award", award).precondition(player.state.health.atLeast(1), award);
+player.on("discover", root.state.discoveries.add(1));
 
 const storm = root.state.storm.set(100);
-root.registerEvent("storm", root.state.storm.atLeast(0), storm, storm);
+root.on("storm", storm).precondition(root.state.storm.atLeast(0), storm);
 
 export default definePackage({
   root: "full",

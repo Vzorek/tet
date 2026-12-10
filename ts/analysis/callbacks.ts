@@ -51,7 +51,7 @@ export async function bundleCallbacks(games: readonly GameModel[], program: ts.P
     warnings.push(diagnosticAt(first, `Class ${game.classInfo?.name ?? "game"}'s JS callbacks (${nodes.size}) are not verified: the ` +
       "checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its " +
       "event is never stable.", ts.DiagnosticCategory.Warning));
-    const result = await bundleClass(game.callbacks, program, authoringFiles, build);
+    const result = await bundleClass(game.callbacks, program, authoringFiles, build, apiNames(games, game));
     game.callbackCode = result.code;
     // Two classes may use one function.
     for (const { node, message } of result.problems) {
@@ -75,8 +75,8 @@ function diagnosticAt(node: ts.Node, message: string,
 export function unwrappedCallbacks(program: ts.Program, authoringFiles: readonly string[]): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const authoring = new Set(authoringFiles.map(file => resolve(file)));
-  const takers = new Set(["registerEvent", "tick", "on", "request", "respond", "onSettled", "onFailed", "all", "guards", "match"]);
-  const deviceParts = new Set<string>(callbackPartNames.filter(part => part !== "info" && part !== "physical"));
+  const takers = new Set(["on", "every", "precondition", "respond", "onSettled", "onFailed", "all", "when", "else"]);
+  const deviceParts = new Set<string>(callbackPartNames.filter(part => part !== "params" && part !== "physical"));
   const found: ts.Node[] = [];
   const given = (input: ts.Expression, encounter: boolean): void => {
     const node = unwrap(input);
@@ -108,9 +108,26 @@ export function unwrappedCallbacks(program: ts.Program, authoringFiles: readonly
 /** One module of a class's bundle: what its callbacks in one file use, then their registration. */
 interface Part { file: ts.SourceFile; text: string; pieces: { at: number; end: number; origin: number; copied: boolean }[] }
 
+/** What the members of a callback's `api` hold in class `game`, by their type in `authoring.d.ts`: a label, and the names. */
+type ApiNames = ReadonlyMap<string, { label: string; names: ReadonlySet<string> }>;
+
+function apiNames(games: readonly GameModel[], game: GameModel): ApiNames {
+  const shared = (...kinds: string[]) => game.targets.filter(item => item.scope === "environment" && kinds.includes(item.kind)).map(item => item.name);
+  const names: [string, string, string[]][] = [
+    ["ApiSend", "request or timeline event", games.flatMap(item => [...item.requests ?? [], ...item.package?.timelineEvents ?? []]).map(item => item.name)],
+    ["ApiStart", "transaction", games.flatMap(item => item.transactions ?? []).map(item => item.name)],
+    ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
+    ["ApiRaise", "environment Flag", shared("flag")],
+    ["ApiMax", "environment Max", shared("max")],
+    ["ApiAdd", "environment counter", shared("counter", "keyed")],
+    ["ApiRead", "environment field", shared("flag", "max", "counter", "keyed")],
+  ];
+  return new Map(names.map(([type, label, list]) => [type, { label, names: new Set(list) }]));
+}
+
 /** Bundles a class's callbacks as one script, so that they share what they use, and gives each its `slot`. */
-async function bundleClass(callbacks: readonly Callback[], program: ts.Program, authoringFiles: readonly string[], build: Bundler):
-  Promise<{ code?: string; problems: Problem[] }> {
+async function bundleClass(callbacks: readonly Callback[], program: ts.Program, authoringFiles: readonly string[], build: Bundler,
+  api: ApiNames): Promise<{ code?: string; problems: Problem[] }> {
   const authoring = new Set(authoringFiles.map(path => resolve(path)));
   const sources = new Map(program.getSourceFiles()
     .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
@@ -133,7 +150,7 @@ async function bundleClass(callbacks: readonly Callback[], program: ts.Program, 
       callback.slot = known?.slot ?? slot;
       if (known) continue;
       registered.set(key, { callback, values, slot: slot++ });
-      const sorted = sortNames(callback, values, program, authoring);
+      const sorted = sortNames(callback, values, program, authoring, api);
       problems.push(...sorted.problems);
       for (const declaration of sorted.declarations) declarations.add(declaration);
       for (const [declaration, constant] of sorted.constants) constants.set(declaration, constant);
@@ -264,10 +281,11 @@ async function bundleClass(callbacks: readonly Callback[], program: ts.Program, 
  * What of its file's top level a callback uses, by the type checker, repeating on what that uses: variables that hold
  * plain data in the end, as `constants`, and other declarations, as `declarations`. A problem for each name a callback
  * cannot take: a value of the authoring API (a class, a handle: it exists only while the definition runs), or an
- * enclosing function's local whose value is not in `values` or no plain data.
+ * enclosing function's local whose value is not in `values` or no plain data; and for one that the `api` lacks, where
+ * the types show that it is the api's.
  */
-function sortNames(callback: Callback, values: ReadonlyMap<string, string | undefined>, program: ts.Program, authoring: ReadonlySet<string>):
-  { declarations: Set<ts.Node>; constants: Map<ts.Declaration, { name: string; value: string }>; problems: Problem[] } {
+function sortNames(callback: Callback, values: ReadonlyMap<string, string | undefined>, program: ts.Program, authoring: ReadonlySet<string>,
+  api: ApiNames): { declarations: Set<ts.Node>; constants: Map<ts.Declaration, { name: string; value: string }>; problems: Problem[] } {
   const { node: fn, topLevel } = callback;
   const checker = program.getTypeChecker();
   const file = fn.getSourceFile();
@@ -280,6 +298,15 @@ function sortNames(callback: Callback, values: ReadonlyMap<string, string | unde
     if (node.kind === ts.SyntaxKind.ThisKeyword && root === fn && !ownThis(node, fn)) {
       problems.push({ node, message: "A JS callback has no this: it runs on the devices, without the object it was made in." });
       return;
+    }
+    const named = ts.isPropertyAccessExpression(node) ? node.name
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
+    if (named) {
+      const type = checker.getTypeAtLocation((node as ts.AccessExpression).expression).symbol;
+      const known = type?.declarations?.some(item => authoring.has(resolve(item.getSourceFile().fileName))) ? api.get(type.name) : undefined;
+      if (known && !known.names.has(named.text)) {
+        problems.push({ node: named, message: `No ${known.label} "${named.text}"${known.names.size ? `: there is ${[...known.names].join(", ")}` : ""}.` });
+      }
     }
     if (ts.isIdentifier(node) && isValueReference(node)) {
       const symbol = checker.getSymbolAtLocation(node);

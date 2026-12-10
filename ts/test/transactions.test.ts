@@ -21,34 +21,36 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A charger (index 1) and a pack (index 3), a root class (0) and a ghost (2), around `body`. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, DeviceClass, object, local, neighborhood, environment, physical, event, neighbor,
-  present, all, sequence, seconds, minutes, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-export const base = new DeviceClass("base", { state: object({
+  return `import { absent, definePackage, deviceClass, local, neighborhood, environment, physical, event, all, sequence, seconds, minutes, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+export const base = deviceClass({ name: "base", singleton: true, state: {
   sales: local.number({ min: 0, max: 100 }, 0), total: environment.GCounter(),
-}) }, { singleton: true });
-export const note = base.request("note", event.capture({ n: event.u32(0, 9) }), base.state.sales.add(1));
-export const charger = new DeviceClass("charger", {
-  physical: object({ lid: physical.Flag() }),
-  state: object({
+} });
+export const note = base.request("note", { n: event.u32(0, 9) });
+base.on(note, base.state.sales.add(1));
+export const charger = deviceClass({
+  name: "charger",
+  physical: { lid: physical.Flag() },
+  state: {
     open: neighborhood.number({ min: 0, max: 1 }, 1),
     stock: local.number({ min: 0, max: 1000 }, 1000),
     till: local.number({ min: 0, max: 1000 }, 0),
     last: local.number({ min: 0, max: 255 }, 0),
     flag: local.Flag(),
-  }),
+  },
 });
-export const ghost = new DeviceClass("ghost", { state: object({ soul: local.number({ min: 0, max: 1 }, 1) }) });
-export const pack = new DeviceClass("pack", {
-  physical: object({ trigger: physical.Flag() }),
-  state: object({
+export const ghost = deviceClass({ name: "ghost", state: { soul: local.number({ min: 0, max: 1 }, 1) } });
+export const pack = deviceClass({
+  name: "pack",
+  physical: { trigger: physical.Flag() },
+  state: {
     points: local.number({ min: 0, max: 100 }, 30),
     charge: local.number({ min: 0, max: 360 }, 0),
     beam: neighborhood.number({ min: 0, max: 1 }, 0),
     receipt: local.number({ min: 0, max: 255 }, 0),
     fails: local.number({ min: 0, max: 100 }, 0),
-  }),
+  },
 });
-const shop = neighbor(charger, { range: "near" });
+const shop = charger.near;
 ${body}
 export default definePackage({ classes: [base, charger, ghost, pack]${options} });
 `;
@@ -60,7 +62,7 @@ export const sale = transaction("sale", { initiator: pack, responder: charger, $
 sale.move(pack.state.points, charger.state.till, 10);
 sale.move(charger.state.stock, pack.state.charge, 100);
 ${extra}`;
-const buy = `pack.registerEvent("buy", shop, all(present(shop), pack.state.points.atLeast(10)), sale.start(shop, { id: pack.state.receipt }));`;
+const buy = `pack.on("buy", sale.start(shop, { id: pack.state.receipt })).precondition(all(shop, pack.state.points.atLeast(10)));`;
 
 /** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
 async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
@@ -133,8 +135,8 @@ test("atomic events: an output after a clamp reads the field before it, so reser
   // Points are a giving leg of the sale; an open one reserves up to all of them, and the verifier
   // holds the reserve fixed while an input runs (`reserveVars`), so `subtractClamped` may stop anywhere above the
   // minimum. The send reads points before the event, so what it sends is what the field holds, clamp or not, sale or not.
-  const tally = (update: string) => `pack.registerEvent("tally", pack.state.points.atLeast(0),
-  sequence(${update}note.send({ n: pack.state.points })));`;
+  const tally = (update: string) => `pack.on("tally", sequence(${update}note.send({ n: pack.state.points })))
+    .precondition(pack.state.points.atLeast(0));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
@@ -149,9 +151,9 @@ test("atomic events: an output after a clamp reads the field before it, so reser
 test("atomic events: an output after addClamped reads the field before it, room reserved or not", async () => {
   // Charge receives the sale's charge; an open one reserves room, so `addClamped` may stop
   // anywhere below the maximum. The send reads charge before the event.
-  const fill = (update: string) => `export const level = base.request("level", event.capture({ c: event.u32(300, 360) }), base.state.sales.add(1));
-pack.registerEvent("fill", pack.state.charge.atLeast(0),
-  sequence(${update}level.send({ c: pack.state.charge })));`;
+  const fill = (update: string) => `export const level = base.request("level", { c: event.u32(300, 360) });
+base.on(level, base.state.sales.add(1));
+pack.on("fill", sequence(${update}level.send({ c: pack.state.charge }))).precondition(pack.state.charge.atLeast(0));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
@@ -165,7 +167,7 @@ pack.registerEvent("fill", pack.state.charge.atLeast(0),
 });
 
 test("addClamped lowers to its native call", async () => {
-  const fill = (update: string) => `pack.registerEvent("fill", pack.state.charge.atMost(359), pack.state.charge.${update}(30));`;
+  const fill = (update: string) => `pack.on("fill", pack.state.charge.${update}(30)).precondition(pack.state.charge.atMost(359));`;
   const { games, errors } = await read(game(fill("addClamped")));
   assert.deepEqual(errors, []);
   const pack = named(games!, "pack");
@@ -179,7 +181,7 @@ test("addClamped lowers to its native call", async () => {
 
 test("the defaults: giveUpAfter 20 s, no data, a responder rule that always accepts", async () => {
   const { games, errors } = await read(game(sale("", `onPart: "doubling"`) +
-    `pack.registerEvent("buy", shop, present(shop), sale.start(shop));`));
+    `pack.on("buy", sale.start(shop)).precondition(shop);`));
   assert.deepEqual(errors, []);
   assert.equal(part(games!, "pack").giveUpAfter, 20_000);
   assert.equal(part(games!, "pack").onPart, "doubling");
@@ -191,8 +193,8 @@ test("transactions are coded by name across the package", async () => {
   const { games, errors } = await read(game(sale("", `onPart: "loss"`) + `
 export const haunt = transaction("haunt", { initiator: ghost, responder: pack, onPart: "doubling" });
 haunt.move(ghost.state.soul, pack.state.points, 1);
-const victim = neighbor(pack);
-ghost.registerEvent("scare", victim, present(victim), haunt.start(victim));`));
+const victim = pack.far;
+ghost.on("scare", haunt.start(victim)).precondition(victim);`));
   assert.deepEqual(errors, []);
   assert.deepEqual(named(games!, "pack").transactions!.map(item => [item.name, item.code, item.role]),
     [["haunt", 1, "responder"], ["sale", 2, "initiator"]]);
@@ -233,14 +235,11 @@ sale.move(pack.state.points, charger.state.till, 1);`, `onPart: "loss"`), /"sale
     [sale(`sale.onSettled(pack.state.fails.add(1)); sale.onSettled(pack.state.fails.add(1));`, `onPart: "loss"`),
       /declares onSettled once/],
     // start: only in an initiator event, with its own present binding of the responder class.
-    [sale(`ghost.registerEvent("g", shop, present(shop), sale.start(shop));`, `onPart: "loss"`), /started by class "pack"/],
-    [sale(`pack.registerEvent("buy", shop, pack.state.points.atLeast(10), sale.start(shop));`, `onPart: "loss"`),
-      /guard must test present\(n\)/],
-    [sale(`const other = neighbor(ghost);
-pack.registerEvent("buy", other, present(other), sale.start(other));`, `onPart: "loss"`), /Types of property 'state' are incompatible/],
-    [sale(`pack.registerEvent("buy", pack.state.points.atLeast(10), sale.start(shop));`, `onPart: "loss"`),
-      /neighbor binding registered on this event/],
-    [sale(`pack.registerEvent("buy", shop, present(shop), sequence(sale.start(shop), sale.start(shop)));`, `onPart: "loss"`),
+    [sale(`ghost.on("g", sale.start(shop)).precondition(shop);`, `onPart: "loss"`), /started by class "pack"/],
+    [sale(`pack.on("buy", sale.start(shop)).precondition(absent(shop));`, `onPart: "loss"`), /must be there, so not with absent\(\)/],
+    [sale(`const other = ghost.far;
+pack.on("buy", sale.start(other)).precondition(other);`, `onPart: "loss"`), /Types of property 'state' are incompatible/],
+    [sale(`pack.on("buy", sequence(sale.start(shop), sale.start(shop))).precondition(shop);`, `onPart: "loss"`),
       /starts at most one transaction/],
     [sale(`pack.on(base.timelineEvent("n", {}), sale.start(shop));`, `onPart: "loss"`), /Declare requests and timeline events|Only events/],
     [sale(`sale.onSettled(sale.start(shop));`, `onPart: "loss"`), /Only events of a transaction's initiator class start it/],
@@ -260,12 +259,13 @@ pack.registerEvent("buy", other, present(other), sale.start(other));`, `onPart: 
 });
 
 test("a guest trades only with its hosts; a game with a full root in the default mode has transactions", async () => {
-  const guest = (other: string) => game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const guest = (other: string) => game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 9 }, 0) } });
+card.onEnter(charger, () => []);
 export const t = transaction("t", { initiator: card, responder: ${other}, onPart: "loss" });
 t.move(card.state.n, ${other}.state.${other === "charger" ? "till" : "points"}, 1);
-${other === "charger" ? `const at = neighbor(charger);
-card.registerEvent("pay", at, present(at), t.start(at));` : ""}`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
+${other === "charger" ? `const at = charger.far;
+card.on("pay", t.start(at)).precondition(at);` : ""}`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
   assert.deepEqual((await read(guest("charger"))).errors, []);
   assert.match((await read(guest("pack"))).errors.join("\n"), /A guest class trades only with a class that hosts it/);
   // Only the sale's requests to the root are refused under a full root.
@@ -279,13 +279,14 @@ test("a leg's amount is a literal or a data word; moveUpTo moves as much as fits
   const { games, errors } = await read(game(`export const t = transaction("t", { initiator: pack, responder: charger,
   onPart: "loss", data: { a: event.u32(0, 9), n: event.u32(0, 50) } });
 t.move(pack.state.points, charger.state.till, t.data.n);
-pack.registerEvent("pay", shop, present(shop), t.start(shop, { a: 1, n: pack.state.receipt }));`));
+pack.on("pay", t.start(shop, { a: 1, n: pack.state.receipt })).precondition(shop);`));
   assert.deepEqual(errors, []);
   assert.deepEqual(part(games!, "pack").legs, [{ field: 3, amount: 0, gives: true, datum: 2 }]);
 
   // As much as fits needs both sides' states, which only a visit holds: one side is a guest.
-  const card = (other: string, leg: string) => game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const card = (other: string, leg: string) => game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 9 }, 0) } });
+card.onEnter(charger, () => []);
 export const t = transaction("t", { initiator: card, responder: ${other}, onPart: "loss", data: { most: event.u32(0, 9) } });
 ${leg}`).replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]");
   const fits = await read(card("charger", "t.moveUpTo(charger.state.stock, card.state.n, t.data.most);"));
@@ -324,7 +325,7 @@ test("the offer and the responder's ending must fit one frame", () => {
 });
 
 test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {
-  const { games, errors } = await read(game(sale(`pack.registerEvent("buy", shop, present(shop), sale.start(shop));`,
+  const { games, errors } = await read(game(sale(`pack.on("buy", sale.start(shop)).precondition(shop);`,
     `onPart: "loss"`)));
   assert.deepEqual(errors, []);
   const plan = neighborhoodPlan(games!, () => true);

@@ -73,7 +73,7 @@ struct Setup {
     std::string name;           ///< Stable across revisions.
     std::uint32_t revision = 0; ///< Increases per revision of the same name.
     std::string game;           ///< Game name, not a version.
-    std::vector<Value> info{};  ///< Game-wide values, which every class reads (`game.info`).
+    std::vector<Value> info{};  ///< Game-wide values, which every class reads (`game.params`).
     std::vector<Row> rows{};    ///< In the order a host tries them for a card, after a row naming the card's UID.
 
     /// The row of the device with MAC `mac` and persistent name `device_name` (empty: none): one naming its MAC, else

@@ -53,15 +53,15 @@ test("full-claims builds its root class for the partial-root runtime and its pla
 test("a game with a full root refuses requests: sending one and declaring one are partial-root only (GAME1003)", async () => {
   const dir = await mkdtemp(join(games, ".full-claims-requests-"));
   // The event of the game with a full root keeps a merge, which a game with a partial root refuses.
-  const source = (root: "partial" | "full") => `import { definePackage, DeviceClass, object, local, event, sequence } from "../authoring.js";
-const referee = new DeviceClass("referee", { state: object({ asked: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
+  const source = (root: "partial" | "full") => `import { definePackage, deviceClass, local, event, sequence } from "../authoring.js";
+const referee = deviceClass({ name: "referee", singleton: true, state: { asked: local.number({ min: 0, max: 9 }, 0) } });
 const ping = referee.timelineEvent("ping", { n: event.u32(0, 9) });
-const asked = event.capture({ n: event.u32(0, 9) });
-const ask = referee.request("ask", asked, referee.state.asked.atMost(8),
-  sequence(referee.state.asked.add(1), ping.push({ n: asked.n })));
-const player = new DeviceClass("player", { state: object({ score: local.number({ min: 0, max: 9 }, 0) }) });
-player.registerEvent("press", player.state.score.atMost(8), sequence(player.state.score.add(1), ask.send({ n: player.state.score }))${
-  root === "full" ? ", player.state.score.add(1)" : ""});
+const ask = referee.request("ask", { n: event.u32(0, 9) });
+referee.on(ask, sequence(referee.state.asked.add(1), ping.send({ n: ask.data.n })))
+  .precondition(referee.state.asked.atMost(8));
+const player = deviceClass({ name: "player", state: { score: local.number({ min: 0, max: 9 }, 0) } });
+player.on("press", sequence(player.state.score.add(1), ask.send({ n: player.state.score })))
+  .precondition(player.state.score.atMost(8)${root === "full" ? ", player.state.score.add(1)" : ""});
 export default definePackage({ root: "${root}", classes: [referee, player] });
 `;
   try {
@@ -97,16 +97,16 @@ test("the root class of a game with a full root may not contribute, and its hist
   const dir = await mkdtemp(join(games, ".full-claims-refused-"));
   try {
     const cases = [
-      [`root.registerEvent("bump", root.state.alarms.add(1));`, /Root event root\.bump contributes to an LVar/],
-      [`player.registerEvent("alarmed", root.state.alarms.atLeast(3), player.state.score.set(1), player.state.score.set(1));`,
+      [`root.on("bump", root.state.alarms.add(1));`, /Root event root\.bump contributes to an LVar/],
+      [`player.on("alarmed", player.state.score.set(1)).precondition(root.state.alarms.atLeast(3), player.state.score.set(1));`,
         /LVar threshold/],
     ] as const;
     for (const [line, text] of cases) {
-      await writeFile(join(dir, "game.ts"), `import { definePackage, DeviceClass, object, local, environment, event } from "../authoring.js";
-const root = new DeviceClass("root", { state: object({ alarms: environment.GCounter(), seen: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
+      await writeFile(join(dir, "game.ts"), `import { definePackage, deviceClass, local, environment, event } from "../authoring.js";
+const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter(), seen: local.number({ min: 0, max: 9 }, 0) } });
 const ping = root.timelineEvent("ping", { n: event.u32(0, 9) });
-const player = new DeviceClass("player", { state: object({ score: local.number({ min: 0, max: 9 }, 0) }) });
-player.registerEvent("press", player.state.score.atMost(8), player.state.score.add(1), player.state.score.add(1));
+const player = deviceClass({ name: "player", state: { score: local.number({ min: 0, max: 9 }, 0) } });
+player.on("press", player.state.score.add(1)).precondition(player.state.score.atMost(8), player.state.score.add(1));
 ${line}
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
 `);

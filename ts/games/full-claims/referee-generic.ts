@@ -3,9 +3,7 @@ import type { referee } from "./game.js";
 
 // Device type "generic", for the root: the organizer's "call" button calls a round; it shows the rounds called.
 defineAdapter<typeof referee>(game => ({
-  input(event) {
-    return event === "call" ? game.events.call() : undefined;
-  },
+  on: { call: () => game.events.call() },
   render() {
     return `rounds=${game.state.rounds.get()}`;
   },

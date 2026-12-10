@@ -49,7 +49,7 @@ export const defaultGiveUpAfter = 20_000;
 const minGiveUpAfter = 1000;
 const maxGiveUpAfter = 3_600_000;
 /** Framework calls that are predicates, where an event takes its guard. */
-const guardKinds = ["elapsed", "due", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ReadableU32Field.is",
+const guardKinds = ["elapsed", "ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ReadableU32Field.is",
   "ReadableU32Field.isNot", "ObservedValue.atLeast",
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
@@ -88,6 +88,8 @@ export const leaveReadCode = 1018;
  * and a warning on each handler that runs one, which the checker does not verify.
  */
 export const callbackCode = 1019;
+/** Information: the hosts the build found for a guest class (tet/docs/guests.md#programs-for-guests). */
+export const guestHostsCode = 1021;
 /** What the build says of a function given where a JS callback goes. */
 export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
 const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
@@ -235,18 +237,19 @@ export function readDeviceClasses(
   }
 
   const arities = new Map([
-    ["object", 1], ["definePackage", 1], ["defineGameInfo", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
-    ["elapsed", 1], ["due", 0],
-    ["DeviceClass.schedule", 2], ["DeviceClass.cancel", 1], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
+    ["definePackage", 1], ["defineGameParams", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
+    ["elapsed", 1],
+    ["DeviceClass.timer", 1], ["Timer.start", 1], ["Timer.cancel", 0], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
-    ["event.u32", 2], ["event.list", 2], ["event.capture", 1],
+    ["event.u32", 2], ["event.list", 2], ["DeviceClass.input", 2], ["DeviceClass.request", 2],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
     ["LvarThreshold.atLeast", 1],
-    ["observe.neighborhood.max", 1], ["observe.neighborhood.sum", 1], ["observe.global", 1],
+    ["observe.global", 1], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
-    ["TimelineEvent.push", 1], ["Request.send", 1], ["present", 1], ["absent", 1], ["Stale.heardWithin", 1],
+    ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
+    ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
     ["transaction", 2], ["Transaction.move", 3], ["Transaction.moveUpTo", 3], ["Transaction.onSettled", 1],
     ["Transaction.onFailed", 1],
     ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
@@ -261,7 +264,8 @@ export function readDeviceClasses(
    * subject must equal), the actions on it, in order, and the arms the author wrote that it takes (`choices`).
    */
   type Condition = { node: Expr; subject?: Expr; value?: Expr };
-  type Choice = { call: Call; index: number; node: Expr };
+  /** An arm the author wrote: its `when` or `else`, its place in the chain, and what starts the chain. */
+  type Choice = { call: Call; index: number; kind: string };
   type Arm = { path: (number | "_")[]; conditions: Condition[]; actions: Expr[]; choices: Choice[] };
   /**
    * An event whose action branches with `guards` or `match`, or an `onEnter` or `onLeave` (one per binding): each arm
@@ -282,6 +286,10 @@ export function readDeviceClasses(
   const timelineEventCalls: Call[] = [];
   const requestCalls: Call[] = [];
   const reactionCalls: Call[] = [];
+  /** Each request's rule, `root.on(request, action)`. */
+  const requestRules = new Map<Call, Call>();
+  /** The `precondition` of each `on` and `every`, the guard of its event. */
+  const preconditions = new Map<Call, Call>();
   // Transactions and their `move`, `respond`, `onSettled` and `onFailed` calls, in call order.
   const transactionCalls: Call[] = [];
   const transactionMembers: Call[] = [];
@@ -299,9 +307,18 @@ export function readDeviceClasses(
       registerEncounter(call, call.kind === "DeviceClass.onEnter" ? "enter" : "leave", events);
       return;
     }
-    const name = nameOf(argOf(call, 0), "event name");
-    if (events.has(name)) fail(call, `Duplicate event "${name}".`);
-    events.set(name, call);
+    if (call.kind === "DeviceClass.every") {
+      if (call.args.length < 2 || call.args.length > 3) fail(call, "every takes a period, an action and optional options: cls.every(seconds(1), action).");
+      // A tick has no name; its key, which no name can be, only orders the codes.
+      const ticks = [...events.values()].filter(item => item.kind === "DeviceClass.every").length;
+      events.set(`every~${String(ticks + 1).padStart(3, "0")}`, call);
+    } else {
+      const input = callIn(call.args[0], "DeviceClass.input") ?? callIn(call.args[0], "DeviceClass.timer");
+      if (input && input.owner !== call.owner) fail(argOf(call, 0), "A rule is on its own class's inputs and timers.");
+      const name = input?.kind === "DeviceClass.timer" ? timerName(input) : nameOf(input ? argOf(input, 0) : argOf(call, 0), "event name");
+      if (events.has(name)) fail(call, `Duplicate event "${name}".`);
+      events.set(name, call);
+    }
     if (events.size > maxEntries) fail(call, `At most ${maxEntries} events are supported.`);
   }
 
@@ -337,7 +354,7 @@ export function readDeviceClasses(
     if (typeof call.args[1] !== "function" && !callIn(call.args[1], "run")) {
       fail(argOf(call, 1), `Give ${method} a function (self, other) => action that returns the action, or a JS callback, run(...).`);
     }
-    const className = literalOf(argOf(callOf(target.cls)!, 0));
+    const className = literalOf(nameNodeOf(target.cls));
     const shown = typeof className === "string" ? className : "neighbor";
     const prefix = identifier(call, `${encounter}_${shown}`, "event name");
     // Keys only order the codes; a later binding of the same class takes a separator no name has (`enter_charger~2`).
@@ -351,10 +368,15 @@ export function readDeviceClasses(
 
   /**
    * Records `branched`'s arms as events of `events`: one arm alone keeps `base` as its key, else each arm's key is
-   * `base:path`. Its name is `label` of the start of its conditions' source (`labelLength` characters), "any" for an
+   * `base:path`. Its name is `label` of the start of its conditions' source (`labelLength` characters), "else" for an
    * arm without, or of nothing for a lone arm.
    * Names need not be unique: codes follow the keys.
    */
+  const shorten = (text: string) => {
+    const flat = text.replace(/\s+/g, " ");
+    return flat.length > labelLength ? `${flat.slice(0, labelLength)}…` : flat;
+  };
+
   function branch(branched: Branched, base: string, found: Arm[], label: (text?: string) => string,
     events: Map<string, Call>): void {
     const flat = (item: Expr) => nodeOf(item).getText().replace(/\s+/g, " ");
@@ -363,7 +385,7 @@ export function readDeviceClasses(
         .join(", ");
       const key = found.length === 1 ? base : `${base}:${arm.path.join(".")}`;
       branched.arms.push({ key, arm, label: label(found.length === 1 ? undefined
-        : !text ? "any" : text.length > labelLength ? `${text.slice(0, labelLength)}…` : text) });
+        : !text ? "else" : shorten(text)) });
     }
     branchedEvents.push(branched);
     for (const [index, { key }] of branched.arms.entries()) {
@@ -395,7 +417,7 @@ export function readDeviceClasses(
 
   /**
    * The arms of an action, in the order the runtime tries them: a sequence (an array or `sequence`) of steps is every
-   * combination of its steps' arms; a step that may hold no arm (a `guards` or `match` without a catch-all) gets an
+   * combination of its steps' arms; a step that may hold no arm (a `guards` or `match` without an `else`) gets an
    * implicit empty arm when it has sibling steps, so that it then does nothing and its siblings still run. A `guards`
    * or `match` arm is its index and its action's arms, so an arm whose action holds no arm does not hold either, and
    * the next is tried; anything else is one arm of itself.
@@ -408,13 +430,6 @@ export function readDeviceClasses(
     if (typeof value === "object" && value !== null) inner.add(value);
     const call = callIn(value);
     const kind = call?.kind;
-    const pair = (argument: Expr, what: string): [Expr, Expr] => {
-      const items = itemsOf(argument);
-      if (!items || items.length !== 2) {
-        fail(argument, `Each arm of ${what} is a pair, [${what === "guards" ? "condition" : "value"}, action].`);
-      }
-      return items as [Expr, Expr];
-    };
     let result: Arm[];
     if (Array.isArray(value) || kind === "sequence") {
       const steps = itemsOf(input) ?? argsOf(call!);
@@ -430,24 +445,25 @@ export function readDeviceClasses(
           choices: [...before.choices, ...after.choices] })));
         if (result.length > maxEntries) fail(input, `An action has at most ${maxEntries} arms.`);
       }
-    } else if (call && (kind === "guards" || kind === "match")) {
-      const subject = kind === "match" ? argOf(call, 0) : undefined;
-      const pairs = argsOf(call).slice(kind === "match" ? 1 : 0);
-      if (!pairs.length) fail(call, `${kind} takes at least one arm.`);
-      result = pairs.flatMap((argument, index) => {
-        const [test, action] = pair(argument, kind);
-        // An arm out of a spread array has no place in the call: its condition's own call, if it is one, has.
-        const made = callIn(test.value);
-        const spelled = made && nodeOf(test) === nodeOf(call) ? { value: test.value, at: { call: made, path: [] } } : test;
-        // `any` always holds: it adds no condition.
-        if (kind === "guards" && typeof test.value === "string") {
-          fail(test, "guards' catch-all is any: guards([condition, action], [any, action]).");
-        }
-        const condition: Condition[] = refOf(test.value)?.kind === "any" ? []
-          : [subject ? { node: argument, subject, value: spelled } : { node: spelled }];
-        const choice: Choice = { call, index, node: test.at === spelled.at ? argument : spelled };
-        return arms(action, inner, step).map(arm => ({ path: [index, ...arm.path], conditions: [...condition, ...arm.conditions],
-          actions: arm.actions, choices: [choice, ...arm.choices] }));
+    } else if (call && (kind === "guards" || kind === "match" || kind?.startsWith("Arms."))) {
+      const chain: Call[] = [];
+      let start = call;
+      while (start.kind.startsWith("Arms.")) {
+        chain.unshift(start);
+        start = callOf(start.owner)!;
+      }
+      if (!chain.length) {
+        fail(call, `${kind} takes at least one arm: ${kind}(${kind === "match" ? "x" : ""}).when(${kind === "match" ? "value" : "condition"}, action).`);
+      }
+      const subject = argOf(start, 0);
+      result = chain.flatMap((item, index) => {
+        if (index && chain[index - 1].kind === "Arms.else") fail(argOf(item, 0), `else is the last arm of ${start.kind}: nothing follows it.`);
+        const last = item.kind === "Arms.else";
+        const test = argOf(item, 0)!;
+        const condition: Condition[] = last ? [] : [subject ? { node: test, subject, value: test } : { node: test }];
+        const choice: Choice = { call: item, index, kind: start.kind };
+        return arms(argOf(item, last ? 0 : 1)!, inner, step).map(arm => ({ path: [index, ...arm.path],
+          conditions: [...condition, ...arm.conditions], actions: arm.actions, choices: [choice, ...arm.choices] }));
       });
     } else if (call) {
       callbackOf(input);
@@ -467,58 +483,107 @@ export function readDeviceClasses(
     fail(input, "A JS callback is no action: it cannot be in a sequence. Do the other steps in the callback.", callbackCode);
   }
 
-  // `const won = root.timelineEvent(...)`, `const claim = root.request(...)`, and `player.on(won, ...)`.
+  // `const won = root.timelineEvent(...)` and `const claim = root.request(...)`.
   function declareRootMember(call: Call, kind: string): void {
     if (!eventsByClass.has(call.owner as object)) fail(call, "Declare it on an exported device class.");
-    if (kind === "DeviceClass.on") {
-      if (call.args.length < 2 || call.args.length > 3) fail(call, "on requires a timeline event, an optional guard and an action.");
-      reactionCalls.push(call);
-      return;
-    }
     if (kind === "DeviceClass.timelineEvent") {
       if (call.args.length < 2 || call.args.length > 3) fail(call, "timelineEvent requires a name, data and optional options.");
       timelineEventCalls.push(call);
-    } else {
-      if (call.args.length < 3 || call.args.length > 4) {
-        fail(call, "request requires a name, an event.capture binding, an optional guard and an action.");
-      }
-      // Partial-root only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
-      partialOnly.push({ node: nodeOf(call), what: "a request type" });
-      requestCalls.push(call);
+      return;
     }
+    // Partial-root only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
+    partialOnly.push({ node: nodeOf(call), what: "a request type" });
+    requestCalls.push(call);
   }
 
-  // What the definition called, in call order: every device class must be the package's, every call have its arity.
+  const timerName = (timer: Call): string => nameOf(argOf(timer, 0), "timer name");
+
+  /** `cls.on(what, action)`: an event by its name or its input, a reaction to a timeline event, or a request's rule. */
+  function registerRule(call: Call): void {
+    if (call.args.length !== 2) fail(call, "on takes what happens and what to do: cls.on(event, action).");
+    const what = callOf(call.args[0]);
+    if (what?.kind === "DeviceClass.timelineEvent") return void reactionCalls.push(call);
+    if (what?.kind !== "DeviceClass.request") return register(call);
+    if (what.owner !== call.owner) fail(call, "A request's rule is the root class's that declares it: root.on(request, action).");
+    if (requestRules.has(what)) fail(call, `Request "${literalOf(argOf(what, 0))}" has two rules: give it one.`);
+    requestRules.set(what, call);
+  }
+
+  /** `.precondition(test, merge?, application?)` and `.postcondition(...)` of `on` and `every`. */
+  function registerCondition(call: Call): void {
+    const post = call.kind === "Rule.postcondition";
+    const method = post ? "postcondition" : "precondition";
+    if (call.args.length < 1 || call.args.length > 3) fail(call, `${method} takes a condition, and optionally a merge and an application.`);
+    if (post) fail(call, "postcondition is not built yet: use precondition, which is tested when the event is made.");
+    if (call.args.length > 2) fail(argOf(call, 2), "The application of a merge is not built yet: leave it out.");
+    const rule = callOf(call.owner)!;
+    const what = callOf(rule.args[0])?.kind;
+    if (call.args.length > 1 && (rule.kind === "DeviceClass.every" || what === "DeviceClass.request" || what === "DeviceClass.timelineEvent")) {
+      fail(argOf(call, 1), "A merge is not built for ticks, reactions and request rules: only an event of a game under " +
+        'remoteReconciliation: "always" has one.');
+    }
+    if (preconditions.has(rule)) fail(call, "A rule has one precondition: put its conditions in all(...).");
+    preconditions.set(rule, call);
+  }
+
+  // Each class the definition makes, also one its package does not list, has a name of its own.
+  const named = new Map<unknown, Call>();
+  for (const cls of definition.trace.classes) {
+    const call = callOf(cls)!;
+    const name = literalOf(nameNodeOf(cls));
+    const other = typeof name === "string" ? named.get(name) : undefined;
+    if (other) {
+      const at = (item: Call) => {
+        const node = nodeOf(item);
+        const file = node.getSourceFile();
+        return `${file.fileName.split("/").pop()}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
+      };
+      fail(call, `Two device classes are named "${name}", at ${at(other)} and ${at(call)}: a class's name is unique in its game.`);
+    }
+    named.set(name, call);
+  }
+
+  // What the definition called, in call order: every device class must be the package's, and every call have its arity.
   for (const call of definition.trace.calls) {
     const kind = call.kind;
     if (kind === "DeviceClass") {
-      if (!eventsByClass.has(definition.trace.classes.find(item => callOf(item) === call)!)) {
-        fail(call, "Export each static DeviceClass constructor from the game package.");
-      }
-      if (call.args.length < 2 || call.args.length > 3) fail(call, "A device class requires a name, a schema, and optional options.");
+      if (!eventsByClass.has(definition.trace.classes.find(item => callOf(item) === call)!)) fail(call, "List each device class in the game package's classes.");
+      if (call.args.length !== 1) fail(call, "deviceClass takes one object: its name, its options and its fields.");
       continue;
+    }
+    if (kind.startsWith("runtime.")) {
+      fail(call, `${kind} is not built yet: a param that a timeline event changes is a later stage. Use ${kind.replace("runtime", "setup")}, ` +
+        "fixed when the run starts, or literal.number, fixed at build.");
     }
     const arity = arities.get(kind);
     if (arity !== undefined && call.args.length !== arity) fail(call, `${kind} requires ${arity} arguments.`);
   }
   const stray = unusedRecords(definition.trace, exported.exports.default);
   if (stray) {
-    fail(stray, `This ${stray.kind === "run" ? "JS callback" : actionKinds.has(stray.kind) ? "action" : "predicate"} is not part of any event, reaction, transaction ` +
+    fail(stray, `This ${stray.kind === "run" ? "JS callback" : actionKinds.has(stray.kind) ? "action" : /^(Reach|observe)\./.test(stray.kind) ? "read of other devices" : "predicate"} is not part of any event, reaction, transaction ` +
       "or invariant: the definition made it, and nothing it declares uses it.");
   }
   for (const call of definition.trace.statements) {
     const kind = call.kind;
-    if (kind === "DeviceClass.registerEvent" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave" ||
-        kind === "DeviceClass.tick") {
-      register(call);
-    }
-    if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request" || kind === "DeviceClass.on") {
-      declareRootMember(call, kind);
-    }
+    if (kind === "DeviceClass.on") registerRule(call);
+    if (kind === "DeviceClass.every" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") register(call);
+    if (kind === "Rule.precondition" || kind === "Rule.postcondition") registerCondition(call);
+    if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request") declareRootMember(call, kind);
     if (kind === "DeviceClass.provisions") provisionCalls.push(call);
     if (kind === "DeviceClass.invariant") invariantCalls.push(call);
     if (kind === "transaction") transactionCalls.push(call);
     if (transactionStatements.includes(kind)) transactionMembers.push(call);
+  }
+
+  for (const call of definition.trace.statements) {
+    const name = () => literalOf(argOf(call, 0));
+    const what = call.kind === "DeviceClass.input" ? "input" : call.kind === "DeviceClass.timer" ? "timer" : undefined;
+    if (what && !definition.trace.statements.some(item => item.kind === "DeviceClass.on" && callOf(item.args[0]) === call)) {
+      fail(call, `Nothing uses the ${what} "${name()}": say what it does, with cls.on(${what}, action).`);
+    }
+    if (call.kind === "DeviceClass.request" && !requestRules.has(call)) {
+      fail(call, `Request "${name()}" has no rule: say what the root does for it, with root.on(request, action).`);
+    }
   }
 
   function frameworkCall(input: Expr | undefined, kind: string, message: string): Call {
@@ -527,31 +592,23 @@ export function readDeviceClasses(
     return call;
   }
 
-  // `export const game = defineGameInfo(object({...}))`: its fields join every class's info
+  // `export const game = defineGameParams({...})`: its fields join every class's params
   // (tet/docs/distribution.md#setup).
-  const gameDefinitions = definition.trace.calls.filter(call => call.kind === "defineGameInfo");
+  const gameDefinitions = definition.trace.calls.filter(call => call.kind === "defineGameParams");
   if (gameDefinitions.length > 1) fail(gameDefinitions[1], "A package declares its game-wide values once.");
   const gameDefinition = gameDefinitions[0];
 
-  /** The fields of `defineGameInfo`, by name. */
-  function gameInfo(): Map<string, Expr> {
+  /** The values of `defineGameParams`, by name. */
+  function gameParams(): Map<string, Expr> {
     if (!gameDefinition) return new Map();
-    const object = frameworkCall(argOf(gameDefinition, 0), "object", "Declare the game's info with a static object codec.");
-    const codecs = entriesOf(argOf(object, 0));
-    if (!codecs) fail(object, "The game's info requires a static object with distinct codec keys.");
+    const codecs = entriesOf(argOf(gameDefinition, 0));
+    if (!codecs) fail(argOf(gameDefinition, 0) ?? gameDefinition, "Declare the game's params as a static object.");
     return codecs;
   }
 
-  // `{ hosts: ["box"] }`: names are resolved once every class is known.
-  function guestOptions(node: Expr) {
-    const input = properties(node, ["hosts"], "guest class options").get("hosts");
-    if (!input) fail(node, `A guest class requires hosts.`);
-    const list = itemsOf(input);
-    if (!list) fail(input, `Declare guest hosts as a static array of names.`);
-    const hosts = list.map(element => nameOf(element, `guest hosts entry`));
-    if (new Set(hosts).size !== hosts.length) fail(input, `Guest hosts lists a name twice.`);
-    if (!hosts.length) fail(input, `A guest class requires at least one host class.`);
-    return { node, hosts, hostNodes: list };
+  /** Where `cls` gives its name. */
+  function nameNodeOf(cls: object): Expr | undefined {
+    return entriesOf(argOf(callOf(cls)!, 0))?.get("name");
   }
 
   function properties(input: Expr | undefined, keys: readonly string[], label: string): Map<string, Expr> {
@@ -567,7 +624,7 @@ export function readDeviceClasses(
     node: Call; kind: SetupKey["kind"]; min: number; max: number; labels?: SetupKey["labels"];
     source: SetupSource;
   };
-  // While a class's game-wide fields (`defineGameInfo`) are read: their setup keys come from the setup's game-wide values.
+  // While a class's game-wide fields (`defineGameParams`) are read: their setup keys come from the setup's game-wide values.
   let gameField = false;
   const bundle = new Map<string, { descriptor: Extract<Initializer, { kind: "bundle" }>; uses: BundleUse[] }>();
   /** KeyedCounter targets and their declarations; their slots come from the key's range once keys are resolved. */
@@ -604,38 +661,71 @@ export function readDeviceClasses(
     return labels.sort((a, b) => a.value - b.value || (a.label < b.label ? -1 : 1));
   }
 
+  /** `setup.number(range?, { values } | setup.fromIdentifier(...))` or `setup.Flag({ values }?)`. */
+  function setupNumber(call: Call): { range?: { min: number; max: number }; labels?: Expr; identifier?: Expr } {
+    const given = argsOf(call);
+    const bounds = call.kind === "setup.number" ? entriesOf(given[0]) : undefined;
+    const limits = bounds && (bounds.has("min") || bounds.has("max")) ? properties(given.shift(), ["min", "max"], "setup number bounds") : undefined;
+    if (given.length > 1) fail(call, `${call.kind} takes ${call.kind === "setup.number" ? "a range and " : ""}labels: { values: { red: 0 } }.`);
+    const min = limits && u32(limits.get("min"), "setup number minimum");
+    const range = limits && { min: min!, max: u32(limits.get("max"), "setup number maximum", min) };
+    return callIn(given[0]?.value, "setup.fromIdentifier") ? { range, identifier: given[0] } : { range, labels: given[0] };
+  }
+
+  /** A param (tet/docs/scoped-setup.md#params): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run starts. */
+  function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer"> {
+    const call = callIn(input.value);
+    if (!call || !["setup.number", "setup.Flag", "setup.random.u32"].includes(call.kind)) {
+      fail(input, "A param is setup.number(range) or setup.Flag(), fixed when the run starts, setup.random.u32(min, max), drawn then, " +
+        "or literal.number(n), fixed at build.");
+    }
+    const flag = call.kind === "setup.Flag";
+    const random = call.kind === "setup.random.u32" && u32(argOf(call, 0), "setup random minimum");
+    const { min, max } = flag ? { min: 0, max: 1 }
+      : random !== false ? { min: random, max: u32(argOf(call, 1), "setup random maximum", random) }
+      : setupNumber(call).range ?? { min: 0, max: maxU32 };
+    return { codecKind: flag ? "flag" : "number", min, max, value: min, initializer: initializer(input, flag ? "flag" : "number", min, max, name) };
+  }
+
   function initializer(
-    input: Expr | undefined, kind: "number" | "flag" | "counter", min: number, max: number,
+    input: Expr | undefined, kind: "number" | "flag" | "counter", min: number, max: number, name: string,
   ): Initializer {
     const call = callIn(input?.value);
+    const read = (node: Call, key: string, labels: Expr | undefined, source: SetupSource, low: number, high: number): Initializer => {
+      const keyKind = kind === "flag" ? "flag" : "number";
+      const use = { node, kind: keyKind, min: low, max: high, labels: bundleLabels(labels, keyKind, low, high), source } as const;
+      const existing = bundle.get(key);
+      if (existing) {
+        existing.uses.push(use);
+        return existing.descriptor;
+      }
+      const descriptor: Extract<Initializer, { kind: "bundle" }> = { kind: "bundle", key: 0, name: key };
+      bundle.set(key, { descriptor, uses: [use] });
+      return descriptor;
+    };
     switch (call?.kind) {
-      case "setup.fromBundle":
-      case "setup.fromIdentifier": {
-        const named = call.kind === "setup.fromIdentifier";
-        if (!named && (call.args.length < 1 || call.args.length > 2)) {
-          fail(call, "setup.fromBundle requires a key and optional labels.");
+      case "setup.number":
+      case "setup.Flag": {
+        if ((call.kind === "setup.Flag") !== (kind === "flag")) fail(call, "A Flag starts from setup.Flag, a number from setup.number.");
+        const { range, labels, identifier: named } = setupNumber(call);
+        if (named) return initializer(named, kind, range?.min ?? min, range?.max ?? max, name);
+        if (range && (range.min < min || range.max > max)) {
+          fail(call, `A field's setup value lies within its own range, ${min} through ${max}.`);
         }
-        if (named && (kind !== "number" || gameField)) {
+        return read(call, name, labels, gameField ? "game" : "row", range?.min ?? min, range?.max ?? max);
+      }
+      case "setup.fromIdentifier": {
+        if (kind !== "number" || gameField) {
           fail(call, "setup.fromIdentifier initializes a number of a device class's own fields.");
         }
-        const name = literalOf(argOf(call, 0));
-        if (typeof name !== "string") fail(call, "Use a nonempty literal setup bundle key.");
-        shortString(argOf(call, 0), name, "setup bundle key");
-        const keyKind = kind === "flag" ? "flag" : "number";
-        const source: SetupSource = named ? "identifier" : gameField ? "game" : "row";
-        const use = { node: call, kind: keyKind, min, max, labels: bundleLabels(argOf(call, 1), keyKind, min, max), source } as const;
-        const existing = bundle.get(name);
-        if (existing) {
-          existing.uses.push(use);
-          return existing.descriptor;
-        }
-        const descriptor: Extract<Initializer, { kind: "bundle" }> = { kind: "bundle", key: 0, name };
-        bundle.set(name, { descriptor, uses: [use] });
-        return descriptor;
+        const given = literalOf(argOf(call, 0));
+        if (typeof given !== "string") fail(call, "Use a nonempty literal setup key.");
+        shortString(argOf(call, 0), given, "setup key");
+        return read(call, given, argOf(call, 1), "identifier", min, max);
       }
       case "setup.random.u32": {
-        if (kind === "flag") fail(call, "A flag initializer must be a boolean or setup bundle value.");
-        if (gameField) fail(call, "A game-wide value is a literal or setup.fromBundle, the same on every device.");
+        if (kind === "flag") fail(call, "A flag initializer must be a boolean or setup.Flag().");
+        if (gameField) fail(call, "A game-wide value is literal.number, setup.number or setup.Flag, the same on every device.");
         const low = u32(argOf(call, 0), "setup random minimum", min, max);
         const high = u32(argOf(call, 1), "setup random maximum", low, max);
         return { kind: "random", min: low, max: high };
@@ -643,7 +733,7 @@ export function readDeviceClasses(
     }
     if (kind === "flag") {
       const value = input ? literalOf(input) : false;
-      if (typeof value !== "boolean") fail(input, "A flag initializer must be a literal boolean or setup bundle value.");
+      if (typeof value !== "boolean") fail(input, "A flag initializer must be a literal boolean or setup.Flag().");
       return { kind: "literal", value: Number(value) };
     }
     return { kind: "literal", value: input ? u32(input, "initial field value", min, max) : 0 };
@@ -652,29 +742,42 @@ export function readDeviceClasses(
   if (constructors.length > maxEntries) fail(exportNode, `At most ${maxEntries} device classes are supported.`);
   const classes = constructors.map(definition => {
     const call = callOf(definition)!;
-    const [nameNode, schemaNode, optionsNode] = argsOf(call);
-    const name = nameOf(nameNode, "device-class name");
-    const options = optionsNode && properties(optionsNode, ["singleton", "guest"], "device class options");
-    const singletonNode = options && options.get("singleton");
-    const singleton = singletonNode ? literalOf(singletonNode) : false;
-    if (typeof singleton !== "boolean") fail(singletonNode, "Use a literal boolean singleton option.");
-    const guestNode = options && options.get("guest");
-    const guest = guestNode && guestOptions(guestNode);
-    if (guest && singleton) fail(guestNode, "A guest class runs on no resident of its own; it cannot be the singleton.");
-    return { definition, call, name, singleton, schemaNode, guest };
-  }).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
-  const names = new Set<string>();
+    const schema = properties(argOf(call, 0), ["name", "guest", "singleton", "params", "physical", "state"], "a device class");
+    const name = nameOf(schema.get("name") ?? argOf(call, 0), "device-class name");
+    const flag = (key: "guest" | "singleton") => {
+      const node = schema.get(key);
+      const value = node ? literalOf(node) : false;
+      if (typeof value !== "boolean") fail(node, `A device class's ${key} is true or false.`);
+      return value;
+    };
+    const singleton = flag("singleton");
+    const guest = flag("guest") ? { node: schema.get("guest")!, hosts: [] as string[] } : undefined;
+    if (guest && singleton) fail(guest.node, "A guest class runs on no resident of its own; it cannot be the singleton.");
+    return { definition, call, name, singleton, schema, guest };
+  }).sort((a, b) => a.name < b.name ? -1 : 1);
+  const names = new Set(classes.map(item => item.name));
   let singletonClass: object | undefined;
-  for (const { guest } of classes) {
-    for (const [index, host] of (guest?.hosts ?? []).entries()) {
-      const target = classes.find(item => item.name === host);
-      if (!target) fail(guest!.hostNodes[index], `Guest class host "${host}" is not a device class of this package.`);
-      if (target.guest) fail(guest!.hostNodes[index], `Guest class host "${host}" is itself a guest class; a host must be a resident.`);
+
+  // A guest's hosts are the residents with an onEnter between them, whichever class declares it.
+  for (const call of definition.trace.statements.filter(item => item.kind === "DeviceClass.onEnter")) {
+    const met = encounterTarget(argOf(call, 0)!, "onEnter").cls;
+    const [one, other] = [call.owner, met].map(cls => classes.find(item => item.definition === cls));
+    for (const [guest, host] of [[one, other], [other, one]]) {
+      if (!guest?.guest || !host) continue;
+      if (host.guest) fail(argOf(call, 0), `"${host.name}" is itself a guest class; a guest's host must be a resident.`);
+      if (!guest.guest.hosts.includes(host.name)) guest.guest.hosts.push(host.name);
     }
   }
-  for (const { definition, call, name, singleton } of classes) {
-    if (names.has(name)) fail(call, `Duplicate device class "${name}".`);
-    names.add(name);
+  for (const { name, guest } of classes) {
+    if (!guest) continue;
+    if (!guest.hosts.length) {
+      fail(guest.node, `Guest class "${name}" has no host: a guest's hosts are the classes with an onEnter between them, either way.`);
+    }
+    guest.hosts.sort();
+    report(nodeOf(guest.node), guestHostsCode, `Guest class "${name}" is hosted by ${guest.hosts.map(host => `"${host}"`).join(", ")}.`,
+      ts.DiagnosticCategory.Message);
+  }
+  for (const { definition, call, singleton } of classes) {
     if (singleton) {
       if (singletonClass) fail(call, "A game package supports only one singleton device class.");
       singletonClass = definition;
@@ -692,7 +795,7 @@ export function readDeviceClasses(
     if (call.owner === rootDefinition) fail(call, "Reactions belong to non-root classes; the root class acts in its request rules.");
   }
 
-  const games = classes.map(({ definition, name, singleton, schemaNode, guest }, index) => {
+  const games = classes.map(({ definition, name, singleton, schema, guest }, index) => {
     const classInfo = { name, code: index + 1, singleton };
     const game: GameModel = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
     if (guest) {
@@ -706,35 +809,35 @@ export function readDeviceClasses(
       if (guest < 0) fail(argOf(call, 0), "provisions names an exported device class.");
       (game.provisions ??= []).push({ guest, node: nodeOf(call) });
     }
-    const legacy = !!callIn(schemaNode.value, "object");
-    const schema = legacy
-      ? new Map([["state", schemaNode]])
-      : properties(schemaNode, ["info", "physical", "state"], "the device schema");
     const physicalNode = schema.get("physical");
     if (physicalNode) game.physical = physicalFields(physicalNode, definition, name, !!guest);
     let fieldCode = 0;
-    const gameCodecs = gameInfo();
-    for (const section of ["info", "state"] as const) {
+    const gameCodecs = gameParams();
+    for (const section of ["params", "state"] as const) {
       const input = schema.get(section);
-      if (section === "info" && !input && !gameCodecs.size) continue;
-      const object = input && frameworkCall(input, "object", `Declare device ${section} with a static object codec.`);
-      const own = object ? entriesOf(argOf(object, 0)) : new Map<string, Expr>();
-      if (!own) fail(object, `Device ${section} requires a static object with distinct codec keys.`);
+      if (section === "params" && !input && !gameCodecs.size) continue;
+      const own = input ? entriesOf(input) : new Map<string, Expr>();
+      if (!own) fail(input, `Declare a device class's ${section} as a static object of codecs.`);
       const codecs = new Map(own);
-      for (const [name, codec] of section === "info" ? gameCodecs : []) {
-        if (codecs.has(name)) fail(own.get(name), `Info field "${name}" is also a game-wide value of defineGameInfo.`);
+      for (const [name, codec] of section === "params" ? gameCodecs : []) {
+        if (codecs.has(name)) fail(own.get(name), `Param "${name}" is also a game-wide value of defineGameParams.`);
         codecs.set(name, codec);
       }
       for (const name of [...codecs.keys()].sort()) {
         const input = codecs.get(name)!;
-        gameField = section === "info" && gameCodecs.get(name) === input;
-        identifier(input, name, `${section} field name`);
+        gameField = section === "params" && gameCodecs.get(name) === input;
+        identifier(input, name, section === "params" ? "param name" : "state field name");
+        if (section === "params") {
+          if (typeof input.value === "number") (game.literals ??= []).push({ name, value: u32(input, "literal param") });
+          else game.fields.push({ ...param(input, name), name, scope: "local", section, ownerClass: classInfo.code, fieldCode: ++fieldCode });
+          if (game.fields.length > maxEntries) fail(input, `At most ${maxEntries} scalar fields are supported per class.`);
+          continue;
+        }
         const codec = callIn(input.value);
         if (!codec) fail(input, "Declare each field with a supported codec.");
         const [scopeName, factory] = codec.kind.split(".");
         const lvar = scopeName === "environment" && (factory === "Max" || factory === "KeyedCounter");
         if (scopeName === "local" && (factory === "ring" || factory === "stack" || factory === "array")) {
-          if (section === "info") fail(codec, "Declare containers in a device class's state.");
           (game.containers ??= []).push(container(codec, name, factory));
           continue;
         }
@@ -742,12 +845,9 @@ export function readDeviceClasses(
           fail(codec, "Use a scoped number, Flag, GCounter or device codec, or an environment Max or KeyedCounter.");
         }
         const scope = scopeName as FieldScope;
-        if (gameField && (scope !== "local" || (factory !== "number" && factory !== "Flag"))) {
-          fail(codec, "Declare a game-wide value as a local number or Flag.");
-        }
         if (factory === "device") {
           // A device id (tet/docs/state-layout.md#device-ids-as-values): none at first, six bytes in the state.
-          if (scope === "environment" || section === "info") fail(codec, "Declare device id fields in a device class's state.");
+          if (scope === "environment") fail(codec, "Declare device id fields in a device class's state.");
           if (codec.args.length) fail(codec, "A device field takes no arguments: it holds none at first.");
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
             fieldCode: ++fieldCode, codecKind: "device", min: 0, max: maxU32, value: 0 });
@@ -761,7 +861,7 @@ export function readDeviceClasses(
         }
         const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag"
           : factory === "Max" ? "max" : factory === "KeyedCounter" ? "keyed" : "counter";
-        if (scope === "environment" && (!singleton || section === "info" || codecKind === "number")) {
+        if (scope === "environment" && (!singleton || codecKind === "number")) {
           fail(codec, "Declare environment Flags, GCounters, Maxes and KeyedCounters in the singleton device class state.");
         }
         if (scope === "global") {
@@ -806,10 +906,13 @@ export function readDeviceClasses(
         } else if (codec.args.length > 1) {
           fail(codec, "Provide one initializer, with optional bounds before a number initializer.");
         }
+        // A field that only names a setup number takes its range.
+        const start = codecKind === "number" && codec.args.length === 1 && callIn(initial?.value, "setup.number");
+        if (start) ({ min, max } = setupNumber(start).range ?? { min, max });
         const init = codecKind === "max" && !initial
-          ? { kind: "literal" as const, value: min } : initializer(initial, codecKind === "max" ? "number" : codecKind, min, max);
+          ? { kind: "literal" as const, value: min } : initializer(initial, codecKind === "max" ? "number" : codecKind, min, max, name);
         const metadata = { name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode };
-        if (codecKind === "number" || (section === "info" && codecKind !== "max")) {
+        if (codecKind === "number") {
           game.fields.push({ ...metadata, codecKind, min, max, value: init.kind === "literal" ? init.value : min });
         } else if (codecKind === "max") {
           game.targets.push({ ...metadata, kind: "max", min, max });
@@ -861,9 +964,8 @@ export function readDeviceClasses(
    * function reports and its events may read, each value with a range like an event input's.
    */
   function physicalFields(input: Expr, definition: object, name: string, guest: boolean): PhysicalField[] {
-    const object = frameworkCall(input, "object", "Declare device physical state with a static object codec.");
-    const codecs = entriesOf(argOf(object, 0));
-    if (!codecs) fail(object, "Device physical state requires a static object with distinct codec keys.");
+    const codecs = entriesOf(input);
+    if (!codecs) fail(input, "Declare a device class's physical state as a static object of codecs.");
     if (guest) fail(input, `Guest class "${name}" declares no physical state: a guest has no hardware of its own.`);
     if (definition === rootDefinition) {
       fail(input, `The root class declares no physical state: polling on the root is not built.`);
@@ -1110,10 +1212,8 @@ export function readDeviceClasses(
 
   const requests = requestCalls.map(call => {
     const name = nameOf(argOf(call, 0), "request name");
-    const binding = callIn(argOf(call, 1)?.value, "event.capture");
-    if (!binding) fail(argOf(call, 1), "Declare a request's data with a static event.capture binding.");
-    const captures = dataCaptures(argOf(binding, 0), "request data");
-    return { call, binding, name, code: 0, captures };
+    const captures = dataCaptures(argOf(call, 1), "request data");
+    return { call, rule: requestRules.get(call)!, name, code: 0, captures };
   }).sort((a, b) => a.name < b.name ? -1 : 1);
   requests.forEach((item, index) => {
     if (index && requests[index - 1].name === item.name) fail(item.call, `Duplicate request "${item.name}".`);
@@ -1248,22 +1348,22 @@ export function readDeviceClasses(
 
   function lowerEvents(definition: object, game: GameModel): void {
     const events = eventsByClass.get(definition)!;
-    /** The field a handle stands for: a game-wide value (`game.info.x`) is every class's own info field. */
+    /** The field a handle stands for: a game-wide value (`game.params.x`) is every class's own param. */
     const fieldOf = (value: unknown): FieldRef | undefined => {
       const ref = fieldRefOf(value);
-      return ref && callOf(ref.cls)?.kind === "defineGameInfo" ? { ...ref, cls: definition } : ref;
+      return ref && callOf(ref.cls)?.kind === "defineGameParams" ? { ...ref, cls: definition } : ref;
     };
     const fieldCodes = new Map(game.fields.map(({ name, section }, index) => [`${section}.${name}`, index + 1]));
     const targetCodes = new Map(game.targets
       .map(({ name, scope }, index) => [`${scope === "environment" ? "environment" : "state"}.${name}`, index + 1]));
 
-    // The scope rule: a class reads another class's fields only through observe or an LVar threshold, and writes them
+    // The scope rule: a class reads another class's fields only through its neighbors, observe or an LVar threshold, and writes them
     // only by contributing to an LVar or sending a request. This holds in games with a partial or a full root alike.
     function refuseForeign(node: Where, input: Expr, access: "read" | "write"): void {
       const ref = fieldOf(input.value);
       if (!ref || ref.cls === definition || !isClass(ref.cls)) return;
       fail(node, access === "read"
-        ? `A class reads another class's fields only through observe or an LVar threshold; "${ref.name}" is not this class's.`
+        ? `A class reads another class's fields only through its neighbors, observe or an LVar threshold; "${ref.name}" is not this class's.`
         : `A class changes another class's fields only by contributing to an LVar or sending a request; "${ref.name}" is not this class's.`,
       scopeRuleCode);
     }
@@ -1345,12 +1445,13 @@ export function readDeviceClasses(
       return code;
     }
 
-    type CaptureSlot = { descriptor: Capture; list: boolean };
+    /** `unnamed`: a read the author gave no name, an aggregate in the rule itself, which no JS callback sees. */
+    type CaptureSlot = { descriptor: Capture; list: boolean; unnamed?: boolean };
     /**
      * `matches`: whether a capture is the binding's (timeline event and transaction data are `note.data.x`, not a
      * capture binding's).
      * `resolve`: a neighbor binding's slot for `n.id` or `n.state.f`, made the first time the event reads it.
-     * `present`: a neighbor binding's guard tests `present(n)`.
+     * `present`: the event runs only with a neighbor bound.
      */
     type Binding = {
       call: Call; slots: Map<string, CaptureSlot>; matches?: (ref: Extract<Ref, { kind: "capture" }>) => boolean;
@@ -1360,6 +1461,8 @@ export function readDeviceClasses(
       subject?: (value: unknown) => boolean;
       /** Records every value a JS callback may read of the binding's neighbor. */
       readAll?: (at: Expr) => void;
+      /** Whether the device makes the event, and so records what its neighbors advertise (`aggregateSlot`). */
+      made?: boolean;
     };
     /** The binding's capture named by `ref`, if it is one of the binding's. */
     const ownCapture = (captures: Binding | undefined, ref: Ref | undefined) => ref?.kind === "capture" && captures &&
@@ -1392,8 +1495,8 @@ export function readDeviceClasses(
         const owner = [...captures.slots.values()].find(item => item.descriptor.code === slot.descriptor.observe!.of)!;
         return extra(captures, "id__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
       }
-      if (kind !== "neighborhoodMax" && kind !== "neighborhoodSum" && kind !== "global") {
-        fail(node, "Only neighborhood and global reads (observe.neighborhood, a bound neighbor's state, observe.global) are heard at a time.");
+      if (!kind?.startsWith("neighborhood") && kind !== "global") {
+        fail(node, "Only neighborhood and global reads (cls.near.max, a bound neighbor's state, observe.global) are heard at a time.");
       }
       return extra(captures, `${slot.descriptor.name}__heard`,
         { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: slot.descriptor.code } });
@@ -1411,6 +1514,67 @@ export function readDeviceClasses(
       if (index < 0 || !captures) fail(input, `"${ref.name}" is no physical field of class "${game.classInfo!.name}".`);
       const field = game.physical![index];
       return extra(captures, `physical.${ref.name}`, { min: field.min, max: field.max, observe: { kind: "physical", code: index } });
+    }
+
+    const aggregates: Record<string, ObservationKind> = {
+      "Reach.max": "neighborhoodMax", "Reach.sum": "neighborhoodSum", "Reach.count": "neighborhoodCount",
+    };
+
+    /** What `cls.near.max(field)`, `sum(field)` or `count()` records: over the class's devices that far, and passing its `where`. */
+    function aggregate(call: Call): Pick<Capture, "min" | "max"> & { observe: NonNullable<Capture["observe"]> } {
+      const kind = aggregates[call.kind];
+      const method = call.kind.slice("Reach.".length);
+      if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
+      const { cls, range: rangeName, where: whereNode } = encounterTarget(ownerOf(call), method);
+      const met = games.find(item => item.definition === cls)?.game;
+      if (!met) fail(call, "Read a device class of this package.");
+      if (definition === rootDefinition || cls === rootDefinition) {
+        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      }
+      if (met.guest) fail(call, "Guests publish nothing: a guest class's devices cannot be read.");
+      const observe = { range: ranges.indexOf(rangeName as typeof ranges[number]),
+        ...(whereNode ? { where: conditions(whereNode, met, cls) } : {}) };
+      // A device hears far fewer neighbors than two bytes count.
+      if (kind === "neighborhoodCount") return { min: 0, max: 0xffff, observe: { kind, code: met.classInfo!.code - 1, ...observe } };
+
+      const ref = fieldOf(argOf(call, 0)?.value);
+      const field = ref?.cls === cls && ref.section === "state"
+        ? [...met.fields, ...met.targets].find(item => item.name === ref.name && item.section === "state" && item.ownerClass === met.classInfo!.code)
+        : undefined;
+      if (!field || field.scope !== "neighborhood") {
+        fail(argOf(call, 0), `${method} reads a neighborhood field of class "${met.classInfo!.name}", which its devices advertise.`);
+      }
+      const target = "kind" in field ? field : undefined;
+      const scalar = target ? undefined : field as GameModel["fields"][number];
+      if (scalar?.codecKind === "device") {
+        fail(argOf(call, 0), `${method} reads numbers; "${field.name}" is a device id field, which a neighbor binding reads.`);
+      }
+      // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
+      if (target) partialOnly.push({ node: nodeOf(call), what: `${method} of monotonic field "${field.name}"` });
+      // A sum may exceed the field's range; the device saturates it at u32.
+      const bounds = kind === "neighborhoodSum" ? { min: 0, max: maxU32 }
+        : { min: scalar?.min ?? 0, max: (target ? target.kind === "flag" : scalar!.codecKind === "flag") ? 1 : scalar?.max ?? maxU32 };
+      return { ...bounds, observe: { kind, code: field.ownerClass! * 0x1_0000 + field.fieldCode!, ...observe } };
+    }
+
+    /** An aggregate where a rule uses it, recorded with its event; one it uses twice, once. Undefined for anything else. */
+    function aggregateSlot(input: Expr, captures: Binding | undefined): CaptureSlot | undefined {
+      const call = callIn(input.value);
+      if (!call || !(aggregates[call.kind] || observations[call.kind])) return;
+      if (!captures?.made) {
+        fail(input, "Only a device's events and ticks read other devices: a reaction, and a request's or transaction's rule, records none.");
+      }
+      if (observations[call.kind]) {
+        const { min, max, observe } = observation(call, "", 0);
+        const slot = observe!.slot ? `, ${JSON.stringify(observe!.slot)}` : "";
+        return Object.assign(extra(captures, `${call.kind}(${fieldOf(argOf(call, 0)?.value)!.name}${slot})`, { min, max, observe }), { unnamed: true });
+      }
+      const read = aggregate(call);
+      const { range, where } = read.observe;
+      const cls = games.find(item => item.definition === encounterTarget(ownerOf(call), "").cls)!.game.classInfo!.name;
+      const field = fieldOf(argOf(call, 0)?.value)?.name ?? "";
+      const name = `${ranges[range!]}.${call.kind.slice("Reach.".length)}(${cls}${field && `.${field}`})`;
+      return Object.assign(extra(captures, where ? `${name} where ${JSON.stringify(where)}` : name, read), { unnamed: true });
     }
 
     // `charger.state.open.atLeast(1)`, alone or in `all`: tests of the bound class's own neighborhood number fields.
@@ -1444,28 +1608,26 @@ export function readDeviceClasses(
     }
 
     /**
-     * A neighbor binding, `neighbor(cls, { range, where })`, or the class an `onEnter` or `onLeave` meets
-     * (`cls.near.where(test)`),
-     * whose callback's second parameter is the binding; the fields and id of the class itself, unless it meets
-     * its own, are the neighbor's too. Its owner word first; each value it reads, and its heard time, as the event
+     * A neighbor binding: the `cls.near` or `cls.near.where(test)` an event uses (`call`), or the one an `onEnter` or
+     * `onLeave` meets,
+     * whose callback's second parameter is the binding; there the fields and id of the class itself, unless it
+     * meets its own, are the neighbor's too. Naming the same reach again names the same neighbor. Its owner word first; each value it reads, and its heard time, as the event
      * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
      */
-    function neighborBinding(call: Call, encounter?: "enter" | "leave"): Binding {
+    function neighborBinding(call: Call, encounter?: "enter" | "leave", use?: unknown): Binding {
       if (definition === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
-      const rule = call.kind !== "neighbor";
-      if (!rule && (call.args.length < 1 || call.args.length > 2)) {
-        fail(call, "neighbor requires a device class and optional options.");
-      }
-      const met = rule ? encounterTarget(argOf(call, 0)!, call.kind === "DeviceClass.onEnter" ? "onEnter" : "onLeave") : undefined;
-      const boundDefinition = met ? met.cls : argOf(call, 0)!.value;
+      const met = encounterTarget(encounter ? argOf(call, 0)! : { value: use, at: { call, path: [] } }, encounter === "leave" ? "onLeave" : "onEnter");
+      const boundDefinition = met.cls;
       // The callback's second parameter, the binding, is the neighbor, and so is the class met by its own name; but of a
       // class meeting its own, `self` and the class are this device.
-      const byClass = rule && boundDefinition !== definition;
-      const isSubject = (value: unknown) => callOf(value) === call || (byClass && value === boundDefinition);
+      const byClass = !!encounter && boundDefinition !== definition;
+      const same = reachKey(encounter ? call.args[0] : use);
+      const isSubject = (value: unknown) => callOf(value) === call || (byClass && value === boundDefinition) ||
+        (!!reachOf(value) && reachKey(value) === same);
       const bound = games.find(item => item.definition === boundDefinition)?.game;
-      if (!bound) fail(argOf(call, 0), "Bind a device class of this package.");
+      if (!bound) fail(call, "Bind a device class of this package.");
       // A visit binds a guest's event to its host, and a host's onEnter and onLeave to the guest it hosts (guests.md).
       const visiting = game.guest ? game.guest.hosts.includes(bound.classInfo!.code - 1)
         : !!encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
@@ -1473,18 +1635,13 @@ export function readDeviceClasses(
         fail(call, "A guest class has no radio and hears no residents: it binds only its host.");
       }
       if (bound.guest && !visiting) {
-        fail(argOf(call, 0), "Guests publish nothing: a guest class is bound only by its host's onEnter and onLeave.");
+        fail(call, "Guests publish nothing: a guest class is bound only by its host's onEnter and onLeave.");
       }
       if (boundDefinition === rootDefinition) {
-        fail(argOf(call, 0), "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
-      const options = !met && argOf(call, 1) ? properties(argOf(call, 1), ["range", "where"], "neighbor options")
-        : new Map<string, Expr>();
-      const rangeNode = options.get("range");
-      const rangeName = met ? met.range : rangeNode && literalOf(rangeNode);
-      const range = rangeName === undefined ? ranges.length - 1 : ranges.indexOf(rangeName as typeof ranges[number]);
-      if (range < 0) fail(rangeNode, 'A neighbor\'s range is "touch", "near" or "far".');
-      const whereNode = met ? met.where : options.get("where");
+      const range = met.range === undefined ? ranges.length - 1 : ranges.indexOf(met.range as typeof ranges[number]);
+      const whereNode = met.where;
       if (game.guest && whereNode) {
         fail(whereNode, "A guest's binding has no where: a visit binds its host whatever it advertises.");
       }
@@ -1498,9 +1655,9 @@ export function readDeviceClasses(
       const captures: Binding = { call, slots: new Map([["id", owner]]), neighbor: { present: !!encounter },
         subject: isSubject };
       captures.resolve = (ref, at) => {
-        if (ref.kind === "capture" && callOf(ref.binding) === call && ref.name === "id") return owner;
+        if (ref.kind === "capture" && isSubject(ref.binding) && ref.name === "id") return owner;
         if (ref.kind === "classId" && byClass && ref.cls === boundDefinition) return owner;
-        const value = ref.kind === "neighborValue" && callOf(ref.binding) === call ||
+        const value = ref.kind === "neighborValue" && isSubject(ref.binding) ||
           ref.kind === "field" && byClass && ref.cls === boundDefinition && ref.section === "state";
         return value ? read((ref as { name: string }).name, at) : undefined;
       };
@@ -1542,8 +1699,6 @@ export function readDeviceClasses(
     // A read of other devices' values names a field of a scope, of any class, and what to take over the owners it covers.
     const observations: Record<string, { kind: ObservationKind; scope: FieldScope }> = {
       "observe.environment": { kind: "environment", scope: "environment" },
-      "observe.neighborhood.max": { kind: "neighborhoodMax", scope: "neighborhood" },
-      "observe.neighborhood.sum": { kind: "neighborhoodSum", scope: "neighborhood" },
       "observe.global": { kind: "global", scope: "global" },
     };
 
@@ -1553,7 +1708,7 @@ export function readDeviceClasses(
       if (kind === "global") {
         fullOnly.push({ node: nodeOf(call), what: "observe.global", why: "a game with a partial root has no global state" });
       } else if (kind === "environment") {
-        partialOnly.push({ node: nodeOf(call), what: `${kindName} in event.capture` });
+        partialOnly.push({ node: nodeOf(call), what: kindName });
       }
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
       const ref = fieldOf(argOf(call, 0)?.value);
@@ -1595,16 +1750,12 @@ export function readDeviceClasses(
       };
     }
 
-    function binding(input: Expr, encounter?: "enter" | "leave"): Binding {
+    function binding(input: Expr): Binding {
       const call = callIn(input.value);
       const kind = call?.kind;
-      if (call && kind === "neighbor") return neighborBinding(call, encounter);
-      if (!call || (kind !== "random.capture" && kind !== "event.capture")) {
-        fail(input, "Register captures with a static random.capture, event.capture or neighbor binding.");
-      }
-      const values = entriesOf(argOf(call, 0));
-      if (!values || values.size > maxEntries) {
-        fail(call, `Captures require a static object with up to ${maxEntries} distinct keys.`);
+      const values = entriesOf(argOf(call!, kind === "DeviceClass.input" ? 1 : 0));
+      if (!call || !values || values.size > maxEntries) {
+        fail(call ?? input, `Captures require a static object with up to ${maxEntries} distinct keys.`);
       }
       let elements = 0;
       let inputWords = 0;
@@ -1615,9 +1766,11 @@ export function readDeviceClasses(
         identifier(value, name, "capture name");
         const spec = callIn(value.value);
         const specKind = spec?.kind;
-        if (spec && specKind && specKind in observations) {
-          if (kind !== "event.capture") fail(value, "Use event.capture to bind recorded reads.");
-          const slot = { list: false, descriptor: observation(spec, name, slots.size + 1) };
+        if (spec && specKind && (specKind in observations || specKind in aggregates)) {
+          if (kind !== "DeviceClass.input") fail(value, "random.capture takes draws alone: an event's values are its input's, cls.input(name, values).");
+          const code = slots.size + 1;
+          const slot = { list: false, descriptor: specKind in aggregates ? { name, code, count: 1, ...aggregate(spec) }
+            : observation(spec, name, code) };
           if (++elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
           slots.set(name, slot);
           reads.push(slot);
@@ -1625,7 +1778,7 @@ export function readDeviceClasses(
         }
         if (specKind === "event.device") {
           // A 6-byte device id input, such as a card adapter's host.
-          if (kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
+          if (kind !== "DeviceClass.input") fail(value, "random.capture takes draws alone: an event's values are its input's, cls.input(name, values).");
           elements += 1;
           if (elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
           slots.set(name, { list: false, descriptor: { name, code: slots.size + 1, min: 0, max: maxId, count: 1,
@@ -1634,7 +1787,7 @@ export function readDeviceClasses(
           continue;
         }
         const recorded = specKind === "event.u32" || specKind === "event.list";
-        if (recorded && kind !== "event.capture") fail(value, "Use event.capture to bind recorded event inputs.");
+        if (recorded && kind !== "DeviceClass.input") fail(value, "random.capture takes draws alone: an event's values are its input's, cls.input(name, values).");
         const namespace = recorded ? "event" : "random";
         const list = !!spec && specKind === `${namespace}.list`;
         const count = list ? u32(argOf(spec!, 0), `${namespace} list length`, 1, maxElements) : 1;
@@ -1653,18 +1806,23 @@ export function readDeviceClasses(
       return { call, slots };
     }
 
-    /** A number fixed in the event's record: a physical field, or one of the neighbor an encounter meets. */
+    /** A number fixed in the event's record: a physical field, one of the neighbor an encounter meets, or an aggregate. */
     function fixedSlot(input: Expr, captures: Binding | undefined): CaptureSlot | undefined {
       const ref = refOf(input.value);
-      return ref && captures?.resolve?.(ref, input) || physicalSlot(input, captures);
+      return ref && captures?.resolve?.(ref, input) || physicalSlot(input, captures) || aggregateSlot(input, captures);
     }
 
     function captureSlot(input: Expr, captures: Binding | undefined): CaptureSlot {
       const ref = refOf(input.value);
-      const bound = ref && captures?.resolve?.(ref, input);
+      const bound = ref && captures?.resolve?.(ref, input) || aggregateSlot(input, captures);
       if (bound) return bound;
       const own = ownCapture(captures, ref);
-      if (!own) fail(input, "The operand must use the capture binding registered on this event.");
+      const other = ref && "binding" in ref && reachOf(ref.binding);
+      if (other) {
+        fail(input, captures?.made ? "This rule binds another neighbor: a rule has one."
+          : "Only a device's events and ticks bind a neighbor: a reaction, and a request's or transaction's rule, has none.");
+      }
+      if (!own) fail(input, "The operand must be a value of this event: of the input, timeline event or request it is on.");
       const slot = captures!.slots.get(own.name);
       if (!slot) fail(input, `Unknown capture "${own.name}".`);
       return slot;
@@ -1718,9 +1876,9 @@ export function readDeviceClasses(
         return { value: 0, capture: slot.descriptor.code, element };
       }
       const ref = refOf(input?.value);
+      const bound = input && fixedSlot(input, captures);
+      if (bound) return { value: 0, capture: bound.descriptor.code, element: 0 };
       if (input && ref) {
-        const bound = fixedSlot(input, captures);
-        if (bound) return { value: 0, capture: bound.descriptor.code, element: 0 };
         const code = scalarCode(input.value);
         if (code !== undefined) return { value: 0, valueField: code };
         if (ref.kind === "field") {
@@ -1734,19 +1892,19 @@ export function readDeviceClasses(
       fail(input, "An update amount must be a literal u32, a numeric device field, or a registered capture.");
     }
 
-    // A KeyedCounter slot: a literal of the key's range or an info field initialised from the key; in root rules also
+    // A KeyedCounter slot: a literal of the key's range or a param of the key's name; in root rules also
     // request data within the key's range.
     function keyedSlot(input: Expr | undefined, target: Target, captures: Binding | undefined, context: Context): Operand {
       const range = `${target.min} through ${target.max}`;
-      const usage = `A slot of KeyedCounter "${target.name}" is a literal from ${range} or an info field initialised from ` +
-        `setup key "${target.key}"${onRoot(context) ? ", or request data or event input within that range" : ""}.`;
+      const usage = `A slot of KeyedCounter "${target.name}" is a literal from ${range} or a setup param named ` +
+        `"${target.key}"${onRoot(context) ? ", or request data or event input within that range" : ""}.`;
       if (!input) fail(input, usage);
       if (literalOf(input) !== undefined) return { value: u32(input, `slot of "${target.name}"`, target.min, target.max) };
       const code = scalarCode(input.value);
       if (code !== undefined) {
         const field = game.fields[code - 1];
         const init = field.initializer;
-        if (field.section !== "info" || init?.kind !== "bundle" || init.name !== target.key) fail(input, usage);
+        if (field.section !== "params" || init?.kind !== "bundle" || init.name !== target.key) fail(input, usage);
         return { value: 0, valueField: code };
       }
       if (!onRoot(context)) fail(input, usage);
@@ -1802,7 +1960,7 @@ export function readDeviceClasses(
           extra(captures, `physical.${field.name}`, { min: field.min, max: field.max, observe: { kind: "physical", code: index } });
         }
       }
-      const used = [...captures?.slots ?? []].filter(([name]) => !name.includes("__")).flatMap(([slotName, slot]) => {
+      const used = [...captures?.slots ?? []].filter(([name, slot]) => !slot.unnamed && !name.includes("__")).flatMap(([slotName, slot]) => {
         const part = slotName.startsWith("physical.") ? "physical" : captures!.neighbor ? "neighbor" : "inputs";
         const name = part === "physical" ? slotName : `${part}.${slotName}`;
         return parts.includes(part)
@@ -1843,7 +2001,7 @@ export function readDeviceClasses(
       if (context !== "rule" && context !== "transaction") {
         for (const [name, code] of dueFields) {
           scheduled.add(name);
-          effects.push({ kind: "schedule", name, code }, { kind: "cancel", name, code });
+          effects.push({ kind: "schedule", name, code });
         }
       }
       return effects;
@@ -1904,6 +2062,51 @@ export function readDeviceClasses(
       return visit(input, true);
     }
 
+    /** The value a guard's `cls.near` was given as: its call does not hold it. */
+    const reaches = new Map<Call, unknown>();
+
+    /**
+     * The `random.capture` a rule draws from (`draws`), and the neighbor it binds: the one `cls.near` (or `cls.near.where(test)`) its conditions and actions use, and whether
+     * any of them reads it (`absent(cls.near)` does not). An aggregate (`cls.near.max(field)`) reads every device in reach
+     * and binds none; a JS callback's `neighbor` is the one its rule's conditions name.
+     */
+    function neighborOf(rule: readonly unknown[]): { reach?: unknown; draws?: unknown; read: boolean } {
+      const seen = new Set<unknown>();
+      let reach: unknown;
+      let draws: unknown;
+      let read = false;
+      const visit = (value: unknown, reads: boolean): void => {
+        if (typeof value !== "object" || value === null || (seen.has(value) && !reachOf(value))) return;
+        seen.add(value);
+        if (reachOf(value)) {
+          if (reach && reachKey(reach) !== reachKey(value)) {
+            fail(callOf(value), "A rule binds one neighbor: this one is another class, range or where than its first.");
+          }
+          reach ??= value;
+          read ||= reads;
+          return;
+        }
+        const call = callOf(value);
+        if (call) {
+          if (call.kind === "random.capture") {
+            if (draws && draws !== value) fail(call, "A rule draws from one random.capture.");
+            draws = value;
+            return;
+          }
+          if (call.kind in aggregates || call.kind === "run") return;
+          for (const arg of call.args) visit(arg, reads && call.kind !== "absent");
+          visit(call.owner, reads);
+          return;
+        }
+        const ref = refOf(value);
+        if (ref) return "binding" in ref ? visit(ref.binding, true) : undefined;
+        if (Array.isArray(value)) for (const item of value) visit(item, reads);
+        else if (Object.getPrototypeOf(value) === Object.prototype) for (const item of Object.values(value)) visit(item, reads);
+      };
+      for (const item of rule) visit(item, true);
+      return { reach, draws, read };
+    }
+
     /** A guard: a predicate call, or a `match` arm's test that its subject equals its value. */
     type Guard = Call | { node: Expr; subject: Expr; value: Expr };
     const guardKind = (guard: Guard) => "subject" in guard ? "match" : guard.kind;
@@ -1924,13 +2127,16 @@ export function readDeviceClasses(
         if (given) {
           guards.push(callbackGuard(given));
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
+        } else if (reachOf(value)) {
+          reaches.set(call!, value);
+          guards.push(call!);
         } else if (call?.kind === "all") {
           if (!call.args.length) fail(call, "A predicate conjunction requires at least one dependency.");
           for (const child of argsOf(call)) visit(child);
         } else {
           if (!call || !guardKinds.includes(call.kind)) {
             fail(call ?? expression, "An event dependency must be a field atLeast or atMost predicate, a recorded read or LVar " +
-              "threshold, heardWithin, present, absent, elapsed, due, a JS callback in run(), or an all conjunction.");
+              "threshold, heardWithin, a neighbor (cls.near), absent, elapsed, a JS callback in run(), or an all conjunction.");
           }
           guards.push(call);
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
@@ -2000,8 +2206,8 @@ export function readDeviceClasses(
           const fixed = fixedSlot(subject, captures);
           if (!fixed || fixed.descriptor.id) {
             refuseForeign(node, subject, "read");
-            fail(node, "match compares a number or device field of this class, an element of its container, or a physical or " +
-              "bound neighbor's number, with each value.");
+            fail(node, "match compares a number or device field of this class, an element of its container, or a physical, " +
+              "bound neighbor's or aggregate number, with each value.");
           }
           const test = { code: fixed.descriptor.code, ...operand(value, captures) };
           return [push({ source: "capture", ...test }), push({ source: "captureAtMost", ...test })];
@@ -2010,7 +2216,7 @@ export function readDeviceClasses(
         const callback = callbackGuards.get(guard);
         if (callback) return push({ source: "callback", code: useCallback(callback, captures, "predicate", context, allowed), value: 0 });
         const kind = guard.kind;
-        // A physical value, or one of the neighbor an encounter meets, is fixed in the record, so an upper bound holds
+        // A physical value, one of the neighbor an encounter meets, or an aggregate is fixed in the record, so an upper bound holds
         // as firmly as a lower one and both together are equality.
         const fixed = kind.startsWith("ReadableU32Field.") ? fixedSlot(ownerOf(guard), captures) : undefined;
         if (fixed && kind !== "ReadableU32Field.isNot") {
@@ -2018,24 +2224,25 @@ export function readDeviceClasses(
           return [...kind === "ReadableU32Field.atMost" ? [] : [push({ source: "capture", ...test })],
             ...kind === "ReadableU32Field.atLeast" ? [] : [push({ source: "captureAtMost", ...test })]];
         }
-        if (kind === "elapsed" || kind === "due") {
-          if (context !== "event" && context !== "root" && (kind === "due" || context !== "reaction")) {
-            fail(guard, kind === "due" ? "due() guards only events, not reactions or request rules: it tests the event's own schedule."
-              : "elapsed() guards only events and reactions: the record of a request or a transaction holds no game time.");
+        if (kind === "due") return push({ source: "due", code: due!, value: 0 });
+        if (kind === "elapsed") {
+          if (context !== "event" && context !== "root" && context !== "reaction") {
+            fail(guard, "elapsed() guards only events and reactions: the record of a request or a transaction holds no game time.");
           }
-          return kind === "elapsed"
-            ? push({ source: "time", code: 0, value: milliseconds(argOf(guard, 0)) })
-            : push({ source: "due", code: due!, value: 0 });
+          return push({ source: "time", code: 0, value: milliseconds(argOf(guard, 0)) });
         }
         if (kind === "ObservedValue.atLeast") {
           const slot = captureSlot(ownerOf(guard), captures);
           if (!slot.descriptor.observe) fail(guard, "Only recorded reads support atLeast.");
           return push({ source: "capture", code: slot.descriptor.code, ...operand(argOf(guard, 0), captures) });
         }
-        if (kind === "present" || kind === "absent") {
-          if (!captures?.neighbor || callOf(argOf(guard, 0)?.value) !== captures.call) {
-            fail(guard, `${kind}() tests the neighbor binding registered on this event.`);
+        if (kind === "present" || kind === "absent" || reachKinds.has(kind)) {
+          if (!captures?.neighbor || !captures.subject!(kind === "absent" || kind === "present" ? guard.args[0] : reaches.get(guard))) {
+            fail(guard, captures?.neighbor ? "This rule binds another neighbor: a rule has one."
+              : "Only a device's events and ticks bind a neighbor: a reaction, and a request's or transaction's rule, has none.");
           }
+          // Naming the neighbor bound already says it is there.
+          if (reachKinds.has(kind)) return [];
           const owner = captures.slots.get("id")!.descriptor.code;
           if (kind === "absent") return push({ source: "absent", code: owner, value: 0 });
           captures.neighbor.present = true;
@@ -2121,29 +2328,28 @@ export function readDeviceClasses(
         return { code, kind: "contribute", ...read() };
       };
       switch (kind) {
-        case "DeviceClass.schedule": case "DeviceClass.cancel": {
+        case "Timer.start": case "Timer.cancel": {
           // A reaction schedules from the game time its device records in the L record.
-          if (kind === "DeviceClass.schedule" && (context === "rule" || context === "transaction")) {
-            fail(call, `${context === "rule" ? "Request" : "A transaction's"} rules do not schedule events: their record holds no ` +
+          if (kind === "Timer.start" && (context === "rule" || context === "transaction")) {
+            fail(call, `${context === "rule" ? "Request" : "A transaction's"} rules start no timer: their record holds no ` +
               "game time to count from; they may cancel one.");
           }
-          if (call.owner !== definition) fail(call, "Schedule events of this device class.");
-          const target = nameOf(argOf(call, 0), "scheduled event name");
+          const timer = callOf(call.owner)!;
+          if (timer.owner !== definition) fail(call, "A rule starts and cancels its own class's timers.");
+          const target = timerName(timer);
           const code = dueFields.get(target);
-          if (code === undefined) {
-            fail(argOf(call, 0), `Event "${target}" is not a scheduled event of this class; guard it with due().`);
-          }
+          if (code === undefined) fail(call, `Timer "${target}" has no rule: say what it does, with cls.on(timer, action).`);
           scheduled.add(target);
-          if (kind === "DeviceClass.cancel") return { code, kind: "set", value: 0 };
-          // A delay is a literal or a setup value of this class (an info field), whose declared minimum bounds it.
-          const field = scalarCode(argOf(call, 1)?.value);
-          const info = field === undefined ? undefined : game.fields[field - 1];
-          if (info && info.section !== "info") fail(argOf(call, 1), "A schedule delay is a literal or an info field of this class.");
-          const delay = info ? info.min ?? 0 : milliseconds(argOf(call, 1));
+          if (kind === "Timer.cancel") return { code, kind: "set", value: 0 };
+          // A delay is a literal or a setup param of this class, whose declared minimum bounds it.
+          const field = scalarCode(argOf(call, 0)?.value);
+          const param = field === undefined ? undefined : game.fields[field - 1];
+          if (param && param.section !== "params") fail(argOf(call, 0), "A timer's delay is a literal or a param of this class.");
+          const delay = param ? param.min ?? 0 : milliseconds(argOf(call, 0));
           if (delay < minScheduleDelay) {
-            fail(argOf(call, 1), `A schedule delay must be at least ${minScheduleDelay} ms${info ? ": declare the info field's min so" : ""}.`);
+            fail(argOf(call, 0), `A timer's delay must be at least ${minScheduleDelay} ms${param ? ": declare the param's min so" : ""}.`);
           }
-          return info ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
+          return param ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
         }
         case "FlagField.raise": return contribution("flag", () => ({ value: 1 }));
         case "GCounterField.add": return contribution("counter", () => operand(argOf(call, 0), captures));
@@ -2169,9 +2375,9 @@ export function readDeviceClasses(
           if (tx.initiator !== definition) {
             fail(call, `Transaction "${tx.name}" is started by class "${className(tx.initiator)}", its initiator.`);
           }
-          if (call.args.length < 1 || call.args.length > 2) fail(call, "start takes a neighbor binding and optional data.");
+          if (call.args.length < 1 || call.args.length > 2) fail(call, "start takes the bound neighbor and optional data.");
           if (!captures?.neighbor || !captures.subject?.(argOf(call, 0)?.value)) {
-            fail(argOf(call, 0), "start takes the neighbor binding registered on this event.");
+            fail(argOf(call, 0), "start takes the neighbor this event binds: cls.near, or an encounter's other.");
           }
           const owner = captures.slots.get("id")!.descriptor;
           const responder = games.find(item => item.definition === tx.responder)!.game;
@@ -2181,8 +2387,8 @@ export function readDeviceClasses(
           const args = tx.data.length || argOf(call, 1) ? argumentsOf(argOf(call, 1), tx.data, captures, "transaction data") : [];
           return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
         }
-        case "TimelineEvent.push": {
-          if (!onRoot(context)) fail(call, "Only the root class's events and request rules push timeline events.");
+        case "TimelineEvent.send": {
+          if (!onRoot(context)) fail(call, "Only the root class's events and request rules send timeline events.");
           const note = declared(timelineEvents, ownerOf(call), "timeline event").timelineEvent;
           return { code: note.code, kind: "push", value: 0, args: argumentsOf(argOf(call, 0), note.data, captures, "timeline event data") };
         }
@@ -2215,66 +2421,63 @@ export function readDeviceClasses(
         case "U32Field.subtract": return { code, kind: "subtract", ...operand(value, captures) };
         case "U32Field.subtractClamped": return { code, kind: "subtractClamped", ...operand(value, captures) };
         case "U32Field.addClamped": return { code, kind: "addClamped", ...operand(value, captures) };
-        default: fail(call, "Use a u32 field set, add, subtract, subtractClamped or addClamped action, schedule, or cancel.");
+        default: fail(call, "Use a u32 field set, add, subtract, subtractClamped or addClamped action, or a timer's start or cancel.");
       }
     }
 
-    const isBinding = (input: Expr | undefined) => {
-      const kind = callIn(input?.value)?.kind;
-      return kind === "random.capture" || kind === "event.capture" || kind === "neighbor";
-    };
-    // registerEvent(name, [captures], [guard], action, [merge]): the merge, when present, makes the package full.
-    // onEnter and onLeave(name, binding, [guard], action): a neighbor causes them.
-    // tick(name, period, [captures], guard, action, [options]): the runtime makes it every period.
+    /** What the precondition of rule `call` tests. */
+    function guardOf(call: Call): Guard[] {
+      const condition = preconditions.get(call);
+      return condition ? readGuards(argOf(condition, 0)!) : [];
+    }
+
+    // on(event, action): an input of the device adapter. onEnter and onLeave(other, action): a neighbor causes them.
+    // every(period, action, options?): the runtime makes it every period.
+    // on and every: .precondition(guard, merge?); the merge, when present, makes the package full.
     function shape(event: Call, name: string): {
       captures?: Expr; dependency?: Expr; action: Expr; merge?: Expr;
       encounter?: "enter" | "leave"; tick?: { period: Expr; options?: Expr };
       /** A branched event's arm: its conditions, its actions and its place among the event's arms. */
       arm?: { conditions: readonly Condition[]; actions: readonly Expr[]; index: number; node?: Expr };
     } {
-      const args = argsOf(event).slice(1);
       const kind = event.kind;
       // Each arm of a branched action is an event of its own.
       const found = armOf(definition, name);
       const taken = found?.branched.arms[found.index].arm;
-      const arm = found && taken && { ...taken, index: found.index, node: taken.choices.at(-1)?.node };
-      if (kind === "DeviceClass.tick") {
-        const [period, ...rest] = args;
-        const bound = rest.length > 0 && isBinding(rest[0]);
-        const [captures, dependency, action, options] = bound ? rest : [undefined, ...rest];
-        if (!period || rest.length < (bound ? 3 : 2) || rest.length > (bound ? 4 : 3)) {
-          fail(event, "tick requires a name, a period, optional captures, a guard, an action and optional options.");
-        }
-        return { captures, dependency, action: action!, tick: { period, options }, arm };
-      }
+      const last = taken?.choices.at(-1);
+      const arm = found && taken && { ...taken, index: found.index, node: last && argOf(last.call, 0) };
       if (kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") {
         // The call itself stands for its binding (`neighborBinding`); its action is what its callback returned.
         return { action: returnedOf(event), encounter: kind === "DeviceClass.onEnter" ? "enter" : "leave", arm };
       }
-      switch (args.length) {
-        case 1: return { action: args[0], arm };
-        case 2: return isBinding(args[0]) ? { captures: args[0], action: args[1], arm }
-          : { dependency: args[0], action: args[1], arm };
-        case 3: return isBinding(args[0])
-          ? { captures: args[0], dependency: args[1], action: args[2], arm }
-          : { dependency: args[0], action: args[1], merge: args[2], arm };
-        case 4: return { captures: args[0], dependency: args[1], action: args[2], merge: args[3], arm };
-        default: fail(event, "Unsupported event registration.");
+      const condition = preconditions.get(event);
+      const conditions = { dependency: condition && argOf(condition, 0), merge: condition && argOf(condition, 1) };
+      if (kind === "DeviceClass.every") {
+        return { ...conditions, action: argOf(event, 1)!, tick: { period: argOf(event, 0)!, options: argOf(event, 2) }, arm };
       }
+      const captures = callIn(event.args[0], "DeviceClass.input") ? argOf(event, 0) : undefined;
+      return { ...conditions, captures, action: argOf(event, 1)!, arm };
     }
 
     // An event or tick whose action branches with guards or match is an event per arm, as an encounter is;
     // its dependency guards every arm.
     for (const [name, event] of [...events]) {
       const kind = event.kind;
-      if (kind !== "DeviceClass.registerEvent" && kind !== "DeviceClass.tick") continue;
-      const { action } = shape(event, name);
+      if (kind !== "DeviceClass.on" && kind !== "DeviceClass.every") continue;
+      const { action, tick } = shape(event, name);
       const found = arms(action);
       if (!found.some(arm => arm.choices.length)) continue;
       events.delete(name);
-      branch({ owner: definition, call: event, event: name, arms: [] }, name, found, text => text === undefined ? name
-        : kind === "DeviceClass.tick" ? `tick(${name}, ${text})` : `${name}(${text})`, events);
+      branch({ owner: definition, call: event, event: name, arms: [] }, name, found, text => tick ? tickLabel(tick.period, text ?? nodeOf(action).getText())
+        : text === undefined ? name : `${name}(${text})`, events);
       if (events.size > maxEntries) fail(event, `At most ${maxEntries} events are supported, each arm of a guards or match one.`);
+    }
+
+    /** A tick's name, as the build's output shows it: `every(1 s, <the start of its source>)`. */
+    function tickLabel(period: Expr, text: string): string {
+      const ms = literalOf(period);
+      const shown = typeof ms === "number" ? ms % 1000 ? `${ms} ms` : `${ms / 1000} s` : nodeOf(period).getText();
+      return `every(${shown}, ${shorten(text)})`;
     }
 
     // A stable event: one Flag raise or GCounter add of a literal, unguarded; it lowers to a contribution.
@@ -2310,22 +2513,37 @@ export function readDeviceClasses(
     const names = [...events.keys()].sort();
     const shapes = new Map(names.map(name => [name, shape(events.get(name)!, name)]));
     type Dependency = { dependency: Where; guards: Guard[] };
+    /** The neighbor each event binds, its `cls.near`. */
+    const bound = new Map<string, unknown>();
+    /** The `random.capture` each event draws from. */
+    const drawn = new Map<string, Expr>();
     const dependencies = new Map(names.flatMap((name): [string, Dependency][] => {
-      const { dependency, arm } = shapes.get(name)!;
-      if (arm?.conditions.length) {
-        // An arm holds when its event's dependency and its own conditions do.
-        const guards = [...dependency ? readGuards(dependency) : [], ...armGuards(arm)];
-        if (guards.length > maxEntries) fail(events.get(name), `At most ${maxEntries} predicates are supported per arm.`);
-        return [[name, { dependency: dependency ?? events.get(name)!, guards }]];
-      }
-      return dependency ? [[name, { dependency, guards: readGuards(dependency) }]] : [];
+      const { dependency, action, merge, arm, encounter } = shapes.get(name)!;
+      const node: Where = dependency ?? events.get(name)!;
+      // The neighbor a rule uses must be there: that is its first condition, unless it says absent(cls.near).
+      const found: ReturnType<typeof neighborOf> = encounter ? { read: false } : neighborOf([dependency?.value, merge?.value,
+        ...arm ? [...arm.conditions.flatMap(item => [item.node.value, item.subject?.value]), ...arm.actions.map(item => item.value)] : [action.value]]);
+      // An arm holds when its event's dependency and its own conditions do.
+      const written = [...dependency ? readGuards(dependency) : [], ...arm ? armGuards(arm) : []];
+      const absent = written.some(guard => guardKind(guard) === "absent");
+      const timer = callIn(events.get(name)!.args[0], "DeviceClass.timer");
+      // A timer's event is due first of all.
+      const guards = [...timer ? [{ ...timer, kind: "due", args: [] } as Call] : [], ...found.reach && found.read && !absent ? [{ ...callOf(found.reach)!, kind: "present", args: [found.reach] } as Call] : [],
+        ...written];
+      if (guards.length > maxEntries) fail(events.get(name), `At most ${maxEntries} predicates are supported${arm ? " per arm" : " per event"}.`);
+      if (found.reach) bound.set(name, found.reach);
+      if (found.draws) drawn.set(name, { value: found.draws, at: { call: callOf(found.draws)!, path: [] } });
+      return guards.length ? [[name, { dependency: node, guards }]] : [];
     }));
     /** The event an arm's key belongs to, by its registered name: the arms of a scheduled event share its due time. */
     const eventOf = (key: string) => armOf(definition, key)?.branched.event ?? key;
     /** An event's human-facing name: an arm's from its conditions (`branch`), else its key, the name it was given. */
     const labelOf = (key: string) => {
       const found = armOf(definition, key);
-      return found ? found.branched.arms[found.index].label : key;
+      if (found) return found.branched.arms[found.index].label;
+      // A tick is told from others by what it tests, or does.
+      const { tick, dependency, action } = shapes.get(key)!;
+      return tick ? tickLabel(tick.period, nodeOf(dependency ?? action).getText()) : key;
     };
 
     // A scheduled event keeps its pending due game time in a scalar state field of its own, after the declared
@@ -2334,7 +2552,6 @@ export function readDeviceClasses(
     let nextFieldCode = Math.max(0, ...[...game.fields, ...game.targets].map(item => item.fieldCode ?? 0));
     for (const name of names) {
       const uses = (dependencies.get(name)?.guards ?? []).filter((guard): guard is Call => guardKind(guard) === "due");
-      if (uses.length > 1) fail(uses[1], "An event uses due() at most once.");
       if (!uses.length || dueFields.has(eventOf(name))) continue;
       // Field names a designer declares cannot contain "__", so this name never collides with a declared one.
       game.fields.push({
@@ -2352,7 +2569,10 @@ export function readDeviceClasses(
     const eventContext: Context = definition === rootDefinition ? "root" : "event";
     for (const name of names) {
       const event = events.get(name)!;
-      const { captures: capturesNode, action, merge, encounter, tick: tickNode, arm } = shapes.get(name)!;
+      const { captures: inputNode, action, merge, encounter, tick: tickNode, arm } = shapes.get(name)!;
+      const drawNode = drawn.get(name);
+      if (inputNode && drawNode) fail(drawNode, "An event with an input draws from it: put the random.u32 among the input's values.");
+      const capturesNode = inputNode ?? drawNode;
       // An arm acts with the actions on its path, in order.
       const actions = <T>(read: (call: Call) => T, callback: (expression: Expr) => T) => {
         const items = (arm ? arm.actions : [action]).flatMap(item => flatten(item, read, maxElements, callback));
@@ -2386,28 +2606,23 @@ export function readDeviceClasses(
         fullOnly.push({ node: nodeOf(merge), what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
       } else unmerged.push({ node: nodeOf(event), name, game, tick: !!tickNode, encounter: !!encounter });
       // Without captures an event still gets a binding of its own, which holds the physical values it reads.
+      const reach = bound.get(name);
+      if (reach && capturesNode) {
+        fail(callOf(reach), "An event with an input or random draws binds no neighbor: read its neighbors with max, sum or count, or bind one in an event without.");
+      }
       const captures: Binding = encounter ? neighborBinding(event, encounter)
-        : capturesNode ? binding(capturesNode, encounter) : { call: event, slots: new Map() };
+        : reach ? neighborBinding(callOf(reach)!, undefined, reach)
+        : capturesNode ? binding(capturesNode) : { call: event, slots: new Map() };
+      captures.made = true;
       const { guards } = dependencies.get(name) ?? { guards: [] };
       const due = dueFields.get(eventOf(name));
-      if (encounter && due !== undefined) fail(dependency, `Event "${name}" is made when a neighbor enters or leaves; it cannot be scheduled.`);
-      if (tick && due !== undefined) fail(dependency, `Tick "${name}" fires every period; it cannot also be scheduled with due().`);
-      // The device adapter supplies every recorded value but the reads.
-      const adapterWords = [...captures?.slots.values() ?? []]
-        .some(slot => slot.descriptor.payloadWord && !slot.descriptor.observe);
-      if (due !== undefined && adapterWords) {
-        fail(dependency, `Scheduled event "${name}" cannot record inputs: its device submits it without a device adapter.`);
-      }
-      if (tick && adapterWords) {
-        fail(capturesNode, `Tick "${name}" cannot record inputs: the runtime makes it without a device adapter.`);
-      }
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due);
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
       const authored = actions(call => readAction(call, captures, eventContext),
         item => callbackAction(item, captures, eventContext, { starts: encounter !== "leave" }));
       if (authored.filter(item => item.kind === "push").length > 1) {
-        fail(action, `Event "${name}" pushes at most one timeline event.`);
+        fail(action, `Event "${name}" sends at most one timeline event.`);
       }
       // A transaction's start is native: its legs are reserved after the action, so it is no update of the action.
       const starts = authored.filter(item => item.kind === "start");
@@ -2423,8 +2638,8 @@ export function readDeviceClasses(
           game.callbacks![item.code - 1].effects?.some(effect => effect.kind === "start"));
         if (authored.some(item => acts(item) || uses(item) || uses(item.slot) || item.args?.some(uses))) {
           fail(action, authored.some(item => acts(item) && !game.callbacks![item.code - 1].parts.includes("neighbor"))
-            ? `Event "${name}" has a callback whose api may start a transaction with its bound neighbor: its guard must test present(n).`
-            : `Event "${name}" acts on its bound neighbor: its guard must test present(n).`);
+            ? `Event "${name}" has a callback whose api may start a transaction with its bound neighbor: its neighbor must be there, so not with absent().`
+            : `Event "${name}" acts on its bound neighbor, which must be there, so not with absent().`);
         }
       }
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
@@ -2433,7 +2648,7 @@ export function readDeviceClasses(
       const reconcile = merged ? merged.apply : updates;
       const mergeArms = merged?.arms ?? [];
       if (merge) merges.push({ node: nodeOf(merge), name });
-      // Timers, due() and schedule() read the event's recorded game time, the payload word after the inputs; a start
+      // elapsed(), a timer and its start read the event's recorded game time, the payload word after the inputs; a start
       // counts its give-up time from it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(guardKind(guard))) ||
         [...apply, ...reconcile, ...mergeArms.flatMap(item => item.apply)].some(item => item.kind === "schedule") ||
@@ -2469,13 +2684,13 @@ export function readDeviceClasses(
     // The root class's request rules.
     for (const request of requests.filter(item => item.call.owner === definition)) {
       const captures: Binding = {
-        call: request.binding, slots: new Map(request.captures.map(item => [item.name, { list: !!item.list, descriptor: item }])),
+        call: request.call, slots: new Map(request.captures.map(item => [item.name, { list: !!item.list, descriptor: item }])),
+        matches: ref => !!ref.data && callOf(ref.binding) === request.call,
       };
-      const [, , third, fourth] = argsOf(request.call);
-      const guards = fourth ? readGuards(third) : [];
-      const rule = ruleOf(fourth ?? third, guards, captures, "rule", `${request.name}Request`, apply => {
+      const action = argOf(request.rule, 1)!;
+      const rule = ruleOf(action, guardOf(request.rule), captures, "rule", `${request.name}Request`, apply => {
         const pushes = apply.filter(item => item.kind === "push");
-        if (pushes.length > 1) fail(fourth ?? third, `Request "${request.name}" pushes at most one timeline event per rule.`);
+        if (pushes.length > 1) fail(action, `Request "${request.name}" sends at most one timeline event per rule.`);
         return apply;
       });
       (game.requests ??= []).push({
@@ -2493,9 +2708,7 @@ export function readDeviceClasses(
         call: noteCall, slots: new Map(timelineEvent.data.map(item => [item.name, { list: !!item.list, descriptor: item }])),
         matches: ref => !!ref.data && callOf(ref.binding) === noteCall,
       };
-      const [, second, third] = argsOf(call);
-      const guards = third ? readGuards(second) : [];
-      const rule = ruleOf(third ?? second, guards, captures, "reaction", `${timelineEvent.name}Reaction`);
+      const rule = ruleOf(argOf(call, 1)!, guardOf(call), captures, "reaction", `${timelineEvent.name}Reaction`);
       // It reads the game time its device records with the timeline event: to schedule from it, test elapsed(), or give
       // it to a callback's api.
       const timed = ruleArms(rule).some(arm => arm.apply.some(item => item.kind === "schedule") ||
@@ -2552,11 +2765,10 @@ export function readDeviceClasses(
       (game.transactions ??= []).push(part);
     }
 
-    // Events and reactions may schedule a due() event.
+    // Events and reactions may start a timer.
     for (const name of dueFields.keys()) {
       if (!scheduled.has(name)) {
-        fail(dependencies.get(names.find(key => eventOf(key) === name)!)!.dependency,
-          `Event "${name}" uses due() but no event or reaction schedules it.`);
+        fail(callOf(events.get(name)!.args[0])!, `Nothing starts the timer "${name}": no event or reaction has ${name}.start(ms).`);
       }
     }
   }
@@ -2613,7 +2825,7 @@ export function readDeviceClasses(
   }, invariantCalls, invariantsNode);
   oneEncounterPerBinding();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
-  // hold whenever they do. It is reported at its own pair, once.
+  // hold whenever they do. It is reported at its own condition, once.
   const armBindings = branchedEvents.flatMap(branched => {
     const owner = games.find(({ definition }) => definition === branched.owner);
     return owner ? [{ branched, className: owner.game.classInfo!.name, keys: branched.arms.map(arm => arm.key) }] : [];
@@ -2624,17 +2836,16 @@ export function readDeviceClasses(
     const choices: Choice[] = [];
     for (const { arm } of branched.arms) {
       for (const choice of arm.choices) {
-        if (!choices.some(item => item.call === choice.call && item.index === choice.index)) choices.push(choice);
+        if (!choices.some(item => item.call === choice.call)) choices.push(choice);
       }
     }
     for (const choice of choices) {
-      const taking = branched.arms.flatMap((item, index) => item.arm.choices.some(other => other.call === choice.call &&
-        other.index === choice.index) ? [index] : []);
+      const taking = branched.arms.flatMap((item, index) => item.arm.choices.some(other => other.call === choice.call)
+        ? [index] : []);
       const dead = taking.map(index => never.find(item => item.arm === index));
       if (!dead.every(item => item)) continue;
       const covering = [...new Set(dead.flatMap(item => item!.covering))];
-      const what = choice.call.kind === "match" ? "match" : "guards";
-      report(nodeOf(choice.node), unreachableArmCode, `Arm ${choice.index + 1} of this ${what} never runs: the build found no ` +
+      report(nodeOf(argOf(choice.call, 0)), unreachableArmCode, `Arm ${choice.index + 1} of this ${choice.kind} never runs: the build found no ` +
         `state where it holds${covering.length
           ? ` and no earlier arm does (${covering.join("; ")}); only the first arm that holds runs` : ""}.`,
       ts.DiagnosticCategory.Warning);
@@ -2760,15 +2971,46 @@ export function readDeviceClasses(
   }
 }
 
+/** The calls whose value is a neighbor binding: `cls.near` and `cls.near.where(test)`. */
+const reachKinds = new Set(["Reach", "Reach.where"]);
+function reachOf(value: unknown): Call | undefined {
+  const call = callOf(value);
+  return call && reachKinds.has(call.kind) ? call : undefined;
+}
+
+/** What tells one neighbor binding from another: its class, its range and its where. A class alone is met at any range. */
+const reachKey: (value: unknown) => string = (() => {
+  const numbers = new WeakMap<object, number>();
+  let count = 0;
+  const id = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    if (!numbers.has(value)) numbers.set(value, ++count);
+    return numbers.get(value);
+  };
+  const test = (value: unknown): unknown => {
+    const call = callOf(value);
+    const ref = refOf(value);
+    if (ref?.kind === "field") return [id(ref.cls), ref.section, ref.name];
+    return call ? [call.kind, test(call.owner), call.args.map(test)] : id(value);
+  };
+  return (value: unknown): string => {
+    const call = reachOf(value);
+    if (!call) return JSON.stringify([id(value), "far"]);
+    return call.kind === "Reach" ? JSON.stringify([id(call.owner), call.args[0]])
+      : JSON.stringify([reachKey(call.owner), call.args.map(test)]);
+  };
+})();
+
 type FieldRef = Extract<Ref, { kind: "field" }>;
 
 /** The kinds of the calls that make an action. */
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
   "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "DeviceField.set", "DeviceField.clear",
-  "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.push", "Request.send",
-  "DeviceClass.schedule", "DeviceClass.cancel", "Transaction.start", "sequence", "guards", "match", "run"]);
-/** The kinds of the calls that make a predicate or an invariant. */
-const predicateKinds = new Set([...guardKinds, "all", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
+  "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
+  "Timer.start", "Timer.cancel", "Transaction.start", "sequence", "guards", "match", "Arms.when",
+  "Arms.else", "run"]);
+/** The kinds of the calls that make a predicate, an invariant or an aggregate. */
+const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", "Reach.count", "observe.environment", "observe.global", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
   "conserved", "invariant"]);
 
 /**

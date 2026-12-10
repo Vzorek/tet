@@ -89,7 +89,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
         } },
       };
       const code = await readFile(join(out, file), "utf8");
-      const tables: Record<string, Record<string, number[]>> = { state: {}, info: {}, events: {}, environment: {} };
+      const tables: Record<string, Record<string, number[]>> = { state: {}, params: {}, events: {}, environment: {} };
       for (const line of (JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as string).split("\n")) {
         const [part, name, ...entry] = line.split("\t");
         if (tables[part]) tables[part][name] = entry.map(Number);
@@ -99,9 +99,9 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     };
     // Router A, a blue source of one unit every 2 s.
     const a = await load("adapter-source-rg_box.js");
-    a.values.set(a.tables.info.outAmount[0], 1);
-    a.values.set(a.tables.info.duration[0], 2000);
-    a.values.set(a.tables.info.capacity[0], 20);
+    a.values.set(a.tables.params.outAmount[0], 1);
+    a.values.set(a.tables.params.duration[0], 2000);
+    a.values.set(a.tables.params.capacity[0], 20);
     a.values.set(a.tables.state.out[0], 2);
     const view = JSON.parse(a.render(false));
     assert.equal(view.rg_box, 1);
@@ -160,9 +160,9 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     // The sink shows each input's stock against what a run needs, waits for them, and shows the organizer's win,
     // asking for the points cue.
     const sink = await load("adapter-sink-rg_box.js");
-    sink.values.set(sink.tables.info.duration[0], 2000);
+    sink.values.set(sink.tables.params.duration[0], 2000);
     sink.values.set(sink.tables.state.in1[0], 8);
-    sink.values.set(sink.tables.info.in1Amount[0], 2);
+    sink.values.set(sink.tables.params.in1Amount[0], 2);
     sink.values.set(sink.tables.state.stock1[0], 1);
     const waiting = JSON.parse(sink.render(false));
     assert.equal(waiting.title, "A / sink");

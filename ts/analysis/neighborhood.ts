@@ -28,14 +28,14 @@ export interface NeighborhoodPlan {
   warnings: { node?: ts.Node; message: string }[];
 }
 
-/** Class indexes whose neighborhood fields `game` reads, with `observe.neighborhood`, or whose devices it binds. */
+/** Class indexes whose neighborhood fields `game` reads, or whose devices it counts or binds. */
 function heardClasses(game: GameModel): Set<number> {
   const heard = new Set<number>();
   for (const operation of game.operations) {
     for (const capture of operation.captures ?? []) {
       const kind = capture.observe?.kind;
       if (kind === "neighborhoodMax" || kind === "neighborhoodSum") heard.add((capture.observe!.code >>> 16) - 1);
-      if (kind === "neighbor") heard.add(capture.observe!.code);
+      if (kind === "neighbor" || kind === "neighborhoodCount") heard.add(capture.observe!.code);
     }
   }
   return heard;

@@ -48,7 +48,7 @@ class Replay {
             return 0xffffffffu;
         }
 
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0;
         }
     };

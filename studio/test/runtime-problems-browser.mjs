@@ -13,7 +13,7 @@ try {
  project.files['player-generic.ts']=`import { defineAdapter } from "./authoring.js";
 import type { player } from "./game.js";
 defineAdapter<typeof player>(game => ({
- input(event) { return event === "discover" ? game.events.discover() : undefined; },
+ on: { discover: () => game.events.discover() },
  render(paused) { throw new Error("Deliberate render failure"); },
 }));`;
  page.once('dialog',d=>d.accept());

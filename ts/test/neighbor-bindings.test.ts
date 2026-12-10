@@ -21,17 +21,16 @@ const fullCharging = join(here, "../../games/full-charging");
 
 /** A game of a charger and a player around `body`, which may use `charger`, `player` and every authoring name. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, DeviceClass, object, local, neighborhood, environment, event, observe, neighbor, present,
-  absent, all, sequence, seconds, guards, match, any, physical } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-export const charger = new DeviceClass("charger", { state: object({
+  return `import { definePackage, deviceClass, local, neighborhood, environment, event, observe, absent, all, sequence, seconds, guards, match, physical } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+export const charger = deviceClass({ name: "charger", state: {
   open: neighborhood.number({ min: 0, max: 1 }, 1),
   level: neighborhood.number({ min: 0, max: 100 }, 10),
   secret: local.number({ min: 0, max: 5 }, 0),
-}) });
-export const player = new DeviceClass("player", { physical: object({ level: physical.number({ min: 0, max: 9 }) }), state: object({
+} });
+export const player = deviceClass({ name: "player", physical: { level: physical.number({ min: 0, max: 9 }) }, state: {
   charge: local.number({ min: 0, max: 1000 }, 0),
   seen: local.device(),
-}) });
+} });
 ${body}
 export default definePackage({ classes: [charger, player]${options} });
 `;
@@ -78,11 +77,11 @@ const operation = (games: GameModel[], key: string) => player(games).operations.
 
 test("a binding records its id, each value read, and a heard time only when a rule tests it", async () => {
   const { games, errors } = await read(game(`
-const ch = neighbor(charger, { range: "near", where: all(charger.state.open.atLeast(1), charger.state.level.atMost(50)) });
-player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(seconds(3))),
-  sequence(player.state.charge.add(ch.state.level), player.state.seen.set(ch.id)));
-const anyone = neighbor(charger);
-player.registerEvent("look", anyone, absent(anyone), player.state.seen.clear());`));
+const ch = charger.near.where(all(charger.state.open.atLeast(1), charger.state.level.atMost(50)));
+player.on("draw", sequence(player.state.charge.add(ch.state.level), player.state.seen.set(ch.id)))
+  .precondition(all(ch, ch.state.level.heardWithin(seconds(3))));
+const anyone = charger.far;
+player.on("look", player.state.seen.clear()).precondition(absent(anyone));`));
   assert.deepEqual(errors, []);
   const draw = operation(games!, "draw");
   assert.equal(draw.timed, true, "heardWithin reads the event's game time");
@@ -112,8 +111,9 @@ player.registerEvent("look", anyone, absent(anyone), player.state.seen.clear());
 
 test("an aggregate's heard time is one more word, after the reads", async () => {
   const { games, errors } = await read(game(`
-const near = event.capture({ best: observe.neighborhood.max(charger.state.level), n: event.u32(0, 3) });
-player.registerEvent("survey", near, all(near.best.atLeast(1), near.best.heardWithin(10_000)), player.state.charge.set(near.best));`));
+const near = player.input("survey", { best: charger.far.max(charger.state.level), n: event.u32(0, 3) });
+player.on(near, player.state.charge.set(near.best))
+  .precondition(all(near.best.atLeast(1), near.best.heardWithin(10_000)));`));
   assert.deepEqual(errors, []);
   const survey = operation(games!, "survey");
   assert.deepEqual(survey.captures!.map(({ name, payloadWord, observe }) => [name, payloadWord, observe?.kind ?? "input", observe?.of]),
@@ -121,11 +121,64 @@ player.registerEvent("survey", near, all(near.best.atLeast(1), near.best.heardWi
   assert.equal(survey.timed, true);
 });
 
+test("a rule reads an aggregate of the neighbors in a range as a value, which its event records", async () => {
+  const { games, errors } = await read(game(`
+const best = charger.near.max(charger.state.level);
+player.on("value", player.state.charge.set(best))
+  .precondition(all(best.atLeast(player.state.charge), best.atMost(90), best.heardWithin(seconds(10))));
+player.on("where", player.state.charge.add(charger.far.sum(charger.state.level)))
+  .precondition(charger.touch.where(charger.state.open.atLeast(1)).count().atLeast(2));
+player.on("match", match(charger.near.count()).when(1, player.state.charge.set(1)).else(player.state.charge.set(charger.near.count())));
+player.onEnter(charger, (self, dock) => guards().when(dock.state.level.atLeast(charger.near.max(charger.state.level)), self.state.charge.add(1)));
+player.every(seconds(1), player.state.charge.set(0)).precondition(player.near.count().is(0));`));
+  assert.deepEqual(errors, []);
+  const reads = (name: string) => operation(games!, name).captures!.map(({ name: at, payloadWord, min, max, observe }) =>
+    [at, payloadWord, min, max, observe?.kind, observe?.code, observe?.range ?? observe?.of]);
+  const [level, open] = ["level", "open"].map(name =>
+    0x1_0000 + games!.find(item => item.classInfo?.name === "charger")!.fields.find(item => item.name === name)!.fieldCode!);
+  // Once, however often the rule uses it; then the time it was heard.
+  assert.deepEqual(reads("value"), [["near.max(charger.level)", 1, 0, 100, "neighborhoodMax", level, 1],
+    ["near.max(charger.level)__heard", 2, 0, 0xffff_ffff, "heard", 0, 1]]);
+  assert.deepEqual(operation(games!, "where").captures!.map(item => item.observe), [
+    { kind: "neighborhoodCount", code: 0, range: 0, where: [{ code: open, min: 1, max: 0xffff_ffff }] },
+    { kind: "neighborhoodSum", code: level, range: 2 }]);
+  assert.deepEqual(reads("match:0"), [["near.count(charger)", 1, 0, 0xffff, "neighborhoodCount", 0, 1]]);
+  assert.deepEqual(reads("enter_charger").map(item => item[0]), ["id", "state.level", "near.max(charger.level)"]);
+  assert.deepEqual(reads("every~001"), [["near.count(player)", 1, 0, 0xffff, "neighborhoodCount", 1, 1]]);
+
+  const [source, full] = [partialGameSource(player(games!), []), runtimeGameSource(player(games!))];
+  for (const text of [source, full]) assert.match(text, /api\.observe\(\d+, 1, 0, 65535, 9, 0, 0, 0\);\n  api\.where\(\d+, \d+, 1, 4294967295\);/);
+  // Reading a class makes the reader listen to it, and the class advertise; counting it does too.
+  assert.deepEqual(neighborhoodPlan(games!, () => true).classes.map(item => item.listens.map(listen => listen.classIndex)), [[], [0, 1]]);
+});
+
+test("a class's neighbors are read only where a device's event records them", async () => {
+  const errors = async (body: string) => (await read(game(body))).errors.join("\n");
+  const near = "charger.near.max(charger.state.level)";
+  assert.match(await errors(`player.on("e", player.state.charge.set(1)).precondition(charger.near.max(player.state.charge).atLeast(1));`), /not assignable/);
+  assert.match(await errors(`player.on("e", player.state.charge.set(1)).precondition(charger.near.max(charger.state.secret as any).atLeast(1));`),
+    /max reads a neighborhood field of class "charger", which its devices advertise/);
+  assert.match(await errors(`player.on("e", player.state.charge.set(1)).precondition(player.near.max(charger.state.level).atLeast(1));`),
+    /max reads a neighborhood field of class "player"/);
+  const reaction = await read(game(`const root = deviceClass({ name: "root", singleton: true, state: { n: local.number({ min: 0, max: 9 }, 0) } });
+const won = root.timelineEvent("won", {});
+root.on("win", [root.state.n.set(1), won.send({})]).precondition(root.state.n.atMost(0));
+player.on(won, player.state.charge.set(${near}));`).replace("classes: [charger", "classes: [root, charger"));
+  assert.match(reaction.errors.join("\n"), /Only a device's events and ticks read other devices/);
+  // Beside those its input names, which are all a callback gets.
+  const named = await read(game(`
+player.on(player.input("e", { best: ${near} }), run(({ local, inputs }) => { local.charge = inputs.best; }))
+  .precondition(charger.far.count().atLeast(1));`).replace("guards, match", "run, guards, match"));
+  assert.deepEqual(named.errors, []);
+  assert.deepEqual(operation(named.games!, "e").captures!.map(item => item.name), ["best", "far.count(charger)"]);
+  assert.deepEqual(player(named.games!).callbacks![0].captures.map(item => item.name), ["inputs.best"]);
+});
+
 test("onEnter and onLeave: bound to the neighbor that came or went, never made by the device adapter", async () => {
   // The callback names the parties: the build calls it once, with recording handles.
   const { games, errors } = await read(game(`
 player.onEnter(charger.touch, (self, dock) => self.state.seen.set(dock.id));
-player.onLeave(charger.touch, self => guards([self.state.charge.atMost(999), self.state.charge.add(1)]));`));
+player.onLeave(charger.touch, self => guards().when(self.state.charge.atMost(999), self.state.charge.add(1)));`));
   assert.deepEqual(errors, []);
   // Named for the bound class; a lone arm by it alone.
   const arrive = operation(games!, "enter_charger");
@@ -151,13 +204,14 @@ test("onLeave sees only the neighbor's id: a read of its fields is refused, a ra
   // Its callback's neighbor has only an id; the class it stands for is refused as a read.
   assert.match((await radio(`player.onLeave(charger, (self, dock) => self.state.charge.add(dock.state.level));`)).errors
     .join("\n"), /Property 'state' does not exist on type 'Left'/, "in its callback");
-  refused(await radio(`player.onLeave(charger, self => guards([self.state.charge.atLeast(charger.state.level),
-  self.state.charge.add(1)]));`), "in its guard");
+  refused(await radio(`player.onLeave(charger, self => guards().when(self.state.charge.atLeast(charger.state.level),
+  self.state.charge.add(1)));`), "in its guard");
   refused(await radio(`player.onLeave(charger, self => self.state.charge.add(charger.state.level));`), "in its action");
   assert.deepEqual((await radio(`player.onLeave(charger, (self, dock) => self.state.seen.set(dock.id));
 player.onEnter(charger, (self, dock) => self.state.charge.add(dock.state.level));`)).errors, [], "its id, and onEnter's reads");
-  refused(await read(game(`export const card = new DeviceClass("card", { state: object({
-  level: neighborhood.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  refused(await read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  level: neighborhood.number({ min: 0, max: 9 }, 0) } });
+charger.onEnter(card, () => []);
 charger.onLeave(card, self => self.state.level.set(card.state.level));`)
     .replace("classes: [charger, player]", "classes: [card, charger, player]")), "a card guest's");
   // Its where decides when it fires: a neighbor leaves when it goes out of it, so where stays allowed.
@@ -173,23 +227,35 @@ player.onLeave(charger, () => sale.start(charger));`, `, root: "partial"`));
 });
 
 test("the build refuses what a binding cannot mean", async () => {
-  assert.match(await refused(`const ch = neighbor(charger);
-player.registerEvent("draw", ch, player.state.charge.add(ch.state.level));`), /Event "draw" acts on its bound neighbor: its guard must test present\(n\)/);
-  assert.match(await refused(`const ch = neighbor(charger);
-player.registerEvent("draw", ch, present(ch), player.state.charge.add(ch.state.secret));`), /Property 'secret' does not exist on type '\{ readonly open: NeighborhoodValue; readonly level: NeighborhoodValue; \}'/,
+  assert.match(await refused(`const ch = charger.far;
+player.on("draw", player.state.charge.add(ch.state.level)).precondition(absent(ch));`), /Event "draw" acts on its bound neighbor, which must be there, so not with absent\(\)/);
+  assert.match(await refused(`const ch = charger.far;
+player.on("draw", player.state.charge.add(ch.state.secret)).precondition(ch);`), /Property 'secret' does not exist on type '\{ readonly open: NeighborhoodValue; readonly level: NeighborhoodValue; \}'/,
     "a bound neighbor's state holds only what it advertises");
-  assert.match(await refused(`const ch = neighbor(charger, { range: "close" });
-player.registerEvent("draw", ch, present(ch), player.state.charge.add(1));`), /Type '"close"' is not assignable/);
-  assert.match(await refused(`const ch = neighbor(charger, { where: player.state.charge.atLeast(1) });
-player.registerEvent("draw", ch, present(ch), player.state.charge.add(1));`), /where tests neighborhood fields of class "charger"/);
-  assert.match(await refused(`const ch = neighbor(charger);
-const other = neighbor(charger);
-player.registerEvent("draw", ch, present(other), player.state.charge.add(1));`), /present\(\) tests the neighbor binding registered on this event/);
-  assert.match(await refused(`const ch = event.capture({ n: event.u32(0, 1) });
+  assert.match(await refused(`const ch = charger.close;
+player.on("draw", player.state.charge.add(1)).precondition(ch);`), /Property 'close' does not exist/);
+  assert.match(await refused(`const ch = charger.far.where(player.state.charge.atLeast(1));
+player.on("draw", player.state.charge.add(1)).precondition(ch);`), /where tests neighborhood fields of class "charger"/);
+  assert.match(await refused(`const ch = charger.far;
+const other = charger.near;
+player.on("draw", player.state.charge.add(other.state.level)).precondition(ch);`), /A rule binds one neighbor/);
+  // Naming the same reach again names the same neighbor; using one, anywhere in the rule, is a condition that it is there.
+  const spelled = async (body: string) => {
+    const { games, errors } = await read(game(body));
+    assert.deepEqual(errors, []);
+    const { apply, captures, predicates } = operation(games!, "draw");
+    return JSON.stringify({ apply, captures, predicates });
+  };
+  assert.equal(await spelled(`player.on("draw", player.state.charge.add(charger.near.where(charger.state.open.atLeast(1)).state.level))
+    .precondition(charger.near.where(charger.state.open.atLeast(1)));`),
+    await spelled(`const ch = charger.near.where(charger.state.open.atLeast(1)); player.on("draw", player.state.charge.add(ch.state.level));`));
+  assert.match(await refused(`const peer = player.input("draw", { n: event.u32(0, 1) });
+player.on(peer, player.state.charge.add(1)).precondition(charger.near);`), /binds no neighbor/);
+  assert.match(await refused(`const ch = player.input("buy", { n: event.u32(0, 1) });
 player.onEnter(ch, self => self.state.charge.add(1));`), /not assignable to parameter of type/);
   // An encounter meets a class, never a neighbor binding, and its callback is a function, which the build calls once:
   // a block body that returns the action is the same event as an expression body.
-  assert.match(await refused(`player.onEnter(neighbor(charger) as any, self => self.state.charge.add(1));`),
+  assert.match(await refused(`player.onEnter("charger" as any, self => self.state.charge.add(1));`),
     /Give onEnter the device class it meets/);
   assert.match(await refused(`player.onEnter(charger, player.state.charge.add(1) as any);`),
     /Give onEnter a function \(self, other\) => action that returns the action, or a JS callback/);
@@ -199,47 +265,45 @@ player.onEnter(ch, self => self.state.charge.add(1));`), /not assignable to para
   // Only the actions: an operation's source nodes hold whole programs.
   assert.deepEqual(operation(block.games!, "enter_charger").apply, operation(expression.games!, "enter_charger").apply);
   // A heard time needs a neighborhood read: an LVar or an input has none.
-  assert.match(await refused(`const c = event.capture({ n: event.u32(0, 3) });
-player.registerEvent("x", c, c.n.heardWithin(1000), player.state.charge.add(1));`), /Property 'heardWithin' does not exist/);
+  assert.match(await refused(`const c = player.input("x", { n: event.u32(0, 3) });
+player.on("x", player.state.charge.add(1)).precondition(c.n.heardWithin(1000));`), /Property 'heardWithin' does not exist/);
 });
 
 test("a guest class's onEnter binds its host; it has no onLeave, and binds and is bound only in a visit", async () => {
-  const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
-${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
+  const guest = (body: string) => game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 9 }, 0) } });
+${body.includes("onEnter(") ? "" : "card.onEnter(charger, () => []);\n"}${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
   const errors = async (body: string) => (await read(guest(body))).errors.join("\n");
   // The card decides what a visit does: its onEnter binds its host and reads its neighborhood
   // fields; it has no onLeave.
-  const entered = await read(guest(`card.onEnter(charger, (self, host) => guards([self.state.n.atMost(8),
-  self.state.n.set(host.state.level)]));`));
+  const entered = await read(guest(`card.onEnter(charger, (self, host) => guards().when(self.state.n.atMost(8),
+  self.state.n.set(host.state.level)));`));
   assert.deepEqual(entered.errors, []);
   const came = entered.games!.find(item => item.classInfo?.name === "card")!.operations.find(item => item.key === "enter_charger")!;
   assert.equal(came.encounter, "enter");
   assert.match(await errors(`card.onLeave(charger, self => self.state.n.set(1));`), /A guest class has no onLeave/);
-  assert.match(await errors(`card.onEnter(player, self => self.state.n.set(1));`), /it binds only its host/);
   // One owner per relationship: a card's onEnter and its host's onEnter for the card cannot both bind.
   assert.match(await errors(`card.onEnter(charger, self => self.state.n.set(1));
 charger.onEnter(card, self => self.state.open.set(1));`), /both bind each other/);
   assert.deepEqual(await errors(`charger.onEnter(card, self => self.state.open.set(1));
 charger.onLeave(card, self => self.state.open.set(0));`), "");
   // A guest's event reads its host's neighborhood values, but a visit binds the host: no where.
-  assert.deepEqual(await errors(`const host = neighbor(charger);
-card.registerEvent("came", host, present(host), card.state.n.set(host.state.open));`), "");
-  assert.match(await errors(`const host = neighbor(charger, { where: charger.state.open.atLeast(1) });
-card.registerEvent("came", host, present(host), card.state.n.set(1));`), /binding has no where/);
-  assert.match(await errors(`const p = neighbor(player);
-card.registerEvent("came", p, present(p), card.state.n.set(1));`), /it binds only its host/);
-  assert.match(await errors(`const c = neighbor(card);
-player.registerEvent("x", c, present(c), player.state.charge.add(1));`), /a guest class is bound only by its host's onEnter/);
-  assert.match(await errors(`player.onEnter(card, self => self.state.charge.add(1));`), /bound only by its host's/);
+  assert.deepEqual(await errors(`const host = charger.far;
+card.on("came", card.state.n.set(host.state.open)).precondition(host);`), "");
+  assert.match(await errors(`const host = charger.far.where(charger.state.open.atLeast(1));
+card.on("came", card.state.n.set(1)).precondition(host);`), /binding has no where/);
+  assert.match(await errors(`const p = player.far;
+card.on("came", card.state.n.set(1)).precondition(p);`), /it binds only its host/);
+  assert.match(await errors(`const c = card.far;
+player.on("c", player.state.charge.add(1)).precondition(c);`), /a guest class is bound only by its host's onEnter/);
 });
 
 test("the build advertises a neighborhood field only where it is read: over the radio, to guests only, or nowhere", async () => {
   // The player reads
   // open over the radio, in a where; a card reads level in a visit, from its
   // host's own state; nobody reads late.
-  const { games, errors } = await read(game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 100 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const { games, errors } = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 100 }, 0) } });
 card.onEnter(charger, (self, host) => self.state.n.set(host.state.level));
 player.onEnter(charger.far.where(charger.state.open.atLeast(1)), (self, open) => self.state.seen.set(open.id));`).replace("classes: [charger, player]", "classes: [card, charger, player]")
     .replace("secret: local.number({ min: 0, max: 5 }, 0),", "secret: local.number({ min: 0, max: 5 }, 0),\n  late: neighborhood.number({ min: 0, max: 5 }, 0),"));
@@ -257,8 +321,8 @@ player.onEnter(charger.far.where(charger.state.open.atLeast(1)), (self, open) =>
   assert.deepEqual(words.filter(word => word === 2).length, 1);
 
   // A host reads a guest's fields from the card in a visit: a guest's fields are never advertised.
-  const hosted = await read(game(`export const card = new DeviceClass("card", { state: object({
-  shown: neighborhood.number({ min: 0, max: 1 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const hosted = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  shown: neighborhood.number({ min: 0, max: 1 }, 0) } });
 charger.onEnter(card, (self, c) => self.state.open.set(c.state.shown));`).replace("classes: [charger, player]", "classes: [card, charger, player]"));
   assert.deepEqual(hosted.errors, []);
   assert.equal(hosted.games!.find(item => item.classInfo?.name === "card")!.fields[0].advertised, false);
@@ -268,13 +332,12 @@ test("an encounter branches with guards and match: each arm an event, ranked in 
   // That the
   // runtime runs the first arm that holds is tested natively
   // (partial_neighbor_tests, node_loading_tests, routing_game_schwi_tests); here, what the build makes of the arms.
-  const guest = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 9 }, 0), m: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const guest = (body: string) => game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 9 }, 0), m: local.number({ min: 0, max: 9 }, 0) } });
 ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
-  const { games, errors, warnings } = await read(guest(`card.onEnter(charger, (self, host) => guards(
-  [self.state.n.atLeast(5), self.state.n.set(1)],
-  [any, [self.state.n.add(1), match(self.state.n, [host.state.level, self.state.n.set(3)], [any, []])]],
-));`));
+  const { games, errors, warnings } = await read(guest(`card.onEnter(charger, (self, host) => guards()
+  .when(self.state.n.atLeast(5), self.state.n.set(1))
+  .else([self.state.n.add(1), match(self.state.n).when(host.state.level, self.state.n.set(3)).else([])]));`));
   assert.deepEqual([errors, warnings], [[], []]);
   const card = games!.find(item => item.classInfo?.name === "card")!;
   // Arms by their index path: guard 0, then guard 1's match arms 0 and 1; codes follow keys, ranks the order. The
@@ -283,7 +346,7 @@ ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player
   assert.deepEqual(card.operations.map(item => [item.key, item.name, item.arm]), [
     ["enter_charger:0", "enter(charger, self.state.n.atLeast(5))", 0],
     ["enter_charger:1.0", "enter(charger, self.state.n is host.state.level)", 1],
-    ["enter_charger:1.1", "enter(charger, any)", 2]]);
+    ["enter_charger:1.1", "enter(charger, else)", 2]]);
   const ranks = [...partialGameSource(card, []).matchAll(/api\.encounter\((\d+), 1, (\d+)\)/g)]
     .map(match => [Number(match[1]), Number(match[2])]);
   assert.deepEqual(ranks, [[1, 0], [2, 1], [3, 2]]);
@@ -296,18 +359,18 @@ ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player
   assert.deepEqual(card.operations.map(item => item.apply.map(action => action.kind)), [["set"], ["add", "set"], ["add"]]);
 
   // A long condition's name is cut at 48 characters; names may repeat.
-  const long = await read(guest(`card.onEnter(charger, (self, host) => guards(
-  [all(self.state.n.atLeast(1), self.state.m.atLeast(1), self.state.n.atMost(8)), self.state.n.set(1)],
-  [all(self.state.n.atLeast(1), self.state.m.atLeast(1), self.state.n.atMost(7)), self.state.n.set(2)]));`));
+  const long = await read(guest(`card.onEnter(charger, (self, host) => guards()
+  .when(all(self.state.n.atLeast(1), self.state.m.atLeast(1), self.state.n.atMost(8)), self.state.n.set(1))
+  .when(all(self.state.n.atLeast(1), self.state.m.atLeast(1), self.state.n.atMost(7)), self.state.n.set(2)));`));
   assert.deepEqual(long.games!.find(item => item.classInfo?.name === "card")!.operations.map(item => item.name), [
     "enter(charger, all(self.state.n.atLeast(1), self.state.m.atLeas…)",
     "enter(charger, all(self.state.n.atLeast(1), self.state.m.atLeas…)"]);
 
   // Arms nest: guards in a guards arm, and a sequence of two branches is every pair of their arms.
   const nested = await read(guest(`card.onEnter(charger, self => [
-  guards([self.state.n.atLeast(5), guards([self.state.m.atLeast(1), self.state.m.set(0)], [any, self.state.m.set(1)])],
-    [any, []]),
-  match(self.state.m, [1, self.state.n.set(1)], [any, self.state.n.set(2)]),
+  guards().when(self.state.n.atLeast(5), guards().when(self.state.m.atLeast(1), self.state.m.set(0)).else(self.state.m.set(1)))
+    .else([]),
+  match(self.state.m).when(1, self.state.n.set(1)).else(self.state.n.set(2)),
 ]);`));
   assert.deepEqual(nested.errors, []);
   assert.deepEqual(nested.games!.find(item => item.classInfo?.name === "card")!.operations
@@ -317,14 +380,14 @@ ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player
 
   // Beside other steps, a guards that holds no arm does nothing and its siblings still run: an implicit empty arm.
   const beside = await read(guest(`card.onEnter(charger, self => [self.state.m.add(1),
-  guards([self.state.n.atLeast(5), self.state.n.set(1)])]);`));
+  guards().when(self.state.n.atLeast(5), self.state.n.set(1))]);`));
   assert.deepEqual(beside.errors, []);
   assert.deepEqual(beside.games!.find(item => item.classInfo?.name === "card")!.operations
     .map(item => [item.key, item.predicates?.length ?? (item.predicate ? 1 : 0), item.apply.map(action => action.kind)]),
   [["enter_charger:0", 1, ["add", "set"]], ["enter_charger:_", 0, ["add"]]]);
   // As the whole action of an arm, it makes that arm not hold, and the next is tried.
-  const through = await read(guest(`card.onEnter(charger, self => match(self.state.n,
-  [1, guards([self.state.m.atLeast(1), self.state.m.set(0)])], [any, self.state.m.set(5)]));`));
+  const through = await read(guest(`card.onEnter(charger, self => match(self.state.n)
+  .when(1, guards().when(self.state.m.atLeast(1), self.state.m.set(0))).else(self.state.m.set(5)));`));
   assert.deepEqual(through.games!.find(item => item.classInfo?.name === "card")!.operations
     .map(item => [item.key, item.predicates?.length ?? (item.predicate ? 1 : 0)]),
   [["enter_charger:0.0", 2], ["enter_charger:1", 0]]);
@@ -338,12 +401,24 @@ ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player
   assert.deepEqual(await plain("[self.state.n.add(1), [self.state.m.set(self.state.n)]]"),
     await plain("sequence(self.state.n.add(1), self.state.m.set(self.state.n))"));
 
-  // `any` is the catch-all of guards too; "default" is gone.
-  assert.match((await read(guest(`card.onEnter(charger, self => guards([self.state.n.atLeast(1), self.state.n.set(1)],
-  ["default" as any, self.state.n.set(2)]));`))).errors.join("\n"), /guards' catch-all is any/);
+  // `else` ends the chain, for the types and, past them, for the build; a chain has an arm.
+  const one = "guards().when(self.state.n.atLeast(1), self.state.n.set(1))";
+  for (const [chain, message] of [[`(${one}.else([]) as any).when(self.state.n.atLeast(2), [])`, /else is the last arm of guards/],
+    [`(match(self.state.n).else([]) as any).else([])`, /else is the last arm of match/], ["guards()", /guards takes at least one arm/],
+    ["match(self.state.n)", /match takes at least one arm/]] as const) {
+    assert.match((await read(guest(`card.onEnter(charger, self => ${chain});`))).errors.join("\n"), message);
+    assert.match((await read(guest(`card.onEnter(charger, self => ${one}.else([]).when(self.state.n.atLeast(2), []));`)))
+      .errors.join("\n"), /Property 'when' does not exist on type 'Branch</);
+  }
+  // Each call makes a chain of its own: the one it extends stays as it was, and one nothing uses is refused.
+  const shared = await read(guest(`const low = (self: typeof card) => guards().when(self.state.n.atMost(1), self.state.n.set(1));
+card.onEnter(charger, self => low(self).else(self.state.n.set(2)));`));
+  assert.deepEqual([shared.errors, shared.games!.find(item => item.classInfo?.name === "card")!.operations.length], [[], 2]);
+  assert.match((await read(guest(`card.onEnter(charger, self => { const chain = ${one}; chain.else([]); return chain; });`)))
+    .errors.join("\n"), /This action is not part of any event/);
   // A resident's encounter branches as a guest's does.
-  assert.deepEqual((await read(game(`player.onEnter(charger, (self, dock) => match(self.state.charge,
-  [dock.state.level, self.state.charge.set(0)], [any, self.state.charge.add(1)]));`))).errors, []);
+  assert.deepEqual((await read(game(`player.onEnter(charger, (self, dock) => match(self.state.charge)
+  .when(dock.state.level, self.state.charge.set(0)).else(self.state.charge.add(1)));`))).errors, []);
 });
 
 test("one onEnter and one onLeave per binding, as the runtime groups their arms", async () => {
@@ -355,20 +430,21 @@ player.onEnter(charger.far, self => self.state.charge.add(2));`), one);
   assert.match(await refused(`player.onEnter(charger.near.where(charger.state.open.atLeast(1)), self => self.state.charge.add(1));
 player.onEnter(charger.near.where(charger.state.open.atLeast( 1 )), self => self.state.charge.add(2));`), one);
   // Two ranges are two bindings, and their arms' keys do not collide (review finding 8).
-  const two = await read(game(`player.onEnter(charger.near, self => guards([self.state.charge.atMost(1), self.state.charge.add(1)],
-  [self.state.charge.atMost(2), self.state.charge.add(2)], [self.state.charge.atMost(3), match(self.state.charge,
-    [1, self.state.charge.add(3)], [any, self.state.charge.add(4)])]));
-player.onEnter(charger.far, self => guards([self.state.charge.atMost(1), self.state.charge.add(1)], [any, []]));`));
+  const two = await read(game(`player.onEnter(charger.near, self => guards().when(self.state.charge.atMost(1), self.state.charge.add(1))
+  .when(self.state.charge.atMost(2), self.state.charge.add(2)).when(self.state.charge.atMost(3), match(self.state.charge)
+    .when(1, self.state.charge.add(3)).else(self.state.charge.add(4))));
+player.onEnter(charger.far, self => guards().when(self.state.charge.atMost(1), self.state.charge.add(1)).else([]));`));
   assert.deepEqual(two.errors, []);
   assert.deepEqual(player(two.games!).operations.map(item => item.key), ["enter_charger:0", "enter_charger:1",
     "enter_charger:2.0", "enter_charger:2.1", "enter_charger~2:0", "enter_charger~2:1"]);
   // A visit is bound by its class alone, on either side.
-  const card = (body: string) => game(`export const card = new DeviceClass("card", { state: object({
-  n: local.number({ min: 0, max: 9 }, 0) }) }, { guest: { hosts: ["charger"] } });
+  const card = (body: string) => game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: local.number({ min: 0, max: 9 }, 0) } });
 ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player]");
   assert.match((await read(card(`card.onEnter(charger, self => self.state.n.set(1));
 card.onEnter(charger.near, self => self.state.n.set(2));`))).errors.join("\n"), /a visit's binding is its class alone/);
-  assert.match((await read(card(`charger.onLeave(card, self => self.state.open.set(1));
+  assert.match((await read(card(`charger.onEnter(card, () => []);
+charger.onLeave(card, self => self.state.open.set(1));
 charger.onLeave(card.touch, self => self.state.open.set(0));`))).errors.join("\n"), /A class has one onLeave per binding/);
 });
 
@@ -389,14 +465,14 @@ const sale = transaction("sale", { initiator: player, responder: charger, onPart
 sale.move(player.state.charge, charger.state.secret, 1);
 `;
   assert.match(await refused(`${sale}player.onEnter(player, self => sale.start(self as any));`, `, root: "partial"`),
-    /start takes the neighbor binding registered on this event/);
+    /start takes the neighbor this event binds/);
 });
 
 test("an encounter's guard tests its neighbor's values, whether by the callback's parameter or a class meeting its own", async () => {
   // The class met stands for the neighbor: its field's atLeast is a recorded read's, and it is heard at a time.
-  const { games, errors } = await read(game(`player.onEnter(charger, (self, dock) => guards(
-  [all(dock.state.level.atLeast(5), dock.state.level.heardWithin(seconds(3))), self.state.charge.add(dock.state.level)]));
-charger.onEnter(charger, (self, other) => guards([other.state.level.atLeast(5), self.state.level.set(other.state.level)]));`));
+  const { games, errors } = await read(game(`player.onEnter(charger, (self, dock) => guards()
+  .when(all(dock.state.level.atLeast(5), dock.state.level.heardWithin(seconds(3))), self.state.charge.add(dock.state.level)));
+charger.onEnter(charger, (self, other) => guards().when(other.state.level.atLeast(5), self.state.level.set(other.state.level)));`));
   assert.deepEqual(errors, []);
   const met = operation(games!, "enter_charger");
   assert.equal(met.timed, true);
@@ -407,22 +483,23 @@ charger.onEnter(charger, (self, other) => guards([other.state.level.atLeast(5), 
   assert.equal(own.apply[0].capture, 2, "the neighbor's level, not this charger's");
 });
 
-test("guards and match branch any event's action: a registered event and a tick are an event per arm", async () => {
+test("guards and match branch any event's action: an input's event and a tick are an event per arm", async () => {
   // Not in onEnter and onLeave only.
-  const { games, errors } = await read(game(`player.registerEvent("fill", player.state.charge.atMost(900), guards(
-  [player.state.charge.atMost(1), player.state.charge.add(1)], [any, player.state.charge.add(2)]));
-player.tick("drip", 1000, player.state.charge.atMost(999), match(player.state.charge, [5, player.state.charge.set(0)],
-  [any, player.state.charge.add(1)]));
-player.registerEvent("plain", player.state.charge.add(3));`, `, root: "partial"`));
+  const { games, errors } = await read(game(`player.on("fill", guards()
+  .when(player.state.charge.atMost(1), player.state.charge.add(1)).else(player.state.charge.add(2)))
+    .precondition(player.state.charge.atMost(900));
+player.every(1000, match(player.state.charge).when(5, player.state.charge.set(0)).else(player.state.charge.add(1)))
+  .precondition(player.state.charge.atMost(999));
+player.on("plain", player.state.charge.add(3));`, `, root: "partial"`));
   assert.deepEqual(errors, []);
   const ops = player(games!).operations;
   // Each arm guarded by the event's dependency and its own conditions, and chained to the next arm in order.
   assert.deepEqual(ops.map(item => [item.key, item.name, item.event, item.next, item.predicates?.length ??
     (item.predicate ? 1 : 0), !!item.tick]), [
-    ["drip:0", "tick(drip, player.state.charge is 5)", "drip", 2, 2, true],
-    ["drip:1", "tick(drip, any)", "drip", undefined, 1, true],
+    ["every~001:0", "every(1 s, player.state.charge is 5)", "every~001", 2, 2, true],
+    ["every~001:1", "every(1 s, else)", "every~001", undefined, 1, true],
     ["fill:0", "fill(player.state.charge.atMost(1))", "fill", 4, 2, false],
-    ["fill:1", "fill(any)", "fill", undefined, 1, false],
+    ["fill:1", "fill(else)", "fill", undefined, 1, false],
     ["plain", "plain", undefined, undefined, 0, false]]);
   const source = partialGameSource(player(games!), []);
   assert.match(source, /api\.arm\(1, 2\);[\s\S]*api\.arm\(3, 4\);/);
@@ -431,26 +508,29 @@ player.registerEvent("plain", player.state.charge.add(3));`, `, root: "partial"`
 
 test("guards and match branch a reaction, a request rule and a transaction's rules as an event's action", async () => {
   // An action is allowed wherever one is.
-  const root = (body: string) => `import { definePackage, DeviceClass, object, local, neighborhood, event, neighbor, present, any, due,
+  const root = (body: string) => `import { definePackage, deviceClass, local, neighborhood, event,
   guards, match, elapsed, sequence, transaction, seconds } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-export const base = new DeviceClass("base", { state: object({ n: local.number({ min: 0, max: 9 }, 0) }) }, { singleton: true });
-const what = event.capture({ n: event.u32(0, 9) });
+export const base = deviceClass({ name: "base", singleton: true, state: { n: local.number({ min: 0, max: 9 }, 0) } });
 export const told = base.timelineEvent("told", { n: event.u32(0, 9) });
-export const player = new DeviceClass("player", { state: object({ charge: local.number({ min: 0, max: 99 }, 0), due: local.Flag() }) });
-export const charger = new DeviceClass("charger", { state: object({ stock: local.number({ min: 0, max: 99 }, 50) }) });
-export const ask = base.request("ask", what, base.state.n.atMost(8), match(base.state.n,
-  [what.n, sequence(base.state.n.add(1), told.push({ n: what.n }))], [any, base.state.n.set(what.n)]));
-player.on(told, player.state.charge.atMost(90), guards([elapsed(5000), player.state.charge.add(told.data.n)],
-  [any, player.schedule("later", 1000)]));
-player.registerEvent("later", due(), player.state.charge.set(0));
-player.registerEvent("ask", ask.send({ n: 1 }));
+export const player = deviceClass({ name: "player", state: { charge: local.number({ min: 0, max: 99 }, 0), due: local.Flag() } });
+export const charger = deviceClass({ name: "charger", state: { stock: local.number({ min: 0, max: 99 }, 50) } });
+export const ask = base.request("ask", { n: event.u32(0, 9) });
+base.on(ask, match(base.state.n)
+  .when(ask.data.n, sequence(base.state.n.add(1), told.send({ n: ask.data.n }))).else(base.state.n.set(ask.data.n)))
+  .precondition(base.state.n.atMost(8));
+const later = player.timer("later");
+player.on(told, guards().when(elapsed(5000), player.state.charge.add(told.data.n))
+  .else(later.start(1000)))
+  .precondition(player.state.charge.atMost(90));
+player.on(later, player.state.charge.set(0));
+player.on("ask", ask.send({ n: 1 }));
 export const sale = transaction("sale", { initiator: player, responder: charger, onPart: "loss", giveUpAfter: seconds(9), data: {} });
 sale.move(charger.state.stock, player.state.charge, 1);
-sale.respond(charger.state.stock.atLeast(5), guards([charger.state.stock.atLeast(20), charger.state.stock.subtract(1)],
-  [any, charger.state.stock.add(1)]));
-sale.onSettled(match(player.state.charge, [9, sequence(player.state.charge.set(1), player.cancel("later"))], [any, player.state.charge.add(1)]));
-const ch = neighbor(charger);
-player.registerEvent("buy", ch, present(ch), sale.start(ch, {}));
+sale.respond(charger.state.stock.atLeast(5), guards().when(charger.state.stock.atLeast(20), charger.state.stock.subtract(1))
+  .else(charger.state.stock.add(1)));
+sale.onSettled(match(player.state.charge).when(9, sequence(player.state.charge.set(1), later.cancel())).else(player.state.charge.add(1)));
+const ch = charger.far;
+player.on("buy", sale.start(ch, {}));
 ${body}
 export default definePackage({ classes: [base, player, charger], root: "partial" });
 `;
@@ -477,15 +557,16 @@ export default definePackage({ classes: [base, player, charger], root: "partial"
 
   // What a rule's record does not hold stays refused, with the reason.
   const problem = async (body: string) => (await read(root(body))).errors.join("\n");
-  assert.match(await problem(`sale.onFailed(player.schedule("later", 1000));`), /no game time/);
-  assert.match(await problem(`sale.onFailed(guards([elapsed(5000), player.state.charge.add(1)]));`), /no game time/);
-  assert.match(await problem(`player.on(told, guards([any, player.state.charge.add(1)]));`), /already|one reaction|twice/);
+  assert.match(await problem(`sale.onFailed(later.start(1000));`), /no game time/);
+  assert.match(await problem(`sale.onFailed(guards().when(elapsed(5000), player.state.charge.add(1)));`), /no game time/);
+  assert.match(await problem(`player.on(told, guards().else(player.state.charge.add(1)));`), /already|one reaction|twice/);
 });
 
 test("a merge action may branch, beside an event's own arms or not", async () => {
-  const { games, errors } = await read(game(`player.registerEvent("fill", player.state.charge.atMost(1), guards(
-  [player.state.charge.atLeast(1), player.state.charge.add(1)], [any, player.state.charge.add(2)]),
-  match(player.state.charge, [5, player.state.charge.add(3)], [any, player.state.charge.subtract(1)]));`,
+  const { games, errors } = await read(game(`player.on("fill",
+  guards()
+  .when(player.state.charge.atLeast(1), player.state.charge.add(1)).else(player.state.charge.add(2)))
+    .precondition(player.state.charge.atMost(1), match(player.state.charge).when(5, player.state.charge.add(3)).else(player.state.charge.subtract(1)));`,
   `, root: "full", remoteReconciliation: "always"`));
   assert.deepEqual(errors, []);
   const ops = player(games!).operations;
@@ -495,84 +576,83 @@ test("a merge action may branch, beside an event's own arms or not", async () =>
 });
 
 test("a physical value is tested with is and match, in an event's recorded reads", async () => {
-  const { games, errors } = await read(game(`player.registerEvent("fill", player.physical.level.is(4), match(player.physical.level,
-  [4, player.state.charge.add(1)], [any, player.state.charge.add(2)]));`, `, root: "partial"`));
+  const { games, errors } = await read(game(`player.on("fill", match(player.physical.level)
+  .when(4, player.state.charge.add(1)).else(player.state.charge.add(2)))
+    .precondition(player.physical.level.is(4));`, `, root: "partial"`));
   if (errors.length) assert.fail(errors.join("\n"));
   const own = player(games!);
   assert.deepEqual(own.operations[0].predicates!.map(code => own.predicates[code - 1].source),
     ["capture", "captureAtMost", "capture", "captureAtMost"]);
 });
 
-test("the build warns of an arm the author wrote that never runs, at its own pair", async () => {
+test("the build warns of an arm the author wrote that never runs, at its own condition", async () => {
   // A warning, not an error.
-  const source = game(`player.onEnter(charger, (self, dock) => guards(
-  [self.state.charge.atMost(10), self.state.charge.add(1)],
-  [self.state.charge.atMost(5), self.state.charge.add(2)],
-  [self.state.charge.atLeast(dock.state.level), self.state.charge.add(3)],
-  [any, self.state.charge.add(4)],
-  [self.state.charge.atLeast(500), self.state.charge.add(5)],
-));`);
+  const source = game(`player.onEnter(charger, (self, dock) => guards()
+  .when(self.state.charge.atMost(10), self.state.charge.add(1))
+  .when(self.state.charge.atMost(5), self.state.charge.add(2))
+  .when(self.state.charge.atLeast(dock.state.level), self.state.charge.add(3))
+  .when(self.state.charge.atMost(1000), self.state.charge.add(4))
+  .when(self.state.charge.atLeast(500), self.state.charge.add(5)));`);
   const { errors, warnings, warningsAt } = await read(source);
   assert.deepEqual(errors, []);
   // An arm's name says where it is.
   const at = (text: string) => `[game.ts:${source.slice(0, source.indexOf(text)).split("\n").length}]`;
   assert.deepEqual(warnings, [
     "1020 Arm 2 of this guards never runs: the build found no state where it holds and no earlier arm does " +
-      `(enter(charger, self.state.charge.atMost(10)) ${at("[self.state.charge.atMost(10)")}); only the first arm that holds runs.`,
+      `(enter(charger, self.state.charge.atMost(10)) ${at("self.state.charge.atMost(10)")}); only the first arm that holds runs.`,
     "1020 Arm 5 of this guards never runs: the build found no state where it holds and no earlier arm does " +
-      `(enter(charger, self.state.charge.atLeast(dock.state.level)) ${at("[self.state.charge.atLeast(dock")}; ` +
-      `enter(charger, any) ${at("[any, self.state.charge.add(4)]")}); only the first arm that holds runs.`,
+      `(enter(charger, self.state.charge.atLeast(dock.state.level)) ${at("self.state.charge.atLeast(dock")}; ` +
+      `enter(charger, self.state.charge.atMost(1000)) ${at("self.state.charge.atMost(1000)")}); only the first arm that holds runs.`,
   ]);
-  assert.deepEqual(warningsAt, ["[self.state.charge.atMost(5), self.state.charge.add(2)]",
-    "[self.state.charge.atLeast(500), self.state.charge.add(5)]"]);
-  // An arm that holds in no state has no earlier arm to blame; one out of a spread array is at its condition.
+  assert.deepEqual(warningsAt, ["self.state.charge.atMost(5)", "self.state.charge.atLeast(500)"]);
+  // An arm that holds in no state has no earlier arm to blame; one a loop adds is at the condition as `when` was given it.
   const beyond = await read(game(`const arms = [0, 77].map(n => [player.state.charge.atLeast(n * 100), player.state.charge.add(n)] as const);
-player.onEnter(charger, self => match(self.state.charge, [1, self.state.charge.add(1)], [7000, self.state.charge.add(2)]));
-player.onEnter(charger.near, self => guards(...arms));`));
+player.onEnter(charger, self => match(self.state.charge).when(1, self.state.charge.add(1)).when(7000, self.state.charge.add(2)));
+player.onEnter(charger.near, self => arms.slice(1).reduce((chain, [test, action]) => chain.when(test, action),
+  guards().when(...arms[0])));`));
   assert.deepEqual(beyond.errors, []);
   assert.deepEqual(beyond.warnings, ["1020 Arm 2 of this match never runs: the build found no state where it holds.",
     "1020 Arm 2 of this guards never runs: the build found no state where it holds."]);
-  assert.deepEqual(beyond.warningsAt, ["[7000, self.state.charge.add(2)]", "player.state.charge.atLeast(n * 100)"]);
+  assert.deepEqual(beyond.warningsAt, ["7000", "test"]);
   // A match arm whose value an earlier arm already matched; arms that test different values all run.
-  const matched = await read(game(`player.onEnter(charger, (self, dock) => match(self.state.charge,
-  [1, self.state.charge.add(1)], [dock.state.level, self.state.charge.add(2)], [1, self.state.charge.add(3)],
-  [any, []], [2, []]));`));
-  assert.deepEqual(matched.warnings!.map(item => item.split(":")[0]),
-    ["1020 Arm 3 of this match never runs", "1020 Arm 5 of this match never runs"]);
+  const matched = await read(game(`player.onEnter(charger, (self, dock) => match(self.state.charge)
+  .when(1, self.state.charge.add(1)).when(dock.state.level, self.state.charge.add(2)).when(1, self.state.charge.add(3))
+  .else([]));`));
+  assert.deepEqual(matched.warnings!.map(item => item.split(":")[0]), ["1020 Arm 3 of this match never runs"]);
   // Two branches in a sequence: some pairs of their arms never run together, but every arm written does run
   // (review finding 9).
   const paired = await read(game(`player.onEnter(charger, self => [
-  guards([self.state.charge.atMost(5), self.state.charge.add(1)], [any, self.state.charge.add(2)]),
-  guards([self.state.charge.atMost(5), self.state.seen.clear()], [any, self.state.seen.set(self.id)])]);`));
+  guards().when(self.state.charge.atMost(5), self.state.charge.add(1)).else(self.state.charge.add(2)),
+  guards().when(self.state.charge.atMost(5), self.state.seen.clear()).else(self.state.seen.set(self.id))]);`));
   assert.deepEqual([paired.errors, paired.warnings], [[], []]);
-  // A second catch-all, which has no condition, is reported at its own pair, in its own binding (finding 9).
+  // An `else`, which has no condition, is reported at its action, in its own binding (finding 9).
   const late = await read(game(`player.onEnter(charger, self => self.state.charge.add(1));
-player.onLeave(charger, self => guards([any, self.state.charge.add(1)], [any, self.state.charge.add(2)]));`));
-  assert.deepEqual(late.warningsAt, ["[any, self.state.charge.add(2)]"]);
+player.onLeave(charger, self => guards().when(self.state.charge.atLeast(0), self.state.charge.add(1)).else(self.state.charge.add(2)));`));
+  assert.deepEqual(late.warningsAt, ["self.state.charge.add(2)"]);
 });
 
 test("an encounter's neighbor means nothing in another rule", async () => {
   const leak = "let met: any;\nplayer.onEnter(charger, (self, dock) => { met = dock; return self.state.charge.add(1); });\n";
-  const elsewhere = /The operand must use the capture binding registered on this event/;
+  const elsewhere = /The operand must be a value of this event/;
   // Its class's own events, the binder's, another encounter's callback.
   for (const rule of [
-    `charger.onEnter(charger, self => guards([met.state.level.atLeast(3), self.state.level.set(1)]));`,
-    `player.onEnter(charger.near, self => guards([met.state.level.atLeast(3), self.state.charge.add(1)]));`,
+    `charger.onEnter(charger, self => guards().when(met.state.level.atLeast(3), self.state.level.set(1)));`,
+    `player.onEnter(charger.near, self => guards().when(met.state.level.atLeast(3), self.state.charge.add(1)));`,
     `player.onLeave(charger.near, self => self.state.seen.set(met.id));`,
   ]) {
     assert.match(await refused(leak + rule), rule.includes("met.id") ? /A device id comes from/ : elsewhere, rule);
   }
   // Read in a rule registered as the definition runs, the neighbor is not there yet.
-  assert.match(await refused(leak + `charger.registerEvent("y", met.state.level.atLeast(3), charger.state.level.set(1));`),
+  assert.match(await refused(leak + `charger.on("y", charger.state.level.set(1)).precondition(met.state.level.atLeast(3));`),
     /Running the game definition failed/);
   // The class by its own name is still the neighbor in the encounter.
   assert.deepEqual((await read(game(`const strong = charger.state.level.atLeast(3);
-player.onEnter(charger, (self, dock) => guards([all(strong, dock.state.open.atLeast(1)), self.state.seen.set(charger.id)]));`))).errors, []);
+player.onEnter(charger, (self, dock) => guards().when(all(strong, dock.state.open.atLeast(1)), self.state.seen.set(charger.id)));`))).errors, []);
 });
 
 test("an onLeave that matches on the neighbor's value reads the neighbor", async () => {
   const { errors, code } = await read(game(`player.onLeave(charger, (self, dock) =>
-  match((dock as any).state.level, [3, self.state.charge.add(1)]));`)) as { errors: string[]; code?: number };
+  match((dock as any).state.level).when(3, self.state.charge.add(1)));`)) as { errors: string[]; code?: number };
   assert.match(errors[0], /onLeave sees only the neighbor's id/);
   assert.equal(code, 1018);
 });
@@ -582,8 +662,8 @@ test("one class owns a pair's relationship: both binding each other in onEnter, 
   const owners = {
     onEnter: (cls: string, other: string) => `${cls}.onEnter(${other}, self => self.state.${cls === "player" ? "charge.add(1)" : "open.set(1)"});`,
     onLeave: (cls: string, other: string) => `${cls}.onLeave(${other}, self => self.state.${cls === "player" ? "charge.add(1)" : "open.set(0)"});`,
-    tick: (cls: string, other: string) => `const ${cls}Sees = neighbor(${other});
-${cls}.tick("look", 1000, ${cls}Sees, present(${cls}Sees), ${cls}.state.${cls === "player" ? "charge.add(1)" : "open.set(1)"});`,
+    tick: (cls: string, other: string) => `const ${cls}Sees = ${other}.far;
+${cls}.every(1000, ${cls}.state.${cls === "player" ? "charge.add(1)" : "open.set(1)"}).precondition(${cls}Sees);`,
   };
   for (const [first, player] of Object.entries(owners)) {
     for (const [second, charger] of Object.entries(owners)) {
@@ -599,8 +679,8 @@ charger.onEnter(charger, (self, other) => self.state.open.set(other.state.open))
 });
 
 test("the frame-size check counts a binding's words", async () => {
-  const { games, errors } = await read(game(`const ch = neighbor(charger);
-player.registerEvent("draw", ch, all(present(ch), ch.state.level.heardWithin(1000)), player.state.charge.add(ch.state.level));`));
+  const { games, errors } = await read(game(`const ch = charger.far;
+player.on("draw", player.state.charge.add(ch.state.level)).precondition(all(ch, ch.state.level.heardWithin(1000)));`));
   assert.deepEqual(errors, []);
   // Recorded at their widths: the 6-byte id, the level (a u8 at 100), the heard time (a u32) and the game time (a
   // u32), after 6 fixed bytes (kind, session clock, code).
@@ -640,9 +720,29 @@ test("the full-charging example builds under a full root: bindings, encounters, 
     assert.match(pack, /api\.physical\(0, 0, 100\);/);
     assert.match(pack, /api\.encounter\(\d+, 1, 0\);/);
     assert.match(pack, /api\.where\(4, 131074, 1, 4294967295\);/);
-    assert.match(pack, /api\.tick\(2, 1000, 10000\);/);
+    assert.match(pack, /api\.tick\(\d+, 1000, 10000\);/);
     assert.doesNotMatch(pack, /api\.abi\(2\)/);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
-    assert.doesNotMatch(adapter, /"enter_|"leave_|"drain"/);
+    assert.doesNotMatch(adapter, /"enter_|"leave_|"every/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("what on, input and the conditions after them cannot do is refused", async () => {
+  const add = "player.state.charge.add(1)", guard = "player.state.charge.atMost(9)";
+  for (const [body, message] of [
+    [`player.on("e", ${add}).postcondition(${guard});`, /postcondition is not built yet/],
+    [`player.on("e", ${add}).precondition(${guard}, ${add}, "auto");`, /The application of a merge is not built yet/],
+    [`player.every(1000, ${add}).precondition(${guard}, ${add});`, /A merge is not built for ticks, reactions and request rules/],
+    [`player.on("e", ${add}).precondition(${guard}).precondition(${guard});`, /A rule has one precondition/],
+    [`player.input("e", { n: event.u32(0, 1) });\nplayer.on("f", ${add});`, /Nothing uses the input "e"/],
+    [`const e = charger.input("e", { n: event.u32(0, 1) });\nplayer.on(e, ${add});`, /A rule is on its own class's inputs and timers/],
+    [`const e = player.input("e", { n: event.u32(0, 1) });\nplayer.on(e, ${add});\nplayer.on("e", ${add});`, /Duplicate event "e"/],
+    [`player.every(1000, ${add}, {}, 1 as never);`, /Expected 2-3 arguments/],
+    [`const unused = charger.near.max(charger.state.level);\nplayer.on("e", ${add});`, /This read of other devices is not part of any event/],
+  ] as const) assert.match(await refused(body), message, body);
+  // Ticks are told apart by their place, and named by what they test or do.
+  const { games, errors } = await read(game(`player.every(2000, ${add});\nplayer.every(1000, ${add}).precondition(${guard});`, `, root: "partial"`));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(player(games!).operations.map(item => [item.key, item.name]),
+    [["every~001", `every(2 s, ${add})`], ["every~002", `every(1 s, ${guard})`]]);
 });

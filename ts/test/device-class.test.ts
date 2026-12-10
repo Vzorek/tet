@@ -15,7 +15,7 @@ async function lower(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-device-class-"));
   try {
     const file = join(dir, "game.mts");
-    const imports = "definePackage, DeviceClass, object, local, neighborhood, global, environment, setup, event, random, type ReadableU32Field, type U32Field";
+    const imports = "definePackage, deviceClass, literal, runtime, local, neighborhood, global, environment, setup, event, random, type ReadableU32Field, type U32Field";
     await writeFile(file, `import { ${imports} } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};\n${source}`);
     const program = ts.createProgram([file], {
       strict: true, module: ts.ModuleKind.NodeNext, target: ts.ScriptTarget.ES2022,
@@ -30,38 +30,39 @@ async function lower(source: string) {
   }
 }
 
-test("class lowering keeps setup codes, info slots and environment contributions distinct", async () => {
+test("class lowering keeps setup codes, param slots and environment contributions distinct", async () => {
   const [player, root] = await lower(`
-    const root = new DeviceClass("root", { state: object({
-      count: environment.GCounter(setup.fromBundle("initialCount")),
+    const root = deviceClass({ name: "root", singleton: true, state: {
+      count: environment.GCounter(setup.number()),
       own: global.GCounter(2),
-    }) }, { singleton: true });
-    const player = new DeviceClass("player", {
-      info: object({
-        health: neighborhood.number({ min: 1, max: 10 }, setup.random.u32(1, 10)),
-        ready: global.Flag(true),
-      }),
-      state: object({
-        health: local.number({ min: 0, max: 100 }, setup.fromBundle("health")),
+    } });
+    const player = deviceClass({
+      name: "player",
+      params: {
+        health: setup.random.u32(1, 10),
+        ready: setup.Flag(),
+      },
+      state: {
+        health: local.number(setup.number({ min: 0, max: 100 })),
         count: global.GCounter(1),
-      }),
+      },
     });
-    player.registerEvent("own", player.state.count.add(1));
-    player.registerEvent("shared", root.state.count.add(2));
-    player.registerEvent("heal", player.state.health.atLeast(player.info.health),
-      player.state.health.set(player.info.health), player.state.health.set(0));
+    player.on("own", player.state.count.add(1));
+    player.on("shared", root.state.count.add(2));
+    player.on("heal", player.state.health.set(player.params.health))
+      .precondition(player.state.health.atLeast(player.params.health), player.state.health.set(0));
     export default definePackage({ root: "full", classes: [root, player] });
   `);
   assert.deepEqual(player.classInfo, { name: "player", code: 1, singleton: false });
   assert.deepEqual(root.classInfo, { name: "root", code: 2, singleton: true });
   assert.deepEqual(player.fields.map(f => [f.section, f.name, f.fieldCode, f.scope, f.initializer]), [
-    ["info", "health", 1, "neighborhood", { kind: "random", min: 1, max: 10 }],
-    ["info", "ready", 2, "global", { kind: "literal", value: 1 }],
+    ["params", "health", 1, "local", { kind: "random", min: 1, max: 10 }],
+    ["params", "ready", 2, "local", { kind: "bundle", key: 0xd69fe2e8, name: "ready" }],
     ["state", "health", 4, "local", { kind: "bundle", key: 0xd380a4b3, name: "health" }],
   ]);
   assert.deepEqual(player.targets[0], root.targets[0]);
   assert.deepEqual([player.targets[0].ownerClass, player.targets[0].fieldCode, player.targets[0].initializer],
-    [2, 1, { kind: "bundle", key: 0xeaaae056, name: "initialCount" }]);
+    [2, 1, { kind: "bundle", key: 0x8535c9f8, name: "count" }]);
   assert.deepEqual([player.targets[1].ownerClass, player.targets[1].fieldCode], [1, 3]);
   assert.deepEqual(player.operations.slice(1).map(op => op.contribution), [{ code: 2, value: 1 }, { code: 1, value: 2 }]);
   assert.deepEqual(player.predicates.map(p => [p.code, p.valueField]), [[3, 1]]);
@@ -70,12 +71,12 @@ test("class lowering keeps setup codes, info slots and environment contributions
 
 test("lowering assigns fixed payload positions to recorded scalar and list inputs", async () => {
   const [game] = await lower(`
-    const player = new DeviceClass("player", { state: object({ points: local.number() }) });
-    const values = event.capture({
+    const player = deviceClass({ name: "player", state: { points: local.number() } });
+    const values = player.input("visit", {
       roll: random.u32(1, 6), peers: event.list(2, event.u32(0, 1)), limit: event.u32(2, 8),
     });
-    player.registerEvent("visit", values, player.state.points.atLeast(values.limit),
-      player.state.points.add(values.roll), player.state.points.set(values.peers.at(1)));
+    player.on(values, player.state.points.add(values.roll))
+      .precondition(player.state.points.atLeast(values.limit), player.state.points.set(values.peers.at(1)));
     export default definePackage({ root: "full", classes: [player] });
   `);
   assert.deepEqual(game.operations[0].captures, [
@@ -89,40 +90,70 @@ test("lowering assigns fixed payload positions to recorded scalar and list input
   assert.equal(game.operations[0].contribution, undefined);
 });
 
+test("a param the build fixes is a number anywhere, and a field may start from a setup value under its own name", async () => {
+  const [player] = await lower(`
+    const capacity = literal.number(6);
+    const player = deviceClass({
+      name: "player",
+      params: { capacity, wait: setup.number({ min: 0, max: 9 }, { values: { slow: 9 } }) },
+      state: { load: local.number({ min: 0, max: capacity }, 0), level: local.number(setup.number({ min: 2, max: 5 })) },
+    });
+    player.on("load", player.state.load.set(player.params.capacity))
+      .precondition(player.state.load.atMost(player.params.wait));
+    export default definePackage({ root: "full", classes: [player] });
+  `);
+  assert.deepEqual(player.literals, [{ name: "capacity", value: 6 }]);
+  assert.deepEqual(player.fields.map(item => [item.section, item.name, item.min, item.max, item.initializer!.kind]),
+    [["params", "wait", 0, 9, "bundle"], ["state", "level", 2, 5, "bundle"], ["state", "load", 0, 6, "literal"]]);
+  assert.deepEqual(player.operations[0].apply, [{ code: 3, kind: "set", value: 6 }]);
+  assert.deepEqual(player.package!.keys.map(item => [item.name, item.min, item.max]).sort(), [["level", 2, 5], ["wait", 0, 9]]);
+});
+
 test("frontend rejects unsupported initializers and cross-owner writes with source diagnostics", async () => {
   const invalidCases = [
-    [`export default new DeviceClass("player", {
-      state: object({ count: environment.GCounter() })
+    [`export default deviceClass({
+      name: "player",
+      state: { count: environment.GCounter() }
     });`, /singleton device class state/],
-    [`export default new DeviceClass("root", {
-      info: object({ flag: environment.Flag() }), state: object({})
-    }, { singleton: true });`, /singleton device class state/],
-    [`export default new DeviceClass("player", {
-      state: object({ health: local.number({ min: 0, max: 10 }, setup.random.u32(0, 11)) })
+    [`export default deviceClass({
+      name: "root", singleton: true,
+      params: { flag: environment.Flag() as never }, state: {}
+    });`, /A param is setup.number/],
+    [`export default deviceClass({ name: "player", params: { n: runtime.number({ min: 0, max: 9 }) } });`,
+      /runtime.number is not built yet/],
+    [`export default deviceClass({ name: "player", params: { n: literal.number(1.5) } });`, /literal.number takes a whole number/],
+    [`export default deviceClass({ name: "player", state: { n: local.number({ min: 0, max: 5 }, setup.number({ min: 0, max: 9 })) } });`,
+      /A field's setup value lies within its own range, 0 through 5/],
+    [`export default deviceClass({
+      name: "player",
+      state: { health: local.number({ min: 0, max: 10 }, setup.random.u32(0, 11)) }
     });`, /setup random maximum/],
-    [`const root = new DeviceClass("root", { state: object({ count: global.GCounter() }) }, { singleton: true });
-      const player = new DeviceClass("player", { state: object({}) });
-      player.registerEvent("contribute", root.state.count.add(1));
+    [`const root = deviceClass({ name: "root", singleton: true, state: { count: global.GCounter() } });
+      const player = deviceClass({ name: "player", state: {} });
+      player.on("contribute", root.state.count.add(1));
       export default definePackage({ root: "full", classes: [root, player] });`, /Only environment fields/],
-    [`const player = new DeviceClass("player", {
-      state: object({ hits: local.number(), count: global.GCounter() })
+    [`const player = deviceClass({
+      name: "player",
+      state: { hits: local.number(), count: global.GCounter() }
     });
     const hit = player.state.hits.add(1);
     const forgedScalar = player.state.count as unknown as ReadableU32Field;
-    player.registerEvent("hit", forgedScalar.atLeast(1), hit, hit);
+    player.on("hit", hit).precondition(forgedScalar.atLeast(1), hit);
     export default definePackage({ root: "full", classes: [player] });`, /Tentative event dependencies currently require scalar fields/],
-    [`const player = new DeviceClass("player", {
-      info: object({ limit: local.number(10) }), state: object({})
+    [`const player = deviceClass({
+      name: "player",
+      params: { limit: setup.number() }, state: {}
     });
-    const forgedMutable = player.info.limit as U32Field;
-    player.registerEvent("rewrite", player.info.limit.atLeast(0), forgedMutable.set(2), forgedMutable.set(0));
+    const forgedMutable = player.params.limit as unknown as U32Field;
+    player.on("rewrite", forgedMutable.set(2)).precondition(player.params.limit.atLeast(0), forgedMutable.set(0));
     export default definePackage({ root: "full", classes: [player] });`, /Update a number field in this device class's state/],
-    [`const player = new DeviceClass("player", { state: object({ points: local.number() }) });
-      const first = event.capture({ limit: event.u32(2, 8) });
-      const second = event.capture({ limit: event.u32(2, 8) });
+    [`const player = deviceClass({ name: "player", state: { points: local.number() } });
+      const first = player.input("visit", { limit: event.u32(2, 8) });
+      const second = player.input("other", { limit: event.u32(2, 8) });
+      player.on(second, player.state.points.add(second.limit));
       const action = player.state.points.add(1);
-      player.registerEvent("visit", first, player.state.points.atLeast(second.limit), action, action);
-      export default definePackage({ root: "full", classes: [player] });`, /capture binding registered on this event/],
+      player.on(first, action).precondition(player.state.points.atLeast(second.limit), action);
+      export default definePackage({ root: "full", classes: [player] });`, /The operand must be a value of this event/],
   ] as const;
   for (const [source, expected] of invalidCases) {
     await assert.rejects(lower(source), error => {
@@ -158,10 +189,9 @@ test("the authoring library implements every value of authoring.d.ts", async () 
   };
   check(file.statements, api, "", false);
   // A device class's members too: the encounters, its ranges and its id among them.
-  const deviceClass = file.statements.find((item): item is ts.ClassDeclaration => ts.isClassDeclaration(item) && item.name?.text === "DeviceClass")!;
-  const construct = api.DeviceClass as new (name: string, schema: unknown) => object;
-  const instance = new construct("probe", { state: (api.object as (codecs: unknown) => unknown)({}) });
-  for (const member of deviceClass.members) {
+  const declared = file.statements.find((item): item is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(item) && item.name.text === "DeviceClass")!;
+  const instance = (api.deviceClass as (definition: unknown) => object)({ name: "probe" });
+  for (const member of declared.members) {
     if (member.name && ts.isIdentifier(member.name) && !(member.name.text in instance)) missing.push(`DeviceClass.${member.name.text}`);
   }
   assert.deepEqual(missing, []);

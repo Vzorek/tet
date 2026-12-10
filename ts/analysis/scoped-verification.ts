@@ -254,10 +254,10 @@ function callbackSafe(result: VerificationResult, callback: boolean): Verificati
   } : result;
 }
 
-/** The class's scalar state; info fields are immutable, so they never grow. */
+/** The class's scalar state; params are immutable, so they never grow. */
 function stateVars(game: GameModel, space: Space, prefix = "s"): Expr[] {
   return game.fields.map((item, index) =>
-    space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], item.section !== "info"));
+    space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], item.section !== "params"));
 }
 
 /**
@@ -400,7 +400,7 @@ function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[]
     if (predicate?.source === "callback") {
       if (!space) throw new Unsupported("A JS callback guard is not verified");
       const { parts } = game.callbacks![predicate.code - 1];
-      return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical", "info"].includes(part)));
+      return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical", "params"].includes(part)));
     }
     if (predicate?.source === "time") {
       const time = values.get("time");
@@ -482,11 +482,11 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
     if (item.kind === "callback") {
       if (!space) throw new Unsupported("A JS callback is not verified");
       for (const [index, field] of game.fields.entries()) {
-        if (field.section !== "info" && !field.name.includes("__") && callbackWrites(game, [item], field.scope)) state[index] = space.havoc("int");
+        if (field.section !== "params" && !field.name.includes("__") && callbackWrites(game, [item], field.scope)) state[index] = space.havoc("int");
       }
       // Its api sets only the due times it names. What it sends is within its declared bounds by construction.
       for (const effect of callbackEffects(game, [item])) {
-        if (effect.kind === "schedule" || effect.kind === "cancel") state[effect.code - 1] = space.havoc("int");
+        if (effect.kind === "schedule") state[effect.code - 1] = space.havoc("int");
       }
       continue;
     }
@@ -516,7 +516,7 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
       continue;
     }
     const index = item.code - 1;
-    if (!state[index] || game.fields[index].section === "info") throw new Unsupported("Unknown or immutable action target");
+    if (!state[index] || game.fields[index].section === "params") throw new Unsupported("Unknown or immutable action target");
     const value = operand(item, initial, values);
     const before = state[index];
     switch (item.kind) {
@@ -683,7 +683,7 @@ export function scopedModel(game: GameModel, operation: Operation, catalog: Cata
   };
   const order = and(scope(invariant, "left"), scope(invariant, "right"), ...Object.keys(fields).map(name => {
     const index = name.startsWith("s") ? Number(name.slice(1)) : -1;
-    const immutable = index < 0 || game.fields[index].section === "info";
+    const immutable = index < 0 || game.fields[index].section === "params";
     return bin(immutable ? "eq" : "le", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" });
   }));
   const model: SemanticModel = { fields, invariant, order, transitions };
@@ -973,7 +973,7 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
   }
   const fields: ScopedRootFieldReport[] = [];
   for (const [code, item] of game.fields.entries()) {
-    // Info is immutable; a scheduled event's hidden due time is the build's, not the author's.
+    // Params are immutable; a scheduled event's hidden due time is the build's, not the author's.
     if (item.section !== "state" || item.name.includes("__")) continue;
     // A JS callback may write any field of the state it names.
     const writers = inputs.flatMap((input, index) => callbackWrites(game, input.apply, item.scope) || input.apply.some(action =>

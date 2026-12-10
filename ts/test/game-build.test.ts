@@ -10,7 +10,7 @@ import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const use = `import { defineGame as define, definePackage, DeviceClass, object, local, global, random, sequence, setup } from ${JSON.stringify(authoring)};\n`;
+const use = `import { defineGame as define, definePackage, deviceClass, local, global, random, sequence, setup } from ${JSON.stringify(authoring)};\n`;
 const params = `
   fields: { resources: 1, applied: 0 },
   targets: { visits: "counter", factory: "flag" },
@@ -143,13 +143,13 @@ test("a disproven model blocks a permanent operation while an ordinary one still
   });
 });
 
-const randomClass = (captures: string, value = "rolls.damage", registration = "rolls", extra = "") => `
-  const schema = object({ health: local.number({ min: 0, max: 100 }, 100), gold: local.number(0) });
-  const player = new DeviceClass("player", schema);
+const randomClass = (captures: string, value = "rolls.damage", extra = "") => `
+  const schema = { health: local.number({ min: 0, max: 100 }, 100), gold: local.number(0) };
+  const player = deviceClass({ name: "player", state: schema });
   const rolls = random.capture(${captures});
   ${extra}
   const hit = sequence(player.state.health.subtractClamped(${value}), player.state.gold.add(rolls.loot.at(0)));
-  player.registerEvent("hit", ${registration}, player.state.health.atLeast(1), hit, hit);
+  player.on("hit", hit).precondition(player.state.health.atLeast(1), hit);
   export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
 `;
 const randomMap = '{ damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }';
@@ -181,10 +181,9 @@ test("capture validation rejects unbound, dynamic, duplicate and oversized draws
       randomClass(randomMap, 'rolls.loot.at(3)'),
       randomClass(randomMap, 'rolls.loot.at(-1)'),
       randomClass(randomMap, 'rolls.loot.at(Math.random())'),
-      randomClass(randomMap, 'foreign.damage', 'rolls', `const foreign = random.capture(${randomMap});`),
-      randomClass(randomMap, 'rolls.damage', 'foreign', `const foreign = random.capture(${randomMap});`),
+      randomClass(randomMap, 'foreign.damage', `const foreign = random.capture(${randomMap});`),
       randomClass(randomMap, '(Math.random() as unknown as typeof rolls.damage)'),
-      randomClass(randomMap, 'rolls.damage', 'rolls', 'declare function mutate(value: unknown): void; mutate(rolls);'),
+      randomClass(randomMap, 'rolls.damage', 'declare function mutate(value: unknown): void; mutate(rolls);'),
     ];
     for (const source of invalid) {
       const output = await build(source);
@@ -198,18 +197,18 @@ test("capture validation rejects unbound, dynamic, duplicate and oversized draws
 test("device class rejects forged stable actions and dynamic registrations", async () => {
   await scenario(async build => {
     for (const source of [
-      `const p = new DeviceClass("p", object({health: local.number(100)}));
-       p.registerEvent("bad", p.state.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
+      `const p = deviceClass({ name: "p", state: {health: local.number(100)} });
+       p.on("bad", p.state.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
        export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
-      `const p = new DeviceClass("p", object({flag: global.Flag()}));
-       p.registerEvent("bad", p.state.flag.raise()); p.registerEvent("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
+      `const p = deviceClass({ name: "p", state: {flag: global.Flag()} });
+       p.on("bad", p.state.flag.raise()); p.on("bad", p.state.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
     ]) {
       const output = await build(source);
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
-    const stable = await build(`const p = new DeviceClass("p", object({visits: global.GCounter()}));
-      p.registerEvent("visit", p.state.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
+    const stable = await build(`const p = deviceClass({ name: "p", state: {visits: global.GCounter()} });
+      p.on("visit", p.state.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
     assert.equal(stable.result.files.length, 2, diagnostics(stable.result));
   });
 });
@@ -218,11 +217,11 @@ test("device class rejects forged stable actions and dynamic registrations", asy
 test("the build writes the admin's names table beside the package, naming that package by its SHA-256", async () => {
   await scenario(async build => {
     const { result, generated } = await build(`
-      export const pack = new DeviceClass("pack", { state: object({
+      export const pack = deviceClass({ name: "pack", state: {
         charge: local.number({ min: 0, max: 100 }, 5),
-        team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", { values: { red: 0, blue: 1 } })),
-      }) });
-      pack.registerEvent("drain", pack.state.charge.atLeast(1), pack.state.charge.subtract(1));
+        team: local.number(setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } })),
+      } });
+      pack.on("drain", pack.state.charge.subtract(1)).precondition(pack.state.charge.atLeast(1));
       export default definePackage({ classes: [pack] });
     `);
     assert.equal(result.namesFile, join(generated, "names.txt"), diagnostics(result));

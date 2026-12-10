@@ -17,11 +17,11 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, DeviceClass, object, local, all, event, sequence, type Predicate } from ${JSON.stringify(authoring)};
-      const player = new DeviceClass("player", { state: object({
+      import { definePackage, deviceClass, local, all, event, sequence, type Predicate } from ${JSON.stringify(authoring)};
+      const player = deviceClass({ name: "player", state: {
         ore: local.number({ min: 0, max: 100 }, 10),
         fuel: local.number({ min: 0, max: 100 }, 10),
-      }) });
+      } });
       ${body}
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
     `);
@@ -31,12 +31,12 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
 
 test("nested scalar conjunction retains every guard in the class's JS", async () => {
   await scenario(`
-    const capture = event.capture({ cost: event.u32(1, 5) });
+    const capture = player.input("craft", { cost: event.u32(1, 5) });
     const guards = [player.state.fuel.atLeast(2)] as const;
     const dependency = all(player.state.ore.atLeast(capture.cost), all(...guards));
     const spend = sequence(player.state.ore.subtract(capture.cost), player.state.fuel.subtract(2));
     const merge = sequence(player.state.ore.subtractClamped(capture.cost), player.state.fuel.subtractClamped(2));
-    player.registerEvent("craft", capture, dependency, spend, merge);
+    player.on(capture, spend).precondition(dependency, merge);
   `, async result => {
     assert.equal(result.files.length, 2, JSON.stringify(result.diagnostics.map(d => d.messageText)));
     // Fields in name order: fuel 0, ore 1.
@@ -51,7 +51,7 @@ for (const [label, dependency] of [
   ["unsupported logical control flow", "player.state.ore.atLeast(1) && player.state.fuel.atLeast(1)"],
   ["unbounded expansion", `all(${Array.from({ length: 33 }, () => "player.state.ore.atLeast(1)").join(",")})`],
 ] as const) test(`rejects ${label} predicate composition without emitting a partial guard`, async () => {
-  await scenario(`player.registerEvent("craft", ${dependency}, player.state.ore.set(0), player.state.ore.set(0));`, async result => {
+  await scenario(`player.on("craft", player.state.ore.set(0)).precondition(${dependency}, player.state.ore.set(0));`, async result => {
     assert.equal(result.files.length, 0);
     assert.ok(result.diagnostics.some(d => d.category === ts.DiagnosticCategory.Error));
   });

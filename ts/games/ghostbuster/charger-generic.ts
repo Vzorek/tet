@@ -4,9 +4,7 @@ import type { charger } from "./game.js";
 // Device type "generic": the hardware's "button" reading is a charger-mode pack's button, held to send `admin`; the
 // charger node never presses it.
 defineAdapter<typeof charger>(game => ({
-  input() {
-    return undefined;
-  },
+  on: {},
   render() {
     return `admin=${game.state.admin.get()}`;
   },

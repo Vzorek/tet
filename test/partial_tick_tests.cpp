@@ -42,11 +42,11 @@ void require(bool ok, const char* what, std::source_location where = std::source
 }
 
 /// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
-/// `shots`; the pack's state words and events, in name order; its `storm` timeline event.
+/// `shots`; the pack's state words and events, in name order, its ticks last in the order declared; its `storm` timeline event.
 constexpr std::uint32_t open = 131073, shots = 65537;
 constexpr std::uint8_t storm = 1;
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
-enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
+enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Recharge, Fire, Idle };
 
 /// Owners 3 to 5 play chargers.
 struct Setup final : partial::StateCarrier::Directory {
@@ -347,7 +347,8 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     r.hear(3, -32, 1500);
     r.tick(2000);
     require(r[Charge] == 59 - 1 + 10, "recharged");
-    const auto recharge = r.events().back();
+    const auto events = r.events();
+    const auto recharge = events[events.size() - 2];
     require(recharge.first == Recharge && recharge.second.front() == 3, "bound to charger 3");
 
     // Neither is heard for the leave time, and the recharge stops.

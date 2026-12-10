@@ -49,24 +49,23 @@ test("partial-packs: each tick's period and merge bound are in the package, and 
 });
 
 /** Ticks of a game with a full root that reconciles always: local, global-writing and random-drawing. */
-const alwaysTicks = `import { definePackage, DeviceClass, object,
-  local, global, physical, random, seconds } from ${JSON.stringify(authoring)};
-export const house = new DeviceClass("house", { state: object({ n: local.number({ min: 0, max: 1 }, 0) }) },
-  { singleton: true });
-export const pack = new DeviceClass("pack", {
-  physical: object({ trigger: physical.Flag() }),
-  state: object({
+const alwaysTicks = `import { definePackage, deviceClass, local, global, physical, random, seconds } from ${JSON.stringify(authoring)};
+export const house = deviceClass({ name: "house", singleton: true, state: { n: local.number({ min: 0, max: 1 }, 0) } });
+export const pack = deviceClass({
+  name: "pack",
+  physical: { trigger: physical.Flag() },
+  state: {
     charge: local.number({ min: 0, max: 1000 }, 500),
     score: global.number({ min: 0, max: 1000 }, 0),
     luck: local.number({ min: 0, max: 100 }, 0),
     rest: local.number({ min: 0, max: 1 }, 0),
-  }),
+  },
 });
-pack.tick("drain", seconds(1), pack.state.charge.atLeast(1), pack.state.charge.subtractClamped(1));
-pack.tick("idle", seconds(1), pack.physical.trigger.atMost(0), pack.state.rest.set(1));
-pack.tick("fire", seconds(1), pack.physical.trigger.atLeast(1), pack.state.score.addClamped(1));
+pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));
+pack.every(seconds(1), pack.state.rest.set(1)).precondition(pack.physical.trigger.atMost(0));
+pack.every(seconds(1), pack.state.score.addClamped(1)).precondition(pack.physical.trigger.atLeast(1));
 const dice = random.capture({ roll: random.u32(0, 100) });
-pack.tick("gamble", seconds(1), dice, pack.state.luck.atMost(100), pack.state.luck.set(dice.roll));
+pack.every(seconds(1), pack.state.luck.set(dice.roll)).precondition(pack.state.luck.atMost(100));
 export default definePackage({ root: "full", remoteReconciliation: "always", allowPause: true,
   pausedEvents: "discard",
   classes: [house, pack] });

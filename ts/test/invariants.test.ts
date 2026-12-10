@@ -20,13 +20,13 @@ async function build(source: string, root = "full") {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, DeviceClass, object, local, global, neighborhood, invariant, total, highest, lowest, count,
+      import { definePackage, deviceClass, setup, local, global, neighborhood, invariant, total, highest, lowest, count,
         exactlyOne, conserved } from ${JSON.stringify(authoring)};
-      export const player = new DeviceClass("player", { state: object({
+      export const player = deviceClass({ name: "player", state: {
         ecto: local.number({ min: 0, max: 100 }, 10), token: local.number({ min: 0, max: 1 }, 0),
         score: ${root === "full" ? "global" : "local"}.number(0), seen: neighborhood.device(),
-      }) });
-      player.registerEvent("bust", player.state.ecto.atMost(99), player.state.ecto.add(1));
+      } });
+      player.on("bust", player.state.ecto.add(1)).precondition(player.state.ecto.atMost(99));
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");
@@ -86,15 +86,16 @@ test("a full root's package carries its invariants, which check per device and g
   assert.deepEqual(check(bundle!, []), [["two players"], ["one token"], ["someone scored"]]);
 });
 
-test("invariants read setup values (info) beside state, per device and in aggregates", async () => {
+test("invariants read setup values (params) beside state, per device and in aggregates", async () => {
   const { errors, bundle } = await build(`
-    export const box = new DeviceClass("box", {
-      info: object({ cap: local.number({ min: 0, max: 100 }, 5) }),
-      state: object({ load: local.number({ min: 0, max: 100 }, 0) }),
+    export const box = deviceClass({
+      name: "box",
+      params: { cap: setup.number({ min: 0, max: 100 }) },
+      state: { load: local.number({ min: 0, max: 100 }, 0) },
     });
     box.invariant("under its cap", state => state.load <= state.cap);
     export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
-      invariant("caps cover the heaviest", highest(box.state.load).atMost(lowest(box.info.cap))),
+      invariant("caps cover the heaviest", highest(box.state.load).atMost(lowest(box.params.cap))),
     ] });`);
   assert.equal(errors, "");
   const { names, check: run } = runInNewContext(bundle!) as {
@@ -111,12 +112,13 @@ test("invariants read setup values (info) beside state, per device and in aggreg
 
 test("conserved reads a setup value's start, not a state field's", async () => {
   const { errors, bundle } = await build(`
-    export const box = new DeviceClass("box", {
-      state: object({ load: local.number({ min: 0, max: 100 }, 0) }),
-      info: object({ cap: local.number({ min: 0, max: 100 }, 5) }),
+    export const box = deviceClass({
+      name: "box",
+      state: { load: local.number({ min: 0, max: 100 }, 0) },
+      params: { cap: setup.number({ min: 0, max: 100 }) },
     });
     export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
-      invariant("caps conserved", conserved(box.info.cap)),
+      invariant("caps conserved", conserved(box.params.cap)),
     ] });`);
   assert.equal(errors, "");
   const { classes } = runInNewContext(bundle!) as { classes: { name: string; fields: (string | number)[] }[] };
@@ -140,16 +142,19 @@ test("malformed invariants are refused", async () => {
     [`player.invariant("twice", state => state.ecto < 50);
       player.invariant("twice", state => state.ecto < 60);`, /GAME1017: Duplicate invariant "twice"/],
     [`export default definePackage({ root: "full", classes: [player], invariants: [
-        invariant("not a field", total(player.state.ecto, player.info as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
+        invariant("not a field", total(player.state.ecto, player.params as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
     [`player.invariant("async", async state => state.ecto < 50);`, /Promise<boolean>/],
-    [`export const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
+    [`export const card = deviceClass({ name: "card", guest: true, state: { n: local.number(0) } });
+      card.onEnter(player, () => []);
       export default definePackage({ root: "full", classes: [player, card], invariants: [
         invariant("cards", count(card).atLeast(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
-    [`export const card = new DeviceClass("card", { state: object({ n: local.number(0) }) }, { guest: { hosts: ["player"] } });
+    [`export const card = deviceClass({ name: "card", guest: true, state: { n: local.number(0) } });
+      card.onEnter(player, () => []);
       export default definePackage({ root: "full", classes: [player, card], invariants: [
         invariant("cards", total(card.state.n).atMost(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
-    [`export const box = new DeviceClass("box", {
-        info: object({ x: local.number({ min: 0, max: 100 }, 5) }), state: object({ x: local.number(7) }) });
+    [`export const box = deviceClass({
+        name: "box",
+        params: { x: setup.number({ min: 0, max: 100 }) }, state: { x: local.number(7) } });
       export default definePackage({ root: "full", classes: [player, box], invariants: [
         invariant("x", total(box.state.x).atMost(9)) ] });`, /GAME1017: Class "box" has a setup value and a state field both named "x"/],
   ];

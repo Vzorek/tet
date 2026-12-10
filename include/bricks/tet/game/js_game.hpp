@@ -106,8 +106,9 @@ class Reads {
     /// The joined value of LVar `code` at `slot`.
     virtual std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const = 0;
 
-    /// The max or sum of neighborhood field `code` over the owners in reach, other than this device.
-    virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const = 0;
+    /// The max or sum of neighborhood field `code` over the neighbors `among` covers, other than this device, or how many
+    /// those are.
+    virtual std::uint32_t neighborhood(Observation aggregate, std::uint32_t code, const NeighborQuery& among) const = 0;
 
     /// The neighbor `query` binds: its 6-byte id, or 0 if none matches.
     virtual DeviceId neighbor(const NeighborQuery&) const {
@@ -125,9 +126,9 @@ class Reads {
         return std::nullopt;
     }
 
-    /// The game time at which this device last heard the neighbor heard longest ago among those an aggregate of
-    /// neighborhood field `code` covers, or nothing if none is in reach.
-    virtual std::optional<std::uint32_t> heard(Observation, std::uint32_t) const {
+    /// The game time at which this device last heard the neighbor heard longest ago among those an aggregate covers, or
+    /// nothing if it covers none; for `Global`, the game time at which field `code` was published.
+    virtual std::optional<std::uint32_t> heard(Observation, std::uint32_t, const NeighborQuery&) const {
         return std::nullopt;
     }
 
@@ -1456,14 +1457,14 @@ class JsGame final {
 
     /**
      * A recorded read: the device writes the value of capture `capture` when it creates the event. `code` is the field
-     * code read, or for a binding (`Neighbor`) the class index bound. `slot` is a KeyedCounter's key value, a binding's
-     * range, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
+     * code read, or for a binding (`Neighbor`) or a count of neighbors their class index. `slot` is a KeyedCounter's key
+     * value, the range of a binding or an aggregate, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
      */
     struct Read {
         std::uint16_t capture = 0; ///< Index into the class's capture definitions.
         Observation kind = Observation::Environment;
         std::uint8_t slot_field = 0; ///< One plus the scalar field holding the slot; 0 for the literal `slot`.
-        std::uint8_t where_count = 0;  ///< A binding's tests of advertised values, from `where_begin`.
+        std::uint8_t where_count = 0;  ///< Its neighbors' tests of advertised values, from `where_begin`.
         std::uint16_t where_begin = 0; ///< Index into `m_conditions`.
         std::uint32_t code = 0;
         std::uint32_t slot = 0;
@@ -1479,8 +1480,9 @@ class JsGame final {
             return m_base.lvar(code, slot);
         }
 
-        std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const override {
-            return m_base.neighborhood(aggregate, code);
+        std::uint32_t neighborhood(Observation aggregate, std::uint32_t code,
+                                   const NeighborQuery& among) const override {
+            return m_base.neighborhood(aggregate, code, among);
         }
 
         DeviceId neighbor(const NeighborQuery&) const override {
@@ -1495,8 +1497,9 @@ class JsGame final {
             return m_base.heard(owner);
         }
 
-        std::optional<std::uint32_t> heard(Observation aggregate, std::uint32_t code) const override {
-            return m_base.heard(aggregate, code);
+        std::optional<std::uint32_t> heard(Observation aggregate, std::uint32_t code,
+                                           const NeighborQuery& among) const override {
+            return m_base.heard(aggregate, code, among);
         }
 
         std::optional<std::uint64_t> global(std::uint32_t code) const override {
@@ -1569,7 +1572,8 @@ class JsGame final {
      * The class's JS callbacks, as runtime-game.ts `installEnd` writes them: lines of tab-separated words, read anew for
      * each call, as they are small and a structure of them would not be. By first word:
      *
-     *  - `m`, a part of the state, then each member's name and index * 8 + kind (`member_flag` and so on);
+     *  - `m`, a part of the state, then each member's name and index * 8 + kind (`member_flag` and so on); a
+     *    param the build fixes has `member_literal` alone, then its value;
      *  - `s`, the name, index and whether a callback may write it of each LVar that all devices share;
      *  - `e`, what the api of some callbacks may do, each: what, its name and code, a start's neighbor capture, how many
      *    items of data, and each one's name, minimum, maximum, count and whether it is a list;
@@ -1580,7 +1584,7 @@ class JsGame final {
     /// The JS callback that runs.
     struct {
         std::uint32_t mode = 0;
-        std::uint32_t effects = 0;       ///< Its line of `e`.
+        std::uint32_t effects = no_effects; ///< Its line of `e`, if it takes an api.
         bool pushed = false;             ///< Whether it pushed a timeline event, and started a transaction.
         bool started = false;
         std::vector<jac::Value> containers; ///< The objects it was given for its containers.
@@ -1992,7 +1996,7 @@ class JsGame final {
             const auto wide = bound_max > 0xffff'ffffu;
 
             if (observation < static_cast<std::uint32_t>(Observation::Environment) ||
-                observation > static_cast<std::uint32_t>(Observation::Global) || index > m_field_count ||
+                observation > static_cast<std::uint32_t>(Observation::NeighborhoodCount) || index > m_field_count ||
                 // LVars only under a partial root; the build emits global reads only under a full one.
                 (observation == static_cast<std::uint32_t>(Observation::Environment) && m_abi == bayou_abi) ||
                 (wide && observation != static_cast<std::uint32_t>(Observation::NeighborValue) &&
@@ -2010,7 +2014,7 @@ class JsGame final {
                                                      .slot = word(slot)};
             operation.observed_bytes += m_captures[m_capture_count - 1].width();
         }));
-        // A test of the last event's binding, the read registered last, on the bound neighbor's advertised value of
+        // A test of the last event's binding or aggregate, the read registered last, on a neighbor's advertised value of
         // field `field`: where(event, field code, min, max).
         module.addExport("where", ff.newFunction([this](double event, double field, double min, double max) {
             registration(Phase::Logic);
@@ -2019,7 +2023,7 @@ class JsGame final {
                 throw std::runtime_error("invalid binding test");
 
             auto& binding = m_observations[m_observation_count - 1];
-            if (binding.kind != Observation::Neighbor || binding.capture < m_events[m_entry_count - 1].capture_begin ||
+            if (!(binding.kind == Observation::Neighbor || aggregates(binding.kind)) || binding.capture < m_events[m_entry_count - 1].capture_begin ||
                 binding.where_count == 0xff)
                 throw std::runtime_error("invalid binding test");
 
@@ -2642,7 +2646,9 @@ class JsGame final {
                               observation.slot_field ? value(state, observation.slot_field - 1u) : observation.slot);
         case Observation::NeighborhoodMax:
         case Observation::NeighborhoodSum:
-            return reads.neighborhood(observation.kind, observation.code);
+        case Observation::NeighborhoodCount:
+            return std::min<std::uint64_t>(reads.neighborhood(observation.kind, observation.code, query(observation)),
+                                           descriptor.max);
         case Observation::Neighbor:
             return reads.neighbor(query(observation));
         case Observation::NeighborValue: {
@@ -2666,10 +2672,10 @@ class JsGame final {
 
         // A global value carries its owner's game time at publishing; one never heard is as old as the game.
         if (timed.kind == Observation::Global)
-            return std::min(reads.heard(Observation::Global, timed.code).value_or(0), game_time);
+            return std::min(reads.heard(Observation::Global, timed.code, {}).value_or(0), game_time);
 
         const auto heard = timed.kind == Observation::Neighbor ? (owner ? reads.heard(owner) : std::nullopt)
-                                                               : reads.heard(timed.kind, timed.code);
+                                                               : reads.heard(timed.kind, timed.code, query(timed));
         return std::min(heard.value_or(game_time), game_time);
     }
 
@@ -2703,16 +2709,24 @@ class JsGame final {
         return nullptr;
     }
 
-    NeighborQuery query(const Read& binding) const {
-        return {.binding = binding.capture,
-                .class_index = binding.code,
-                .range = static_cast<std::uint8_t>(binding.slot),
-                .where = std::span(m_conditions).subspan(binding.where_begin, binding.where_count)};
+    /// Whether a read is over every neighbor of a class in its range.
+    static constexpr bool aggregates(Observation kind) {
+        return kind == Observation::NeighborhoodMax || kind == Observation::NeighborhoodSum ||
+               kind == Observation::NeighborhoodCount;
+    }
+
+    /// The neighbors a binding chooses from, or an aggregate covers.
+    NeighborQuery query(const Read& read) const {
+        const auto field = read.kind == Observation::NeighborhoodMax || read.kind == Observation::NeighborhoodSum;
+        return {.binding = read.capture,
+                .class_index = field ? (read.code >> 16) - 1 : read.code,
+                .range = static_cast<std::uint8_t>(read.slot),
+                .where = std::span(m_conditions).subspan(read.where_begin, read.where_count)};
     }
 
     /**
      * Whether a read of `kind` with capture range `min` through `max`, `field` and `slot` may be the next of
-     * `operation`: a binding has a range of at most far and reads 0 when none is bound (an `onEnter` or `onLeave`
+     * `operation`: a binding or an aggregate has a range of at most far, and a binding reads 0 when none is bound (an `onEnter` or `onLeave`
      * binding, always bound, may say at least 1); a bound value names an earlier binding of the event, and a heard time
      * an earlier binding or aggregate; a physical value names a physical field and has its range.
      */
@@ -2723,14 +2737,19 @@ class JsGame final {
             return field < m_physical_count && m_physical[field].min == min && m_physical[field].max == max;
         case Observation::Neighbor:
             return slot <= 2 && min <= 1;
+        case Observation::NeighborhoodMax:
+        case Observation::NeighborhoodSum:
+            return slot <= 2 && field >> 16 != 0;
+        case Observation::NeighborhoodCount:
+            return slot <= 2;
         case Observation::NeighborValue: {
             const auto* binding = read_of(operation, slot);
             return binding && binding->kind == Observation::Neighbor;
         }
         case Observation::Heard: {
             const auto* timed = read_of(operation, slot);
-            return timed && (timed->kind == Observation::Neighbor || timed->kind == Observation::NeighborhoodMax ||
-                             timed->kind == Observation::NeighborhoodSum || timed->kind == Observation::Global);
+            return timed && (timed->kind == Observation::Neighbor || aggregates(timed->kind) ||
+                             timed->kind == Observation::Global);
         }
         default:
             return true;
@@ -2941,22 +2960,20 @@ class JsGame final {
         return checked(JS_NewFloat64(m_seat.machine().context().get(), value));
     }
 
-    static constexpr std::uint32_t member_flag = 1, member_lvar = 2, member_container = 4, member_kinds = 8;
+    static constexpr std::uint32_t member_flag = 1, member_lvar = 2, member_container = 4, member_literal = 6, member_kinds = 8;
     // runtime-game.ts `transactionMode`, `guardMode`, `noLvarMode`, `rootMode`
     static constexpr std::uint32_t transaction_mode = 1, guard_mode = 2, no_lvar_mode = 4, root_mode = 8;
 
-    /// What the objects the runtime makes for the game's JS can do: a container's object and the api, in the order of
-    /// `method_names`, then the rest of a callback's api and a device adapter's.
+    /// What the objects the runtime makes for the game's JS can do: a container's object, in the order of
+    /// `container_methods`, a callback's api, and a device adapter's.
     enum class Method : std::uint32_t {
         Size, At, Last, Has, Append, Pop, Clear, Set,
-        Send, Push, Start, Schedule, Cancel, Raise, Max, Add, Read, Time,
+        Message, Schedule, Cancel, Contribute, Read, Time,
         Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Scheduled, Due
     };
-    static constexpr std::array method_names{"size", "at",   "last",  "has",      "append", "pop",   "clear", "set",
-                                             "send", "push", "start", "schedule", "cancel", "raise", "max",   "add",
-                                             "read"};
+    static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
 
-    /// A JS function that runs `method` of container, field or event `of`.
+    /// A JS function that runs `method` of container, field, event, LVar or effect `of`.
     jac::Function native_method(Method method, std::uint32_t of = 0) {
         return jac::FunctionFactory(m_seat.machine().context()).make(m_method, static_cast<std::uint32_t>(method) | of << 5);
     }
@@ -2969,7 +2986,7 @@ class JsGame final {
 
     /**
      * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes: lines of tab-separated words, an
-     * event's `events`, its name and code; a field's `state`, `info` or `environment`, its name, its index and whether it
+     * event's `events`, its name and code; a field's `state`, `params` or `environment`, its name, its index and whether it
      * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); `scheduled`, an event's
      * name and the field of its due time; and `physical`, then the names of the physical fields.
      */
@@ -2977,7 +2994,7 @@ class JsGame final {
         const auto context = m_seat.machine().context();
         const auto game = jac::Object::create(context);
 
-        for (const char* part : {"events", "state", "info", "environment"}) {
+        for (const char* part : {"events", "state", "params", "environment"}) {
             const auto members = jac::Object::create(context);
             js_set(game, part, members.getVal());
             table_lines(tables, part, [&](Words line) {
@@ -3044,7 +3061,9 @@ class JsGame final {
             while (!part.isUndefined() && !members.done()) {
                 const auto name = members.next();
                 const auto member = members.index();
-                if (member & member_container) {
+                if (member == member_literal) {
+                    js_set(part, name, js_number(static_cast<double>(members.number())));
+                } else if (member & member_container) {
                     m_callback.containers.push_back(container_object(member / member_kinds, true));
                     js_set(part, name, m_callback.containers.back().getVal());
                 } else {
@@ -3108,18 +3127,65 @@ class JsGame final {
         for (auto i = static_cast<std::uint32_t>(Method::Size); i <= static_cast<std::uint32_t>(Method::Set); ++i) {
             const auto method = static_cast<Method>(i);
             if (method <= Method::Has || (writes && array == (method == Method::Set)))
-                out.set(method_names[i], native_method(method, index));
+                out.set(container_methods[i], native_method(method, index));
         }
 
         return out;
     }
 
-    /// A callback's api: what the DSL could do where it runs.
+    /// A callback's api: what the DSL could do where it runs, each a function of its name in the member that does it,
+    /// as `api.send.claim` and `api.timers.ring.start`. What cannot be done there is absent, so that calling it throws.
     jac::Object callback_api() {
         const auto context = m_seat.machine().context();
         const auto out = jac::Object::create(context);
-        for (auto i = static_cast<std::uint32_t>(Method::Send); i <= static_cast<std::uint32_t>(Method::Read); ++i)
-            out.set(method_names[i], native_method(static_cast<Method>(i)));
+        const auto group = [&](const std::string& name) {
+            auto found = out.template get<jac::Value>(name);
+            if (found.isUndefined()) {
+                found = jac::Object::create(context);
+                js_set(out, name, found.getVal());
+            }
+
+            return jac::Object(found);
+        };
+
+        std::uint32_t number = 0;
+        for (auto line = callback_line('e', m_callback.effects); !line.done(); ++number) {
+            const auto what = line.next();
+            if (what.empty())
+                break;
+
+            const auto name = line.next();
+            line.skip(2);
+            line.skip(line.number() * 5);
+
+            if (what == "schedule") {
+                const auto timer = jac::Object::create(context);
+                timer.set("start", native_method(Method::Schedule, number));
+                timer.set("cancel", native_method(Method::Cancel, number));
+                js_set(group("timers"), name, timer.getVal());
+            } else {
+                // The root's timeline events are sent as a device's requests are.
+                group(what == "push" ? "send" : what).set(name, native_method(Method::Message, number));
+            }
+        }
+
+        callback_lines('s', [&](Words shared) {
+            while (!shared.done()) {
+                const auto name = shared.next();
+                const auto target = shared.index();
+
+                if (shared.number() != 0 && !(m_callback.mode & (guard_mode | no_lvar_mode))) {
+                    constexpr std::array members{"raise", "max", "add", "add"}; // By `LvarKind`.
+                    group(members[static_cast<std::size_t>(m_lvars[target].kind)])
+                        .set(name, native_method(Method::Contribute, target));
+                }
+
+                if (m_callback.mode & root_mode)
+                    group("read").set(name, native_method(Method::Read, target));
+            }
+
+            return false;
+        });
 
         js_set(out, "self", js_number(static_cast<double>(m_context.owner_identity)));
         js_set(out, "counterpart", js_number(static_cast<double>(m_context.counterpart)));
@@ -3169,7 +3235,7 @@ class JsGame final {
         const auto argument = [&](std::size_t i) {
             return i < arguments.size() ? arguments[i] : jac::Value::undefined(context);
         };
-        const auto a = argument(0), b = argument(1), c = argument(2);
+        const auto a = argument(0), b = argument(1);
         const auto read = [&](double kind, double at) {
             return field_read(m_state, container, jac::Value::from(context, kind), jac::Value::from(context, at));
         };
@@ -3201,40 +3267,24 @@ class JsGame final {
         case Method::Set:
             write(3, id(callback_number(b)), word(callback_number(a)));
             break;
-        case Method::Send:
-        case Method::Push:
-        case Method::Start:
-            callback_message(method, a, b);
+        case Method::Message:
+            callback_message(container, a);
             break;
-        case Method::Schedule: {
-            const auto due = callback_effect("schedule", a).code;
-            set(due, event_time() + id(callback_number(b, min_schedule_ms, 0xffffffffu)));
+        case Method::Schedule:
+            set(callback_due(container), event_time() + id(callback_number(a, min_schedule_ms, 0xffffffffu)));
             break;
-        }
         case Method::Cancel:
-            set(callback_effect("schedule", a).code, 0);
+            set(callback_due(container), 0);
             break;
-        case Method::Raise:
-            contribute(callback_lvar(a, LvarKind::Flag, true), 0, 1);
+        case Method::Contribute:
+            callback_contribute(container, a, b);
             break;
-        case Method::Max: {
-            const auto target = callback_lvar(a, LvarKind::Max, true);
-            const auto& bounds = m_target_definitions[target].field.bounds;
-            contribute(target, 0, word(callback_number(b, static_cast<double>(bounds.min), static_cast<double>(bounds.max))));
-            break;
-        }
-        case Method::Add: {
-            // add(counter, amount) or add(keyed counter, slot, amount)
-            const auto keyed = !c.isUndefined();
-            const auto target = callback_lvar(a, keyed ? LvarKind::Keyed : LvarKind::Counter, true);
-            contribute(target, keyed ? word(callback_number(b)) : 0, word(callback_number(keyed ? c : b, 0, 0xffffffffu)));
-            break;
-        }
-        case Method::Read: {
-            const auto target = callback_lvar(a, std::nullopt, false);
+        case Method::Read:
+            if (!(m_callback.mode & root_mode))
+                throw std::runtime_error("a shared field cannot be read here by a callback");
+
             return jac::Value::from(context, static_cast<double>(
-                                                 lvar_value(target, b.isUndefined() ? 0 : word(callback_number(b)))));
-        }
+                                                 lvar_value(container, a.isUndefined() ? 0 : word(callback_number(a)))));
         case Method::Time:
             return jac::Value::from(context, static_cast<double>(event_time()));
         case Method::Number:
@@ -3288,62 +3338,91 @@ class JsGame final {
 
     static constexpr double min_schedule_ms = 1000; ///< device-class.ts `minScheduleDelay`
 
-    /// Something the running callback's api may do: its code, a start's neighbor capture, and its data's shape.
+    /// Something the running callback's api may do: what, its code, a start's neighbor capture, and its data's shape.
     struct CallbackEffect {
+        std::string what;
         std::uint32_t code;
         std::uint32_t owner;
         std::uint32_t count;
         Words data;
     };
+    static constexpr std::uint32_t no_effects = ~0u;
 
-    static std::string callback_name(const jac::Value& name) {
-        if (!name.isString())
-            throw std::runtime_error("the api takes a name first");
-
-        return name.toString();
-    }
-
-    CallbackEffect callback_effect(const std::string& kind, const jac::Value& given) const {
-        const auto name = callback_name(given);
-
-        for (auto line = callback_line('e', m_callback.effects); !line.done();) {
-            const auto what = line.next();
+    /// Effect `number` of the running callback's, as `callback_api` gave it. A function the callback before kept may ask
+    /// for one this callback lacks.
+    CallbackEffect callback_effect(std::uint32_t number) const {
+        for (auto line = callback_line('e', m_callback.effects);; --number) {
+            auto what = line.next();
             if (what.empty())
-                break;
+                throw std::runtime_error("this callback's api cannot do that");
 
-            const auto named = line.next();
+            line.skip(1);
             const auto code = line.index();
             const auto owner = line.index();
             const auto count = line.index();
-            if (what == kind && named == name)
-                return {.code = code, .owner = owner, .count = count, .data = line};
+            if (number == 0)
+                return {.what = std::move(what), .code = code, .owner = owner, .count = count, .data = line};
 
             line.skip(std::size_t{count} * 5);
         }
+    }
 
-        throw std::runtime_error("no " + kind + " of " + name + " here");
+    /// The field of the due time that effect `number` sets.
+    std::uint32_t callback_due(std::uint32_t number) const {
+        const auto effect = callback_effect(number);
+        if (effect.what != "schedule")
+            throw std::runtime_error("this callback's api cannot do that");
+
+        return effect.code;
     }
 
     /// Sends a request, pushes a timeline event or starts a transaction; the last two once a callback.
-    void callback_message(Method method, const jac::Value& name, const jac::Value& given) {
-        auto effect = callback_effect(method_names[static_cast<std::size_t>(method)], name);
-        const auto owner = method == Method::Start ? capture(effect.owner, 0) : 0;
-        if (method == Method::Start && !owner)
+    void callback_message(std::uint32_t number, const jac::Value& given) {
+        auto effect = callback_effect(number);
+        if (effect.what == "schedule")
+            throw std::runtime_error("this callback's api cannot do that");
+
+        const auto starts = effect.what == "start";
+        const auto owner = starts ? capture(effect.owner, 0) : 0;
+        if (starts && !owner)
             throw std::runtime_error("no neighbor is bound");
 
         const auto data = callback_data(effect, given);
-        if (method == Method::Send)
+        if (effect.what == "send")
             return emit(Entry::Request, effect.code, data);
 
-        auto& made = method == Method::Push ? m_callback.pushed : m_callback.started;
+        auto& made = starts ? m_callback.started : m_callback.pushed;
         if (made)
-            throw std::runtime_error(method == Method::Push ? "at most one push an event" : "at most one start an event");
+            throw std::runtime_error(starts ? "at most one start an event" : "at most one push an event");
 
         made = true;
-        if (method == Method::Push)
-            emit(Entry::Reaction, effect.code, data);
-        else
+        if (starts)
             start(effect.code, owner, data);
+        else
+            emit(Entry::Reaction, effect.code, data);
+    }
+
+    /// Adds to LVar `target`, which all devices share: raises a Flag, joins `a` to a Max, adds `a` to a counter, or `b`
+    /// to slot `a` of a keyed one.
+    void callback_contribute(std::uint32_t target, const jac::Value& a, const jac::Value& b) {
+        if (m_callback.mode & (guard_mode | no_lvar_mode))
+            throw std::runtime_error("a shared field cannot be written here by a callback");
+
+        const auto& bounds = m_target_definitions[target].field.bounds;
+        const auto amount = [](const jac::Value& value, double min, double max) {
+            return word(callback_number(value, min, max));
+        };
+
+        switch (m_lvars[target].kind) {
+        case LvarKind::Flag:
+            return contribute(target, 0, 1);
+        case LvarKind::Max:
+            return contribute(target, 0, amount(a, static_cast<double>(bounds.min), static_cast<double>(bounds.max)));
+        case LvarKind::Counter:
+            return contribute(target, 0, amount(a, 0, 0xffffffffu));
+        case LvarKind::Keyed:
+            return contribute(target, word(callback_number(a)), amount(b, 0, 0xffffffffu));
+        }
     }
 
     /// The values of a message's data in their declared order, each clamped, from the object a callback gives.
@@ -3373,38 +3452,6 @@ class JsGame final {
         }
 
         return out;
-    }
-
-    /// The target of an LVar all devices share, which the running callback may write or read.
-    std::uint32_t callback_lvar(const jac::Value& given, std::optional<LvarKind> kind, bool writes) const {
-        const auto name = callback_name(given);
-        std::optional<std::uint32_t> found;
-
-        callback_lines('s', [&](Words line) {
-            while (!found && !line.done()) {
-                const auto named = line.next();
-                const auto target = line.index();
-                const auto writable = line.number() != 0;
-                if (named != name || (kind && m_lvars[target].kind != *kind))
-                    continue;
-
-                if (writes ? !writable || (m_callback.mode & (guard_mode | no_lvar_mode))
-                           : !(m_callback.mode & root_mode))
-                    throw std::runtime_error(name + " cannot be " + (writes ? "written" : "read") + " here by a callback");
-
-                found = target;
-            }
-
-            return found.has_value();
-        });
-
-        if (!found) {
-            constexpr std::array kinds{"flag", "max", "counter", "keyed counter"}; // By `LvarKind`.
-            throw std::runtime_error(std::string("no ") + (kind ? kinds[static_cast<std::size_t>(*kind)] : "shared field") +
-                                     " " + name);
-        }
-
-        return *found;
     }
 
     double callback_value(std::uint32_t member) const {
@@ -3443,7 +3490,12 @@ class JsGame final {
             for (; !members.done(); ++count) {
                 const auto field = members.next();
                 const auto member = members.index();
-                if (member & member_container) {
+                if (member == member_literal) {
+                    double now = 0;
+                    JS_ToNumber(m_seat.machine().context().get(), &now, checked(JS_GetPropertyStr(m_seat.machine().context().get(), part.getVal(), field.c_str())));
+                    if (now != static_cast<double>(members.number()))
+                        throw std::runtime_error(field + " cannot be written here by a callback");
+                } else if (member & member_container) {
                     const auto given = checked(JS_GetPropertyStr(m_seat.machine().context().get(), part.getVal(), field.c_str()));
                     if (given != m_callback.containers.at(container++).getVal())
                         throw std::runtime_error(field + " cannot be written here by a callback");

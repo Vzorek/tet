@@ -93,9 +93,9 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   has(referee, "api.target([0,0,300,0,0,0,131073,1,0,4,0,0], 1, 0, 1, false);",
     "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 3, 0, 2, true);");
   // score: the device adapter's speed is word 1; the device records its reads after it, the sum of carrying and the
-  // team's points, the slot from info field 0 (team).
+  // team's points, the slot from param 0 (team).
   has(player, "api.captureDefinition(4, 3, 1, 300, 1, 1);",
-    "api.observe(4, 1, 0, 4294967295, 3, 65538, 0, 0);",
+    "api.observe(4, 1, 0, 4294967295, 3, 65538, 0, 2);",
     "api.observe(4, 2, 0, 4294967295, 1, 131075, 1, 0);");
   // The reaction to won: its data in capture-name order (tally, then team), then the game time its schedule uses.
   has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 1);",

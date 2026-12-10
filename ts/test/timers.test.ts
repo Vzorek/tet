@@ -111,27 +111,27 @@ test("the timers example builds with timers, and its device adapter gets the dev
 });
 
 test("timer durations are build-time constants and take a u32 of the payload", async () => {
-  const header = `import { DeviceClass, object, local, event, elapsed, seconds, minutes, all, definePackage } from AUTHORING;
-const player = new DeviceClass("player", { state: object({ door: local.number({ min: 0, max: 1 }, 0) }) });
+  const header = `import { deviceClass, local, event, elapsed, seconds, minutes, all, definePackage } from AUTHORING;
+const player = deviceClass({ name: "player", state: { door: local.number({ min: 0, max: 1 }, 0) } });
 const open = player.state.door.set(1);
 `;
   const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
-  await scratch(`${header}player.registerEvent("open", all(elapsed(minutes(2)), elapsed(seconds(3))), open, open);\n${footer}`,
+  await scratch(`${header}player.on("open", open).precondition(all(elapsed(minutes(2)), elapsed(seconds(3))), open);\n${footer}`,
     async (project, dir) => {
       const runtime = await buildGame(project, join(dir, "runtime"));
       assert.deepEqual(errors(runtime.diagnostics), []);
       assert.match(await readFile(join(dir, "runtime", "class-1.js"), "utf8"), /n\.eventTime\(\) >= 120000 && n\.eventTime\(\) >= 3000/);
     });
-  await scratch(`${header}player.registerEvent("open", elapsed(1.5), open, open);\n${footer}`, async (project, dir) => {
+  await scratch(`${header}player.on("open", open).precondition(elapsed(1.5), open);\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in milliseconds must be a literal integer/);
   });
-  await scratch(`${header}player.registerEvent("open", elapsed(minutes(71583)), open, open);\n${footer}`, async (project, dir) => {
+  await scratch(`${header}player.on("open", open).precondition(elapsed(minutes(71583)), open);\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in minutes must be a literal integer from 0 through 71582/);
   });
-  await scratch(`${header}const inputs = event.capture({ pins: event.list(23, event.u32(0, 4294967295)) });
-player.registerEvent("open", inputs, elapsed(1), open, open);\n${footer}`, async (project, dir) => {
+  await scratch(`${header}const inputs = player.input("open", { pins: event.list(23, event.u32(0, 4294967295)) });
+player.on(inputs, open).precondition(elapsed(1), open);\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /open takes 98 B as a payload; a device accepts at most 96 B/);
   });

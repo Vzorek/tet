@@ -35,7 +35,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     const player = await readFile(join(dir, "class-1.js"), "utf8");
     const referee = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(player, /if \(phase === 0\) return n\.lvar\(0, n\.read\(0\)\) >= 10;\n\s*n\.request\(1, \[n\.read\(0\)\]\);/);
-    assert.match(player, /api\.observe\(3, 1, 0, 4294967295, 3, 65539, 0, 0\);/);
+    assert.match(player, /api\.observe\(3, 1, 0, 4294967295, 3, 65539, 0, 2\);/);
     assert.match(player, /n\.contribute\(0, n\.read\(0\), 1\);/);
     assert.match(player, /api\.on\(4, 2\);/);
     assert.match(player, /api\.on\(5, 1\);/);
@@ -49,8 +49,8 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     // The console's two inputs on both classes, with JSON output for bench scripts.
     for (const adapter of ["adapter-player-semaphore.js", "adapter-referee-semaphore.js"]) {
       const code = await readFile(join(dir, adapter), "utf8");
-      assert.match(code, /"tap"/);
-      assert.match(code, /"light"/);
+      assert.match(code, /tap: function/);
+      assert.match(code, /light: function/);
       assert.match(code, /JSON\.stringify/);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }

@@ -44,13 +44,12 @@ test("GhostBuster builds for a full root; its rules are the original's and none 
 
     // Classes in name order: artefact, charger, ghost, organizer (the root's, empty), pack, portal. The ghost's only
     // rules read its own button: the beam repels ghosts in the players' rules, not in the devices'.
-    assert.deepEqual(result.verification!.map(entry => entry.operation), [
-      "absorb", "empty", "fade", "faster", "harder", "haunt", "slower", "softer",
-      "press", "release",
-      "calm", "rage",
-      "drain", "fire", "haunt", "recharge", "release", "spent",
-      "attack", "blast", "boost", "cool", "next", "wrap",
+    assert.deepEqual(result.verification!.map(entry => entry.operation).filter(name => !name.startsWith("every(")), [
+      "empty", "faster", "harder", "slower", "softer", "next", "wrap",
     ]);
+    const ghost = result.verification!.filter(entry => entry.deviceClass === "ghost").map(entry => entry.operation);
+    assert.equal(ghost.length, 2);
+    for (const rule of ghost) assert.match(rule, /^every\(1 s, all\(ghost\.physical\.button/);
     for (const entry of result.verification!)
       assert.equal(entry.invariantPreservation.status, "proven", entry.operation);
   } finally {

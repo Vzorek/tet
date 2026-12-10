@@ -3,16 +3,13 @@ import type { player } from "./game.js";
 
 // Device type "generic": each named button records its event.
 defineAdapter<typeof player>(game => ({
-  input(event) {
-    switch (event) {
-      case "ping": return game.events.ping();
-      case "score": return game.events.score();
-      case "trophy": return game.events.trophy();
-      case "alarm": return game.events.alarm();
-      case "siren": return game.events.siren();
-      case "echo": return game.events.echo();
-      default: return undefined;
-    }
+  on: {
+    ping: () => game.events.ping(),
+    score: () => game.events.score(),
+    trophy: () => game.events.trophy(),
+    alarm: () => game.events.alarm(),
+    siren: () => game.events.siren(),
+    echo: () => game.events.echo(),
   },
   render() {
     return `${game.state.beacon.get()} ${game.state.score.get()}`;

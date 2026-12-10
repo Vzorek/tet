@@ -89,8 +89,8 @@ struct OperationId {
 enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
 
 /**
- * What a recorded read takes (`observe`): an LVar's value, the max or sum over the neighbours in reach, the owner id a
- * neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
+ * What a recorded read takes (`observe`): an LVar's value, the max or sum over the neighbours in a range, or their
+ * number, the owner id a neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
  * time at which another read's value was heard (`Heard`), or a physical value the device's poll function reported
  * (`Physical`). See tet/docs/neighborhood-interactions.md#neighbor-bindings and #physical-state.
  * A game with a full root also records a global field of a singleton class as this device heard it published
@@ -106,6 +106,7 @@ enum class Observation : std::uint8_t {
     Heard = 6,
     Physical = 7,
     Global = 8,
+    NeighborhoodCount = 9,
 };
 
 /// Which side of a transaction a class takes: the initiator starts it, the responder answers.

@@ -23,10 +23,10 @@ async function build(source: string) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, DeviceClass, object, local } from ${JSON.stringify(authoring)};
-      const player = new DeviceClass("player", { state: object({
+      import { definePackage, deviceClass, local } from ${JSON.stringify(authoring)};
+      const player = deviceClass({ name: "player", state: {
         health: local.number(100), flag: local.Flag(),
-      }) });
+      } });
       ${source}
     `);
     const result = await buildGame(project, join(dir, "out"));
@@ -38,7 +38,7 @@ async function build(source: string) {
 test("scoped packages default to partial and keep an explicit full requirement in the package", async () => {
   for (const expression of ["player", "[player]", "definePackage({classes:[player]})",
     'definePackage({root:"partial",classes:[player]})']) {
-    const out = await build(`player.registerEvent("flag", player.state.flag.raise()); export default ${expression};`);
+    const out = await build(`player.on("flag", player.state.flag.raise()); export default ${expression};`);
     assert.equal(out.root, "partial", out.diagnostics);
   }
   const full = await build('export default definePackage({root: "full", remoteReconciliation: "always",classes:[player]});');
@@ -46,13 +46,13 @@ test("scoped packages default to partial and keep an explicit full requirement i
 });
 
 test("a merge action makes a package full: a game with a partial root refuses an input at once, so nothing is merged later", async () => {
-  const guarded = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
-    player.state.health.subtractClamped(1));
+  const guarded = await build(`player.on("hit", player.state.health.subtractClamped(1))
+    .precondition(player.state.health.atLeast(1));
     export default definePackage({classes:[player]});`);
   assert.equal(guarded.root, "partial", guarded.diagnostics);
 
-  const merged = await build(`player.registerEvent("hit", player.state.health.atLeast(1),
-    player.state.health.subtract(1), player.state.health.subtractClamped(1));
+  const merged = await build(`player.on("hit", player.state.health.subtract(1))
+    .precondition(player.state.health.atLeast(1), player.state.health.subtractClamped(1));
     export default definePackage({remoteReconciliation: "always", classes:[player]});`);
   assert.equal(merged.root, "full", merged.diagnostics);
 });

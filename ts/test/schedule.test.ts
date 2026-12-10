@@ -25,8 +25,8 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const header = `import { DeviceClass, object, local, event, due, all, sequence, seconds, definePackage } from AUTHORING;
-const player = new DeviceClass("player", { state: object({ rings: local.number({ min: 0, max: 9 }, 0) }) });
+const header = `import { deviceClass, setup, local, event, all, sequence, seconds, definePackage } from AUTHORING;
+const player = deviceClass({ name: "player", state: { rings: local.number({ min: 0, max: 9 }, 0) } });
 const ring = player.state.rings.add(1);
 `;
 const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
@@ -65,7 +65,7 @@ test("the schedule example builds; scheduled events read a mutable due time and 
     assert.match(logic, /api\.field\(\[4,0,4294967295,0,0,0,65541,0,0,1,4,\d+\]\);\n\s*api\.field\(\[5,0,4294967295,0,0,0,65542,0,0,1,4,\d+\]\);/);
     assert.match(logic, /api\.recordTime\(2\);\n\s*api\.schedule\(2, 4\);/);
     assert.match(logic, /api\.recordTime\(5\);\n\s*api\.schedule\(5, 5\);/);
-    assert.match(logic, /return n\.read\(4\) >= 1 && n\.eventTime\(\) >= n\.read\(4\);/);
+    assert.match(logic, /return n\.read\(4\) >= 1 && n\.eventTime\(\) >= n\.read\(4\) && n\.read\(2\) >= 0;/);
     assert.match(logic, /n\.set\(4, n\.eventTime\(\)\); n\.add\(4, 30000\);/);
 
     // Run the generated handlers against a tiny native stand-in.
@@ -128,50 +128,54 @@ test("the scalar model: a due guard is unstable, a schedule overflows past u32, 
   }
 });
 
-test("schedule and due are checked at build time", async () => {
-  assert.equal(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
-player.registerEvent("ring", all(due(), player.state.rings.atLeast(0)), ring, ring);
+test("timers are checked at build time", async () => {
+  assert.equal(await buildErrors(`const alarm = player.timer("ring");
+player.on("arm", alarm.start(seconds(5))).precondition(player.state.rings.atLeast(0), ring);
+player.on(alarm, ring).precondition(player.state.rings.atLeast(0), ring);
 `), "");
-  assert.match(await buildErrors(`player.registerEvent("ring", due(), ring, ring);\n`),
-    /Event "ring" uses due\(\) but no event or reaction schedules it/);
-  assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
-player.registerEvent("ring", player.state.rings.atLeast(0), ring, ring);
-`), /Event "ring" is not a scheduled event of this class; guard it with due\(\)/);
-  assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", 999), ring);
-player.registerEvent("ring", due(), ring, ring);
-`), /A schedule delay must be at least 1000 ms/);
-  assert.match(await buildErrors(`const pins = event.capture({ pin: event.u32(0, 9) });
-player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
-player.registerEvent("ring", pins, due(), ring, ring);
-`), /Scheduled event "ring" cannot record inputs/);
-  assert.match(await buildErrors(`player.registerEvent("arm", player.state.rings.atLeast(0), player.schedule("ring", seconds(5)), ring);
-player.registerEvent("ring", all(due(), due()), ring, ring);
-`), /An event uses due\(\) at most once/);
+  assert.match(await buildErrors(`player.on(player.timer("ring"), ring);\n`),
+    /Nothing starts the timer "ring": no event or reaction has ring\.start\(ms\)/);
+  assert.match(await buildErrors(`player.on("arm", [ring, player.timer("ring").start(seconds(5))]);\n`),
+    /Nothing uses the timer "ring": say what it does/);
+  await scratch(`${header}const other = deviceClass({ name: "other", state: { n: local.number({ min: 0, max: 9 }, 0) } });
+const alarm = other.timer("ring");
+other.on(alarm, other.state.n.set(1));
+other.on("own", alarm.start(seconds(5)));
+player.on("arm", [ring, alarm.start(seconds(5))]);
+${footer.replace("[player]", "[other, player]")}`, async (project, dir) => assert.match(
+    errors((await buildGame(project, join(dir, "out"))).diagnostics).join("\n"), /A rule starts and cancels its own class's timers/));
+  assert.match(await buildErrors(`const alarm = player.timer("ring");
+player.on("arm", alarm.start(999));
+player.on(alarm, ring);
+`), /A timer's delay must be at least 1000 ms/);
   const imports = header.split("\n")[0] + "\n";
-  // A delay may be a setup value, an info field whose declared minimum is at least a second, and no other field.
-  const timed = (min: number, delay: string) => `const timer = new DeviceClass("timer", {
-  info: object({ wait: local.number({ min: ${min}, max: 60000 }, 5000) }),
-  state: object({ rings: local.number({ min: 0, max: 9 }, 0) }),
+  // A delay may be a param whose declared minimum is at least a second, and no other field.
+  const timed = (min: number, delay: string) => `const timer = deviceClass({
+  name: "timer",
+  params: { wait: setup.number({ min: ${min}, max: 60000 }) },
+  state: { rings: local.number({ min: 0, max: 9 }, 0) },
 });
-timer.registerEvent("arm", timer.state.rings.atLeast(0), timer.schedule("ring", ${delay}));
-timer.registerEvent("ring", due(), timer.state.rings.add(1));
+const ring = timer.timer("ring");
+timer.on("arm", ring.start(${delay})).precondition(timer.state.rings.atLeast(0));
+timer.on(ring, timer.state.rings.add(1));
 export default definePackage({ root: "full", classes: [timer] });
 `;
-  await scratch(`${imports}${timed(1000, "timer.info.wait")}`, async (project, dir) => {
+  await scratch(`${imports}${timed(1000, "timer.params.wait")}`, async (project, dir) => {
     const runtime = await buildGame(project, join(dir, "runtime"));
     assert.deepEqual(errors(runtime.diagnostics), []);
     const logic = await readFile(join(dir, "runtime", "class-1.js"), "utf8");
     assert.match(logic, /n\.set\(2, n\.eventTime\(\)\); n\.add\(2, n\.read\(0\)\);/);
   });
-  for (const [min, delay, error] of [[999, "timer.info.wait", /at least 1000 ms: declare the info field's min so/],
-    [1000, "timer.state.rings", /A schedule delay is a literal or an info field of this class/]] as const) {
+  for (const [min, delay, error] of [[999, "timer.params.wait", /at least 1000 ms: declare the param's min so/],
+    [1000, "timer.state.rings", /A timer's delay is a literal or a param of this class/]] as const) {
     await scratch(`${imports}${timed(min, delay)}`, async (project, dir) => {
       assert.match(errors((await buildGame(project, join(dir, "out"))).diagnostics).join("\n"), error);
     });
   }
   // A self-scheduling event and a cancel build.
-  await scratch(`${header}player.registerEvent("tick", due(), sequence(ring, player.schedule("tick", seconds(1))), ring);
-player.registerEvent("stop", player.state.rings.atLeast(0), player.cancel("tick"), ring);
+  await scratch(`${header}const tick = player.timer("tick");
+player.on(tick, sequence(ring, tick.start(seconds(1)))).precondition(player.state.rings.atLeast(0), ring);
+player.on("stop", tick.cancel()).precondition(player.state.rings.atLeast(0), ring);
 ${footer}`, async (project, dir) => {
     const runtime = await buildGame(project, join(dir, "runtime"));
     assert.deepEqual(errors(runtime.diagnostics), []);
@@ -188,11 +192,11 @@ test("a pausable package records each event's creation time, refuses stable even
   assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
   // The counter is global, so the game has a full root.
-  const counted = `import { DeviceClass, object, local, global, definePackage } from AUTHORING;
-const player = new DeviceClass("player", { state: object({ n: global.number({ min: 0, max: 9 }, 0), seen: local.GCounter() }) });
-player.registerEvent("add", player.state.n.atLeast(0), player.state.n.add(1));
+  const counted = `import { deviceClass, local, global, definePackage } from AUTHORING;
+const player = deviceClass({ name: "player", state: { n: global.number({ min: 0, max: 9 }, 0), seen: local.GCounter() } });
+player.on("add", player.state.n.add(1)).precondition(player.state.n.atLeast(0));
 `;
-  const stable = `${counted}player.registerEvent("see", player.state.seen.add(1));
+  const stable = `${counted}player.on("see", player.state.seen.add(1));
 `;
   // magic, u16 name length, name, u32 revision, then the pause byte.
   const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];

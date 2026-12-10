@@ -106,8 +106,9 @@ class Host {
             return m_host.lvar(code, slot);
         }
 
-        std::uint32_t neighborhood(Observation aggregate, std::uint32_t code) const override {
-            return m_host.neighborhood(aggregate, code);
+        std::uint32_t neighborhood(Observation aggregate, std::uint32_t code,
+                                   const NeighborQuery& among) const override {
+            return m_host.neighborhood(aggregate, code, among);
         }
 
         DeviceId neighbor(const NeighborQuery& query) const override {
@@ -123,8 +124,9 @@ class Host {
             return m_host.heard(owner);
         }
 
-        std::optional<std::uint32_t> heard(Observation aggregate, std::uint32_t code) const override {
-            return m_host.heard(aggregate, code);
+        std::optional<std::uint32_t> heard(Observation aggregate, std::uint32_t code,
+                                           const NeighborQuery& among) const override {
+            return m_host.heard(aggregate, code, among);
         }
 
         std::optional<std::uint64_t> global(std::uint32_t code) const override {

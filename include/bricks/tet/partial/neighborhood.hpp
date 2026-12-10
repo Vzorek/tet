@@ -5,6 +5,7 @@
 #include "bricks/tet/objects.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -153,16 +154,21 @@ class Neighborhood {
     }
 
     /**
-     * The max or sum (saturating) of field `code` over the present neighbors of its class at `now`. With none present
-     * a sum is 0 and a max is the field's declared minimum, as the verifier assumes.
+     * The max or sum (saturating) of field `code` over the neighbors that `matches` accepts, of its class, or how many
+     * it accepts (`NeighborhoodCount`). With none a sum is 0 and a max is the field's declared minimum, as the verifier
+     * assumes.
      */
-    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
+    template <std::predicate<const Neighbor&> Matches>
+    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, Matches&& matches) const {
+        if (kind == bayou::Observation::NeighborhoodCount)
+            return static_cast<std::uint32_t>(std::ranges::count_if(m_neighbors, matches));
+
         const auto max = kind == bayou::Observation::NeighborhoodMax;
         const auto at = placement(code);
         std::uint64_t out = max && at ? at->second.min : 0;
 
         for (const auto& neighbor : m_neighbors) {
-            if (!at || neighbor.class_index + 1u != code >> 16 || !present(neighbor, now))
+            if (!at || neighbor.class_index + 1u != code >> 16 || !matches(neighbor))
                 continue;
 
             const auto value = bayou::load_value(beacon(neighbor), at->first);
@@ -170,6 +176,11 @@ class Neighborhood {
         }
 
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(out, std::numeric_limits<std::uint32_t>::max()));
+    }
+
+    /// The same over every present neighbor at `now`.
+    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
+        return aggregate(kind, code, [&](const Neighbor& neighbor) { return present(neighbor, now); });
     }
 
     /**
@@ -220,13 +231,14 @@ class Neighborhood {
         return bayou::load_value(beacon(neighbor), at->first);
     }
 
-    /// When the neighbor heard longest ago among the present ones that advertise field `code` was last heard, or
-    /// nothing if none is present: the age of an aggregate of the field.
-    std::optional<std::uint64_t> oldest(std::uint32_t code, std::uint64_t now) const {
+    /// When the neighbor heard longest ago among those that `matches` accepts was last heard, or nothing if it accepts
+    /// none: the age of an aggregate over them.
+    template <class Matches>
+    std::optional<std::uint64_t> oldest(Matches&& matches) const {
         std::optional<std::uint64_t> out;
 
         for (const auto& neighbor : m_neighbors) {
-            if (neighbor.class_index + 1u != code >> 16 || !present(neighbor, now) || !value(neighbor, code))
+            if (!matches(neighbor))
                 continue;
 
             out = std::min<std::uint64_t>(out.value_or(neighbor.heard_ms), neighbor.heard_ms);

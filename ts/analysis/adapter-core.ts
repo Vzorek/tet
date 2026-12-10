@@ -24,7 +24,7 @@ export interface AdapterTables {
   /** By event: its code and its inputs, a 6-byte id one input like any other. */
   events: Record<string, [number, number]>;
   /** Field name -> [native field index, 1 for a flag]; a container's -> [its index, 2]. */
-  info: Record<string, [number, number]>;
+  params: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
   /**
    * Monotonic Flags and GCounters by name -> [target index, 4 for a flag, else 3]: the class's own (`lvars`, which the
@@ -59,7 +59,7 @@ export interface BundledAdapter {
 
 export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
-    className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {}, lvars: {}, environment: {},
+    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, environment: {},
     scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
   const later = new Set(game.operations.map(operation => operation.next));
@@ -84,13 +84,17 @@ export function adapterTables(game: GameModel): AdapterTables {
 }
 
 // Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (the
-// event translation function), `renderer` and, with definePoll, `poller`, which gets the hardware's readings and returns
-// the physical fields. Every adapter carries this, so all it can is in the runtime.
+// event translation function, which runs the handler `on` has for the hardware event), `renderer` and, with definePoll,
+// `poller`, which gets the hardware's readings and returns the physical fields. Every adapter carries this, so all it
+// can is in the runtime.
 export const shim = `
 var api = __mjaculusModules["tet-bayou"];
 export function defineAdapter(factory) {
   var adapter = factory(api.game(__tetClass));
-  api.adapter(adapter.input, adapter);
+  var on = adapter.on;
+  api.adapter(on && function (event, now, host) {
+    if (Object.prototype.hasOwnProperty.call(on, event)) return on[event](now, host);
+  }, adapter);
   api.renderer(adapter.render, adapter);
 }
 export function definePoll(poll) { api.poller(poll, __tetClass); }
@@ -101,7 +105,7 @@ export function tableText(tables: AdapterTables): string {
   return [
     ...Object.entries(tables.events).map(([name, [code]]) => ["events", name, code]),
     ...Object.entries({ ...tables.state, ...tables.lvars }).map(([name, entry]) => ["state", name, ...entry]),
-    ...Object.entries(tables.info).map(([name, entry]) => ["info", name, ...entry]),
+    ...Object.entries(tables.params).map(([name, entry]) => ["params", name, ...entry]),
     ...Object.entries(tables.environment).map(([name, entry]) => ["environment", name, ...entry]),
     ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
     ...tables.physical.length ? [["physical", ...tables.physical]] : [],
@@ -115,9 +119,9 @@ export function tableText(tables: AdapterTables): string {
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number }): any {
   const due: Record<string, number> = {};
-  const game: any = { events: {}, state: {}, info: {}, environment: {}, time: { get: () => native.gameTime() },
+  const game: any = { events: {}, state: {}, params: {}, environment: {}, time: { get: () => native.gameTime() },
     scheduled: (name: string) => {
-      if (!(name in due)) throw new Error("No scheduled event " + name);
+      if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };
     } };
   for (const line of text.split("\n")) {
@@ -125,7 +129,7 @@ export function adapterGame(text: string,
     const at = Number(code);
     if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
     else if (part === "scheduled") due[name] = at;
-    else if (part !== "state" && part !== "info" && part !== "environment") continue;
+    else if (part !== "state" && part !== "params" && part !== "environment") continue;
     else if (kind === "2") {
       game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
         last: () => native.read(at, 2, 0), has: (v: number) => native.read(at, 3, v) };
@@ -298,7 +302,7 @@ export function es5Violations(code: string): string[] {
  */
 export function probeVerdict(calls: readonly string[]): string | undefined {
   if (calls.some(call => call.endsWith(" without a function"))) {
-    return "defineAdapter must return input and render functions, and definePoll must be given a function.";
+    return "defineAdapter must return on, an object of its hardware events, and a render function, and definePoll must be given a function.";
   }
   const expected = calls.includes("poller") ? ["adapter", "poller", "renderer"] : ["adapter", "renderer"];
   if ([...calls].sort().join() !== expected.join()) {
@@ -352,7 +356,7 @@ function adapterDiagnostic(message: string, node?: ts.Node): ts.Diagnostic {
 
 /**
  * Poll isolation: a bundle's poll function may share no mutable module variable with its device
- * adapter's `input` and `render`, which see the game, so no game state reaches the poll function. Works on esbuild's
+ * adapter's `on` and `render`, which see the game, so no game state reaches the poll function. Works on esbuild's
  * bundle, where every module's top-level declarations share one scope: the module variables a function reaches are those
  * it names, and those the module functions it names reach in turn. A module variable is mutable unless it is a function
  * or initialised with a primitive literal and never assigned again (esbuild turns top-level `const` into `var`, so
@@ -475,7 +479,7 @@ export function pollIsolation(code: string): { polls: boolean; problems: string[
       }
     }
     if (shared.size) {
-      problems.push(`the poll function shares mutable module variables with input or render: ${[...shared].sort().join(", ")}. ` +
+      problems.push(`the poll function shares mutable module variables with on or render: ${[...shared].sort().join(", ")}. ` +
         "It may see only the hardware, never game state.");
     }
   }

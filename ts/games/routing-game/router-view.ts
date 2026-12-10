@@ -53,12 +53,10 @@ function stored(router: Router): Store[] {
   return router.output ? router.inputs.concat(router.output) : router.inputs;
 }
 
-/** `generic`: input `tick` makes `start` while its guard would hold; the render is one text line. */
+/** `generic`: the hardware event `tick` makes `start` while its guard would hold; the render is one text line. */
 export function lineAdapter(read: () => Router, start: () => AdapterInput): Adapter {
   return {
-    input(event) {
-      return event === "tick" && read().ready ? start() : undefined;
-    },
+    on: { tick: () => read().ready ? start() : undefined },
     render(paused) {
       const router = read();
       const stores = stored(router).filter(store => store.colour > 0);
@@ -93,14 +91,15 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
     return crashed ? { text: "Crashed", cue: "error" as const } : { text: "", cue: "accept" as const };
   }
 
+  const attempt = () => read().ready ? start() : undefined;
+
   return {
-    input(event) {
-      if (event === "secondary") { details = true; return undefined; }
-      if (event === "back") { details = false; return undefined; }
+    on: {
+      tick: attempt,
       // The popup is modal: its buttons replace the main panel's.
-      if (details && event === "primary") return undefined;
-      if (event !== "tick" && event !== "primary") return undefined;
-      return read().ready ? start() : undefined;
+      primary: () => details ? undefined : attempt(),
+      secondary() { details = true; },
+      back() { details = false; },
     },
     render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal) {
       const router = read();

@@ -76,8 +76,11 @@ class Interactions {
             return index ? table.value(*index) : 0;
         }
 
-        std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code) const override {
-            return m_interactions.m_carrier.aggregate(aggregate, code, time.now);
+        std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code,
+                                   const bayou::NeighborQuery& among) const override {
+            return m_interactions.m_carrier.neighborhood().aggregate(
+                aggregate, code,
+                [&](const Neighborhood::Neighbor& neighbor) { return m_interactions.matches(neighbor, among, time.now); });
         }
 
         DeviceId neighbor(const bayou::NeighborQuery& query) const override {
@@ -108,11 +111,13 @@ class Interactions {
             return game_time(neighbor->heard_ms);
         }
 
-        std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code) const override {
+        std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code,
+                                           const bayou::NeighborQuery& among) const override {
             if (kind == bayou::Observation::Global)
-                return m_others ? m_others->heard(kind, code) : std::nullopt;
+                return m_others ? m_others->heard(kind, code, among) : std::nullopt;
 
-            const auto oldest = m_interactions.m_carrier.neighborhood().oldest(code, time.now);
+            const auto oldest = m_interactions.m_carrier.neighborhood().oldest(
+                [&](const Neighborhood::Neighbor& neighbor) { return m_interactions.matches(neighbor, among, time.now); });
 
             if (!oldest)
                 return std::nullopt;

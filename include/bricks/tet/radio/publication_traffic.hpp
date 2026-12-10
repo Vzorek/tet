@@ -310,7 +310,7 @@ class PublicationTraffic final : public TrafficClass {
             throw std::runtime_error("a global read reads no LVar");
         }
 
-        std::uint32_t neighborhood(Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(Observation, std::uint32_t, const NeighborQuery&) const override {
             throw std::runtime_error("a global read reads no neighborhood value");
         }
 
@@ -319,7 +319,7 @@ class PublicationTraffic final : public TrafficClass {
             return value ? std::optional(value->value) : std::nullopt;
         }
 
-        std::optional<std::uint32_t> heard(Observation kind, std::uint32_t code) const override {
+        std::optional<std::uint32_t> heard(Observation kind, std::uint32_t code, const NeighborQuery&) const override {
             const auto value = kind == Observation::Global ? find(code) : std::nullopt;
             return value ? std::optional(value->time) : std::nullopt;
         }

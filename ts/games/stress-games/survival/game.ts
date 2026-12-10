@@ -1,12 +1,13 @@
 import {
-  definePackage, DeviceClass, environment, event, global, local, neighborhood, object, random, setup,
+  definePackage, deviceClass, literal, environment, event, global, local, neighborhood, random, setup,
 } from "../../authoring.js";
 
-const root = new DeviceClass("root", {
-  info: object({
-    season: global.number({ min: 0, max: 15 }, setup.fromBundle("season")),
-  }),
-  state: object({
+const root = deviceClass({
+  name: "root", singleton: true,
+  params: {
+    season: setup.number({ min: 0, max: 15 }),
+  },
+  state: {
     stormLevel: global.number({ min: 0, max: 100 }, 0),
     airQuality: global.number({ min: 0, max: 100 }, 100),
     daysElapsed: global.number({ min: 0, max: 1000 }, 0),
@@ -19,28 +20,28 @@ const root = new DeviceClass("root", {
     routesMapped: environment.GCounter(),
     sheltersCertified: environment.GCounter(),
     evacuationOpen: environment.Flag(),
-  }),
-}, { singleton: true });
+  },
+});
 
 const advanceDay = [
   root.state.daysElapsed.add(1),
   root.state.airQuality.subtractClamped(2),
 ];
-root.registerEvent("advanceDay", root.state.daysElapsed.atLeast(0), advanceDay, advanceDay);
+root.on("advanceDay", advanceDay).precondition(root.state.daysElapsed.atLeast(0), advanceDay);
 
 const stormWarning = [
   root.state.stormLevel.add(25),
   root.state.radioRadius.subtractClamped(15),
   root.state.airQuality.subtractClamped(10),
 ];
-root.registerEvent("stormWarning", root.state.stormLevel.atLeast(0), stormWarning, stormWarning);
+root.on("stormWarning", stormWarning).precondition(root.state.stormLevel.atLeast(0), stormWarning);
 
 const stormPasses = [
   root.state.stormLevel.subtractClamped(25),
   root.state.smokeDensity.subtractClamped(12),
   root.state.airQuality.add(10),
 ];
-root.registerEvent("stormPasses", root.state.stormLevel.atLeast(0), stormPasses, stormPasses);
+root.on("stormPasses", stormPasses).precondition(root.state.stormLevel.atLeast(0), stormPasses);
 
 const flashFlood = [
   root.state.floodDepth.add(20),
@@ -50,7 +51,7 @@ const reconcileFlashFlood = [
   root.state.floodDepth.add(20),
   root.state.gridPower.subtractClamped(10),
 ];
-root.registerEvent("flashFlood", root.state.stormLevel.atLeast(10), flashFlood, reconcileFlashFlood);
+root.on("flashFlood", flashFlood).precondition(root.state.stormLevel.atLeast(10), reconcileFlashFlood);
 
 const drainFloodwater = [
   root.state.floodDepth.subtract(10),
@@ -60,12 +61,12 @@ const reconcileDrainFloodwater = [
   root.state.floodDepth.subtractClamped(10),
   root.state.airQuality.add(5),
 ];
-root.registerEvent("drainFloodwater", root.state.floodDepth.atLeast(10), drainFloodwater, reconcileDrainFloodwater);
+root.on("drainFloodwater", drainFloodwater).precondition(root.state.floodDepth.atLeast(10), reconcileDrainFloodwater);
 
 const receiveRelief = [
   root.state.reliefStock.add(20),
 ];
-root.registerEvent("receiveRelief", root.state.daysElapsed.atLeast(0), receiveRelief, receiveRelief);
+root.on("receiveRelief", receiveRelief).precondition(root.state.daysElapsed.atLeast(0), receiveRelief);
 
 const releaseRelief = [
   root.state.reliefStock.subtract(15),
@@ -73,7 +74,7 @@ const releaseRelief = [
 const reconcileReleaseRelief = [
   root.state.reliefStock.subtractClamped(15),
 ];
-root.registerEvent("releaseRelief", root.state.reliefStock.atLeast(15), releaseRelief, reconcileReleaseRelief);
+root.on("releaseRelief", releaseRelief).precondition(root.state.reliefStock.atLeast(15), reconcileReleaseRelief);
 
 const restoreGrid = [
   root.state.repairBudget.subtract(10),
@@ -83,18 +84,18 @@ const reconcileRestoreGrid = [
   root.state.repairBudget.subtractClamped(10),
   root.state.gridPower.add(20),
 ];
-root.registerEvent("restoreGrid", root.state.repairBudget.atLeast(10), restoreGrid, reconcileRestoreGrid);
+root.on("restoreGrid", restoreGrid).precondition(root.state.repairBudget.atLeast(10), reconcileRestoreGrid);
 
 const gridFailure = [
   root.state.gridPower.subtractClamped(30),
   root.state.radioRadius.subtractClamped(10),
 ];
-root.registerEvent("gridFailure", root.state.gridPower.atLeast(0), gridFailure, gridFailure);
+root.on("gridFailure", gridFailure).precondition(root.state.gridPower.atLeast(0), gridFailure);
 
 const collectRepairGrant = [
   root.state.repairBudget.add(15),
 ];
-root.registerEvent("collectRepairGrant", root.state.repairBudget.atLeast(0), collectRepairGrant, collectRepairGrant);
+root.on("collectRepairGrant", collectRepairGrant).precondition(root.state.repairBudget.atLeast(0), collectRepairGrant);
 
 const boostRadio = [
   root.state.gridPower.subtract(10),
@@ -104,25 +105,26 @@ const reconcileBoostRadio = [
   root.state.gridPower.subtractClamped(10),
   root.state.radioRadius.add(15),
 ];
-root.registerEvent("boostRadio", root.state.gridPower.atLeast(10), boostRadio, reconcileBoostRadio);
+root.on("boostRadio", boostRadio).precondition(root.state.gridPower.atLeast(10), reconcileBoostRadio);
 
 const airborneDust = [
   root.state.smokeDensity.add(20),
   root.state.airQuality.subtractClamped(15),
 ];
-root.registerEvent("airborneDust", root.state.airQuality.atLeast(0), airborneDust, airborneDust);
+root.on("airborneDust", airborneDust).precondition(root.state.airQuality.atLeast(0), airborneDust);
 
-root.registerEvent("recordRoute", root.state.routesMapped.add(1));
-root.registerEvent("certifyShelter", root.state.sheltersCertified.add(1));
-root.registerEvent("openEvacuation", root.state.evacuationOpen.raise());
+root.on("recordRoute", root.state.routesMapped.add(1));
+root.on("certifyShelter", root.state.sheltersCertified.add(1));
+root.on("openEvacuation", root.state.evacuationOpen.raise());
 
-const player = new DeviceClass("player", {
-  info: object({
-    team: neighborhood.number({ min: 0, max: 7 }, setup.fromBundle("team")),
-    carrySkill: local.number({ min: 0, max: 8 }, setup.random.u32(3, 8)),
-    healthLimit: global.number({ min: 0, max: 100 }, 100),
-  }),
-  state: object({
+const player = deviceClass({
+  name: "player",
+  params: {
+    team: setup.number({ min: 0, max: 7 }),
+    carrySkill: setup.random.u32(3, 8),
+    healthLimit: literal.number(100),
+  },
+  state: {
     fuel: local.number({ min: 0, max: 100 }, 10),
     health: local.number({ min: 0, max: 100 }, 100),
     hydration: local.number({ min: 0, max: 100 }, 75),
@@ -139,10 +141,10 @@ const player = new DeviceClass("player", {
     rescues: global.number({ min: 0, max: 1000 }, 0),
     fieldNotes: global.GCounter(),
     shelterReady: neighborhood.Flag(),
-  }),
+  },
 });
 
-const exploration = event.capture({
+const exploration = player.input("explore", {
   fuelCost: event.u32(1, 8),
   routeSupplies: event.list(2, event.u32(0, 10)),
   finds: random.list(3, random.u32(2, 6)),
@@ -156,21 +158,18 @@ const explorationFinds = [
   player.state.campSupplies.add(exploration.routeSupplies.at(1)),
   player.state.sectorsSurveyed.add(1),
 ];
-player.registerEvent(
-  "explore", exploration, player.state.fuel.atLeast(exploration.fuelCost),
-  [player.state.fuel.subtract(exploration.fuelCost), explorationFinds],
-  [player.state.fuel.subtractClamped(exploration.fuelCost), explorationFinds],
-);
+player.on(exploration, [player.state.fuel.subtract(exploration.fuelCost), explorationFinds])
+  .precondition(player.state.fuel.atLeast(exploration.fuelCost), [player.state.fuel.subtractClamped(exploration.fuelCost), explorationFinds]);
 
 const drainFuel = [
   player.state.fuel.subtractClamped(100),
 ];
-player.registerEvent("drainFuel", player.state.fuel.atLeast(0), drainFuel, drainFuel);
+player.on("drainFuel", drainFuel).precondition(player.state.fuel.atLeast(0), drainFuel);
 
 const refuel = [
   player.state.fuel.add(10),
 ];
-player.registerEvent("refuel", player.state.fuel.atLeast(0), refuel, refuel);
+player.on("refuel", refuel).precondition(player.state.fuel.atLeast(0), refuel);
 
 const eatRation = [
   player.state.food.subtract(2),
@@ -180,7 +179,7 @@ const reconcileEatRation = [
   player.state.food.subtractClamped(2),
   player.state.health.add(6),
 ];
-player.registerEvent("eatRation", player.state.food.atLeast(2), eatRation, reconcileEatRation);
+player.on("eatRation", eatRation).precondition(player.state.food.atLeast(2), reconcileEatRation);
 
 const drinkWater = [
   player.state.water.subtract(3),
@@ -190,18 +189,18 @@ const reconcileDrinkWater = [
   player.state.water.subtractClamped(3),
   player.state.hydration.add(15),
 ];
-player.registerEvent("drinkWater", player.state.water.atLeast(3), drinkWater, reconcileDrinkWater);
+player.on("drinkWater", drinkWater).precondition(player.state.water.atLeast(3), reconcileDrinkWater);
 
 const fillBottle = [
   player.state.water.add(8),
 ];
-player.registerEvent("fillBottle", player.state.water.atLeast(0), fillBottle, fillBottle);
+player.on("fillBottle", fillBottle).precondition(player.state.water.atLeast(0), fillBottle);
 
 const heatExposure = [
   player.state.health.subtractClamped(12),
   player.state.hydration.subtractClamped(18),
 ];
-player.registerEvent("heatExposure", player.state.health.atLeast(0), heatExposure, heatExposure);
+player.on("heatExposure", heatExposure).precondition(player.state.health.atLeast(0), heatExposure);
 
 const treatWound = [
   player.state.medicine.subtract(1),
@@ -211,7 +210,7 @@ const reconcileTreatWound = [
   player.state.medicine.subtractClamped(1),
   player.state.health.add(20),
 ];
-player.registerEvent("treatWound", player.state.medicine.atLeast(1), treatWound, reconcileTreatWound);
+player.on("treatWound", treatWound).precondition(player.state.medicine.atLeast(1), reconcileTreatWound);
 
 const assembleTool = [
   player.state.scrap.subtract(5),
@@ -221,17 +220,17 @@ const reconcileAssembleTool = [
   player.state.scrap.subtractClamped(5),
   player.state.tools.add(1),
 ];
-player.registerEvent("assembleTool", player.state.scrap.atLeast(5), assembleTool, reconcileAssembleTool);
+player.on("assembleTool", assembleTool).precondition(player.state.scrap.atLeast(5), reconcileAssembleTool);
 
 const salvageParts = [
   player.state.tools.subtract(1),
-  player.state.parts.add(player.info.carrySkill),
+  player.state.parts.add(player.params.carrySkill),
 ];
 const reconcileSalvageParts = [
   player.state.tools.subtractClamped(1),
-  player.state.parts.add(player.info.carrySkill),
+  player.state.parts.add(player.params.carrySkill),
 ];
-player.registerEvent("salvageParts", player.state.tools.atLeast(1), salvageParts, reconcileSalvageParts);
+player.on("salvageParts", salvageParts).precondition(player.state.tools.atLeast(1), reconcileSalvageParts);
 
 const repairRadio = [
   player.state.parts.subtract(3),
@@ -241,7 +240,7 @@ const reconcileRepairRadio = [
   player.state.parts.subtractClamped(3),
   player.state.radioCharge.add(20),
 ];
-player.registerEvent("repairRadio", player.state.parts.atLeast(3), repairRadio, reconcileRepairRadio);
+player.on("repairRadio", repairRadio).precondition(player.state.parts.atLeast(3), reconcileRepairRadio);
 
 const transmitRescue = [
   player.state.radioCharge.subtract(8),
@@ -251,7 +250,7 @@ const reconcileTransmitRescue = [
   player.state.radioCharge.subtractClamped(8),
   player.state.rescues.add(1),
 ];
-player.registerEvent("transmitRescue", player.state.radioCharge.atLeast(8), transmitRescue, reconcileTransmitRescue);
+player.on("transmitRescue", transmitRescue).precondition(player.state.radioCharge.atLeast(8), reconcileTransmitRescue);
 
 const cacheFood = [
   player.state.food.subtract(4),
@@ -261,7 +260,7 @@ const reconcileCacheFood = [
   player.state.food.subtractClamped(4),
   player.state.campSupplies.add(4),
 ];
-player.registerEvent("cacheFood", player.state.food.atLeast(4), cacheFood, reconcileCacheFood);
+player.on("cacheFood", cacheFood).precondition(player.state.food.atLeast(4), reconcileCacheFood);
 
 const tradeOre = [
   player.state.ore.subtract(6),
@@ -271,7 +270,7 @@ const reconcileTradeOre = [
   player.state.ore.subtractClamped(6),
   player.state.medicine.add(2),
 ];
-player.registerEvent("tradeOre", player.state.ore.atLeast(6), tradeOre, reconcileTradeOre);
+player.on("tradeOre", tradeOre).precondition(player.state.ore.atLeast(6), reconcileTradeOre);
 
 const shelterRest = [
   player.state.campSupplies.subtract(2),
@@ -281,18 +280,19 @@ const reconcileShelterRest = [
   player.state.campSupplies.subtractClamped(2),
   player.state.health.add(12),
 ];
-player.registerEvent("shelterRest", player.state.campSupplies.atLeast(2), shelterRest, reconcileShelterRest);
+player.on("shelterRest", shelterRest).precondition(player.state.campSupplies.atLeast(2), reconcileShelterRest);
 
-player.registerEvent("publishNotes", player.state.fieldNotes.add(1));
-player.registerEvent("reportMappedRoute", root.state.routesMapped.add(1));
-player.registerEvent("markShelterReady", player.state.shelterReady.raise());
+player.on("publishNotes", player.state.fieldNotes.add(1));
+player.on("reportMappedRoute", root.state.routesMapped.add(1));
+player.on("markShelterReady", player.state.shelterReady.raise());
 
-const station = new DeviceClass("station", {
-  info: object({
-    district: neighborhood.number({ min: 0, max: 15 }, setup.fromBundle("district")),
-    filterEfficiency: local.number({ min: 0, max: 10 }, setup.random.u32(5, 10)),
-  }),
-  state: object({
+const station = deviceClass({
+  name: "station",
+  params: {
+    district: setup.number({ min: 0, max: 15 }),
+    filterEfficiency: setup.random.u32(5, 10),
+  },
+  state: {
     rawWater: local.number({ min: 0, max: 1000 }, 40),
     cleanWater: neighborhood.number({ min: 0, max: 1000 }, 20),
     power: local.number({ min: 0, max: 100 }, 55),
@@ -307,25 +307,25 @@ const station = new DeviceClass("station", {
     supplyCrates: global.number({ min: 0, max: 1000 }, 0),
     inspections: global.GCounter(),
     beaconInstalled: neighborhood.Flag(),
-  }),
+  },
 });
 
 const collectRain = [
   station.state.rawWater.add(14),
 ];
-station.registerEvent("collectRain", station.state.rawWater.atLeast(0), collectRain, collectRain);
+station.on("collectRain", collectRain).precondition(station.state.rawWater.atLeast(0), collectRain);
 
 const purifyWater = [
   station.state.filters.subtract(1),
   station.state.rawWater.subtractClamped(8),
-  station.state.cleanWater.add(station.info.filterEfficiency),
+  station.state.cleanWater.add(station.params.filterEfficiency),
 ];
 const reconcilePurifyWater = [
   station.state.filters.subtractClamped(1),
   station.state.rawWater.subtractClamped(8),
-  station.state.cleanWater.add(station.info.filterEfficiency),
+  station.state.cleanWater.add(station.params.filterEfficiency),
 ];
-station.registerEvent("purifyWater", station.state.filters.atLeast(1), purifyWater, reconcilePurifyWater);
+station.on("purifyWater", purifyWater).precondition(station.state.filters.atLeast(1), reconcilePurifyWater);
 
 const deliverWater = [
   station.state.cleanWater.subtract(8),
@@ -335,7 +335,7 @@ const reconcileDeliverWater = [
   station.state.cleanWater.subtractClamped(8),
   station.state.supplyCrates.add(1),
 ];
-station.registerEvent("deliverWater", station.state.cleanWater.atLeast(8), deliverWater, reconcileDeliverWater);
+station.on("deliverWater", deliverWater).precondition(station.state.cleanWater.atLeast(8), reconcileDeliverWater);
 
 const installFilters = [
   station.state.scrap.subtract(10),
@@ -345,12 +345,12 @@ const reconcileInstallFilters = [
   station.state.scrap.subtractClamped(10),
   station.state.filters.add(4),
 ];
-station.registerEvent("installFilters", station.state.scrap.atLeast(10), installFilters, reconcileInstallFilters);
+station.on("installFilters", installFilters).precondition(station.state.scrap.atLeast(10), reconcileInstallFilters);
 
 const chargeStorage = [
   station.state.power.add(20),
 ];
-station.registerEvent("chargeStorage", station.state.power.atLeast(0), chargeStorage, chargeStorage);
+station.on("chargeStorage", chargeStorage).precondition(station.state.power.atLeast(0), chargeStorage);
 
 const refrigerateMedicine = [
   station.state.power.subtract(5),
@@ -360,7 +360,8 @@ const reconcileRefrigerateMedicine = [
   station.state.power.subtractClamped(5),
   station.state.medicalStock.add(4),
 ];
-station.registerEvent("refrigerateMedicine", station.state.power.atLeast(5), refrigerateMedicine, reconcileRefrigerateMedicine);
+station.on("refrigerateMedicine", refrigerateMedicine)
+  .precondition(station.state.power.atLeast(5), reconcileRefrigerateMedicine);
 
 const treatPatient = [
   station.state.medicalStock.subtract(2),
@@ -370,7 +371,7 @@ const reconcileTreatPatient = [
   station.state.medicalStock.subtractClamped(2),
   station.state.patientsTreated.add(1),
 ];
-station.registerEvent("treatPatient", station.state.medicalStock.atLeast(2), treatPatient, reconcileTreatPatient);
+station.on("treatPatient", treatPatient).precondition(station.state.medicalStock.atLeast(2), reconcileTreatPatient);
 
 const makeBeds = [
   station.state.parts.subtract(3),
@@ -380,13 +381,13 @@ const reconcileMakeBeds = [
   station.state.parts.subtractClamped(3),
   station.state.bedSpaces.add(2),
 ];
-station.registerEvent("makeBeds", station.state.parts.atLeast(3), makeBeds, reconcileMakeBeds);
+station.on("makeBeds", makeBeds).precondition(station.state.parts.atLeast(3), reconcileMakeBeds);
 
 const stormDamage = [
   station.state.integrity.subtractClamped(18),
   station.state.bedSpaces.subtractClamped(2),
 ];
-station.registerEvent("stormDamage", station.state.integrity.atLeast(0), stormDamage, stormDamage);
+station.on("stormDamage", stormDamage).precondition(station.state.integrity.atLeast(0), stormDamage);
 
 const patchRoof = [
   station.state.scrap.subtract(6),
@@ -396,12 +397,12 @@ const reconcilePatchRoof = [
   station.state.scrap.subtractClamped(6),
   station.state.integrity.add(20),
 ];
-station.registerEvent("patchRoof", station.state.scrap.atLeast(6), patchRoof, reconcilePatchRoof);
+station.on("patchRoof", patchRoof).precondition(station.state.scrap.atLeast(6), reconcilePatchRoof);
 
 const acceptFoodCrate = [
   station.state.rations.add(12),
 ];
-station.registerEvent("acceptFoodCrate", station.state.rations.atLeast(0), acceptFoodCrate, acceptFoodCrate);
+station.on("acceptFoodCrate", acceptFoodCrate).precondition(station.state.rations.atLeast(0), acceptFoodCrate);
 
 const dispatchRations = [
   station.state.rations.subtract(8),
@@ -411,10 +412,11 @@ const reconcileDispatchRations = [
   station.state.rations.subtractClamped(8),
   station.state.supplyCrates.add(1),
 ];
-station.registerEvent("dispatchRations", station.state.rations.atLeast(8), dispatchRations, reconcileDispatchRations);
+station.on("dispatchRations", dispatchRations)
+  .precondition(station.state.rations.atLeast(8), reconcileDispatchRations);
 
-station.registerEvent("logInspection", station.state.inspections.add(1));
-station.registerEvent("installBeacon", station.state.beaconInstalled.raise());
-station.registerEvent("fileCertification", root.state.sheltersCertified.add(1));
+station.on("logInspection", station.state.inspections.add(1));
+station.on("installBeacon", station.state.beaconInstalled.raise());
+station.on("fileCertification", root.state.sheltersCertified.add(1));
 
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });

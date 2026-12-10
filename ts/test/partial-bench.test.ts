@@ -40,8 +40,8 @@ test("partial-bench builds as a partial-root ABI 2 package with console device a
 
     // The console's two inputs, and JSON output that the bench script reads.
     const adapter = await readFile(join(dir, "adapter-panel-semaphore.js"), "utf8");
-    assert.match(adapter, /"tap"/);
-    assert.match(adapter, /"light"/);
+    assert.match(adapter, /tap: function/);
+    assert.match(adapter, /light: function/);
     assert.match(adapter, /JSON\.stringify/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

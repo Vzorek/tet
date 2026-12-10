@@ -145,7 +145,7 @@ class Lost final : public bayou::Host::Own {
             return 0;
         }
 
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0;
         }
     } m_unheard;

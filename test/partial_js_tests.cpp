@@ -72,7 +72,7 @@ Bytes copy(std::span<const std::uint8_t> span) {
 constexpr std::uint32_t team_key = 0xdd0e9ae0;
 constexpr std::uint32_t carrying = 65538, best = 131073, points = 131075, picks = 65541;
 
-// Player state words: info team, then carrying, cheer, finished, celebrate's due time (name order), then its own LVar
+// Player state words: param team, then carrying, cheer, finished, celebrate's due time (name order), then its own LVar
 // components: best, points at slots 0 and 1, picks.
 enum PlayerWord : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, PointsRed, PointsBlue, Picks };
 // Referee state words: open, then its component of points at slots 0 and 1 (it never contributes to best).
@@ -93,7 +93,8 @@ struct Heard final : bayou::Reads {
         return found == lvars.end() ? 0 : found->second;
     }
 
-    std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code) const override {
+    std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code,
+                               const bayou::NeighborQuery&) const override {
         require(aggregate == bayou::Observation::NeighborhoodSum && code == carrying);
         return neighbours;
     }
@@ -200,7 +201,7 @@ void player_events(const Golden& golden) {
     heard.lvars[{points, 1}] = 4;
 
     // The event translation function gives an event its inputs; the device records its reads after them: the
-    // neighbours' carrying, then the points of its own team (slot from info field team).
+    // neighbours' carrying, then the points of its own team (slot from param team).
     heard.neighbours = 0;
     auto made = game.input("score", state, {.now = 10, .game = 10}, heard, out);
     require(made && made->entry == Entry::Event && made->code == score && made->values.size() == 10 && copy(made->values) == bytes({{120, 2}, {0}, {4}}));
@@ -744,7 +745,7 @@ void adapter_game() {
     const std::string adapter = R"(
         (function(n) {
             var tables = "events\tgo\t1\nevents\tscore\t2\nstate\tgold\t0\t0\nstate\topen\t1\t1\nstate\tseen\t0\t2\n" +
-                "info\tprice\t0\t0\nphysical\tbattery\ttrigger";
+                "params\tprice\t0\t0\nphysical\tbattery\ttrigger";
             var game = n.game(tables), reads = {};
             var adapter = {
                 last: "none",
@@ -757,7 +758,7 @@ void adapter_game() {
                 },
                 render: function() {
                     var s = game.state;
-                    return [this.last, s.gold.get(), s.open.get(), game.info.price.get(), s.seen.size(), s.seen.at(0),
+                    return [this.last, s.gold.get(), s.open.get(), game.params.price.get(), s.seen.size(), s.seen.at(0),
                             s.seen.last(), s.seen.has(9), game.time.get(), typeof n.set, typeof s.seen.append].join(" ");
                 }
             };
@@ -1375,13 +1376,13 @@ void callbacks(const char* directory) {
 constexpr auto copier_logic = R"(
     (function(api) {
         var table = "m\tlocal\tlog\t4\tgold\t0\tfriend\t16\thits\t2\tbadge\t11\nm\tglobal\tround\t8\n" +
-            "m\tneighborhood\tseen\t32\nm\tinfo\tteam\t25\ns\tbest\t2\t1\tmarks\t3\t1\tshut\t2\t0\n" +
-            "e\tschedule\tlater\t0\t0\t0\nc\tlocal,global,neighborhood,info\t-\n" +
+            "m\tneighborhood\tseen\t32\nm\tparams\tteam\t25\ns\tbest\t2\t1\tmarks\t3\t1\tshut\t2\t0\n" +
+            "e\tschedule\tlater\t0\t0\t0\nc\tlocal,global,neighborhood,params\t-\n" +
             "c\tlocal,inputs\t0\tinputs.both\t1\t2\t1\tinputs.deep.one\t2\t1\t0\tinputs.single\t3\t1\t1";
         // What the event does to the parts, the store's mode, then.
         function run(mode, change) {
             var parts = api.load(mode, 0);
-            change(parts.local, parts.global, parts.info, parts);
+            change(parts.local, parts.global, parts.params, parts);
             api.store(parts, mode, 0);
             return true;
         }
@@ -1425,20 +1426,21 @@ constexpr auto copier_logic = R"(
             [0, function() { var x = { toString: function() { throw x; } }; throw x; }]
         ];
         // The same with an api: what it does, and the mode.
+        var kept;
         var calls = [
             [0, function(o) {
                 if (o.inputs.both.join() !== "3,4" || o.inputs.deep.one !== 5 || o.inputs.single.join() !== "6" ||
                     o.global || Object.keys(o).sort().join() !== "api,inputs,local") throw Error("argument");
-                o.api.max("best", 99.5); o.api.add("marks", 6, 2.9); }],
-            [0, function(o) { o.api.max("best", -1); o.api.add("marks", 5, 1); }],
-            [0, function(o) { o.api.add("marks", 4, 1); }], [0, function(o) { o.api.add("best", 1); }],
-            [0, function(o) { o.api.max("best", "7"); }], [0, function(o) { o.api.max("shut", 7); }],
-            [4, function(o) { o.api.max("best", 7); }], [2, function(o) { o.api.max("best", 7); }],
-            [0, function(o) { o.api.read("best"); }], [0, function(o) { o.api.time; }],
-            [0, function(o) { o.api.schedule("later", 1); }], [0, function(o) { o.api.cancel({}); }],
-            [0, function(o) { o.api.add("marks", 5, { valueOf: function() { return 1; } }); }],
+                o.api.max.best(99.5); o.api.add.marks(6, 2.9); }],
+            [0, function(o) { o.api.max.best(-1); o.api.add.marks(5, 1); kept = o.api.max.best; }],
+            [0, function(o) { o.api.add.marks(4, 1); }], [0, function(o) { o.api.add.best(1); }],
+            [0, function(o) { o.api.max.best("7"); }], [0, function(o) { o.api.max.shut(7); }],
+            [4, function(o) { o.api.max.best(7); }], [2, function(o) { o.api.max.best(7); }], [4, function() { kept(7); }],
+            [0, function(o) { o.api.read.best(); }], [0, function(o) { o.api.time; }],
+            [0, function(o) { o.api.timers.later.start(1); }], [0, function(o) { o.api.timers.sooner.cancel(); }],
+            [0, function(o) { o.api.add.marks(5, { valueOf: function() { return 1; } }); }],
             // Reading what is not recorded elsewhere, as the root may.
-            [8, function(o) { if (o.api.read("best") !== 40 || o.api.read("marks", 6) !== 9) throw Error("read"); o.local.gold = 11; }]
+            [8, function(o) { if (o.api.read.best() !== 40 || o.api.read.marks(6) !== 9) throw Error("read"); o.local.gold = 11; }]
         ];
         for (var c = 1; c <= cases.length + calls.length; ++c) {
             api.event(c, true, 0, 255, 0, 255, 0);
@@ -1512,9 +1514,10 @@ void callback_copies() {
     require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 0 &&
             game.value(state, 9) == 2);
     require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 1);
-    // A slot past the last, the wrong kind, no number, one not to be written, two modes that write none, a read where
-    // none is recorded, no recorded time twice, no name, an object to convert.
-    for (int i = 0; i < 11; ++i)
+    // A slot past the last, the wrong kind, no number, one not to be written, two modes that write none, the last again by
+    // a function kept from before, a read where none is recorded, no recorded time twice, no such timer, an object to
+    // convert.
+    for (int i = 0; i < 12; ++i)
         require(stops());
 
     heard.lvars[{65544, 0}] = 40;
@@ -1536,13 +1539,13 @@ void callback_lists() {
                 function(o) {
                     var log = o.local.log;
                     log.calls = (log.calls || 0) + 1;
-                    log.append(o.info.log + log.size());
+                    log.append(o.params.log + log.size());
                     o.local.gold = log.calls * 10 + log.size();
                 },
                 function(o) { o.local.gold = o.local.log.last(); o.local.log.pop(); },
                 function(o) { o.local.log.clear(); o.local.gold = o.local.log.size(); },
                 function(o) { o.local.log.append(1); return true; },
-                function(o) { try { o.api.schedule("ring", NaN); } catch (e) { o.local.gold = 77; } }
+                function(o) { try { o.api.timers.ring.start(NaN); } catch (e) { o.local.gold = 77; } }
             ];
             function call(mode, i) {
                 var o = n.load(mode, i), r = callbacks[i](o);
@@ -1553,8 +1556,8 @@ void callback_lists() {
                 if (phase === 0) return event === 4 ? call(2, 3) : true;
                 call(0, event - 1);
                 return true;
-            }, "m\tlocal\tgold\t0\tlog\t4\nm\tinfo\tlog\t8\ne\tschedule\tring\t2\t0\t0\n" +
-               "c\tlocal,info\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t0");
+            }, "m\tlocal\tgold\t0\tlog\t4\nm\tparams\tlog\t8\ne\tschedule\tring\t2\t0\t0\n" +
+               "c\tlocal,params\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t0");
         })(__mjaculusModules["tet-bayou"]);
     )", std::nullopt);
     auto state = game.initial();

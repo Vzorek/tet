@@ -8,7 +8,7 @@ export type Initializer =
   | { kind: "random"; min: number; max: number };
 export type FieldMetadata = {
   scope?: FieldScope;
-  section?: "info" | "state";
+  section?: "params" | "state";
   initializer?: Initializer;
   ownerClass?: number;
   fieldCode?: number;
@@ -83,20 +83,21 @@ export type Predicate = {
   slot?: Operand;
 };
 /**
- * What a recorded read takes: an LVar's exact value, the max or sum over neighbours in reach, the 6-byte id a neighbor
+ * What a recorded read takes: an LVar's exact value, the max, sum or number of the neighbours in a range, the 6-byte id a neighbor
  * binding bound (`neighbor`), a value the bound neighbor advertised (`neighborValue`), or when another read's value was
  * heard (`heard`), or a physical value the device's poll function reported (`physical`).
  */
 export type ObservationKind =
-  | "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighbor" | "neighborValue" | "heard" | "physical" | "global";
+  | "environment" | "neighborhoodMax" | "neighborhoodSum" | "neighborhoodCount" | "neighbor" | "neighborValue" | "heard"
+  | "physical" | "global";
 /** A neighbor binding's test of an advertised value: field `code` (owner class × 65536 + field code) in `min`..`max`. */
 export type NeighborCondition = { code: number; min: number; max: number };
 /**
  * `payloadWord`: the recorded capture's position among the event's recorded values, from 1, each element one; recorded
  * values are packed in that order at their widths. With `observe`, the creating device writes it with the value it
  * reads of field `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such values follow
- * the device adapter's. A binding (`neighbor`) has the class index as `code`, its `range` (0 touch, 1 near, 2 far) and its `where`
- * tests; a bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
+ * the device adapter's. A binding (`neighbor`) has the class index as `code`, as a `neighborhoodCount` has; it and the
+ * neighborhood aggregates have their `range` (0 touch, 1 near, 2 far) and their `where` tests. A bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
  * capture it times. A physical value (`physical`) has the physical field's index as `code`.
  */
 export type Capture = {
@@ -113,7 +114,7 @@ export type Capture = {
 /**
  * `start`: start transaction `code` with the neighbor whose owner id is capture `capture`, `args` its data in
  * capture-name order; the build moves it out of `apply` into `Operation.start` (tet/docs/neighborhood-interactions.md).
- * `schedule`: field `code` becomes the event's recorded game time plus the operand, in ms (`value`, or info field
+ * `schedule`: field `code` becomes the event's recorded game time plus the operand, in ms (`value`, or param
  * `valueField`); fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
@@ -152,19 +153,19 @@ export type Callback = {
   /** What its `api` may do where it runs, besides LVars. */
   effects?: CallbackEffect[];
 };
-/** What a JS callback's argument may hold: the class's state by scope and its info, what the event recorded, the api. */
-export const statePartNames = ["local", "neighborhood", "global", "info"] as const;
+/** What a JS callback's argument may hold: the class's state by scope and its params, what the event recorded, the api. */
+export const statePartNames = ["local", "neighborhood", "global", "params"] as const;
 export const callbackPartNames = [...statePartNames, "inputs", "neighbor", "physical", "api"] as const;
 export type CallbackPart = typeof callbackPartNames[number];
 /**
  * One thing a callback's `api` may do (tet/docs/callback-handlers.md#the-api): `send` request, `push` timeline event or `start`
- * transaction `code` with `data` in capture-name order (`owner`: the capture of the bound neighbor's id); `schedule` or
- * `cancel` the event whose due time is scalar field `code`.
+ * transaction `code` with `data` in capture-name order (`owner`: the capture of the bound neighbor's id); `schedule`, or
+ * cancel, the event whose due time is scalar field `code`.
  */
 export type CallbackEffect =
   | { kind: "send" | "push"; name: string; code: number; data: Capture[] }
   | { kind: "start"; name: string; code: number; data: Capture[]; owner: number }
-  | { kind: "schedule" | "cancel"; name: string; code: number };
+  | { kind: "schedule"; name: string; code: number };
 export type Operation = {
   name: string;
   predicate: number;
@@ -240,7 +241,7 @@ export type Reaction = {
 };
 /**
  * Where a setup key's value comes from (tet/docs/distribution.md#setup): the device's or card's row, the setup's
- * game-wide values (`defineGameInfo`), or the persistent name a device row matched, through the key's labels.
+ * game-wide values (`defineGameParams`), or the persistent name a device row matched, through the key's labels.
  */
 export type SetupSource = "row" | "game" | "identifier";
 /** A setup key, shared by every field initialized from it. */
@@ -320,6 +321,8 @@ export interface GameModel {
   /** A host class's `provisions(guest)` calls: the guest class (by index) it gives a card no setup row names. */
   provisions?: { guest: number; node: ts.Node }[];
   classInfo?: { name: string; code: number; singleton: boolean };
+  /** Its params that the build fixes (`literal.number`): no field, the number wherever it is read. */
+  literals?: { name: string; value: number }[];
   /** Stable setup keys this class's setup row must contain, ascending. */
   requiredKeys?: number[];
   package?: PackageMetadata;
@@ -357,7 +360,7 @@ export function ruleArms(rule: { predicates?: number[]; apply: Action[]; arms?: 
   return rule.arms?.map(arm => ({ predicates: [...predicates, ...arm.predicates], apply: arm.apply })) ?? [{ predicates, apply: rule.apply }];
 }
 
-/** A rule's human-facing name and where its source is, `enter(factory, any) [game.ts:42]`. */
+/** A rule's human-facing name and where its source is, `enter(factory, else) [game.ts:42]`. */
 export function located({ name, sourceNode, armNode }: { name: string; sourceNode?: ts.Node; armNode?: ts.Node }): string {
   const node = armNode ?? sourceNode;
   if (!node) return name;

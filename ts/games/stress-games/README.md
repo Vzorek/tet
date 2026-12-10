@@ -1,4 +1,4 @@
-# DeviceClass stress games
+# Device class stress games
 
 Each project exports a singleton root, a player and a station. The root owns the
 milestones in the environmental state. Player and station events have their own mutable
@@ -29,18 +29,15 @@ payload and 64 combined capture elements or flattened updates.
 
 ## Deferred rules and DSL questions
 
-A scalar predicate reads its own device-class state or info on the left side.
+A scalar predicate reads its own device-class state or params on the left side.
 A predicate threshold can be a literal, a capture or another numeric field on
 that owner. Visibility determines who can receive a field and does not permit a
 script on another owner to read it in a predicate or update. For example, a
 survivor who should be prevented from exploring during the root storm would need
-a cross-owner predicate (the compiler rejects the following registration):
+a cross-owner predicate (the compiler rejects the following rule):
 
 ```ts
-player.registerEvent(
-  "exploreDuringAlert", exploration, root.state.stormLevel.atLeast(25),
-  explorationFinds, explorationFinds,
-);
+player.on("exploreDuringAlert", explorationFinds).precondition(root.state.stormLevel.atLeast(25), explorationFinds);
 ```
 
 Which revision of the root weather belongs in the player's local admission and
@@ -69,14 +66,11 @@ A permanent registration permits one flag raise or counter increment. The
 following atomic milestone combination is rejected by the compiler:
 
 ```ts
-station.registerEvent(
-  "completeRailShipment",
-  sequence(root.state.shipmentsDelivered.add(1), root.state.railLinkOpen.raise()),
-);
+station.on("completeRailShipment", sequence(root.state.shipmentsDelivered.add(1), root.state.railLinkOpen.raise()));
 ```
 
 A threshold on the environment count cannot drive a conditional flag raise in
-the public DeviceClass API. The root's `commissionRail` and `openSanctuary`
+the public device class API. The root's `commissionRail` and `openSanctuary`
 milestones are explicit inputs. If those decisions should depend on completion
 counts, decide whether the evidence is the currently visible count or a
 stability proof for the contributing operations.

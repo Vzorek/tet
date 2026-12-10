@@ -111,7 +111,7 @@ export function runtimeGameSource(game: GameModel): string {
     for (const capture of captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!)) {
       const { kind, code, range, where, of } = capture.observe!;
       lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, 0, ${
-        kind === "neighbor" ? range! : of ?? 0});`);
+        range ?? of ?? 0});`);
       for (const test of where ?? []) lines.push(`  api.where(${entry}, ${test.code}, ${test.min}, ${test.max});`);
     }
   }
@@ -248,8 +248,9 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const reads = captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!);
     for (const capture of reads) {
       const { kind, code, slot, range, where, of } = capture.observe!;
-      // A binding's range, or the capture a bound value or heard time belongs to, takes the literal slot's place.
-      const literal = kind === "neighbor" ? range! : of ?? (slot && !slot.valueField ? slot.value : 0);
+      // The range of a binding or an aggregate, or the capture a bound value or heard time belongs to, takes the literal
+      // slot's place.
+      const literal = range ?? of ?? (slot && !slot.valueField ? slot.value : 0);
       lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, ${
         slot?.valueField ?? 0}, ${literal});`);
       for (const test of where ?? []) lines.push(`  api.where(${entry}, ${test.code}, ${test.min}, ${test.max});`);
@@ -347,6 +348,7 @@ export function messageLayouts(game: GameModel, requests: readonly RootRequest[]
 
 const observations = {
   environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6, physical: 7, global: 8,
+  neighborhoodCount: 9,
 } as const;
 
 function slotOperand(slot: Operand | undefined): string {
@@ -443,7 +445,7 @@ function callbackCall(game: GameModel, code: number, mode = 0): string {
 const transactionMode = 1, guardMode = 2, noLvarMode = 4, rootMode = 8;
 
 /** What a member of a callback's state is, as the bits below its index; a number field has none (`JsGame::callback_load`). */
-const memberKinds = { truth: 1, lvar: 2, container: 4, count: 8 } as const;
+const memberKinds = { truth: 1, lvar: 2, container: 4, literal: 6, count: 8 } as const;
 
 /**
  * A class's callbacks, bundled, in a scope where the built-ins that differ between devices are undefined and `Math` has
@@ -484,7 +486,7 @@ function installEnd(game: GameModel, lvarWrites: boolean, lvarReads = false): st
     const members: (string | number)[] = [];
     for (const [index, field] of game.fields.entries()) {
       // A scheduled event's due time is the runtime's, not the author's.
-      if (field.name.includes("__") || (field.section === "info" ? "info" : field.scope) !== part) continue;
+      if (field.name.includes("__") || (field.section === "params" ? "params" : field.scope) !== part) continue;
       members.push(field.name, index * memberKinds.count + (field.codecKind === "flag" ? memberKinds.truth : 0));
     }
     // The class's own LVars, where a callback may contribute. One every device shares is the api's: on a device its value
@@ -494,6 +496,8 @@ function installEnd(game: GameModel, lvarWrites: boolean, lvarReads = false): st
       if (!lvarWrites || target.scope !== part || !own.has(index)) continue;
       members.push(target.name, index * memberKinds.count + memberKinds.lvar + (target.kind === "flag" ? memberKinds.truth : 0));
     }
+    // A param the build fixes is no field: its value stands in the table.
+    if (part === "params") for (const { name, value } of game.literals ?? []) members.push(name, memberKinds.literal, value);
     if (part === "local") for (const [index, container] of (game.containers ?? []).entries()) {
       members.push(container.name, index * memberKinds.count + memberKinds.container);
     }
@@ -511,9 +515,8 @@ function installEnd(game: GameModel, lvarWrites: boolean, lvarReads = false): st
   return `  }, ${JSON.stringify(table.join("\n"))});`;
 }
 
-/** An effect of a callback: what, its name and code, a start's neighbor, then its data's shape. A cancel is its schedule. */
+/** An effect of a callback: what, its name and code, a start's neighbor, then its data's shape. */
 function effectWords(effect: CallbackEffect): (string | number)[] {
-  if (effect.kind === "cancel") return [];
   if (!("data" in effect)) return [effect.kind, effect.name, effect.code - 1, 0, 0];
   return [effect.kind, effect.name, effect.code, effect.kind === "start" ? effect.owner : 0, effect.data.length,
     ...effect.data.flatMap(item => [item.name, item.min, item.max, item.count, Number(!!item.list)])];
@@ -548,7 +551,7 @@ function definition(game: GameModel, field: Field | Target, index: number, place
     init.kind === "random" ? init.max : 0,
     (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1),
     Number(field.scope === "environment" || (!!game.classInfo && field.ownerClass !== game.classInfo.code)),
-    Number(field.section === "info"),
+    Number(field.section === "params"),
     // A neighborhood field no resident reads over the radio is built as local: its device never advertises it.
     scopeCodes[field.scope === "neighborhood" && "advertised" in field && field.advertised === false ? "local"
       : field.scope ?? "local"], ...place];

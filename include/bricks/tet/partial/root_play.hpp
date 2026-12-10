@@ -489,7 +489,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             return index ? play.lvar(*index) : 0;
         }
 
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0; // The root class has no neighborhood fields (scope rule).
         }
     };
@@ -513,7 +513,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             throw std::runtime_error("a replayed rule read an LVar its record does not hold");
         }
 
-        std::uint32_t neighborhood(bayou::Observation, std::uint32_t) const override {
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0;
         }
     };

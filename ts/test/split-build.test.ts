@@ -21,14 +21,13 @@ async function build(source: string, logic = 2) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, DeviceClass, object, local, global, neighborhood, neighbor, event, observe, transaction, all,
-        present, sequence, seconds } from ${JSON.stringify(authoring)};
-      export const house = new DeviceClass("house", { state: object({ lights: global.number({ min: 0, max: 1 }, 1) }) },
-        { singleton: true });
-      export const player = new DeviceClass("player", { state: object({
+      import { definePackage, deviceClass, local, global, neighborhood, event, observe, transaction, all,
+        sequence, seconds } from ${JSON.stringify(authoring)};
+      export const house = deviceClass({ name: "house", singleton: true, state: { lights: global.number({ min: 0, max: 1 }, 1) } });
+      export const player = deviceClass({ name: "player", state: {
         ecto: local.number({ min: 0, max: 100 }, 0), score: global.number({ min: 0, max: 1000 }, 0),
         late: global.number({ min: 0, max: 1000 }, 0), open: neighborhood.number({ min: 0, max: 1 }, 1),
-      }) });
+      } });
       ${source}
     `);
     const out = join(dir, "out");
@@ -48,8 +47,8 @@ const header = (bytes: Buffer) => {
   return { root: bytes[at + 1], abi: bytes[at + 2] };
 };
 
-const bust = `const seen = event.capture({ lights: observe.global(house.state.lights) });
-  player.registerEvent("bust", seen, seen.lights.atLeast(1), sequence(player.state.ecto.add(1), player.state.score.add(1)));`;
+const bust = `const seen = player.input("bust", { lights: observe.global(house.state.lights) });
+  player.on(seen, sequence(player.state.ecto.add(1), player.state.score.add(1))).precondition(seen.lights.atLeast(1));`;
 
 test("the default mode builds ABI 2 classes with global fields and a global read, and refuses a merge action", async () => {
   const split = await build(`${bust}
@@ -79,11 +78,11 @@ test("the default mode builds ABI 2 classes with global fields and a global read
 test("transactions build in the default mode and stay refused under always", async () => {
   // A player gives a ghost nearby ectoplasm.
   const source = (options: string) => `
-    export const ghost = new DeviceClass("ghost", { state: object({ soul: local.number({ min: 0, max: 5 }, 5) }) });
-    const near = neighbor(ghost, { range: "near" });
+    export const ghost = deviceClass({ name: "ghost", state: { soul: local.number({ min: 0, max: 5 }, 5) } });
+    const near = ghost.near;
     export const haunt = transaction("haunt", { initiator: player, responder: ghost, onPart: "loss", giveUpAfter: seconds(30) });
     haunt.move(player.state.ecto, ghost.state.soul, 1);
-    player.registerEvent("give", near, all(present(near), player.state.ecto.atLeast(1)), haunt.start(near, {}));
+    player.on("give", haunt.start(near, {})).precondition(all(near, player.state.ecto.atLeast(1)));
     export default definePackage({ root: "full", classes: [house, player, ghost]${options} });`;
   // Classes are coded by name: ghost 1, house 2, player 3; the player initiates against class index 0, the ghost.
   const split = await build(source(""), 3);
