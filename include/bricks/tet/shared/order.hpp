@@ -45,12 +45,6 @@ class Order {
         return true;
     }
 
-    /// The organizer's change, at session clock `now`; false if there were too many.
-    bool change(std::uint32_t now, std::vector<Part> parts) {
-        const auto number = static_cast<std::uint16_t>(counted(organizer) + 1);
-        return count({.device = organizer, .number = number, .when = now, .parts = std::move(parts)}, now);
-    }
-
     /// The last write of `device` that is counted.
     std::uint16_t counted(DeviceId device) const {
         const auto at = m_devices.find(device);

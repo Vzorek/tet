@@ -63,7 +63,9 @@ export interface BundledAdapter {
 
 export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
-    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, environment: {},
+    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, environment: {}, global: {},
+    // A guest never shows one.
+    sharedHere: !game.guest,
     scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
   const later = new Set(game.operations.map(operation => operation.next));
@@ -124,7 +126,7 @@ export function tableText(tables: AdapterTables): string {
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number }): any {
   const due: Record<string, number> = {};
-  const game: any = { events: {}, state: {}, params: {}, environment: {}, time: { get: () => native.gameTime() },
+  const game: any = { events: {}, state: {}, params: {}, environment: {}, global: {}, time: { get: () => native.gameTime() },
     scheduled: (name: string) => {
       if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };
@@ -134,7 +136,8 @@ export function adapterGame(text: string,
     const at = Number(code);
     if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
     else if (part === "scheduled") due[name] = at;
-    else if (part !== "state" && part !== "params" && part !== "environment") continue;
+    else if (part !== "state" && part !== "params" && part !== "environment" && part !== "global") continue;
+    else if (kind === "5") game[part][name] = { get: () => native.read(at, 5) };
     else if (kind === "2") {
       game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
         last: () => native.read(at, 2, 0), has: (v: number) => native.read(at, 3, v) };

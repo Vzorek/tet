@@ -59,7 +59,8 @@ struct WriteFrame {
             reader.byte(size);
             const auto item = Write::decode(reader.take(size));
 
-            if (!reader.ok() || !item)
+            // The organizer's are the root's alone to make.
+            if (!reader.ok() || !item || item->device == organizer)
                 return;
 
             visit(*item);
@@ -153,6 +154,11 @@ class Store {
     virtual bool take(const Write& write, std::uint32_t session) = 0;
 
     virtual void take(const Confirmation& answer, std::uint32_t session) = 0;
+
+    /// Whether it takes no more writes; then it is silent, as asking for them would go on for ever.
+    virtual bool stopped() const {
+        return false;
+    }
 };
 
 /**
@@ -210,6 +216,9 @@ class Gossip final : public Airtime::Source {
     }
 
     std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
+        if (m_store.stopped())
+            return std::nullopt;
+
         sample(now);
 
         if (const auto bytes = m_own ? own_writes(output) : own_answer(now, output))
@@ -290,7 +299,7 @@ class Gossip final : public Airtime::Source {
 
         // One that knows a newer answer may have forgotten writes it counts: that answer comes first.
         for (const auto& mine : theirs.number <= number ? m_store.uncounted() : std::vector<Counter>{}) {
-            const auto last = std::max(last_of(theirs, mine.device), m_store.counted(mine.device));
+            const auto last = std::max(theirs.counted(mine.device), m_store.counted(mine.device));
 
             if (last < mine.counted && settled(mine.device, last + 1, now))
                 lacking.writes.push_back({mine.device, last});
@@ -315,12 +324,8 @@ class Gossip final : public Airtime::Source {
             m_trickle.consistent(now);
     }
 
-    static std::uint16_t last_of(const Confirmation& digest, DeviceId device) {
-        const auto at = std::ranges::find(digest.counters, device, &Counter::device);
-        return at == digest.counters.end() ? std::uint16_t{0} : at->counted;
-    }
-
-    /// Whether the write is one to hand over that happened `settle_ms` ago, so that its flood is past.
+    /// Whether the write is one to hand over that happened `settle_ms` ago, so that its flood is past. One of a clock
+    /// ahead counts as long ago, or it would not be handed over until then.
     bool settled(DeviceId device, std::uint16_t number, std::uint64_t now) const {
         const auto write = m_store.held(device, number);
         return write && m_session(now) - write->when >= settle_ms;

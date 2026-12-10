@@ -273,11 +273,12 @@ void counted(const Package& package) {
         Altar altar(package, flash, false, 2);
         require(altar.hp() == 600 && !altar.play.shared()->write(own, 2) && altar.play.shared()->write(own, 3), "a restart");
         require(altar.hit(5) == R::Applied && *altar.play.shared()->write(own, 5) == change(own, 5, 40, -100), "goes on");
-        require(!altar.play.take(change(other, 1, 35, -100), 0), "the saved answer may count another's, so it waits");
         altar.play.take({.number = 1, .values = {{.value = 900}}, .counters = {{own, 1}}}, 0);
-        require(altar.hp() == 500 && altar.play.number() == 0, "an older answer is not taken");
+        const auto told = altar.play.answer(0);
+        require(altar.hp() == 500 && told.number == 2 && told.values[0].value == 800 && told.counted(own) == 2,
+                "an older answer is not taken, nor passed on with newer counters");
         altar.play.take({.number = 5, .values = {{.value = 500}}, .counters = {{own, 5}}}, 0);
-        require(altar.hp() == 500 && altar.play.take(change(other, 1, 35, 0), 0), "a newer is");
+        require(altar.hp() == 500 && altar.play.number() == 5, "a newer is");
         require(altar.hit(60) == R::Applied, "and its snapshot");
     }
 
@@ -291,7 +292,7 @@ void counted(const Package& package) {
             return true;
         });
         partial::LocalRecords::Bytes bytes;
-        altar.journal.append(*partial::LocalRecords::encode({.number = 6, .values = {{.value = 700}}}, 6, bytes));
+        altar.journal.append(*partial::LocalRecords::encode({.number = 6, .values = {{.value = 700}}, .counters = {{own, 6}}}, bytes));
     }
 
     Altar altar(package, reclaimed, false);

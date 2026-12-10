@@ -7,6 +7,7 @@
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
+#include "bricks/tet/words.hpp"
 #include "../../common/corrections_console.hpp"
 
 #include "driver/usb_serial_jtag.h"
@@ -37,7 +38,6 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -481,7 +481,7 @@ class Console {
     std::vector<std::uint8_t> m_data;
 
     void execute() {
-        std::istringstream in(m_line);
+        bricks::tet::Words in(m_line);
         std::string name;
         in >> name;
 
@@ -494,13 +494,13 @@ class Console {
         fflush(stdout);
     }
 
-    static std::uint64_t read_hex(std::istringstream& in) {
+    static std::uint64_t read_hex(bricks::tet::Words& in) {
         std::string text;
         in >> text;
         return std::strtoull(text.c_str(), nullptr, 16);
     }
 
-    void run(const std::string& name, std::istringstream& in) {
+    void run(const std::string& name, bricks::tet::Words& in) {
         std::uint64_t result = 0;
 
         if (name.empty())
@@ -529,6 +529,9 @@ class Console {
                 m_data.push_back(static_cast<std::uint8_t>(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
 
             result = m_data.size();
+        } else if (name == "drop") {
+            // Before an upload: what one cut off left.
+            m_data.clear();
         } else if (name == "put") {
             const auto data = std::move(m_data);
             m_data.clear();
@@ -550,6 +553,8 @@ class Console {
             result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
         } else if (name == "corrections") {
             result = corrections_console::list(m_node);
+        } else if (name == "share") {
+            result = corrections_console::share(m_node, in, now_ms());
         } else if (name == "in") {
             // Answers whether the event became an event of the game.
             std::string event;

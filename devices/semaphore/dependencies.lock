@@ -1,0 +1,21 @@
+dependencies:
+  haberturdeur/exceptions:
+    component_hash: e71f3fde985e8168eaa737d37460bcf62615544a2df8a72fcdfd090d73adc7d6
+    dependencies:
+    - name: idf
+      version: '>=5.4.0'
+    source:
+      git: https://github.com/haberturdeur/bricks.git
+      path: exceptions
+      type: git
+    version: f1235ee0a13e7a2901dab5c4276c91c501f82aae
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+direct_dependencies:
+- haberturdeur/exceptions
+- idf
+manifest_hash: e93038ccfc05808870ea8c5e1c35222f3a1fded76dacbeae630d78dfcca7309e
+target: esp32c3
+version: 3.0.0

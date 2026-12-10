@@ -102,6 +102,11 @@ int main() {
                    "op=record-session&revision=2&id=session-2&root=020000000001&run=0000000000000001&artifact=" +
                        hex(bricks::tet::encode(session)))
                .status == 400);
+    bricks::tet::Words words("share set  2 -5\r x");
+    std::string word;
+    int slot = 0, amount = 0, bad = 1;
+    assert(words >> word >> word >> slot >> amount && word == "set" && slot == 2 && amount == -5);
+    assert(!(words >> bad) && bad == 0 && !(words >> word));
     FakeLibrary library;
     assert(bricks::tet::library_query(library, "games 0 -") == "TET OK games 7 2a 3");
     assert(bricks::tet::library_query(library, "games 1 7") == "TET OK games 7 0 0");

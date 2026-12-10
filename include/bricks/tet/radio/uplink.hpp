@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace bricks::tet {
 
@@ -21,13 +22,19 @@ namespace bricks::tet {
  * the run changes; there is no giving up within a run. A frame sent again because the last one's timer ran out is a
  * failed delivery, reported to the resident's Flood TTL. While the root is out of reach (`stream`), frames go out every
  * second and each continues after the last event sent, back to the oldest after the newest, so a resident passing by
- * collects the whole backlog. What an event is and what an acknowledgment marks are the game type's (`Events`). See
+ * collects the whole backlog. In a game with shared values it gives way to them (`give_way`). What an event is and what an acknowledgment marks are the game type's (`Events`). See
  * tet/docs/radio.md#uplink.
  */
 class Uplink final : public Airtime::Source {
   public:
     static constexpr std::uint64_t first_retry_ms = 1000;
     static constexpr std::uint64_t last_retry_ms = 8000;
+
+    // While giving way (tet/docs/shared-state.md#all-other-events).
+    static constexpr std::size_t slow_frame_bytes = 250; ///< A frame that costs one token of `Airtime`.
+    static constexpr std::uint64_t fill_ms = 60'000;     ///< It waits this long to fill.
+    static constexpr std::uint64_t rest_share = 10; ///< After an ack, this many times as long as it took to come.
+    static constexpr std::uint64_t last_rest_ms = 300'000; ///< No wait is longer.
 
     /// The game type's side: the events and what an acknowledgment marks.
     class Events {
@@ -51,7 +58,8 @@ class Uplink final : public Airtime::Source {
         m_events = &events;
         m_acked = acked;
         m_open = true;
-        sooner();
+        m_giving_way = false;
+        again();
     }
 
     void close() {
@@ -76,13 +84,26 @@ class Uplink final : public Airtime::Source {
 
         m_streaming = on;
         m_cursor = 0;
-        sooner();
+        again();
     }
 
-    /// Something new to send: send at the next poll, with the shortest backoff.
+    /**
+     * @brief Gives way to others while on: a frame waits to fill, the next one rests the longer the longer the last one
+     * took to be acknowledged, and one not acknowledged is sent again ever more rarely.
+     */
+    void give_way(bool on) {
+        if (on == m_giving_way)
+            return;
+
+        m_giving_way = on;
+        m_rest_until_ms = 0;
+        again();
+    }
+
+    /// Something new to send: send at the next poll, with the shortest backoff, unless giving way.
     void sooner() {
-        m_due_ms.reset();
-        m_retry_ms = first_retry_ms;
+        if (!m_giving_way)
+            again();
     }
 
     /// Takes the root's acknowledgement of everything up to `sequence`.
@@ -92,7 +113,8 @@ class Uplink final : public Airtime::Source {
 
         m_acked = sequence;
         m_events->acknowledged(sequence);
-        sooner();
+        again();
+        m_answered = true;
     }
 
     /// Takes an ack frame; false if it is not one.
@@ -114,18 +136,34 @@ class Uplink final : public Airtime::Source {
     }
 
     std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
-        if (!m_open || m_acked >= m_events->made())
+        if (!m_open)
+            return std::nullopt;
+
+        if (std::exchange(m_answered, false))
+            m_rest_until_ms = now + std::min(rest_share * (now - m_sent_ms), last_rest_ms);
+
+        if (m_acked >= m_events->made())
             return std::nullopt;
 
         if (m_due_ms && now < *m_due_ms)
             return std::nullopt;
 
+        if (m_giving_way && !m_due_ms && !filled(now, output))
+            return std::nullopt;
+
         const auto made = m_events->made();
         const auto first = m_streaming && m_cursor > m_acked && m_cursor <= made ? m_cursor : m_acked + 1;
-        const auto written = write(output.first(std::min(output.size(), frame_bytes)), first);
+        auto written = write(output.first(std::min(output.size(), m_giving_way ? slow_frame_bytes : frame_bytes)), first);
+
+        // One event may be larger than a slow frame.
+        if (!written && m_giving_way)
+            written = write(output.first(std::min(output.size(), frame_bytes)), first);
 
         if (!written)
             return std::nullopt;
+
+        if (!m_due_ms)
+            m_sent_ms = now;
 
         if (m_streaming) {
             m_cursor = written->last + 1;
@@ -138,7 +176,7 @@ class Uplink final : public Airtime::Source {
             m_flood->missed(now);
 
         m_due_ms = now + m_retry_ms;
-        m_retry_ms = std::min(2 * m_retry_ms, last_retry_ms);
+        m_retry_ms = std::min(2 * m_retry_ms, m_giving_way ? last_rest_ms : last_retry_ms);
         return Airtime::Frame{.bytes = written->bytes, .nearby = false};
     }
 
@@ -162,6 +200,39 @@ class Uplink final : public Airtime::Source {
     FloodTtl* m_flood = nullptr;
     bool m_streaming = false;
     std::uint32_t m_cursor = 0; ///< While streaming: the event the next frame starts at.
+    bool m_giving_way = false;
+    bool m_answered = false;                  ///< An acknowledgment came since the last poll.
+    std::uint64_t m_sent_ms = 0;              ///< When the frame not acknowledged was first sent.
+    std::uint64_t m_rest_until_ms = 0;        ///< While giving way: nothing new before this.
+    std::optional<std::uint64_t> m_filling_ms; ///< When the frame to come got its first event,
+    std::uint32_t m_filled = 0;               ///< and how far it was looked at.
+
+    /// Sends at the next poll, or fills a new frame.
+    void again() {
+        m_due_ms.reset();
+        m_retry_ms = first_retry_ms;
+        m_filling_ms.reset();
+        m_filled = 0;
+    }
+
+    /// Whether the frame to come has rested and is full, or waited long enough.
+    bool filled(std::uint64_t now, std::span<std::uint8_t> output) {
+        if (!m_filling_ms)
+            m_filling_ms = now;
+
+        if (now < m_rest_until_ms)
+            return false;
+
+        if (now >= *m_filling_ms + fill_ms)
+            return true;
+
+        // Reads the journal, so once for each event.
+        if (std::exchange(m_filled, m_events->made()) == m_events->made())
+            return false;
+
+        const auto written = write(output.first(std::min(output.size(), slow_frame_bytes)), m_acked + 1);
+        return !written || written->last < m_events->made();
+    }
 
     struct Written {
         std::size_t bytes;

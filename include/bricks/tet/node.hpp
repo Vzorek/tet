@@ -288,6 +288,29 @@ class Node {
     }
 
     /**
+     * @brief Root of a game with a full root: the organizer's change of shared values (`PartialRun::change`), at any
+     * time; returns its number. See tet/docs/shared-state.md#the-roots-own-writes.
+     * @throws std::invalid_argument If no such run is loaded or the change is refused.
+     */
+    std::uint32_t change(std::span<const shared::Part> parts, std::uint64_t local_ms) {
+        m_now = local_ms;
+        load();
+
+        if (!m_partial)
+            throw std::invalid_argument("no game with a full root is loaded");
+
+        return m_partial->change(parts, local_ms);
+    }
+
+    /// The game invariants that would not hold after that change; a warning, as those of a correction.
+    std::vector<partial::Invariants::Violation> preview(std::span<const shared::Part> parts, std::uint64_t local_ms) {
+        m_now = local_ms;
+        load();
+
+        return m_partial ? m_partial->preview(parts) : std::vector<partial::Invariants::Violation>{};
+    }
+
+    /**
      * @brief Root of a game with a full root: where device `device`'s should view differs from its actual view
      * (`PartialRun::drift`). See tet/docs/commitment-engine.md#the-two-views.
      * @throws std::invalid_argument If no such run is loaded or no device of the run has that id.

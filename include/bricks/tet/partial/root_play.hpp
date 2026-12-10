@@ -240,6 +240,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (m_full)
             return Result::Full;
 
+        m_session = std::max(m_session, time.session);
+
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
             return Result::Ignored;
@@ -296,11 +298,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /**
      * Under a full root, the organizer's pause correction of device `device`: `writes` set its values, absolute, at the
      * run's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
-     * local or neighborhood LVar, goes to it; an environment Flag or Max goes into the root's LVar table at the value's
-     * next generation, and gossip spreads it. It is journaled as one `X` record before it is sent. Returns its number.
+     * local or neighborhood LVar, goes to it, journaled as one `X` record before it is sent. Returns its number. A shared
+     * value is set by `change`.
      * @throws std::invalid_argument If no device of the run has that id, it is a guest,
-     * a write names no such value of its class, a value is out of its range, an environment
-     * counter is named, or an environment value was corrected 127 times already in the run.
+     * a write names no such value of its class, or a value is out of its range.
      * @throws std::runtime_error If the journal is full.
      */
     std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes, std::uint32_t pause) {
@@ -319,27 +320,16 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             throw std::runtime_error("the root's journal is full");
 
         const auto& game = views->class_game(target->class_index);
-        const auto& table = m_carrier.lvars();
         Correction correction{.device = device, .number = m_corrections.next(), .pause = pause};
 
-        for (auto write : writes) {
-            const auto slot = table.slot_of(write.code, write.key);
-            const auto at = slot ? std::nullopt : Correction::index(game, write.code, write.key);
+        for (const auto& write : writes) {
+            const auto at = Correction::index(game, write.code, write.key);
             State state{};
-            write.generation = slot ? static_cast<std::uint8_t>(table.generation(*slot) + 1) : 0;
 
-            if (slot && !table.shared(*slot))
-                throw std::invalid_argument("an environment counter cannot be corrected");
-
-            if (write.generation > LvarTable::max_generation)
-                throw std::invalid_argument("that environment value was corrected 127 times in this run");
-
-            if (!slot && (!at || !game.assign(state, *at, write.value)))
+            if (!at || !game.assign(state, *at, write.value))
                 throw std::invalid_argument("a value the device's class does not have, or wider than its field");
 
-            if (slot ? write.value > (table.slot(*slot).kind == bayou::LvarKind::Flag ? 1u : table.slot(*slot).max)
-                     : *at < game.field_count() &&
-                           (write.value < game.field(*at).min || write.value > game.field(*at).max))
+            if (*at < game.field_count() && (write.value < game.field(*at).min || write.value > game.field(*at).max))
                 throw std::invalid_argument("a value out of its range");
 
             correction.writes.push_back(write);
@@ -352,8 +342,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             throw std::runtime_error("the root's journal is full");
         }
 
-        corrected(correction);
-        return correction.number;
+        const auto number = correction.number;
+        m_corrections.add(std::move(correction));
+        return number;
     }
 
     /// Under a full root, the run's pause corrections: their status, and the source that sends the pending ones.
@@ -378,17 +369,64 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         auto counted = write;
         counted.when = std::min(write.when, session);
         m_session = std::max(m_session, counted.when);
+
+        // First, as it refuses a write of one device too many. One that is not in the journal is never answered.
+        if (!m_order->count(counted, session))
+            return false;
+
         LocalRecords::Bytes bytes;
 
-        if (!m_journal.append(LocalRecords::encode(counted, bytes))) {
+        if (!m_journal.append(LocalRecords::encode(counted, bytes)))
             m_full = true;
-            return false;
-        }
 
-        return m_order->count(counted, session);
+        return !m_full;
+    }
+
+    bool stopped() const override {
+        return m_full;
     }
 
     void take(const shared::Confirmation&, std::uint32_t) override {}
+
+    /**
+     * The organizer's change of shared values, at session clock `session`: sets or adds. It is journaled, takes its place
+     * in the order things happened and goes out with the next answer. Returns its number.
+     * @throws std::invalid_argument If it is not such a change of this game's values.
+     * @throws std::runtime_error If the journal is full or there were too many.
+     */
+    std::uint32_t change(std::span<const shared::Part> parts, std::uint32_t session) {
+        if (!changeable(parts))
+            throw std::invalid_argument("not a change of this game's shared values");
+
+        m_session = std::max(m_session, session);
+        const auto number = static_cast<std::uint16_t>(m_order->counted(shared::organizer) + 1);
+
+        if (!take({.device = shared::organizer,
+                   .number = number,
+                   .when = m_session,
+                   .event = 0,
+                   .parts = {parts.begin(), parts.end()}},
+                  m_session))
+            throw std::runtime_error("the root's journal is full, or the organizer made too many changes");
+
+        return number;
+    }
+
+    /// Whether the organizer may make the change `parts`.
+    bool changeable(std::span<const shared::Part> parts) const {
+        const auto slots = m_order ? m_game.shared() : std::span<const shared::Slot>{};
+
+        return !parts.empty() && parts.size() <= shared::Write::max_parts &&
+               std::ranges::all_of(parts, [&](const shared::Part& part) {
+                   if (part.slot >= slots.size())
+                       return false;
+
+                   const auto& slot = slots[part.slot];
+                   return part.operation == shared::Operation::Add ||
+                          (part.operation == shared::Operation::Set && part.amount >= slot.low &&
+                           part.amount <= slot.high);
+               });
+    }
 
     std::uint32_t number() const override {
         return m_order->number();
@@ -560,6 +598,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             return index ? play.lvar(*index) : 0;
         }
 
+        std::optional<std::int32_t> shared(std::uint32_t slot) const override {
+            return play.m_order ? std::optional(play.m_order->values()[slot].value) : std::nullopt;
+        }
+
         std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
             return 0; // The root class has no neighborhood fields (scope rule).
         }
@@ -674,6 +716,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             outcome = Game::Outcome::Failed;
 
         const auto applied = outcome == Game::Outcome::Applied;
+        record.made = m_session;
 
         if (record.kind == RootRecord::event_kind && !applied)
             return Result::Refused;
@@ -826,7 +869,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     if (!correction)
                         throw std::runtime_error("a malformed correction in a root's journal");
 
-                    corrected(std::move(*correction));
+                    m_corrections.add(std::move(*correction));
                     return true;
                 }
 
@@ -845,6 +888,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     throw std::runtime_error("an unknown record in a root's journal");
 
                 const auto record = RootRecord::decode(bytes, m_game);
+                m_session = std::max(m_session, record.made);
                 replay(record);
                 index_timeline_event(record, entry.handle.entry_id);
                 ++m_replayed;
@@ -952,19 +996,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
     }
 
-    /**
-     * A journaled correction, live and in replay: pending, and its environment values joined into the root's LVar
-     * table, which its rules then read without the floors of older reads.
-     */
-    void corrected(Correction correction) {
-        for (const auto& entry : correction.environment(m_carrier.lvars())) {
-            m_carrier.contribute(entry);
-            m_floors[entry.slot] = entry.value;
-        }
-
-        m_corrections.add(std::move(correction));
-    }
-
     /// A device's `X` record, its delivery of a correction, arrived in `record`.
     void delivered(const DeviceRecord& record) {
         if (const auto correction = Correction::decode(record.record))
@@ -982,12 +1013,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             if (!slot)
                 continue;
 
-            const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
-            // At most a u32 (`LvarTable::width`); a Flag or Max at its generation, so a raise after a correction lands.
-            m_carrier.contribute(
-                {.owner = shared ? table.generation(*slot) : m_owner,
-                 .slot = *slot,
-                 .value = static_cast<std::uint32_t>(m_game.value(m_state, m_game.field_count() + i))});
+            // At most a u32 (`LvarTable::width`).
+            m_carrier.contribute({.owner = table.shared(*slot) ? 0 : m_owner,
+                                  .slot = *slot,
+                                  .value = static_cast<std::uint32_t>(m_game.value(m_state, m_game.field_count() + i))});
         }
 
         m_carrier.beacon(m_events, {});

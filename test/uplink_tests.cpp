@@ -151,6 +151,41 @@ void streaming() {
     require(sent(uplink, 4001, out)->first == 1, "back to stop-and-wait from the oldest, at once");
 }
 
+/// While giving way: a frame waits a minute or until it is full, rests ten times as long as the last took to be
+/// acknowledged, and is sent again at 1 s, doubling to 5 minutes.
+void giving_way() {
+    Events events(100);
+    tet::Uplink uplink;
+    uplink.open(7, 3, events);
+    uplink.give_way(true);
+    Bytes out;
+
+    events.made_count = 1;
+    uplink.sooner();
+    require(!sent(uplink, 1000, out) && !sent(uplink, 60'999, out), "one event waits");
+    require(sent(uplink, 61'000, out)->count == 1, "for a minute");
+    uplink.acknowledge(1);
+    events.made_count = 4;
+    require(!sent(uplink, 63'000, out) && !sent(uplink, 82'999, out), "rests 20 s after an ack in 2 s");
+    require(sent(uplink, 83'000, out)->count == 2 && out.size() <= 250, "a full one does not wait longer");
+    require(sent(uplink, 84'000, out) && !sent(uplink, 85'999, out) && sent(uplink, 86'000, out), "again at 1 s, 2 s");
+    std::uint64_t now = 86'000;
+
+    for (int i = 0; i < 10; ++i)
+        sent(uplink, now += 300'000, out);
+
+    require(!sent(uplink, now + 299'999, out) && sent(uplink, now + 300'000, out), "every 5 minutes at most");
+    uplink.give_way(false);
+    require(sent(uplink, now + 300'001, out)->count == 3, "the rest at once when it need not");
+
+    Events large(400);
+    tet::Uplink other;
+    other.open(7, 3, large);
+    other.give_way(true);
+    large.made_count = 1;
+    require(sent(other, 0, out)->count == 1, "one larger than a frame of 250 B goes alone");
+}
+
 /// A frame reads back its events, and a malformed one is refused.
 void frames() {
     Events events(3);
@@ -178,6 +213,7 @@ int main() {
     window_backoff_and_misses();
     cumulative_acks();
     streaming();
+    giving_way();
     frames();
     std::cout << "Uplink tests passed\n";
 }

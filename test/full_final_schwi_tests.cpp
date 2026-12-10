@@ -7,8 +7,7 @@
 // not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
 // after it. While running the root writes no device's state under remoteReconciliation "never"; while paused the
 // organizer may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear
-// the pause, sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a
-// new generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the
+// the pause, sent until delivered, kept across a root restart, undelivered at resume. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
 // a correction is issued. A device out of the root's reach sends its records and hears their acks through another that
 // walks between them, playing or only relaying (tet/docs/relays.md).
@@ -382,13 +381,6 @@ Write write(Field& field, std::size_t index, std::uint64_t value) {
     return {.code = field.run(Ann).game()->field(index).code, .value = value};
 }
 
-/// The house's environment Flag `haunted` as `i`'s LVar table holds it: its value and generation, if it has the slot.
-std::optional<std::pair<std::uint32_t, std::uint8_t>> haunted(Field& field, std::size_t i, std::uint32_t code) {
-    const auto& table = field.run(i).carrier()->lvars();
-    const auto slot = table.slot_of(code, 0);
-    return slot ? std::optional(std::pair(table.value(*slot), table.generation(*slot))) : std::nullopt;
-}
-
 /**
  * Pause corrections (tet/docs/neighborhood-interactions.md#pause-corrections): the organizer's absolute values for one
  * device, delivered while paused and applied by the root's views as by the device.
@@ -447,46 +439,14 @@ void corrections(const std::vector<std::uint8_t>& package) {
             "Ben's correction delivered after the root's restart");
     require(field.value(Ben, Ecto) == 3 && field.root(Ben, Ecto) == 3, "applied on Ben's device and the root's view");
 
-    // The house's environment Flag `haunted`, raised at the start, is lowered at generation 1: one `X` on the root, in
-    // its table, which gossip spreads. Ben is out of reach until after the resume, so his correction is undelivered.
-    const auto code = field.run(Root).carrier()->lvars().slot(0).code;
-    require(haunted(field, Root, code) == std::pair(1u, std::uint8_t{0}), "the house starts haunted");
+    // Ben is out of reach until after the resume, so his next correction is undelivered.
     field.away(Ben);
     field.pass(2000ms);
-    const auto lowered = correct(field, Ann, {{.code = code, .value = 0}});
-    require(status(field, lowered) == Status::Issued, "an environment value's correction is sent to no device");
-    require(haunted(field, Root, code) == std::pair(0u, std::uint8_t{1}), "the root's table holds it at generation 1");
     const auto missed = correct(field, Ben, {write(field, Ecto, 4)});
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(1000ms);
     require(status(field, missed) == Status::Undelivered, "a resume ends Ben's pending correction undelivered");
-
-    // Ben still holds the start value at generation 0, which raises nothing: he learns generation 1 instead.
-    field.near(Ben);
-    field.pass(10'000ms);
-
-    for (const auto i : {Root, Ann, Ben}) {
-        const auto value = haunted(field, i, code);
-        require(value == std::pair(0u, std::uint8_t{1}),
-                "every table holds it at generation 1: no older copy raises it");
-    }
-
-    field.restart(Root);
-    field.pass(3000ms);
-    require(haunted(field, Root, code) == std::pair(0u, std::uint8_t{1}), "nor the start value after a root restart");
-
-    // A value is corrected at most 127 times in a run: the 128th is refused.
-    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
-    field.pass(1000ms);
-
-    for (std::uint64_t i = 2; i <= 127; ++i)
-        require(correct(field, Ann, {{.code = code, .value = i % 2}}) != 0, "corrections up to the 127th");
-
-    require(correct(field, Ann, {{.code = code, .value = 1}}, &refused) == 0 &&
-                refused == "that environment value was corrected 127 times in this run",
-            "the 128th refused");
-    std::cout << "pause corrections: delivered while paused, sent until delivered, undelivered at resume; "
-                 "an environment value lowered at generation 1 stays low\n";
+    std::cout << "pause corrections: delivered while paused, sent until delivered, undelivered at resume\n";
 }
 
 /**

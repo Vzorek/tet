@@ -56,7 +56,7 @@ class BasicRecordUplink final : public Airtime::Source,
             }
 
             if (bytes[0] == LocalRecords::answer_kind)
-                answered(entry.handle.entry_id, LocalRecords::answer(bytes, owner).counters[0].counted);
+                answered(entry.handle.entry_id, LocalRecords::answer(bytes).counted(owner));
 
             if (!sent(bytes[0]))
                 return true;
@@ -142,6 +142,11 @@ class BasicRecordUplink final : public Airtime::Source,
 
     std::uint32_t acked() const {
         return m_uplink.acked();
+    }
+
+    /// Lets shared values go first (`Uplink::give_way`).
+    void give_way(bool on) {
+        m_uplink.give_way(on);
     }
 
     /// Where to report a frame sent again because the last went unacknowledged.

@@ -47,6 +47,7 @@ struct RootRecord {
     std::uint8_t kind = request_kind;
     DeviceId owner = 0;         ///< `Q` only: the device's 6-byte id.
     std::uint32_t sequence = 0; ///< `Q` only.
+    std::uint32_t made = 0;     ///< `E` only: the session clock.
     std::uint8_t code = 0;      ///< The request type or the root event's code.
     std::vector<std::uint8_t> values{}; ///< The request's data, or the root event's recorded values.
     std::vector<LvarRead> reads{};
@@ -79,6 +80,8 @@ struct RootRecord {
         if (kind == request_kind) {
             out.value(owner, device_id_bytes);
             out.value(sequence, request_sequence_width);
+        } else {
+            out.value(made, 4);
         }
 
         out.byte(code);
@@ -115,6 +118,8 @@ struct RootRecord {
         if (out.kind == request_kind) {
             in.value(out.owner, device_id_bytes);
             in.value(out.sequence, request_sequence_width);
+        } else {
+            in.value(out.made, 4);
         }
 
         in.byte(out.code);

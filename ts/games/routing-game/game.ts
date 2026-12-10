@@ -1,4 +1,4 @@
-import { all, definePackage, defineGameParams, deviceClass, environment, event, global, guards, local, match,
+import { all, definePackage, defineGameParams, deviceClass, event, global, guards, local, match,
   neighborhood, setup, transaction } from "../authoring.js";
 
 /*
@@ -34,8 +34,8 @@ const most = 1000;
 export const game = defineGameParams({ duty: setup.number({ min: 0, max: 15 }) });
 
 // The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
-// an environment Flag that the sink raises and every router reads, as the original's `GameWasWon` broadcast.
-export const organizer = deviceClass({ name: "organizer", singleton: true, state: { won: environment.Flag() } });
+// a shared value that the sink sets and every router shows, as the original's `GameWasWon` broadcast.
+export const organizer = deviceClass({ name: "organizer", singleton: true, state: { won: global.Max({ min: 0, max: 1 }, 0) } });
 const won = organizer.state.won;
 
 // What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
@@ -111,7 +111,7 @@ sink.on("start", [s.busy.set(1),
   sinkDone.start(sink.params.duration)])
   .precondition(all(s.busy.atMost(0), s.stock1.atLeast(sink.params.in1Amount),
   s.stock2.atLeast(sink.params.in2Amount), s.stock3.atLeast(sink.params.in3Amount)));
-sink.on(sinkDone, [s.busy.set(0), s.completed.add(1), won.raise()]).precondition(s.busy.atLeast(1));
+sink.on(sinkDone, [s.busy.set(0), s.completed.add(1), won.max(1)]).precondition(s.busy.atLeast(1));
 
 /*
  * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The

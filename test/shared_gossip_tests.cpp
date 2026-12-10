@@ -129,9 +129,56 @@ struct Place {
     }
 };
 
+/// No device writes for the organizer over the air.
+void no_one_is_the_organizer() {
+    Device device(1);
+    Gossip gossip(device, 7, 1, [] { return 0; }, [](std::uint64_t) { return 0u; });
+    std::array<std::uint8_t, 100> output{};
+
+    for (const DeviceId id : {organizer, DeviceId{2}}) {
+        bool given = false;
+        const auto bytes = WriteFrame::write(
+            output, 7,
+            [&] {
+                return std::exchange(given, true)
+                           ? std::nullopt
+                           : std::optional(Write{.device = id, .number = 1, .when = 1, .event = 0, .parts = {{Operation::Add, 0, 1}}});
+            },
+            [](const Write&) {});
+        gossip.receive(std::span(output).first(*bytes), 0);
+        require(device.has.heard(id) == (id != organizer), "only the root writes for the organizer");
+    }
+}
+
+/// A write still on its way is not repaired, and once its flood is past it is.
+void repairs_wait() {
+    Device device(1);
+    Gossip gossip(device, 7, 1, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
+    std::array<std::uint8_t, 100> output{}, digest{};
+    const auto asked = *AnswerFrame::write(digest, 7, AnswerFrame::digest_tag, {});
+
+    const auto given = [&](std::uint64_t from) {
+        bool out = false;
+        gossip.receive(std::span(digest).first(asked), from);
+
+        for (auto now = from; now < from + 600; now += 20) {
+            const auto frame = gossip.poll(now, output);
+            out = out || (frame && frame->nearby && output[0] == WriteFrame::tag);
+        }
+
+        return out;
+    };
+
+    device.has.hold({.device = 1, .number = 1, .when = 1000, .event = 0, .parts = {{Operation::Add, 0, 1}}});
+    require(gossip.poll(1000, output) && output[0] == WriteFrame::tag, "flooded");
+    require(!given(2000) && given(3000), "handed over 2 s after it was made");
+}
+
 } // namespace
 
 int main() {
+    repairs_wait();
+    no_one_is_the_organizer();
     Place place;
     place.on[devices] = false;
     place.pass("root on", 120, true);

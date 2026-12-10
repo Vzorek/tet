@@ -5,7 +5,7 @@ import { es5Violations, lower } from "./adapter-core.js";
 import { declarationOf, functionStart, inside, isTopLevel, isType, isValueReference, literal, statementOf } from "./closures.js";
 import { decodeMappings, unwrap, type Bundler } from "./definition.js";
 import { callbackCode, wrapCallback } from "./device-class.js";
-import { callbackPartNames, type Callback, type GameModel } from "./game-model.js";
+import { callbackPartNames, sharedOperations, type Callback, type GameModel } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
 // JS callbacks (tet/docs/callback-handlers.md): each is bundled with the project code it uses, checked for what would
@@ -115,13 +115,18 @@ function apiNames(games: readonly GameModel[], game: GameModel): ApiNames {
   const shared = (...kinds: string[]) => game.targets.filter(item => item.scope === "environment" && kinds.includes(item.kind)).map(item => item.name);
   // The root class pushes timeline events, and every other sends requests.
   const root = game.callbacks?.some(item => item.root);
+  const values = (operation: string) => games.flatMap(item => item.package?.shared ?? [])
+    .filter(({ kind }) => (sharedOperations[kind] as readonly string[]).includes(operation)).map(item => item.name);
   const names: [string, string, string[]][] = [
     ["ApiSend", root ? "timeline event" : "request",
       games.flatMap(item => (root ? item.package?.timelineEvents : item.requests)?.map(sent => sent.name) ?? [])],
     ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
     ["ApiRaise", "environment Flag", shared("flag")],
-    ["ApiMax", "environment Max", shared("max")],
-    ["ApiAdd", "environment counter", shared("counter", "keyed")],
+    ["ApiMax", "environment Max or shared Max", [...shared("max"), ...values("max")]],
+    ["ApiAdd", "environment counter or shared value that adds", [...shared("counter", "keyed"), ...values("add")]],
+    ["ApiSubtract", "shared value that subtracts", values("subtract")],
+    ["ApiMin", "shared Min", values("min")],
+    ["ApiSet", "shared Latest", values("set")],
     ["ApiRead", "environment field", shared("flag", "max", "counter", "keyed")],
   ];
   return new Map(names.map(([type, label, list]) => [type, { label, names: new Set(list) }]));

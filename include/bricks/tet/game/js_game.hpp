@@ -2699,6 +2699,12 @@ class JsGame final {
         case Observation::Physical:
             return reads.physical(observation.code);
         case Observation::Global:
+            // A shared value's slot, below every field code.
+            if (observation.code < m_shared.size()) {
+                const auto shown = reads.shared(observation.code);
+                return shown ? static_cast<std::uint32_t>(*shown) : descriptor.min;
+            }
+
             return std::min(reads.global(observation.code).value_or(descriptor.min), descriptor.max);
         case Observation::Heard:
             break;
@@ -3011,8 +3017,8 @@ class JsGame final {
     /// `container_methods`, a callback's api, and a device adapter's.
     enum class Method : std::uint32_t {
         Size, At, Last, Has, Append, Pop, Clear, Set,
-        Message, Schedule, Cancel, Contribute, Read, Time,
-        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Scheduled, Due
+        Message, Schedule, Cancel, Change, Contribute, Read, Time,
+        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due
     };
     static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
 
@@ -3030,14 +3036,19 @@ class JsGame final {
     /**
      * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes: lines of tab-separated words, an
      * event's `events`, its name and code; a field's `state`, `params` or `environment`, its name, its index and whether it
-     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); `scheduled`, an event's
+     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); a shared value's
+     * `global`, its name, its slot and 5; `scheduled`, an event's
      * name and the field of its due time; and `physical`, then the names of the physical fields.
      */
     jac::Value adapter_game(const std::string& tables) {
         const auto context = m_seat.machine().context();
         const auto game = jac::Object::create(context);
 
-        for (const char* part : {"events", "state", "params", "environment"}) {
+        for (const char* part : {"events", "state", "params", "environment", "global"}) {
+            // A game without shared values pays no room for them.
+            if (part == std::string_view("global") && m_shared.empty())
+                continue;
+
             const auto members = jac::Object::create(context);
             js_set(game, part, members.getVal());
             table_lines(tables, part, [&](Words line) {
@@ -3229,6 +3240,9 @@ class JsGame final {
                 timer.set("start", native_method(Method::Schedule, number));
                 timer.set("cancel", native_method(Method::Cancel, number));
                 js_set(group("timers"), name, timer.getVal());
+            } else if (what != "send" && what != "push") {
+                // A shared value's operation.
+                group(what).set(name, native_method(Method::Change, number));
             } else {
                 // The root's timeline events are sent as a device's requests are.
                 group(what == "push" ? "send" : what).set(name, native_method(Method::Message, number));
@@ -3342,6 +3356,14 @@ class JsGame final {
         case Method::Cancel:
             set(callback_due(container), 0);
             break;
+        case Method::Change: {
+            const auto effect = callback_effect(container);
+            if (effect.what == "send" || effect.what == "push" || effect.what == "schedule")
+                throw std::runtime_error("this callback's api cannot do that");
+
+            share(effect.code, callback_number(a, 0, 0x7fffffff), effect.what == "subtract");
+            break;
+        }
         case Method::Contribute:
             callback_contribute(container, a, b);
             break;
@@ -3451,7 +3473,7 @@ class JsGame final {
     /// Sends a request, or pushes a timeline event, once a callback.
     void callback_message(std::uint32_t number, const jac::Value& given) {
         auto effect = callback_effect(number);
-        if (effect.what == "schedule")
+        if (effect.what != "send" && effect.what != "push")
             throw std::runtime_error("this callback's api cannot do that");
 
         const auto data = callback_data(effect, given);

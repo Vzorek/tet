@@ -140,7 +140,7 @@ struct Write {
         return out.ok();
     }
 
-    /// The device's write `bytes` hold, or nothing if they are malformed.
+    /// The write `bytes` hold, or nothing if they are malformed.
     static std::optional<Write> decode(std::span<const std::uint8_t> bytes) {
         Write out;
         bayou::detail::PacketReader in(bytes);
@@ -155,7 +155,7 @@ struct Write {
         in.value(out.when, 4);
         in.byte(out.event);
 
-        if (!in.ok() || out.device == 0 || out.device == organizer || out.number == 0)
+        if (!in.ok() || out.device == 0 || out.number == 0)
             return std::nullopt;
 
         do {
@@ -194,6 +194,12 @@ struct Confirmation {
     std::uint32_t since = 0; ///< It lists every counter that changed after the answer of this number; 0 is all.
     std::vector<Value> values;
     std::vector<Counter> counters;
+
+    /// Its counter of `device`, or 0.
+    std::uint16_t counted(DeviceId device) const {
+        const auto at = std::ranges::find(counters, device, &Counter::device);
+        return at == counters.end() ? std::uint16_t{0} : at->counted;
+    }
 };
 
 /// One part of a write, as tables keep it: a write's parts are neighbours.
@@ -241,11 +247,22 @@ class DeviceTable {
     /// The order things happened: by time, at the same moment by the devices' ids, and one device's by number.
     auto order() const {
         return [this](const auto& a, const auto& b) {
-            return std::tuple(a.when, id(a.device), a.number) < std::tuple(b.when, id(b.device), b.number);
+            return before({a.when, a.number, a.device}, {b.when, b.number, b.device});
         };
     }
 
   private:
+    struct Moment {
+        std::uint32_t when = 0;
+        std::uint16_t number = 0;
+        std::uint8_t device = 0;
+    };
+
+    /// Once, not in every sort: it saves kilobytes of flash.
+    [[gnu::noinline]] bool before(Moment a, Moment b) const {
+        return std::tuple(a.when, id(a.device), a.number) < std::tuple(b.when, id(b.device), b.number);
+    }
+
     std::vector<PackedId> m_ids;
 };
 

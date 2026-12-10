@@ -35,6 +35,10 @@ export type Target = FieldMetadata & {
 };
 /** The kinds of shared value (tet/docs/shared-state.md), in the order of the C++ `shared::Kind`. */
 export const sharedKinds = ["Sum", "Max", "Min", "Flag", "Latest", "Bounded"] as const;
+/** What changes one, by its kind. */
+export const sharedOperations = {
+  Sum: ["add"], Max: ["max"], Min: ["min"], Flag: [], Latest: ["set"], Bounded: ["add", "subtract"],
+} as const satisfies Record<typeof sharedKinds[number], readonly string[]>;
 /** A value many devices change, declared `global.<kind>` in the singleton class's state and kept within `min` and `max`. */
 export type SharedValue = { name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number };
 /**
@@ -171,7 +175,7 @@ export type CallbackPart = typeof callbackPartNames[number];
  */
 export type CallbackEffect =
   | { kind: "send" | "push"; name: string; code: number; data: Capture[] }
-  | { kind: "schedule"; name: string; code: number };
+  | { kind: "schedule" | typeof sharedOperations[typeof sharedKinds[number]][number]; name: string; code: number };
 export type Operation = {
   name: string;
   predicate: number;

@@ -290,6 +290,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         meet(local_ms);
         m_timeline.poll(m_device.state().timeline);
 
+        // Not while paused, when the organizer corrects and ends the game by what the root has.
+        m_records.give_way(m_gossip && m_device.active());
+
         // Transactions go on while paused, so a pause strands nothing; game time stands still then.
         if (m_local)
             m_local->expire(time(local_ms));
@@ -417,6 +420,35 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             throw std::invalid_argument("a device is corrected only while the run is paused");
 
         return m_root->correct(device, writes, static_cast<std::uint32_t>(timeline.boundaries()));
+    }
+
+    /**
+     * Root, under a full root: the organizer's change of shared values (`RootPlay::change`). Returns its number.
+     * @throws std::invalid_argument If this is not a full root, or `RootPlay::change` refuses.
+     * @throws std::runtime_error If the journal is full.
+     */
+    std::uint32_t change(std::span<const shared::Part> parts, std::uint64_t local_ms) {
+        if (!m_root || !m_views)
+            throw std::invalid_argument("only a full root changes shared values");
+
+        return m_root->change(parts, time(local_ms).session);
+    }
+
+    /// The invariants that would not hold after such a change.
+    std::vector<Invariants::Violation> preview(std::span<const shared::Part> parts) {
+        if (!m_invariants || !m_root->changeable(parts))
+            return {};
+
+        auto devices = snapshot();
+        std::vector<shared::Value> values(devices[0].shared.begin(), devices[0].shared.end());
+
+        for (const auto& part : parts) {
+            auto& value = values[part.slot].value;
+            value = shared::Effect::of(m_game->shared()[part.slot], part.operation, part.amount).apply(value);
+        }
+
+        devices[0].shared = values;
+        return m_invariants->check(devices);
     }
 
     /// See `Node::visit`.
@@ -590,8 +622,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::vector<Invariants::Violation> m_violations;   ///< Those of `m_found` that held at the check before too.
     std::string m_unchecked;                           ///< Why the invariants could not be checked, if so.
     std::optional<std::uint64_t> m_checked_at;         ///< When they were last checked.
-    /// Records admitted, root events and devices in the views then.
-    std::tuple<std::uint64_t, std::uint32_t, std::size_t> m_checked;
+    /// Records admitted, root events, devices in the views and shared writes counted then.
+    std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::uint32_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
     /// Global values as a device heard them published: the singletons' for `observe.global`.
     bayou::PublicationTraffic::Globals m_singletons{m_publications};
@@ -896,7 +928,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_invariants || (m_checked_at && local_ms < *m_checked_at + invariants_every_ms))
             return;
 
-        const std::tuple changed{m_views->admissions(), m_root->events(), m_views->devices().size()};
+        const std::tuple changed{m_views->admissions(), m_root->events(), m_views->devices().size(),
+                                 m_root->order() ? m_root->order()->number() : 0};
 
         if (m_checked_at && changed == m_checked && m_found == m_violations)
             return;
@@ -924,6 +957,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         std::vector<Invariants::Device> out{
             {.class_index = m_class_index, .id = m_resident.mac, .game = m_game.get(), .state = &m_root->state()}};
 
+        if (auto* order = m_root->order())
+            out[0].shared = order->values();
+
         for (const auto& device : m_views->devices())
             out.push_back({.class_index = device->class_index,
                            .id = device->id,
@@ -939,7 +975,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
      * (`RootViews::archive_bytes_per_hour`); warned, not refused.
      */
     std::string archive_warning(std::size_t devices, std::size_t hours) const {
-        const auto hour = devices * RootViews::archive_bytes_per_hour;
+        const auto hour = devices * (RootViews::archive_bytes_per_hour +
+                                     (m_game->shared().empty() ? 0 : RootViews::shared_bytes_per_hour));
         const auto capacity = m_device.journal().capacity();
 
         if (devices == 0 || capacity >= hour * hours)

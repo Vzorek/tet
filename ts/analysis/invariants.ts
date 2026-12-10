@@ -3,7 +3,7 @@ import { refOf, type Call } from "./authoring.js";
 import { argOf, argsOf, callIn, itemsOf, literalOf, ownerOf, type Definition, type Expr } from "./definition.js";
 import { es5Violations } from "./adapter-core.js";
 import { utf8Length } from "./setup-keys.js";
-import { InvalidDefinition, type Field } from "./game-model.js";
+import { InvalidDefinition, type Field, type SharedValue } from "./game-model.js";
 
 /** GAME1017: a malformed invariant (error), or invariants that nothing checks in this package (warning). */
 export const invariantCode = 1017;
@@ -13,8 +13,8 @@ export interface InvariantReader {
   definition: Definition;
   /** The package's classes, in class index order, with their fields; an invariant cannot read a guest class. */
   classes: readonly { definition: object; name: string; fields: readonly Field[]; guest: boolean }[];
-  /** The package's shared values, which no invariant reads yet, and the class that declares them. */
-  shared: readonly string[];
+  /** The package's shared values by slot, and the class that declares them, whose state an invariant finds them in. */
+  shared: readonly SharedValue[];
   root: string | undefined;
   fail(where: Expr | Call | undefined, message: string, code?: number): never;
 }
@@ -51,11 +51,14 @@ export function invariantBundle(
     // A guest class is refused at the class the field is read from: `card` of `card.state.n`.
     const of: Expr = { value: input.value, at: { ...input.at, path: [...input.at.path, { object: true }, { object: true }] } };
     const owner = part && ref?.kind === "field" ? classOf(of, ref.cls) : undefined;
-    const found = owner?.fields.find(item => (item.section ?? "state") === part && item.name === (ref as { name: string }).name);
+    const name = ref?.kind === "field" ? ref.name : undefined;
+    const value = part === "state" && owner?.name === reader.root ? reader.shared.find(item => item.name === name) : undefined;
+    if (owner && value) return { owner, found: value, section: part!, initial: value.value };
+    const found = owner?.fields.find(item => (item.section ?? "state") === part && item.name === name);
     if (!owner || !found || (found.codecKind !== "number" && found.codecKind !== "device")) {
       fail(input, "An invariant reads number and device id fields of a class's state or setup values, as `cls.state.field` or `cls.params.field`.", invariantCode);
     }
-    return { owner, found, section: part! };
+    return { owner, found, section: part!, initial: undefined };
   };
   const field = (input: Expr): string => {
     const { owner, found } = fieldRef(input);
@@ -63,7 +66,8 @@ export function invariantBundle(
   };
   // The field's total in the devices' initial states: the root's `start(class index, value index)`.
   const initial = (input: Expr) => {
-    const { owner: { name }, found: { name: key }, section } = fieldRef(input);
+    const { owner: { name }, found: { name: key }, section, initial: value } = fieldRef(input);
+    if (value !== undefined) return String(value);
     const owner = reader.classes.findIndex(item => item.name === name);
     return `start(${owner}, ${reader.classes[owner].fields.findIndex(item =>
       item.name === key && (item.section ?? "state") === section)})`;
@@ -126,7 +130,8 @@ export function invariantBundle(
   for (const { definition, name, fields } of reader.classes) {
     const read = fields.filter(item => item.codecKind === "number" || item.codecKind === "device");
     const clash = read.find(item => (item.section ?? "state") !== "state" &&
-      read.some(other => other.name === item.name && (other.section ?? "state") === "state"));
+      (read.some(other => other.name === item.name && (other.section ?? "state") === "state") ||
+        (name === reader.root && reader.shared.some(other => other.name === item.name))));
     if (clash) {
       fail({ value: definition, at: { call: callIn(definition), path: [] } }, `Class "${name}" has a setup value and a state field both named "${clash.name}", which an ` +
         "invariant reads by name: rename one.", invariantCode);
@@ -139,7 +144,8 @@ export function invariantBundle(
   }));
   const code = `(function () {\nvar invariants = [\n${lowered.map(item =>
     `  { of: ${item.of === undefined ? "undefined" : JSON.stringify(item.of)}, check: ${item.check} }`).join(",\n")}\n];\n` +
-    `${runtime}return { names: ${JSON.stringify(lowered.map(item => item.name))}, classes: ${JSON.stringify(classes)}, ` +
+    `${runtime}return { names: ${JSON.stringify(lowered.map(item => item.name))}, ` +
+    `shared: ${JSON.stringify(reader.shared.map(item => item.name))}, classes: ${JSON.stringify(classes)}, ` +
     `check: check };\n})();\n`;
   const syntax = es5Violations(code);
   if (syntax.length) fail(gameWide ?? perDevice[0], `The invariants do not lower to ES5: ${syntax.join(", ")}.`, invariantCode);
@@ -196,21 +202,6 @@ function check(game, start) {
 `;
 
 /**
- * The shared value an invariant's function names: a game-wide one's `game` is untyped, so a name counts unless another
- * class has a field of it and the function does not name the singleton class.
- */
-function sharedRead({ classes, shared, root }: InvariantReader, fn: ts.Node): string | undefined {
-  const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(fn);
-  return shared.find(name => names.has(name) &&
-    (names.has(root!) || !classes.some(item => item.fields.some(field => field.name === name))));
-}
-
-/**
  * An invariant's function as ES5 syntax: it may use only its parameters, its own variables and the library mQuickJS
  * provides, as it runs on the root without the game's modules. Its text is the source's, where the definition gave it:
  * a function expression, or a const initialised with one.
@@ -232,8 +223,6 @@ function lower(reader: InvariantReader, input: Expr): string {
     fail(input, "An invariant's function must be written where the invariant is declared, or as a const: its text runs on the root.", invariantCode);
   }
   const node = fn;
-  const read = sharedRead(reader, node);
-  if (read) fail(input, `An invariant cannot read shared value "${read}" yet.`, invariantCode);
   const inside = (item: ts.Node) => item.pos >= node.pos && item.end <= node.end && item.getSourceFile() === node.getSourceFile();
   const visit = (item: ts.Node): void => {
     if (ts.isTypeNode(item)) return;

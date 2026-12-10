@@ -90,7 +90,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     static constexpr std::size_t snapshot_records = 256;
 
     /// The root's answer to writes is saved this far apart.
-    static constexpr std::uint32_t save_ms = 60'000;
+    static constexpr std::uint32_t save_ms = 300'000;
 
     /// Whether tick firings may merge; without, each firing is its own `E` record, as tests compare.
     bool merging = true;
@@ -130,6 +130,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_corrected = 0;
         m_full = false;
         m_scheduled.reset();
+        m_held.reset();
+        m_written = 0;
+        m_written_at = 0;
+        m_saved_at.reset();
+        m_interactions.shared_values = nullptr;
         m_interactions.reset();
         m_merge.reset();
         m_book.open(initiators);
@@ -290,6 +295,84 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 return;
             }
         }
+    }
+
+    /// The shared values as this device holds them, or null in a game without any.
+    shared::Held* shared() const {
+        return m_held.get();
+    }
+
+    /**
+     * Takes a write heard from another device; false if it is not held. One of this device's own, from before it lost
+     * its journal, goes into its journal again.
+     */
+    bool take(const shared::Write& write, std::uint32_t) override {
+        if (write.device != m_owner)
+            return m_held->hold(write);
+
+        LocalRecords::Bytes bytes;
+
+        if (write.number != m_held->heard(m_owner) + 1 || !m_journal.append(LocalRecords::encode(write, bytes)))
+            return false;
+
+        wrote(write);
+        return true;
+    }
+
+    /// Takes the root's answer to everyone's writes.
+    void take(const shared::Confirmation& answer, std::uint32_t session) override {
+        const auto before = m_held->number();
+        m_held->confirm(answer);
+
+        if (m_held->number() == before)
+            return;
+
+        if (m_held->heard(m_owner) < m_written)
+            retake();
+
+        if (!m_saved_at || session - *m_saved_at >= save_ms) {
+            m_saved_at = session;
+            save();
+        }
+    }
+
+    std::uint32_t number() const override {
+        return m_held->number();
+    }
+
+    shared::Confirmation answer(std::uint32_t) override {
+        return m_held->confirmation();
+    }
+
+    std::vector<shared::Counter> uncounted() const override {
+        return m_held->uncounted();
+    }
+
+    std::uint16_t heard(DeviceId device) const override {
+        return m_held->heard(device);
+    }
+
+    std::uint16_t counted(DeviceId device) const override {
+        return m_held->counted(device);
+    }
+
+    /// This device's own is in its journal if `Held` combined it.
+    std::optional<shared::Write> held(DeviceId device, std::uint16_t number) const override {
+        auto out = m_held->write(device, number);
+
+        if (out || device != m_owner || number > m_written || number <= m_held->counted(m_owner))
+            return out;
+
+        m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (bytes[0] == LocalRecords::write_kind) {
+                if (auto write = LocalRecords::write(bytes); write.number == number)
+                    out = std::move(write);
+            }
+
+            return !out;
+        });
+
+        return out;
     }
 
     /// The scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
@@ -1781,12 +1864,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /// Saves the root's answer as an `A` record, for a reboot; one that finds no room is skipped.
     void save() {
         LocalRecords::Bytes bytes;
-        const auto counted = m_held->counted(m_owner);
-        const auto encoded = LocalRecords::encode(m_held->confirmation(), counted, bytes);
+        const auto encoded = LocalRecords::encode(m_held->confirmation(), bytes);
         const auto handle = encoded ? m_journal.append(*encoded) : std::nullopt;
 
         if (handle && uploads)
-            uploads->answered(handle->entry_id, counted);
+            uploads->answered(handle->entry_id, m_held->counted(m_owner));
     }
 
     /// Holds this device's writes again from its journal, once the root has counted into those that `Held` combined.
@@ -1842,9 +1924,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             if (!slot)
                 continue;
 
-            const auto shared = component.kind == bayou::LvarKind::Flag || component.kind == bayou::LvarKind::Max;
-            // At most a u32 (`LvarTable::width`); a Flag or Max at its generation, so a raise after a correction lands.
-            m_carrier.contribute({.owner = shared ? table.generation(*slot) : m_owner,
+            // At most a u32 (`LvarTable::width`).
+            m_carrier.contribute({.owner = table.shared(*slot) ? 0 : m_owner,
                                   .slot = *slot,
                                   .value = static_cast<std::uint32_t>(value(m_game.field_count() + i))});
         }
@@ -1905,17 +1986,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Boot boot{.first_unsynced = m_journal.log().get_unsynced()};
         std::vector<Report> held;
         std::optional<std::size_t> from;
-        std::optional<shared::Confirmation> saved;
 
-        if (!m_game.shared().empty())
+        if (!m_game.shared().empty()) {
+            m_held = std::make_unique<shared::Held>(m_game.shared(), m_owner);
             m_journal.records(
                 [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
                     if (bytes[0] == LocalRecords::answer_kind)
-                        saved = LocalRecords::answer(bytes, m_owner);
+                        m_held->confirm(LocalRecords::answer(bytes));
 
-                    return !saved;
+                    return bytes[0] != LocalRecords::answer_kind;
                 },
                 DeviceJournal::Order::NewestFirst);
+        }
 
         m_journal.records(
             [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -1929,9 +2011,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 return false;
             },
             DeviceJournal::Order::NewestFirst);
-
-        if (!m_game.shared().empty())
-            m_held = std::make_unique<shared::Held>(m_game.shared(), m_owner, saved.value_or(shared::Confirmation{}));
 
         m_interactions.shared_values = m_held.get();
         const auto after = from ? *from + 1 : 0;
@@ -2006,6 +2085,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                         boot.unwritten = std::move(m_staged.write);
                         boot.unwritten.event = event.code;
                         boot.unwritten.when = event.made;
+                        boot.unwritten.number = event.write.value_or(0);
                     }
 
                     made(boot);
@@ -2026,6 +2106,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             m_book.resolve({.initiator = report.counterpart, .sequence = report.sequence, .accepted = true});
             m_book.add(held_escrow(report, 0));
         }
+
+        // Its event gave it a number, which may follow on writes only the root's answer told of.
+        if (!boot.unwritten.parts.empty() && boot.unwritten.number > m_held->heard(m_owner) + 1)
+            m_held->start(boot.unwritten);
 
         write(boot.unwritten);
 

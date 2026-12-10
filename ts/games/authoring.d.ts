@@ -147,6 +147,11 @@ export interface NeighborAggregate extends RecordedRead, Stale {
  * commit with the committed value in its place (tet/docs/neighborhood-interactions.md#global-reads).
  */
 export interface GlobalRead extends RecordedRead, Stale { readonly [globalReadBrand]: true }
+/** A shared value as the device showed it, recorded with the event. */
+export interface SharedRead extends RecordedRead {
+  atMost(value: U32PredicateOperand): Predicate;
+  is(value: U32PredicateOperand): Predicate;
+}
 /**
  * A neighborhood read, which may be old: besides its value, the game time at which this device heard it. For an
  * aggregate that is when the neighbor heard longest ago among those it covers was heard; with nobody in reach, the
@@ -180,6 +185,11 @@ export declare namespace observe {
    * at game time 0, if it heard none. Games with a full root only.
    */
   function global(field: ScopedField<"global">): GlobalRead;
+  /**
+   * A shared value as this device shows it when the event happens, recorded with it: what an action computes with, or a
+   * JS callback reads among its `inputs`. A test alone needs none: `boss.state.hp.atLeast(1)`.
+   */
+  function global(field: SharedField): SharedRead;
 }
 
 /** A bound neighbor's advertised neighborhood fields, as recorded reads. */
@@ -694,15 +704,21 @@ export interface ApiTimers {
 }
 /** The environment Flags, `api.raise.alarm()`: under a partial root, or an event of one under `"never"`, as `max` and `add`. */
 export interface ApiRaise { readonly [field: string]: () => void }
-/** The environment Max fields, `api.max.best(value)`; a smaller value changes nothing. */
+/** The environment and shared Max fields, `api.max.best(value)`; a smaller value changes nothing. */
 export interface ApiMax { readonly [field: string]: (value: number) => void }
-/** The environment counters, `api.add.total(amount)`, and `api.add.scores(slot, amount)` for a KeyedCounter. */
+/** The environment counters and shared Sums and Bounded values, `api.add.total(amount)`, and `api.add.scores(slot, amount)` for a KeyedCounter. */
 export interface ApiAdd {
   readonly [field: string]: {
     (amount: number): void;
     (slot: number, amount: number): void;
   };
 }
+/** The shared Bounded values, `api.subtract.hp(amount)`: an event's action, as every change of a shared value. */
+export interface ApiSubtract { readonly [value: string]: (amount: number) => void }
+/** The shared Min values, `api.min.best(value)`. */
+export interface ApiMin { readonly [value: string]: (value: number) => void }
+/** The shared Latest values, `api.set.holder(value)`. */
+export interface ApiSet { readonly [value: string]: (value: number) => void }
 /**
  * The environment fields' joined values, `api.read.total()`: only where the root runs the callback. On a device,
  * name `observe.environment(field)` among the event's inputs, which records what it knew.
@@ -719,6 +735,9 @@ export interface CallbackApi {
   readonly raise: ApiRaise;
   readonly max: ApiMax;
   readonly add: ApiAdd;
+  readonly subtract: ApiSubtract;
+  readonly min: ApiMin;
+  readonly set: ApiSet;
   readonly read: ApiRead;
   /** The device the callback runs for. */
   readonly self: DeviceId;
@@ -943,11 +962,11 @@ export interface DeviceTypeBudget {
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
 /**
- * A class's state as an invariant reads it: every number and device id field (0 when none), as a number. Its setup
- * values (`params`) are read the same way, beside it.
+ * A class's state as an invariant reads it: every number and device id field (0 when none), as a number, and in the
+ * singleton class the shared values. Its setup values (`params`) are read the same way, beside it.
  */
 export type InvariantState<S extends CodecMap> = {
-  readonly [K in keyof S as S[K] extends NumberCodec<any> | DeviceCodec<any> ? K : never]: number;
+  readonly [K in keyof S as S[K] extends NumberCodec<any> | DeviceCodec<any> | SharedValueCodec<any> ? K : never]: number;
 };
 /** One device as a game-wide invariant reads it. */
 export interface InvariantDevice {
@@ -968,8 +987,8 @@ export interface Aggregate {
   atLeast(value: number | Aggregate): InvariantCheck;
   equals(value: number | Aggregate): InvariantCheck;
 }
-/** A number or device id field of a resident class's state, or a number of its setup values, as an aggregate takes it. */
-export type InvariantField = U32Field | DeviceField | ReadableU32Field;
+/** A number or device id field of a resident class's state, a shared value, or a number of its setup values, as an aggregate takes it. */
+export type InvariantField = U32Field | DeviceField | ReadableU32Field | SharedField;
 /** The sum of the fields over every device of each field's class. */
 export declare function total(...fields: readonly InvariantField[]): Aggregate;
 /** The largest value of the field over every device of its class; 0 with none. */
@@ -1025,6 +1044,10 @@ export interface AdapterEvents {
 }
 export interface AdapterValue<T> {
   get(): T;
+}
+/** The game's shared values by name. */
+export interface AdapterShared {
+  readonly [value: string]: AdapterValue<number>;
 }
 /** The class's params; not those the build fixes, which an adapter that needs one imports from where the game names it. */
 export type AdapterParams<C> = C extends { readonly params: infer H } ? {
@@ -1279,6 +1302,8 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
    * there when the run resumes enters then. One per binding:
    * branch inside it with `guards` or `match`.
    *
+   * The action may stand in place of the function, `cls.onEnter(shop.near, action)`, and name the neighbor as `shop.state.f`.
+   *
    * The build calls the function once, after the rest of the definition, with recording handles, and what it returns is
    * the action; it declares nothing. No device runs it (a JS callback, which devices run, is `run(...)`, returned or
    * given in its place), so JavaScript cannot branch on a condition, a field or an id:
@@ -1302,7 +1327,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
    * neighborhood fields, and starts a transaction to change the host.
    */
   onEnter<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
-    action: Run<Callback<S, I, NeighborValues<C> & CallbackReads<P>>> |
+    action: Handler<Callback<S, I, NeighborValues<C> & CallbackReads<P>>> |
       ((self: DeviceClass<S, I, P>, other: Met<C>) => Handler<Callback<S, I, NeighborValues<C> & CallbackReads<P>>>)): void;
   /**
    * `cls.onLeave(other, (self, other) => action)`: an event the runtime makes when a neighbor that matched the binding
@@ -1312,7 +1337,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
    * it (GAME1018). One per binding, owned and branched as `onEnter`'s; a guest class has none.
    */
   onLeave<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
-    action: Run<Callback<S, I, LeftNeighbor & CallbackReads<P>>> |
+    action: Handler<Callback<S, I, LeftNeighbor & CallbackReads<P>>> |
       ((self: DeviceClass<S, I, P>, other: Left) => Handler<Callback<S, I, LeftNeighbor & CallbackReads<P>>>)): void;
   /**
    * On a host class: give a card that no setup card row names the guest class `guest` when this class's host

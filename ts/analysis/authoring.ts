@@ -351,8 +351,8 @@ export function createAuthoring(): Authoring {
 
   /**
    * `cls.onEnter(other, (self, other) => action)`: recorded, and its callback called once, when the definition has run
-   * (`runCallbacks`), its return kept as the encounter's action (tet/docs/neighborhood-interactions.md#encounters); a
-   * `run(...)` in its place is the action already.
+   * (`runCallbacks`), its return kept as the encounter's action (tet/docs/neighborhood-interactions.md#encounters); an
+   * action in its place, which names the neighbor by its class, is the action already.
    * `self` is this class, the second parameter this encounter's binding, so that its handles mean nothing in another
    * rule. An `onLeave`'s neighbor records its reads too, so that the reader refuses them (GAME1018) rather than the run
    * failing on them.
@@ -363,8 +363,8 @@ export function createAuthoring(): Authoring {
     const call = callOf(binding)!;
     bindNeighbor(binding);
     const callback = args[1];
-    if (callOf(callback)?.kind === "run") call.returned = callback;
-    if (typeof callback === "function") callbacks.push({ call, run: () => callback(owner, binding) });
+    if (typeof callback !== "function") call.returned = callback;
+    else callbacks.push({ call, run: () => callback(owner, binding) });
   }
 
   /** The `id` and `state` of a neighbor binding. */

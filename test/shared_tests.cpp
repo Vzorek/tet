@@ -60,6 +60,13 @@ bool tell(Order& order, const Write& made) {
     return order.count(made, made.when);
 }
 
+/// The organizer's change, at session clock `when`.
+bool organize(Order& order, std::uint32_t when, std::vector<Part> parts) {
+    const auto number = static_cast<std::uint16_t>(order.counted(shared::organizer) + 1);
+    return order.count({.device = shared::organizer, .number = number, .when = when, .event = 0, .parts = std::move(parts)},
+                       when);
+}
+
 std::size_t places(const Held& held) {
     return held.writes() + held.combined();
 }
@@ -121,11 +128,6 @@ void write_bytes() {
         require(cut.has_value() == (size == Write::fixed_bytes + 6 || size == Write::fixed_bytes + 12),
                 "a write ends with a part");
     }
-
-    std::array<std::uint8_t, 64> other{};
-    bayou::detail::PacketWriter by_organizer(other);
-    write(shared::organizer, 1, 1, 1).encode(by_organizer);
-    require(!Write::decode(*by_organizer.written()), "only the root writes for the organizer");
 
     buffer[Write::fixed_bytes] = 5;
     require(!Write::decode(bytes), "an unknown operation is refused");
@@ -291,7 +293,7 @@ void organizer_sets() {
     held.hold(late);
     held.hold(after);
 
-    order.change(at(3), {{Operation::Set, 0, 600}});
+    organize(order, at(3), {{Operation::Set, 0, 600}});
     held.confirm(order.confirm());
     require(held.shown(0) == 550, "a device ignores what it holds from before the set");
 
@@ -304,11 +306,11 @@ void organizer_sets() {
     tell(order, write(east, 2, at(3), -50));
     require(value(order) == 550, "the set is last at its moment");
 
-    order.change(at(5), {{Operation::Add, 0, 25}});
+    organize(order, at(5), {{Operation::Add, 0, 25}});
     held.confirm(order.confirm());
     require(value(order) == 575 && held.shown(0) == 575 && places(held) == 0, "the organizer may add too");
 
-    order.change(at(6), {{Operation::Set, 0, 5000}});
+    organize(order, at(6), {{Operation::Set, 0, 5000}});
     require(value(order) == 1000, "within the value's bounds");
 }
 
@@ -468,11 +470,11 @@ void set_and_combined() {
     for (std::uint16_t number = 1; number <= Held::cap + 10; ++number)
         held.hold(write(west, number, at(1) + number, 1));
 
-    order.change(at(1) + Held::cap + 5, {{Operation::Set, 0, 50}});
+    organize(order, at(1) + Held::cap + 5, {{Operation::Set, 0, 50}});
     held.confirm(order.confirm());
     require(held.shown(0) == 60, "its newest is after the set");
 
-    order.change(at(1) + Held::cap + 10, {{Operation::Set, 0, 50}});
+    organize(order, at(1) + Held::cap + 10, {{Operation::Set, 0, 50}});
     held.confirm(order.confirm());
     require(held.shown(0) == 50, "its newest is not");
 }
@@ -521,7 +523,7 @@ void answer_since() {
 void wrong_clock() {
     Order order(bar);
     require(order.count(write(west, 1, 4'000'000'000u, -500), at(1)) && value(order) == 300, "a future write counts");
-    order.change(at(2), {{Operation::Set, 0, 600}});
+    organize(order, at(2), {{Operation::Set, 0, 600}});
     require(value(order) == 600, "when it was heard, so a set after it stands");
     require(order.count(write(east, 1, at(0, 30), -50), at(3)) && value(order) == 600, "a past one when it happened");
 }
@@ -536,7 +538,7 @@ void same_moment_as_a_set() {
     held.hold(second);
     require(held.shown(4) == 2, "a device's second set in a millisecond shows");
 
-    order.change(1000, {{Operation::Set, 4, 3}});
+    organize(order, 1000, {{Operation::Set, 4, 3}});
     held.confirm(order.confirm());
     tell(order, second);
     require(held.shown(4) == 3 && value(order, 4) == 3, "but the organizer's is the last");
@@ -553,12 +555,12 @@ void too_many() {
     for (DeviceId device = 1; device <= 300; ++device)
         tell(order, write(device, 1, 1, -1));
 
-    require(order.change(5, {{Operation::Set, 0, 5}}) && value(order) == 5, "there is always one for the organizer");
+    require(organize(order, 5, {{Operation::Set, 0, 5}}) && value(order) == 5, "there is always one for the organizer");
 
     for (unsigned i = 1; i < 65'535; ++i)
-        require(order.change(5, {{Operation::Add, 0, 0}}), "the organizer's changes");
+        require(organize(order, 5, {{Operation::Add, 0, 0}}), "the organizer's changes");
 
-    require(!order.change(5, {{Operation::Add, 0, 0}}), "too many are reported");
+    require(!organize(order, 5, {{Operation::Add, 0, 0}}), "too many are reported");
 }
 
 /// Any two effects, one after the other, are exactly the one they make together.
@@ -733,7 +735,7 @@ void any_delivery_gives_the_sorted_result() {
         // Any device's next write, or one counted already; the organizer's change somewhere among them.
         for (std::size_t step = 0; counted.size() < devices * 40; ++step) {
             if (step == 50) {
-                order.change(set_at, {{Operation::Set, 1, 3}, {Operation::Set, 5, 12}, {Operation::Add, 2, 9}});
+                organize(order, set_at, {{Operation::Set, 1, 3}, {Operation::Set, 5, 12}, {Operation::Add, 2, 9}});
             }
 
             // Sometimes a device hands over many at once.

@@ -70,8 +70,8 @@ full-charging/adapter-base-generic.js e61b39cd0133aefc8d0cd3faf20fbda6b8b4b6556f
 full-charging/adapter-base-s3-root.js 093a89240d00912bffcb86d690701c03c1ae14aae044958466cc6d18a955fba9
 full-charging/adapter-charger-generic.js 45b2770afd893b4109f4dbfcaf9acd72f013e4aab908bd3a38a18aed5bdab187
 full-charging/adapter-pack-generic.js 93dd4ee3666584903b272c3cb6a4b74dda598789655263461b1b769c74b18109
-full-charging/invariants.js 037773a6243e69042e1c21e0f6e1fcabe3c57861cc6787da3991a13a8c8cc78c
-full-charging/package.bin f90ad7ea1afd0943dcb46e33c5703149099b2f422692f21fe816e302330d097a
+full-charging/invariants.js 9609c6aff53820f61740fe12ccd88c1ec015333cf852563c8a52a421f33ce2b5
+full-charging/package.bin 38e718bdf514f8426d129fc461a340a7a835194ff85b4361ba220c41058bbe31
 full-claims message GAME1015 ts/games/full-claims/game.ts:17:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:17:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call [game.ts:19] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims/class-1.js c144c012f01e8cf8c9f9ae395cf71256465d4ce4943e09902d4718e7f96f4ba8
@@ -82,8 +82,8 @@ full-claims/package.bin 08ed6ca751ed01df3a490b3af3bc8325ec47286fc58cc0de0b1f5bde
 full-invariants/class-1.js 65b09e88de8c3abf27f2d1e26be4f88c3af8585507628246cf47bb49df31e98e
 full-invariants/class-2.js be075f9185943773d2c5ba478330bb4cbb45ec250dc0edda41ce6a6cb4f0b082
 full-invariants/adapter-player-generic.js 39ef21816a3bc0585ea5048395127331678608c4445aa01a5a22008e2e2133d0
-full-invariants/invariants.js 26a2133021c33bf71e9792221239a925cc28ebb3dbbe18d67635b916a593ccb4
-full-invariants/package.bin 0e7082c0ffb4a7e5e01f30cbf65b0fe6f489b09a45819bd595cfb533dd2fb81b
+full-invariants/invariants.js 0b1dcaf98e71bb1224e6dc2a299eec9c468fb9432d54cba8f6a543860c73c26c
+full-invariants/package.bin 0c65d9d1a66a6f9d98985b7864d520f6977105fd09dc017808ade0a4603112b1
 full-ticks warning GAME1001 ts/games/full-ticks/game.ts:26:57 empty -> emptyDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 full-ticks warning GAME1001 ts/games/full-ticks/game.ts:28:17 every(1 s, all(pack.physical.trigger.atLeast(1), pack.state…) -> every(1 s, all(pack.physical.trigger.atLeast(1), pack.state…)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 full-ticks/class-1.js a721d030bd37759b9eba6867160f51a452a8ab7a38f0a06a0ea993226c14b94b
@@ -105,13 +105,13 @@ ghostbuster/adapter-ghost-generic.js c97aaa23bf86e49efdf97f70f2c9a2e9f6467334700
 ghostbuster/adapter-organizer-generic.js 0b44eb533603aae2b220df7bbfce62d6797d6417d7bf3084756405c4ff612ce5
 ghostbuster/adapter-pack-generic.js 5aa5f389a9dd9a6b0c972c331a6a1d864d7d69aa7eaccdbce3244ff278239ea5
 ghostbuster/adapter-portal-generic.js 9a1b94960cf86630a7f8ef5812fa84b58aed87a8463de095ee53776b15eea8bd
-ghostbuster/invariants.js dc846dea464521240840da23c32811d9a6aebd1d209845fa95aec20002671295
-ghostbuster/package.bin c132d7af29d27075ac138290d739a2940ffccbb4040e69d39a5b366d69841c4f
-lights-score-paused/class-1.js d16238dea30aa35b560f79a1bf097c812d2a1e51f9dc7dcb59decdb305d3bb30
-lights-score-paused/class-2.js 3858ecc53bfb5fd437bdd7cb8fa90f47189230bc271b29e68caee43f537ac50f
-lights-score-paused/adapter-house-generic.js 8f4962745db56fea334816c7910a09e251c1aea8f5157c26d5a1e713536f7c55
-lights-score-paused/adapter-player-generic.js ba787e64245900f00450a424261c42910731bc704d7390e22dc8547139f46c8d
-lights-score-paused/package.bin 28be0b48f932eeaf9beeb03e9cf928d6dac0f366ddb626d3446012574ae08c5e
+ghostbuster/invariants.js 01bdab2b6d6034a6fc2f5b887d4cea2b8a2419b2d8a2fa262c10401bfdb7975f
+ghostbuster/package.bin 62b65deba1cebf73bf80cb7d766f2b20452231ed6bfd708a107977d74cfdf336
+lights-score-paused/class-1.js 4b5d1116fbceaaa8c552b1edbb91970d7f2c000b7edb6d02e4b4041440698eeb
+lights-score-paused/class-2.js 3f6e8b38bdd609d7bbffca2914502ddacf476812712f7fa5d88cbf72c7ee6327
+lights-score-paused/adapter-house-generic.js 63302677ef1e7885cb9a7ac420cbf8d494d1a57adc9f5576246d46aeb2706231
+lights-score-paused/adapter-player-generic.js b6d393209a4b60c1247872d935143fca5cdef2edae9b4111e9604fce8975310a
+lights-score-paused/package.bin 964073a24d6f24f33361c06e958f7003c8b6a1c88b5111db0a1dbbfc352751d5
 lights-score/class-1.js 4b5d1116fbceaaa8c552b1edbb91970d7f2c000b7edb6d02e4b4041440698eeb
 lights-score/class-2.js 3f6e8b38bdd609d7bbffca2914502ddacf476812712f7fa5d88cbf72c7ee6327
 lights-score/adapter-house-generic.js 63302677ef1e7885cb9a7ac420cbf8d494d1a57adc9f5576246d46aeb2706231
@@ -171,20 +171,27 @@ publications/class-1.js e0d447691cda4fab00c74cd35ad6904e20c850ad018fe6e23cdf37d2
 publications/class-2.js 76b3ebb0185fe0f40d1ee892937b2462590ac05887556eccd4db89b662a2f1b2
 publications/adapter-player-generic.js c7abab6add8b1f2572f93c2c97dc5bac5dfc0f01684d89fede8ff70eb3f26347
 publications/package.bin 5fb2bde60129191fe1b4e88d2f4c26ac213acec6600efc15bc3ed264ce8ebf44
+raid-boss/class-1.js d4a9489a7fefe24df02bc0e1064f2f63c33552d65dd5893708efb65f09c46722
+raid-boss/class-2.js f8c3fe1869e6c5e3433b4450c1610e0037f3ef7d4c7abc30443fc089903f62d3
+raid-boss/class-3.js 6af195d589e173067bc2e85ccc1e10a589ffe44b8fb5925356104cd291d2399d
+raid-boss/adapter-boss-generic.js ea66b96bda5501776efc4650e434dd6ba865a070c080cbe71e7d410b443d404c
+raid-boss/adapter-altar-generic.js fd9e6bc8c303f5782f336df72b14812f1a72be5fbdf96bc874f0e61bf5fd6fb6
+raid-boss/adapter-shrine-generic.js 2b271944adb96d984474ac035fee10570e183aab849e59b096e81b05586e392d
+raid-boss/package.bin 455097053b412a85c7f6a27d4b45291b2ece7ae3c3b04d93ad1e4cc9cdd5f7bf
 routing-game message GAME1022 ts/games/routing-game/game.ts:122:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js 1f1fd87c2cd09e8cbfa1cccd0a687b6faebc4c21a58e719cbd340473bf4ab4ec
-routing-game/class-2.js e59f7f37addae508f7b93294fcea9a31174794206774bddc17526d684fdbcf60
-routing-game/class-3.js 61aa9d94ec82a541497f7e740d28e3ae9e5ea45f09c46b25b28e4ccf27bea7bb
-routing-game/class-4.js 0c49c44a46a5f7e825003dd8f9b3e23c4878bdb65a8c63a4fbc0b271b4cb015b
+routing-game/class-1.js 2be12ed88e2697b2bf9f8b4fab910392e415495f96328c6d03609359b48e60e1
+routing-game/class-2.js 4a778941f58f95ca61485909784b97a17c791c227e57824de73cfe0e5e2ed99a
+routing-game/class-3.js dabb9cea329120379a818f1b04f5adcfad2cfc182f556d049fa7361906402b16
+routing-game/class-4.js a8d08fcf42fd42b36e8a3cf42ec7f12fe01aadb8990d3d3bb1e502c822fbb609
 routing-game/class-5.js 858430d7e3c4fae42d154f1cb3a51b83fd41e4bbd6530ab7994261a08516ad65
-routing-game/adapter-organizer-generic.js 441e40076ff26861845c14531a4967a5e5a1979ffa011b2d6682c0cc8ec3f2bd
-routing-game/adapter-source-generic.js 19838b5d6c62d784029218178b25f557b7b3ed4f10311b7a381a689f6b3cacd5
-routing-game/adapter-source-rg_box.js 8ac9e6505816c700f42fb928a2963cf80a150f98b35d646f30f7908ea5c310cd
-routing-game/adapter-factory-generic.js 087ff870954fe293a5c210449e6dd4405333ecd396644dbfec0fc08ebdd61d8c
-routing-game/adapter-factory-rg_box.js 24b474a1239c75cff40a5185c54d9644dc74b8fefb33f6d580b1fc984b56d99a
-routing-game/adapter-sink-generic.js f173bc7f65abbbd359bb711d9414dab3b4236037de9983c9be4c626f1728dbeb
-routing-game/adapter-sink-rg_box.js 758913782934cf637b6634cbbd74f01c53c66a853d459c7b89a0054cec28b30b
-routing-game/package.bin aace9b8c9d7c28ce60ca8b9ee19665c7418f8fbb8ab60d4857371e8694509e70
+routing-game/adapter-organizer-generic.js 6641248a43ee1570f03fefb37fe43a4c4c9daf398bd4245711db7409e3e62f89
+routing-game/adapter-source-generic.js fb7661c0d26e05a87a56cd2dc294a16674cb59c37af6b4c890c9d65f797b54d9
+routing-game/adapter-source-rg_box.js 4301ef939af84f83b8973dac32f763ac264643d441c1fbb1581752506a7b555e
+routing-game/adapter-factory-generic.js cdfc325782f128e7e9b5455ef75298bb12d0140c555ed54493a3c0852ad62984
+routing-game/adapter-factory-rg_box.js 07dae4d6d9fe9b6afc8c7e4f74191ae5deb64d5dfa9694e2e3be6939fd7bbb47
+routing-game/adapter-sink-generic.js 366a7dddc24ffaa607847ead32ef6e5292f1bc298f2279b1e00076760e109290
+routing-game/adapter-sink-rg_box.js 5d249ace0a21894c88359559fdd9fd6a406bc46823071c61db53c73431519c7f
+routing-game/package.bin f8c69533272a0f993898b2c075f33853da3b64e66b498d85f00d4a158cbd4663
 schedule message GAME1010 ts/games/schedule/game.ts:8:14 This package is a game with a full root: it has global field "presses", which a game with a partial root cannot have (games with a partial root have no global scope).
 schedule warning GAME1001 ts/games/schedule/game.ts:18:40 press -> pressDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 schedule warning GAME1001 ts/games/schedule/game.ts:19:57 ring -> ringDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)

@@ -52,6 +52,9 @@ class RootViews {
      */
     static constexpr std::size_t archive_bytes_per_hour = 14'000;
 
+    /// And its `W` records, in a game with shared values: 21 bytes each, one every 30 s.
+    static constexpr std::size_t shared_bytes_per_hour = 2'520;
+
     /// Next: admit it. Duplicate: admitted already. Gap: a record before it is missing. Unlisted: no device of the run
     /// yet, so it is retried once the device joins.
     enum class Result : std::uint8_t { Next, Duplicate, Gap, Unlisted };
@@ -237,8 +240,7 @@ class RootViews {
      * is the root's own class's, or that of the first device of its class with a record admitted, never one whose views
      * only joined, so that a restart, whose roster is whole before the archive replays, reads the same. An environment counter
      * (GCounter, KeyedCounter) is the total of its components in every device's actual view, the root's own state and
-     * its start value. A Flag or a Max keeps the record's fact: a pause correction lowers one at a new generation, which
-     * a device's component does not carry, so the views cannot join it.
+     * its start value. A Flag or a Max keeps the record's fact.
      */
     class Committed final : public Replay::Committed {
       public:

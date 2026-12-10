@@ -87,6 +87,11 @@ constexpr std::uint32_t claim_request = 1, bonus = 1, won = 2;
 struct Heard final : bayou::Reads {
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> lvars;
     std::uint32_t neighbours = 0;
+    std::optional<std::int32_t> hp; ///< Shared value 0.
+
+    std::optional<std::int32_t> shared(std::uint32_t) const override {
+        return hp;
+    }
 
     std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
         const auto found = lvars.find({code, slot});
@@ -120,6 +125,11 @@ struct Emitted final : bayou::Effects {
     };
 
     std::vector<Start> starts;
+    std::vector<bricks::tet::shared::Part> shares;
+
+    void share(const bricks::tet::shared::Part& part) override {
+        shares.push_back(part);
+    }
 
     void start(std::uint32_t type, bricks::tet::DeviceId owner, std::span<const std::uint8_t> data,
                std::uint32_t game_time) override {
@@ -1595,6 +1605,45 @@ void callback_lists() {
     require(gold(5) == 77 && game.value(state, 2) == 8);
 }
 
+/// A callback changes shared values through its api, and reads the one its event recorded.
+void callback_shared() {
+    Game game(R"(
+        (function(n) {
+            n.configure(false, 1, 2);
+            n.field([0, 0, 1000, 0, 0, 0, 1, 0, 0, 1, 2, 0]);
+            n.field([5, 900, 0, 1000], 3);
+            n.field([1, 0, 0, 9], 3);
+            n.event(1, false, 0, 255, 0, 255, 0); n.observe(1, 1, 0, 1000, 8, 0, 0, 0); n.recordTime(1); n.tick(1, 1000, 1000);
+            function callback(o) {
+                o.local.gold = o.inputs.hp;
+                o.api.subtract.hp(3);
+                o.api.add.hp(2);
+                o.api.max.top(4.9);
+                if (o.api.read || o.api.set) throw new Error("none of these");
+            }
+            n.install(function(event, phase) {
+                if (phase !== 0) { var o = n.load(0, 0); callback(o); n.store(o, 0, 0); }
+                return true;
+            }, "m\tlocal\tgold\t0\ne\tadd\thp\t0\t0\tsubtract\thp\t0\t0\tmax\ttop\t1\t0\n" +
+               "c\tlocal,inputs\t0\tinputs.hp\t1\t1\t0");
+        })(__mjaculusModules["tet-bayou"]);
+    )", std::nullopt);
+    using bricks::tet::shared::Operation;
+    auto state = game.initial();
+    Heard heard;
+    Emitted emitted;
+    heard.hp = 640;
+    std::array<std::uint8_t, Game::max_record_bytes> out{};
+    const auto call = game.tick(1, state, 1000, heard, out);
+    require(call.has_value());
+
+    heard.hp.reset(); // As in replay: the value is the record's.
+    require(game.execute(state, *call, {}, heard, emitted) == Outcome::Applied && game.value(state, 0) == 640);
+    require(emitted.shares.size() == 3 && emitted.shares[0].amount == -3 && emitted.shares[1].amount == 2 &&
+            emitted.shares[0].slot == 0 && emitted.shares[2].slot == 1 && emitted.shares[2].amount == 4 &&
+            emitted.shares[0].operation == Operation::Add && emitted.shares[2].operation == Operation::Raise);
+}
+
 /**
  * Scheduled events 1 `shut` and 3 `ring`, due at 1000 and 2000 from the start: shut's guard wants field 3 set and ring
  * counts in field 4. Inputs 4 `open` sets field 3, 6 `break` schedules 5 `broken`, whose guard throws, at 4000, and
@@ -1790,5 +1839,6 @@ int main(int argc, char** argv) {
     callbacks(argv[2]);
     callback_copies();
     callback_lists();
+    callback_shared();
     std::cout << "partial-root runtime JsGame on the golden package passed\n";
 }

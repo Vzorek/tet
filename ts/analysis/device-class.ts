@@ -8,7 +8,7 @@ import {
   InvalidDefinition, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, sharedKinds, type Target,
+  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { interfaceNames } from "./device-types.js";
@@ -85,7 +85,7 @@ export const frameSizeCode = 1013;
  * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
  */
 export const reconciliationCode = 1016;
-/** Warning: an environment value under a full root, where a shared value is meant (tet/docs/shared-state.md). */
+/** Error: an environment value under a full root in the default mode, where a shared value is meant (tet/docs/shared-state.md). */
 export const sharedCode = 1021;
 /** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (tet/docs/guests.md). */
 export const leaveReadCode = 1018;
@@ -254,7 +254,8 @@ export function readDeviceClasses(
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
-    ["LvarThreshold.atLeast", 1],
+    ["LvarThreshold.atLeast", 1], ["SharedValue.atLeast", 1], ["SharedValue.atMost", 1], ["SharedValue.add", 1],
+    ["SharedValue.subtract", 1], ["SharedValue.max", 1], ["SharedValue.min", 1], ["SharedValue.set", 1],
     ["observe.global", 1], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
@@ -329,7 +330,7 @@ export function readDeviceClasses(
   }
 
   /** What an encounter's callback returned, its action, located at the callback's body. */
-  const returnedOf = (call: Call): Expr => callIn(call.args[1], "run") ? argOf(call, 1)!
+  const returnedOf = (call: Call): Expr => typeof call.args[1] !== "function" ? argOf(call, 1)!
     : { value: call.returned, at: { call, path: [{ arg: 1 }, { body: true }] } };
 
   /** The function of `run(fn)`, a JS callback (tet/docs/callback-handlers.md); an unwrapped function is refused. */
@@ -353,13 +354,10 @@ export function readDeviceClasses(
   function registerEncounter(call: Call, encounter: "enter" | "leave", events: Map<string, Call>): void {
     const method = encounter === "enter" ? "onEnter" : "onLeave";
     if (call.args.length !== 2) {
-      fail(call, `${method} takes the class it meets and what it does: cls.${method}(other, (self, other) => action), or run(...).`);
+      fail(call, `${method} takes the class it meets and what it does: cls.${method}(other, action), or (self, other) => action.`);
     }
     const target = encounterTarget(argOf(call, 0)!, method);
     const owner = call.owner as object;
-    if (typeof call.args[1] !== "function" && !callIn(call.args[1], "run")) {
-      fail(argOf(call, 1), `Give ${method} a function (self, other) => action that returns the action, or a JS callback, run(...).`);
-    }
     const className = literalOf(nameNodeOf(target.cls));
     const shown = typeof className === "string" ? className : "neighbor";
     const prefix = identifier(call, `${encounter}_${shown}`, "event name");
@@ -940,33 +938,6 @@ export function readDeviceClasses(
   });
 
   /**
-   * Refuses a shared value a JS callback names to its `api`: in every call of the api's own
-   * methods, wherever it is and by whatever name, whose first argument the type checker knows to be one. One it does
-   * not know, the runtime refuses by name.
-   */
-  function sharedInCallbacks(): void {
-    const own = new Set(games.flatMap(({ game }) => game.targets.map(target => target.name)));
-    const names = new Set(sharedValues.map(item => item.name).filter(name => !own.has(name)));
-    if (!names.size) return;
-    const checker = definition_.program.getTypeChecker();
-    const visit = (node: ts.Node): void => {
-      ts.forEachChild(node, visit);
-      if (!ts.isCallExpression(node) || !node.arguments.length) return;
-      const method = checker.getResolvedSignature(node)?.declaration?.parent;
-      if (!method || !ts.isInterfaceDeclaration(method) || method.name.text !== "CallbackApi") return;
-      const type = checker.getTypeAtLocation(node.arguments[0]);
-      for (const item of type.isUnion() ? type.types : [type]) {
-        if (!item.isStringLiteral() || !names.has(item.value)) continue;
-        throw new InvalidDefinition(node, `A JS callback does not read or change shared value "${item.value}": use the event's ` +
-          "actions and guard.", callbackCode);
-      }
-    };
-    for (const file of definition_.program.getSourceFiles()) {
-      if (!file.isDeclarationFile && !definition_.program.isSourceFileFromExternalLibrary(file)) visit(file);
-    }
-  }
-
-  /**
    * `global.Sum(initial?)`, or `global.Bounded|Max|Min|Latest({ min, max }, initial?)`: a shared value
    * (tet/docs/shared-state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
    */
@@ -1056,7 +1027,7 @@ export function readDeviceClasses(
   }
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
+    keys, environment, shared: sharedValues, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
@@ -1431,8 +1402,12 @@ export function readDeviceClasses(
 
     /** The shared value a guard or action uses, and whether its rule may. */
     function usesShared(call: Call, context: Context): number {
-      if (context !== "event" || game.guest) {
-        fail(call, "Only events read and change shared values yet: not reactions, the rules of transactions or guests.");
+      if (context === "transaction") {
+        fail(call, "A transaction's halves change their own two devices: change a shared value beside it, as [transaction(...), boss.state.hp.add(1)], " +
+          "and test one in its rule's precondition.");
+      }
+      if (!["event", "root"].includes(context) || game.guest) {
+        fail(call, "Only events read and change shared values yet: not reactions, request rules or guests.");
       }
       return sharedCode(call.owner)!;
     }
@@ -1733,6 +1708,11 @@ export function readDeviceClasses(
       }
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
       const ref = fieldOf(argOf(call, 0)?.value);
+      const shown = kind === "global" ? sharedCode(ref && argOf(call, 0)!.value) : undefined;
+      if (shown !== undefined) {
+        const { min, max } = sharedValues[shown - 1];
+        return { name, code, min, max, count: 1, observe: { kind, code: shown - 1 } };
+      }
       const owner = ref && games.find(item => item.definition === ref.cls)?.game;
       const field = owner && ref.section === "state" ? [...owner.fields, ...owner.targets].find(item =>
         item.name === ref.name && item.section === "state" && item.ownerClass === owner.classInfo!.code) : undefined;
@@ -2015,6 +1995,11 @@ export function readDeviceClasses(
           scheduled.add(name);
           effects.push({ kind: "schedule", name, code });
         }
+      }
+      // An operation of a shared value's kind, by its name: api.add.hp(5).
+      if (["event", "root"].includes(context) && !game.guest) {
+        effects.push(...sharedValues.flatMap(({ name, kind }, index) => sharedOperations[kind].map(operation =>
+          ({ kind: operation, name, code: index + 1 }))));
       }
       return effects;
     }
@@ -3026,9 +3011,8 @@ export function readDeviceClasses(
     definition, fail,
     classes: games.map(({ definition, game }) =>
       ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
-    shared: sharedValues.map(item => item.name), root: root?.game.classInfo!.name,
+    shared: sharedValues, root: root?.game.classInfo!.name,
   }, invariantCalls, invariantsNode);
-  sharedInCallbacks();
   oneEncounterPerBinding();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
   // hold whenever they do. It is reported at its own condition, once.
@@ -3128,8 +3112,8 @@ export function readDeviceClasses(
     }
     if (setting === "always") return;
     for (const { name } of environmentTargets) {
-      report(exportNode, sharedCode, `Environment value "${name}" merges as heard, in no order: under a full root, declare a shared value ` +
-        "(global.Sum, global.Max, ...) instead.", ts.DiagnosticCategory.Warning);
+      report(exportNode, sharedCode, `Environment value "${name}" would merge as heard, in no order: under a full root, declare a shared value ` +
+        "(global.Sum, global.Max, ...) instead.", error);
     }
     // Each device is the only writer of its fields, so the root never judges an event and a merge action never runs
     // (tet/docs/commitment-engine.md). Stage 7 of its plan deletes the merge argument with "always".
@@ -3223,7 +3207,8 @@ type FieldRef = Extract<Ref, { kind: "field" }>;
 
 /** The kinds of the calls that make an action. */
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
-  "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "DeviceField.set", "DeviceField.clear",
+  "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "SharedValue.add",
+  "SharedValue.subtract", "SharedValue.max", "SharedValue.min", "SharedValue.set", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
   "Timer.start", "Timer.cancel", "transaction", "Transaction.request", "Transaction.move",
   "Transaction.moveUpTo", "Transaction.response", "Transaction.error", "sequence", "guards", "match", "Arms.when",

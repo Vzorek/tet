@@ -1,0 +1,32 @@
+dependencies:
+  haberturdeur/exceptions:
+    component_hash: e71f3fde985e8168eaa737d37460bcf62615544a2df8a72fcdfd090d73adc7d6
+    dependencies:
+    - name: idf
+      version: '>=5.4.0'
+    source:
+      git: https://github.com/haberturdeur/bricks.git
+      path: exceptions
+      type: git
+    version: f1235ee0a13e7a2901dab5c4276c91c501f82aae
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  joltwallet/littlefs:
+    component_hash: 98b5f96bcfbbfad65630fc3c47374e1b0da438c85432f76c7f4676010247576b
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.23.4
+direct_dependencies:
+- haberturdeur/exceptions
+- idf
+- joltwallet/littlefs
+manifest_hash: 0954eaa35f345021f2734c693e7413cb63f6f5dfe2b15802a47eb2ab7b54a7da
+target: esp32s3
+version: 3.0.0

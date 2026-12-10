@@ -80,22 +80,23 @@ test("the routing game's rg_box adapters render the box screen and make only sta
       const clock = { now: 0 };
       const values = new Map<number, number>();
       const lvars = new Map<number, number>();
+      const shared = new Map<number, number>();
       const context = {
         __mjaculusModules: { "tet-bayou": {
-          game: (text: string) => adapterGame(text, { read: code => values.get(code) ?? 0,
+          game: (text: string) => adapterGame(text, { read: (code, kind) => (kind === 5 ? shared : values).get(code) ?? 0,
             lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now }),
           renderer: (fn: Render) => { render = fn; },
           adapter: (on: Record<string, () => number[] | undefined>) => { input = name => on[name]?.() ?? []; },
         } },
       };
       const code = await readFile(join(out, file), "utf8");
-      const tables: Record<string, Record<string, number[]>> = { state: {}, params: {}, events: {}, environment: {} };
+      const tables: Record<string, Record<string, number[]>> = { state: {}, params: {}, events: {}, global: {} };
       for (const line of (JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as string).split("\n")) {
         const [part, name, ...entry] = line.split("\t");
         if (tables[part]) tables[part][name] = entry.map(Number);
       }
       runInNewContext(code, context);
-      return { render, input, clock, values, lvars, tables };
+      return { render, input, clock, values, lvars, shared, tables };
     };
     // Router A, a blue source of one unit every 2 s.
     const a = await load("adapter-source-rg_box.js");
@@ -169,7 +170,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.equal(waiting.body, "green: 1/2\nIdle\nCompleted: 0");
     assert.deepEqual(waiting.buttons.primary, { label: "Start", enabled: false });
     assert.deepEqual(Array.from(sink.input("tick")), [], "tick makes no event");
-    sink.lvars.set(sink.tables.environment.won[0], 1);
+    sink.shared.set(sink.tables.global.won[0], 1);
     const won = JSON.parse(sink.render(false));
     assert.match(won.body, /\nWON$/);
     assert.deepEqual(won.sound, { cue: "points", id: "won" });

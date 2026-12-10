@@ -2,7 +2,6 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/codec.hpp"
-#include "bricks/tet/partial/lvar_table.hpp"
 #include "bricks/tet/radio/frames.hpp"
 
 #include <algorithm>
@@ -21,20 +20,18 @@ namespace bricks::tet::partial {
  *
  * Its bytes, the same in the root's `X` record, the device's `X` record and the `0xc7` frame: kind, the device's 6-byte
  * id, the u32 correction number, the u16 count of the timeline's starts and pauses at the pause, a u8 count of writes,
- * then each write: the u32 field code, the u32 key (an LVar slot's key value, else 0), the u8 generation (an
- * environment Flag's or Max's, raised by the correction; else 0) and the u64 value.
+ * then each write: the u32 field code, the u32 key (an LVar slot's key value, else 0) and the u64 value.
  */
 struct Correction {
     static constexpr std::uint8_t kind = 'X';
     static constexpr std::size_t max_writes = 16;
     static constexpr std::size_t header_bytes = 1 + device_id_bytes + 4 + 2 + 1;
-    static constexpr std::size_t write_bytes = 4 + 4 + 1 + 8;
+    static constexpr std::size_t write_bytes = 4 + 4 + 8;
     static constexpr std::size_t max_bytes = header_bytes + max_writes * write_bytes;
 
     struct Write {
         std::uint32_t code = 0;
         std::uint32_t key = 0;
-        std::uint8_t generation = 0;
         std::uint64_t value = 0;
 
         bool operator==(const Write&) const = default;
@@ -53,11 +50,6 @@ struct Correction {
         return header_bytes + writes.size() * write_bytes;
     }
 
-    /// Whether it sets a value of its device's, so it goes to the device; else it sets environment values only.
-    bool for_device() const {
-        return std::ranges::any_of(writes, [](const Write& write) { return write.generation == 0; });
-    }
-
     /// The bytes, into `out`; nothing if they do not fit it.
     std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out) const {
         bayou::detail::PacketWriter writer(out);
@@ -70,7 +62,6 @@ struct Correction {
         for (const auto& write : writes) {
             writer.value(write.code, 4);
             writer.value(write.key, 4);
-            writer.byte(write.generation);
             writer.value(write.value, 8);
         }
 
@@ -93,8 +84,7 @@ struct Correction {
         out.writes.resize(count);
 
         for (auto& write : out.writes) {
-            if (!reader.value(write.code, 4) || !reader.value(write.key, 4) || !reader.byte(write.generation) ||
-                !reader.value(write.value, 8))
+            if (!reader.value(write.code, 4) || !reader.value(write.key, 4) || !reader.value(write.value, 8))
                 return std::nullopt;
         }
 
@@ -119,27 +109,12 @@ struct Correction {
         return std::nullopt;
     }
 
-    /// Sets `state`'s values that the writes name in `game`; an environment value's write is not in a state.
+    /// Sets `state`'s values that the writes name in `game`.
     template <class Game> void apply(const Game& game, typename Game::State& state) const {
         for (const auto& write : writes) {
-            if (const auto at = index(game, write.code, write.key); at && write.generation == 0)
+            if (const auto at = index(game, write.code, write.key); at)
                 game.assign(state, *at, write.value);
         }
-    }
-
-    /// The environment values it writes as entries of `table`, each at its generation, which wins over older ones.
-    std::vector<LvarTable::Entry> environment(const LvarTable& table) const {
-        std::vector<LvarTable::Entry> out;
-
-        for (const auto& write : writes) {
-            const auto slot = write.generation ? table.slot_of(write.code, write.key) : std::nullopt;
-
-            if (slot)
-                out.push_back(
-                    {.owner = write.generation, .slot = *slot, .value = static_cast<std::uint32_t>(write.value)});
-        }
-
-        return out;
     }
 };
 
@@ -203,9 +178,9 @@ struct CorrectionFrame {
  */
 class Corrections final : public Airtime::Source {
   public:
-    /// Issued: environment values only, sent to no device. Pending: paused at its pause, sent until its `X` arrives.
+    /// Pending: paused at its pause, sent until its `X` arrives.
     /// Delivered: its `X` arrived. Undelivered: resumed first, unless its `X` arrives later.
-    enum class Status : std::uint8_t { Issued, Pending, Delivered, Undelivered };
+    enum class Status : std::uint8_t { Pending, Delivered, Undelivered };
 
     struct Entry {
         Correction correction{};
@@ -246,9 +221,6 @@ class Corrections final : public Airtime::Source {
     }
 
     Status status(const Entry& entry) const {
-        if (!entry.correction.for_device())
-            return Status::Issued;
-
         if (entry.delivered)
             return Status::Delivered;
 

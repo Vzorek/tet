@@ -2,6 +2,7 @@
 
 #include "bricks/tet/device_id.hpp"
 #include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/shared/values.hpp"
 
 #include <jac/machine/functionFactory.h>
 #include <jac/machine/machine.h>
@@ -23,7 +24,7 @@ namespace bricks::tet::partial {
  * @brief A full root's game invariants (tet/docs/neighborhood-interactions.md#game-invariants): the package's bundle,
  * run in a JS machine of its own over a snapshot of every device's state. Warnings only: it refuses nothing.
  *
- * The bundle evaluates to `{names, classes, check}`: the invariants' names, each class's `{name, fields}` with its
+ * The bundle evaluates to `{names, shared, classes, check}`: the invariants' names, the shared values' by slot, each class's `{name, fields}` with its
  * number and device id fields as `[field name, value index, ...]`, and `check(game, start)`. `game` holds every device by class name as
  * `{id, state}`; `start(class index, value index)`, which only a `conserved` check calls, is that field's total in
  * the devices' initial states. The check returns the failures, each `[invariant, threw, device
@@ -44,6 +45,7 @@ class Invariants {
         DeviceId id = 0;
         const Game* game = nullptr;
         const State* state = nullptr;
+        std::span<const shared::Value> shared{}; ///< The root's own: the shared values, more fields of its state.
     };
 
     /// A device's initial state in the run, for `conserved`.
@@ -58,7 +60,7 @@ class Invariants {
         bool operator==(const Violation&) const = default;
     };
 
-    /// @throws std::runtime_error If the bundle throws or is not `{names, classes, check}`.
+    /// @throws std::runtime_error If the bundle throws or is not `{names, shared, classes, check}`.
     Invariants(const std::string& code, Start start, std::size_t memory_limit = arena_bytes)
         : m_start(std::move(start)) {
         m_machine.setMemoryLimit(memory_limit);
@@ -68,10 +70,14 @@ class Invariants {
 
         const auto bundle = m_machine.eval(code, "invariants.js").to<jac::Object>();
         const auto names = bundle.get<jac::Array>("names");
+        const auto shared = bundle.get<jac::Array>("shared");
         const auto classes = bundle.get<jac::Array>("classes");
 
         for (std::uint32_t i = 0; i < names.length(); ++i)
             m_names.push_back(names.get<std::string>(i));
+
+        for (std::uint32_t i = 0; i < shared.length(); ++i)
+            m_shared.push_back(shared.get<std::string>(i));
 
         for (std::uint32_t i = 0; i < classes.length(); ++i) {
             const auto type = classes.get<jac::Object>(i);
@@ -148,6 +154,7 @@ class Invariants {
     jac::MachineBase m_machine;
     Start m_start;
     std::vector<std::string> m_names;
+    std::vector<std::string> m_shared;
     std::vector<Class> m_classes;
     std::optional<jac::Function> m_check;
     std::optional<jac::Function> m_starts; ///< `start`, as the check takes it.
@@ -168,6 +175,9 @@ class Invariants {
 
             for (const auto& [name, index] : m_classes.at(device.class_index).fields)
                 values.set(name, device.game->value(*device.state, index));
+
+            for (std::size_t i = 0; i < std::min(device.shared.size(), m_shared.size()); ++i)
+                values.set(m_shared[i], device.shared[i].value);
 
             entry.set("id", device.id);
             entry.set("state", values);

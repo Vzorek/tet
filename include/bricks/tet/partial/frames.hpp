@@ -98,7 +98,7 @@ struct StateFrame {
     static constexpr std::size_t max_components = 255;
     static_assert(header_bytes == beacon_fixed_bytes);
 
-    /// One LVar entry: the writer's id (a Flag's or Max's generation instead), the package's LVar slot, and the value.
+    /// One LVar entry: the writer's id (0 for a Flag or Max), the package's LVar slot, and the value.
     struct Component {
         DeviceId owner = 0;
         std::uint8_t slot = 0;

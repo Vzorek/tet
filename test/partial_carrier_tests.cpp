@@ -258,8 +258,8 @@ void lvar_table() {
     }
 
     partial::LvarTable table(slots);
-    require(table.join({.owner = 128, .slot = 0, .value = 1}) == partial::LvarTable::Join::Invalid,
-            "a flag names no writer, only a generation up to 127");
+    require(table.join({.owner = 1, .slot = 0, .value = 1}) == partial::LvarTable::Join::Invalid,
+            "a flag names no writer");
     require(table.join({.owner = 0, .slot = 0, .value = 2}) == partial::LvarTable::Join::Invalid, "a flag is 0 or 1");
     require(table.join({.owner = 0, .slot = 1, .value = 301}) == partial::LvarTable::Join::Invalid,
             "a max keeps its range");
@@ -267,27 +267,6 @@ void lvar_table() {
             "a counter names its writer");
     require(table.join({.owner = 1, .slot = 5, .value = 1}) == partial::LvarTable::Join::Invalid, "no such slot");
     require(table.size() == 0 && table.digest() == 0, "invalid entries change nothing");
-
-    // A Flag's or Max's owner bytes carry its generation, raised by a pause correction: the higher generation wins,
-    // also lower, and an older copy is known; within one generation the larger value.
-    partial::LvarTable corrected(slots);
-    require(corrected.join({.owner = 0, .slot = 1, .value = 300}) == partial::LvarTable::Join::Learned &&
-                corrected.join({.owner = 1, .slot = 1, .value = 0}) == partial::LvarTable::Join::Learned &&
-                corrected.value(1) == 0 && corrected.generation(1) == 1 && corrected.size() == 1,
-            "a correction to 0 at generation 1 lowers the max");
-    require(corrected.join({.owner = 0, .slot = 1, .value = 300}) == partial::LvarTable::Join::Known &&
-                corrected.value(1) == 0,
-            "an older copy does not raise it again");
-    require(corrected.join({.owner = corrected.generation(1), .slot = 1, .value = 20}) ==
-                    partial::LvarTable::Join::Learned &&
-                corrected.join({.owner = 1, .slot = 1, .value = 10}) == partial::LvarTable::Join::Known &&
-                corrected.value(1) == 20,
-            "a later raise contributed at the slot's generation lands; within a generation, the max");
-    require(corrected.join({.owner = 3, .slot = 1, .value = 5}) == partial::LvarTable::Join::Learned &&
-                corrected.join({.owner = 2, .slot = 1, .value = 300}) == partial::LvarTable::Join::Known &&
-                corrected.value(1) == 5,
-            "the higher generation wins");
-    require(!corrected.news() || corrected.news()->owner == 3, "the entry goes out with its generation");
 
     // News is passed on once, and again when the entry grows before it went out.
     require(table.join({.owner = 2, .slot = 2, .value = 3}) == partial::LvarTable::Join::Learned && table.has_news(),

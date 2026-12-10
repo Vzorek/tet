@@ -1,14 +1,13 @@
 #pragma once
 #include "bricks/tet/objects.hpp"
+#include "bricks/tet/words.hpp"
 #include <charconv>
-#include <iomanip>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 namespace bricks::tet {
 // Read-only bounded console extension. Library is injected to keep host tests independent of hardware.
 template <class Library> std::optional<std::string> library_query(const Library& library, std::string_view command) {
-    std::istringstream input{std::string(command)};
+    Words input(command);
     std::string verb, a, b, c, extra;
     input >> verb;
     if (verb != "games" && verb != "read")
@@ -22,8 +21,11 @@ template <class Library> std::optional<std::string> library_query(const Library&
 
         return n;
     };
-    std::ostringstream out;
-    out << "TET OK " << verb << ' ' << std::hex;
+    const auto hex = [](std::uint64_t value) {
+        char digits[16];
+        return std::string(digits, std::to_chars(std::begin(digits), std::end(digits), value, 16).ptr);
+    };
+    auto out = "TET OK " + verb + ' ';
     if (verb == "games") {
         if (!(input >> a >> b) || input >> extra)
             throw std::runtime_error("games requires index and version");
@@ -32,16 +34,15 @@ template <class Library> std::optional<std::string> library_query(const Library&
         if (b != "-" && number(b) != library._version)
             throw std::runtime_error("library changed; refresh catalog");
 
-        out << library._version << ' ';
+        out += hex(library._version) + ' ';
         for (const auto& item : library.items())
             if (item.kind == ObjectKind::Game) {
                 if (index-- == 0) {
-                    out << item.id << ' ' << item.size;
-                    return out.str();
+                    return out + hex(item.id) + ' ' + hex(item.size);
                 }
             }
 
-        out << "0 0";
+        out += "0 0";
     } else {
         if (!(input >> a >> b >> c) || input >> extra)
             throw std::runtime_error("read requires id, offset and count");
@@ -52,14 +53,14 @@ template <class Library> std::optional<std::string> library_query(const Library&
             throw std::runtime_error("invalid object range");
 
         const auto bytes = library.read(id, offset, count);
-        out << item->size << ' ';
+        out += hex(item->size) + ' ';
         if (bytes.empty())
-            out << '-';
+            out += '-';
 
         for (auto byte : bytes)
-            out << std::setfill('0') << std::setw(2) << unsigned(byte);
+            out += hex(byte >> 4) + hex(byte & 15);
     }
 
-    return out.str();
+    return out;
 }
 } // namespace bricks::tet

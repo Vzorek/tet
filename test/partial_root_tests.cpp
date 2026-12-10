@@ -99,9 +99,9 @@ void root_records() {
             "a request record");
 
     const partial::RootRecord event{
-        .kind = partial::RootRecord::event_kind, .code = 1, .values = {1}, .applied = true, .timeline_events = 40};
+        .kind = partial::RootRecord::event_kind, .made = 70'000, .code = 1, .values = {1}, .applied = true, .timeline_events = 40};
     const auto decoded = partial::RootRecord::decode(*event.encode(), game);
-    require(decoded.kind == event.kind && decoded.code == 1 && !decoded.emitted && decoded.timeline_events == 40,
+    require(decoded.kind == event.kind && decoded.made == 70'000 && decoded.code == 1 && !decoded.emitted && decoded.timeline_events == 40,
             "an event");
 
     // A timeline event the timeline refused keeps its data, has no number and does not count.

@@ -21,25 +21,11 @@ class Held {
     static constexpr std::size_t cap = 512;
     static constexpr std::size_t combined_cap = 512;
 
-    /**
-     * On device `own`, for whose writes there is always room. After a reboot `saved` is the last answer it had, which
-     * says of its own writes alone how many are counted: it is shown, but another's writes wait for an answer no older.
-     */
-    explicit Held(std::span<const Slot> slots, DeviceId own = 0, const Confirmation& saved = {})
+    /// On device `own`, for whose writes there is always room.
+    explicit Held(std::span<const Slot> slots, DeviceId own = 0)
         : m_slots(slots.begin(), slots.end()), m_own(own) {
         for (const auto& slot : m_slots)
             m_values.push_back({.value = slot.initial});
-
-        if (!own)
-            return;
-
-        for (const auto& [id, counted] : saved.counters)
-            count(id, counted);
-
-        if (saved.values.size() == m_slots.size()) {
-            m_values = saved.values;
-            m_saved = saved.number;
-        }
     }
 
     /**
@@ -47,9 +33,6 @@ class Held {
      * which there is for this device's own.
      */
     bool hold(const Write& write) {
-        if (m_saved && write.device != m_own)
-            return false;
-
         if (write.parts.empty() || write.number != heard(write.device) + 1)
             return false;
 
@@ -77,11 +60,10 @@ class Held {
     /// Takes the root's answer, if it is newer than the last and reaches back to it, and forgets what it counts.
     void confirm(const Confirmation& confirmation) {
         if (confirmation.number <= m_confirmation || confirmation.since > m_confirmation ||
-            confirmation.number < m_saved || confirmation.values.size() != m_slots.size())
+            confirmation.values.size() != m_slots.size())
             return;
 
         m_confirmation = confirmation.number;
-        m_saved = 0;
         m_values = confirmation.values;
 
         for (const auto& [id, counted] : confirmation.counters) {
@@ -236,9 +218,8 @@ class Held {
 
     /// Forgets what is counted.
     void forget() {
-        std::erase_if(m_entries,
-                      [this](const Entry& entry) { return entry.number <= m_progress[entry.device].counted; });
-        std::erase_if(m_combined, [this](const Combined& combined) {
+        erase(m_entries, [this](const Entry& entry) { return entry.number <= m_progress[entry.device].counted; });
+        erase(m_combined, [this](const Combined& combined) {
             const auto& device = m_progress[combined.device];
             return device.heard == device.whole;
         });
@@ -259,13 +240,11 @@ class Held {
         const auto changes = [this](const Part& part) {
             return part.operation != Operation::Local && part.slot < m_slots.size();
         };
-        const auto find = [&](const Part& part) {
-            return std::ranges::find_if(m_combined, [&](const Combined& combined) {
-                return combined.device == index && combined.slot == part.slot;
-            });
+        const auto same = [&](const Part& part) {
+            return [=](const Combined& combined) { return combined.device == index && combined.slot == part.slot; };
         };
         const auto fresh = std::ranges::count_if(
-            write.parts, [&](const Part& part) { return changes(part) && find(part) == m_combined.end(); });
+            write.parts, [&](const Part& part) { return changes(part) && std::ranges::none_of(m_combined, same(part)); });
 
         if (write.device != m_own && m_combined.size() + static_cast<std::size_t>(fresh) > combined_cap)
             return false;
@@ -276,27 +255,44 @@ class Held {
 
             auto effect = Effect::of(m_slots[part.slot], part.operation, part.amount);
 
-            if (const auto at = find(part); at != m_combined.end()) {
-                effect = at->effect.then(effect);
-                m_combined.erase(at);
-            }
+            erase(m_combined, [&, matches = same(part)](const Combined& combined) {
+                if (!matches(combined))
+                    return false;
 
+                effect = combined.effect.then(effect);
+                return true;
+            });
             insert(m_combined, Combined{effect, write.when, write.number, index, part.slot});
         }
 
         return true;
     }
 
-    /// Puts `entry` in its place in the order things happened.
+    /// Puts `entry` in its place in the order things happened. By hand, as `std::deque`'s own takes kilobytes of flash.
     template <class T> void insert(std::deque<T>& entries, const T& entry) {
-        entries.insert(std::ranges::upper_bound(entries, entry, m_devices.order()), entry);
+        entries.push_back(entry);
+
+        for (auto at = entries.size() - 1; at && m_devices.order()(entry, entries[at - 1]); --at)
+            std::swap(entries[at], entries[at - 1]);
+    }
+
+    /// Erases each that is `gone`, also by hand.
+    template <class T, class Gone> static void erase(std::deque<T>& entries, Gone&& gone) {
+        std::size_t kept = 0;
+
+        for (const auto& entry : entries) {
+            if (!gone(entry))
+                entries[kept++] = entry;
+        }
+
+        while (entries.size() > kept)
+            entries.pop_back();
     }
 
     std::vector<Slot> m_slots;
     DeviceId m_own = 0;
     std::vector<Value> m_values; ///< The root's.
     std::uint32_t m_confirmation = 0;
-    std::uint32_t m_saved = 0; ///< The number of the answer saved before a reboot, until there is one no older.
     DeviceTable m_devices;
     std::vector<Progress> m_progress; ///< By device index.
     std::deque<Entry> m_entries;      ///< In the order things happened, as are the combined ones.

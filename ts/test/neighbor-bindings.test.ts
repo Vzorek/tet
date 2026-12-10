@@ -256,14 +256,15 @@ player.on("draw", player.state.charge.add(other.state.level)).precondition(ch);`
 player.on(peer, player.state.charge.add(1)).precondition(charger.near);`), /binds no neighbor/);
   assert.match(await refused(`const ch = player.input("buy", { n: event.u32(0, 1) });
 player.onEnter(ch, self => self.state.charge.add(1));`), /not assignable to parameter of type/);
-  // An encounter meets a class, never a neighbor binding, and its callback is a function, which the build calls once:
-  // a block body that returns the action is the same event as an expression body.
+  // An encounter meets a class, never a neighbor binding, and takes its action, or a function that the build calls once:
+  // an action, an expression body and a block body that returns the action are the same event.
   assert.match(await refused(`player.onEnter("charger" as any, self => self.state.charge.add(1));`),
     /Give onEnter the device class it meets/);
-  assert.match(await refused(`player.onEnter(charger, player.state.charge.add(1) as any);`),
-    /Give onEnter a function \(self, other\) => action that returns the action, or a JS callback/);
   const block = await read(game(`player.onEnter(charger, self => { return self.state.charge.add(1); });`));
   const expression = await read(game(`player.onEnter(charger, self => self.state.charge.add(1));`));
+  const plain = await read(game(`player.onEnter(charger, player.state.charge.add(1));`));
+  assert.deepEqual(plain.errors, []);
+  assert.equal(partialGameSource(plain.games!.find(item => item.classInfo?.name === "player")!, []), partialGameSource(expression.games!.find(item => item.classInfo?.name === "player")!, []));
   assert.deepEqual(block.errors, []);
   // Only the actions: an operation's source nodes hold whole programs.
   assert.deepEqual(operation(block.games!, "enter_charger").apply, operation(expression.games!, "enter_charger").apply);

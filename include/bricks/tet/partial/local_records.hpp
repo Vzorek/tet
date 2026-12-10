@@ -2,7 +2,7 @@
 
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/outbox.hpp"
-#include "bricks/tet/shared/values.hpp"
+#include "bricks/tet/shared/gossip.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,8 +39,8 @@ namespace bricks::tet::partial {
  * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
  * state bytes) to the record's end; it changes nothing on the host (tet/docs/guests.md#the-hosts-record). A `W`,
  * right after the `E` that made it, holds the device's `shared::Write`; it is never synced, and gossip sends it, not the uplink
- * (tet/docs/shared-state.md). An `A` holds the last answer: its u32 number, how many of this device's writes it counts
- * (u16) and each value's i32 and u32 time; only the newest is kept. A `P` holds
+ * (tet/docs/shared-state.md). An `A` holds the last answer, as its frame does (`shared::AnswerFrame`, of run 0);
+ * only the newest is kept. A `P` holds
  * the device's own play (counters, the number of the newest correction applied and the time of its newest
  * write, then state bytes: the apparent state,
  * with no transaction tables, which are RAM only, and no LVar table). See
@@ -150,21 +150,12 @@ struct LocalRecords {
         return done(writer.ok(), out, writer.size());
     }
 
-    /// The bytes of the root's `answer`, which counts `counted` of this device's writes, into `out`; nothing if they
-    /// exceed it.
-    static std::optional<std::span<const std::uint8_t>> encode(const shared::Confirmation& answer,
-                                                               std::uint16_t counted, Bytes& out) {
-        bayou::detail::PacketWriter writer{out};
-        writer.byte(answer_kind);
-        writer.value(answer.number, number_width);
-        writer.value(counted, 2);
-
-        for (const auto& value : answer.values) {
-            writer.value(static_cast<std::uint32_t>(value.value), 4);
-            writer.value(value.set_at, 4);
-        }
-
-        return writer.written();
+    /// The bytes of the root's `answer`, into `out`; nothing if they exceed a record.
+    static std::optional<std::span<const std::uint8_t>> encode(const shared::Confirmation& answer, Bytes& out) {
+        const auto record = std::span(out).first(max_record_bytes);
+        record[0] = answer_kind;
+        const auto bytes = shared::AnswerFrame::write(record.subspan(1), 0, shared::AnswerFrame::tag, answer);
+        return bytes ? std::optional(record.first(1 + *bytes)) : std::nullopt;
     }
 
     /// A run's bytes, into `out`; nothing if it exceeds one frame.
@@ -325,23 +316,14 @@ struct LocalRecords {
         return std::move(*out);
     }
 
-    /// An `A` record's answer, its one counter that of device `own`. @throws std::runtime_error If malformed.
-    static shared::Confirmation answer(std::span<const std::uint8_t> bytes, DeviceId own) {
-        bayou::detail::PacketReader reader(body(bytes, answer_kind));
-        shared::Confirmation out{.counters = {{.device = own}}};
-        reader.value(out.number, number_width);
-        reader.value(out.counters[0].counted, 2);
+    /// An `A` record's answer. @throws std::runtime_error If malformed.
+    static shared::Confirmation answer(std::span<const std::uint8_t> bytes) {
+        auto out = shared::AnswerFrame::read(bytes.subspan(1), 0);
 
-        while (reader.ok() && reader.remaining()) {
-            auto& value = out.values.emplace_back();
-            reader.value(value.value, 4);
-            reader.value(value.set_at, 4);
-        }
-
-        if (!reader.ok())
+        if (!out)
             throw std::runtime_error("malformed answer record");
 
-        return out;
+        return std::move(*out);
     }
 
     /// A `P` record's snapshot; its state views `bytes`. @throws std::runtime_error If malformed.
