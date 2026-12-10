@@ -107,8 +107,6 @@ player.registerEvent("buy", buy, all(present(buy), player.state.coins.atLeast(1)
   assert.match(source, /return n\.read\(3\) === 0;/, "absent");
   assert.match(source, /return n\.read\(3\) !== 0 && n\.read\(3\) === n\.self\(\);/, "present and is self");
   assert.match(source, /n\.set\(3, 0\);/, "clear");
-  assert.match(source, /self: api\.self/);
-  assert.doesNotMatch(source, /counterpart: api\.counterpart/, "only the class that uses it");
   const dockSource = partialGameSource(named(built.games!, "dock"), []);
   assert.match(dockSource, /n\.set\(\d, n\.counterpart\(\)\);/, "the responder keeps its counterpart's id");
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");

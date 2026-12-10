@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { adapterGame } from "../analysis/adapter-core.js";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame, runGameDefinition } from "../analysis/game-build.js";
@@ -178,7 +179,7 @@ test("the probe accepts one poll function", () => {
     /`poller` at most once/);
 });
 
-test("the partial-packs example builds; its ticks are out of the device adapter's reach and its poll gives words", async () => {
+test("the partial-packs example builds; its ticks are out of the device adapter's reach and its poll gives its physical fields", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-packs-"));
   try {
     const result = await buildGame(join(packs, "tsconfig.json"), dir);
@@ -186,20 +187,18 @@ test("the partial-packs example builds; its ticks are out of the device adapter'
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
-    assert.match(adapter, /"events": \{ "alarm": \[1, 0\], "buy": \[2, 0\], "check": \[3, 0\] \}/);
-    assert.doesNotMatch(adapter, /"drain"|"recharge"|"fire"|"idle"/);
+    assert.match(adapter, /"events\\talarm\\t1\\nevents\\tbuy\\t2\\nevents\\tcheck\\t3\\nstate\\t/);
+    assert.doesNotMatch(adapter, /\\t(drain|recharge|fire|idle)\\t/);
 
-    // Loaded against a stub: the poll function reads the hardware and gives the physical fields as words, a Flag's
-    // true as 1, in name order (battery, trigger).
-    let poller: ((now: number) => number[]) | undefined;
+    // Loaded against a stub: the poll function reads the hardware, and the runtime takes the physical fields by name.
+    let poll: ((now: number, hardware: { read(name: string): number }) => Record<string, unknown>) | undefined;
     const readings: Record<string, number> = { button: 1, battery: 42 };
-    const api = new Proxy({}, {
-      get: (_, name) => name === "poller" ? (fn: typeof poller) => { poller = fn; }
-        : name === "sense" ? (key: string) => readings[key] : () => undefined,
+    const api: any = new Proxy({}, {
+      get: (_, name) => name === "poller" ? (fn: typeof poll) => { poll = fn; }
+        : name === "game" ? (text: string) => adapterGame(text, api) : () => undefined,
     });
     runInNewContext(adapter, { __mjaculusModules: { "tet-bayou": api } });
-    assert.deepEqual(Array.from(poller!(0)), [42, 1]);
-    delete readings.battery;
-    assert.throws(() => poller!(0), /no reading battery/);
+    assert.deepEqual({ ...poll!(0, { read: name => readings[name] }) }, { battery: 42, trigger: true });
+    assert.match(adapter, /\\nphysical\\tbattery\\ttrigger"/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

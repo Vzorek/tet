@@ -74,24 +74,6 @@ test("runtime build uses existing analysis and emits no game-specific C++", asyn
   }
 });
 
-test("device adapter changes to module properties cannot alter generated replay bindings", () => {
-  let handler: (code: number, phase: number) => boolean = () => false;
-  const state = [100, 5];
-  const native = {
-    configure() {}, field() {}, event() {},
-    install(callback: typeof handler) { handler = callback; },
-    read(index: number) { return state[index]; },
-    subtract(index: number, value: number) { state[index] -= value; },
-    set(index: number, value: number) { state[index] = value; },
-  };
-  runInNewContext(runtimeGameSource(model), { __mjaculusModules: { "tet-bayou": native } });
-  native.read = () => 0;
-  native.subtract = () => { throw Error("device adapter replaced export"); };
-  assert.equal(handler(1, 0), true);
-  handler(1, 1);
-  assert.equal(state[0], 95);
-});
-
 test("SMT guard elision changes executable runtime JS; unknown keeps the guard", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-runtime-proof-"));
   const project = fileURLToPath(new URL("../../games/scoped-setup/tsconfig.json", import.meta.url));

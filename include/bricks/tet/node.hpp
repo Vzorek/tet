@@ -441,14 +441,6 @@ class Node {
         using Outcome = bayou::Host::Visit::Outcome;
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
 
-        // What the card holds after a visit that committed, which its host's renderer may show (`guest.state`).
-        if (result.game && result.outcome == Outcome::Committed) {
-            m_visited->class_index = result.class_id - 1;
-
-            for (std::size_t i = 0; i < result.game->field_count(); ++i)
-                m_visited->state.push_back(static_cast<std::uint32_t>(result.game->value(result.slot.state, i)));
-        }
-
         m_done = result.outcome != Outcome::NotCommitted && result.outcome != Outcome::Ambiguous;
         return result;
     }

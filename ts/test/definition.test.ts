@@ -114,7 +114,7 @@ test("an encounter's callback: what it makes and drops, returns wrong or throws 
     // Thrown by the callback itself, whoever catches what registering it throws.
     ["try { p.onEnter(p, () => (p as any).missing()); } catch {}", "(p as any).missing()", /missing is not a function/],
     // No stack: the encounter.
-    ["p.onEnter(p, () => { throw 5; });", "p.onEnter(p, () => { throw 5; })", /^Running the game definition failed: 5$/],
+    ["p.onEnter(p, () => { throw 5; });", "p.onEnter(p, () => { throw 5; })", /^Running the game definition failed: 5 \(this function runs once, in the build/],
     // One return, however deep, is the action; of several, any may be.
     ["p.onEnter(p, self => { { return 7 as any; } });", "7 as any", /An action must be/],
     ["p.onEnter(p, self => { const no = () => { return 1; }; void no; return 7 as any; });", "7 as any", /An action must be/],

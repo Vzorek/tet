@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { runInNewContext } from "node:vm";
+import { adapterGame } from "../analysis/adapter-core.js";
 import { buildGame } from "../analysis/game-build.js";
 
 const project = fileURLToPath(new URL("../../games/routing-game/tsconfig.json", import.meta.url));
@@ -23,7 +24,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
       "adapter-source-generic.js", "adapter-source-rg_box.js", "class-1.js", "class-2.js", "class-3.js", "class-4.js",
       "class-5.js", "package.bin"]);
     // No arm of the truck's visits is shadowed by the arms before it.
-    assert.deepEqual(result.diagnostics.filter(d => d.code === 1019).map(d => d.messageText), []);
+    assert.deepEqual(result.diagnostics.filter(d => d.code === 1020).map(d => d.messageText), []);
 
     // Package header: 'G', str16 name, u32 revision, u8 pause, u8 root, u8 abi, u32 hash, u16 key count. The package
     // fits the 64 KiB a device caches.
@@ -41,7 +42,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
     const source = await readFile(join(out, "class-4.js"), "utf8");
     assert.match(source, /n\.set\(\d+, n\.eventTime\(\)\); n\.add\(\d+, n\.read\(\d+\)\);/);
     const truck = await readFile(join(out, "class-5.js"), "utf8");
-    assert.match(truck, /!n\.bit\(n\.read\(\d+, 2, 0\), n\.capture\(\d+, 0\)\)/);
+    assert.match(truck, /!bit\(n\.read\(\d+, 2, 0\), n\.capture\(\d+, 0\)\)/);
     // The truck's visit is its one `enter` at each router class, an arm of its guards and match an event, tried in
     // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo leg moves as much as
     // fits, at most its data word. The arms' reads, 63 captures, fit a class's 64. Names stay off the device.
@@ -49,7 +50,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.equal(truck.match(/api\.observe\(/g)?.length, 63);
     assert.match(truck, /api\.encounter\(19, 1, 0\);/);
     assert.doesNotMatch(truck, /enter_|enter\(/);
-    assert.equal(truck.match(/api\.leg\(.*\);/g)?.length, 7);
+    assert.equal(truck.match(/api\.leg\(.*\);/g)?.length, 10);
     // The colour against the router's.
     assert.match(truck, /n\.read\(0\) === n\.capture\(\d+, 0\)/);
 
@@ -72,35 +73,30 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     // Execute a bundled device adapter at the runtime's binding boundary: the render envelope and the button inputs
     // must agree, pause and the popup included.
     type Render = (paused: boolean, now?: number, reason?: string, guestType?: string, guestId?: number,
-      guestRefused?: string, guestClass?: number) => string;
+      guestRefused?: string) => string;
     const load = async (file: string) => {
       let render!: Render;
       let input!: (name: string) => number[];
       const clock = { now: 0 };
       const values = new Map<number, number>();
       const lvars = new Map<number, number>();
-      // The card on the reader after its visit: its scalar fields by index.
-      const guest = new Map<number, number>();
       const context = {
         __mjaculusModules: { "tet-bayou": {
-          read: (code: number) => values.get(code) ?? 0,
-          lvar: (index: number) => lvars.get(index) ?? 0,
-          gameTime: () => clock.now,
-          guestRead: (index: number) => guest.get(index) ?? 0,
+          game: (text: string) => adapterGame(text, { read: code => values.get(code) ?? 0,
+            lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now }),
           renderer: (fn: Render) => { render = fn; },
-          adapter: (fn: typeof input) => { input = fn; },
+          adapter: (fn: typeof input) => { input = name => fn(name) ?? []; },
         } },
       };
       const code = await readFile(join(out, file), "utf8");
-      const tables = JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as {
-        state: Record<string, number[]>; info: Record<string, number[]>; events: Record<string, number[]>;
-        lvars: Record<string, number[]>; environment: Record<string, number[]>;
-        guests?: Record<string, [string, Record<string, number[]>]>;
-      };
+      const tables: Record<string, Record<string, number[]>> = { state: {}, info: {}, events: {}, environment: {} };
+      for (const line of (JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as string).split("\n")) {
+        const [part, name, ...entry] = line.split("\t");
+        if (tables[part]) tables[part][name] = entry.map(Number);
+      }
       runInNewContext(code, context);
-      return { render, input, clock, values, lvars, tables, guest };
+      return { render, input, clock, values, lvars, tables };
     };
-
     // Router A, a blue source of one unit every 2 s.
     const a = await load("adapter-source-rg_box.js");
     a.values.set(a.tables.info.outAmount[0], 1);
@@ -142,26 +138,22 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.deepEqual(running.buttons.primary, { label: "Running", enabled: false });
     assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
     assert.deepEqual(Array.from(a.input("tick")), [], "tick makes no event");
-    a.lvars.set(a.tables.lvars.completed[0], 3);
+    a.lvars.set(a.tables.state.completed[0], 3);
     assert.match(JSON.parse(a.render(false)).body, /Completed: 3/);
 
-    // A visit's outcome, once it is done: a crash (the visit left the truck crashed) asks for the error cue, a refused
-    // visit the drop cue, a delivery the accept cue. Each visit's cue has its own id. The host's tables name the
-    // truck's fields, by its class index.
-    const [truckIndex, [truckName, truckFields]] = Object.entries(a.tables.guests!)[0];
-    assert.equal(truckName, "truck");
-    a.guest.set(truckFields.crashed[0], 1);
-    const crash = JSON.parse(a.render(false, 0, "guestDone", "card", 7, undefined, Number(truckIndex)));
+    // A visit's outcome, once it is done: a crash (the visit raised the router's crashes) asks for the error cue, a
+    // refused visit the drop cue, a delivery the accept cue. Each visit's cue has its own id.
+    a.values.set(a.tables.state.crashes[0], 1);
+    const crash = JSON.parse(a.render(false, 0, "guestDone", "card", 7));
     assert.match(crash.body, /\nCrashed$/);
     assert.equal(crash.sound.cue, "error");
-    assert.match(JSON.parse(a.render(false, 0, "changed", "card", 7, undefined, Number(truckIndex))).body, /\nCrashed$/,
+    assert.match(JSON.parse(a.render(false, 0, "changed", "card", 7)).body, /\nCrashed$/,
       "shown while the card is on");
     assert.doesNotMatch(JSON.parse(a.render(false, 0, "changed")).body, /Crashed/, "gone once it left");
-    const refused = JSON.parse(a.render(false, 0, "guestDone", "card", 7, "NotHosted"));
+    const refused = JSON.parse(a.render(false, 0, "guestDone", "card", 7, "NoEvent"));
     assert.match(refused.body, /\nRefused$/);
     assert.equal(refused.sound.cue, "drop");
-    a.guest.set(truckFields.crashed[0], 0);
-    const delivered = JSON.parse(a.render(false, 0, "guestDone", "card", 7, undefined, Number(truckIndex)));
+    const delivered = JSON.parse(a.render(false, 0, "guestDone", "card", 7));
     assert.equal(delivered.sound.cue, "accept");
     assert.notEqual(delivered.sound.id, refused.sound.id);
 

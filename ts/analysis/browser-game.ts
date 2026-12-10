@@ -1,7 +1,8 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
-import { bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform } from "./adapter-core.js";
-import { compileGame, type CompileResult } from "./game-compiler.js";
+import { adapterGame, bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform } from "./adapter-core.js";
+import { unwrappedCallbacks } from "./callbacks.js";
+import { compileGame, type CompileResult, type GameCompilerHost } from "./game-compiler.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 import { initializeVerification } from "../verification/verifier.js";
 import type { RuntimePackage } from "./runtime-package.js";
@@ -21,6 +22,8 @@ export interface BrowserDiagnostic {
 }
 
 export interface BrowserBuildOptions {
+  /** The devices' engine (game-compiler.ts `GameCompilerHost.loadLogic`). */
+  loadLogic?: GameCompilerHost["loadLogic"];
   name?: string;
   revision?: number;
   timeoutMs?: number;
@@ -94,12 +97,14 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
   }
   const program = ts.createProgram(roots, compilerOptions, compilerHost);
   const diagnostics = [...configDiagnostics, ...ts.getPreEmitDiagnostics(program)];
-  if (diagnostics.some(item => item.category === ts.DiagnosticCategory.Error)) return { diagnostics: diagnostics.map(browserDiagnostic) };
+  const authoring = resolve(options.authoringFileName ?? "/authoring.d.ts");
+  if (diagnostics.some(item => item.category === ts.DiagnosticCategory.Error)) {
+    return { diagnostics: [...unwrappedCallbacks(program, [authoring]), ...diagnostics].map(browserDiagnostic) };
+  }
   try {
     // Fail explicitly on unavailable WASM rather than silently treating a missing solver as verified.
     await initializeVerification();
     const build = options.platform?.build ?? (await import("esbuild-wasm")).build;
-    const authoring = resolve(options.authoringFileName ?? "/authoring.d.ts");
     const result = await compileGame(program, {
       timeoutMs: options.timeoutMs, package: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
     }, {
@@ -108,6 +113,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
         { ...adapterOptions, compilerHost }, {
           bundle: browserBundle(virtual, build, compilerOptions), probe: options.platform?.probe ?? probeBrowserAdapter,
         }),
+      loadLogic: options.loadLogic,
     }, diagnostics);
     const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
@@ -216,12 +222,14 @@ function browserBundle(files: ReadonlyMap<string, string>, build: NonNullable<Br
 
 /** Loads a bundle once in a disposable worker, for CPU isolation and a real timeout (`probeVerdict`). */
 export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<string | undefined> {
-  const workerSource = `onmessage = function (event) {
+  const workerSource = `var adapterGame = ${adapterGame};
+  onmessage = function (event) {
     var send = postMessage.bind(self);
     var push = Function.prototype.call.bind(Array.prototype.push);
     var nonce = event.data.nonce;
     var calls = [];
     var binding = new Proxy({}, { get: function (_, name) { return function () {
+      if (name === "game") return adapterGame(String(arguments[0]), binding);
       push(calls, String(name));
       if ((name === "adapter" || name === "renderer" || name === "poller") && typeof arguments[0] !== "function") push(calls, String(name) + " without a function");
     }; } });

@@ -164,14 +164,13 @@ pack.registerEvent("fill", pack.state.charge.atLeast(0),
   assert.equal(await sent(sale(`${buy}\n${fill("pack.state.charge.addClamped(400), ")}`)), plain);
 });
 
-test("addClamped lowers to its native call, which only logic that uses it imports", async () => {
+test("addClamped lowers to its native call", async () => {
   const fill = (update: string) => `pack.registerEvent("fill", pack.state.charge.atMost(359), pack.state.charge.${update}(30));`;
   const { games, errors } = await read(game(fill("addClamped")));
   assert.deepEqual(errors, []);
   const pack = named(games!, "pack");
   assert.deepEqual(pack.operations.find(item => item.name === "fill")!.apply, [{ code: 2, kind: "addClamped", value: 30 }]);
   const source = partialGameSource(pack, []);
-  assert.match(source, /addClamped: api\.addClamped/);
   assert.match(source, /n\.addClamped\(1, 30\);/);
   assert.doesNotMatch(partialGameSource(named(games!, "charger"), []), /addClamped/);
   const { games: added } = await read(game(fill("add")));
@@ -343,7 +342,6 @@ sale.onFailed(pack.state.fails.add(1));
 ${buy}`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
-  assert.ok(initiator.some(line => line.includes(", pushTimelineEvent: api.pushTimelineEvent, start: api.start };")));
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
   assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 1);", 4), [
     "  api.transaction(1, 1, 0, 30000, 1);",
@@ -366,7 +364,6 @@ ${buy}`)));
   ]);
 
   const responder = partialGameSource(named(games!, "charger"), []).split("\n");
-  assert.ok(!responder.some(line => line.includes("start: api.start")), "a responder that starts nothing keeps its n");
   assert.deepEqual(tail(responder, "  api.transaction(1, 2, 0, 30000, 3);", 4), [
     "  api.transaction(1, 2, 0, 30000, 3);",
     "  api.leg(1, 2, 3, 10, 0, 0, 0);",

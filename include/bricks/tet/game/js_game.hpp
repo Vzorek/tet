@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -169,6 +170,103 @@ class Effects {
     /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data` at their
     /// widths; the event recorded `game_time`.
     virtual void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) {}
+};
+
+/**
+ * @brief The mQuickJS engine, one arena, of a device's class and of the guest classes it hosts.
+ *
+ * It has one set of JS functions, the module's. They call the native ones of the class that runs: every class registers
+ * the same functions in the same order, so a JS function means the same one for each.
+ */
+class JsEngine {
+  public:
+    /// One class in the engine: its native functions, which its destructor takes out.
+    class Seat;
+
+    explicit JsEngine(std::size_t memory_limit) {
+        m_machine.setMemoryLimit(memory_limit);
+        m_machine.initialize();
+        m_machine.setWatchdogHandler([] { return true; });
+    }
+
+  private:
+    using Callbacks = decltype(jac::detail::State::callbacks);
+
+    jac::MachineBase m_machine;
+    Seat* m_running = nullptr;
+    std::optional<jac::Value> m_module; ///< The module the classes' logic uses, once the first class made it.
+};
+
+class JsEngine::Seat {
+  public:
+    explicit Seat(std::shared_ptr<JsEngine> engine) : m_engine(std::move(engine)) {}
+
+    Seat(const Seat&) = delete;
+    Seat& operator=(const Seat&) = delete;
+
+    ~Seat() {
+        if (m_engine->m_running != this)
+            return;
+
+        callbacks().clear();
+        m_engine->m_running = nullptr;
+    }
+
+    jac::MachineBase& machine() const {
+        return m_engine->m_machine;
+    }
+
+    /// Registers this class's native functions: the module `name`, which the engine's first class makes.
+    void install(const std::string& name, const std::function<void(jac::Module&)>& builder) {
+        enter();
+
+        if (!m_engine->m_module) {
+            machine().newModule(name, builder);
+            m_engine->m_module = modules().template get<jac::Value>(name);
+            return;
+        }
+
+        // Its JS functions are the first class's.
+        jac::Module repeated(machine().context());
+        builder(repeated);
+        modules().set(name, *m_engine->m_module);
+    }
+
+    /// Leaves only exports `names` of the module to the code evaluated until the next class's `install`.
+    void restrict(const std::string& name, std::initializer_list<const char*> names) {
+        const jac::Object all(*m_engine->m_module);
+        const auto kept = jac::Object::create(machine().context());
+        for (const char* each : names)
+            kept.set(each, all.template get<jac::Value>(each));
+
+        modules().set(name, kept);
+    }
+
+    /// Before a call into JS: what it calls back is this class's, and its time starts now.
+    void enter() {
+        machine().resetWatchdog();
+
+        if (m_engine->m_running == this)
+            return;
+
+        if (m_engine->m_running)
+            callbacks().swap(m_engine->m_running->m_callbacks);
+
+        callbacks().swap(m_callbacks);
+        m_engine->m_running = this;
+    }
+
+  private:
+    jac::Object modules() const {
+        return machine().context().getGlobalObject().template get<jac::Object>("__mjaculusModules");
+    }
+
+    Callbacks& callbacks() const {
+        return machine().context().state()->callbacks;
+    }
+
+    std::shared_ptr<JsEngine> m_engine;
+    Callbacks m_callbacks; ///< This class's native functions while another runs.
 };
 
 /**
@@ -333,9 +431,8 @@ class JsGame final {
     using CodeReader = std::function<std::string()>;
 
     /**
-     * @param logic Generated game logic. It may register only logic: configure, field, target, event,
-     * captureDefinition and install. Registration of logic is sealed before the device adapter runs.
-     * @param adapter Device adapter, if any. It may register only `adapter` and `renderer`.
+     * @param logic Generated game logic. It registers only logic, which is sealed before the device adapter runs.
+     * @param adapter Device adapter, if any. It has only what `adapter_module` leaves it.
      * @throws std::runtime_error If either throws, calls the other phase's exports, or the logic is incomplete.
      */
     JsGame(const std::string& logic, const std::optional<std::string>& adapter, std::size_t memory_limit = arena_bytes)
@@ -343,13 +440,15 @@ class JsGame final {
                  memory_limit) {}
 
     /// Reads each phase's code just before evaluating it, so that only one is held in RAM at a time.
-    JsGame(const CodeReader& logic, const CodeReader& adapter, std::size_t memory_limit = arena_bytes) {
-        m_machine.setMemoryLimit(memory_limit);
-        m_machine.initialize();
-        m_machine.setWatchdogTimeout(std::chrono::milliseconds(2000));
-        m_machine.setWatchdogHandler([] { return true; });
-        m_machine.newModule("tet-bayou", [&](jac::Module& module) { install(module); });
-        m_machine.eval(logic(), "logic.js");
+    JsGame(const CodeReader& logic, const CodeReader& adapter, std::size_t memory_limit = arena_bytes)
+        : JsGame(logic, adapter, std::make_shared<JsEngine>(memory_limit)) {}
+
+    /// Into `engine`, beside the classes it holds.
+    JsGame(const CodeReader& logic, const CodeReader& adapter, std::shared_ptr<JsEngine> engine)
+        : m_seat(std::move(engine)) {
+        m_seat.machine().setWatchdogTimeout(std::chrono::milliseconds(2000));
+        m_seat.install("tet-bayou", [&](jac::Module& module) { install(module); });
+        m_seat.machine().eval(logic(), "logic.js");
 
         if (!m_configured || !m_handler)
             throw std::runtime_error("incomplete Bayou game logic");
@@ -359,11 +458,15 @@ class JsGame final {
 
         m_phase = Phase::Adapter;
 
-        if (adapter)
-            m_machine.eval(adapter(), "adapter.js");
+        if (adapter) {
+            adapter_module();
+            m_seat.machine().eval(adapter(), "adapter.js");
+        }
 
         m_phase = Phase::Sealed;
-        m_machine.setWatchdogTimeout(std::chrono::milliseconds(100));
+        // Long enough for a JS callback's work on the slowest device (tet/docs/callback-handlers.md): past it, the logic
+        // fails as `Error::Logic` wherever it runs, never as a refused event on some devices only.
+        m_seat.machine().setWatchdogTimeout(std::chrono::milliseconds(1000));
     }
 
     JsGame(const JsGame&) = delete;
@@ -681,10 +784,8 @@ class JsGame final {
 
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
-        m_machine.resetWatchdog();
-        const auto values = host ? m_adapter->template call<jac::Array>(event, static_cast<double>(time.now),
-                                                                        static_cast<double>(*host))
-                                 : m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
+        m_seat.enter();
+        const auto values = adapter_input(event, time, host);
         if (values.length() == 0)
             return std::nullopt;
 
@@ -841,9 +942,8 @@ class JsGame final {
 
     /**
      * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now, reason, guestType, guestId, guestRefused, guestClass)`, the last four undefined while no
-     * guest is on the reader, and the last three while unknown; `guestClass` is the card's class index once the host
-     * read it, and `guestRead(index)` its scalar field `index` after the visit while the frame renders. The pause, `now`, the reason, the guest and the game
+     * `renderer(paused, now, reason, guestType, guestId, guestRefused)`, the last three undefined while no guest is on the
+     * reader, and the last two while unknown. The pause, `now`, the reason, the guest and the game
      * time are presentation context only; actions and replay never receive them. The strings are made once per engine,
      * so a frame allocates nothing in JS. `reads` gives the environment's and other owners' LVars the adapter reads;
      * without it they read 0.
@@ -856,29 +956,18 @@ class JsGame final {
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
         m_reads = reads;
-        m_machine.resetWatchdog();
-        const auto none = jac::Value::undefined(m_machine.context());
+        m_seat.enter();
+        const auto none = jac::Value::undefined(m_seat.machine().context());
         const auto why = interned(name(reason));
         const auto now = static_cast<double>(time.now);
 
         if (!guest)
-            return m_renderer->template call<std::string>(paused, now, why, none, none, none, none);
+            return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, none, none, none);
 
-        const auto id = guest->id ? jac::Value::from(m_machine.context(), static_cast<double>(*guest->id)) : none;
+        const auto id = guest->id ? jac::Value::from(m_seat.machine().context(), static_cast<double>(*guest->id)) : none;
         const auto refused = guest->refused.empty() ? none : interned(guest->refused);
-        // The card's class, whose fields `guestRead` reads while this frame renders.
-        const auto read = guest->state.empty()
-                              ? none
-                              : jac::Value::from(m_machine.context(), static_cast<double>(guest->class_index));
-        m_guest = &guest->state;
-        const struct Clear {
-            const std::vector<std::uint32_t>*& guest;
-            ~Clear() {
-                guest = nullptr;
-            }
-        } clear{m_guest};
-        return m_renderer->template call<std::string>(paused, now, why, interned(name(guest->type)), id, refused,
-                                                      read);
+        return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, interned(name(guest->type)), id,
+                                                         refused);
     }
 
     /**
@@ -901,10 +990,8 @@ class JsGame final {
         {
             auto snapshot = state;
             Invocation active(*this, snapshot, time.game);
-            m_machine.resetWatchdog();
-            const auto values = host ? m_adapter->template call<jac::Array>(event, static_cast<double>(time.now),
-                                                                            static_cast<double>(*host))
-                                     : m_adapter->template call<jac::Array>(event, static_cast<double>(time.now));
+            m_seat.enter();
+            const auto values = adapter_input(event, time, host);
             if (values.length() == 0)
                 return std::nullopt;
 
@@ -1119,14 +1206,15 @@ class JsGame final {
             }
         } reset{*this};
 
-        m_machine.resetWatchdog();
-        const auto values = m_poller->template call<jac::Array>(static_cast<double>(now));
-
-        if (values.length() != m_physical_count)
-            throw std::runtime_error("the poll function gave the wrong number of values");
+        m_seat.enter();
+        const auto values = m_poller->template call<jac::Object>(static_cast<double>(now), *m_hardware);
 
         for (std::uint32_t i = 0; i < m_physical_count; ++i) {
-            const auto value = values.template get<double>(i);
+            const auto given = values.template get<jac::Value>(m_physical_names[i]);
+            if (!given.isNumber() && !given.isBool())
+                throw std::runtime_error("the poll function gave no number for " + m_physical_names[i]);
+
+            const auto value = given.isBool() ? (given.template to<bool>() ? 1.0 : 0.0) : given.template to<double>();
             const auto& range = m_physical[i];
 
             if (std::isnan(value))
@@ -1271,12 +1359,12 @@ class JsGame final {
         m_reads = &reads;
         m_effects = &effects;
         m_valid = true;
-        m_machine.resetWatchdog();
+        m_seat.enter();
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
         const auto guarded = phases == Phases::Both || phases == Phases::Guard;
         // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
-        if (guarded && (!m_handler->template call<bool>(code, 0) || !m_valid))
+        if (guarded && (!handle(code, 0) || !m_valid))
             return Outcome::Refused;
 
         if (phases == Phases::Guard)
@@ -1288,7 +1376,7 @@ class JsGame final {
 
         m_mutable = true;
         ++m_logic_calls;
-        if (!m_handler->template call<bool>(*action, 1) || !m_valid)
+        if (!handle(*action, 1) || !m_valid)
             return Outcome::Failed;
 
         // A field keeps the units and the room its open transactions reserve.
@@ -1443,6 +1531,19 @@ class JsGame final {
         std::uint64_t max = 0; ///< Past u32: device ids.
     };
 
+    /**
+     * Calls the logic's handler for entry `code` in `phase`. Whatever the logic throws, its time limit included, is the
+     * hard error `Error::Logic`: every device runs the same logic on the same record and fails alike, so the game stops
+     * rather than some devices refusing an event others apply (tet/docs/callback-handlers.md).
+     */
+    bool handle(std::uint32_t code, unsigned phase) {
+        try {
+            return m_handler->template call<bool>(code, phase);
+        } catch (const std::runtime_error& error) {
+            throw HardError(Error::Logic, "game logic, handler " + std::to_string(code) + ": " + error.what());
+        }
+    }
+
     // Clears borrowed transaction pointers even when JS throws or times out.
     class Invocation {
       public:
@@ -1465,16 +1566,43 @@ class JsGame final {
             m_game.m_effects = nullptr;
             m_game.m_mutable = false;
             m_game.m_game_time.reset();
+            m_game.m_callback.containers.clear(); // Left by a callback that threw.
         }
 
       private:
         JsGame& m_game;
     };
 
-    jac::MachineBase m_machine;
+    JsEngine::Seat m_seat;
     std::optional<jac::Function> m_handler;
+    /**
+     * The class's JS callbacks, as runtime-game.ts `installEnd` writes them: lines of tab-separated words, read anew for
+     * each call, as they are small and a structure of them would not be. By first word:
+     *
+     *  - `m`, a part of the state, then each member's name and index * 8 + kind (`member_flag` and so on);
+     *  - `s`, the name, index and whether a callback may write it of each LVar that all devices share;
+     *  - `e`, what the api of some callbacks may do, each: what, its name and code, a start's neighbor capture, how many
+     *    items of data, and each one's name, minimum, maximum, count and whether it is a list;
+     *  - `c`, a callback, by its number: the parts it names, the number of its `e` line or -, and each capture's path,
+     *    code, count and whether it is a list.
+     */
+    std::string m_callbacks;
+    /// The JS callback that runs.
+    struct {
+        std::uint32_t mode = 0;
+        std::uint32_t effects = 0;       ///< Its line of `e`.
+        bool pushed = false;             ///< Whether it pushed a timeline event, and started a transaction.
+        bool started = false;
+        std::vector<jac::Value> containers; ///< The objects it was given for its containers.
+    } m_callback;
+    std::uint32_t m_method = 0; ///< The native function of the api's and the containers' methods.
     std::optional<jac::Function> m_renderer;
     std::optional<jac::Function> m_adapter;
+    std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
+    std::optional<jac::Value> m_adapter_self;
+    std::optional<jac::Value> m_hardware; ///< What the poll function reads.
+    std::vector<std::pair<std::string, std::uint32_t>> m_scheduled; ///< Scheduled events by name: their due field.
+    std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
     std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the renderer is given, made once.
     std::bitset<Events> m_later{}; ///< By code less one: an arm after the first of a branched event or tick.
@@ -1514,7 +1642,6 @@ class JsGame final {
     std::size_t m_entry = no_entry;            ///< The entry running, while one runs.
     std::span<const std::uint8_t> m_values{}; ///< Its recorded values, after its code (and mark).
     const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
-    const std::vector<std::uint32_t>* m_guest = nullptr; ///< While a host renders: its guest's scalar fields.
     Effects* m_effects = nullptr;
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
@@ -1531,8 +1658,15 @@ class JsGame final {
                 return value;
         }
 
-        m_names.emplace_back(text, jac::Value::from(m_machine.context(), text));
+        m_names.emplace_back(text, jac::Value::from(m_seat.machine().context(), text));
         return m_names.back().second;
+    }
+
+    std::uint32_t game_time() const {
+        if (!m_game_time)
+            throw std::runtime_error("game time outside a device adapter");
+
+        return *m_game_time;
     }
 
     static std::uint32_t word(double value) {
@@ -1568,9 +1702,6 @@ class JsGame final {
     void registration(Phase phase) const {
         if (m_phase == Phase::Sealed)
             throw std::runtime_error("game registration is sealed");
-
-        if (m_phase != phase && phase == Phase::Logic)
-            throw std::runtime_error("a device adapter may register only `adapter`, `renderer` and `poller`");
 
         if (m_phase != phase)
             throw std::runtime_error("game logic cannot register `adapter`, `renderer` or `poller`");
@@ -1683,7 +1814,7 @@ class JsGame final {
     }
 
     void install(jac::Module& module) {
-        jac::FunctionFactory ff(m_machine.context());
+        jac::FunctionFactory ff(m_seat.machine().context());
         // Logic for the partial-root runtime passes ABI 2 third; Bayou logic passes nothing, which reads as ABI 1.
         module.addExport("configure", ff.newFunction([this](bool owner, double code, jac::Value abi) {
             registration(Phase::Logic);
@@ -2091,75 +2222,76 @@ class JsGame final {
 
             operation.due_field = static_cast<std::uint16_t>(field);
         }));
-        module.addExport("install", ff.newFunction([this](jac::Function handler) {
+        // install(handler, callbacks): the table of the class's JS callbacks, if it has any (`m_callbacks`).
+        module.addExport("install", ff.newFunction([this](jac::Function handler, jac::Value callbacks) {
             registration(Phase::Logic);
             if (m_handler)
                 throw std::runtime_error("duplicate game handler");
 
             m_handler = std::move(handler);
+            if (!callbacks.isUndefined())
+                m_callbacks = callbacks.toString();
         }));
-        module.addExport("adapter", ff.newFunction([this](jac::Function adapter) {
+        // game(tables): the `game` object a device adapter is given (`adapter_game`).
+        module.addExport("game", ff.newFunction([this](std::string tables) {
+            registration(Phase::Adapter);
+            return adapter_game(tables);
+        }));
+        // adapter(input, self), renderer(render, self): the event translation function and the renderer, `self` their `this`.
+        module.addExport("adapter", ff.newFunction([this](jac::Function adapter, jac::Value self) {
             registration(Phase::Adapter);
             if (m_adapter)
                 throw std::runtime_error("duplicate event translation function");
 
             m_adapter = std::move(adapter);
+            m_adapter_self = std::move(self);
         }));
-        module.addExport("renderer", ff.newFunction([this](jac::Function renderer) {
+        module.addExport("renderer", ff.newFunction([this](jac::Function renderer, jac::Value self) {
             registration(Phase::Adapter);
             if (m_renderer)
                 throw std::runtime_error("duplicate renderer");
 
             m_renderer = std::move(renderer);
+            m_renderer_self = std::move(self);
         }));
-        module.addExport("poller", ff.newFunction([this](jac::Function poller) {
+        // poller(poll, tables): the poll function, called with the time and an object that reads the hardware, and only it.
+        module.addExport("poller", ff.newFunction([this](jac::Function poller, std::string tables) {
             registration(Phase::Adapter);
             if (m_poller || m_physical_count == 0)
                 throw std::runtime_error("a duplicate poll function, or one for a class without physical state");
 
-            m_poller = std::move(poller);
-        }));
-        // The poll function reads the hardware, and only it: undefined for a reading the hardware does not have.
-        module.addExport("sense", ff.newFunction([this](std::string name) {
-            if (!m_sensors)
-                throw std::runtime_error("hardware readings outside the poll function");
+            table_lines(tables, "physical", [&](Words names) {
+                while (!names.done())
+                    m_physical_names.push_back(names.next());
 
-            const auto value = m_sensors->reading(name);
-            return value ? jac::Value::from(m_machine.context(), static_cast<double>(*value))
-                         : jac::Value::undefined(m_machine.context());
+                return true;
+            });
+
+            if (m_physical_names.size() != m_physical_count)
+                throw std::runtime_error("the device adapter names other physical state than the class");
+
+            m_poller = std::move(poller);
+            m_hardware = jac::Object::create(m_seat.machine().context());
+            m_hardware->template to<jac::Object>().set("read", native_method(Method::Sense));
         }));
         // An operand reads the state before the event (atomic events): writes apply in order, reads never see them.
         // With `op`, container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3); past
         // its size a rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device
         // adapter's reads undefined (tet/docs/state-layout.md#containers).
         module.addExport("read", ff.newFunction([this](double code, jac::Value op, jac::Value at) {
-            const auto context = m_machine.context();
-            const auto index = word(code);
-            if (op.isUndefined())
-                return jac::Value::from(context, static_cast<double>(operand(index)));
-
-            if (!m_before || index >= m_containers.size())
-                throw std::runtime_error("container read outside invocation or bounds");
-
-            const auto& layout = m_containers[index];
-            const auto count = container::size(*m_before, layout);
-            const auto kind = word(op.to<double>());
-            if (kind == 0)
-                return jac::Value::from(context, static_cast<double>(count));
-
-            if (kind == 3)
-                return jac::Value::from(context, container::has(*m_before, layout, id(at.to<double>())));
-
-            const std::size_t element = kind == 1 ? word(at.to<double>()) : count - 1;
-            if (element < count)
-                return jac::Value::from(context, static_cast<double>(container::element(*m_before, layout, element)));
-
-            if (m_entry == no_entry)
-                return jac::Value::undefined(context);
-
-            m_valid = false;
-            return jac::Value::from(context, 0.0);
+            return field_read(m_before, code, op, at);
         }));
+        // load(mode, callback), store(argument, mode, callback): the argument of JS callback `callback`, as plain objects,
+        // and what the callback left in it (tet/docs/callback-handlers.md).
+        module.addExport("load", ff.newFunction([this](double mode, double callback) {
+            return callback_load(word(mode), word(callback));
+        }));
+        module.addExport("store", ff.newFunction([this](jac::Object argument, double mode, double callback) {
+            callback_store(argument, word(mode), word(callback));
+        }));
+        m_method = ff.addVariadic([this](const std::vector<jac::Value>& arguments) {
+            return method(m_seat.machine().context().state()->data, arguments);
+        });
         // A capture's value, a device id's whole 6 bytes too, exact in a double.
         module.addExport("capture", ff.newFunction([this](double code, double element) {
             return static_cast<double>(capture(word(code), word(element)));
@@ -2172,19 +2304,8 @@ class JsGame final {
         module.addExport("counterpart",
                          ff.newFunction([this] { return static_cast<double>(m_context.counterpart); }));
         // Device adapters, input and renderer, read the device's game time, as part of their read-only snapshot.
-        // guestRead(index): scalar field `index` of the guest on a host's reader after its visit, while the host renders.
-        module.addExport("guestRead", ff.newFunction([this](double index) {
-            const auto at = word(index);
-            if (!m_guest || at >= m_guest->size())
-                throw std::runtime_error("guest read outside a host's renderer or its fields");
-
-            return static_cast<double>((*m_guest)[at]);
-        }));
         module.addExport("gameTime", ff.newFunction([this] {
-            if (!m_game_time)
-                throw std::runtime_error("game time outside a device adapter");
-
-            return static_cast<double>(*m_game_time);
+            return static_cast<double>(game_time());
         }));
         // set(code, value), a scalar field. With `op`, container `code`: append `value` (0), pop (1), clear (2), or set
         // element `at` to `value` (3). Writes compose on the staged state in order; one that does not apply fails the
@@ -2194,18 +2315,8 @@ class JsGame final {
             if (op.isUndefined())
                 return set(index, id(value));
 
-            if (!m_mutable || !m_state || index >= m_containers.size())
-                throw std::runtime_error("container mutation outside action or bounds");
-
-            const auto& layout = m_containers[index];
             const auto kind = word(op.to<double>());
-            if (kind == 2)
-                return container::clear(*m_state, layout);
-
-            if (!(kind == 0   ? container::append(*m_state, layout, id(value))
-                  : kind == 1 ? container::pop(*m_state, layout)
-                              : container::put(*m_state, layout, word(at.to<double>()), id(value))))
-                m_valid = false;
+            container_write(index, kind, id(value), kind == 3 ? word(at.to<double>()) : 0);
         }));
         module.addExport("add", ff.newFunction([this](double code, double value) {
             const auto index = word(code);
@@ -2688,6 +2799,719 @@ class JsGame final {
         return value(*m_state, index);
     }
 
+    /**
+     * A field of `from` (the state before the event, or as its writes left it): scalar field `code`, or with `op`
+     * container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3). Past its size a
+     * rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device adapter's reads
+     * undefined (tet/docs/state-layout.md#containers).
+     */
+    jac::Value field_read(const State* from, double code, jac::Value op, jac::Value at) {
+        const auto context = m_seat.machine().context();
+        const auto index = word(code);
+        if (op.isUndefined()) {
+            if (!from || index >= m_field_count)
+                throw std::runtime_error("field read outside invocation or bounds");
+
+            return jac::Value::from(context, static_cast<double>(load_value(*from, placement(index))));
+        }
+
+        if (!from || index >= m_containers.size())
+            throw std::runtime_error("container read outside invocation or bounds");
+
+        const auto& layout = m_containers[index];
+        const auto count = container::size(*from, layout);
+        const auto kind = word(op.to<double>());
+        if (kind == 0)
+            return jac::Value::from(context, static_cast<double>(count));
+
+        if (kind == 3)
+            return jac::Value::from(context, container::has(*from, layout, id(at.to<double>())));
+
+        const std::size_t element = kind == 1 ? word(at.to<double>()) : count - 1;
+        if (element < count)
+            return jac::Value::from(context, static_cast<double>(container::element(*from, layout, element)));
+
+        if (m_entry == no_entry)
+            return jac::Value::undefined(context);
+
+        m_valid = false;
+        return jac::Value::from(context, 0.0);
+    }
+
+    /// Changes container `index`: append `value` (0), pop (1), clear (2), or set element `at` to `value` (3).
+    void container_write(std::uint32_t index, std::uint32_t kind, std::uint64_t value, std::uint32_t at) {
+        if (!m_mutable || !m_state || index >= m_containers.size())
+            throw std::runtime_error("container mutation outside action or bounds");
+
+        const auto& layout = m_containers[index];
+        if (kind == 2)
+            return container::clear(*m_state, layout);
+
+        if (!(kind == 0   ? container::append(*m_state, layout, value)
+              : kind == 1 ? container::pop(*m_state, layout)
+                          : container::put(*m_state, layout, at, value)))
+            m_valid = false;
+    }
+
+    /// Words of a line of the callback table (`m_callbacks`), or of another list.
+    class Words {
+      public:
+        explicit Words(std::string_view text, char separator = '\t') : m_rest(text), m_separator(separator) {}
+
+        bool done() const {
+            return m_done;
+        }
+
+        std::string next() {
+            if (m_done)
+                throw std::runtime_error("invalid callback table");
+
+            const auto end = m_rest.find(m_separator);
+            std::string out(m_rest.substr(0, end));
+            m_done = end == std::string_view::npos;
+            m_rest.remove_prefix(m_done ? m_rest.size() : end + 1);
+            return out;
+        }
+
+        std::uint64_t number() {
+            const auto text = next();
+            std::uint64_t out = 0;
+            if (const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+                error != std::errc{} || end != text.data() + text.size())
+                throw std::runtime_error("invalid callback table");
+
+            return out;
+        }
+
+        std::uint32_t index() {
+            return static_cast<std::uint32_t>(number());
+        }
+
+        void skip(std::size_t words) {
+            while (words-- > 0)
+                next();
+        }
+
+      private:
+        std::string_view m_rest;
+        char m_separator;
+        bool m_done = false;
+    };
+
+    /// The lines of `table` whose first word is `kind`, each without it, until `visit(line)` is true.
+    template <class Visit> static void table_lines(std::string_view table, std::string_view kind, Visit visit) {
+        while (!table.empty()) {
+            const auto line = table.substr(0, table.find('\n'));
+            table.remove_prefix(std::min(line.size() + 1, table.size()));
+
+            if (line.size() > kind.size() && line[kind.size()] == '\t' && line.starts_with(kind) &&
+                visit(Words(line.substr(kind.size() + 1))))
+                return;
+        }
+    }
+
+    /// The lines of the callback table that begin with `kind`, until `visit(line)` is true.
+    template <class Visit> void callback_lines(char kind, Visit visit) const {
+        table_lines(m_callbacks, std::string_view(&kind, 1), visit);
+    }
+
+    /// Line `number` of those that begin with `kind`.
+    Words callback_line(char kind, std::uint32_t number) const {
+        std::optional<Words> found;
+        callback_lines(kind, [&](const Words& line) {
+            if (number-- == 0)
+                found = line;
+
+            return found.has_value();
+        });
+
+        if (!found)
+            throw std::runtime_error("no such callback");
+
+        return *found;
+    }
+
+    JSValue checked(JSValue value) const {
+        if (JS_IsException(value))
+            throw m_seat.machine().context().getException();
+
+        return value;
+    }
+
+    /// Sets a property, straight in the engine, as a callback takes many; `value` is used before anything else allocates.
+    void js_set(const jac::Value& object, const std::string& name, JSValue value) const {
+        checked(JS_SetPropertyStr(m_seat.machine().context().get(), object.getVal(), name.c_str(), value));
+    }
+
+    JSValue js_number(double value) const {
+        return checked(JS_NewFloat64(m_seat.machine().context().get(), value));
+    }
+
+    static constexpr std::uint32_t member_flag = 1, member_lvar = 2, member_container = 4, member_kinds = 8;
+    // runtime-game.ts `transactionMode`, `guardMode`, `noLvarMode`, `rootMode`
+    static constexpr std::uint32_t transaction_mode = 1, guard_mode = 2, no_lvar_mode = 4, root_mode = 8;
+
+    /// What the objects the runtime makes for the game's JS can do: a container's object and the api, in the order of
+    /// `method_names`, then the rest of a callback's api and a device adapter's.
+    enum class Method : std::uint32_t {
+        Size, At, Last, Has, Append, Pop, Clear, Set,
+        Send, Push, Start, Schedule, Cancel, Raise, Max, Add, Read, Time,
+        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Scheduled, Due
+    };
+    static constexpr std::array method_names{"size", "at",   "last",  "has",      "append", "pop",   "clear", "set",
+                                             "send", "push", "start", "schedule", "cancel", "raise", "max",   "add",
+                                             "read"};
+
+    /// A JS function that runs `method` of container, field or event `of`.
+    jac::Function native_method(Method method, std::uint32_t of = 0) {
+        return jac::FunctionFactory(m_seat.machine().context()).make(m_method, static_cast<std::uint32_t>(method) | of << 5);
+    }
+
+    /// Leaves the device adapter only what it may use: the logic keeps the module's
+    /// object (`runtime-game.ts`), and a device adapter that changed it would change the logic.
+    void adapter_module() {
+        m_seat.restrict("tet-bayou", {"game", "adapter", "renderer", "poller", "read", "gameTime"});
+    }
+
+    /**
+     * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes: lines of tab-separated words, an
+     * event's `events`, its name and code; a field's `state`, `info` or `environment`, its name, its index and whether it
+     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); `scheduled`, an event's
+     * name and the field of its due time; and `physical`, then the names of the physical fields.
+     */
+    jac::Value adapter_game(const std::string& tables) {
+        const auto context = m_seat.machine().context();
+        const auto game = jac::Object::create(context);
+
+        for (const char* part : {"events", "state", "info", "environment"}) {
+            const auto members = jac::Object::create(context);
+            js_set(game, part, members.getVal());
+            table_lines(tables, part, [&](Words line) {
+                const auto name = line.next();
+                const auto index = line.index();
+                if (line.done()) {
+                    members.set(name, native_method(Method::Event, index));
+                    return false;
+                }
+
+                constexpr std::array kinds{Method::Number, Method::Flag, Method::Size, Method::LvarNumber, Method::LvarFlag};
+                const auto kind = kinds.at(line.index());
+                members.set(name, kind == Method::Size ? container_object(index, false) : value_object(kind, index));
+                return false;
+            });
+        }
+
+        table_lines(tables, "scheduled", [&](Words line) {
+            auto name = line.next();
+            m_scheduled.emplace_back(std::move(name), line.index());
+            return false;
+        });
+
+        if (!m_scheduled.empty())
+            js_set(game, "scheduled", native_method(Method::Scheduled).getVal());
+
+        js_set(game, "time", value_object(Method::GameTime).getVal());
+        return game;
+    }
+
+    /// An object whose `get` gives a value.
+    jac::Object value_object(Method method, std::uint32_t of = 0) {
+        const auto out = jac::Object::create(m_seat.machine().context());
+        out.set("get", native_method(method, of));
+        return out;
+    }
+
+    /// What the event translation function makes of a hardware event; empty for one it ignores.
+    jac::Array adapter_input(const std::string& event, DeviceTime time, std::optional<DeviceId> host) const {
+        const auto now = static_cast<double>(time.now);
+        const auto given = host ? m_adapter->callThis(*m_adapter_self, event, now, static_cast<double>(*host))
+                                : m_adapter->callThis(*m_adapter_self, event, now);
+        return given.isUndefined() ? jac::Array::create(m_seat.machine().context()) : jac::Array(given);
+    }
+
+    /// The argument of callback `number`: an object of the parts it names.
+    jac::Value callback_load(std::uint32_t mode, std::uint32_t number) {
+        m_callback = {};
+        m_callback.mode = mode;
+        const auto context = m_seat.machine().context();
+        auto line = callback_line('c', number);
+        const auto parts = line.next();
+        const auto argument = jac::Object::create(context);
+
+        for (Words names(parts, ','); !names.done();) {
+            const auto part = jac::Object::create(context);
+            if (const auto name = names.next(); !name.empty())
+                js_set(argument, name, part.getVal());
+        }
+
+        callback_lines('m', [&](Words members) {
+            const jac::Value part = argument.get(members.next());
+
+            while (!part.isUndefined() && !members.done()) {
+                const auto name = members.next();
+                const auto member = members.index();
+                if (member & member_container) {
+                    m_callback.containers.push_back(container_object(member / member_kinds, true));
+                    js_set(part, name, m_callback.containers.back().getVal());
+                } else {
+                    const auto now = callback_value(member);
+                    js_set(part, name, member & member_flag ? JS_NewBool(now != 0) : js_number(now));
+                }
+            }
+
+            return false;
+        });
+
+        const auto effects = line.next();
+        while (!line.done())
+            callback_capture(argument, line);
+
+        if (effects != "-") {
+            m_callback.effects = Words(effects).index();
+            js_set(argument, "api", callback_api().getVal());
+        }
+
+        return argument;
+    }
+
+    /// Puts an event's capture where its path says: `inputs.count`, `neighbor.state.open`.
+    void callback_capture(const jac::Object& argument, Words& line) {
+        const auto context = m_seat.machine().context();
+        const auto path = line.next();
+        const auto code = line.index();
+        const auto count = line.index();
+        const auto list = line.number() != 0 || count != 1;
+        jac::Object to = argument;
+
+        for (Words names(path, '.');;) {
+            const auto name = names.next();
+            if (names.done()) {
+                if (!list)
+                    return js_set(to, name, js_number(static_cast<double>(capture(code, 0))));
+
+                const auto values = jac::Array::create(context);
+                for (std::uint32_t i = 0; i < count; ++i)
+                    values.set(i, static_cast<double>(capture(code, i)));
+
+                return js_set(to, name, values.getVal());
+            }
+
+            auto next = to.template get<jac::Value>(name);
+            if (next.isUndefined()) {
+                next = jac::Object::create(context);
+                js_set(to, name, next.getVal());
+            }
+
+            to = jac::Object(next);
+        }
+    }
+
+    /// The object of container `index`, whose methods act at once; `writes` for a callback's. Made for each call, as a
+    /// callback could keep something on it.
+    jac::Object container_object(std::uint32_t index, bool writes) {
+        const auto out = jac::Object::create(m_seat.machine().context());
+        const auto array = index < m_containers.size() && m_containers[index].kind == ContainerKind::Array;
+        for (auto i = static_cast<std::uint32_t>(Method::Size); i <= static_cast<std::uint32_t>(Method::Set); ++i) {
+            const auto method = static_cast<Method>(i);
+            if (method <= Method::Has || (writes && array == (method == Method::Set)))
+                out.set(method_names[i], native_method(method, index));
+        }
+
+        return out;
+    }
+
+    /// A callback's api: what the DSL could do where it runs.
+    jac::Object callback_api() {
+        const auto context = m_seat.machine().context();
+        const auto out = jac::Object::create(context);
+        for (auto i = static_cast<std::uint32_t>(Method::Send); i <= static_cast<std::uint32_t>(Method::Read); ++i)
+            out.set(method_names[i], native_method(static_cast<Method>(i)));
+
+        js_set(out, "self", js_number(static_cast<double>(m_context.owner_identity)));
+        js_set(out, "counterpart", js_number(static_cast<double>(m_context.counterpart)));
+
+        if (m_entry != no_entry && m_events[m_entry].timed) {
+            js_set(out, "time", js_number(event_time()));
+        } else {
+            // Reading the time of an event that records none is a mistake, not `undefined`.
+            const auto property = jac::Object::create(context);
+            property.set("get", native_method(Method::Time));
+            js_object().template invoke<jac::Value>("defineProperty", out, "time", property);
+        }
+
+        return out;
+    }
+
+    jac::Object js_object() const {
+        return m_seat.machine().context().getGlobalObject().template get<jac::Function>("Object");
+    }
+
+    jac::Array js_keys(const jac::Value& object) const {
+        return js_object().template invoke<jac::Array>("keys", object);
+    }
+
+    /// A number a callback gives; never converted, which could run the author's `valueOf`.
+    static double callback_number(const jac::Value& value) {
+        if (!value.isNumber())
+            throw std::runtime_error("a call takes a number");
+
+        const auto out = value.template to<double>();
+        if (std::isnan(out))
+            throw std::runtime_error("a call takes a number");
+
+        return out;
+    }
+
+    /// A number given to the api, as a field takes one: clamped and rounded down.
+    static double callback_number(const jac::Value& value, double min, double max) {
+        return std::floor(std::clamp(callback_number(value), min, max));
+    }
+
+    /// Runs what `native_method` made a function of.
+    jac::Value method(std::uint32_t data, const std::vector<jac::Value>& arguments) {
+        const auto context = m_seat.machine().context();
+        const auto method = static_cast<Method>(data & 31);
+        const auto container = data >> 5;
+        const auto argument = [&](std::size_t i) {
+            return i < arguments.size() ? arguments[i] : jac::Value::undefined(context);
+        };
+        const auto a = argument(0), b = argument(1), c = argument(2);
+        const auto read = [&](double kind, double at) {
+            return field_read(m_state, container, jac::Value::from(context, kind), jac::Value::from(context, at));
+        };
+        const auto write = [&](std::uint32_t kind, std::uint64_t value, std::uint32_t at) {
+            if (m_callback.mode & guard_mode)
+                throw std::runtime_error("a container cannot be written here by a callback");
+
+            container_write(container, kind, value, at);
+        };
+
+        switch (method) {
+        case Method::Size:
+            return read(0, 0);
+        case Method::At:
+            return read(1, callback_number(a));
+        case Method::Last:
+            return read(2, 0);
+        case Method::Has:
+            return read(3, callback_number(a));
+        case Method::Append:
+            write(0, id(callback_number(a)), 0);
+            break;
+        case Method::Pop:
+            write(1, 0, 0);
+            break;
+        case Method::Clear:
+            write(2, 0, 0);
+            break;
+        case Method::Set:
+            write(3, id(callback_number(b)), word(callback_number(a)));
+            break;
+        case Method::Send:
+        case Method::Push:
+        case Method::Start:
+            callback_message(method, a, b);
+            break;
+        case Method::Schedule: {
+            const auto due = callback_effect("schedule", a).code;
+            set(due, event_time() + id(callback_number(b, min_schedule_ms, 0xffffffffu)));
+            break;
+        }
+        case Method::Cancel:
+            set(callback_effect("schedule", a).code, 0);
+            break;
+        case Method::Raise:
+            contribute(callback_lvar(a, LvarKind::Flag, true), 0, 1);
+            break;
+        case Method::Max: {
+            const auto target = callback_lvar(a, LvarKind::Max, true);
+            const auto& bounds = m_target_definitions[target].field.bounds;
+            contribute(target, 0, word(callback_number(b, static_cast<double>(bounds.min), static_cast<double>(bounds.max))));
+            break;
+        }
+        case Method::Add: {
+            // add(counter, amount) or add(keyed counter, slot, amount)
+            const auto keyed = !c.isUndefined();
+            const auto target = callback_lvar(a, keyed ? LvarKind::Keyed : LvarKind::Counter, true);
+            contribute(target, keyed ? word(callback_number(b)) : 0, word(callback_number(keyed ? c : b, 0, 0xffffffffu)));
+            break;
+        }
+        case Method::Read: {
+            const auto target = callback_lvar(a, std::nullopt, false);
+            return jac::Value::from(context, static_cast<double>(
+                                                 lvar_value(target, b.isUndefined() ? 0 : word(callback_number(b)))));
+        }
+        case Method::Time:
+            return jac::Value::from(context, static_cast<double>(event_time()));
+        case Method::Number:
+            return field_read(m_before, container, jac::Value::undefined(context), a);
+        case Method::Flag:
+            return jac::Value::from(context, operand(container) != 0);
+        case Method::LvarNumber:
+            return jac::Value::from(context, static_cast<double>(lvar_value(container, 0)));
+        case Method::LvarFlag:
+            return jac::Value::from(context, lvar_value(container, 0) != 0);
+        case Method::Scheduled: {
+            const auto name = a.toString();
+            const auto found = std::ranges::find(m_scheduled, name, &std::pair<std::string, std::uint32_t>::first);
+            if (found == m_scheduled.end())
+                throw std::runtime_error("No scheduled event " + name);
+
+            return value_object(Method::Due, found->second);
+        }
+        case Method::Due: {
+            const auto due = operand(container);
+            return due ? jac::Value::from(context, static_cast<double>(due)) : jac::Value::undefined(context);
+        }
+        case Method::GameTime:
+            return jac::Value::from(context, static_cast<double>(game_time()));
+        case Method::Event: {
+            if (container == 0 || container > m_event_count || arguments.size() != m_events[container - 1].adapter_inputs)
+                throw std::runtime_error("event " + std::to_string(container) + " given the wrong number of inputs");
+
+            const auto words = jac::Array::create(context);
+            words.set(0u, static_cast<double>(container));
+            for (std::uint32_t i = 0; i < arguments.size(); ++i)
+                words.set(i + 1, arguments[i]);
+
+            return words;
+        }
+        case Method::Sense: {
+            if (!m_sensors)
+                throw std::runtime_error("hardware readings outside the poll function");
+
+            const auto name = a.toString();
+            const auto value = m_sensors->reading(name);
+            if (!value)
+                throw std::runtime_error("The hardware has no reading " + name);
+
+            return jac::Value::from(context, static_cast<double>(*value));
+        }
+        }
+
+        return jac::Value::undefined(context);
+    }
+
+    static constexpr double min_schedule_ms = 1000; ///< device-class.ts `minScheduleDelay`
+
+    /// Something the running callback's api may do: its code, a start's neighbor capture, and its data's shape.
+    struct CallbackEffect {
+        std::uint32_t code;
+        std::uint32_t owner;
+        std::uint32_t count;
+        Words data;
+    };
+
+    static std::string callback_name(const jac::Value& name) {
+        if (!name.isString())
+            throw std::runtime_error("the api takes a name first");
+
+        return name.toString();
+    }
+
+    CallbackEffect callback_effect(const std::string& kind, const jac::Value& given) const {
+        const auto name = callback_name(given);
+
+        for (auto line = callback_line('e', m_callback.effects); !line.done();) {
+            const auto what = line.next();
+            if (what.empty())
+                break;
+
+            const auto named = line.next();
+            const auto code = line.index();
+            const auto owner = line.index();
+            const auto count = line.index();
+            if (what == kind && named == name)
+                return {.code = code, .owner = owner, .count = count, .data = line};
+
+            line.skip(std::size_t{count} * 5);
+        }
+
+        throw std::runtime_error("no " + kind + " of " + name + " here");
+    }
+
+    /// Sends a request, pushes a timeline event or starts a transaction; the last two once a callback.
+    void callback_message(Method method, const jac::Value& name, const jac::Value& given) {
+        auto effect = callback_effect(method_names[static_cast<std::size_t>(method)], name);
+        const auto owner = method == Method::Start ? capture(effect.owner, 0) : 0;
+        if (method == Method::Start && !owner)
+            throw std::runtime_error("no neighbor is bound");
+
+        const auto data = callback_data(effect, given);
+        if (method == Method::Send)
+            return emit(Entry::Request, effect.code, data);
+
+        auto& made = method == Method::Push ? m_callback.pushed : m_callback.started;
+        if (made)
+            throw std::runtime_error(method == Method::Push ? "at most one push an event" : "at most one start an event");
+
+        made = true;
+        if (method == Method::Push)
+            emit(Entry::Reaction, effect.code, data);
+        else
+            start(effect.code, owner, data);
+    }
+
+    /// The values of a message's data in their declared order, each clamped, from the object a callback gives.
+    jac::Array callback_data(CallbackEffect& effect, const jac::Value& given) const {
+        const auto out = jac::Array::create(m_seat.machine().context());
+        if ((given.isUndefined() ? 0 : js_keys(given).length()) != effect.count)
+            throw std::runtime_error("the data has the wrong names");
+
+        for (std::uint32_t i = 0, at = 0; i < effect.count; ++i) {
+            const auto name = effect.data.next();
+            const auto min = static_cast<double>(effect.data.number());
+            const auto max = static_cast<double>(effect.data.number());
+            const auto count = effect.data.index();
+            const auto list = effect.data.number() != 0;
+            const auto value = jac::Object(given).template get<jac::Value>(name);
+
+            if (!list) {
+                out.set(at++, callback_number(value, min, max));
+                continue;
+            }
+
+            if (!value.isArray() || jac::Array(value).length() != count)
+                throw std::runtime_error("the data needs " + std::to_string(count) + " of " + name);
+
+            for (std::uint32_t j = 0; j < count; ++j)
+                out.set(at++, callback_number(jac::Array(value).template get<jac::Value>(j), min, max));
+        }
+
+        return out;
+    }
+
+    /// The target of an LVar all devices share, which the running callback may write or read.
+    std::uint32_t callback_lvar(const jac::Value& given, std::optional<LvarKind> kind, bool writes) const {
+        const auto name = callback_name(given);
+        std::optional<std::uint32_t> found;
+
+        callback_lines('s', [&](Words line) {
+            while (!found && !line.done()) {
+                const auto named = line.next();
+                const auto target = line.index();
+                const auto writable = line.number() != 0;
+                if (named != name || (kind && m_lvars[target].kind != *kind))
+                    continue;
+
+                if (writes ? !writable || (m_callback.mode & (guard_mode | no_lvar_mode))
+                           : !(m_callback.mode & root_mode))
+                    throw std::runtime_error(name + " cannot be " + (writes ? "written" : "read") + " here by a callback");
+
+                found = target;
+            }
+
+            return found.has_value();
+        });
+
+        if (!found) {
+            constexpr std::array kinds{"flag", "max", "counter", "keyed counter"}; // By `LvarKind`.
+            throw std::runtime_error(std::string("no ") + (kind ? kinds[static_cast<std::size_t>(*kind)] : "shared field") +
+                                     " " + name);
+        }
+
+        return *found;
+    }
+
+    double callback_value(std::uint32_t member) const {
+        const auto index = member / member_kinds;
+        if (member & member_lvar)
+            return lvar_value(index, 0);
+
+        if (!m_state || index >= m_field_count)
+            throw std::runtime_error("field read outside invocation or bounds");
+
+        return static_cast<double>(load_value(*m_state, placement(index)));
+    }
+
+    /// Writes back what callback `number` changed in its argument.
+    void callback_store(const jac::Object& argument, std::uint32_t mode, std::uint32_t number) {
+        const auto parts = callback_line('c', number).next();
+        std::size_t container = 0;
+
+        callback_lines('m', [&](Words members) {
+            const auto name = members.next();
+            auto named = false;
+            for (Words all(parts, ','); !all.done();)
+                named |= all.next() == name;
+
+            if (!named)
+                return false;
+
+            const auto other = [&](const std::string& has) {
+                throw std::runtime_error(name + " has other fields than the class: " + has);
+            };
+            const jac::Value part = argument.get(name);
+            if (!part.isObject())
+                other("it is no object");
+
+            std::size_t count = 0;
+            for (; !members.done(); ++count) {
+                const auto field = members.next();
+                const auto member = members.index();
+                if (member & member_container) {
+                    const auto given = checked(JS_GetPropertyStr(m_seat.machine().context().get(), part.getVal(), field.c_str()));
+                    if (given != m_callback.containers.at(container++).getVal())
+                        throw std::runtime_error(field + " cannot be written here by a callback");
+                } else {
+                    callback_write(mode, part, field, member);
+                }
+            }
+
+            // A misspelled field, or one of another part, would be lost without a word.
+            if (const auto keys = js_keys(part); keys.length() != count)
+                other(keys.template invoke<std::string>("join", ", "));
+
+            return false;
+        });
+        m_callback.containers.clear();
+    }
+
+    /// Writes back a field the callback changed: a number clamps to its bounds, a Flag only raises, a GCounter takes
+    /// the difference as its own contribution. What cannot be throws, a hard error.
+    void callback_write(std::uint32_t mode, const jac::Value& object, const std::string& name, std::uint32_t member) {
+        auto* ctx = m_seat.machine().context().get();
+        const auto given = checked(JS_GetPropertyStr(ctx, object.getVal(), name.c_str()));
+        const auto number = JS_IsNumber(ctx, given) != 0;
+        double next = 0;
+        if (member & member_flag)
+            next = jac::Value(m_seat.machine().context(), given).template to<bool>() ? 1 : 0;
+        else if (number)
+            JS_ToNumber(ctx, &next, given);
+
+        const auto index = member / member_kinds;
+        const auto is_flag = (member & member_flag) != 0;
+        const auto is_lvar = (member & member_lvar) != 0;
+        const auto old = callback_value(member);
+
+        if (next == old && (is_flag || number))
+            return;
+
+        if ((mode & guard_mode) ||
+            (is_lvar ? (mode & no_lvar_mode) != 0
+                     : m_fields[index].readonly ||
+                           ((mode & transaction_mode) && m_fields[index].scope == FieldScope::Global)))
+            throw std::runtime_error(name + " cannot be written here by a callback");
+
+        if (is_flag && next == 0)
+            throw std::runtime_error("a Flag only raises");
+
+        if (!is_flag && (!number || std::isnan(next)))
+            throw std::runtime_error(name + " takes a number");
+
+        if (is_lvar) {
+            if (next < old)
+                throw std::runtime_error("a GCounter only grows");
+
+            return contribute(index, 0, word(std::floor(next - old)));
+        }
+
+        const auto& bounds = m_fields[index].field.bounds;
+        const auto wide = placement(index).width > 4;
+        set(index, id(std::floor(std::clamp(next, wide ? 0.0 : static_cast<double>(bounds.min),
+                                            wide ? 0x1p48 - 1 : static_cast<double>(bounds.max)))));
+    }
+
     /// Field `index` before the running event, as its guards and operands read it; an id field's whole 6-byte id.
     std::uint64_t operand(std::uint32_t index) const {
         if (!m_before || index >= m_field_count)
@@ -2880,17 +3704,17 @@ class JsGame final {
                 return false;
         }
 
-        m_machine.resetWatchdog();
+        m_seat.enter();
         if (phase == 0) {
             ++m_logic_calls;
             // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
-            if (!m_handler->template call<bool>(payload[0], 0) || !m_valid)
+            if (!handle(payload[0], 0) || !m_valid)
                 return false;
         }
 
         m_mutable = true;
         ++m_logic_calls;
-        if (!m_handler->template call<bool>(payload[0], phase == 0 ? 1u : phase) || !m_valid)
+        if (!handle(payload[0], phase == 0 ? 1u : phase) || !m_valid)
             return false;
 
         for (std::size_t i = 0; i < m_field_count; ++i) {
@@ -2907,7 +3731,7 @@ class JsGame final {
 using SessionGame = JsGame<>;
 
 /**
- * @brief Load one class of a package: its logic, and the device adapter's range when one is given.
+ * @brief Load one class of a package into `engine`: its logic, and the device adapter's range when one is given.
  *
  * Each phase's code is read from storage just before it is evaluated, so only one is held at a time.
  * @throws std::runtime_error If the code throws, its class code or ownership disagrees with the index, or a discard
@@ -2915,12 +3739,13 @@ using SessionGame = JsGame<>;
  */
 template <class Game>
 std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
-                                 std::optional<PackageIndex::Range> adapter, std::size_t memory_limit) {
+                                 std::optional<PackageIndex::Range> adapter,
+                                 std::shared_ptr<JsEngine> engine) {
     const auto logic = index.logic_range(class_index);
     auto game = std::make_unique<Game>([&] { return code(logic); },
                                        adapter ? typename Game::CodeReader([&] { return code(*adapter); })
                                                : typename Game::CodeReader(),
-                                       memory_limit);
+                                       std::move(engine));
 
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
@@ -2945,6 +3770,13 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     }
 
     return game;
+}
+
+/// The class in an engine of its own, its arena `memory_limit` bytes.
+template <class Game>
+std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
+                                 std::optional<PackageIndex::Range> adapter, std::size_t memory_limit) {
+    return load_class<Game>(index, code, class_index, adapter, std::make_shared<JsEngine>(memory_limit));
 }
 
 } // namespace bricks::tet::bayou

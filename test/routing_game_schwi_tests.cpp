@@ -170,7 +170,7 @@ struct State {
 
 /// A truck card's state as its class lays it out (tet/docs/state-layout.md): one byte a number, info then state, each
 /// by name, then the ring.
-enum TruckField : std::size_t { CardColour, Duty, Crashed, Load, Visits };
+enum TruckField : std::size_t { CardColour, Duty, Intact, Load, Visits };
 
 /// A visit log, oldest first: a ring of eight 5-bit router numbers at `offset`, after the numbers.
 std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot, std::size_t offset = Visits) {
@@ -370,8 +370,8 @@ struct Field {
         return result.outcome == Outcome::Committed && !result.event_refused;
     }
 
-    /// A tap at router `i`, one visit, and what it did as the card shows it: the arrival by the log and the crash
-    /// mark, an unload when a load beyond the duty went, a load when the load grew.
+    /// A tap at router `i`, one visit, and what it did as the card shows it: the arrival by the log and whether the
+    /// truck is intact, an unload when a load beyond the duty went, a load when the load grew.
     Tap tap(std::size_t i, Truck& truck) {
         const auto before = truck.slot;
         Tap out;
@@ -383,7 +383,7 @@ struct Field {
         // A card that never committed a visit here has no log yet.
         const auto log = before.events ? visits(before) : std::vector<std::uint32_t>{};
         const auto had = before.state[Load];
-        out.arrival = truck.slot.state[Crashed] > before.state[Crashed] ? "crash"
+        out.arrival = before.events && truck.slot.state[Intact] < before.state[Intact] ? "crash"
                       : log.empty()                                     ? "first"
                       : log.back() == i - 1                             ? "stay"
                                                                         : "hop";
@@ -633,7 +633,7 @@ void play() {
     require(field.tap(router('B'), blue).arrival == "stay" && blue.load() == carried - 1, "no duty for a re-tap");
 
     // B has no link to G: the truck crashes there, and stays crashed at every router.
-    require(field.tap(router('G'), blue).arrival == "crash" && blue.slot.state[Crashed] == 1, "a hop over no link crashes");
+    require(field.tap(router('G'), blue).arrival == "crash" && blue.slot.state[Intact] == 0, "a hop over no link crashes");
     for (const auto letter : {'B', 'D', 'G'}) {
         const auto tap = field.tap(router(letter), blue);
         require(tap.arrival.empty() && !tap.loaded && !tap.unloaded, "a crashed truck is refused everywhere");
@@ -652,26 +652,32 @@ void play() {
         require(field.node(i).error() == std::nullopt, "nobody failed");
 }
 
-/// The truck class loads within a host's arena for one hosted class (tet/docs/guests.md), and each router class with
-/// its device adapter within a session's.
-void arena(const char* name, std::size_t limit) {
+/// The class loads with its `rg_box` device adapter, the largest, within a session's arena, a router with the truck it hosts
+/// (tet/docs/guests.md#memory-and-timing).
+void arena(const char* name, const char* guest = nullptr) {
     const auto index = tet::decode_package_index(package);
     const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
         return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
     };
-    const auto at = *index.find_class(name);
+    const auto load = [&](const char* type, const std::shared_ptr<bayou::JsEngine>& engine) {
+        const auto at = *index.find_class(type);
+        return bayou::load_class<bayou::SessionGame>(index, code, at, index.adapter_range(at, "rg_box"), engine);
+    };
     std::size_t needed = 0;
 
-    for (std::size_t arena = 1024; !needed && arena <= limit; arena += 256) {
+    for (std::size_t arena = 8192; !needed && arena <= bayou::SessionGame::arena_bytes; arena += 256) {
         try {
-            bayou::load_class<bayou::SessionGame>(index, code, at, index.adapter_range(at, "generic"), arena);
+            const auto engine = std::make_shared<bayou::JsEngine>(arena);
+            const auto hosted = guest ? load(guest, engine) : nullptr;
+            load(name, engine);
             needed = arena;
         } catch (const std::exception&) {
         }
     }
 
     require(needed != 0, "the class loads in its arena");
-    std::cout << "routing game: the " << name << " loads in " << needed << " B of its " << limit << " B arena\n";
+    std::cout << "routing game: the " << name << (guest ? " with its guest " : "") << (guest ? guest : "") << " loads in "
+              << needed << " B of its " << bayou::SessionGame::arena_bytes << " B arena\n";
 }
 
 /// The recorded inputs nothing else reads, for a rule run outside a device.
@@ -743,9 +749,11 @@ int main(int argc, char** argv) {
     require(directory != nullptr, "a temporary archive directory");
     archive = directory;
     package = read_package(argv[1], "routing");
-    arena("truck", bayou::Host::arena_bytes);
-    for (const auto* name : {"source", "factory", "sink"})
-        arena(name, bayou::SessionGame::arena_bytes);
+    arena("truck");
+    for (const auto* name : {"source", "factory", "sink"}) {
+        arena(name);
+        arena(name, "truck");
+    }
     duration();
     same_colour_in_and_out();
     play();

@@ -7,9 +7,10 @@ import { adapterTables, type AdapterBundleOptions, type AdapterEntry, type Adapt
 import { resolve } from "./virtual-path.js";
 import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
+import { bundleCallbacks, unwrappedCallbacks } from "./callbacks.js";
 import { readDeviceClasses } from "./device-class.js";
 import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinition, type Bundler, type Definition, type Expr as Given } from "./definition.js";
-import { deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
+import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
@@ -48,6 +49,23 @@ export interface GameCompilerHost {
   /** Bundles, lowers and probes the device adapters (adapter-core.ts `bundleAdapters` with the host's platform). */
   bundleAdapters(entries: readonly AdapterEntry[], classes: readonly AdapterTables[],
     options: AdapterBundleOptions): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }>;
+  /**
+   * Loads classes, each its logic and its adapter ("" for none), into one of the devices' engines with `arenaBytes` of
+   * memory, as a device does its guests and then its own; the error, or "" (tet/simulator/bindings.cpp `loadLogic`).
+   * Without it, the build cannot tell whether a class fits.
+   */
+  loadLogic?: (classes: readonly (readonly [logic: string, adapter: string])[], arenaBytes: number) => string;
+}
+
+/** The least memory, to 256 bytes, in which `loads`, above `from` which is too little; none up to 256 KiB. */
+function smallestArena(loads: (bytes: number) => boolean, from: number): number | undefined {
+  let low = from, high = 256 * 1024;
+  if (!loads(high)) return undefined;
+  while (high - low > 256) {
+    const middle = Math.floor((low + high) / 2);
+    if (loads(middle)) high = middle; else low = middle;
+  }
+  return high;
 }
 
 /** One output file of a runtime package build, named relative to the output directory. */
@@ -111,9 +129,11 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
  */
 export async function compileGame(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
   compilerDiagnostics: readonly ts.Diagnostic[] = []): Promise<CompileResult> {
-  if (compilerDiagnostics.some(isError)) return { diagnostics: compilerDiagnostics };
-  const diagnostics = [...compilerDiagnostics];
   const authoringFiles = options.authoringFileName ? [resolve(options.authoringFileName)] : host.authoringFiles;
+  if (compilerDiagnostics.some(isError)) {
+    return { diagnostics: [...unwrappedCallbacks(program, authoringFiles), ...compilerDiagnostics] };
+  }
+  const diagnostics = [...compilerDiagnostics];
   let game: Game | undefined;
   let classes: Game[] | undefined;
   try {
@@ -188,14 +208,39 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   const logicFiles = program.getSourceFiles()
     .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
     .map(source => source.fileName);
-  const bundled = await host.bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map((game, index) => adapterTables(game, index, games)), {
+  const bundled = await host.bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map(game => adapterTables(game)), {
     compilerOptions: program.getCompilerOptions(), logicFiles, authoringFiles,
   });
   diagnostics.push(...bundled.diagnostics);
+  // JS callbacks, each bundled with the project code it uses and checked (tet/docs/callback-handlers.md).
+  diagnostics.push(...await bundleCallbacks(games, program, authoringFiles, host.build));
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Without indentation, as the device adapters (adapter-core.ts `lower`): the package a device caches holds 64 KiB.
-  const sources = games.map(g => (onPartial(g) ? partialGameSource(g, requests) : runtimeGameSource(g))
+  const sources = games.map(g => (onPartial(g) ? partialGameSource(g, requests, !partial, isRootClass(g)) : runtimeGameSource(g))
     .replace(/^[ \t]+/gm, ""));
+  // Whether each resident class loads on a device (tet/docs/runtime.md#device-limits): in one engine after the guest classes
+  // it hosts, as `bayou::Host` loads them, each with its adapter for the device's type.
+  const nameOf = (g: Game) => g.classInfo?.name ?? "game";
+  for (const g of host.loadLogic ? games.filter(item => !item.guest) : []) {
+    const hosted = games.filter(item => item.guest?.hosts.includes(games.indexOf(g)));
+    const types = bundled.adapters.filter(item => item.className === nameOf(g)).map(item => item.deviceType);
+    for (const type of types.length ? types : [undefined]) {
+      const loaded = [...hosted, g].map(item => [sources[games.indexOf(item)],
+        bundled.adapters.find(adapter => adapter.className === nameOf(item) && adapter.deviceType === type)?.code ?? ""] as const);
+      const error = host.loadLogic!(loaded, arenaBytes);
+      if (!error) continue;
+      const needs = /not enough memory/.test(error) ? smallestArena(bytes => !host.loadLogic!(loaded, bytes), arenaBytes) : undefined;
+      const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`;
+      const together = [...type ? ["its adapter"] : [], ...hosted.length ? [`its guests (${hosted.map(nameOf).join(", ")})`] : []];
+      diagnostics.push(packageDiagnostic(`Class ${nameOf(g)} does not load on a device: ${needs
+        ? `it needs about ${kib(needs)} of memory${together.length ? ` with ${together.join(" and ")}` : ""}, and has ${kib(arenaBytes)}` : error}`));
+    }
+  }
+  if (!host.loadLogic && games.some(g => g.callbacks?.length)) {
+    diagnostics.push({ ...packageDiagnostic("Not checked: whether the classes with JS callbacks load and fit on a device. Build " +
+      "Studio's engine (studio/scripts/build-wasm.mjs), or name it in TET_ENGINE."), category: ts.DiagnosticCategory.Warning });
+  }
+  if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
   const neighborhood = neighborhoodPlan(games, onPartial);
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node

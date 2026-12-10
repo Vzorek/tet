@@ -69,7 +69,8 @@ export type Operand = {
 export type Predicate = {
   name: string;
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
-    | "equal" | "differs" | "container";
+    | "equal" | "differs" | "container" | "callback";
+  /** For `callback`, the 1-based index of the JS callback in `GameModel.callbacks` (tet/docs/callback-handlers.md). */
   code: number; value: number;
   /** `inBits` / `notInBits`: bit `element` of the operand is 1 / 0 (0 for an element of 32 or more). */
   test?: "has" | "atLeast" | "atMost" | "is" | "isNot" | "inBits" | "notInBits";
@@ -117,11 +118,12 @@ export type Capture = {
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
  * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).
+ * `callback`: run JS callback `code` (1-based in `GameModel.callbacks`; tet/docs/callback-handlers.md).
  */
 export type Action = {
   code: number;
   kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "push" | "start"
-    | "append" | "pop" | "clear" | "put";
+    | "append" | "pop" | "clear" | "put" | "callback";
   index?: number;
   value: number;
   capture?: number;
@@ -133,6 +135,36 @@ export type Action = {
   args?: Operand[];
 };
 export type Contribution = { code: number; value: number };
+/**
+ * A JS callback a handler runs, as an action (`({ local, inputs }) => void`) or a guard (`=> boolean`), with the `parts`
+ * of its one argument that it names, and the captures of them by path (tet/docs/callback-handlers.md). `node` is the function's source.
+ */
+export type Callback = {
+  node: ts.Node; role: "action" | "predicate"; parts: CallbackPart[]; captures: { name: string; code: number; count: number; list?: boolean }[]; 
+  /** The locals of an enclosing function it names, as they were after the definition ran. */
+  enclosing?: Record<string, unknown>;
+  /** A top-level variable of a file, as it was after the definition ran. */
+  topLevel?: (file: ts.SourceFile, name: string) => unknown;
+  /** Its place among the functions `GameModel.callbackCode` registers. */
+  slot?: number;
+  /** Whether it takes an `api`, and whether it runs on the root, where the api may read LVars. */
+  api?: boolean; root?: boolean;
+  /** What its `api` may do where it runs, besides LVars. */
+  effects?: CallbackEffect[];
+};
+/** What a JS callback's argument may hold: the class's state by scope and its info, what the event recorded, the api. */
+export const statePartNames = ["local", "neighborhood", "global", "info"] as const;
+export const callbackPartNames = [...statePartNames, "inputs", "neighbor", "physical", "api"] as const;
+export type CallbackPart = typeof callbackPartNames[number];
+/**
+ * One thing a callback's `api` may do (tet/docs/callback-handlers.md#the-api): `send` request, `push` timeline event or `start`
+ * transaction `code` with `data` in capture-name order (`owner`: the capture of the bound neighbor's id); `schedule` or
+ * `cancel` the event whose due time is scalar field `code`.
+ */
+export type CallbackEffect =
+  | { kind: "send" | "push"; name: string; code: number; data: Capture[] }
+  | { kind: "start"; name: string; code: number; data: Capture[]; owner: number }
+  | { kind: "schedule" | "cancel"; name: string; code: number };
 export type Operation = {
   name: string;
   predicate: number;
@@ -305,6 +337,10 @@ export interface GameModel {
   reactions?: Reaction[];
   /** Its parts in transactions, by transaction code (games with a partial root). */
   transactions?: TransactionRole[];
+  /** The JS callbacks its handlers run, each use its own (tet/docs/callback-handlers.md). */
+  callbacks?: Callback[];
+  /** The callbacks bundled with what they use and lowered to ES5: calls `__tetRegister` with each distinct one. */
+  callbackCode?: string;
 }
 /** `code` is the GAME diagnostic number; 1003 (unsupported) unless the failure has its own. */
 export class InvalidDefinition extends Error {
@@ -337,4 +373,21 @@ export const containerActions: readonly Action["kind"][] = ["append", "pop", "cl
 export function operationPredicates(game: GameModel, operation: Operation): Predicate[] {
   return (operation.predicates ?? (operation.predicate ? [operation.predicate] : []))
     .map(index => game.predicates[index - 1]);
+}
+
+/** Whether one of the JS callbacks among `actions` may change a field of `scope`: it names that part of the state. */
+export function callbackWrites(game: GameModel, actions: readonly Action[], scope: FieldMetadata["scope"]): boolean {
+  return actions.some(item => item.kind === "callback" && game.callbacks![item.code - 1].parts.some(part => part === scope));
+}
+/** What the JS callbacks among `actions` do through their `api`. */
+export function callbackEffects(game: GameModel, actions: readonly Action[]): CallbackEffect[] {
+  return actions.flatMap(item => item.kind === "callback" ? game.callbacks?.[item.code - 1]?.effects ?? [] : []);
+}
+
+/** A line of a table the runtime reads (`JsGame::Words`). */
+export function tableLine(words: readonly (string | number)[]): string {
+  for (const word of words) {
+    if (/[\t\n]/.test(String(word))) throw Error(`A name in a game has a tab or a line break: ${JSON.stringify(word)}`);
+  }
+  return words.join("\t");
 }

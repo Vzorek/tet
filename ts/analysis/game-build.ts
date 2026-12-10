@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import type ts from "typescript";
 import { bundleAdapters } from "./adapter-bundle.js";
+import { loadEngine } from "./engine.js";
 import { runDefinition, type Definition } from "./definition.js";
 import { compileGame, type BuildOptions, type CompileResult } from "./game-compiler.js";
 import { loadProject } from "./project.js";
@@ -34,7 +35,8 @@ export async function buildGame(project: string, outDir: string, options: BuildO
     resolved.package = { ...options.package, adapters };
   }
   const { artifacts, runtimePackage: _, ...result } = await compileGame(program, resolved,
-    { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), build, bundleAdapters }, compilerDiagnostics);
+    { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), build, bundleAdapters,
+      loadLogic: await loadEngine() }, compilerDiagnostics);
   const files: string[] = [];
   if (artifacts) {
     const output = resolve(outDir);

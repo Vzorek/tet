@@ -75,9 +75,9 @@ player.registerEvent("out", all(${p}.moves.last().notInBits(${p}.mask), ${p}.mov
   assert.deepEqual(errors, []);
   for (const line of [
     // An element of 32 or more is in no set: JavaScript's shift would take it modulo 32. The test is written once.
-    "bit: function (v, m) { return v < 32 && ((m >>> v) & 1) === 1; }",
-    "if (phase === 0) return n.bit(n.read(0, 2, 0), n.read(0)) && n.read(0, 1, 0) === 3;",
-    "if (phase === 0) return !n.bit(n.read(0, 2, 0), n.read(0)) && n.read(0, 1, 0) !== n.read(1);",
+    "function bit(v, m) { return v < 32 && ((m >>> v) & 1) === 1; }",
+    "if (phase === 0) return bit(n.read(0, 2, 0), n.read(0)) && n.read(0, 1, 0) === 3;",
+    "if (phase === 0) return !bit(n.read(0, 2, 0), n.read(0)) && n.read(0, 1, 0) !== n.read(1);",
   ]) assert.ok(logic.includes(line), `${line}\n${logic}`);
 });
 

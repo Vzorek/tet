@@ -152,6 +152,12 @@ Short for _game definition_.
 A role in a _game_, such as `truck` or `box`, with its own _device state_ and events.
 _Avoid_: class (alone), role
 
+**Callback**:
+A JS function a _game definition_ gives as an event's action or guard, in place of the DSL's
+predicates and actions. Every device runs it alike, and the build does not verify it
+([callback handlers](docs/callback-handlers.md)).
+_Avoid_: handler (alone), which also names the generated logic's one entry point
+
 **Device state**:
 The in-game state of one _device_, as its _device class_ defines it: what its events
 change and its _device adapter_ renders. Its fields are local, neighborhood (advertised

@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
 import { callOf, createAuthoring, refOf, siteError, type Call, type Trace } from "./authoring.js";
+import { closureName, rewriteClosures, topLevelName, type Closure } from "./closures.js";
 import { InvalidDefinition } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
@@ -37,6 +38,10 @@ export interface Definition {
   trace: Trace;
   /** The source node of a call or a part of one; the first root's default export when the call cannot be placed. */
   node(where: Loc | Call): ts.Node;
+  /** Where a function is written, with the enclosing locals it names. */
+  closure(value: unknown): Closure | undefined;
+  /** Reads a top-level variable of `file`, as it is after the run. */
+  topLevel(file: ts.SourceFile, name: string): unknown;
   /** The calls of the definition's own functions that led to a call, innermost first: none for a top-level call. */
   callers(where: Loc | Call): ts.Node[];
 }
@@ -68,6 +73,11 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   if (!fallback) throw new Error("The project has no TypeScript game source.");
   const { api, trace, runCallbacks, running, close } = createAuthoring();
 
+  const functions: ts.Node[] = [];
+  const closures = new WeakMap<object, Closure>();
+  const rewritten = new Map([...sources].map(([path, file]) => [path, rewriteClosures(file, path, checker, functions)]));
+  const variables = new Map<string, Record<string, () => unknown>>();
+
   const candidate = (path: string): string | undefined => {
     const stem = path.replace(/\.([cm]?)js(x?)$/, "");
     const options = path === stem ? [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`]
@@ -97,7 +107,7 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
         contents: Object.keys(api).map(name => `export const ${name} = ${libraryName}.${name};\n`).join(""), loader: "js",
       }));
       builder.onLoad({ filter: /.*/, namespace: "file" }, args => ({
-        contents: sources.get(args.path)!.text, resolveDir: dirname(args.path),
+        contents: rewritten.get(args.path)!.text, resolveDir: dirname(args.path),
         loader: /^\.[cm]?tsx?$/.test(extname(args.path)) ? (extname(args.path).endsWith("x") ? "tsx" : "ts")
           : extname(args.path).endsWith("x") ? "jsx" : "js",
       }));
@@ -125,12 +135,13 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   /** The source position of a place in the bundle (both 0-based). */
   const sourceOf = (line: number, column: number) => {
     const segment = lines[line]?.filter(item => item[0] <= column).pop();
-    const file = segment && sources.get(resolve("/", map.sources[segment[1]]));
-    return file && { file, position: file.getPositionOfLineAndCharacter(segment[2], segment[3]) };
+    const path = segment && resolve("/", map.sources[segment[1]]);
+    const file = path ? sources.get(path) : undefined;
+    return segment && path && file ? { file, position: rewritten.get(path)!.original(segment[2], segment[3]) } : undefined;
   };
   const code = withLexicalDeclarations(output.outputFiles!.find(file => file.path.endsWith(".js"))!.text, sourceOf);
   const shadows = deterministicGlobals();
-  const parameters = [libraryName, ...Object.keys(shadows)];
+  const parameters = [libraryName, closureName, topLevelName, ...Object.keys(shadows)];
   const offset = lineOffset(parameters);
 
   const calls = new Map<Call, ts.Node>();
@@ -150,6 +161,8 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   const follow = constInitializer(checker);
   const definition: Definition = {
     program, roots, trace,
+    closure: value => typeof value === "function" ? closures.get(value) : undefined,
+    topLevel: (file, name) => variables.get(resolve(file.fileName))?.[name]?.(),
     node(where) {
       const call = "args" in where ? where : where.call;
       const path = "args" in where ? [] : where.path;
@@ -181,7 +194,12 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   let result: { roots: Record<string, unknown>[] } | undefined;
   let failure: { error: unknown } | undefined;
   try {
-    result = new Function(...parameters, `${code}\n//# sourceURL=${bundleName}\nreturn ${globalName};`)(api, ...Object.values(shadows));
+    result = new Function(...parameters, `${code}\n//# sourceURL=${bundleName}\nreturn ${globalName};`)(api,
+      (index: number, value: object, read: Closure["read"]) => {
+        closures.set(value, { node: functions[index], read });
+        return value;
+      }, (path: string, readers: Record<string, () => unknown>) => { variables.set(path, readers); },
+      ...Object.values(shadows));
     runCallbacks();
   } catch (error) {
     failure = { error };
@@ -196,9 +214,10 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     const thrown = error instanceof Error ? error : new Error(String(error));
     // An encounter's callback runs after the definition, so its stack lacks where the encounter was registered.
     const encounter = running();
+    const hint = encounter ? " (this function runs once, in the build: code that runs on the devices goes in run())" : "";
     const site = encounter ? { stack: `${stackOf(thrown)}\n${stackOf(encounter.site)}` } as Error : thrown;
     throw new InvalidDefinition(located(site) ?? exportStatement(fallback) ?? fallback,
-      `Running the game definition failed: ${error instanceof Error ? error.message : String(error)}`, undefined, callersOf(site));
+      `Running the game definition failed: ${error instanceof Error ? error.message : String(error)}${hint}`, undefined, callersOf(site));
   }
   if (changed.length) {
     throw new InvalidDefinition(exportStatement(fallback) ?? fallback, `The game definition changed ${changed.join(", ")}: a ` +
@@ -319,7 +338,8 @@ function restoreBuiltins(before: Snapshot): string[] {
  * ordering comparison, a `switch` and its cases, and a template string. A predicate, action or handle is an object, so
  * each would take one way when the definition runs, whatever the game's state, and the build would never see the other.
  * Found by type, so a const, a helper or a callback cannot hide it; a value typed `any` or by an unconstrained type
- * parameter can. A comparison with `undefined` or `null` is allowed: it asks whether a helper was given a value.
+ * parameter can. A comparison with `undefined` or `null` is allowed: it asks whether a helper was given a value. A
+ * function in `run(...)` is a JS callback, which runs on the devices: what it uses of the framework, callbacks.ts refuses.
  */
 function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.TypeChecker, authoring: ReadonlySet<string>): void {
   const logical = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
@@ -357,7 +377,16 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
     if (!ordering.has(operator) && !(equality.has(operator) && !absent(node.left) && !absent(node.right))) return;
     return isFramework(node.left) || isFramework(node.right) ? node : undefined;
   };
+  /** A function written in `run(...)`. */
+  const isCallback = (node: ts.Node) => {
+    if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+    let called = node.parent;
+    while (ts.isParenthesizedExpression(called)) called = called.parent;
+    const callee = ts.isCallExpression(called) ? checker.getResolvedSignature(called)?.declaration : undefined;
+    return !!callee && declared(callee) && ts.isFunctionDeclaration(callee) && callee.name?.text === "run";
+  };
   const visit = (node: ts.Node): void => {
+    if (isCallback(node)) return;
     if (ts.isBinaryExpression(node) && logical.has(node.operatorToken.kind) && (isFramework(node.left) || isFramework(node.right))) {
       throw new InvalidDefinition(node, "Device classes support only static expressions.");
     }
@@ -437,7 +466,7 @@ function constInitializer(checker: ts.TypeChecker): (node: ts.Node) => ts.Node {
 const base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** A source map's mappings, by generated line: [generated column, source index, original line, original column]. */
-function decodeMappings(mappings: string): [number, number, number, number][][] {
+export function decodeMappings(mappings: string): [number, number, number, number][][] {
   const lines: [number, number, number, number][][] = [];
   let source = 0, line = 0, column = 0;
   for (const text of mappings.split(";")) {
@@ -499,7 +528,7 @@ function callAt(file: ts.SourceFile, position: number, exact = false): ts.Node |
   return exact ? undefined : innermost ?? node;
 }
 
-function unwrap(node: ts.Node): ts.Node {
+export function unwrap(node: ts.Node): ts.Node {
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node) || ts.isTypeAssertionExpression(node)) node = node.expression;
   return node;

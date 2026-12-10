@@ -158,7 +158,8 @@ std::unique_ptr<bayou::Host> host_a(const std::vector<std::uint8_t>& bytes, cons
     const auto code = [&bytes](tet::PackageIndex::Range range) {
         return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
     };
-    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac, setup);
+    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac,
+                                         std::make_shared<bayou::JsEngine>(bayou::SessionGame::arena_bytes), setup);
 }
 
 /// A root of the office class and two box hosts, A and B, under a full root (`trucks`) or a partial one
@@ -1030,17 +1031,20 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
 void host_memory(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
     const auto index = tet::decode_package_index(bytes);
+    const tet::PackageCode code = [&bytes](tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    const auto engine = std::make_shared<bayou::JsEngine>(bayou::SessionGame::arena_bytes);
     const auto before = heap::held;
     heap::peak = heap::held;
-    auto host = host_a(bytes, index, 1);
+    const bayou::Host host(index, code, box_class, "reader", 1, a_mac, engine);
     const auto loading_peak = heap::peak - before;
     const auto resident = heap::held - before;
     std::cout << "host (build machine, " << sizeof(void*) * 8 << "-bit): Host " << sizeof(bayou::Host)
-              << " B, resident with the truck class " << resident << " B, loading peak " << loading_peak << " B (arena "
-              << bayou::Host::arena_bytes << " B); CardImage on the stack " << sizeof(bayou::CardImage) << " B\n";
-    // 49,152 B on this machine:
-    // the ESP32-C3 firmware leaves DRAM to spare (tet/docs/guests.md#memory-and-timing).
-    require(resident < bayou::Host::arena_bytes + 24 * 1024);
+              << " B, resident with the truck class " << resident << " B, loading peak " << loading_peak
+              << " B, in the box's arena of " << bayou::SessionGame::arena_bytes << " B; CardImage on the stack " << sizeof(bayou::CardImage) << " B\n";
+    // A hosted class takes no arena of its own (tet/docs/guests.md#memory-and-timing).
+    require(resident < 24 * 1024);
 }
 
 /**
@@ -1317,7 +1321,7 @@ void guests_under_always(Field& field) {
     reader._guest = tet::GuestType::Card;
     require(field.visit(field.a(), card, "").outcome == Outcome::NoEvent);
     field.a().tick(field._now);
-    require(reader._shown && reader._shown->ends_with(" card " + std::to_string(card.id()) + " done"));
+    require(reader._shown && reader._shown->ends_with(" card NoEvent done"));
     reader._guest.reset();
     field.run(field._now + 100);
 
@@ -1365,8 +1369,7 @@ void host_node_memory(Field& field, const char* game) {
     const auto before = heap::held;
     field._a.reset();
     std::cout << "a host's node with its run of " << game << " (build machine, " << sizeof(void*) * 8
-              << "-bit): " << before - heap::held << " B; JS arenas: own class " << bayou::SessionGame::arena_bytes
-              << " B, each hosted class " << bayou::Host::arena_bytes << " B\n";
+              << "-bit): " << before - heap::held << " B, its JS arena " << bayou::SessionGame::arena_bytes << " B\n";
 }
 
 } // namespace

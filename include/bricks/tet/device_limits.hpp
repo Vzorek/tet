@@ -44,8 +44,6 @@ inline constexpr std::size_t card_models = 3;
 /// Each model's page count, as GET_VERSION gives it; its last five pages are configuration, not user memory.
 inline constexpr std::array<std::size_t, card_models> card_model_pages{45, 135, 231};
 inline constexpr std::size_t card_config_pages = 5;
-/// Guest classes one host can run, each in an engine of its own (tet/docs/guests.md#memory-and-timing).
-inline constexpr std::size_t hosted_classes = 4;
 
 /// The default RAM budget of one device's neighbor table (`partial::Neighborhood::bytes`), which a package may set per
 /// device type; a full table drops the neighbor heard longest ago. 8 KiB is 5 % of the ~160 KiB a

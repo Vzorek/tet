@@ -26,10 +26,6 @@ namespace bricks::tet::bayou {
  */
 class Host {
   public:
-    /// JS arena of one hosted class: three quarters of a session's, 18 KiB on a 32-bit board; the routing game's
-    /// truck, its 23 arms, needs 21,248 B of a 64-bit build's 36,864 (tet/docs/guests.md#memory-and-timing).
-    static constexpr std::size_t arena_bytes = SessionGame::arena_bytes * 3 / 4;
-
     /// What a visit did.
     struct Visit {
         enum class Outcome {
@@ -51,12 +47,13 @@ class Host {
         CardImage::Slot slot{}; ///< The state the card holds after the visit.
         const SessionGame* game = nullptr; ///< The card's class, once the card was read.
 
-        /// Why the card was refused, for its renderer (`Guest::refused`): the card's status, "NotHosted", or empty.
+        /// Why the card was refused, for its renderer (`Guest::refused`): the card's status, "NotHosted",
+        /// "NoEvent" if nothing applied, or empty.
         std::string_view refused() const {
             if (outcome == Outcome::Rejected)
                 return name(card);
 
-            return outcome == Outcome::NotHosted ? "NotHosted" : "";
+            return outcome == Outcome::NotHosted ? "NotHosted" : outcome == Outcome::NoEvent ? "NoEvent" : "";
         }
 
         /// The card id, once the card was read.
@@ -240,16 +237,18 @@ class Host {
 
     /**
      * Load every guest class that `host_class` (a class index) may host, with its device adapter for `device_type`,
-     * when the session loads: a visit then needs no flash read and no load, which could fail at tap time. Each hosted
-     * class's engine takes its own arena.
+     * into `engine`, the JS engine of the host's own class, when the session loads: a visit then needs no flash read and
+     * no load, which could fail at tap time. They load before the host's own class, the order that needs least arena
+     * (tet/docs/guests.md#memory-and-timing).
      * @param run The run's tag on cards (`CardStore::run_tag`).
      * @param host This host's MAC, the device adapter's `host` argument.
      * @param setup The setup, kept by reference: its card rows give a provisioned card its class and values, beside
      * its game-wide values. None: every card gets this host's default.
-     * @throws std::runtime_error If a class's code disagrees with its card layout, or too many classes are hosted.
+     * @throws std::runtime_error If a class's code disagrees with its card layout.
      */
     Host(const PackageIndex& index, const PackageCode& code, std::size_t host_class, std::string_view device_type,
-         std::uint32_t run, DeviceId host, const tet::Setup* setup = nullptr, std::size_t arena = arena_bytes)
+         std::uint32_t run, DeviceId host, const std::shared_ptr<JsEngine>& engine,
+         const tet::Setup* setup = nullptr)
         : m_index(index), m_run(run), m_host(host),
           m_class(static_cast<std::uint32_t>(host_class)), m_setup(setup) {
         if (const auto provisions = index.classes[host_class].provisions)
@@ -261,13 +260,10 @@ class Host {
             if (!guest || !((guest->hosts >> host_class) & 1))
                 continue;
 
-            if (m_classes.size() == device_limits::hosted_classes)
-                throw std::runtime_error("host hosts too many guest classes");
-
             m_classes.push_back({.class_id = static_cast<std::uint32_t>(i + 1),
                                  .name = index.classes[i].name,
                                  .layout = *guest,
-                                 .game = load(index, code, i, *guest, index.adapter_range(i, device_type), arena)});
+                                 .game = load(index, code, i, *guest, index.adapter_range(i, device_type), engine)});
         }
     }
 
@@ -369,11 +365,12 @@ class Host {
     std::vector<Hosted> m_classes;
     std::optional<Leaving> m_guest; ///< The guest of the last committed visit, until it leaves.
 
-    /// Guest class `index`'s engine with `layout` on its cards.
+    /// Guest class `class_index` in `engine`, with `layout` on its cards.
     static std::unique_ptr<SessionGame> load(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
                                              const PackageIndex::Guest& layout,
-                                             const std::optional<PackageIndex::Range>& adapter, std::size_t arena) {
-        auto game = load_class<SessionGame>(index, code, class_index, adapter, arena);
+                                             const std::optional<PackageIndex::Range>& adapter,
+                                             const std::shared_ptr<JsEngine>& engine) {
+        auto game = load_class<SessionGame>(index, code, class_index, adapter, engine);
 
         if (game->state_bytes() > 4 * std::size_t{layout.state_pages} ||
             4 * std::size_t{layout.state_pages} > game->state_bytes() + 3)
@@ -564,6 +561,8 @@ class Host {
             if (call)
                 call = game.first_arm(*call, next.state, time.game, guest.reads, turn.values,
                                       [&](const SessionGame::Call& arm) { return holds(guest, arm); });
+        } catch (const HardError&) {
+            throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
             refused = true;
         }

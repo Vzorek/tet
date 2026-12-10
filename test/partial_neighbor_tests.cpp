@@ -49,10 +49,11 @@ enum Word : std::size_t { Best, Charge, Docked, Drawn, Station, Undocked, Ward, 
 /// Away leave_charger's.
 enum Event : std::uint32_t { Draw = 1, Arrive, Return, Home, Depart, Away, Survey, Watch };
 
-/// Owners 3 to 5 play chargers.
+/// Owners 3 to 5 play chargers, and those whose low 32 bits are so.
 struct Setup final : partial::StateCarrier::Directory {
     bool has(std::uint64_t mac) const override {
-        return mac >= 3 && mac <= 5;
+        const auto low = static_cast<std::uint32_t>(mac);
+        return low >= 3 && low <= 5;
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
@@ -109,9 +110,9 @@ struct Resident {
 
     /// A frame of charger `from` at signal strength `rssi`, naming its warden if it has one; `changed` gives it a new
     /// sequence, as a change of its state would, else it repeats its last one, as its periodic advertisement does.
-    void hear(std::uint32_t from, std::uint32_t is_open, std::uint32_t its_level, std::int8_t rssi, std::uint64_t now,
+    void hear(bricks::tet::DeviceId from, std::uint32_t is_open, std::uint32_t its_level, std::int8_t rssi, std::uint64_t now,
               bool changed = false, bricks::tet::DeviceId its_warden = 0) {
-        auto& sequence = sequences.at(from);
+        auto& sequence = sequences.at(from % 6);
         sequence += changed || sequence == 0;
         partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
         frame.advertise(beacon(static_cast<std::uint8_t>(its_level), static_cast<std::uint8_t>(is_open), its_warden));
@@ -196,6 +197,19 @@ void nearest() {
     require(table.find(3)->visit == visit, "still the same visit");
     table.hear(3, 1, 2, values, std::int8_t{-33}, 1800);
     require(table.find(3)->visit != visit, "a neighbor heard after leaving enters again");
+}
+
+/// A neighbor's whole 6-byte id, not its low 32 bits, reaches the event of its leaving.
+void leaving_names_the_whole_id(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
+    constexpr bricks::tet::DeviceId wide = 0x0200'0000'0003;
+    esp_partition_t flash(32 * 4096);
+    Resident r(load, flash, true);
+
+    r.hear(wide, 1, 10, -32, 1500);
+    r.meet(1500);
+    r.meet(6000);
+    require(r[Undocked] == 1 && r.last_event() == std::pair{std::uint32_t{Depart}, bytes({{wide, 6}})},
+            "onLeave has the neighbor's whole id");
 }
 
 /// A charger near and open enters the dock binding; it leaves when not heard for the leave time, when it closes or when
@@ -465,6 +479,7 @@ int main(int argc, char** argv) {
     };
 
     entering_and_leaving(load);
+    leaving_names_the_whole_id(load);
     bindings(load);
     device_ids(load);
     lower_id_owns([&] {

@@ -2,6 +2,8 @@ import ts from "typescript";
 import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
 import {
+  callbackEffects,
+  callbackWrites,
   located, operationPredicates, ruleArms, type RuleArm, type Action, type Capture, type GameModel, type Operand, type Operation, type Predicate,
   type RootTimelineEvent, type RootRequest, type Target,
 } from "./game-model.js";
@@ -48,11 +50,13 @@ export interface ScopedOperationVerification {
  */
 export interface ScopedTimelineEventVerification {
   timelineEvent: string;
-  /** Declared `once`: unproven is an error (GAME1012), otherwise a timeline warning (GAME1015). */
+  /** Declared `once`: unproven is an error, or by JS callbacks alone a warning (GAME1012); otherwise a timeline warning (GAME1015). */
   declaredOnce: boolean;
   /** The root events and request rules that emit it. */
   emitters: string[];
   once: VerificationResult;
+  /** The root inputs whose JS callbacks alone keep it from being proven. */
+  callbacks?: string[];
 }
 
 /** A root field's properties over every root input, for the author's information. */
@@ -211,8 +215,11 @@ class Space {
   readonly fields: Record<string, FieldSort> = {};
   readonly domain: Expr[] = [];
   readonly elision: Expr[] = [];
-  /** Variables that grow in the monotonicity order; every other one is held fixed. */
+  /** Variables that grow in the monotonicity order; every other one is held fixed but the free ones. */
   readonly growing = new Set<string>();
+  /** What a JS callback does: unconstrained, in the order too, since it may read any state. */
+  readonly free = new Set<string>();
+  private havocs = 0;
 
   int(name: string, min: number, max: number, elision: readonly [number, number], growing = false): Expr {
     if (this.fields[name]) throw new Unsupported(`Duplicate model variable ${name}`);
@@ -223,6 +230,28 @@ class Space {
     if (growing) this.growing.add(name);
     return value;
   }
+
+  /**
+   * A fresh value a JS callback chooses (tet/docs/callback-handlers.md#what-a-callback-gives-up); `fixed`: from what the
+   * event recorded alone, so the same whatever the state.
+   */
+  havoc(sort: FieldSort, fixed = false): Expr {
+    const name = `h${this.havocs++}`;
+    this.fields[name] = sort;
+    if (!fixed) this.free.add(name);
+    return field(name);
+  }
+}
+
+/** Whether an input runs a JS callback, as an action or a guard. */
+const runsCallback = (input: Input) => input.apply.some(item => item.kind === "callback") ||
+  (input.reconcile ?? []).flat().some(item => item.kind === "callback") || input.predicates.some(item => item?.source === "callback");
+/** A counterexample through a callback's chosen values need not be one the callback can produce. */
+function callbackSafe(result: VerificationResult, callback: boolean): VerificationResult {
+  return callback && result.status === "disproven" ? {
+    status: "unknown", reason: "A JS callback is not verified: a counterexample may use values it never produces",
+    candidateCounterexample: result.counterexample,
+  } : result;
 }
 
 /** The class's scalar state; info fields are immutable, so they never grow. */
@@ -365,8 +394,14 @@ function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr
  * of a game with a full root) an LVar threshold is unsupported.
  */
 function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[], values: Map<string, Expr>,
-  state: readonly Expr[], lvars?: Lvars): Expr {
+  state: readonly Expr[], lvars?: Lvars, space?: Space): Expr {
   return and(...predicates.map(predicate => {
+    // A callback guard is any truth value; without a space for it (a replayed event's model) it is unsupported.
+    if (predicate?.source === "callback") {
+      if (!space) throw new Unsupported("A JS callback guard is not verified");
+      const { parts } = game.callbacks![predicate.code - 1];
+      return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical", "info"].includes(part)));
+    }
     if (predicate?.source === "time") {
       const time = values.get("time");
       if (!time) throw new Unsupported("A timer on an event that records no game time");
@@ -431,7 +466,7 @@ type Output = { key: string; holds: Expr };
  * Contributions, requests and timeline events change no modeled field; what they send is collected in `outputs`.
  */
 function actionsOf(game: GameModel, items: readonly Action[], values: Map<string, Expr>, initial: readonly Expr[], catalog: Catalog,
-  reserve: Reserve = { out: [], in: [] }) {
+  reserve: Reserve = { out: [], in: [] }, space?: Space) {
   const state = [...initial];
   const valid: Expr[] = [];
   const outputs: Output[] = [];
@@ -441,6 +476,20 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
     outputs.push({ key, holds: and(...args.map((arg, index) => bounded(operand(arg, initial, values), ...ranges[index]))) });
   };
   for (const item of items) {
+    // A JS callback may set each field of the state it names to any value (the final bounds check keeps it in range);
+    // without a space for it (a replayed event's model, where two runs would share the values) it is unsupported
+    // (tet/docs/callback-handlers.md#what-a-callback-gives-up).
+    if (item.kind === "callback") {
+      if (!space) throw new Unsupported("A JS callback is not verified");
+      for (const [index, field] of game.fields.entries()) {
+        if (field.section !== "info" && !field.name.includes("__") && callbackWrites(game, [item], field.scope)) state[index] = space.havoc("int");
+      }
+      // Its api sets only the due times it names. What it sends is within its declared bounds by construction.
+      for (const effect of callbackEffects(game, [item])) {
+        if (effect.kind === "schedule" || effect.kind === "cancel") state[effect.code - 1] = space.havoc("int");
+      }
+      continue;
+    }
     if (item.kind === "contribute") {
       const target = game.targets[item.code - 1];
       if (!target) throw new Unsupported("Unknown contribution target");
@@ -704,20 +753,25 @@ async function verifySingleWriter(game: GameModel, input: Input, result: ScopedO
   // A reaction's guard reads no LVar: a timeline event's replay records no read, so one is unsupported.
   const lvars = input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
   const values = captureVars(game, input, space, "a", catalog);
-  const guard = guardOf(game, input.predicates, values, state, lvars);
-  const apply = actionsOf(game, input.apply, values, state, catalog, reserve);
+  const guard = guardOf(game, input.predicates, values, state, lvars, space);
+  const apply = actionsOf(game, input.apply, values, state, catalog, reserve, space);
 
   const domain = and(...space.domain);
   const after = and(...game.fields.map((item, index) => bounded(apply.state[index], item.min ?? 0, item.max ?? wordMax)));
   withinBudget([domain, guard, apply.valid, after]);
-  const order = and(scope(domain, "left"), scope(domain, "right"), ...Object.keys(space.fields).map(name =>
-    bin(space.growing.has(name) ? "le" : "eq", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" })));
+  const order = and(scope(domain, "left"), scope(domain, "right"), ...Object.keys(space.fields).filter(name => !space.free.has(name))
+    .map(name => bin(space.growing.has(name) ? "le" : "eq", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" })));
   result.predicateMonotonicity = await verify({ model: { fields: space.fields, invariant: domain, order, transitions: {} },
     property: "predicate-monotonicity", predicate: guard }, options);
   result.invariantPreservation = await implies(space, and(domain, guard, apply.valid), after, options);
   result.predicateAlwaysTrue = await implies(space, domain, guard, options);
   result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
     ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
+  // What a callback chose is any value, so a counterexample through it is not one (tet/docs/callback-handlers.md).
+  const callback = runsCallback(input);
+  for (const key of ["predicateMonotonicity", "invariantPreservation", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
+    result[key] = callbackSafe(result[key], callback);
+  }
 }
 
 /**
@@ -738,12 +792,13 @@ async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, c
       const values = captureVars(game, input, space, "a", catalog);
       const lvars = replayed || input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
       // A merge runs without the guard; dropping the guard there only widens the premise.
-      const guard = index === 0 ? guardOf(game, input.predicates, values, state, lvars) : yes;
-      const actions = actionsOf(game, items, values, state, catalog, reserve);
+      const guard = index === 0 ? guardOf(game, input.predicates, values, state, lvars, space) : yes;
+      const actions = actionsOf(game, items, values, state, catalog, reserve, space);
       for (const key of keys) {
         const holds = actions.outputs.filter(item => item.key === key).map(item => item.holds);
         if (!holds.length) continue;
-        const result = label(await implies(space, and(...space.domain, guard, actions.valid), and(...holds), options),
+        const proved = await implies(space, and(...space.domain, guard, actions.valid), and(...holds), options);
+        const result = label(callbackSafe(proved, runsCallback(input)),
           `${input.located} sends ${key} outside its declared range`);
         if (results.get(key)?.status !== "disproven") results.set(key, combine([results.get(key) ?? proven, result]));
       }
@@ -853,9 +908,9 @@ type Fires = (index: number, lowered: { guard: Expr; valid: Expr; state: readonl
 async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates: readonly number[], fires: Fires,
   catalog: Catalog, options: VerificationOptions, what: string): Promise<VerificationResult> {
   const results: VerificationResult[] = [];
-  const lower = (index: number, values: Map<string, Expr>, state: readonly Expr[], lvars: Lvars) => {
-    const guard = guardOf(game, inputs[index].predicates, values, state, lvars);
-    const actions = actionsOf(game, inputs[index].apply, values, state, catalog);
+  const lower = (space: Space, index: number, values: Map<string, Expr>, state: readonly Expr[], lvars: Lvars) => {
+    const guard = guardOf(game, inputs[index].predicates, values, state, lvars, space);
+    const actions = actionsOf(game, inputs[index].apply, values, state, catalog, undefined, space);
     return { guard, valid: actions.valid, state: actions.state };
   };
   try {
@@ -863,12 +918,12 @@ async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates:
       const space = new Space();
       const state = stateVars(game, space);
       const now = new Lvars(space, "l", game, catalog);
-      const fired = lower(first, captureVars(game, inputs[first], space, "a", catalog), state, now);
+      const fired = lower(space, first, captureVars(game, inputs[first], space, "a", catalog), state, now);
       const later = new Lvars(space, "m", game, catalog);
       const again = candidates.map(next =>
-        fires(next, lower(next, captureVars(game, inputs[next], space, `b${next}_`, catalog), fired.state, later), fired.state));
+        fires(next, lower(space, next, captureVars(game, inputs[next], space, `b${next}_`, catalog), fired.state, later), fired.state));
       const premise = and(fires(first, fired, state), later.grows(now));
-      const result = await implies(space, and(...space.domain, premise), not(or(...again)), options);
+      const result = await implies(space, and(...space.domain, premise), not(or(...again)), options).then(item => callbackSafe(item, candidates.some(next => runsCallback(inputs[next]))));
       results.push(label(result, `after ${inputs[first].located} ${what}, a later root input can ${what} again`));
       if (result.status !== "proven") return combine(results);
     }
@@ -876,16 +931,17 @@ async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates:
       const space = new Space();
       const state = stateVars(game, space);
       const now = new Lvars(space, "l", game, catalog);
-      const step = lower(index, captureVars(game, input, space, "a", catalog), state, now);
+      const step = lower(space, index, captureVars(game, input, space, "a", catalog), state, now);
       const later = new Lvars(space, "m", game, catalog);
       const reopened = candidates.map(next => {
         const values = captureVars(game, inputs[next], space, `b${next}_`, catalog);
-        return and(not(fires(next, lower(next, values, state, later), state)),
-          fires(next, lower(next, values, step.state, later), step.state));
+        return and(not(fires(next, lower(space, next, values, state, later), state)),
+          fires(next, lower(space, next, values, step.state, later), step.state));
       });
       const quiet = candidates.includes(index) ? not(fires(index, step, state)) : yes;
       const premise = and(step.guard, step.valid, quiet, later.grows(now));
-      const result = await implies(space, and(...space.domain, premise), not(or(...reopened)), options);
+      const result = await implies(space, and(...space.domain, premise), not(or(...reopened)), options)
+        .then(item => callbackSafe(item, [index, ...candidates].some(next => runsCallback(inputs[next]))));
       results.push(label(result, `${input.located} can make a root input ${what} again after it no longer could`));
       if (result.status !== "proven") return combine(results);
     }
@@ -902,27 +958,37 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
   const timelineEvents: ScopedTimelineEventVerification[] = [];
   for (const note of catalog.timelineEvents.values()) {
     const emitters = inputs.flatMap((input, index) =>
-      input.apply.some(item => item.kind === "push" && item.code === note.code) ? [index] : []);
+      input.apply.some(item => item.kind === "push" && item.code === note.code) ||
+      callbackEffects(game, input.apply).some(effect => effect.kind === "push" && effect.code === note.code) ? [index] : []);
     const once = emitters.length === 0 ? proven : await atMostOnce(game, inputs, emitters,
       (_, lowered) => and(lowered.guard, lowered.valid), catalog, options, `emit "${note.name}"`);
+    // A callback may be all that is in the way; the other inputs may still break it by themselves.
+    const callbacks = once.status === "unknown" ? inputs.filter(runsCallback) : [];
+    const rest = inputs.filter(input => !callbacks.includes(input));
+    const without = callbacks.length ? await atMostOnce(game, rest, emitters.flatMap(index => rest.includes(inputs[index]) ? [rest.indexOf(inputs[index])] : []),
+      (_, lowered) => and(lowered.guard, lowered.valid), catalog, options, `emit "${note.name}"`) : once;
     timelineEvents.push({ timelineEvent: note.name, declaredOnce: note.once, emitters: emitters.map(index => inputs[index].name),
-      once: seedSafe(once, random) });
+      once: seedSafe(without.status === "disproven" ? without : once, random),
+      ...(callbacks.length && without.status === "proven" ? { callbacks: callbacks.map(input => input.name) } : {}) });
   }
   const fields: ScopedRootFieldReport[] = [];
   for (const [code, item] of game.fields.entries()) {
     // Info is immutable; a scheduled event's hidden due time is the build's, not the author's.
     if (item.section !== "state" || item.name.includes("__")) continue;
-    const writers = inputs.flatMap((input, index) => input.apply.some(action => action.code === code + 1 &&
-      ["set", "add", "subtract", "subtractClamped", "addClamped", "schedule"].includes(action.kind)) ? [index] : []);
+    // A JS callback may write any field of the state it names.
+    const writers = inputs.flatMap((input, index) => callbackWrites(game, input.apply, item.scope) || input.apply.some(action =>
+      action.code === code + 1 && ["set", "add", "subtract", "subtractClamped", "addClamped", "schedule"].includes(action.kind))
+      ? [index] : []);
     let neverDecreases: VerificationResult = proven;
     try {
       for (const index of writers) {
         const space = new Space();
         const state = stateVars(game, space);
         const values = captureVars(game, inputs[index], space, "a", catalog);
-        const guard = guardOf(game, inputs[index].predicates, values, state, new Lvars(space, "l", game, catalog));
-        const actions = actionsOf(game, inputs[index].apply, values, state, catalog);
-        const result = await implies(space, and(...space.domain, guard, actions.valid), bin("ge", actions.state[code], state[code]), options);
+        const guard = guardOf(game, inputs[index].predicates, values, state, new Lvars(space, "l", game, catalog), space);
+        const actions = actionsOf(game, inputs[index].apply, values, state, catalog, undefined, space);
+        const result = callbackSafe(await implies(space, and(...space.domain, guard, actions.valid),
+          bin("ge", actions.state[code], state[code]), options), runsCallback(inputs[index]));
         neverDecreases = label(result, `${inputs[index].located} lowers ${item.name}`);
         if (result.status !== "proven") break;
       }
@@ -966,17 +1032,18 @@ export function applyScopedVerification(game: GameModel, results: ScopedOperatio
   }
 }
 
-/** A `once` timeline event the verifier did not prove is an error at its declaration (GAME1012). */
+/** A `once` timeline event the verifier did not prove is an error at its declaration, or by JS callbacks alone a warning (GAME1012). */
 export function applyRootVerification(game: GameModel, root: ScopedRootVerification | undefined, diagnostics: ts.Diagnostic[]): void {
   for (const result of root?.timelineEvents ?? []) {
     if (!result.declaredOnce || result.once.status === "proven") continue;
     const node = game.package?.timelineEvents?.find(item => item.name === result.timelineEvent)?.sourceNode;
     const detail = result.once.status === "disproven"
       ? `it is disproven: ${result.once.counterexample.check}. Counterexample: ${JSON.stringify(result.once.counterexample.states)}`
-      : `it is unverified: ${result.once.reason}`;
+      : result.callbacks ? `that is not verified: the root class's JS callbacks (${result.callbacks.join(", ")}) may push it any number of times, ` +
+        "or change what its guard reads" : `it is unverified: ${result.once.reason}`;
     diagnostics.push({
       file: node?.getSourceFile(), start: node?.getStart(), length: node?.getWidth(), source: "GAME",
-      category: ts.DiagnosticCategory.Error, code: onceCode,
+      category: result.callbacks ? ts.DiagnosticCategory.Warning : ts.DiagnosticCategory.Error, code: onceCode,
       messageText: `Timeline event "${result.timelineEvent}" is declared once, but ${detail}`,
     });
   }

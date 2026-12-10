@@ -308,6 +308,21 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/widths
         DEPENDS game_build ${game_build_sources} ../ts/games/widths/tsconfig.json
         VERBATIM)
+    # The callbacks example: JS callbacks as actions and guards, with library code (tet/docs/callback-handlers.md).
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/callbacks/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/callbacks/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/callbacks
+        DEPENDS game_build ${game_build_sources} ../ts/games/callbacks/tsconfig.json
+        VERBATIM)
+    # The same on the partial-root runtime, with the callbacks' whole api.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-callbacks/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/partial-callbacks/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/partial-callbacks
+        DEPENDS game_build ${game_build_sources} ../ts/games/partial-callbacks/tsconfig.json
+            ../ts/games/partial-callbacks/game.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
@@ -320,7 +335,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin
-        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/widths/package.bin)
+        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
+        ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
     target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
@@ -328,11 +344,13 @@ if (TET_BUILD_RUNTIME_TESTS)
 
     # The partial-root runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)
+    add_dependencies(partial_js_tests bayou_js_packages)
     target_link_libraries(partial_js_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_js_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
+    add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex
+        ${BAYOU_JS_DIR})
 
     # A device's own play in games with a partial root (Outbox, its records, LocalPlay on the device journal) on the same golden package.
     add_executable(partial_local_tests partial_local_tests.cpp)
@@ -565,6 +583,29 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_definitions(flag_race_schwi_tests PRIVATE TET_SCHWI_NS3)
         add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 2 adapted)
         set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
+
+        # The shared-state measurements (tet/docs/research/2026-12-09-shared-state-measurements/README.md): minutes
+        # each, so only `ctest -C Measurements` runs them; run_all.sh there runs them with the seeds the doc reports.
+        add_executable(shared_state_measurements shared_state_measurements.cpp)
+        target_include_directories(shared_state_measurements PRIVATE
+            ../../disnet/include ../../disnet/test ../../utility/include)
+        target_link_libraries(shared_state_measurements PRIVATE tet_runtime schwi schwi_ns3)
+        if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(shared_state_measurements PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        foreach (experiment sizes size channel gossip reconnect flood)
+            add_test(NAME shared_state_${experiment} CONFIGURATIONS Measurements
+                COMMAND shared_state_measurements ${experiment} 1 2 3)
+            set_tests_properties(shared_state_${experiment} PROPERTIES TIMEOUT 7200 LABELS measurements)
+        endforeach()
+        add_test(NAME flag_race_crowd_ns3 CONFIGURATIONS Measurements
+            COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} crowd --ns3 50 100)
+        add_test(NAME flag_race_clock CONFIGURATIONS Measurements
+            COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} clock)
+        add_test(NAME flag_race_clock_ns3 CONFIGURATIONS Measurements
+            COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} clock --ns3)
+        set_tests_properties(flag_race_crowd_ns3 flag_race_clock flag_race_clock_ns3
+            PROPERTIES TIMEOUT 7200 LABELS measurements)
     endif()
 
     # The same, on a second chronicler::Journal: the device journal and the partial-root runtime need only the concept.

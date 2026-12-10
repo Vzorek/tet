@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Script, runInNewContext } from "node:vm";
+import { adapterGame as gameOf } from "../analysis/adapter-core.js";
 import { probeAdapter } from "../analysis/adapter-bundle.js";
 import { es5Violations } from "../analysis/adapter-core.js";
 import { buildGame, type BuildResult } from "../analysis/game-build.js";
@@ -246,12 +247,12 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
     runInNewContext(code, { __mjaculusModules: { "tet-bayou": {
       adapter(callback: typeof input) { input = callback; },
       renderer(callback: typeof render) { render = callback; },
-      read(index: number) { return state[index]; },
+      game: (text: string) => gameOf(text, { read: index => state[index], gameTime: () => 0 }),
     } } });
     // Arrays come from the vm realm; compare their elements.
     assert.deepEqual(Array.from(input("score:4")), [2, 4]);
     assert.deepEqual(Array.from(input("find")), [1]);
-    assert.deepEqual(Array.from(input("other")), []);
+    assert.equal(input("other"), undefined);
     assert.equal(render(true), "paused blue  42");
   });
 });
@@ -313,7 +314,7 @@ test("the probe accepts exactly one `adapter` and one `renderer`", () => {
   const binding = `__mjaculusModules["tet-bayou"]`;
   assert.equal(probeAdapter(`${binding}.renderer(function () {}); ${binding}.adapter(function () {});`), undefined);
   assert.match(probeAdapter(`${binding}.adapter(function () {});`) ?? "", /it called adapter\./);
-  assert.match(probeAdapter(`${binding}.adapter(1); ${binding}.renderer(function () {});`) ?? "", /adapter without a function/);
+  assert.match(probeAdapter(`${binding}.adapter(1); ${binding}.renderer(function () {});`) ?? "", /must return input and render functions/);
   assert.match(probeAdapter(`throw new Error("boom")`) ?? "", /loading failed: boom/);
   assert.match(probeAdapter(`for (;;) {}`, 50) ?? "", /loading failed/);
 });

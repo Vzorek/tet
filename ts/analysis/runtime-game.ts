@@ -1,5 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
-import { containerActions, operationPredicates, ruleArms, type GameModel, type Action, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
+import { callbackEffects, statePartNames, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -10,15 +10,10 @@ import { containerActions, operationPredicates, ruleArms, type GameModel, type A
 export function runtimeGameSource(game: GameModel): string {
   const reactions = game.reactions ?? [];
   const timelineEvents = game.package?.timelineEvents ?? [];
-  const clamps = addsClamped([...ruleActions(game), ...game.operations.flatMap(item => item.reconcile)]);
   const lines = [
     '// Generated executable Bayou game. State and transaction validation remain native.',
     '(function(api) {',
-    // Untimed games keep their former bytes; only timers need the recorded game time.
-    `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
-      clamps ? ", addClamped: api.addClamped" : ""}${
-      game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed) ? ", eventTime: api.eventTime" : ""}${
-      ids(game)} };`,
+    '  var n = api;',
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
   ];
   // A full root keeps monotonic fields in its stable ledger, not in the state: they have no place in the layout.
@@ -66,16 +61,17 @@ export function runtimeGameSource(game: GameModel): string {
   for (const { kind, type, min, max, count } of messageLayouts(game, [])) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
   }
-  lines.push('  api.install(function(event, phase) {', '    switch (event) {');
+  lines.push(...bitFunction(game), ...callbackScope(game));
+  lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
   for (const [index, operation] of game.operations.entries()) {
     lines.push(`    case ${index + 1}:`);
     const guards = operationPredicates(game, operation).filter(p => p.source !== "target");
     lines.push('      if (phase === 0) {');
-    lines.push(`        return ${guards.map(bayouGuard).join(' && ') || 'true'};`, '      }');
+    lines.push(`        return ${guards.map(item => bayouGuard(item, game)).join(' && ') || 'true'};`, '      }');
     lines.push('      if (phase === 1) {');
-    for (const action of operation.apply) lines.push(`        ${statement(action)}`);
+    for (const action of operation.apply) lines.push(`        ${statement(action, game)}`);
     lines.push('      } else {');
-    for (const action of operation.reconcile) lines.push(`        ${statement(action)}`);
+    for (const action of operation.reconcile) lines.push(`        ${statement(action, game)}`);
     branch(operation.reconcileArms ?? []);
     lines.push('      }', '      return true;');
   }
@@ -83,20 +79,20 @@ export function runtimeGameSource(game: GameModel): string {
     lines.push(`    case ${game.operations.length + index + 1}:`);
     const guards = reaction.predicates.map(code => game.predicates[code - 1]);
     lines.push('      if (phase === 0) return true;');
-    lines.push(`      if (${guards.map(bayouGuard).join(' && ') || 'true'}) {`);
-    for (const action of reaction.apply) lines.push(`        ${statement(action)}`);
+    lines.push(`      if (${guards.map(item => bayouGuard(item, game)).join(' && ') || 'true'}) {`);
+    for (const action of reaction.apply) lines.push(`        ${statement(action, game)}`);
     branch(reaction.arms ?? []);
     lines.push('      }', '      return true;');
   }
-  lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
+  lines.push('    default: return false;', '    }', installEnd(game, false), '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
 
   /** A branched action: the first arm whose guard holds, before any of it runs; none changes nothing. */
   function branch(arms: readonly RuleArm[]): void {
     for (const [index, arm] of arms.entries()) {
       const guards = arm.predicates.map(code => game.predicates[code - 1]);
-      lines.push(`        ${index ? "else " : ""}if (${guards.map(bayouGuard).join(" && ") || "true"}) {`);
-      for (const action of arm.apply) lines.push(`          ${statement(action)}`);
+      lines.push(`        ${index ? "else " : ""}if (${guards.map(item => bayouGuard(item, game)).join(" && ") || "true"}) {`);
+      for (const action of arm.apply) lines.push(`          ${statement(action, game)}`);
       lines.push("        }");
     }
   }
@@ -116,10 +112,10 @@ export function runtimeGameSource(game: GameModel): string {
 const eventNumberCapture = 0xffff;
 
 /** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
-function bayouGuard(predicate: Predicate): string {
+function bayouGuard(predicate: Predicate, game: GameModel): string {
   return predicate.source === "atMost" || predicate.source === "capture" || predicate.source === "captureAtMost" ||
     predicate.source === "absent" || predicate.source === "heard" || predicate.source === "equal" ||
-    predicate.source === "differs" || predicate.source === "container" ? partialGuard(predicate) : guard(predicate);
+    predicate.source === "differs" || predicate.source === "container" ? partialGuard(predicate, game) : guard(predicate, game);
 }
 
 /**
@@ -139,19 +135,6 @@ function placed(layout: Layout, index: number): readonly [number, number] {
   return [entry.width, entry.offset];
 }
 
-/**
- * The id exports a class's logic uses, `self` and `counterpart`, so that other logic keeps its bytes
- * (tet/docs/state-layout.md#device-ids-as-values).
- */
-function ids(game: GameModel): string {
-  const operands = [...game.predicates, ...ruleActions(game)];
-  // A bit test is written once, as `n.bit`, which keeps the routing truck's many arms small in its package.
-  const bits = game.predicates.some(item => item.test === "inBits" || item.test === "notInBits");
-  return `${operands.some(item => item.self) ? ", self: api.self" : ""}${
-    operands.some(item => item.counterpart) ? ", counterpart: api.counterpart" : ""}${
-    bits ? ", bit: function (v, m) { return v < 32 && ((m >>> v) & 1) === 1; }" : ""}`;
-}
-
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
 const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
 
@@ -163,8 +146,10 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
 export function ownComponents(game: GameModel): number[] {
   const contributed = new Set([...ruleActions(game).filter(item => item.kind === "contribute").map(item => item.code),
     ...game.operations.flatMap(operation => operation.contribution ? [operation.contribution.code] : [])]);
+  // A JS callback's api may contribute to any of them (tet/docs/callback-handlers.md), so its class holds every component.
+  const callbacks = ruleActions(game).some(item => item.kind === "callback" && game.callbacks![item.code - 1].api);
   return game.targets.flatMap((target, index) =>
-    contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
+    callbacks || contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
 }
 
 /**
@@ -201,22 +186,20 @@ export function targetSlots(target: Target): number {
  * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
  * declares and any class may send.
  */
-export function partialGameSource(game: GameModel, requests: readonly RootRequest[]): string {
+/**
+ * `fullRoot`: the class is of a game with a full root, where its callbacks contribute to no LVar from the root class
+ * (`rootClass`) or from a reaction, as its DSL actions may not (game-compiler.ts `fullRootConstruct`).
+ */
+export function partialGameSource(game: GameModel, requests: readonly RootRequest[], fullRoot = false, rootClass = false): string {
   const timelineEvents = game.package?.timelineEvents ?? [];
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
-  const timed = game.operations.some(operation => operation.timed) || reactions.some(reaction => reaction.timed);
   const parts = game.transactions ?? [];
-  // Only a class that starts transactions has `start`, so that other classes' logic keeps its bytes.
-  const starts = parts.some(part => part.role === "initiator");
-  const clamps = addsClamped(ruleActions(game));
   const containers = game.containers ?? [];
   const lines = [
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
-    `  var n = { read: api.read, capture: api.capture, set: api.set, add: api.add, subtract: api.subtract, subtractClamped: api.subtractClamped${
-      clamps ? ", addClamped: api.addClamped" : ""}${timed ? ", eventTime: api.eventTime" : ""}, contribute: api.contribute, lvar: api.lvar, request: api.request, pushTimelineEvent: api.pushTimelineEvent${
-      starts ? ", start: api.start" : ""}${ids(game)} };`,
+    '  var n = api;',
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
   ];
   const layout = layoutOf(game, true);
@@ -265,13 +248,13 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"] }[] = [];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number }[] = [];
   const guardsOf = (rule: RuleArm) => rule.predicates.map(index => game.predicates[index - 1]);
   /** A rule's handler entry, the last registered; a branched one's arms are handler codes after every entry's. */
-  const branched: { entry: number; arms: RuleArm[] }[] = [];
-  const addRule = (rule: RuleArm & { arms?: RuleArm[] }) => {
-    entries.push({ guards: guardsOf(rule), apply: rule.apply });
-    if (rule.arms) branched.push({ entry: entries.length, arms: rule.arms });
+  const branched: { entry: number; arms: RuleArm[]; mode: number }[] = [];
+  const addRule = (rule: RuleArm & { arms?: RuleArm[] }, mode = 0) => {
+    entries.push({ guards: guardsOf(rule), apply: rule.apply, mode });
+    if (rule.arms) branched.push({ entry: entries.length, arms: rule.arms, mode });
   };
   for (const operation of game.operations) {
     const entry = entries.length + 1;
@@ -298,36 +281,38 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push(`  api.on(${entry}, ${reaction.timelineEvent});`);
     define(entry, [...timelineEvents.find(item => item.code === reaction.timelineEvent)!.data, ...reaction.physical ?? []],
       !!reaction.timed);
-    addRule(reaction);
+    addRule(reaction, fullRoot ? noLvarMode : 0);
   }
   for (const rule of transactionRules(game)) {
     const entry = entries.length + 1;
     lines.push(`  api.${rule.kind}(${entry}, ${rule.code});`);
     define(entry, rule.captures, false);
-    addRule(rule);
+    addRule(rule, transactionMode);
   }
 
-  for (const { entry, arms } of branched) {
+  for (const { entry, arms, mode } of branched) {
     lines.push(`  api.arm(${entry}, ${entries.length + 1}, ${arms.length});`);
-    entries.push(...arms.map(arm => ({ guards: guardsOf(arm), apply: arm.apply })));
+    entries.push(...arms.map(arm => ({ guards: guardsOf(arm), apply: arm.apply, mode })));
   }
 
   for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
   }
 
-  lines.push('  api.install(function(event, phase) {', '    switch (event) {');
+  lines.push(...bitFunction(game), ...callbackScope(game));
+  lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
   for (const [index, entry] of entries.entries()) {
     lines.push(`    case ${index + 1}:`);
-    lines.push(`      if (phase === 0) return ${entry.guards.map(partialGuard).join(' && ') || 'true'};`);
-    for (const action of entry.apply) lines.push(`      ${partialStatement(action)}`);
+    const mode = entry.mode ?? 0;
+    lines.push(`      if (phase === 0) return ${entry.guards.map(item => partialGuard(item, game, mode)).join(' && ') || 'true'};`);
+    for (const action of entry.apply) lines.push(`      ${partialStatement(action, game, mode)}`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order.
     if (entry.start) {
       lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(operand).join(", ")}]);`);
     }
     lines.push('      return true;');
   }
-  lines.push('    default: return false;', '    }', '  });', '})(__mjaculusModules["tet-bayou"]);', '');
+  lines.push('    default: return false;', '    }', installEnd(game, !(fullRoot && rootClass), true), '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
 }
 
@@ -340,8 +325,9 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
 export function messageLayouts(game: GameModel, requests: readonly RootRequest[]):
   { kind: 0 | 1; type: number; min: number; max: number; count: number }[] {
   const actions = ruleActions(game);
+  const sends = callbackEffects(game, actions).filter(item => item.kind === "send");
   const timelineEvents = game.package?.timelineEvents ?? [];
-  const sent = [...new Set(actions.filter(item => item.kind === "send").map(item => item.code))];
+  const sent = [...new Set([...actions.filter(item => item.kind === "send"), ...sends].map(item => item.code))];
   const groups = (kind: 0 | 1, type: number, data: readonly Capture[]) => data.length
     ? data.map(({ min, max, count }) => ({ kind, type, min, max, count }))
     : [{ kind, type, min: 0, max: 0, count: 0 }];
@@ -359,7 +345,7 @@ function slotOperand(slot: Operand | undefined): string {
   return slot ? operand(slot) : "0";
 }
 
-function partialGuard(predicate: Predicate): string {
+function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
   switch (predicate.source) {
     case "atMost": return `n.read(${predicate.code - 1}) <= ${operand(predicate)}`;
     case "capture": return `n.capture(${predicate.code}, 0) >= ${operand(predicate)}`;
@@ -377,11 +363,11 @@ function partialGuard(predicate: Predicate): string {
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
       : predicate.test === "inBits" || predicate.test === "notInBits" ? bitTest(predicate)
       : `${containerRead(predicate.code, predicate.index)} ${comparisons[predicate.test as keyof typeof comparisons]} ${operand(predicate)}`;
-    default: return guard(predicate);
+    default: return guard(predicate, game, mode);
   }
 }
 
-function partialStatement(action: Action): string {
+function partialStatement(action: Action, game: GameModel, mode = 0): string {
   const data = () => `[${(action.args ?? []).map(operand).join(", ")}]`;
   switch (action.kind) {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
@@ -391,11 +377,12 @@ function partialStatement(action: Action): string {
     case "append": return `n.set(${action.code - 1}, ${operand(action)}, 0);`;
     case "pop": case "clear": return `n.set(${action.code - 1}, 0, ${action.kind === "pop" ? 1 : 2});`;
     case "put": return `n.set(${action.code - 1}, ${operand(action)}, 3, ${action.index});`;
-    default: return statement(action);
+    default: return statement(action, game, mode);
   }
 }
 
-function guard(predicate: Predicate): string {
+function guard(predicate: Predicate, game: GameModel, mode = 0): string {
+  if (predicate.source === "callback") return callbackCall(game, predicate.code, mode | guardMode);
   if (predicate.source === "time") return `n.eventTime() >= ${operand(predicate)}`;
   // Due: a time is pending and the event's recorded game time has reached it.
   if (predicate.source === "due") return `n.read(${predicate.code - 1}) >= 1 && n.eventTime() >= n.read(${predicate.code - 1})`;
@@ -404,10 +391,16 @@ function guard(predicate: Predicate): string {
 
 const comparisons = { has: "", atLeast: ">=", atMost: "<=", is: "===", isNot: "!==" } as const;
 
+/** The function of a bit test, written once, which keeps the routing truck's many arms small in its package. */
+function bitFunction(game: GameModel): string[] {
+  return game.predicates.some(item => item.test === "inBits" || item.test === "notInBits")
+    ? ["  function bit(v, m) { return v < 32 && ((m >>> v) & 1) === 1; }"] : [];
+}
+
 /** Whether bit `element` of the operand is 1 (`inBits`) or 0; no bit from 32 up is 1. */
 function bitTest(predicate: Predicate): string {
   const element = containerRead(predicate.code, predicate.index);
-  const set = `n.bit(${element}, ${operand(predicate)})`;
+  const set = `bit(${element}, ${operand(predicate)})`;
   return predicate.test === "inBits" ? set : `!${set}`;
 }
 
@@ -425,15 +418,104 @@ function operand(item: Operand): string {
   return String(item.value);
 }
 
-/** Only logic that adds with a clamp has `addClamped`, so that other logic keeps its bytes. */
-function addsClamped(actions: readonly Action[]): boolean {
-  return actions.some(action => action.kind === "addClamped");
+/**
+ * The JS callbacks (tet/docs/callback-handlers.md), each called with the parts of the class's state and of the
+ * event it names.
+ */
+function callbackCall(game: GameModel, code: number, mode = 0): string {
+  const callback = game.callbacks![code - 1];
+  return `__call(${mode | (callback.root ? rootMode : 0)}, ${code - 1}, ${callback.slot})`;
 }
 
-function statement(action: Action): string {
+/**
+ * What a callback may not write where it runs, as `__call`'s mode: a transaction's rules write no global field,
+ * a guard writes nothing, and a reaction under a full root contributes to no LVar (`fullRootConstruct`).
+ * `rootMode`: the root runs it, which records the LVars it reads.
+ */
+const transactionMode = 1, guardMode = 2, noLvarMode = 4, rootMode = 8;
+
+/** What a member of a callback's state is, as the bits below its index; a number field has none (`JsGame::callback_load`). */
+const memberKinds = { truth: 1, lvar: 2, container: 4, count: 8 } as const;
+
+/**
+ * A class's callbacks, bundled, in a scope where the built-ins that differ between devices are undefined and `Math` has
+ * no `random`; then `__call`, which calls one with the argument the runtime makes it, and has the runtime write back
+ * what it changed (`JsGame::callback_load`, `callback_store`). Without callbacks, nothing.
+ */
+function callbackScope(game: GameModel): string[] {
+  if (!game.callbacks?.length) return [];
+  return [
+    '  // JS callbacks (tet/docs/callback-handlers.md).',
+    '  var __cb = (function (Math, Date, performance, globalThis, Function) {',
+    '    var list = [];',
+    '    function __tetRegister(f) { list.push(f); }',
+    ...game.callbackCode!.trimEnd().split("\n").map(line => line ? `    ${line}` : line),
+    '    return list;',
+    // Math, with `random` hidden: inheriting the members costs no memory, where copying them took 1.8 KiB.
+    '  })((function (o) { o.random = undefined; return o; })(Object.create(Math)));',
+    // A guard's result is a boolean.
+    '  function __call(mode, callback, i) {',
+    '    var o = n.load(mode, callback), r = __cb[i](o);',
+    '    n.store(o, mode, callback);',
+    `    return mode & ${guardMode} ? !!r : r;`,
+    '  }',
+  ];
+}
+
+/**
+ * The end of `api.install`, with what the runtime needs to know of the class's callbacks, as text: `JsGame::m_callbacks`
+ * has its format. Text, because a structure made by the logic would take several times the memory of a device's engine.
+ */
+function installEnd(game: GameModel, lvarWrites: boolean, lvarReads = false): string {
+  const callbacks = game.callbacks ?? [];
+  if (!callbacks.length) return "  });";
+  const lines: (string | number)[][] = [];
+  const own = new Set(ownComponents(game));
+  for (const part of statePartNames) {
+    if (!callbacks.some(item => item.parts.includes(part))) continue;
+    const members: (string | number)[] = [];
+    for (const [index, field] of game.fields.entries()) {
+      // A scheduled event's due time is the runtime's, not the author's.
+      if (field.name.includes("__") || (field.section === "info" ? "info" : field.scope) !== part) continue;
+      members.push(field.name, index * memberKinds.count + (field.codecKind === "flag" ? memberKinds.truth : 0));
+    }
+    // The class's own LVars, where a callback may contribute. One every device shares is the api's: on a device its value
+    // is not recorded, so a callback that read it would not replay alike. A game with a full root keeps its LVars in the
+    // stable ledger, which none reaches.
+    for (const [index, target] of game.targets.entries()) {
+      if (!lvarWrites || target.scope !== part || !own.has(index)) continue;
+      members.push(target.name, index * memberKinds.count + memberKinds.lvar + (target.kind === "flag" ? memberKinds.truth : 0));
+    }
+    if (part === "local") for (const [index, container] of (game.containers ?? []).entries()) {
+      members.push(container.name, index * memberKinds.count + memberKinds.container);
+    }
+    lines.push(["m", part, ...members]);
+  }
+  const shared = game.targets.flatMap((target, index) => lvarReads && target.scope === "environment"
+    ? [target.name, index, Number(lvarWrites)] : []);
+  if (shared.length) lines.push(["s", ...shared]);
+  // Each distinct list of what an api may do once, as many callbacks may do the same.
+  const effects = callbacks.map(item => item.api ? tableLine(["e", ...item.effects!.flatMap(effectWords)]) : "");
+  const lists = [...new Set(effects.filter(Boolean))];
+  const table = [...lines.map(tableLine), ...lists.map(list => list === "e" ? "e\t" : list), ...callbacks.map((item, index) => tableLine(["c",
+    item.parts.filter(part => part !== "api").join(","), effects[index] ? lists.indexOf(effects[index]) : "-",
+    ...item.captures.flatMap(capture => [capture.name, capture.code, capture.count, Number(!!capture.list)])]))];
+  return `  }, ${JSON.stringify(table.join("\n"))});`;
+}
+
+/** An effect of a callback: what, its name and code, a start's neighbor, then its data's shape. A cancel is its schedule. */
+function effectWords(effect: CallbackEffect): (string | number)[] {
+  if (effect.kind === "cancel") return [];
+  if (!("data" in effect)) return [effect.kind, effect.name, effect.code - 1, 0, 0];
+  return [effect.kind, effect.name, effect.code, effect.kind === "start" ? effect.owner : 0, effect.data.length,
+    ...effect.data.flatMap(item => [item.name, item.min, item.max, item.count, Number(!!item.list)])];
+}
+
+function statement(action: Action, game: GameModel, mode = 0): string {
+  if (action.kind === "callback") return `${callbackCall(game, action.code, mode)};`;
   // The runtime's add fails the action past u32, so a schedule beyond the clock never takes effect.
   if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${operand(action)});`;
-  if (containerActions.includes(action.kind)) return partialStatement(action);
+  if (containerActions.includes(action.kind)) return partialStatement(action, game, mode);
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 

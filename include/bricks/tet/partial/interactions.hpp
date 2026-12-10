@@ -176,7 +176,7 @@ class Interactions {
         for (std::size_t t = 0; t < m_triggers.size(); ++t) {
             const auto& trigger = m_triggers[t];
             auto& members = m_members[t];
-            std::vector<std::uint32_t> left;
+            std::vector<DeviceId> left;
 
             // Leaving: no longer in the binding, or entered again since (the table dropped it, or it left unnoticed).
             std::erase_if(members, [&](Member& member) {

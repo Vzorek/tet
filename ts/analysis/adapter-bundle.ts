@@ -4,7 +4,7 @@ import { dirname, extname, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import type ts from "typescript";
 import {
-  bundleAdapters as bundleWith, probeVerdict, shim, synchronousOnly, type AdapterBundleOptions, type AdapterEntry,
+  adapterGame, bundleAdapters as bundleWith, probeVerdict, shim, synchronousOnly, type AdapterBundleOptions, type AdapterEntry,
   type AdapterTables, type BundledAdapter,
 } from "./adapter-core.js";
 
@@ -61,8 +61,9 @@ async function bundle(
 /** Runs the bundle once against a recording stub in a Node vm context, with a time limit (`probeVerdict`). */
 export function probeAdapter(code: string, timeoutMs = 1000): string | undefined {
   const calls: string[] = [];
-  const binding = new Proxy({}, {
+  const binding: any = new Proxy({}, {
     get: (_, name) => (...args: unknown[]) => {
+      if (name === "game") return adapterGame(String(args[0]), binding);
       calls.push(String(name));
       if ((name === "adapter" || name === "renderer" || name === "poller") && typeof args[0] !== "function") {
         calls.push(`${String(name)} without a function`);

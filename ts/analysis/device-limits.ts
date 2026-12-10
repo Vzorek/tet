@@ -43,6 +43,9 @@ export const deviceLimits = {
   initiatorBytes: 15,
 } as const;
 
+/** The engine's memory for a class's logic and its adapter (`JsGame::arena_bytes`), and for the guest classes it hosts. */
+export const arenaBytes = 24 * 1024;
+
 export interface DeviceLimitProblem {
   /** The declaration to report at, when the build knows it. */
   node?: ts.Node;

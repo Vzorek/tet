@@ -5,7 +5,7 @@ import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
 import {
-  InvalidDefinition, containerActions, ruleArms, type Action, type AdapterDeclaration, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type Target,
@@ -83,6 +83,13 @@ export const frameSizeCode = 1013;
 export const reconciliationCode = 1016;
 /** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (tet/docs/guests.md). */
 export const leaveReadCode = 1018;
+/**
+ * A JS callback (tet/docs/callback-handlers.md): an error where one cannot be bundled or uses what a callback may not,
+ * and a warning on each handler that runs one, which the checker does not verify.
+ */
+export const callbackCode = 1019;
+/** What the build says of a function given where a JS callback goes. */
+export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
 const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
@@ -101,6 +108,7 @@ type Where = Expr | Call | ts.Node | undefined;
 export function readDeviceClasses(
   definition: Definition, diagnostics: ts.Diagnostic[], readOptions: DeviceClassOptions = {},
 ): GameModel[] | undefined {
+  const definition_ = definition;
   const isClass = (value: unknown) => !!callIn(value, "DeviceClass");
   const exportsClasses = (value: unknown) =>
     !!callIn(value, "definePackage") || (Array.isArray(value) ? value : [value]).some(isClass);
@@ -298,7 +306,17 @@ export function readDeviceClasses(
   }
 
   /** What an encounter's callback returned, its action, located at the callback's body. */
-  const returnedOf = (call: Call): Expr => ({ value: call.returned, at: { call, path: [{ arg: 1 }, { body: true }] } });
+  const returnedOf = (call: Call): Expr => callIn(call.args[1], "run") ? argOf(call, 1)!
+    : { value: call.returned, at: { call, path: [{ arg: 1 }, { body: true }] } };
+
+  /** The function of `run(fn)`, a JS callback (tet/docs/callback-handlers.md); an unwrapped function is refused. */
+  function callbackOf(input: Expr): Expr | undefined {
+    const call = callIn(input.value, "run");
+    if (typeof input.value === "function" || (call && (call.args.length !== 1 || typeof call.args[0] !== "function"))) {
+      fail(input, wrapCallback, callbackCode);
+    }
+    return call && argOf(call, 0);
+  }
 
   /**
    * A class's `enter` or `leave` for one neighbor binding, `cls.onEnter(other, (self, other) => action)`:
@@ -312,11 +330,13 @@ export function readDeviceClasses(
   function registerEncounter(call: Call, encounter: "enter" | "leave", events: Map<string, Call>): void {
     const method = encounter === "enter" ? "onEnter" : "onLeave";
     if (call.args.length !== 2) {
-      fail(call, `${method} takes the class it meets and a callback: cls.${method}(other, (self, other) => action).`);
+      fail(call, `${method} takes the class it meets and what it does: cls.${method}(other, (self, other) => action), or run(...).`);
     }
     const target = encounterTarget(argOf(call, 0)!, method);
     const owner = call.owner as object;
-    if (typeof call.args[1] !== "function") fail(argOf(call, 1), `Give ${method} a callback (self, other) => action that returns the action.`);
+    if (typeof call.args[1] !== "function" && !callIn(call.args[1], "run")) {
+      fail(argOf(call, 1), `Give ${method} a function (self, other) => action that returns the action, or a JS callback, run(...).`);
+    }
     const className = literalOf(argOf(callOf(target.cls)!, 0));
     const shown = typeof className === "string" ? className : "neighbor";
     const prefix = identifier(call, `${encounter}_${shown}`, "event name");
@@ -380,8 +400,9 @@ export function readDeviceClasses(
    * or `match` arm is its index and its action's arms, so an arm whose action holds no arm does not hold either, and
    * the next is tried; anything else is one arm of itself.
    */
-  function arms(input: Expr, active = new Set<unknown>()): Arm[] {
+  function arms(input: Expr, active = new Set<unknown>(), step = false): Arm[] {
     const value = input.value;
+    if (step) refuseStep(input);
     if (active.has(value)) fail(input, "An action cannot contain itself.");
     const inner = new Set(active);
     if (typeof value === "object" && value !== null) inner.add(value);
@@ -399,7 +420,7 @@ export function readDeviceClasses(
       const steps = itemsOf(input) ?? argsOf(call!);
       result = [{ path: [], conditions: [], actions: [], choices: [] }];
       for (const child of steps) {
-        const step = arms(child, inner);
+        const step = arms(child, inner, true);
         // Beside other steps, one that may hold no arm does nothing then.
         if (steps.length > 1 && step.every(arm => arm.conditions.length)) {
           step.push({ path: ["_"], conditions: [], actions: [], choices: [] });
@@ -425,16 +446,25 @@ export function readDeviceClasses(
         const condition: Condition[] = refOf(test.value)?.kind === "any" ? []
           : [subject ? { node: argument, subject, value: spelled } : { node: spelled }];
         const choice: Choice = { call, index, node: test.at === spelled.at ? argument : spelled };
-        return arms(action, inner).map(arm => ({ path: [index, ...arm.path], conditions: [...condition, ...arm.conditions],
+        return arms(action, inner, step).map(arm => ({ path: [index, ...arm.path], conditions: [...condition, ...arm.conditions],
           actions: arm.actions, choices: [choice, ...arm.choices] }));
       });
     } else if (call) {
+      callbackOf(input);
       result = [{ path: [], conditions: [], actions: [input], choices: [] }];
     } else {
-      fail(input, "An action must be a static field action, an array or sequence of actions, guards or match.");
+      callbackOf(input);
+      fail(input, "An action must be a static field action, an array or sequence of actions, guards or match, or a JS callback, run(...)."
+        + (value === undefined ? " This is undefined: an encounter's function returns its action." : ""));
     }
     if (result.length > maxEntries) fail(input, `An action has at most ${maxEntries} arms.`);
     return result;
+  }
+
+  /** Refuses a JS callback as a step of a sequence. */
+  function refuseStep(input: Expr): void {
+    if (!callIn(input.value, "run") && typeof input.value !== "function") return;
+    fail(input, "A JS callback is no action: it cannot be in a sequence. Do the other steps in the callback.", callbackCode);
   }
 
   // `const won = root.timelineEvent(...)`, `const claim = root.request(...)`, and `player.on(won, ...)`.
@@ -473,7 +503,7 @@ export function readDeviceClasses(
   }
   const stray = unusedRecords(definition.trace, exported.exports.default);
   if (stray) {
-    fail(stray, `This ${actionKinds.has(stray.kind) ? "action" : "predicate"} is not part of any event, reaction, transaction ` +
+    fail(stray, `This ${stray.kind === "run" ? "JS callback" : actionKinds.has(stray.kind) ? "action" : "predicate"} is not part of any event, reaction, transaction ` +
       "or invariant: the definition made it, and nothing it declares uses it.");
   }
   for (const call of definition.trace.statements) {
@@ -1328,6 +1358,8 @@ export function readDeviceClasses(
       neighbor?: { present: boolean };
       /** A neighbor binding: whether `value` stands for the bound neighbor (`neighborBinding`). */
       subject?: (value: unknown) => boolean;
+      /** Records every value a JS callback may read of the binding's neighbor. */
+      readAll?: (at: Expr) => void;
     };
     /** The binding's capture named by `ref`, if it is one of the binding's. */
     const ownCapture = (captures: Binding | undefined, ref: Ref | undefined) => ref?.kind === "capture" && captures &&
@@ -1470,8 +1502,13 @@ export function readDeviceClasses(
         if (ref.kind === "classId" && byClass && ref.cls === boundDefinition) return owner;
         const value = ref.kind === "neighborValue" && callOf(ref.binding) === call ||
           ref.kind === "field" && byClass && ref.cls === boundDefinition && ref.section === "state";
-        if (!value) return;
-        const name = (ref as { name: string }).name;
+        return value ? read((ref as { name: string }).name, at) : undefined;
+      };
+      captures.readAll = at => {
+        if (encounter === "leave") return;
+        for (const field of bound.fields) if (field.section === "state" && field.scope === "neighborhood") read(field.name, at);
+      };
+      const read = (name: string, at: Expr): CaptureSlot => {
         // Out of reach, the neighbor has no values to read.
         if (encounter === "leave") {
           fail(at, `onLeave sees only the neighbor's id: read "${name}" in onEnter, or record the id.`, leaveReadCode);
@@ -1718,11 +1755,124 @@ export function readDeviceClasses(
       return { value: 0, capture: slot.descriptor.code, element: 0 };
     }
 
-    function flatten<T>(input: Expr, read: (call: Call) => T, limit: number): T[] {
+    // JS callbacks (tet/docs/callback-handlers.md). A guard callback stands among the guards as a call of kind "callback",
+    // which only `predicates` reads.
+    const callbackGuards = new Map<Call, Expr>();
+    function callbackGuard(expression: Expr): Call {
+      const call = { kind: "callback", args: [expression.value], owner: undefined, site: new Error() } as unknown as Call;
+      callbackGuards.set(call, expression);
+      return call;
+    }
+    /**
+     * The parts of its argument a JS callback names (tet/docs/callback-handlers.md#the-parts-of-a-callback): they are
+     * all it gets, so they are read from its signature, never from its body.
+     */
+    function callbackParts(node: ts.SignatureDeclaration, expression: Expr): CallbackPart[] {
+      const parameters = node.parameters.filter(item => !(ts.isIdentifier(item.name) && item.name.text === "this"));
+      const [parameter] = parameters;
+      if (!parameter) return [];
+      const names = ts.isObjectBindingPattern(parameter.name) && parameters.length === 1 ? parameter.name.elements.map(item => {
+        const name = item.propertyName ?? item.name;
+        return !item.dotDotDotToken && ts.isIdentifier(name) ? name.text : undefined;
+      }) : [undefined];
+      const unknown = names.find(name => !callbackPartNames.some(part => part === name));
+      if (names.length && names.some(name => !callbackPartNames.some(part => part === name))) {
+        fail(expression, `A JS callback names the parts it takes, as ({ local, inputs }) => …: ${
+          unknown ? `"${unknown}" is none` : parameters.length > 1 ? "it has another parameter" : "its parameter must list them in braces"}. They are ${callbackPartNames.join(", ")}.`, callbackCode);
+      }
+      return callbackPartNames.filter(part => names.includes(part));
+    }
+    /** Records one use of a JS callback, with the captures of its parts; its 1-based code in `game.callbacks`. */
+    function useCallback(expression: Expr, captures: Binding | undefined, role: Callback["role"], context: Context,
+      allowed: { starts?: boolean; physical?: boolean } = {}): number {
+      const node = callbackNode(expression);
+      const parts = callbackParts(node, expression);
+      const api = parts.includes("api");
+      const effects = api && role === "action" ? apiEffects(captures, context, !!allowed.starts) : [];
+      // What a part may hold is recorded with the event: the build does not read which of it the callback uses.
+      if (parts.includes("neighbor")) {
+        if (!captures?.neighbor) fail(expression, "This handler binds no neighbor: its callback has no `neighbor`.", callbackCode);
+        captures.readAll?.(expression);
+      }
+      if (parts.includes("physical")) {
+        if (!captures || !(allowed.physical ?? (context === "event" || context === "reaction"))) {
+          fail(expression, "This handler reads no physical state: its callback has no `physical`.", callbackCode);
+        }
+        for (const [index, field] of (game.physical ?? []).entries()) {
+          extra(captures, `physical.${field.name}`, { min: field.min, max: field.max, observe: { kind: "physical", code: index } });
+        }
+      }
+      const used = [...captures?.slots ?? []].filter(([name]) => !name.includes("__")).flatMap(([slotName, slot]) => {
+        const part = slotName.startsWith("physical.") ? "physical" : captures!.neighbor ? "neighbor" : "inputs";
+        const name = part === "physical" ? slotName : `${part}.${slotName}`;
+        return parts.includes(part)
+          ? [{ name, code: slot.descriptor.code, count: slot.descriptor.count, ...slot.list ? { list: true } : {} }] : [];
+      });
+      let enclosing: Record<string, unknown> | undefined;
+      try {
+        enclosing = definition_.closure(expression.value)?.read();
+      } catch (error) {
+        fail(expression, `This JS callback's enclosing values cannot be read: ${(error as Error).message}.`, callbackCode);
+      }
+      (game.callbacks ??= []).push({ node, role, parts, topLevel: definition_.topLevel, captures: used, ...enclosing && Object.keys(enclosing).length ? { enclosing } : {},
+        ...api ? { api, effects } : {}, ...onRoot(context) ? { root: true } : {} });
+      return game.callbacks.length;
+    }
+    function callbackAction(expression: Expr, captures: Binding | undefined, context: Context,
+      allowed?: { starts?: boolean; physical?: boolean }): Action {
+      return { code: useCallback(expression, captures, "action", context, allowed), kind: "callback", value: 0 };
+    }
+    /**
+     * What the `api` a callback gets may do where it runs (tet/docs/callback-handlers.md#the-api): all the DSL could do
+     * there. A callback that does not name it gets none, so its event records no game time for it.
+     */
+    function apiEffects(captures: Binding | undefined, context: Context, starts: boolean): CallbackEffect[] {
+      const effects: CallbackEffect[] = [];
+      if (onRoot(context)) {
+        effects.push(...timelineEvents.map(({ timelineEvent: { name, code, data } }) => ({ kind: "push" as const, name, code, data })));
+      } else if (context !== "transaction") {
+        // Only a package with a partial root declares requests.
+        effects.push(...requests.map(({ name, code, captures: data }) => ({ kind: "send" as const, name, code, data })));
+      }
+      const owner = captures?.neighbor && captures.slots.get("id")?.descriptor;
+      if (context === "event" && starts && owner) {
+        effects.push(...transactions.filter(tx => tx.initiator === definition &&
+          games.find(item => item.definition === tx.responder)!.game.classInfo!.code - 1 === owner.observe!.code)
+          .map(({ name, code, data }) => ({ kind: "start" as const, name, code, data, owner: owner.code })));
+      }
+      if (context !== "rule" && context !== "transaction") {
+        for (const [name, code] of dueFields) {
+          scheduled.add(name);
+          effects.push({ kind: "schedule", name, code }, { kind: "cancel", name, code });
+        }
+      }
+      return effects;
+    }
+    /** Whether a callback among actions or guards takes an `api`, which gives it the event's game time. */
+    function usesApi(actions: readonly Action[], predicateCodes: readonly number[]): boolean {
+      return [...actions.filter(item => item.kind === "callback").map(item => item.code),
+        ...predicateCodes.map(code => game.predicates[code - 1]).filter(item => item.source === "callback").map(item => item.code)]
+        .some(code => game.callbacks![code - 1].api);
+    }
+    /** The callback's function in the source. */
+    function callbackNode(expression: Expr): ts.SignatureDeclaration {
+      const node = definition_.closure(expression.value)?.node as ts.FunctionLikeDeclaration | undefined;
+      if (!node) {
+        fail(expression, "The build cannot find this JS callback's function: write it as an arrow function or a `function`, " +
+          "not a method, in the game's own sources.", callbackCode);
+      }
+      if (node.asteriskToken || node.modifiers?.some(item => item.kind === ts.SyntaxKind.AsyncKeyword)) {
+        fail(expression, "A JS callback runs at once: it is neither async nor a generator.", callbackCode);
+      }
+      return node;
+    }
+
+    /** An action's steps in order: `read` reads each DSL action, `callback` the JS callback given instead. */
+    function flatten<T>(input: Expr, read: (call: Call) => T, limit: number, callback: (expression: Expr) => T): T[] {
       const active = new Set<unknown>();
       const memo = new Map<unknown, T[]>();
 
-      function visit(expression: Expr): T[] {
+      function visit(expression: Expr, root = false): T[] {
         const value = expression.value;
         const cached = memo.get(value);
         if (cached) return cached;
@@ -1737,10 +1887,12 @@ export function readDeviceClasses(
             result.push(...visit(child));
             if (result.length > limit) fail(expression, `This action supports at most ${limit} updates.`);
           }
-        } else if (call) {
-          result.push(read(call));
         } else {
-          fail(expression, "An action must be a static field action, action array, or sequence.");
+          if (!root) refuseStep(expression);
+          const given = callbackOf(expression);
+          if (given) result.push(callback(given));
+          else if (call) result.push(read(call));
+          else fail(expression, "An action must be a static field action, action array or sequence, or a JS callback, run(...).");
         }
         if (object) {
           active.delete(value);
@@ -1749,7 +1901,7 @@ export function readDeviceClasses(
         return result;
       }
 
-      return visit(input);
+      return visit(input, true);
     }
 
     /** A guard: a predicate call, or a `match` arm's test that its subject equals its value. */
@@ -1768,13 +1920,17 @@ export function readDeviceClasses(
         if (activeGuards.has(value)) fail(expression, "A predicate conjunction cannot contain itself.");
         if (typeof value === "object" && value !== null) activeGuards.add(value);
         const call = callIn(value);
-        if (call?.kind === "all") {
+        const given = callbackOf(expression);
+        if (given) {
+          guards.push(callbackGuard(given));
+          if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
+        } else if (call?.kind === "all") {
           if (!call.args.length) fail(call, "A predicate conjunction requires at least one dependency.");
           for (const child of argsOf(call)) visit(child);
         } else {
           if (!call || !guardKinds.includes(call.kind)) {
             fail(call ?? expression, "An event dependency must be a field atLeast or atMost predicate, a recorded read or LVar " +
-              "threshold, heardWithin, present, absent, elapsed, due, or an all conjunction.");
+              "threshold, heardWithin, present, absent, elapsed, due, a JS callback in run(), or an all conjunction.");
           }
           guards.push(call);
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
@@ -1795,17 +1951,18 @@ export function readDeviceClasses(
      * `read` checks each arm's actions, one rule's as a whole.
      */
     function ruleOf(action: Expr | undefined, guards: readonly Guard[], captures: Binding, context: Context, prefix: string,
-      read: (actions: Action[]) => Action[] = actions => actions): RuleArm & { arms?: RuleArm[] } {
-      const own = predicates(guards, captures, context, prefix);
+      read: (actions: Action[]) => Action[] = actions => actions, allowed?: { physical?: boolean }): RuleArm & { arms?: RuleArm[] } {
+      const own = predicates(guards, captures, context, prefix, undefined, allowed);
       const found = action ? arms(action) : [];
       const lower = (items: readonly Expr[]) => {
-        const lowered = items.flatMap(item => flatten(item, call => readAction(call, captures, context), maxElements));
+        const lowered = items.flatMap(item => flatten(item, call => readAction(call, captures, context), maxElements,
+          callback => callbackAction(callback, captures, context, allowed)));
         if (lowered.length > maxElements) fail(action, `This action supports at most ${maxElements} updates.`);
         return read(lowered);
       };
       if (!found.some(arm => arm.choices.length)) return { predicates: own, apply: lower(found.flatMap(arm => arm.actions)) };
       return { predicates: own, apply: [], arms: found.map((arm, index) =>
-        ({ predicates: predicates(armGuards(arm), captures, context, `${prefix}Arm${index + 1}`), apply: lower(arm.actions) })) };
+        ({ predicates: predicates(armGuards(arm), captures, context, `${prefix}Arm${index + 1}`, undefined, allowed), apply: lower(arm.actions) })) };
     }
 
     // The LVar target, and slot for a KeyedCounter, an LVar threshold tests.
@@ -1820,6 +1977,7 @@ export function readDeviceClasses(
 
     function predicates(
       guards: readonly Guard[], captures: Binding | undefined, context: Context, prefix: string, due?: number,
+      allowed?: { physical?: boolean },
     ): number[] {
       return guards.flatMap((item, index) => {
         const name = `${prefix}${guards.length > 1 ? index + 1 : ""}`;
@@ -1849,6 +2007,8 @@ export function readDeviceClasses(
           return [push({ source: "capture", ...test }), push({ source: "captureAtMost", ...test })];
         }
         const guard = item;
+        const callback = callbackGuards.get(guard);
+        if (callback) return push({ source: "callback", code: useCallback(callback, captures, "predicate", context, allowed), value: 0 });
         const kind = guard.kind;
         // A physical value, or one of the neighbor an encounter meets, is fixed in the record, so an upper bound holds
         // as firmly as a lower one and both together are equality.
@@ -2119,8 +2279,8 @@ export function readDeviceClasses(
 
     // A stable event: one Flag raise or GCounter add of a literal, unguarded; it lowers to a contribution.
     function stableContribution(action: Expr): { code: number; value: number } | undefined {
-      const calls = flatten(action, call => call, maxElements);
-      if (calls.length !== 1) return;
+      const calls = flatten(action, call => call, maxElements, () => undefined);
+      if (calls.length !== 1 || !calls[0]) return;
       const [call] = calls;
       const kind = call.kind;
       if (kind === "FlagField.raise") return { code: contributionCode(call, "flag"), value: 1 };
@@ -2194,8 +2354,8 @@ export function readDeviceClasses(
       const event = events.get(name)!;
       const { captures: capturesNode, action, merge, encounter, tick: tickNode, arm } = shapes.get(name)!;
       // An arm acts with the actions on its path, in order.
-      const actions = <T>(read: (call: Call) => T) => {
-        const items = (arm ? arm.actions : [action]).flatMap(item => flatten(item, read, maxElements));
+      const actions = <T>(read: (call: Call) => T, callback: (expression: Expr) => T) => {
+        const items = (arm ? arm.actions : [action]).flatMap(item => flatten(item, read, maxElements, callback));
         if (items.length > maxElements) fail(action, `This action supports at most ${maxElements} updates.`);
         return items;
       };
@@ -2206,7 +2366,7 @@ export function readDeviceClasses(
       }
       // An onLeave sees only the neighbor's id, so it cannot trade with it.
       if (encounter === "leave") {
-        const start = actions(call => call).find(call => call.kind === "Transaction.start");
+        const start = actions(call => call, () => undefined).find(call => call?.kind === "Transaction.start");
         if (start) fail(start, "onLeave sees only the neighbor's id: start a transaction with it in onEnter.", leaveReadCode);
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
@@ -2244,7 +2404,8 @@ export function readDeviceClasses(
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due);
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
-      const authored = actions(call => readAction(call, captures, eventContext));
+      const authored = actions(call => readAction(call, captures, eventContext),
+        item => callbackAction(item, captures, eventContext, { starts: encounter !== "leave" }));
       if (authored.filter(item => item.kind === "push").length > 1) {
         fail(action, `Event "${name}" pushes at most one timeline event.`);
       }
@@ -2258,8 +2419,12 @@ export function readDeviceClasses(
         const bound = new Set([...captures.slots.values()].map(slot => slot.descriptor)
           .filter(item => item.observe?.kind === "neighbor" || item.observe?.kind === "neighborValue").map(item => item.code));
         const uses = (item: Operand | undefined) => item?.capture !== undefined && bound.has(item.capture);
-        if (authored.some(item => uses(item) || uses(item.slot) || item.args?.some(uses))) {
-          fail(action, `Event "${name}" acts on its bound neighbor: its guard must test present(n).`);
+        const acts = (item: Action) => item.kind === "callback" && (game.callbacks![item.code - 1].parts.includes("neighbor") ||
+          game.callbacks![item.code - 1].effects?.some(effect => effect.kind === "start"));
+        if (authored.some(item => acts(item) || uses(item) || uses(item.slot) || item.args?.some(uses))) {
+          fail(action, authored.some(item => acts(item) && !game.callbacks![item.code - 1].parts.includes("neighbor"))
+            ? `Event "${name}" has a callback whose api may start a transaction with its bound neighbor: its guard must test present(n).`
+            : `Event "${name}" acts on its bound neighbor: its guard must test present(n).`);
         }
       }
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
@@ -2273,7 +2438,8 @@ export function readDeviceClasses(
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(guardKind(guard))) ||
         [...apply, ...reconcile, ...mergeArms.flatMap(item => item.apply)].some(item => item.kind === "schedule") ||
         mergeArms.some(item => item.predicates.some(code => ["time", "heard"].includes(game.predicates[code - 1].source))) ||
-        starts.length > 0;
+        starts.length > 0 || usesApi([...apply, ...reconcile, ...mergeArms.flatMap(item => item.apply)],
+          [...predicateCodes, ...mergeArms.flatMap(item => item.predicates)]);
       const node = nodeOf(dependency ?? event);
       game.operations.push({
         name: labelOf(name), key: name, predicate: predicateCodes[0] ?? 0,
@@ -2330,9 +2496,10 @@ export function readDeviceClasses(
       const [, second, third] = argsOf(call);
       const guards = third ? readGuards(second) : [];
       const rule = ruleOf(third ?? second, guards, captures, "reaction", `${timelineEvent.name}Reaction`);
-      // It reads the game time its device records with the timeline event: to schedule from it, or test elapsed().
+      // It reads the game time its device records with the timeline event: to schedule from it, test elapsed(), or give
+      // it to a callback's api.
       const timed = ruleArms(rule).some(arm => arm.apply.some(item => item.kind === "schedule") ||
-        arm.predicates.some(code => game.predicates[code - 1].source === "time"));
+        arm.predicates.some(code => game.predicates[code - 1].source === "time") || usesApi(arm.apply, arm.predicates));
       const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
       (game.reactions ??= []).push({ timelineEvent: timelineEvent.code, ...rule, sourceNode: nodeOf(call),
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
@@ -2348,6 +2515,10 @@ export function readDeviceClasses(
           matches: ref => !!ref.data && callOf(ref.binding) === tx.call,
         };
         const args = input ? argsOf(input) : [];
+        // A lone callback could be either; taken for the action, a guard would accept everything.
+        if (label === "Respond" && args.length === 1 && callIn(args[0].value, "run")) {
+          fail(args[0], "respond with a JS callback takes a guard and an action: respond(guard, action), or respond(run(() => true), action).", callbackCode);
+        }
         const guardNode = args.length === 2 || (args.length === 1 && isPredicate(args[0])) ? args[0] : undefined;
         const actionNode = args.length === 2 ? args[1] : args.length === 1 && !guardNode ? args[0] : undefined;
         const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
@@ -2356,7 +2527,7 @@ export function readDeviceClasses(
             fail(input, "A transaction's rules write local fields only: a global write there is refused for now.");
           }
           return apply;
-        });
+        }, { physical });
         const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
         if (polled.length && !physical) fail(input, "onSettled and onFailed read no physical state: the outcome arrives by radio, not by an event.");
         return { ...lowered, ...(polled.length ? { physical: polled } : {}) };
@@ -2595,7 +2766,7 @@ type FieldRef = Extract<Ref, { kind: "field" }>;
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
   "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.push", "Request.send",
-  "DeviceClass.schedule", "DeviceClass.cancel", "Transaction.start", "sequence", "guards", "match"]);
+  "DeviceClass.schedule", "DeviceClass.cancel", "Transaction.start", "sequence", "guards", "match", "run"]);
 /** The kinds of the calls that make a predicate or an invariant. */
 const predicateKinds = new Set([...guardKinds, "all", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
   "conserved", "invariant"]);

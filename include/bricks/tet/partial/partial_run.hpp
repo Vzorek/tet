@@ -140,21 +140,21 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         for (const auto& type : index->classes)
             m_guests.push_back(type.guest.has_value());
 
+        const auto engine = std::make_shared<bayou::JsEngine>(Game::arena_bytes);
+
+        if (!m_resident.is_root)
+            load_host(*index, code, own->class_index, bayou::CardStore::run_tag(control.session, control.run), engine);
+
         m_game = bayou::load_class<Game>(*index, code, own->class_index,
-                                         index->adapter_range(own->class_index, m_resident.device_type),
-                                         Game::arena_bytes);
+                                         index->adapter_range(own->class_index, m_resident.device_type), engine);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
         if (m_full_root)
             open_publications(static_cast<std::uint32_t>(control.run), *index);
 
-        // A run that cannot open (a guest class that does not load, a journal it cannot replay) leaves no pointer to
-        // itself behind: its destructor does not run. `open_records` hands the journal one, `attach` the airtime.
+        // A run that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does not run. `open_records` hands the journal one, `attach` the airtime.
         try {
             open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
-
-            if (m_local)
-                open_host(*index, code, own->class_index, bayou::CardStore::run_tag(control.session, control.run));
         } catch (...) {
             if (m_local && m_full_root)
                 m_device.journal().use(nullptr);
@@ -742,10 +742,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_publications.open(std::move(traffic));
     }
 
-    /// The guest classes this device's class hosts, with their device adapters for its device type.
-    void open_host(const PackageIndex& index, const PackageCode& code, std::size_t own, std::uint32_t tag) {
-        auto host =
-            std::make_unique<bayou::Host>(index, code, own, m_resident.device_type, tag, m_resident.mac, &m_setup);
+    /// The guest classes this device's class hosts, with their device adapters for its device type, in its `engine`.
+    void load_host(const PackageIndex& index, const PackageCode& code, std::size_t own, std::uint32_t tag,
+                   const std::shared_ptr<bayou::JsEngine>& engine) {
+        auto host = std::make_unique<bayou::Host>(index, code, own, m_resident.device_type, tag, m_resident.mac, engine,
+                                                  &m_setup);
 
         if (!host->empty())
             m_host = std::move(host);

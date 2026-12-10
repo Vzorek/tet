@@ -26,6 +26,7 @@ enum class Error : std::uint8_t {
     Setup,       ///< This device's part cannot run in the setup.
     Package,     ///< The package or class cannot be loaded here.
     Memory,      ///< An allocation failed (`std::bad_alloc`): the game outgrew this device's memory.
+    Logic,       ///< The game's logic threw or ran past its time limit: every device running it would, alike.
     Internal,    ///< Anything else, ESP-IDF errors included.
 };
 
@@ -45,6 +46,8 @@ constexpr std::string_view name(Error error) {
         return "Package";
     case Error::Memory:
         return "Memory";
+    case Error::Logic:
+        return "Logic";
     case Error::Internal:
         break;
     }
@@ -88,9 +91,7 @@ constexpr std::string_view name(GuestType) {
 struct Guest {
     GuestType type = GuestType::Card;
     std::optional<DeviceId> id; ///< The card id, once the host has read the card.
-    std::string_view refused;        ///< Why the host refused it, as `name(CardStore::Status)`, or empty.
-    std::uint32_t class_index = 0;   ///< The card's class index, once the host has read the card.
-    std::vector<std::uint32_t> state{}; ///< The card's scalar fields after its visit, by index; empty if unread.
+    std::string_view refused;        ///< Why the host refused it, as `Host::Visit::refused`, or empty.
 
     bool operator==(const Guest&) const = default;
 };

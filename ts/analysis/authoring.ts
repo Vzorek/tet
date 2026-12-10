@@ -17,7 +17,7 @@ export interface Call {
   readonly owner?: unknown;
   /** Where it was called: the stack when it was made, mapped to the game's source by definition.ts. */
   readonly site: Error;
-  /** What an `onEnter` or `onLeave` callback returned when the build called it: the encounter's action. */
+  /** What an `onEnter` or `onLeave` callback returned when the build called it, or the `run(...)` given instead: the encounter's action. */
   returned?: unknown;
 }
 
@@ -307,7 +307,8 @@ export function createAuthoring(): Authoring {
 
   /**
    * `cls.onEnter(other, (self, other) => action)`: recorded, and its callback called once, when the definition has run
-   * (`runCallbacks`), its return kept as the encounter's action (tet/docs/neighborhood-interactions.md#encounters).
+   * (`runCallbacks`), its return kept as the encounter's action (tet/docs/neighborhood-interactions.md#encounters); a
+   * `run(...)` in its place is the action already.
    * `self` is this class, the second parameter this encounter's binding, so that its handles mean nothing in another
    * rule. An `onLeave`'s neighbor records its reads too, so that the reader refuses them (GAME1018) rather than the run
    * failing on them.
@@ -318,6 +319,7 @@ export function createAuthoring(): Authoring {
     const call = callOf(binding)!;
     bindNeighbor(binding);
     const callback = args[1];
+    if (callOf(callback)?.kind === "run") call.returned = callback;
     if (typeof callback === "function") callbacks.push({ call, run: () => callback(owner, binding) });
   }
 
@@ -325,7 +327,9 @@ export function createAuthoring(): Authoring {
   function bindNeighbor(binding: Record<string, unknown>): void {
     binding.id = handle({ kind: "capture", binding, name: "id" });
     binding.state = new Proxy({}, {
-      get: (_, name) => typeof name === "string" ? handle({ kind: "neighborValue", binding, name }, stale) : undefined,
+      // The call it belongs to marks it as no plain data, which a JS callback could take.
+      get: (_, name) => typeof name === "string" ? handle({ kind: "neighborValue", binding, name }, stale)
+        : name === callKey ? callOf(binding) : undefined,
     });
   }
 
@@ -372,7 +376,7 @@ export function createAuthoring(): Authoring {
     defineGameInfo,
     definePackage: declaration("definePackage"),
     object: (...args: unknown[]) => record("object", args, undefined, {}, { properties: args[0] }),
-    sequence: plainCall("sequence"), guards: plainCall("guards"), match: plainCall("match"), any: handle({ kind: "any" }),
+    run: plainCall("run"), sequence: plainCall("sequence"), guards: plainCall("guards"), match: plainCall("match"), any: handle({ kind: "any" }),
     all: plainCall("all"), elapsed: plainCall("elapsed"), due: plainCall("due"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),
     neighbor, present: plainCall("present"), absent: plainCall("absent"), transaction,

@@ -16,6 +16,8 @@ const libraries = Object.fromEntries(
   ]),
 );
 let ready: Promise<void> | undefined;
+// The devices' engine, which loads each class as a device would.
+let engine: Promise<any> | undefined;
 self.onmessage = async ({ data: { id, method, args } }) => {
   try {
     if (method !== "build") throw new Error("Unknown compiler request");
@@ -44,14 +46,21 @@ self.onmessage = async ({ data: { id, method, args } }) => {
       throw new Error(
         "game.build.json needs a name (letters, numbers, - or _) and a revision from 1 to 4294967295",
       );
+    engine ??= import(
+      /* @vite-ignore */ new URL("../wasm/tet_simulator.js", base).href
+    ).then((module) => module.default());
+    const loader = await engine;
     const result = await buildBrowserGame(files, {
       libraries,
+      loadLogic: (classes, arenaBytes) =>
+        loader.loadLogic(classes, arenaBytes),
       name: config.name,
       revision: config.revision,
     });
     self.postMessage({ id, result });
   } catch (error) {
     ready = undefined;
+    engine = undefined;
     self.postMessage({
       id,
       error: error instanceof Error ? error.message : String(error),

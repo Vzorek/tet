@@ -449,6 +449,8 @@ class FullRun final : public Run {
                         m_run.m_local->submit(*payload, m_run.m_device.time(time.now), time.game);
                         return;
                     }
+                } catch (const HardError&) {
+                    throw; // Its logic failed, not its poll.
                 } catch (const std::runtime_error&) {
                     // A failed poll: not made.
                 }
@@ -704,7 +706,7 @@ class FullRun final : public Run {
     /**
      * Class code for this run. A device loads its class's logic and its device adapter. The root loads logic for every
      * class another device may join with, a resident class but a singleton, and loads its own class again with its
-     * device adapter, if it has one, for its own part.
+     * device adapter, if it has one, for its own part. The guest classes a device hosts run in its own class's engine.
      */
     void load_games(const Session& session, const Register& control, const PackageIndex& index) {
         const auto code = m_library.package_code(session.game);
@@ -730,9 +732,20 @@ class FullRun final : public Run {
             return;
 
         const auto arena = m_resident.is_root ? m_services.memory.class_arena_bytes : bayou::SessionGame::arena_bytes;
+        const auto engine = std::make_shared<bayou::JsEngine>(arena);
+
+        if (!m_resident.is_root) {
+            auto host = std::make_unique<bayou::Host>(index, code, own->class_index, m_resident.device_type,
+                                                      bayou::CardStore::run_tag(control.session, control.run),
+                                                      m_resident.mac, engine, &*m_setup);
+
+            if (!host->empty())
+                m_host = std::move(host);
+        }
+
         m_game = bayou::load_class<bayou::SessionGame>(index, code, own->class_index,
                                                        index.adapter_range(own->class_index, m_resident.device_type),
-                                                       arena);
+                                                       engine);
     }
 
     /// The root commits and archives every history, and each device links its own to the root: their classes and what
@@ -742,8 +755,8 @@ class FullRun final : public Run {
         if (m_resident.is_root && !m_services.open_history)
             throw std::runtime_error("root requires a durable owner-history provider");
 
-        load_games(session, control, index);
         m_setup = setup;
+        load_games(session, control, index);
         m_keys = index.keys;
         m_package = session.game;
         m_discard = discard_paused(index);
@@ -915,12 +928,6 @@ class FullRun final : public Run {
         m_interactions->sensors = &m_sensors;
         m_interactions->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
         m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
-        auto host = std::make_unique<bayou::Host>(
-            index, m_library.package_code(m_package), own_class, m_resident.device_type,
-            bayou::CardStore::run_tag(control.session, control.run), m_resident.mac, &*m_setup);
-
-        if (!host->empty())
-            m_host = std::move(host);
     }
 
     /// Sets the device time of what the class reads next, a tick's reads with `ticking`.
@@ -974,6 +981,8 @@ class FullRun final : public Run {
                         m_local->submit(*payload, now, time.game);
                         break;
                     }
+                } catch (const HardError&) {
+                    throw; // Its logic failed, not its poll.
                 } catch (const std::runtime_error&) {
                 }
             }
@@ -1024,6 +1033,8 @@ class FullRun final : public Run {
 
                     payload = made;
                 }
+            } catch (const HardError&) {
+                throw; // Its logic failed, not its poll.
             } catch (const std::runtime_error&) {
                 // A failed poll: the firing waits for the next period.
             }

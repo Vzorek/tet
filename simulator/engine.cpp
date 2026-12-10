@@ -378,7 +378,7 @@ std::string Engine::read_frame() const {
                 if (word)
                     out << ',';
 
-                out << (*state)[word];
+                out << +(*state)[word];
             }
 
         out << "]}";

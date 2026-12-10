@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { adapterGame } from "../analysis/adapter-core.js";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
 import { runtimeGameSource } from "../analysis/runtime-game.js";
@@ -97,8 +98,7 @@ test("the timers example builds with timers, and its device adapter gets the dev
     runInNewContext(await readFile(join(output, "adapter-player-generic.js"), "utf8"), { __mjaculusModules: { "tet-bayou": {
       adapter(callback: typeof input) { input = callback; },
       renderer(callback: typeof render) { render = callback; },
-      read: () => 0,
-      gameTime: () => gameTime,
+      game: (text: string) => adapterGame(text, { read: () => 0, gameTime: () => gameTime }),
     } } });
     // The event translation function (the `adapter` export) returns only the event code and inputs; native code
     // appends the recorded time.

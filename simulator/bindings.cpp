@@ -1,8 +1,11 @@
 #include "engine.hpp"
+#include "bricks/tet/bayou/session.hpp"
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 using bricks::tet::simulator::DeviceConfig;
@@ -155,6 +158,30 @@ std::string inspect_package(const std::string& hex) {
 }
 } // namespace
 
+namespace {
+/// Loads classes, each `[logic, adapter]` with "" for no adapter, in one engine of `arena_bytes`, in order, as a device
+/// does its guests and then its own; the error, or "".
+std::string load_logic(const val& classes, std::uint32_t arena_bytes) {
+    using Game = bricks::tet::bayou::SessionGame;
+
+    try {
+        const auto engine = std::make_shared<bricks::tet::bayou::JsEngine>(arena_bytes);
+        std::vector<std::unique_ptr<Game>> loaded;
+
+        for (unsigned i = 0; i < classes["length"].as<unsigned>(); ++i) {
+            const auto logic = classes[i][0].as<std::string>(), adapter = classes[i][1].as<std::string>();
+            loaded.push_back(std::make_unique<Game>(
+                Game::CodeReader([&] { return logic; }),
+                adapter.empty() ? Game::CodeReader() : Game::CodeReader([&] { return adapter; }), engine));
+        }
+
+        return {};
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+}
+} // namespace
+
 EMSCRIPTEN_BINDINGS(tet_simulator) {
     emscripten::class_<TetSimulator>("TetSimulator")
         .constructor<const std::string&, const std::string&>()
@@ -165,4 +192,5 @@ EMSCRIPTEN_BINDINGS(tet_simulator) {
         .function("readFrame", &TetSimulator::readFrame)
         .function("exportTrace", &TetSimulator::exportTrace);
     emscripten::function("inspectPackage", &inspect_package);
+    emscripten::function("loadLogic", &load_logic);
 }

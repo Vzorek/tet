@@ -4,7 +4,7 @@ import { located, type Capture, type GameModel, type Operand, type Operation, ty
  * Warning: an arm of a `guards` or `match` that can never run, as the arms before it hold whenever it does
  * (tet/docs/neighborhood-interactions.md#encounters).
  */
-export const unreachableArmCode = 1019;
+export const unreachableArmCode = 1020;
 
 /** One branched event's arms (an encounter's binding, or an event's or tick's guards and match), by key, in order. */
 export type ArmBinding = { className: string; keys: string[] };

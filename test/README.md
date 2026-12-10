@@ -405,3 +405,9 @@ Persistent device identifiers are covered by `device_identifier_tests` (real
 discovery frames, freshness/duplicates and setup linking), `rg_box_settings_tests`
 (NVS persistence and failed commits using a host shim), and the native LVGL
 settings dialog. See [device linking](../docs/device-linking.md) for the API.
+
+`shared_state_measurements` and `flag_race_schwi_tests`' `crowd` and `clock` take the
+[shared-state measurements](../docs/research/2026-12-09-shared-state-measurements/README.md):
+channel load and loss, gossip, reconnects, floods, the session clock and the root's tables,
+over Schwi's ns-3 backend. They build with `-DSCHWI_WITH_NS3=ON` and take minutes, so only
+`ctest -C Measurements -L measurements` runs them; the doc's `run_all.sh` reruns its numbers.

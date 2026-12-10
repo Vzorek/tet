@@ -1,4 +1,4 @@
-import type { Adapter, AdapterInput, GuestRefusal, GuestType, GuestView } from "../authoring.js";
+import type { Adapter, AdapterInput, GuestRefusal, GuestType } from "../authoring.js";
 import { screen } from "../../../devices/rg_box/screen.js";
 
 /*
@@ -28,6 +28,8 @@ export interface Router {
   duration: number;
   busy: boolean;
   completed: number;
+  /** Trucks that crashed here. */
+  crashes: number;
   /** The organizer's environment Flag: the sink completed. */
   won: boolean;
   /** `start`'s guard would hold: not running, and storage holds every input amount. */
@@ -74,21 +76,21 @@ export function lineAdapter(read: () => Router, start: () => AdapterInput): Adap
  * `handle_tick`; the Start button (`primary`) is a manual attempt of the same `start`, enabled while its guard would
  * hold. Details (`secondary`) opens a recipe popup that Close (`back`) closes; neither makes an event. A truck card's tap
  * is one visit, which its onEnter decides; when it is done the screen says what it was and asks for a cue while the card
- * is on the reader: the drop cue for a refused visit, the error cue for a crash (the visit left the truck `crashed`),
- * the accept cue otherwise.
+ * is on the reader: the drop cue for a refused visit, the error cue for a crash (the router's `crashes` grew), the accept
+ * cue otherwise.
  */
 export function boxAdapter(read: () => Router, start: () => AdapterInput, time: () => number): Adapter {
   let details = false;
   // The last visit's outcome, shown while its card is on the reader, and a number per visit for its cue's id.
   let visit: { text: string; cue: "accept" | "drop" | "error" } | undefined;
   let visits = 0;
+  // The router's crashes when it last rendered: a visit that raised them crashed its truck.
+  let crashes: number | undefined;
 
-  // A crashed truck holds no arm of its `enter` (game.ts), so a visit that left it crashed is the crash itself.
-  function outcome(refused?: GuestRefusal, guest?: GuestView) {
+  function outcome(refused: GuestRefusal | undefined, crashed: boolean) {
     ++visits;
-    if (refused || !guest) return { text: "Refused", cue: "drop" as const };
-    return guest.state("crashed") === 1 ? { text: "Crashed", cue: "error" as const }
-      : { text: "", cue: "accept" as const };
+    if (refused) return { text: "Refused", cue: "drop" as const };
+    return crashed ? { text: "Crashed", cue: "error" as const } : { text: "", cue: "accept" as const };
   }
 
   return {
@@ -100,11 +102,12 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
       if (event !== "tick" && event !== "primary") return undefined;
       return read().ready ? start() : undefined;
     },
-    render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal, guest?: GuestView) {
+    render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal) {
       const router = read();
       const letter = letters.charAt(router.letter);
-      if (reason === "guestDone") visit = outcome(guestRefused, guest);
+      if (reason === "guestDone") visit = outcome(guestRefused, crashes !== undefined && router.crashes > crashes);
       else if (guestType === undefined) visit = undefined;
+      crashes = router.crashes;
 
       let body = paused ? "Paused\n" : "";
       for (const store of stored(router)) {

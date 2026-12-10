@@ -31,7 +31,7 @@ async function example(name: string): Promise<Record<string, string>> {
 }
 
 test("browser and CLI produce identical actual runtime packages for full and partial games", async () => {
-  for (const name of ["partial-counter", "publications"]) {
+  for (const name of ["partial-counter", "publications", "partial-callbacks"]) {
     const output = await mkdtemp(join(tmpdir(), "tet-browser-parity-"));
     try {
       const browser = await buildBrowserGame(await example(name), { ...options, authoringFileName: "/games/authoring.d.ts" });

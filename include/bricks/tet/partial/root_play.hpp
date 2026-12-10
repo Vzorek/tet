@@ -208,6 +208,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
             if (call)
                 call = first_arm(*call, reads, time.game);
+        } catch (const HardError&) {
+            throw;
         } catch (const std::runtime_error&) {
             return Result::Refused;
         }

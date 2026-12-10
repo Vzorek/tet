@@ -3,6 +3,7 @@
 #include "bricks/tet/bayou/replica.hpp"
 #include "bricks/tet/bayou_journal.hpp"
 #include "bricks/tet/codec.hpp"
+#include "bricks/tet/hardware.hpp"
 
 #include <algorithm>
 #include <array>
@@ -116,7 +117,7 @@ class NativeJournal {
     }
 
     template <class ReplicaType>
-    bool recover(ReplicaType& replica) noexcept
+    bool recover(ReplicaType& replica)
         requires(SetupBytes == 0)
     {
         return recover_impl(replica, nullptr, nullptr);
@@ -128,7 +129,7 @@ class NativeJournal {
      * application-specific layout in the pristine replica.
      */
     template <class ReplicaType, class Resolve, class Install>
-    bool recover(ReplicaType& replica, Resolve&& resolve, Install&& install) noexcept
+    bool recover(ReplicaType& replica, Resolve&& resolve, Install&& install)
         requires(SetupBytes > 0)
     {
         return recover_impl(replica, resolve, install);
@@ -136,7 +137,7 @@ class NativeJournal {
 
   private:
     template <class ReplicaType, class Resolve, class Install>
-    bool recover_impl(ReplicaType& replica, Resolve&& resolve, Install&& install) noexcept {
+    bool recover_impl(ReplicaType& replica, Resolve&& resolve, Install&& install) {
         if (m_owner || m_fault || !replica.pristine() || replica.epoch().epoch != m_epoch)
             return false;
 
@@ -244,6 +245,9 @@ class NativeJournal {
                     m_image_bytes = prefix_bytes;
                 }
             }
+        } catch (const HardError&) {
+            m_archive_identity_ready = false;
+            throw; // The game's logic failed as it replayed, not the journal.
         } catch (...) {
             m_archive_identity_ready = false;
             return false;

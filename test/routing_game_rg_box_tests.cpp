@@ -41,9 +41,9 @@ struct Flash {
 constexpr std::uint8_t blue = 2;
 constexpr std::uint64_t root_mac = 11, box_mac = 22, c_mac = 23;
 
-/// A truck card's state as its class lays it out (tet/docs/state-layout.md): its info, colour and duty, then crashed,
+/// A truck card's state as its class lays it out (tet/docs/state-layout.md): its info, colour and duty, then intact,
 /// load and the ring.
-constexpr std::size_t crashed = 2, load = 3;
+constexpr std::size_t intact = 2, load = 3;
 
 } // namespace
 
@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     // cue, the win shown or not. Crashed, it is refused there: the box says that too and asks for the drop cue.
     require(tap(c, second).first.has_value(), "a first visit at C");
     const auto [wreck, crash] = tap(box, second);
-    require(wreck && wreck->state[crashed] == 1, "a hop over no link crashes the truck");
+    require(wreck && wreck->state[intact] == 0, "a hop over no link crashes the truck");
     require(crash.find("Crashed") != std::string::npos && crash.find("\"cue\":\"error\"") != std::string::npos,
             "the box shows the crash and asks for the error cue");
     root.pause(now);

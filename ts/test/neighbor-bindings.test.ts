@@ -192,7 +192,7 @@ player.onEnter(ch, self => self.state.charge.add(1));`), /not assignable to para
   assert.match(await refused(`player.onEnter(neighbor(charger) as any, self => self.state.charge.add(1));`),
     /Give onEnter the device class it meets/);
   assert.match(await refused(`player.onEnter(charger, player.state.charge.add(1) as any);`),
-    /Give onEnter a callback \(self, other\) => action that returns the action/);
+    /Give onEnter a function \(self, other\) => action that returns the action, or a JS callback/);
   const block = await read(game(`player.onEnter(charger, self => { return self.state.charge.add(1); });`));
   const expression = await read(game(`player.onEnter(charger, self => self.state.charge.add(1));`));
   assert.deepEqual(block.errors, []);
@@ -517,9 +517,9 @@ test("the build warns of an arm the author wrote that never runs, at its own pai
   // An arm's name says where it is.
   const at = (text: string) => `[game.ts:${source.slice(0, source.indexOf(text)).split("\n").length}]`;
   assert.deepEqual(warnings, [
-    "1019 Arm 2 of this guards never runs: the build found no state where it holds and no earlier arm does " +
+    "1020 Arm 2 of this guards never runs: the build found no state where it holds and no earlier arm does " +
       `(enter(charger, self.state.charge.atMost(10)) ${at("[self.state.charge.atMost(10)")}); only the first arm that holds runs.`,
-    "1019 Arm 5 of this guards never runs: the build found no state where it holds and no earlier arm does " +
+    "1020 Arm 5 of this guards never runs: the build found no state where it holds and no earlier arm does " +
       `(enter(charger, self.state.charge.atLeast(dock.state.level)) ${at("[self.state.charge.atLeast(dock")}; ` +
       `enter(charger, any) ${at("[any, self.state.charge.add(4)]")}); only the first arm that holds runs.`,
   ]);
@@ -530,15 +530,15 @@ test("the build warns of an arm the author wrote that never runs, at its own pai
 player.onEnter(charger, self => match(self.state.charge, [1, self.state.charge.add(1)], [7000, self.state.charge.add(2)]));
 player.onEnter(charger.near, self => guards(...arms));`));
   assert.deepEqual(beyond.errors, []);
-  assert.deepEqual(beyond.warnings, ["1019 Arm 2 of this match never runs: the build found no state where it holds.",
-    "1019 Arm 2 of this guards never runs: the build found no state where it holds."]);
+  assert.deepEqual(beyond.warnings, ["1020 Arm 2 of this match never runs: the build found no state where it holds.",
+    "1020 Arm 2 of this guards never runs: the build found no state where it holds."]);
   assert.deepEqual(beyond.warningsAt, ["[7000, self.state.charge.add(2)]", "player.state.charge.atLeast(n * 100)"]);
   // A match arm whose value an earlier arm already matched; arms that test different values all run.
   const matched = await read(game(`player.onEnter(charger, (self, dock) => match(self.state.charge,
   [1, self.state.charge.add(1)], [dock.state.level, self.state.charge.add(2)], [1, self.state.charge.add(3)],
   [any, []], [2, []]));`));
   assert.deepEqual(matched.warnings!.map(item => item.split(":")[0]),
-    ["1019 Arm 3 of this match never runs", "1019 Arm 5 of this match never runs"]);
+    ["1020 Arm 3 of this match never runs", "1020 Arm 5 of this match never runs"]);
   // Two branches in a sequence: some pairs of their arms never run together, but every arm written does run
   // (review finding 9).
   const paired = await read(game(`player.onEnter(charger, self => [
@@ -622,8 +622,8 @@ test("the charging example builds, with its encounter events out of the device a
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
-    assert.match(adapter, /"events": \{ "draw": \[1, 0\], "home": \[4, 0\], "survey": \[7, 0\], "watch": \[8, 0\] \}/);
-    assert.doesNotMatch(adapter, /"enter_|"leave_/);
+    assert.match(adapter, /"events\\tdraw\\t1\\nevents\\thome\\t4\\nevents\\tsurvey\\t7\\nevents\\twatch\\t8\\nstate\\t/);
+    assert.doesNotMatch(adapter, /\\t(enter|leave)_/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

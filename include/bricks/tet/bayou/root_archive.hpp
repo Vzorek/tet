@@ -470,6 +470,8 @@ template <class Replica, class Journal> class ArchivedStore {
 
             const auto* original = operation(event.id);
             return *original == event ? m_replica.accept_archived_duplicate(now) : Result::Invalid;
+        } catch (const HardError&) {
+            throw; // The game's logic failed, not the archive.
         } catch (...) {
             return Result::JournalFault;
         }

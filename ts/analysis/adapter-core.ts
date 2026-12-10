@@ -1,6 +1,6 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
-import type { GameModel } from "./game-model.js";
+import { tableLine, type GameModel } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
 // The device adapter build shared by the filesystem build (adapter-bundle.ts) and Studio's in-memory build
@@ -27,18 +27,15 @@ export interface AdapterTables {
   info: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
   /**
-   * Monotonic Flags and GCounters by name -> [target index, 1 for a flag]: the class's own (`state`) and the
-   * environment's, which the adapter reads through the native LVar binding.
+   * Monotonic Flags and GCounters by name -> [target index, 4 for a flag, else 3]: the class's own (`lvars`, which the
+   * adapter reads as `state`) and the environment's.
    */
   lvars: Record<string, [number, number]>;
   environment: Record<string, [number, number]>;
-  /** Physical field names in index order: what the poll function returns, as words. */
+  /** Its scheduled events by name -> the field of their due time. */
+  scheduled: Record<string, number>;
+  /** Physical field names in index order: what the poll function returns. */
   physical: string[];
-  /**
-   * On a host: each guest class it hosts, by its class index, as its name and its scalar fields by name -> [native
-   * field index, 1 for a flag], which the renderer reads of the card on its reader (`guest.state`).
-   */
-  guests?: Record<number, [string, Record<string, [number, number]>]>;
 }
 
 export interface AdapterBundleOptions {
@@ -60,16 +57,11 @@ export interface BundledAdapter {
   code: string;
 }
 
-export function adapterTables(game: GameModel, _index = 0, games: readonly GameModel[] = []): AdapterTables {
+export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
     className: game.classInfo?.name ?? "game", events: {}, info: {}, state: {}, lvars: {}, environment: {},
-    physical: (game.physical ?? []).map(field => field.name),
+    scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
-  const hosted = games.filter(guest => game.classInfo && guest.guest?.hosts.includes(game.classInfo.code - 1));
-  if (hosted.length) {
-    tables.guests = Object.fromEntries(hosted.map(guest => [guest.classInfo!.code - 1, [guest.classInfo!.name,
-      Object.fromEntries(guest.fields.map((field, index) => [field.name, [index, Number(field.codecKind === "flag")]]))]]));
-  }
   const later = new Set(game.operations.map(operation => operation.next));
   for (const [index, operation] of game.operations.entries()) {
     // The runtime makes onEnter and onLeave events when neighbors come and go, and ticks; the device adapter cannot.
@@ -80,107 +72,69 @@ export function adapterTables(game: GameModel, _index = 0, games: readonly GameM
     tables.events[operation.event ?? operation.name] = [index + 1, inputs.reduce((sum, capture) => sum + capture.count, 0)];
   }
   for (const [index, field] of game.fields.entries()) {
+    if (field.name.endsWith("__due")) tables.scheduled[field.name.slice(0, -"__due".length)] = index;
     tables[field.section ?? "state"][field.name] = [index, Number(field.codecKind === "flag")];
   }
   for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
   for (const [index, target] of game.targets.entries()) {
     if (target.kind !== "flag" && target.kind !== "counter") continue;
-    tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, Number(target.kind === "flag")];
+    tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
   return tables;
 }
 
-// Builds the device adapter's `game` object from the prelude tables. Only `adapter` (the event translation function),
-// `renderer` and, with definePoll, `poller` are registered; reads go through the native read binding. The poll function
-// gets the hardware's readings and returns the physical fields, which `poller` hands over as words in index order.
+// Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (the
+// event translation function), `renderer` and, with definePoll, `poller`, which gets the hardware's readings and returns
+// the physical fields. Every adapter carries this, so all it can is in the runtime.
 export const shim = `
 var api = __mjaculusModules["tet-bayou"];
-var read = api.read;
-var gameTime = api.gameTime;
-function event(name, entry) {
-  return function () {
-    if (arguments.length !== entry[1]) throw new Error("Event " + name + " takes " + entry[1] + " inputs");
-    var words = [entry[0]];
-    for (var i = 0; i < arguments.length; ++i) words.push(arguments[i]);
-    return words;
-  };
-}
-function value(entry) {
-  if (entry[1] === 2) return container(entry[0]);
-  return { get: function () { var word = read(entry[0]); return entry[1] ? word !== 0 : word; } };
-}
-function lvar(entry) {
-  return { get: function () { var word = api.lvar(entry[0], 0); return entry[1] ? word !== 0 : word; } };
-}
-function container(code) {
-  return {
-    size: function () { return read(code, 0, 0); },
-    at: function (index) { return read(code, 1, index); },
-    last: function () { return read(code, 2, 0); },
-    has: function (value) { return read(code, 3, value); }
-  };
-}
-function table(source, make) {
-  var result = {};
-  for (var name in source) if (Object.prototype.hasOwnProperty.call(source, name)) result[name] = make(name, source[name]);
-  return result;
-}
 export function defineAdapter(factory) {
-  var state = table(__tetClass.state, function (name, entry) { return value(entry); });
-  var own = table(__tetClass.lvars, function (name, entry) { return lvar(entry); });
-  for (var name in own) if (Object.prototype.hasOwnProperty.call(own, name)) state[name] = own[name];
-  var game = {
-    events: table(__tetClass.events, event),
-    info: table(__tetClass.info, function (name, entry) { return value(entry); }),
-    state: state,
-    environment: table(__tetClass.environment, function (name, entry) { return lvar([entry[0], 0]); }),
-    time: { get: function () { return gameTime(); } },
-    scheduled: function (name) {
-      var due = __tetClass.state[name + "__due"];
-      if (!due) throw new Error("No scheduled event " + name);
-      return { get: function () { var word = read(due[0]); return word === 0 ? undefined : word; } };
-    }
-  };
-  var adapter = factory(game);
-  if (!adapter || typeof adapter.input !== "function" || typeof adapter.render !== "function")
-    throw new Error("defineAdapter must return input and render functions");
-  api.adapter(function (name, now, host) { var words = adapter.input(name, now, host); return words === undefined ? [] : words; });
-  // The card on a host's reader, by its class's fields after its visit: one object, its class set per frame.
-  var guest = { className: "", fields: {}, state: function (name) {
-    var entry = guest.fields[name];
-    if (!entry) return undefined;
-    var word = api.guestRead(entry[0]);
-    return entry[1] ? word !== 0 : word;
-  } };
-  api.renderer(function (paused, now, reason, guestType, guestId, guestRefused, guestClass) {
-    var known = guestClass !== undefined && __tetClass.guests && __tetClass.guests[guestClass];
-    if (known) { guest.className = known[0]; guest.fields = known[1]; }
-    return String(adapter.render(paused, now, reason, guestType, guestId, guestRefused, known ? guest : undefined));
-  });
+  var adapter = factory(api.game(__tetClass));
+  api.adapter(adapter.input, adapter);
+  api.renderer(adapter.render, adapter);
 }
-var hardware = {
-  read: function (name) {
-    var value = api.sense(String(name));
-    if (value === undefined) throw new Error("The hardware has no reading " + name);
-    return value;
-  }
-};
-export function definePoll(poll) {
-  if (typeof poll !== "function") throw new Error("definePoll must be given a poll function");
-  var names = __tetClass.physical;
-  api.poller(function (now) {
-    var values = poll(now, hardware);
-    var words = [];
-    for (var i = 0; i < names.length; ++i) {
-      var value = values[names[i]];
-      if (value === true || value === false) value = value ? 1 : 0;
-      if (typeof value !== "number") throw new Error("The poll function gave no number for " + names[i]);
-      words.push(value);
-    }
-    return words;
-  });
-}
+export function definePoll(poll) { api.poller(poll, __tetClass); }
 `;
+
+/** A class's tables as the runtime reads them (`JsGame::adapter_game`). */
+export function tableText(tables: AdapterTables): string {
+  return [
+    ...Object.entries(tables.events).map(([name, [code]]) => ["events", name, code]),
+    ...Object.entries({ ...tables.state, ...tables.lvars }).map(([name, entry]) => ["state", name, ...entry]),
+    ...Object.entries(tables.info).map(([name, entry]) => ["info", name, ...entry]),
+    ...Object.entries(tables.environment).map(([name, entry]) => ["environment", name, ...entry]),
+    ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
+    ...tables.physical.length ? [["physical", ...tables.physical]] : [],
+  ].map(tableLine).join("\n");
+}
+
+/**
+ * The `game` the runtime makes of `text` (`tableText`), for a bundle loaded outside it; `native` has the `read`, `lvar`
+ * and `gameTime` it uses. It names nothing of this module: the browser's probe sends its source to a worker.
+ */
+export function adapterGame(text: string,
+  native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number }): any {
+  const due: Record<string, number> = {};
+  const game: any = { events: {}, state: {}, info: {}, environment: {}, time: { get: () => native.gameTime() },
+    scheduled: (name: string) => {
+      if (!(name in due)) throw new Error("No scheduled event " + name);
+      return { get: () => native.read(due[name]) || undefined };
+    } };
+  for (const line of text.split("\n")) {
+    const [part, name, code, kind] = line.split("\t");
+    const at = Number(code);
+    if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
+    else if (part === "scheduled") due[name] = at;
+    else if (part !== "state" && part !== "info" && part !== "environment") continue;
+    else if (kind === "2") {
+      game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
+        last: () => native.read(at, 2, 0), has: (v: number) => native.read(at, 3, v) };
+    } else if (kind === "3" || kind === "4") {
+      game[part][name] = { get: () => kind === "4" ? native.lvar!(at, 0) !== 0 : native.lvar!(at, 0) };
+    } else game[part][name] = { get: () => kind === "1" ? native.read(at) !== 0 : native.read(at) };
+  }
+  return game;
+}
 
 /** How a platform bundles one device adapter's entry with esbuild, and loads the result once in isolation. */
 export interface AdapterPlatform {
@@ -252,7 +206,7 @@ export async function bundleAdapters(
         entry.node);
     }
     if (isolation.problems.length || tables.physical.length !== 0 !== isolation.polls) continue;
-    const code = lower(`(function () {\n${prelude(tables)}${unused(bundled.code, tables)}})();\n`);
+    const code = lower(`(function () {\n${prelude(tables)}${bundled.code}})();\n`);
     const syntax = es5Violations(code);
     if (syntax.length) {
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
@@ -270,9 +224,7 @@ export async function bundleAdapters(
 
 function prelude(tables: AdapterTables): string {
   return `// Device adapter for class ${tables.className}; tables name only this class's events and fields.\n` +
-    `var __tetClass = ${JSON.stringify({ events: tables.events, info: tables.info, state: tables.state,
-      lvars: tables.lvars, environment: tables.environment, physical: tables.physical,
-      ...tables.guests ? { guests: tables.guests } : {} })};\n`;
+    `var __tetClass = ${JSON.stringify(tableText(tables))};\n`;
 }
 
 function formatMessage(message: Message): string {
@@ -304,29 +256,12 @@ export function synchronousOnly(path: string, contents: string): { text: string;
 }
 
 /**
- * The shim without what this class cannot use: containers when its state has none, `scheduled` when it schedules no
- * event. Adapters are most of a package's bytes, and each carries the shim (the routing game's 64 KiB). It matches the
- * shim's text above: if that changes shape, nothing is removed and only the saving is lost, silently.
+ * ES5 for mQuickJS, as device adapters and JS callbacks run it, without comments or each line's indentation: the package
+ * a device caches holds at most 64 KiB, and they were a third of a bundle. ES5 has no template literals, so no string
+ * spans lines and stripping indentation changes no value, unless a string continues a line with a backslash, which would
+ * lose the next line's indentation.
  */
-function unused(code: string, tables: { state: Record<string, readonly number[]> }): string {
-  const entries = Object.entries(tables.state);
-  let out = code;
-  if (!entries.some(([, entry]) => entry[1] === 2)) {
-    out = out.replace(/\n\s*if \(entry\[1\] === 2\) return container\(entry\[0\]\);/, "")
-      .replace(/\n\s*function container\(code\) \{\n[\s\S]*?\n\s*\};\n\s*\}/, "");
-  }
-  if (!entries.some(([name]) => name.endsWith("__due"))) {
-    out = out.replace(/,\n\s*scheduled: function \(name\) \{\n[\s\S]*?\n\s*\}\n(\s*\};)/, "\n$1");
-  }
-  return out;
-}
-
-/**
- * ES5, without comments or each line's indentation: the package a device caches holds at most 64 KiB, and they were a
- * third of a bundle. ES5 has no template literals, so no string spans lines and stripping indentation changes no value,
- * unless a string continues a line with a backslash, which would lose the next line's indentation.
- */
-function lower(source: string): string {
+export function lower(source: string): string {
   return ts.transpileModule(source, { compilerOptions: {
     target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, downlevelIteration: false, removeComments: true,
   } }).outputText.replace(/^[ \t]+/gm, "");
@@ -362,6 +297,9 @@ export function es5Violations(code: string): string[] {
  * else: no game registration, reads or mutations happen while a device adapter loads.
  */
 export function probeVerdict(calls: readonly string[]): string | undefined {
+  if (calls.some(call => call.endsWith(" without a function"))) {
+    return "defineAdapter must return input and render functions, and definePoll must be given a function.";
+  }
   const expected = calls.includes("poller") ? ["adapter", "poller", "renderer"] : ["adapter", "renderer"];
   if ([...calls].sort().join() !== expected.join()) {
     return `loading must register \`adapter\` and \`renderer\` once each, \`poller\` at most once, and call nothing ` +

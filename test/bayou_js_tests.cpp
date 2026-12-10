@@ -12,6 +12,8 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <string_view>
+#include <random>
 #include <source_location>
 #include <string>
 
@@ -313,6 +315,7 @@ void failures_and_captures() {
             n.captureDefinition(4, 2, 1, 9, 2, 1);
             n.event(5, false, 0, 255, 0, 255, 0);
             n.event(6, false, 0, 255, 0, 255, 0);
+            n.event(7, false, 0, 255, 0, 255, 0);
             n.install(function(event, phase) {
                 if (phase === 0) return true;
                 if (phase === 2) { n.add(1, 1); return true; }
@@ -323,10 +326,17 @@ void failures_and_captures() {
                 case 4: n.set(1, n.capture(1, 0)); n.set(0, n.capture(2, 1)); break;
                 case 5: n.set(2, 4); break;
                 case 6: n.set(0, 0); while (true) {}
+                case 7:
+                    n.set(0, 5);
+                    var o = n.load(0, 0);
+                    if (o.local.gold !== 5 || n.read(0) !== 100) throw Error("a callback reads the staged state");
+                    ++o.local.gold;
+                    n.store(o, 0, 0);
+                    break;
                 }
 
                 return true;
-            });
+            }, "m\tlocal\tgold\t0\nc\tlocal\t-");
         })(__mjaculusModules["tet-bayou"]);
     )";
     const std::string adapter = R"(
@@ -355,6 +365,23 @@ void failures_and_captures() {
 
         require(failed && state == game.initial());
     }
+
+    // Logic that throws or runs past its time limit is the hard error Error::Logic (tet/docs/callback-handlers.md).
+    for (const auto code : {3u, 6u}) {
+        std::optional<bricks::tet::Error> error;
+        try {
+            app.apply(state, {code}, context);
+        } catch (const bricks::tet::HardError& failure) {
+            error = failure.code();
+        }
+
+        require(error == bricks::tet::Error::Logic && state == game.initial());
+    }
+
+    // A callback reads the state as its event's writes left it; operands read it as before the event.
+    auto staged = game.initial();
+    app.apply(staged, {7}, context);
+    require(game.value(staged, 0) == 6);
 
     require(!app.resolve_stable(payload(4, {{0, 1}, {2, 1}})));    // Captured observation outside its range.
     require(!app.resolve_stable(payload(4, {{1, 1}, {2, 1}, {1, 1}}))); // Noncanonical padding.
@@ -473,7 +500,7 @@ void registration_phases() {
     const std::string module = "})(__mjaculusModules[\"tet-bayou\"]);";
     const std::string logic_body = R"(
         (function(api) {
-            var n = { read: api.read, set: api.set, add: api.add };
+            var n = api;
             api.configure(false, 1);
             api.field([0, 0, 100, 0, 5, 0, 1, 0, 0, 1, 1, 0]);
             api.event(1, false, 0, 255, 0, 255, 0);
@@ -495,7 +522,7 @@ void registration_phases() {
          {"n.configure(false, 2);", "n.field([1, 0, 1, 0, 0, 0, 2, 0, 0, 1, 1, 0]);", "n.event(2, false, 0, 255, 0, 255, 0);",
           "n.captureDefinition(1, 1, 0, 1, 1, 0);", "n.target([0, 0, 1, 0, 0, 0, 3, 0, 0, 1, 0, 0], 0);", "n.recordTime(1);",
           "n.install(function() { n.set(0, 99); return true; });"})
-        require(load_fails(logic, adapter(call), "a device adapter may register only `adapter`, `renderer` and `poller`"));
+        require(load_fails(logic, adapter(call), "not a function"));
 
     require(load_fails(logic, adapter("throw new Error('device adapter broke');"), "device adapter broke"));
 
@@ -511,7 +538,7 @@ void registration_phases() {
 
     require(sealed);
 
-    // Replacing the module's exports changes neither the handler nor the native calls it captured.
+    // A device adapter that changes the exports it has changes none that the logic uses.
     Game tampered(logic, adapter("n.add = function() {}; n.set = function() {}; n.read = function() { return 7; };"
                                  "n.adapter(function(e) { return e === 'go' ? [1] : []; });")),
         plain(logic, std::nullopt);
@@ -563,7 +590,6 @@ void recorded_time_boundaries() {
         (function(n) {
             n.adapter(function(event, now) {
                 if (event === "forge") return [1, 2, 77];
-                if (event === "peek") return [1, n.eventTime()];
                 return [1, now];
             });
             n.renderer(function(paused, now) { return n.gameTime() + "/" + now; });
@@ -574,7 +600,6 @@ void recorded_time_boundaries() {
     require(game.render(state, false, {.now = 3, .game = 600}) == "600/3");
     require(throws([&] { game.input("forge", state, {.now = 4, .game = 500}); },
                    "invalid event payload from the event translation function"));
-    require(throws([&] { game.input("peek", state, {}); }, "event time outside event"));
 
     // Every local submission is stamped with this device's game time; other payloads are left alone.
     require(game.record_time(payload(1, {{4, 1}, {77}}), 9) == payload(1, {{4, 1}, {9}}));
@@ -1280,6 +1305,154 @@ void run(const char* directory) {
 
 } // namespace widths
 
+/// The callbacks example (ts/games/callbacks): JS callbacks as actions and guards, with library code, on the runtime's
+/// mQuickJS (tet/docs/callback-handlers.md).
+namespace callbacks {
+
+// Events and fields in name order, as the build numbers them.
+enum Event : std::uint8_t { bonus = 1, broken, buy };
+enum Field : std::size_t { gold, items, spent };
+
+/**
+ * Devices on one history: each submits events as it plays and hears the other's late, so each replays the callbacks
+ * over another order than it first ran; after every exchange they agree, and a restart replays the same. An event
+ * whose callback throws as the journal replays is Error::Logic, not a journal that cannot be read.
+ */
+void devices(const std::function<std::unique_ptr<bayou::SessionGame>(bool throws)>& load) {
+    using Payload = bayou::SessionGame::Payload;
+    using Journal = bayou::DeviceJournal;
+    using bricks::tet::test::event_payload;
+    constexpr bayou::Epoch<2> epoch{.epoch = 42, .members = {11, 22}, .authority = 0};
+    std::size_t rewritten = 0;
+
+    for (std::uint32_t seed = 1; seed <= 10; ++seed) {
+        const auto first_game = load(true), second_game = load(true);
+        bayou::SessionReplica first(epoch, 0, first_game->application(), first_game->targets());
+        bayou::SessionReplica second(epoch, 1, second_game->application(), second_game->targets());
+        require(first.initialize(first_game->initial(), first_game->initial_targets()));
+        require(second.initialize(second_game->initial(), second_game->initial_targets()));
+        std::vector<bayou::SessionReplica::OperationType> sent[2];
+        std::mt19937 random(seed);
+
+        const auto exchange = [&](std::uint32_t now) {
+            for (const auto& operation : sent[0])
+                require(second.receive(operation, now) == bayou::Result::Applied);
+            for (const auto& operation : sent[1])
+                require(first.receive(operation, now) == bayou::Result::Applied);
+
+            sent[0].clear();
+            sent[1].clear();
+            require(first.view() == second.view());
+        };
+
+        for (std::uint32_t now = 1; now <= 40; ++now) {
+            const auto who = random() % 2;
+            auto& replica = who ? second : first;
+            const auto payload = random() % 2 ? Payload{bonus}
+                                              : event_payload<Payload>(buy, {{1 + random() % 5, 1}, {random() % 4, 1}});
+            bayou::OperationId id;
+
+            if (replica.submit(payload, now, {}, &id) == bayou::Result::Applied)
+                sent[who].push_back(*replica.operation(id));
+
+            if (now % 8 == 0) {
+                const auto before = first.view();
+                const auto local = sent[1].empty();
+                exchange(now);
+                rewritten += !local && first.view() != before;
+            }
+        }
+    }
+
+    require(rewritten > 10);
+
+    esp_partition_t flash(8 * 4096);
+    {
+        const auto game = load(false);
+        auto log = bricks::chronicler::Chronicler::create(&flash, 1, false);
+        Journal journal(log, epoch.epoch);
+        bayou::SessionReplica player(epoch, 1, game->application(), game->targets(), {}, Journal::persist, &journal);
+        require(game->recover(journal, player, 7, game->class_id()));
+        require(player.submit(event_payload<Payload>(buy, {{2, 1}, {1, 1}}), 1) == bayou::Result::Applied);
+        require(player.submit(Payload{broken}, 2) == bayou::Result::Applied);
+    }
+
+    for (const bool throws : {false, true}) {
+        const auto game = load(throws);
+        auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
+        require(log.has_value());
+        Journal journal(*log, epoch.epoch);
+        bayou::SessionReplica player(epoch, 1, game->application(), game->targets(), {}, Journal::persist, &journal);
+        std::optional<bricks::tet::Error> error;
+
+        try {
+            require(game->recover(journal, player, 7, game->class_id()) && game->value(player.view(), gold) == 82);
+        } catch (const bricks::tet::HardError& failure) {
+            error = failure.code();
+        }
+
+        require(error == (throws ? std::optional(bricks::tet::Error::Logic) : std::nullopt));
+    }
+}
+
+void run(const char* directory) {
+    const auto bytes = bricks::tet::test::read_package(directory, "callbacks");
+    const auto index = bricks::tet::decode_package_index(bytes);
+    const auto code = [&](bricks::tet::PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
+    };
+    const auto class_index = *index.find_class("player");
+    widths::Player player{.game = bayou::load_class<bayou::SessionGame>(index, code, class_index, std::nullopt,
+                                                                       bayou::SessionGame::arena_bytes)};
+    require(player.game != nullptr);
+    player.state = player.game->initial();
+    const auto holds = [&](std::uint64_t g, std::uint64_t i, std::uint64_t s) {
+        return player.value(gold) == g && player.value(items) == i && player.value(spent) == s;
+    };
+    require(holds(100, 0, 0));
+
+    // buy: the callback guard and action share library code; one item costs its price and a tenth of it, rounded up.
+    // Inputs in name order (count, item).
+    require(!player.event(bonus, {}));
+    require(player.event(buy, {{2, 1}, {1, 1}}) && holds(82, 2, 18));
+    require(player.event(buy, {{5, 1}, {2, 1}}) && holds(7, 7, 93));
+    require(player.event(buy, {{1, 1}, {0, 1}}) && holds(1, 8, 99));
+    require(!player.event(buy, {{1, 1}, {2, 1}}) && holds(1, 8, 99));
+
+    // A callback that reads its own writes, with a loop; then a write past a field's bounds clamps.
+    require(player.event(bonus, {}) && holds(101, 7, 99));
+    require(player.event(buy, {{5, 1}, {0, 1}}) && holds(71, 10, 129));
+
+    // A callback that throws is the hard error Logic, and the state is unchanged.
+    std::optional<bricks::tet::Error> error;
+    try {
+        player.event(broken, {});
+    } catch (const bricks::tet::HardError& failure) {
+        error = failure.code();
+    }
+
+    require(error == bricks::tet::Error::Logic && holds(71, 10, 129));
+
+    devices([&](bool throws) {
+        // The class as it is, or with an event that does not throw.
+        const auto mended = [&](bricks::tet::PackageIndex::Range range) {
+            auto text = code(range);
+            const std::string_view guard = "local.gold >= 0)";
+            const auto at = text.find(guard);
+            require(at != std::string::npos && text.find(guard, at + 1) == std::string::npos);
+            return text.replace(at, guard.size(), "local.gold < 0)");
+        };
+        const auto load = [&](const auto& read) {
+            return bayou::load_class<bayou::SessionGame>(index, read, class_index, std::nullopt,
+                                                         bayou::SessionGame::arena_bytes);
+        };
+        return throws ? load(code) : load(mended);
+    });
+    std::cout << "callbacks hold on " << player.sequence << " events\n";
+}
+
+} // namespace callbacks
+
 int main(int argc, char** argv) {
     require(argc == 2);
     failures_and_captures();
@@ -1291,6 +1464,7 @@ int main(int argc, char** argv) {
     widths_checkpoint();
     atomic_events();
     widths::run(argv[1]);
+    callbacks::run(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     std::array<std::uint64_t, 6> ids{};
     {

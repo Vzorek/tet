@@ -20,6 +20,7 @@ export function factoryView(game: AdapterGame<typeof factory>): Router {
     busy: busy > 0,
     // Read only by a render: the adapter's input reads no LVar and no due time.
     get completed() { return state.completed.get(); },
+    crashes: state.crashes.get(),
     get won() { return (game.environment.won?.get() ?? 0) > 0; },
     ready: ready(busy, inputs),
     get due() { return game.scheduled("finish").get(); },

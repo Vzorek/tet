@@ -5,7 +5,9 @@
 // `congestion` plays twenty residents in range at 30 % loss while one of them downloads the package, and prints what it
 // measured. `area` plays fifty devices on a grid 11 hops across, once per Flood TTL given or with the adapted one
 // (`adapted`), and prints by hop what arrived and when; `area --ns3` does so on ns-3's ESP-NOW MAC and PHY, with
-// collisions, in a build with SCHWI_WITH_NS3=ON.
+// collisions, in a build with SCHWI_WITH_NS3=ON. `crowd` and `clock` are measurements for the shared-state design
+// (tet/docs/research/2026-12-09-shared-state-measurements/README.md): 50 or 100 devices playing in one collision domain,
+// and the session clock's skew under crystal drift across partitions.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -119,15 +121,25 @@ constexpr double ns3_tx_power_dbm = 20.0, ns3_path_loss_exponent = 4.7, ns3_fadi
 /// two steps away (24 m) about 10 %.
 constexpr double ns3_spacing = 12.0;
 
+/// The seed of a measurement run (`crowd`, `clock`), or none for the tests and `area`, whose figures stay those of
+/// their fixed draws. With one, the seed also draws the devices' poll phases and ns-3's run, every device boots at a
+/// time of its own in the first second, and Schwi's log and trace are off.
+std::optional<std::uint64_t> measurement_seed;
+
 schwi::Config simulation_config() {
     using namespace std::chrono_literals;
     schwi::Config config{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
                                    .reachability_threshold = -36.0,
-                                   .delivery_delay = 2ms}};
+                                   .delivery_delay = 2ms},
+                         .seed = measurement_seed.value_or(0),
+                         // Nothing in a measurement reads Schwi's log or trace, which would hold every reception.
+                         .record = measurement_seed ? schwi::Config::Record::Off : schwi::Config::Record::Ram};
 #ifdef TET_SCHWI_NS3
     if (use_ns3)
-        config.radio_backend_factory = schwi::ns3_radio(
-            {.tx_power_dbm = ns3_tx_power_dbm, .path_loss_exponent = ns3_path_loss_exponent, .fading_m = ns3_fading_m});
+        config.radio_backend_factory = schwi::ns3_radio({.tx_power_dbm = ns3_tx_power_dbm,
+                                                         .rng_run = measurement_seed.value_or(1),
+                                                         .path_loss_exponent = ns3_path_loss_exponent,
+                                                         .fading_m = ns3_fading_m});
 #endif
     return config;
 }
@@ -163,8 +175,17 @@ struct Resident {
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
+    /// How fast this device's crystal runs against true time, in parts per million (`clock`); 0 elsewhere.
+    double ppm = 0;
+
     std::uint64_t local() const {
-        return static_cast<std::uint64_t>((now - booted).count()) + skew;
+        return local_at(now);
+    }
+
+    /// The local clock at simulation time `at`.
+    std::uint64_t local_at(std::chrono::milliseconds at) const {
+        const auto elapsed = static_cast<double>((at - booted).count());
+        return static_cast<std::uint64_t>(std::llround(elapsed * (1 + ppm * 1e-6))) + skew;
     }
 
     void boot() {
@@ -208,12 +229,17 @@ struct Field {
     std::size_t count;
     std::size_t reds;
     std::uint64_t setup = 0;
-    std::mt19937_64 random{42};
+    std::mt19937_64 random{measurement_seed ? *measurement_seed * 1000 + 17 : 42};
     std::optional<std::size_t> excluded; ///< A device the every-device checks skip.
+    std::size_t received = 0;            ///< Frames the radio delivered to any device, before random loss.
     /// When in each 20 ms period a device polls. On Schwi's radio all at its end, as frames never collide; on ns-3's at
     /// a random point fixed per device, as residents' loops are not in step and frames sent at one instant collide.
     /// There a poll first handles the frames received since the last, as the firmware's loop does.
     std::vector<std::chrono::microseconds> phase;
+    /// A measurement's devices boot at a time of their own in the first second (`measurement_seed`): before it, a
+    /// device neither polls nor keeps what it hears, so its token bucket and periods don't start in step with the
+    /// others'. 0 elsewhere.
+    std::vector<std::chrono::milliseconds> boot;
 
     /// Every device but those in `blank` holds the package.
     Field(std::size_t red, std::size_t blue, std::vector<std::size_t> blank = {}) : count(1 + red + blue), reds(red) {
@@ -226,6 +252,11 @@ struct Field {
             schwi::on<schwi::PacketReceived>(
                 [this](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
                     bind(ctx, *state.resident);
+
+                    if (now < boot[state.resident->index])
+                        return;
+
+                    ++received;
 
                     if (std::uniform_real_distribution<>(0, 1)(random) < state.resident->loss)
                         return;
@@ -242,6 +273,7 @@ struct Field {
             nodes.push_back(sim.add_device(type));
             cluster(i);
             phase.push_back(use_ns3 ? std::chrono::microseconds(1 + random() % 20'000) : 20ms);
+            boot.push_back(measurement_seed && i != root ? std::chrono::milliseconds(random() % 1000) : 0ms);
         }
 
         const auto index = tet::decode_package_index(package);
@@ -309,6 +341,11 @@ struct Field {
             for (std::size_t i = 0; i < count; ++i)
                 sim.at(schwi::Simulation::TimePoint{now + phase[i]}, nodes[i],
                        Act{.run = [this, i](std::uint64_t local) {
+                           if (now < boot[i]) {
+                               resident(i).inbox.clear();
+                               return;
+                           }
+
                            for (const auto& [frame, rssi] : std::exchange(resident(i).inbox, {}))
                                resident(i).transport.handle_radio_receive(frame, rssi);
 
@@ -1135,11 +1172,230 @@ void area(std::uint8_t ttl, std::uint8_t start) {
     }
 }
 
+/// Median, 90th percentile and maximum of `values`, in seconds from milliseconds, and how many.
+std::string spread(std::vector<double> values) {
+    if (values.empty())
+        return "none";
+
+    std::sort(values.begin(), values.end());
+    char out[96];
+    std::snprintf(out, sizeof out, "%.2f/%.2f/%.2f s (n=%zu)", values[values.size() / 2] / 1000,
+                  values[std::min(values.size() - 1, values.size() * 9 / 10)] / 1000, values.back() / 1000,
+                  values.size());
+    return out;
+}
+
+/**
+ * `devices` devices (the root and players) at random in a 10 m square, one collision domain on ns-3's radio (on
+ * Schwi's, everyone in reach), playing for 120 s after every player picked a flag: every player scores once per 30 s
+ * at a random time (a request to the root and an LVar component the state carriers gossip), the organizer awards
+ * every 10 s, and in the last 30 s two players a second claim. Measures what the real runtime puts on the air, Flood's
+ * rebroadcasts included: frames and airtime per second, the busiest second, the share of frames each other device
+ * received, and how long scores and awards take to reach every device. For the shared-state measurements
+ * (tet/docs/research/2026-12-09-shared-state-measurements/README.md); requires only that play went on.
+ */
+void crowd(std::size_t devices, std::uint64_t seed) {
+    const auto players = devices - 1;
+    Field field(players / 2, players - players / 2);
+    std::mt19937_64 random{seed};
+    std::uniform_real_distribution<> at(0, 10);
+
+    for (std::size_t i = 0; i < field.count; ++i)
+        field.place(i, at(random), at(random));
+
+    field.create();
+    field.start();
+    field.settle([&] {
+        for (std::size_t i = 1; i < field.count; ++i) {
+            if (field.node(i).status() != Status::Loaded || !field.node(i).device().active())
+                return false;
+        }
+
+        return true;
+    });
+
+    for (std::size_t i = 1; i < field.count; ++i)
+        field.press<Pick>(i);
+
+    field.pass(5000ms);
+
+    struct Probe {
+        std::chrono::milliseconds at;
+        bool timeline_event;
+        std::uint8_t slot;
+        std::uint32_t value;
+    };
+
+    std::vector<Probe> probes;
+    std::vector<double> event_ms, lvar_ms, busiest_air;
+    std::vector<double> next_score(field.count);
+    std::uniform_real_distribution<> phase(0, 30);
+    std::size_t scores = 0, claims = 0, awards = 0;
+    std::uniform_int_distribution<std::size_t> anyone(1, players);
+
+    for (std::size_t i = 1; i < field.count; ++i)
+        next_score[i] = phase(random);
+
+    const auto air = [&] {
+        double us = 0;
+        std::size_t frames = 0;
+
+        for (std::size_t i = 0; i < field.count; ++i) {
+            us += field.resident(i).transport._air;
+            frames += field.resident(i).transport._sent;
+        }
+
+        return std::pair{us, frames};
+    };
+
+    const auto [first_us, first_frames] = air();
+    const auto first_received = field.received;
+    const auto from = field.now;
+    auto last_us = first_us;
+
+    for (std::size_t second = 0; second < 120; ++second) {
+        for (std::size_t i = 1; second < 90 && i < field.count; ++i) {
+            if (next_score[i] <= static_cast<double>(second)) {
+                next_score[i] += 30;
+                const auto slot = static_cast<std::uint8_t>(field.team(i));
+
+                if (field.press<Score>(i)) {
+                    ++scores;
+                    probes.push_back({.at = field.now, .timeline_event = false, .slot = slot, .value = field.lvar(i, slot)});
+                }
+            }
+        }
+
+        for (int n = 0; second >= 90 && n < 2; ++n)
+            claims += field.press<Claim>(anyone(random));
+
+        if (second % 10 == 5) {
+            const auto slot = static_cast<std::uint8_t>((second / 10) % 2);
+            field.award(slot);
+            ++awards;
+            probes.push_back({.at = field.now, .timeline_event = true, .slot = 0, .value = field.referee().timeline_events()});
+        }
+
+        // Checked after every 20 ms loop, so a latency is exact to the loop.
+        for (const auto end = from + std::chrono::seconds(second + 1); field.now < end;) {
+            field.pass(20ms);
+            std::erase_if(probes, [&](const Probe& probe) {
+                if (probe.timeline_event ? !field.every_device_applied(probe.value)
+                                         : !field.every_device_reads(probe.slot, probe.value))
+                    return false;
+
+                (probe.timeline_event ? event_ms : lvar_ms).push_back(static_cast<double>((field.now - probe.at).count()));
+                return true;
+            });
+        }
+
+        const auto [us, frames] = air();
+        busiest_air.push_back((us - last_us) / 1e6);
+        last_us = us;
+    }
+
+    const auto [us, frames] = air();
+    const auto seconds = static_cast<double>((field.now - from).count()) / 1000.0;
+    const auto sent = static_cast<double>(frames - first_frames);
+    std::printf("crowd: %zu devices, %s, seed %llu, %.0f s: %zu scores, %zu claims, %zu awards | air %.1f %% (busiest "
+                "second %.1f %%), %.2f frames/s per device, each frame received by %.1f %% of the other devices | "
+                "LVar value on every device %s, %zu open | award on every device %s\n",
+                devices, use_ns3 ? "ns-3" : "Schwi", static_cast<unsigned long long>(seed), seconds, scores, claims,
+                awards, 100 * (us - first_us) / 1e6 / seconds,
+                100 * *std::max_element(busiest_air.begin(), busiest_air.end()),
+                sent / seconds / static_cast<double>(field.count),
+                100 * static_cast<double>(field.received - first_received) / sent / static_cast<double>(field.count - 1),
+                spread(lvar_ms).c_str(), probes.size(), spread(event_ms).c_str());
+    std::fflush(stdout);
+}
+
+/**
+ * The session clock under crystal drift. Eleven devices on a line, 5 m apart on Schwi's radio (6 m reach: device k is k
+ * hops from the root) or 12 m apart on ns-3's (`ns3_spacing`; some longer links work some of the time), each crystal off by a seeded draw within ±`ppm`. The root starts the run; the far half (devices
+ * 6-10) leaves 30 s after the start and comes back after `minutes`; then the organizer pauses and resumes. Prints, at each
+ * point, the largest difference between any device's session clock and the root's, so the error a start leaves by hop,
+ * the drift that follows, and whether coming back or a new command corrects it. Measured on the runtime's own clock
+ * (`GameClock`); the drift rate is an assumption.
+ */
+void clock_skew(std::uint64_t seed, double ppm, const std::vector<int>& minutes) {
+    constexpr std::size_t length = 11, half = 6;
+    const auto spacing = use_ns3 ? ns3_spacing : 5.0;
+    std::mt19937_64 random{seed};
+
+    for (const auto partition : minutes) {
+        Field field(5, 5);
+
+        for (std::size_t i = 0; i < field.count; ++i) {
+            field.place(i, spacing * static_cast<double>(i));
+            field.resident(i).ppm = i == root ? 0 : std::uniform_real_distribution<>(-ppm, ppm)(random);
+        }
+
+        field.create();
+        field.start();
+
+        // Each device's session clock minus the root's at this instant, in ms.
+        const auto offsets = [&] {
+            std::vector<double> out(field.count);
+            const auto reference = static_cast<double>(
+                field.node(root).device().clock().now(field.resident(root).local_at(field.now)));
+
+            for (std::size_t i = 0; i < field.count; ++i)
+                out[i] = static_cast<double>(field.node(i).device().clock().now(field.resident(i).local_at(field.now))) -
+                         reference;
+
+            return out;
+        };
+
+        const auto largest = [](const std::vector<double>& values) {
+            double out = 0;
+
+            for (const auto v : values)
+                out = std::max(out, std::abs(v));
+
+            return out;
+        };
+
+        // 10 s after the start, so that it reached every device; drift adds at most 0.5 ms meanwhile.
+        field.pass(9'000ms);
+        const auto started = offsets();
+        field.pass(20'000ms);
+
+        for (std::size_t i = half; i < length; ++i)
+            field.away(i);
+
+        field.pass(std::chrono::minutes(partition));
+        const auto apart = offsets();
+
+        for (std::size_t i = half; i < length; ++i)
+            field.place(i, spacing * static_cast<double>(i));
+
+        field.pass(10'000ms);
+        const auto back = offsets();
+        field.pause();
+        field.act(root, [](Node& n, std::uint64_t local) { n.start(local); });
+        field.pass(5'000ms);
+        const auto resumed = offsets();
+
+        std::printf("clock: %s, seed %llu, crystals within ±%.0f ppm, apart %d min | after the start, devices 1-10 "
+                    "(ms):",
+                    use_ns3 ? "ns-3" : "Schwi", static_cast<unsigned long long>(seed), ppm, partition);
+
+        for (std::size_t i = 1; i < length; ++i)
+            std::printf(" %.0f", started[i]);
+
+        std::printf(" | largest: at the end of the partition %.0f ms, 10 s after coming back %.0f ms, after a pause and "
+                    "resume %.0f ms\n",
+                    largest(apart), largest(back), largest(resumed));
+        std::fflush(stdout);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc >= 3,
-            "usage: flag_race_schwi_tests <bayou-js-dir> scenarios|congestion|area [--ns3] [ttl|adapted...]");
+            "usage: flag_race_schwi_tests <bayou-js-dir> scenarios|congestion|area [--ns3] [ttl|adapted...]|crowd [--ns3] "
+            "devices...|clock [--ns3]");
     package = read_package(argv[1], "flag-race");
     const std::string mode = argv[2];
 
@@ -1176,6 +1432,39 @@ int main(int argc, char** argv) {
         }
 
         std::cout << "Flag-race area passed\n";
+    } else if (mode == "crowd") {
+        // crowd [--ns3] devices... : one run per device count, seeds 1-3.
+        int first = 3;
+
+        if (argc > 3 && std::string(argv[3]) == "--ns3") {
+#ifndef TET_SCHWI_NS3
+            require(false, "--ns3 needs a build with SCHWI_WITH_NS3=ON");
+#endif
+            use_ns3 = true;
+            ++first;
+        }
+
+        for (int i = first; i < argc; ++i) {
+            for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+                measurement_seed = seed;
+                crowd(static_cast<std::size_t>(std::stoul(argv[i])), seed);
+            }
+        }
+    } else if (mode == "clock") {
+        // clock [--ns3]: partitions of 1, 5 and 15 minutes; crystals within ±20 ppm and ±50 ppm; seeds 1-3.
+        if (argc > 3 && std::string(argv[3]) == "--ns3") {
+#ifndef TET_SCHWI_NS3
+            require(false, "--ns3 needs a build with SCHWI_WITH_NS3=ON");
+#endif
+            use_ns3 = true;
+        }
+
+        for (const double ppm : {20.0, 50.0}) {
+            for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+                measurement_seed = seed;
+                clock_skew(seed, ppm, {1, 5, 15});
+            }
+        }
     } else {
         require(mode == "congestion", "a mode: scenarios, congestion or area");
         congestion();

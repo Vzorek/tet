@@ -39,6 +39,7 @@ declare const randomSpecBrand: unique symbol;
 declare const eventSpecBrand: unique symbol;
 declare const captureBrand: unique symbol;
 declare const capturesBrand: unique symbol;
+declare const captureMapBrand: unique symbol;
 declare const fieldBrand: unique symbol;
 declare const conditionBrand: unique symbol;
 declare const setupValueBrand: unique symbol;
@@ -53,8 +54,27 @@ declare const deviceIdBrand: unique symbol;
 
 export interface Action { readonly [actionBrand]: true }
 export interface StableAction extends Action { readonly [stableActionBrand]: true }
+/** What a `sequence` takes: DSL actions only, never a JS callback. */
 export type ActionTree = Action | readonly ActionTree[];
 export type StableActionTree = StableAction | readonly StableActionTree[];
+declare const runBrand: unique symbol;
+declare const branchBrand: unique symbol;
+/** A JS callback `C`, as a handler or a guard takes it: only `run` makes one. It is no action: no `sequence` takes one. */
+export interface Run<C> { readonly [runBrand]: C }
+/**
+ * Marks `callback` as a JS callback (tet/docs/callback-handlers.md), which runs on every device that applies the event;
+ * any other function in a game runs once, in the build. Its one argument holds the parts it names, typed by the handler
+ * or guard it is written in: `player.registerEvent("pay", run(({ local }) => { local.gold -= 5; }))`. Nothing of the
+ * definition (a class, a field, an encounter's `self` or neighbor) exists in it.
+ */
+export declare function run<C extends (...args: any[]) => unknown = LooseCallback>(callback: NoInfer<C>): Run<C>;
+/** An action that branches, whose arms' callbacks are `C`s; only the type knows. */
+interface Branch<C> extends Action { readonly [branchBrand]?: C }
+/**
+ * What a handler runs: a JS callback in `run`, an action (an array is a sequence), or `guards` or `match`, whose arms may
+ * be callbacks too.
+ */
+export type Handler<C = LooseCallback> = Run<C> | Branch<C> | ActionTree;
 /**
  * Actions applied in order, as one atomic event: every operand reads the state before the event, never an earlier
  * step's write, so `sequence(x.add(1), y.set(x))` sets `y` to `x`'s old value. Writes to one field compose in order
@@ -74,7 +94,7 @@ export type CaptureMap = Readonly<Record<string, RandomSpec<unknown>>>;
 export type EventCaptureMap = Readonly<Record<string, RandomSpec<unknown> | EventSpec<unknown>>>;
 type CaptureSpec<T> = RandomSpec<T> | EventSpec<T>;
 export interface CaptureBinding { readonly [capturesBrand]: true }
-export type Captures<M extends EventCaptureMap> = CaptureBinding & {
+export type Captures<M extends EventCaptureMap> = CaptureBinding & { readonly [captureMapBrand]?: M } & {
   readonly [K in keyof M]: M[K] extends NeighborhoodRead | GlobalRead
     ? NeighborhoodValue
     : M[K] extends RecordedRead
@@ -234,14 +254,15 @@ export declare const any: { readonly [wildcardBrand]: true };
  * - as the whole action of the event or rule, nothing happens: it is refused (a guest's visit too). A responder's
  *   action refuses the offer; a merge, an `onSettled` and an `onFailed` do nothing.
  */
-export declare function guards(...arms: readonly (readonly [Predicate | typeof any, ActionTree])[]): Action;
+export declare function guards<C = LooseCallback>(
+  ...arms: readonly (readonly [Guard | typeof any, Handler<NoInfer<C>>])[]): Branch<C>;
 /**
  * A case-of on equality: the first arm whose value the subject (a number or device field of this class, an element of
  * its container, or a physical number) equals runs its action; `any` matches anything. `guards` whose conditions are `subject.is(value)`,
  * and the same when none holds.
  */
-export declare function match(subject: ReadableU32Field | DeviceField | ElementValue,
-  ...arms: readonly (readonly [U32Operand | DeviceIdOperand | typeof any, ActionTree])[]): Action;
+export declare function match<C = LooseCallback>(subject: ReadableU32Field | DeviceField | ElementValue,
+  ...arms: readonly (readonly [U32Operand | DeviceIdOperand | typeof any, Handler<NoInfer<C>>])[]): Branch<C>;
 /** Holds when the event bound a neighbor. An action that uses a binding's values or id needs it in its guard. */
 export declare function present(binding: Neighbor<any>): Predicate;
 /** Holds when the event bound no neighbor. */
@@ -300,11 +321,11 @@ export interface Transaction<I, R, D extends TransactionDataMap> {
    */
   respond(): void;
   respond(action: ActionTree): void;
-  respond(dependency: Predicate, action?: ActionTree): void;
+  respond(dependency: Guard<ClassPredicate<R, CallbackInputs<D>>>, action?: Handler<ClassCallback<R, CallbackInputs<D>>>): void;
   /** The initiator's action when it learns that the transaction settled; it reads its own fields and `data`. */
-  onSettled(action: ActionTree): void;
+  onSettled(action: Handler<OutcomeCallback<I, CallbackInputs<D>>>): void;
   /** The initiator's action when it learns that the transaction was refused, or it gave up. */
-  onFailed(action: ActionTree): void;
+  onFailed(action: Handler<OutcomeCallback<I, CallbackInputs<D>>>): void;
   /**
    * Start it with the bound neighbor `binding` of the responder class, from an action of an initiator event whose guard
    * tests `present(binding)`. The initiator's giving legs, and room for what it receives, are reserved at once.
@@ -344,8 +365,14 @@ export declare namespace setup {
 }
 
 export interface Predicate { readonly [conditionBrand]: true }
-/** Conjunction of one or more declarative predicates. All must hold. */
-export declare function all(...dependencies: readonly Predicate[]): Predicate;
+declare const callbackBrand: unique symbol;
+/** A conjunction whose callbacks are `C`s; only the type knows. */
+interface Conjunction<C> extends Predicate { readonly [callbackBrand]?: C }
+/** A handler's guard: a predicate, or a JS callback `C` in `run`, alone or inside `all`. */
+export type Guard<C extends (...args: any[]) => boolean = LooseCallbackPredicate> = Predicate | Conjunction<C> | Run<C>;
+/** Conjunction of one or more predicates and JS callback guards, typed by the handler they are written in. All must hold. */
+export declare function all<C extends (...args: any[]) => boolean = LooseCallbackPredicate>(
+  ...dependencies: readonly (Predicate | Run<NoInfer<C>>)[]): Conjunction<C>;
 /**
  * Holds when the run had been running at least `ms` of game time when the event was created.
  * The event records its device's game time once (a u32 after its recorded inputs);
@@ -536,6 +563,8 @@ export interface GCounterCodec<S extends FieldScope = FieldScope> extends Codec<
   readonly [scopeBrand]: S;
   readonly kind: "counter";
 }
+/** A field of every device's: an environment LVar. */
+type SharedCodec = MaxCodec | KeyedCounterCodec | FlagCodec<"environment"> | GCounterCodec<"environment">;
 export type CodecMap = Readonly<Record<string, Codec<unknown>>>;
 export type TypeOf<C extends Codec<unknown>> = C extends Codec<infer T> ? T : never;
 export interface ObjectCodec<S extends CodecMap> extends Codec<{
@@ -567,6 +596,142 @@ export declare function defineGameInfo<const I extends CodecMap>(info: ObjectCod
 export type InfoHandles<I extends CodecMap> = {
   readonly [K in keyof I]: I[K] extends FlagCodec ? ReadableField<boolean> : ReadableU32Field;
 };
+/**
+ * A part of a JS callback's state (tet/docs/callback-handlers.md): a plain object of values, copied in before the call;
+ * what the callback changed is written back after it. Each value keeps its field's kind: a number clamps to its
+ * declared bounds, a Flag only raises, a GCounter only grows (the difference is the class's contribution); one that
+ * cannot be (lowering a Flag, writing info, a field the part lacks) stops the game with the hard error Logic.
+ * Containers keep their methods. A callback must not keep anything between calls: every device runs it alike.
+ */
+export type StateValues<S extends CodecMap> = {
+  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? never : K]:
+    S[K] extends FlagCodec<any> ? boolean : S[K] extends DeviceCodec<any> ? DeviceId | 0 : number;
+} & {
+  readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? K : never]:
+    S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
+    : S[K] extends ContainerCodec<"array", infer T> ? ArrayValues<T> : never;
+};
+type InScope<S extends CodecMap, Sc extends DeviceScope> = {
+  [K in keyof S as S[K] extends { readonly [scopeBrand]: Sc } ? K : never]: S[K] };
+/**
+ * The state a callback may name: the class's own fields by scope, and its info. It changes only what it names. The
+ * singleton's environment fields are not here: the callback's `api` contributes to them.
+ */
+export type CallbackState<S extends CodecMap, I extends CodecMap = Record<never, never>> = {
+  readonly local: StateValues<InScope<S, "local">>;
+  readonly neighborhood: StateValues<InScope<S, "neighborhood">>;
+  readonly global: StateValues<InScope<S, "global">>;
+  readonly info: { readonly [K in keyof I]: I[K] extends FlagCodec ? boolean : number };
+};
+/** As `CallbackState`, for a guard, which changes nothing. */
+export type CallbackReadState<S extends CodecMap, I extends CodecMap = Record<never, never>> = {
+  readonly [P in keyof CallbackState<S, I>]: {
+    readonly [K in keyof CallbackState<S, I>[P]]: CallbackState<S, I>[P][K] extends ContainerValues<infer T> ? ContainerValues<T>
+      : CallbackState<S, I>[P][K] } };
+export interface ContainerValues<T> {
+  size(): number;
+  /** Element `index`; past the size the event fails. */
+  at(index: number): T;
+  last(): T;
+  has(value: T): boolean;
+}
+export interface ListValues<T> extends ContainerValues<T> {
+  append(value: T): void;
+  pop(): void;
+  clear(): void;
+}
+export interface ArrayValues<T> extends ContainerValues<T> { set(index: number, value: T): void }
+/** What a callback may name of an event whose handler is not known. */
+export type CallbackEvent = { readonly inputs: { readonly [name: string]: any }; readonly neighbor: any; readonly physical: any };
+/** The values of captures `M`: each a number or device id, a list an array of them. */
+export type CaptureValues<M extends EventCaptureMap> = {
+  readonly [K in keyof M]: M[K] extends NeighborhoodRead | GlobalRead | RecordedRead ? number
+    : M[K] extends CaptureSpec<readonly (infer T)[]> ? readonly T[]
+    : M[K] extends CaptureSpec<infer T> ? T : never;
+};
+/** What the event captured, or the data of a timeline event or transaction. */
+export type CallbackInputs<M extends EventCaptureMap> = { readonly inputs: CaptureValues<M> };
+/** The class's physical state, 0 or 1 for a Flag. */
+export type CallbackReads<P extends CodecMap = any> = { readonly physical: { readonly [K in keyof P]: number } };
+/** The bound neighbor, of class `C`: its id (0: none) and, not in `onLeave`, what it advertises. */
+export type NeighborValues<C> = { readonly neighbor: { readonly id: DeviceId; readonly state: C extends DeviceClass<infer S, any, any> ? {
+  readonly [K in keyof S as S[K] extends NumberCodec<"neighborhood"> | DeviceCodec<"neighborhood"> ? K : never]:
+    S[K] extends DeviceCodec<any> ? DeviceId : number } : never } };
+/** A neighbor that left: only its id. */
+export type LeftNeighbor = { readonly neighbor: { readonly id: DeviceId } };
+/** A callback of class `C` whose event holds `E`. */
+type ClassCallback<C, E> = C extends DeviceClass<infer S, infer I, infer P> ? Callback<S, I, E & CallbackReads<P>> : never;
+/** As `ClassCallback`, for a transaction's outcome, which reads no physical state. */
+type OutcomeCallback<C, E> = C extends DeviceClass<infer S, infer I, any> ? Callback<S, I, E> : never;
+type ClassPredicate<C, E> = C extends DeviceClass<infer S, infer I, infer P> ? CallbackPredicate<S, I, E & CallbackReads<P>> : never;
+/**
+ * What a callback may do beyond its class's state: the DSL's `send`, `push`, `start`, `schedule` and `cancel`, by
+ * name and under their rules: what cannot be done where the callback runs stops the game (the hard error Logic).
+ * A number is clamped to its declared range and rounded down.
+ */
+export interface CallbackApi {
+  /** Sends request `request`; a device class's events and reactions, under a partial root. */
+  send(request: string, data?: CallbackData): void;
+  /** Pushes timeline event `event`; the root class's events and request rules, once an event. */
+  push(event: string, data?: CallbackData): void;
+  /** Starts `transaction` with the neighbor bound on this event, once an event. */
+  start(transaction: string, data?: CallbackData): void;
+  /** Schedules this class's `event` (guarded by `due()`) `delay` ms after this one, at least 1000. */
+  schedule(event: string, delay: number): void;
+  /** Cancels this class's scheduled `event`. */
+  cancel(event: string): void;
+  /** Raises the singleton's environment Flag `field`. A game with a partial root, or an event of one under `"never"`. */
+  raise(field: string): void;
+  /** Joins `value` to the singleton's environment Max `field`; a smaller one changes nothing. */
+  max(field: string, value: number): void;
+  /** Adds to the singleton's environment GCounter `field`, or to `slot` of its KeyedCounter `field`. */
+  add(field: string, amount: number): void;
+  add(field: string, slot: number, amount: number): void;
+  /**
+   * An environment field's joined value; only where the root runs the callback. On a device, capture
+   * `observe.environment(field)` with the event, which records what it knew.
+   */
+  read(field: string, slot?: number): number;
+  /** The device the callback runs for. */
+  readonly self: DeviceId;
+  /** The event's or reaction's recorded game time, in ms; request and transaction rules have none. */
+  readonly time: number;
+  /** The other side, in a transaction's rules. */
+  readonly counterpart: DeviceId;
+}
+/** A message's or transaction's data, every name of its declaration: a number, or an array for a list. */
+export type CallbackData = { readonly [name: string]: number | readonly number[] };
+/**
+ * A JS callback a handler runs instead of an action. It runs on every device that applies the event, so it must compute
+ * the same there. Its one argument holds parts, and it names those it takes: `run(({ local, inputs }) => …)`.
+ */
+export type Callback<S extends CodecMap, I extends CodecMap = Record<never, never>, E = CallbackEvent> =
+  (parts: CallbackState<S, I> & E & { readonly api: CallbackApi }) => void;
+/** What a guard's `api` has: it reads only. */
+export type CallbackReadApi = Pick<CallbackApi, "read" | "self" | "time" | "counterpart">;
+/** A JS callback as a guard: it reads the state before the event and writes nothing. */
+export type CallbackPredicate<S extends CodecMap, I extends CodecMap = Record<never, never>, E = CallbackEvent> =
+  (parts: CallbackReadState<S, I> & E & { readonly api: CallbackReadApi }) => boolean;
+/**
+ * A callback where its class is not known (a guard inside `all`): its parts are untyped; declare it with
+ * `CallbackOf<typeof cls>` to type it.
+ */
+export type LooseCallback = (parts: any) => void;
+export type LooseCallbackPredicate = (parts: any) => boolean;
+/**
+ * A callback of class `C`, to declare one apart from its event: `const buy: CallbackOf<typeof player,
+ * typeof order>`, with `order` its event's captures.
+ */
+export type CallbackOf<C, B = undefined> = ClassCallback<C, EventOf<B>>;
+/**
+ * What a callback may name of an event with binding `B`: `typeof` an `event.capture(...)`, a `neighbor(...)`, a
+ * timeline event or a transaction; without one, no `inputs` or `neighbor`.
+ */
+export type EventOf<B> = [B] extends [undefined] ? unknown : B extends Neighbor<infer C> ? NeighborValues<C>
+  : B extends TimelineEvent<infer D> ? CallbackInputs<D>
+  : B extends Transaction<any, any, infer D> ? CallbackInputs<D> : B extends Captures<infer M> ? CallbackInputs<M> : CallbackEvent;
+/** A callback guard of class `C`. */
+export type CallbackPredicateOf<C, B = undefined> = ClassPredicate<C, EventOf<B>>;
 /**
  * A number's declared range, which also gives its width in the class's state: a u8 up to 255, a u16 up to 65,535, else a
  * u32, as is a number declared without one (tet/docs/state-layout.md#widths). A class's state holds at most 256 B.
@@ -862,21 +1027,11 @@ export interface Adapter {
   /**
    * Presentation only; `paused` is the run's pause status, `now` the device's local clock in ms, and `reason` why it runs
    * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
-   * UID's six serial bytes, a 48-bit number) once the host has read the card, `guestRefused` why the host refused it,
-   * and `guest` the card as its last visit left it, when that visit committed something (undefined when nothing
-   * applied).
+   * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
    * Game rules never see them.
    */
   render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
-    guestRefused?: GuestRefusal, guest?: GuestView): string;
-}
-/**
- * The card on a host's reader as its last visit left it: its class, and its number and Flag state fields by name
- * (`guest.state("crashed")`), undefined for a name its class does not have. One object, reused between frames.
- */
-export interface GuestView {
-  readonly className: string;
-  state(field: string): number | boolean | undefined;
+    guestRefused?: GuestRefusal): string;
 }
 /**
  * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
@@ -886,12 +1041,12 @@ export type RenderReason = "changed" | "periodic" | "guestDone";
 /** A kind of guest on a host's reader; each new kind adds a member. */
 export type GuestType = "card";
 /**
- * Why a host refused the guest on its reader: the card checks of a visit (`CardStore::Status` in C++), or `NotHosted`,
- * a card of a class this host does not run.
+ * Why a host refused the guest on its reader: the card checks of a visit (`CardStore::Status` in C++); `NotHosted`, a
+ * card of a class this host does not run; or `NoEvent`, a visit that ran nothing, as no rule applied.
  */
 export type GuestRefusal =
   | "Unsupported" | "Undersized" | "Locked" | "Unreadable" | "WrongLayout" | "WrongCard" | "NoState" | "Conflict"
-  | "NotHosted";
+  | "NotHosted" | "NoEvent";
 /** The hardware's current readings, by the names its device type gives them; a name it lacks throws. */
 export interface HardwareReadings {
   read(name: string): number;
@@ -992,12 +1147,16 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * `match` makes each arm an event of its own: the input runs the first arm that holds (under a full root's
    * "always", the first its history accepts), and is refused if none does.
    */
-  registerEvent(event: string, action: ActionTree): void;
-  registerEvent(event: string, dependency: Predicate, action: ActionTree): void;
-  registerEvent(event: string, captures: CaptureBinding, action: ActionTree): void;
-  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: ActionTree): void;
-  registerEvent(event: string, dependency: Predicate, action: ActionTree, merge: ActionTree): void;
-  registerEvent(event: string, captures: CaptureBinding, dependency: Predicate, action: ActionTree, merge: ActionTree): void;
+  registerEvent(event: string, action: Handler<Callback<S, I, CallbackReads<P>>>): void;
+  registerEvent(event: string, dependency: Guard<CallbackPredicate<S, I, CallbackReads<P>>>,
+    action: Handler<Callback<S, I, CallbackReads<P>>>): void;
+  registerEvent(event: string, dependency: Guard<CallbackPredicate<S, I, CallbackReads<P>>>,
+    action: Handler<Callback<S, I, CallbackReads<P>>>, merge: Handler<Callback<S, I, CallbackReads<P>>>): void;
+  registerEvent<B extends CaptureBinding>(event: string, binding: B, action: Handler<Callback<S, I, EventOf<B> & CallbackReads<P>>>): void;
+  registerEvent<B extends CaptureBinding>(event: string, binding: B, dependency: Guard<CallbackPredicate<S, I, EventOf<B> & CallbackReads<P>>>,
+    action: Handler<Callback<S, I, EventOf<B> & CallbackReads<P>>>): void;
+  registerEvent<B extends CaptureBinding>(event: string, binding: B, dependency: Guard<CallbackPredicate<S, I, EventOf<B> & CallbackReads<P>>>,
+    action: Handler<Callback<S, I, EventOf<B> & CallbackReads<P>>>, merge: Handler<Callback<S, I, EventOf<B> & CallbackReads<P>>>): void;
   /**
    * Declare a timeline event type on the singleton, which makes it the root class: its `local` fields are the root's
    * state, changed only by its own events and its request rules. Data are event inputs.
@@ -1008,15 +1167,16 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * order. The rule reads root state, the request data and LVar thresholds; its action updates root state,
    * contributes to LVars and emits at most one timeline event. A request has no reply.
    */
-  request<C extends CaptureBinding>(name: string, captures: C, action: ActionTree): Request<C>;
-  request<C extends CaptureBinding>(name: string, captures: C, dependency: Predicate, action: ActionTree): Request<C>;
+  request<C extends CaptureBinding>(name: string, captures: C, action: Handler<Callback<S, I, EventOf<C>>>): Request<C>;
+  request<C extends CaptureBinding>(name: string, captures: C, dependency: Guard<CallbackPredicate<S, I, EventOf<C>>>, action: Handler<Callback<S, I, EventOf<C>>>): Request<C>;
   /**
    * React to a timeline event on a device class, at most once per timeline event. The guard tests only this class's fields
    * and `timelineEvent.data` (no LVars, no timers); the action may update this class's state, contribute to LVars and
    * send requests, and schedule this class's events from the game time the device records with the timeline event.
    */
-  on(timelineEvent: TimelineEventHandle, action: ActionTree): void;
-  on(timelineEvent: TimelineEventHandle, dependency: Predicate, action: ActionTree): void;
+  on<D extends TimelineEventDataMap>(timelineEvent: TimelineEvent<D>, action: Handler<Callback<S, I, CallbackInputs<D> & CallbackReads<P>>>): void;
+  on<D extends TimelineEventDataMap>(timelineEvent: TimelineEvent<D>, dependency: Guard<CallbackPredicate<S, I, CallbackInputs<D> & CallbackReads<P>>>,
+    action: Handler<Callback<S, I, CallbackInputs<D> & CallbackReads<P>>>): void;
   /**
    * Schedule this class's event `event` (whose guard uses `due()`) at this event's recorded game time plus
    * `delay` ms. One time is pending per scheduled event: scheduling again replaces it. An event may schedule
@@ -1032,8 +1192,9 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * there when the run resumes enters then. One per binding:
    * branch inside it with `guards` or `match`.
    *
-   * The build calls the callback once, after the rest of the definition, with recording handles, and what it returns is
-   * the action; it declares nothing. No device runs it, so JavaScript cannot branch on a condition, a field or an id:
+   * The build calls the function once, after the rest of the definition, with recording handles, and what it returns is
+   * the action; it declares nothing. No device runs it (a JS callback, which devices run, is `run(...)`, returned or
+   * given in its place), so JavaScript cannot branch on a condition, a field or an id:
    * the build refuses an `if`, `?:`, `switch`, `!`, `&&` or comparison on one
    * (tet/docs/neighborhood-interactions.md#encounters). Its first parameter stands for this class, its second for the
    * neighbor (for a guest, its host), in this encounter only: `other.state.f` reads the neighbor's advertised field,
@@ -1054,7 +1215,8 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * neighborhood fields, and starts a transaction to change the host.
    */
   onEnter<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
-    action: (self: DeviceClass<S, I, P>, other: Met<C>) => ActionTree): void;
+    action: Run<Callback<S, I, NeighborValues<C> & CallbackReads<P>>> |
+      ((self: DeviceClass<S, I, P>, other: Met<C>) => Handler<Callback<S, I, NeighborValues<C> & CallbackReads<P>>>)): void;
   /**
    * `cls.onLeave(other, (self, other) => action)`: an event the runtime makes when a neighbor that matched the binding
    * leaves: it is not heard for the leave time of the pair, or goes out of the binding's range or `where`. Of the
@@ -1063,7 +1225,8 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * it (GAME1018). One per binding, owned and branched as `onEnter`'s; a guest class has none.
    */
   onLeave<C extends DeviceClass<any, any, any>>(other: C | Reach<C>,
-    action: (self: DeviceClass<S, I, P>, other: Left) => ActionTree): void;
+    action: Run<Callback<S, I, LeftNeighbor & CallbackReads<P>>> |
+      ((self: DeviceClass<S, I, P>, other: Left) => Handler<Callback<S, I, LeftNeighbor & CallbackReads<P>>>)): void;
   /** Drop the pending time of a scheduled event, if any. */
   cancel(event: string): Action;
   /**
@@ -1081,9 +1244,10 @@ export declare class DeviceClass<S extends CodecMap, I extends CodecMap = Record
    * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
    * own; a firing where none holds is not journaled.
    */
-  tick(event: string, period: number, dependency: Predicate, action: ActionTree, options?: TickOptions): void;
-  tick(event: string, period: number, captures: CaptureBinding, dependency: Predicate, action: ActionTree,
-    options?: TickOptions): void;
+  tick(event: string, period: number, dependency: Guard<CallbackPredicate<S, I, CallbackReads<P>>>,
+    action: Handler<Callback<S, I, CallbackReads<P>>>, options?: TickOptions): void;
+  tick<B extends CaptureBinding>(event: string, period: number, binding: B, dependency: Guard<CallbackPredicate<S, I, EventOf<B> & CallbackReads<P>>>,
+    action: Handler<Callback<S, I, EventOf<B> & CallbackReads<P>>>, options?: TickOptions): void;
   /**
    * A game invariant over one device's state and setup values, checked for every device of this class
    * (tet/docs/neighborhood-interactions.md#game-invariants); not on a guest class. The function may use only its parameter, its own

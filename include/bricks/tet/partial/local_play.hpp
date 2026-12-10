@@ -139,6 +139,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             if (call)
                 call = first_arm(*call, m_state, time.game, reads);
+        } catch (const HardError&) {
+            throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
             return Result::Refused;
         }
@@ -289,6 +291,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             if (call)
                 call = first_arm(*call, m_state, time.game, reads);
+        } catch (const HardError&) {
+            throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
             return Result::Refused; // A failed poll.
         }
@@ -1416,6 +1420,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
                 if (call)
                     call = first_arm(*call, m_state, time.game, reads);
+            } catch (const HardError&) {
+                throw; // An arm's logic failed, not its poll.
             } catch (const std::runtime_error&) {
                 continue;
             }
@@ -1454,6 +1460,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 if (call)
                     call = first_arm(*call, candidate, time.game, reads,
                                      context(static_cast<std::uint32_t>(firings.size())));
+            } catch (const HardError&) {
+                throw; // An arm's logic failed, not its poll.
             } catch (const std::runtime_error&) {
                 continue;
             }
