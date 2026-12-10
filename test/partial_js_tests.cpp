@@ -749,12 +749,12 @@ void adapter_game() {
             var game = n.game(tables), reads = {};
             var adapter = {
                 last: "none",
-                input: function(event) {
-                    this.last = event;
-                    if (event === "go") return game.events.go();
-                    if (event === "score") return game.events.score(7);
-                    if (event === "bad") return game.events.score();
-                    if (event === "write") game.state.seen.append(1);
+                on: {
+                    go: function() { return game.events.go(); },
+                    score: function() { return game.events.score(7); },
+                    bad: function() { return game.events.score(); },
+                    write: function(now) { adapter.last = "write" + now; game.state.seen.append(1); },
+                    none: 1
                 },
                 render: function() {
                     var s = game.state;
@@ -762,7 +762,7 @@ void adapter_game() {
                             s.seen.last(), s.seen.has(9), game.time.get(), typeof n.set, typeof s.seen.append].join(" ");
                 }
             };
-            n.adapter(adapter.input, adapter);
+            n.adapter(adapter.on);
             n.renderer(adapter.render, adapter);
             n.poller(function(now, hardware) {
                 return { trigger: now > 1, battery: now === 3 ? hardware.read("none") : now === 4 ? "x" : hardware.read("battery") };
@@ -792,18 +792,19 @@ void adapter_game() {
 
     Heard heard;
     std::array<std::uint8_t, Game::max_record_bytes> out{};
-    const auto input = [&](const char* event) { return game.input(event, state, {}, heard, Game::RecordBytes(out)); };
+    const auto input = [&](const char* event) { return game.input(event, state, {.now = 4}, heard, Game::RecordBytes(out)); };
     const auto go = input("go");
     require(go && go->code == 1 && go->values.empty());
     const auto score = input("score");
     require(score && score->code == 2 && copy(score->values) == Bytes{7});
-    require(!input("other"));
+    // Only a handler of the adapter's own.
+    require(!input("other") && !input("toString") && !input("none"));
     require(fails([&] { input("bad"); }, "wrong number of inputs"));
     require(fails([&] { input("write"); }, "not a function"));
 
     Emitted emitted;
     require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
-    require(game.render(state, false, {.game = 80}) == "write 5 true 5 1 9 9 true 80 undefined undefined");
+    require(game.render(state, false, {.game = 80}) == "write4 5 true 5 1 9 9 true 80 undefined undefined");
 
     // A reading past its field's range is at its end; a flag is 1.
     std::array<std::uint32_t, 2> words{};
@@ -1258,7 +1259,7 @@ void callbacks(const char* directory) {
         return bayou::load_class<Game>(index, code, *index.find_class(name), std::nullopt, Game::arena_bytes);
     };
     // Event codes and state words in name order, the components last.
-    enum : std::uint32_t { alarm = 1, arm, buy, claims, look, scores, twice, unknown, wrong };
+    enum : std::uint32_t { alarm = 1, arm, buy, claims, look, scores, unknown, wrong };
     enum : std::size_t { alarms, gold, partner, due, found, total };
     const auto player = load("player");
     auto state = player->initial();
@@ -1298,13 +1299,15 @@ void callbacks(const char* directory) {
     require(run(arm, bytes({{1, 1}, {5000, 4}})) == Outcome::Applied && player->value(state, due) == 6000);
     require(run(arm, bytes({{0, 1}, {5500, 4}})) == Outcome::Applied && player->value(state, due) == 0);
 
-    // start, with the neighbor bound on the event, which records only its id: the callback names no `neighbor`.
-    // A guard that fails starts nothing; a second start is Error::Logic.
+    // A transaction starts with the neighbor bound on the event, which records only its id. Nothing starts without one,
+    // or when its request's condition, a callback, fails.
     state = player->initial();
     require(run(buy, bytes({{0xabcdef, 6}, {900, 4}})) == Outcome::Applied);
-    require(emitted.starts == std::vector<Emitted::Start>{{1, 0xabcdef, bytes({{9, 1}}), 900}});
+    require(emitted.starts == std::vector<Emitted::Start>{{1, 0xabcdef, {}, 900}});
     require(run(buy, bytes({{0, 6}, {900, 4}})) == Outcome::Refused && emitted.starts.empty());
-    require(stops(twice, bytes({{0xabcdef, 6}, {900, 4}})));
+    require(player->assign(state, gold, 10));
+    require(run(buy, bytes({{0xabcdef, 6}, {900, 4}})) == Outcome::Refused && emitted.starts.empty());
+    state = player->initial();
 
     // Two LVars in one callback, and two writes of one: mQuickJS refuses array holes, which an index once made.
     require(run(scores, bytes({{30, 1}, {900, 4}})) == Outcome::Applied && player->value(state, found) == 1 &&
@@ -1319,9 +1322,23 @@ void callbacks(const char* directory) {
         return player->value(state, alarms);
     };
     require(looks(1, 7) == 3 && looks(0, 7) == 0 && looks(1, 0xabcdef) == 0);
-    require(player->execute(state, {.entry = Entry::Settled, .code = 1, .values = bytes({{1, 1}})},
+    require(player->execute(state, {.entry = Entry::Settled, .code = 1, .values = {}},
                             {.counterpart = 0xabcdef}, heard, emitted) == Outcome::Applied &&
-            player->value(state, partner) == 0xabcdef);
+            player->value(state, partner) == 0xabcdef && player->value(state, gold) == 15);
+
+    // The stall's half: exact, so a write past its till's 100 fails, where an event's would clamp.
+    const auto stall = load("stall");
+    auto other = stall->initial();
+    const auto answers = [&](bool exact) {
+        return stall->execute(other, {.entry = Entry::Respond, .code = 1, .values = {}}, {.exact = exact}, heard, emitted);
+    };
+
+    for (int i = 0; i < 20; ++i)
+        require(answers(true) == Outcome::Applied);
+
+    const auto till = [&] { return stall->value(other, 1); };
+    require(till() == 100 && answers(true) == Outcome::Failed && till() == 100);
+    require(answers(false) == Outcome::Applied && till() == 100);
 
     // A device's records replay alike at boot and in a root's view of it, whatever order its events came in.
     namespace partial = bricks::tet::partial;
@@ -1377,7 +1394,7 @@ constexpr auto copier_logic = R"(
     (function(api) {
         var table = "m\tlocal\tlog\t4\tgold\t0\tfriend\t16\thits\t2\tbadge\t11\nm\tglobal\tround\t8\n" +
             "m\tneighborhood\tseen\t32\nm\tparams\tteam\t25\ns\tbest\t2\t1\tmarks\t3\t1\tshut\t2\t0\n" +
-            "e\tschedule\tlater\t0\t0\t0\nc\tlocal,global,neighborhood,params\t-\n" +
+            "e\tschedule\tlater\t0\t0\nc\tlocal,global,neighborhood,params\t-\n" +
             "c\tlocal,inputs\t0\tinputs.both\t1\t2\t1\tinputs.deep.one\t2\t1\t0\tinputs.single\t3\t1\t1";
         // What the event does to the parts, the store's mode, then.
         function run(mode, change) {
@@ -1556,7 +1573,7 @@ void callback_lists() {
                 if (phase === 0) return event === 4 ? call(2, 3) : true;
                 call(0, event - 1);
                 return true;
-            }, "m\tlocal\tgold\t0\tlog\t4\nm\tparams\tlog\t8\ne\tschedule\tring\t2\t0\t0\n" +
+            }, "m\tlocal\tgold\t0\tlog\t4\nm\tparams\tlog\t8\ne\tschedule\tring\t2\t0\n" +
                "c\tlocal,params\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t0");
         })(__mjaculusModules["tet-bayou"]);
     )", std::nullopt);

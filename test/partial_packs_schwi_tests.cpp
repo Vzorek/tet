@@ -342,7 +342,7 @@ std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::Transaction
 void trade() {
     using Role = tet::bayou::TransactionRole;
     using Ending = tet::partial::Ending;
-    constexpr std::uint8_t sale = 1, trap = 2;
+    constexpr std::uint8_t trap = 1, sale = 2; // Coded in the order the classes are read.
     enum : std::size_t { Busted = 1, Charge = 3, Points = 4, Trapped = 7, Stock = 1, Till = 2, Soul = 1 };
 
     Field field(true);

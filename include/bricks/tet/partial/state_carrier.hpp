@@ -194,11 +194,6 @@ class StateCarrier final : public Airtime::Source {
         return m_neighborhood;
     }
 
-    /// The max or sum of neighborhood field `code` over the owners in reach at `now`; see `Neighborhood::aggregate`.
-    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
-        return m_neighborhood.aggregate(kind, code, now);
-    }
-
     /// The advertisement period of this resident's class, or 0 if it does not advertise.
     std::uint64_t advertise_ms() const {
         return m_advertise_ms;

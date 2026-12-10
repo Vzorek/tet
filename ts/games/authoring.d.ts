@@ -62,7 +62,7 @@ export interface Run<C> { readonly [runBrand]: C }
 /**
  * Marks `callback` as a JS callback (tet/docs/callback-handlers.md), which runs on every device that applies the event;
  * any other function in a game runs once, in the build. Its one argument holds the parts it names, typed by the handler
- * or guard it is written in: `player.registerEvent("pay", run(({ local }) => { local.gold -= 5; }))`. Nothing of the
+ * or guard it is written in: `player.on("pay", run(({ local }) => { local.gold -= 5; }))`. Nothing of the
  * definition (a class, a field, an encounter's `self` or neighbor) exists in it.
  */
 export declare function run<C extends (...args: any[]) => unknown = LooseCallback>(callback: NoInfer<C>): Run<C>;
@@ -226,8 +226,9 @@ export interface Left {
 /** The arms of `guards` or `match` so far, each tested with a `T`; an action itself, whose callbacks are `C`s. */
 export interface Arms<T, C = LooseCallback> extends Branch<C> {
   /**
-   * The next arm. In the last call of a chain a callback's parts are typed by the handler; before it they are untyped,
-   * unless the chain starts with their type: `guards<CallbackOf<typeof player>>()`.
+   * The next arm. In the last call of a chain a callback's parts are typed by the handler. Before it they are untyped, unless
+   * the chain starts with their type: `guards<CallbackOf<typeof player>>()`. Nothing checks that such a callback is of the
+   * class whose rule takes the chain: another class's fails in play.
    */
   when<D = C>(test: T, action: Handler<NoInfer<D>>): Arms<T, D>;
   /** What to do when no arm holds; nothing follows it. */
@@ -243,8 +244,8 @@ export interface Arms<T, C = LooseCallback> extends Branch<C> {
  * - as a step of a sequence with other steps (`[log, guards().when(...)]`), it does nothing and the other steps still run;
  * - as the whole action of an arm of an enclosing `guards` or `match`, that arm does not hold either, and the next is
  *   tried;
- * - as the whole action of the event or rule, nothing happens: it is refused (a guest's visit too). A responder's
- *   action refuses the offer; a merge, an `onSettled` and an `onFailed` do nothing.
+ * - as the whole action of the event or rule, nothing happens: it is refused (a guest's visit too). A response
+ *   refuses; a merge and a transaction's `error` do nothing.
  */
 export declare function guards<C = LooseCallback>(): Arms<Guard, C>;
 /**
@@ -257,72 +258,54 @@ export declare function match<C = LooseCallback>(
 /** Holds when none is there: `absent(charger.near)`. The rule may then not act on the neighbor. */
 export declare function absent(reach: Reach<any>): Predicate;
 
-/** What happens to a transaction's legs when the two neighbors part midway: they may vanish, or exist on both sides. */
+/** What a transaction ends in when the two neighbors part midway: what it moves may vanish, or exist on both sides. */
 export type OnPart = "loss" | "doubling";
-/** A transaction's data: named `event.u32` values, at most four, which travel with its offer. */
-export type TransactionDataMap = Readonly<Record<string, EventSpec<number>>>;
-export interface TransactionOptions<I, R, D extends TransactionDataMap> {
-  /** The class whose event starts it, with `start`. */
-  readonly initiator: I;
-  /** The class of the neighbor it is started with, which runs `respond`. */
-  readonly responder: R;
-  /** Required: the only failure a transaction may end in when its two sides part midway. */
+export interface TransactionOptions {
+  /** Required: the only failure it may end in when its two sides part midway. */
   readonly onPart: OnPart;
   /**
    * Game time in ms after which a side stops waiting for the other and settles its part by `onPart`; `seconds(1)`
    * through `minutes(60)`, by default `seconds(20)`.
    */
   readonly giveUpAfter?: number;
-  /** Values the initiator gives when it starts it, which the responder's rule and the initiator's outcome rules read. */
-  readonly data?: D;
 }
-declare const transactionBrand: unique symbol;
 /**
- * An explicit exchange between two neighbors that changes both (games with a partial root;
- * tet/docs/neighborhood-interactions.md#transactions). It settles on both sides, or ends in its declared failure.
+ * An exchange with the neighbor its rule binds, which changes both or ends in its declared failure
+ * (tet/docs/neighborhood-interactions.md#transactions): an action of a device's event or tick, or an arm of one, once each.
+ * A half is an action, or a condition and an action; what it leaves out always holds.
+ *
+ * The other rules may read this one's inputs, and the response this class's number fields, as they were when it
+ * started: they travel with the offer, at most four numbers.
  */
-export interface Transaction<I, R, D extends TransactionDataMap> {
-  readonly [transactionBrand]: [I, R];
-  /** The data, as captures, for `respond`, `onSettled` and `onFailed`. */
-  readonly data: Captures<D>;
-  /** The other side's device id, in `respond`, `onSettled` and `onFailed`. */
-  readonly counterpart: Captured<DeviceId>;
+export interface Transaction extends Action {
   /**
-   * A leg: `amount` units of a `local.number` field of one side to a `local.number` field of the other; `amount` is a
-   * literal, or one of `data`, which the start gives. The giving side
-   * must hold them when it commits its part, the receiving side must have room; otherwise it refuses. One to four legs.
-   * Until it settles, the units stay in the giver's field, reserved: its own rules still read them, but `subtract` may
-   * not spend them and `subtractClamped` stops above them; the initiator's room for what it receives is reserved too:
-   * its own `add` may not fill it and `addClamped` stops below it.
+   * This device's half. Its condition is one more of the rule's, or of the arm's. A `local.number` field it adds to or
+   * subtracts from is reserved at once (a write past the field's limit refuses the rule) and changes once the other
+   * side agrees; the rest, a JS callback included, is tried at once and runs then.
    */
-  move(from: U32Field<"local">, to: U32Field<"local">, amount: number | Captured<number>): void;
+  request(action: Handler): Transaction;
+  request(condition: Guard, action: Handler): Transaction;
   /**
-   * A leg that moves as much as fits, never refusing: at most `most`, one of `data`, and no more than the giver holds
-   * above its minimum or the receiver has room for below its maximum, perhaps nothing. `most` then holds what moved,
-   * for `respond`, `onSettled` and the records, so its declared minimum is 0. Only between a guest and its host: a
-   * visit holds both sides' states. A transaction moves each field in one leg at most.
+   * The neighbor's half, its own rule on its own fields, written on its class: it refuses when the condition fails or
+   * a write passes a field's limit, and else saves. It reads its physical state too, sends no request and starts no timer.
    */
-  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most: Captured<number>): void;
+  response(action: Handler): Transaction;
+  response(condition: Guard, action: Handler): Transaction;
   /**
-   * The responder's rule: its guard reads the responder's own fields, its physical state and `data`; a false guard
-   * refuses. Its action runs when it accepts, after the legs: it changes the responder's own state and may contribute
-   * to LVars, but sends no request and schedules nothing.
+   * Moves `amount` units from a `local.number` field of one side to one of the other. The giver must hold them and the
+   * receiver have room; until it settles they stay in the giver's field, reserved.
    */
-  respond(): void;
-  respond(action: ActionTree): void;
-  respond(dependency: Guard<ClassPredicate<R, CallbackInputs<D>>>, action?: Handler<ClassCallback<R, CallbackInputs<D>>>): void;
-  /** The initiator's action when it learns that the transaction settled; it reads its own fields and `data`. */
-  onSettled(action: Handler<OutcomeCallback<I, CallbackInputs<D>>>): void;
-  /** The initiator's action when it learns that the transaction was refused, or it gave up. */
-  onFailed(action: Handler<OutcomeCallback<I, CallbackInputs<D>>>): void;
+  move(from: U32Field<"local">, to: U32Field<"local">, amount: U32Operand): Transaction;
   /**
-   * Start it with the neighbor of the responder class that the rule binds (`charger.near`), or an encounter met. The initiator's giving legs, and room for what it receives, are reserved at once.
+   * Moves as much as fits, never refusing: no more than the giver holds above its minimum, the receiver has room for
+   * or `most` says, perhaps nothing. Only between a guest and its host: a visit holds both sides' states.
    */
-  start(binding: Reach<R> | Met<R> | R, data?: { readonly [K in keyof D]: U32Operand }): Action;
+  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most?: U32Operand): Transaction;
+  /** What this device does when the other refused, or did not answer in time. */
+  error(action: Handler): Transaction;
 }
-/** Declare a transaction between an initiator class and a responder class, with its failure mode. */
-export declare function transaction<I extends DeviceClass<any, any, any>, R extends DeviceClass<any, any, any>,
-  const D extends TransactionDataMap = Record<never, never>>(name: string, options: TransactionOptions<I, R, D>): Transaction<I, R, D>;
+/** A transaction with the neighbor its rule binds: `player.onEnter(shop.near, transaction({ onPart: "loss" }).request(...).response(...))`. */
+export declare function transaction(options: TransactionOptions): Transaction;
 
 export interface SetupValue<T> { readonly [setupValueBrand]: T }
 /** Names for a setup value's allowed values, for setup tools. */
@@ -433,7 +416,7 @@ export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32
  */
 export type DeviceId = number & { readonly [deviceIdBrand]: true };
 /**
- * Where an id comes from: a neighbor binding's `.id`, a bound neighbor's device field, a transaction's `counterpart`, an
+ * Where an id comes from: a neighbor binding's `.id`, a bound neighbor's device field, an
  * `event.device()` input (a card adapter's host), the device's own (`self.id`), or a device field of this class.
  */
 export type DeviceIdOperand = Captured<DeviceId> | DeviceField;
@@ -649,11 +632,14 @@ export type CaptureValues<M extends EventCaptureMap> = {
     : M[K] extends CaptureSpec<readonly (infer T)[]> ? readonly T[]
     : M[K] extends CaptureSpec<infer T> ? T : never;
 };
-/** What the event captured, or the data of a timeline event or transaction. */
+/** What the event captured, or the data of a timeline event. */
 export type CallbackInputs<M extends EventCaptureMap> = { readonly inputs: CaptureValues<M> };
 /** The class's physical state, 0 or 1 for a Flag. */
 export type RuleReads<P extends CodecMap = any> = CallbackReads<P> & {
-  /** The neighbor its conditions or actions name, as `charger.near`: the build knows which, the type does not. */
+  /**
+   * The neighbor its conditions or actions name, as `charger.near`: the build knows which, the type does not, so it is
+   * `any` unless `run` is told: `const near = charger.near; run<CallbackOf<typeof player, typeof near>>(({ neighbor }) => …)`.
+   */
   readonly neighbor: any;
 };
 export type CallbackReads<P extends CodecMap = any> = { readonly physical: { readonly [K in keyof P]: number } };
@@ -665,16 +651,12 @@ export type NeighborValues<C> = { readonly neighbor: { readonly id: DeviceId; re
 export type LeftNeighbor = { readonly neighbor: { readonly id: DeviceId } };
 /** A callback of class `C` whose event holds `E`. */
 type ClassCallback<C, E> = C extends DeviceClass<infer S, infer I, infer P> ? Callback<S, I, E & CallbackReads<P>> : never;
-/** As `ClassCallback`, for a transaction's outcome, which reads no physical state. */
-type OutcomeCallback<C, E> = C extends DeviceClass<infer S, infer I, any> ? Callback<S, I, E> : never;
 type ClassPredicate<C, E> = C extends DeviceClass<infer S, infer I, infer P> ? CallbackPredicate<S, I, E & CallbackReads<P>> : never;
 /**
  * A callback's requests, `api.send.claim({ amount: 1 })`: a device class's events and reactions, under a partial root; or the
  * root's timeline events, `api.send.won({ by: 1 })`: the root class's events and request rules, once an event.
  */
 export interface ApiSend { readonly [message: string]: (data?: CallbackData) => void }
-/** Its transactions with the neighbor bound on this event, `api.start.sale({ tip: 1 })`: once an event. */
-export interface ApiStart { readonly [transaction: string]: (data?: CallbackData) => void }
 /** Its class's timers, `api.timers.ring.start(ms)`: events and reactions. */
 export interface ApiTimers {
   readonly [event: string]: {
@@ -706,7 +688,6 @@ export interface ApiRead { readonly [field: string]: (slot?: number) => number }
  */
 export interface CallbackApi {
   readonly send: ApiSend;
-  readonly start: ApiStart;
   readonly timers: ApiTimers;
   readonly raise: ApiRaise;
   readonly max: ApiMax;
@@ -719,7 +700,7 @@ export interface CallbackApi {
   /** The other side, in a transaction's rules. */
   readonly counterpart: DeviceId;
 }
-/** A message's or transaction's data, every name of its declaration: a number, or an array for a list. */
+/** A message's data, every name of its declaration: a number, or an array for a list. */
 export type CallbackData = { readonly [name: string]: number | readonly number[] };
 /**
  * A JS callback a handler runs instead of an action. It runs on every device that applies the event, so it must compute
@@ -744,12 +725,12 @@ export type LooseCallbackPredicate = (parts: any) => boolean;
  */
 export type CallbackOf<C, B = undefined> = ClassCallback<C, EventOf<B>>;
 /**
- * What a callback may name of an event with binding `B`: `typeof` a `cls.input(...)`, a request, a `charger.near`, a
- * timeline event or a transaction; without one, no `inputs` or `neighbor`.
+ * What a callback may name of an event with binding `B`: `typeof` a `cls.input(...)`, a request, a `charger.near` or a
+ * timeline event; without one, no `inputs` or `neighbor`.
  */
 export type EventOf<B> = [B] extends [undefined] ? unknown : B extends Reach<infer C> ? NeighborValues<C>
   : B extends TimelineEvent<infer D> ? CallbackInputs<D> : B extends Request<infer D> ? CallbackInputs<D>
-  : B extends Transaction<any, any, infer D> ? CallbackInputs<D> : B extends Captures<infer M> ? CallbackInputs<M> : CallbackEvent;
+  : B extends Captures<infer M> ? CallbackInputs<M> : CallbackEvent;
 /** A callback guard of class `C`. */
 export type CallbackPredicateOf<C, B = undefined> = ClassPredicate<C, EventOf<B>>;
 /**
@@ -906,13 +887,18 @@ export interface NeighborhoodOptions extends NeighborhoodTiming {
   readonly distance?: Readonly<Record<string, DistanceThresholds>>;
 }
 /**
- * RAM budgets of one device type's tables, in bytes: `neighborhoodBytes` (default 8192) for its neighbor table, a ring
+ * One device type: what it hosts, and the RAM budgets of its tables, in bytes: `neighborhoodBytes` (default 8192) for its neighbor table, a ring
  * that drops the neighbor heard longest ago, and `transactionBytes` (default 2048) for its transaction tables, which do
  * not answer a new initiator when full.
  */
 export interface DeviceTypeBudget {
   readonly neighborhoodBytes?: number;
   readonly transactionBytes?: number;
+  /**
+   * The interfaces by which devices of this type host guests; the build knows the repo's own device types, so only another
+   * type says it (tet/docs/guests.md#device-types). A guest is a card, so it needs a host that hosts "nfc".
+   */
+  readonly hosts?: readonly "nfc"[];
 }
 // Game invariants (tet/docs/neighborhood-interactions.md#game-invariants): checked by a full root in the default mode
 // over every device's state, as warnings to the organizer; never refusing anything. Under a partial root, or under
@@ -1052,11 +1038,14 @@ export interface AdapterGame<C> {
 export interface Adapter {
   /**
    * What each hardware event makes, by its name: `on: { button: () => game.events.fire() }`. A handler returns a game
-   * event, or undefined for none; a hardware event not named here is ignored. `now` is the device's local clock in ms,
+   * event, or undefined for none; a hardware event not named here is ignored, and the build refuses one that the repo's own
+   * device type lacks. `now` is the device's local clock in ms,
    * a hardware value that differs between devices. For a guest class, the device adapter runs on the host during a
    * visit and `host` is the host's MAC as a device id.
    */
   readonly on: { readonly [event: string]: (now: number, host?: DeviceId) => AdapterInput | undefined | void };
+  /** Replaced by `on`. */
+  readonly input?: never;
   /**
    * Presentation only; `paused` is the run's pause status, `now` the device's local clock in ms, and `reason` why it runs
    * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
@@ -1211,7 +1200,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
   on<E extends RuleEvent>(event: E, action: Handler<Callback<S, I, RuleParts<E, P>>>): Rule<S, I, RuleParts<E, P>>;
   /**
    * An event of this class with values, for one `on`: `const award = cls.input("award", { team: event.u32(0, 1) })`. Its
-   * adapter gives them by name, `game.events.award({ team: 1 })`; a rule reads them as `award.team`. Besides `event.u32`,
+   * adapter gives them in name order, `game.events.award(1)`; a rule reads them as `award.team`. Besides `event.u32`,
    * `event.list` and `event.device`, it may name draws (`random.u32`) and reads of other devices (`charger.near.max(...)`,
    * `observe.environment(...)`), which a JS callback then finds among its `inputs`. At most 32 names and 64 scalars and
    * list elements. Values are recorded in name order, each at the width its range implies, at most 96 B; draws record nothing.

@@ -80,9 +80,8 @@ test("transactions build in the default mode and stay refused under always", asy
   const source = (options: string) => `
     export const ghost = deviceClass({ name: "ghost", state: { soul: local.number({ min: 0, max: 5 }, 5) } });
     const near = ghost.near;
-    export const haunt = transaction("haunt", { initiator: player, responder: ghost, onPart: "loss", giveUpAfter: seconds(30) });
-    haunt.move(player.state.ecto, ghost.state.soul, 1);
-    player.on("give", haunt.start(near, {})).precondition(all(near, player.state.ecto.atLeast(1)));
+    player.on("give", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
+      .move(player.state.ecto, ghost.state.soul, 1)).precondition(all(near, player.state.ecto.atLeast(1)));
     export default definePackage({ root: "full", classes: [house, player, ghost]${options} });`;
   // Classes are coded by name: ghost 1, house 2, player 3; the player initiates against class index 0, the ghost.
   const split = await build(source(""), 3);
@@ -91,11 +90,11 @@ test("transactions build in the default mode and stay refused under always", asy
   assert.ok(!split.logic.includes("phase === 2"), split.logic);
 
   // Its rules write local fields only.
-  const global = await build(source("").replace("export default", "haunt.onSettled(player.state.score.add(1));\n    export default"));
+  const global = await build(source("").replace("ghost.state.soul, 1)", "ghost.state.soul, 1).request(player.state.score.add(1))"));
   assert.match(global.errors, /A transaction's rules write local fields only/);
 
   const always = await build(source(`, remoteReconciliation: "always"`));
-  assert.match(always.errors, /GAME1016: Transaction "haunt" needs remoteReconciliation: "never"/);
+  assert.match(always.errors, /GAME1016: Transaction "player.give" needs remoteReconciliation: "never"/);
 });
 
 test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () => {

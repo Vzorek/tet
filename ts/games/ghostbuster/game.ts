@@ -82,24 +82,26 @@ export const pack = deviceClass({
 const p = pack.state;
 const pi = pack.params;
 const held = pack.physical.button;
+// A class's ticks that fall due together run in this order, so a pack that ends a second empty has been haunted
+// and refilled before its beam stops.
 // Standby drain `p_dis`, beam drain `p_active_dis` a loop. GAP (tuning): the charger node's broadcast rates.
 // The original lets an idle pack's charge go below zero, which was not intended; here it stops at 0.
 pack.every(seconds(1), [p.charge.subtractClamped(pi.drain), p.charge.subtractClamped(pi.drain)])
   .precondition(all(held.atMost(0), p.charge.atLeast(1)));
 pack.every(seconds(1), [p.beam.set(1), p.charge.subtractClamped(pi.fireDrain), p.charge.subtractClamped(pi.fireDrain)])
   .precondition(all(held.atLeast(1), p.charge.atLeast(1)));
-// The beam stops when the button is released or the charge is spent: a guard has no "or", so one tick for each.
-pack.every(seconds(1), p.beam.set(0)).precondition(all(held.atMost(0), p.beam.atLeast(1)));
-pack.every(seconds(1), p.beam.set(0)).precondition(all(p.charge.atMost(0), p.beam.atLeast(1)));
-// `charger` at −50 dBm or stronger adds the packet's value, a rolling counter, so in practice it refills the pack; the
-// port fills it to capacity.
-const dock = charger.touch;
-pack.every(seconds(1), p.charge.addClamped(packCapacity)).precondition(all(dock, p.charge.atMost(packNotFull)));
 // `angry` at −70 dBm or stronger takes `haunted` a message. GAP (one neighbor): the nearest angry ghost counts, not
 // each one.
 const haunt = ghost.near.where(ghost.state.angry.atLeast(1));
 pack.every(seconds(1), [p.charge.subtractClamped(pi.haunted), p.charge.subtractClamped(pi.haunted)])
   .precondition(all(haunt, p.charge.atLeast(1)));
+// `charger` at −50 dBm or stronger adds the packet's value, a rolling counter, so in practice it refills the pack; the
+// port fills it to capacity.
+const dock = charger.touch;
+pack.every(seconds(1), p.charge.addClamped(packCapacity)).precondition(all(dock, p.charge.atMost(packNotFull)));
+// The beam stops when the button is released or the charge is spent: a guard has no "or", so one tick for each.
+pack.every(seconds(1), p.beam.set(0)).precondition(all(held.atMost(0), p.beam.atLeast(1)));
+pack.every(seconds(1), p.beam.set(0)).precondition(all(p.charge.atMost(0), p.beam.atLeast(1)));
 
 // The artefact (`fw-artefact`): charge up to 10,000, shown green above `green`. Its rates start at the charger node's
 // `a_char` and `a_dis` and are tuned by its own buttons. GAP (tuning): the charger node's broadcast rates. `goal` is
@@ -118,12 +120,12 @@ export const artefact = deviceClass({
   },
 });
 const a = artefact.state;
-artefact.every(seconds(1), [a.charge.subtractClamped(a.drainRate), a.charge.subtractClamped(a.drainRate)])
-  .precondition(a.charge.atLeast(1));
 // A beaming pack at −50 dBm or stronger charges it. GAP (one neighbor): the nearest beaming pack counts.
 const beamer = pack.touch.where(pack.state.beam.atLeast(1));
 artefact.every(seconds(1), [a.charge.addClamped(a.chargeRate), a.charge.addClamped(a.chargeRate)])
   .precondition(all(beamer, a.charge.atMost(artefactNotFull)));
+artefact.every(seconds(1), [a.charge.subtractClamped(a.drainRate), a.charge.subtractClamped(a.drainRate)])
+  .precondition(a.charge.atLeast(1));
 // `angry` takes `haunted` a message. GAP (distance): the original's −60 dBm is between tet's two thresholds; this is −70.
 const spook = ghost.near.where(ghost.state.angry.atLeast(1));
 artefact.every(seconds(1), [a.charge.subtractClamped(artefact.params.haunted), a.charge.subtractClamped(artefact.params.haunted)])
@@ -154,13 +156,13 @@ export const portal = deviceClass({
 const o = portal.state;
 const open = o.energy.atLeast(1);
 const admin = charger.far.where(charger.state.admin.atLeast(1));
-portal.every(seconds(1), o.boost.set(5)).precondition(all(admin, open));
-portal.every(seconds(1), o.boost.subtract(1)).precondition(o.boost.atLeast(1));
 const attacker = pack.touch.where(pack.state.beam.atLeast(1));
 portal.every(seconds(1), [o.energy.subtractClamped(portal.params.attack), o.energy.subtractClamped(portal.params.attack)])
   .precondition(all(attacker, open, o.boost.atMost(0)));
 portal.every(seconds(1), [o.energy.subtractClamped(portal.params.blast), o.energy.subtractClamped(portal.params.blast)])
   .precondition(all(attacker, open, o.boost.atLeast(1)));
+portal.every(seconds(1), o.boost.set(5)).precondition(all(admin, open));
+portal.every(seconds(1), o.boost.subtract(1)).precondition(o.boost.atLeast(1));
 // Its button cycles the colour while it is open; a guard has no modulo, so the last colour wraps by its own event.
 portal.on("next", o.hue.add(1)).precondition(all(open, o.hue.atMost(3)));
 portal.on("wrap", o.hue.set(0)).precondition(all(open, o.hue.atLeast(4)));

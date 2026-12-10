@@ -13,6 +13,7 @@ import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinit
 import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
+import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
@@ -213,7 +214,10 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   const logicFiles = program.getSourceFiles()
     .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
     .map(source => source.fileName);
-  const bundled = await host.bundleAdapters([...shared?.adapters ?? [], ...metadata.adapters ?? []], games.map(game => adapterTables(game)), {
+  const adapters = [...shared?.adapters ?? [], ...metadata.adapters ?? []];
+  diagnostics.push(...interfaceProblems(games, adapters, shared?.hostInterfaces ?? {}).map(problem =>
+    problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
+  const bundled = await host.bundleAdapters(adapters, games.map(game => adapterTables(game)), {
     compilerOptions: program.getCompilerOptions(), logicFiles, authoringFiles,
   });
   diagnostics.push(...bundled.diagnostics);

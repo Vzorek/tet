@@ -65,24 +65,20 @@ truck.on("inspect", [truck.state.inspections.add(1), truck.state.watched.set(hos
 // reaches: the pending time shows when the last shift applied.
 // Wares change hands within a visit, each trade whole (tet/docs/guests.md): a box takes up to two wares from each truck
 // that docks, as many as it has, and a truck buys one from the box it visits.
-export const trade = transaction("trade", { initiator: box, responder: truck, onPart: "loss",
-  data: { most: event.u32(0, 2) } });
-trade.moveUpTo(truck.state.wares, box.state.wares, trade.data.most);
 // A laden truck keeps its wares; one with none refuses rather than give none.
-trade.respond(all(truck.state.cargo.atMost(10), truck.state.wares.atLeast(1)));
-export const buy = transaction("buy", { initiator: truck, responder: box, onPart: "loss" });
-buy.move(box.state.wares, truck.state.wares, 1);
-const seller = box.far;
-truck.on("buy", buy.start(seller)).precondition(seller);
+const trade = transaction({ onPart: "loss" })
+  .moveUpTo(truck.state.wares, box.state.wares, 2)
+  .response(all(truck.state.cargo.atMost(10), truck.state.wares.atLeast(1)), []);
+truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.far);
 // A truck that enters with more than 10 cargo is laden. The box counts its departures, which see only the truck's id,
 // by seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event
 // of its own, which the root replays.
 box.onEnter(truck, (self, guest) => guards()
   .when(all(self.state.docked.atMost(999999), self.state.seen.atMost(10)),
-    [self.state.docked.add(1), self.state.seen.set(guest.state.cargo), trade.start(guest, { most: 2 })])
+    [self.state.docked.add(1), self.state.seen.set(guest.state.cargo), trade])
   .when(all(self.state.docked.atMost(999999), self.state.follows.atMost(999)),
     [self.state.docked.add(1), self.state.follows.add(1), self.state.seen.set(guest.state.cargo),
-      trade.start(guest, { most: 2 })]));
+      trade]));
 box.onLeave(truck, self => guards()
   .when(all(self.state.undocked.atMost(999999), self.state.seen.atMost(10)), self.state.undocked.add(1))
   .when(all(self.state.undocked.atMost(999999), self.state.laden.atMost(999)),
@@ -95,6 +91,7 @@ truck.on(shift, [truck.state.shifts.add(1), truck.state.last.set(shift.data.n), 
 export default definePackage({
   root: "full",
   classes: [office, box, truck],
+  deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {
     office: { laptop: "./office-laptop.ts" }, box: { reader: "./box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
   },

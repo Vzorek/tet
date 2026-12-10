@@ -129,31 +129,21 @@ export const truck = deviceClass({
 });
 
 // The cargo of a visit, one transaction with the router: the whole load into the storage of the input that takes its
-// colour, or as much as fits from the output's storage. Each moves as much as fits, at most `moved`, which then holds
-// what moved: the load after the duty, or what the router stores and the truck has room for, up to its capacity.
-const data = { moved: event.u32(0, most) };
-export const loadSource = transaction("loadSource", { initiator: truck, responder: source, onPart: "loss", data });
-loadSource.moveUpTo(source.state.stockOut, truck.state.load, loadSource.data.moved);
-export const unload1Factory = transaction("unload1Factory", { initiator: truck, responder: factory, onPart: "loss", data });
-unload1Factory.moveUpTo(truck.state.load, factory.state.stock1, unload1Factory.data.moved);
-export const unload2Factory = transaction("unload2Factory", { initiator: truck, responder: factory, onPart: "loss", data });
-unload2Factory.moveUpTo(truck.state.load, factory.state.stock2, unload2Factory.data.moved);
-export const loadFactory = transaction("loadFactory", { initiator: truck, responder: factory, onPart: "loss", data });
-loadFactory.moveUpTo(factory.state.stockOut, truck.state.load, loadFactory.data.moved);
-export const unload1Sink = transaction("unload1Sink", { initiator: truck, responder: sink, onPart: "loss", data });
-unload1Sink.moveUpTo(truck.state.load, sink.state.stock1, unload1Sink.data.moved);
-export const unload2Sink = transaction("unload2Sink", { initiator: truck, responder: sink, onPart: "loss", data });
-unload2Sink.moveUpTo(truck.state.load, sink.state.stock2, unload2Sink.data.moved);
-export const unload3Sink = transaction("unload3Sink", { initiator: truck, responder: sink, onPart: "loss", data });
-unload3Sink.moveUpTo(truck.state.load, sink.state.stock3, unload3Sink.data.moved);
+// colour, or as much as fits from the output's storage, up to the truck's capacity.
+const cargo = () => transaction({ onPart: "loss" });
+const { load: aboard } = truck.state;
+const loadSource = cargo().moveUpTo(source.state.stockOut, aboard);
+const unload1Factory = cargo().moveUpTo(aboard, f.stock1);
+const unload2Factory = cargo().moveUpTo(aboard, f.stock2);
+const loadFactory = cargo().moveUpTo(f.stockOut, aboard);
+const unload1Sink = cargo().moveUpTo(aboard, s.stock1);
+const unload2Sink = cargo().moveUpTo(aboard, s.stock2);
+const unload3Sink = cargo().moveUpTo(aboard, s.stock3);
 
 // A crash, one transaction too: the truck's intactness for one of the router's crashes, which the router shows.
-export const crashSource = transaction("crashSource", { initiator: truck, responder: source, onPart: "loss" });
-crashSource.move(truck.state.intact, source.state.crashes, 1);
-export const crashFactory = transaction("crashFactory", { initiator: truck, responder: factory, onPart: "loss" });
-crashFactory.move(truck.state.intact, factory.state.crashes, 1);
-export const crashSink = transaction("crashSink", { initiator: truck, responder: sink, onPart: "loss" });
-crashSink.move(truck.state.intact, sink.state.crashes, 1);
+const crashSource = cargo().move(truck.state.intact, source.state.crashes, 1);
+const crashFactory = cargo().move(truck.state.intact, f.crashes, 1);
+const crashSink = cargo().move(truck.state.intact, s.crashes, 1);
 
 /*
  * A visit, decided by the truck in the rules' order: its one `enter` at each router class (a paused run refuses the
@@ -173,33 +163,33 @@ const pay = truck.state.load.subtractClamped(game.params.duty);
 const carries = truck.state.load.atLeast(1);
 
 truck.onEnter(source, (self, router) => guards()
-  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource.start(router))
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource)
   .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id),
-    match(self.params.colour).when(router.state.out, loadSource.start(router, { moved: most })).else([])])
+    match(self.params.colour).when(router.state.out, loadSource).else([])])
   .when(fresh, [self.state.visits.append(router.state.id), pay,
-    match(self.params.colour).when(router.state.out, loadSource.start(router, { moved: most })).else([])]));
+    match(self.params.colour).when(router.state.out, loadSource).else([])]));
 
 truck.onEnter(factory, (self, router) => guards()
-  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory.start(router))
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory)
   .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
-    .when(router.state.in1, guards().when(carries, unload1Factory.start(router, { moved: self.state.load })))
-    .when(router.state.in2, guards().when(carries, unload2Factory.start(router, { moved: self.state.load })))
-    .when(router.state.out, loadFactory.start(router, { moved: most })).else([])])
+    .when(router.state.in1, guards().when(carries, unload1Factory))
+    .when(router.state.in2, guards().when(carries, unload2Factory))
+    .when(router.state.out, loadFactory).else([])])
   .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
-    .when(router.state.in1, guards().when(carries, unload1Factory.start(router, { moved: self.state.load })))
-    .when(router.state.in2, guards().when(carries, unload2Factory.start(router, { moved: self.state.load })))
-    .when(router.state.out, loadFactory.start(router, { moved: most })).else([])]));
+    .when(router.state.in1, guards().when(carries, unload1Factory))
+    .when(router.state.in2, guards().when(carries, unload2Factory))
+    .when(router.state.out, loadFactory).else([])]));
 
 truck.onEnter(sink, (self, router) => guards()
-  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink.start(router))
+  .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink)
   .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
-    .when(router.state.in1, unload1Sink.start(router, { moved: self.state.load }))
-    .when(router.state.in2, unload2Sink.start(router, { moved: self.state.load }))
-    .when(router.state.in3, unload3Sink.start(router, { moved: self.state.load })).else([])])
+    .when(router.state.in1, unload1Sink)
+    .when(router.state.in2, unload2Sink)
+    .when(router.state.in3, unload3Sink).else([])])
   .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
-    .when(router.state.in1, unload1Sink.start(router, { moved: self.state.load }))
-    .when(router.state.in2, unload2Sink.start(router, { moved: self.state.load }))
-    .when(router.state.in3, unload3Sink.start(router, { moved: self.state.load })).else([])]));
+    .when(router.state.in1, unload1Sink)
+    .when(router.state.in2, unload2Sink)
+    .when(router.state.in3, unload3Sink).else([])]));
 
 // The round ends when the root pauses the run.
 export default definePackage({

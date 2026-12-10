@@ -92,17 +92,17 @@ test("the timers example builds with timers, and its device adapter gets the dev
     assert.match(logic, /return n\.eventTime\(\) >= 10000;/);
     assert.match(logic, /return n\.eventTime\(\) >= 60000 && n\.read\(0\) >= 1;/);
 
-    let input: (event: string, now: number) => number[] = () => [];
+    let input: Record<string, (now: number) => number[]> = {};
     let render: (paused: boolean, now: number) => string = () => "";
     let gameTime = 0;
     runInNewContext(await readFile(join(output, "adapter-player-generic.js"), "utf8"), { __mjaculusModules: { "tet-bayou": {
-      adapter(callback: typeof input) { input = callback; },
+      adapter(on: typeof input) { input = on; },
       renderer(callback: typeof render) { render = callback; },
       game: (text: string) => adapterGame(text, { read: () => 0, gameTime: () => gameTime }),
     } } });
-    // The event translation function (the `adapter` export) returns only the event code and inputs; native code
+    // An event's handler returns only the event code and inputs; native code
     // appends the recorded time.
-    assert.deepEqual(Array.from(input("score", 1500)), [2, 3]);
+    assert.deepEqual(Array.from(input.score(1500)), [2, 3]);
     gameTime = 61_000;
     assert.equal(render(true, 1600), "paused t=61000 now=1600 presses=1 since=100 opened=0 score=0");
   } finally {

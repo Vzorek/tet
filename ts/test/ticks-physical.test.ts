@@ -70,6 +70,14 @@ const operation = (games: GameModel[], name: string) => pack(games).operations.f
 const reads = (games: GameModel[], name: string) => (operation(games, name).captures ?? [])
   .map(({ name, min, max, observe }) => ({ name, min, max, observe }));
 
+test("a tick that only contributes still ticks", async () => {
+  const { games, errors } = await read(game(`
+export const hub = deviceClass({ name: "hub", singleton: true, state: { shots: environment.GCounter() } });
+pack.every(seconds(1), hub.state.shots.add(1));`).replace("[charger, pack]", "[charger, pack, hub]"));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(pack(games!).operations.map(item => [item.tick?.period, !!item.contribution]), [[1000, false]]);
+});
+
 test("physical fields are recorded reads with their ranges, in name order", async () => {
   const { games, errors } = await read(game(`
 pack.on("check", pack.state.cell.set(pack.physical.battery)).precondition(pack.state.cell.atMost(100));
@@ -191,8 +199,8 @@ test("the partial-packs example builds; its ticks are out of the device adapter'
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
-    assert.match(adapter, /"events\\talarm\\t1\\nevents\\tbuy\\t2\\nevents\\tcheck\\t3\\nstate\\t/);
-    assert.doesNotMatch(adapter, /\\t(drain|recharge|fire|idle)\\t/);
+    assert.match(adapter, /"events\\talarm\\t1\\nevents\\tbuy\\t2\\nevents\\tcheck\\t3\\nevents\\tsurvey\\t8\\nstate\\t/);
+    assert.doesNotMatch(adapter, /every~/);
 
     // Loaded against a stub: the poll function reads the hardware, and the runtime takes the physical fields by name.
     let poll: ((now: number, hardware: { read(name: string): number }) => Record<string, unknown>) | undefined;

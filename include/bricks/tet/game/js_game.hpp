@@ -1575,7 +1575,7 @@ class JsGame final {
      *  - `m`, a part of the state, then each member's name and index * 8 + kind (`member_flag` and so on); a
      *    param the build fixes has `member_literal` alone, then its value;
      *  - `s`, the name, index and whether a callback may write it of each LVar that all devices share;
-     *  - `e`, what the api of some callbacks may do, each: what, its name and code, a start's neighbor capture, how many
+     *  - `e`, what the api of some callbacks may do, each: what, its name and code, how many
      *    items of data, and each one's name, minimum, maximum, count and whether it is a list;
      *  - `c`, a callback, by its number: the parts it names, the number of its `e` line or -, and each capture's path,
      *    code, count and whether it is a list.
@@ -1585,15 +1585,13 @@ class JsGame final {
     struct {
         std::uint32_t mode = 0;
         std::uint32_t effects = no_effects; ///< Its line of `e`, if it takes an api.
-        bool pushed = false;             ///< Whether it pushed a timeline event, and started a transaction.
-        bool started = false;
+        bool pushed = false;             ///< Whether it pushed a timeline event.
         std::vector<jac::Value> containers; ///< The objects it was given for its containers.
     } m_callback;
     std::uint32_t m_method = 0; ///< The native function of the api's and the containers' methods.
     std::optional<jac::Function> m_renderer;
-    std::optional<jac::Function> m_adapter;
+    std::optional<jac::Value> m_adapter;
     std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
-    std::optional<jac::Value> m_adapter_self;
     std::optional<jac::Value> m_hardware; ///< What the poll function reads.
     std::vector<std::pair<std::string, std::uint32_t>> m_scheduled; ///< Scheduled events by name: their due field.
     std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
@@ -2231,15 +2229,18 @@ class JsGame final {
             registration(Phase::Adapter);
             return adapter_game(tables);
         }));
-        // adapter(input, self), renderer(render, self): the event translation function and the renderer, `self` their `this`.
-        module.addExport("adapter", ff.newFunction([this](jac::Function adapter, jac::Value self) {
+        // adapter(on): a handler for each hardware event by its name, or one function of the name for all of them.
+        module.addExport("adapter", ff.newFunction([this](jac::Value on) {
             registration(Phase::Adapter);
             if (m_adapter)
                 throw std::runtime_error("duplicate event translation function");
 
-            m_adapter = std::move(adapter);
-            m_adapter_self = std::move(self);
+            if (!on.isObject())
+                throw std::runtime_error("the device adapter's handlers are no object");
+
+            m_adapter = std::move(on);
         }));
+        // renderer(render, self): the renderer, `self` its `this`.
         module.addExport("renderer", ff.newFunction([this](jac::Function renderer, jac::Value self) {
             registration(Phase::Adapter);
             if (m_renderer)
@@ -3034,9 +3035,31 @@ class JsGame final {
 
     /// What the event translation function makes of a hardware event; empty for one it ignores.
     jac::Array adapter_input(const std::string& event, DeviceTime time, std::optional<DeviceId> host) const {
+        const auto& context = m_seat.machine().context();
+        const auto is_function = [&](const jac::Value& value) { return JS_IsFunction(context.get(), value.getVal()) != 0; };
+
+        // Not through a JS function that looks the handler up: each adapter's engine would hold it.
         const auto now = static_cast<double>(time.now);
-        const auto given = host ? m_adapter->callThis(*m_adapter_self, event, now, static_cast<double>(*host))
-                                : m_adapter->callThis(*m_adapter_self, event, now);
+        const auto call = [&](jac::Function handler, const auto&... name) {
+            return host ? handler.callThis(*m_adapter, name..., now, static_cast<double>(*host))
+                        : handler.callThis(*m_adapter, name..., now);
+        };
+
+        if (is_function(*m_adapter))
+            return adapter_result(call(m_adapter->template to<jac::Function>(), event));
+
+        // Every object inherits properties such as `toString`, which are no handlers.
+        const jac::Value inherited = js_object().template get<jac::Object>("prototype").get(event);
+        const jac::Value handler = m_adapter->template to<jac::Object>().get(event);
+
+        if (!is_function(handler) || !inherited.isUndefined())
+            return jac::Array::create(context);
+
+        return adapter_result(call(jac::Value(handler).template to<jac::Function>()));
+    }
+
+    /// An event translation function's result: nothing, or an event's code and inputs.
+    jac::Array adapter_result(const jac::Value& given) const {
         return given.isUndefined() ? jac::Array::create(m_seat.machine().context()) : jac::Array(given);
     }
 
@@ -3155,7 +3178,7 @@ class JsGame final {
                 break;
 
             const auto name = line.next();
-            line.skip(2);
+            line.skip(1);
             line.skip(line.number() * 5);
 
             if (what == "schedule") {
@@ -3342,7 +3365,6 @@ class JsGame final {
     struct CallbackEffect {
         std::string what;
         std::uint32_t code;
-        std::uint32_t owner;
         std::uint32_t count;
         Words data;
     };
@@ -3358,10 +3380,9 @@ class JsGame final {
 
             line.skip(1);
             const auto code = line.index();
-            const auto owner = line.index();
             const auto count = line.index();
             if (number == 0)
-                return {.what = std::move(what), .code = code, .owner = owner, .count = count, .data = line};
+                return {.what = std::move(what), .code = code, .count = count, .data = line};
 
             line.skip(std::size_t{count} * 5);
         }
@@ -3376,30 +3397,21 @@ class JsGame final {
         return effect.code;
     }
 
-    /// Sends a request, pushes a timeline event or starts a transaction; the last two once a callback.
+    /// Sends a request, or pushes a timeline event, once a callback.
     void callback_message(std::uint32_t number, const jac::Value& given) {
         auto effect = callback_effect(number);
         if (effect.what == "schedule")
             throw std::runtime_error("this callback's api cannot do that");
 
-        const auto starts = effect.what == "start";
-        const auto owner = starts ? capture(effect.owner, 0) : 0;
-        if (starts && !owner)
-            throw std::runtime_error("no neighbor is bound");
-
         const auto data = callback_data(effect, given);
         if (effect.what == "send")
             return emit(Entry::Request, effect.code, data);
 
-        auto& made = starts ? m_callback.started : m_callback.pushed;
-        if (made)
-            throw std::runtime_error(starts ? "at most one start an event" : "at most one push an event");
+        if (m_callback.pushed)
+            throw std::runtime_error("at most one push an event");
 
-        made = true;
-        if (starts)
-            start(effect.code, owner, data);
-        else
-            emit(Entry::Reaction, effect.code, data);
+        m_callback.pushed = true;
+        emit(Entry::Reaction, effect.code, data);
     }
 
     /// Adds to LVar `target`, which all devices share: raises a Flag, joins `a` to a Max, adds `a` to a counter, or `b`
@@ -3554,6 +3566,12 @@ class JsGame final {
 
         const auto& bounds = m_fields[index].field.bounds;
         const auto wide = placement(index).width > 4;
+
+        if (!wide && m_context.exact && (next < bounds.min || next > bounds.max)) {
+            m_valid = false;
+            return;
+        }
+
         set(index, id(std::floor(std::clamp(next, wide ? 0.0 : static_cast<double>(bounds.min),
                                             wide ? 0x1p48 - 1 : static_cast<double>(bounds.max)))));
     }
@@ -3590,9 +3608,9 @@ class JsGame final {
     }
 
     /// Whether writes to field `index` clamp to its bounds: a number's, in the partial-root runtime; a device id is not
-    /// a quantity.
+    /// a quantity, and an exact run's write past its bounds fails.
     bool clamps(std::uint32_t index) const {
-        return m_abi == partial_abi && placement(index).width <= 4;
+        return m_abi == partial_abi && placement(index).width <= 4 && !m_context.exact;
     }
 
     std::uint64_t capture(std::uint32_t code, std::uint32_t element) const {

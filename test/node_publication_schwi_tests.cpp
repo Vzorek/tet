@@ -9,6 +9,7 @@
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
+#include "support/neighborhood.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -276,7 +277,7 @@ std::uint32_t heard(Field& field, std::size_t i, std::uint32_t code) {
     const auto* full = field.node(i).full();
     const auto* carrier = partial ? partial->carrier() : full ? full->neighbors() : nullptr;
     require(carrier != nullptr, "a run with a neighbor table");
-    return carrier->aggregate(bayou::Observation::NeighborhoodMax, code, field.local(i));
+    return heard_by(carrier->neighborhood(), bayou::Observation::NeighborhoodMax, code, field.local(i));
 }
 
 /// A player device's own view of one of its fields.

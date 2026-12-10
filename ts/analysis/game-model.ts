@@ -158,13 +158,11 @@ export const statePartNames = ["local", "neighborhood", "global", "params"] as c
 export const callbackPartNames = [...statePartNames, "inputs", "neighbor", "physical", "api"] as const;
 export type CallbackPart = typeof callbackPartNames[number];
 /**
- * One thing a callback's `api` may do (tet/docs/callback-handlers.md#the-api): `send` request, `push` timeline event or `start`
- * transaction `code` with `data` in capture-name order (`owner`: the capture of the bound neighbor's id); `schedule`, or
- * cancel, the event whose due time is scalar field `code`.
+ * One thing a callback's `api` may do (tet/docs/callback-handlers.md#the-api): `send` request or `push` timeline event `code`, with
+ * `data` in capture-name order; `schedule`, or cancel, the event whose due time is scalar field `code`.
  */
 export type CallbackEffect =
   | { kind: "send" | "push"; name: string; code: number; data: Capture[] }
-  | { kind: "start"; name: string; code: number; data: Capture[]; owner: number }
   | { kind: "schedule"; name: string; code: number };
 export type Operation = {
   name: string;
@@ -287,6 +285,8 @@ export interface PackageMetadata {
   neighborhood?: NeighborhoodDeclaration;
   /** Table budgets of the device types the package names; others have the defaults. */
   deviceTypes?: DeviceTypeBudget[];
+  /** The interfaces each device type that the package says so for hosts guests by (device-types.ts). */
+  hostInterfaces?: Readonly<Record<string, readonly string[]>>;
   /** How many hours a run is expected to last, from definePackage's `expectedHours`. */
   expectedHours?: number;
   /** Declared with definePackage; the build options may also set them. */

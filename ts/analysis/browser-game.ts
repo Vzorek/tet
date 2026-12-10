@@ -221,7 +221,7 @@ function browserBundle(files: ReadonlyMap<string, string>, build: NonNullable<Br
 }
 
 /** Loads a bundle once in a disposable worker, for CPU isolation and a real timeout (`probeVerdict`). */
-export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<string | undefined> {
+export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: readonly string[]): Promise<string | undefined> {
   const workerSource = `var adapterGame = ${adapterGame};
   onmessage = function (event) {
     var send = postMessage.bind(self);
@@ -231,7 +231,9 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<str
     var binding = new Proxy({}, { get: function (_, name) { return function () {
       if (name === "game") return adapterGame(String(arguments[0]), binding);
       push(calls, String(name));
-      if ((name === "adapter" || name === "renderer" || name === "poller") && typeof arguments[0] !== "function") push(calls, String(name) + " without a function");
+      var type = typeof arguments[0];
+      if (type !== "function" && (name === "renderer" || name === "poller" || (name === "adapter" && (type !== "object" || !arguments[0])))) push(calls, String(name) + " without a function");
+      else if (name === "adapter") for (var event in arguments[0]) push(calls, "on " + event);
     }; } });
     try {
       new Function("__mjaculusModules", event.data.code)({ "tet-bayou": binding });
@@ -249,7 +251,7 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000): Promise<str
     worker.onmessage = event => {
       if (event.data?.nonce !== nonce) return;
       finish(typeof event.data.result === "string" ? event.data.result
-        : probeVerdict(Array.isArray(event.data.calls) ? event.data.calls.map(String) : []));
+        : probeVerdict(Array.isArray(event.data.calls) ? event.data.calls.map(String) : [], events));
     };
     worker.onerror = event => finish(`loading failed: ${event.message}`);
     worker.postMessage({ code, nonce });

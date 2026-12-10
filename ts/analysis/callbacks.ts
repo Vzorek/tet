@@ -75,7 +75,7 @@ function diagnosticAt(node: ts.Node, message: string,
 export function unwrappedCallbacks(program: ts.Program, authoringFiles: readonly string[]): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const authoring = new Set(authoringFiles.map(file => resolve(file)));
-  const takers = new Set(["on", "every", "precondition", "respond", "onSettled", "onFailed", "all", "when", "else"]);
+  const takers = new Set(["on", "every", "precondition", "request", "response", "error", "all", "when", "else"]);
   const deviceParts = new Set<string>(callbackPartNames.filter(part => part !== "params" && part !== "physical"));
   const found: ts.Node[] = [];
   const given = (input: ts.Expression, encounter: boolean): void => {
@@ -113,9 +113,11 @@ type ApiNames = ReadonlyMap<string, { label: string; names: ReadonlySet<string> 
 
 function apiNames(games: readonly GameModel[], game: GameModel): ApiNames {
   const shared = (...kinds: string[]) => game.targets.filter(item => item.scope === "environment" && kinds.includes(item.kind)).map(item => item.name);
+  // The root class pushes timeline events, and every other sends requests.
+  const root = game.callbacks?.some(item => item.root);
   const names: [string, string, string[]][] = [
-    ["ApiSend", "request or timeline event", games.flatMap(item => [...item.requests ?? [], ...item.package?.timelineEvents ?? []]).map(item => item.name)],
-    ["ApiStart", "transaction", games.flatMap(item => item.transactions ?? []).map(item => item.name)],
+    ["ApiSend", root ? "timeline event" : "request",
+      games.flatMap(item => (root ? item.package?.timelineEvents : item.requests)?.map(sent => sent.name) ?? [])],
     ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
     ["ApiRaise", "environment Flag", shared("flag")],
     ["ApiMax", "environment Max", shared("max")],

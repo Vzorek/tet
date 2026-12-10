@@ -178,11 +178,6 @@ class Neighborhood {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(out, std::numeric_limits<std::uint32_t>::max()));
     }
 
-    /// The same over every present neighbor at `now`.
-    std::uint32_t aggregate(bayou::Observation kind, std::uint32_t code, std::uint64_t now) const {
-        return aggregate(kind, code, [&](const Neighbor& neighbor) { return present(neighbor, now); });
-    }
-
     /**
      * The nearest present neighbor of class `class_index` at most `range` away that `matches` accepts: among those at
      * the same distance, `previous` while it is one of them, else the strongest signal (an unmeasured one weakest), and

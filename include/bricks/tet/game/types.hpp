@@ -219,6 +219,9 @@ struct ExecutionContext {
     std::span<const std::uint32_t> incoming{};
     /// Partial-root runtime: in a transaction's rules, the other side's id (`counterpart` in the rules); else 0.
     DeviceId counterpart = 0;
+    /// Partial-root runtime: a write past its field's bounds fails the action instead of clamping, where a
+    /// transaction's other side can still be refused.
+    bool exact = false;
 };
 
 struct Watermark {

@@ -6,14 +6,14 @@
 
 /** The key of a record's call on every value the API returns. */
 const callKey = Symbol("tet.call");
-/** The key of a reference's description: a field, a capture, the device's own id or a transaction's other side. */
+/** The key of a reference's description: a field, a capture or the device's own id. */
 const refKey = Symbol("tet.ref");
 
 /** One call of the API: `kind` names its method as `Interface.method` (or its function), as authoring.d.ts declares it. */
 export interface Call {
   readonly kind: string;
   readonly args: readonly unknown[];
-  /** The value whose method was called: a field handle, a class, a transaction, a binding. */
+  /** The value whose method was called: a field handle, a class, a chain, a binding. */
   readonly owner?: unknown;
   /** Where it was called: the stack when it was made, mapped to the game's source by definition.ts. */
   readonly site: Error;
@@ -22,7 +22,7 @@ export interface Call {
 }
 
 /**
- * What a handle stands for. A neighbor binding's `id` is its capture named "id"; `data` captures are a transaction's or a
+ * What a handle stands for. A neighbor binding's `id` is its capture named "id"; `data` captures are a
  * timeline event's. A field's `cls` is its class, or the `defineGameParams` value for a game-wide one; `classId` is a
  * class's `id` (`self.id`, or the neighbor's in an encounter meeting that class, by the class's own name).
  */
@@ -31,8 +31,7 @@ export type Ref =
   | { readonly kind: "classId"; readonly cls: object }
   | { readonly kind: "capture"; readonly binding: object; readonly name: string; readonly data?: boolean }
   | { readonly kind: "neighborValue"; readonly binding: object; readonly name: string }
-  | { readonly kind: "self" }
-  | { readonly kind: "counterpart"; readonly tx: object };
+  | { readonly kind: "self" };
 
 /** A check the API makes as it is called, which the reader reports at `site` (argument `arg`). */
 export interface Problem { readonly site: Error; readonly arg: number; readonly message: string }
@@ -41,7 +40,7 @@ export interface Problem { readonly site: Error; readonly arg: number; readonly 
 export interface Trace {
   /** Every call. */
   readonly calls: Call[];
-  /** Declarations that return nothing or are kept by name: registrations, reactions, transactions and their members. */
+  /** Declarations that return nothing or are kept by name: registrations, reactions and the like. */
   readonly statements: Call[];
   /** The device classes, in construction order. */
   readonly classes: object[];
@@ -371,16 +370,15 @@ export function createAuthoring(): Authoring {
     });
   }
 
-  function transaction(...args: unknown[]): object {
-    const tx = record("transaction", args, undefined, { start: "Transaction.start" }, {} as Record<string, unknown>, true);
-    tx.data = captures(tx, plain(args[1]) ? args[1].data : undefined, true);
-    tx.counterpart = handle({ kind: "counterpart", tx });
-    for (const name of ["move", "moveUpTo", "respond", "onSettled", "onFailed"]) {
-      Object.defineProperty(tx, name, { value: (...members: unknown[]) => {
-        record(`Transaction.${name}`, members, tx, {}, {}, true);
-      } });
+  /**
+   * `transaction({ onPart }).request(...).response(...)`: an action, longer with each call, as `arms`; which neighbor it is
+   * with is its rule's (device-class.ts `startTransaction`).
+   */
+  function transaction(chain: object): object {
+    for (const name of ["request", "move", "moveUpTo", "response", "error"]) {
+      Object.defineProperty(chain, name, { value: (...args: unknown[]) => transaction(record(`Transaction.${name}`, args, chain)) });
     }
-    return tx;
+    return chain;
   }
 
   const capturing = (kind: string) => (...args: unknown[]) => {
@@ -418,7 +416,7 @@ export function createAuthoring(): Authoring {
     run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)), match: (...args: unknown[]) => arms(record("match", args)),
     all: plainCall("all"), elapsed: plainCall("elapsed"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),
-    absent: plainCall("absent"), transaction,
+    absent: plainCall("absent"), transaction: (...args: unknown[]) => transaction(record("transaction", args)),
     self: { id: handle({ kind: "self" }) },
     invariant: plainCall("invariant"), total: aggregate("total"), highest: aggregate("highest"), lowest: aggregate("lowest"),
     count: aggregate("count"), exactlyOne: plainCall("exactlyOne"), conserved: plainCall("conserved"),

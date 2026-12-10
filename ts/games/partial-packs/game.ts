@@ -67,33 +67,34 @@ export const ghost = deviceClass({
 });
 
 pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));
-const dock = charger.near.where(charger.state.open.atLeast(1));
-// Clamped, so that with room reserved for a sale's charge it fills up to that room instead of being refused.
-pack.every(seconds(1), pack.state.charge.addClamped(10)).precondition(all(dock, pack.state.charge.atMost(350)));
 pack.every(seconds(1), [pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1), base.state.shots.add(1)])
   .precondition(all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)));
 pack.every(seconds(1), pack.state.beam.set(0)).precondition(pack.physical.trigger.atMost(0));
+const dock = charger.near.where(charger.state.open.atLeast(1));
+// Clamped, so that with room reserved for a sale's charge it fills up to that room instead of being refused.
+pack.every(seconds(1), pack.state.charge.addClamped(10)).precondition(all(dock, pack.state.charge.atMost(350)));
 pack.on("check", pack.state.cell.set(pack.physical.battery)).precondition(pack.state.cell.atMost(100));
+pack.on("survey", pack.state.points.add(1))
+  .precondition(charger.near.where(charger.state.open.atLeast(1)).count().atLeast(2));
 pack.on("alarm", warn.send({ level: 3 })).precondition(pack.state.shots.atMost(100000));
 pack.on(storm, pack.state.shielded.set(1))
   .precondition(all(pack.physical.battery.atLeast(20), pack.state.shielded.atMost(0)));
 
 // Transaction, loss: a pack buys 100 charge for 10 points at an open charger near it.
-export const sale = transaction("sale", { initiator: pack, responder: charger, onPart: "loss" });
-sale.move(pack.state.points, charger.state.till, 10);
-sale.move(charger.state.stock, pack.state.charge, 100);
-sale.respond(charger.state.open.atLeast(1));
 const shop = charger.near.where(charger.state.open.atLeast(1));
-pack.on("buy", sale.start(shop)).precondition(all(shop, pack.state.points.atLeast(10), pack.state.charge.atMost(260)));
+pack.on("buy", transaction({ onPart: "loss" })
+  .move(pack.state.points, charger.state.till, 10)
+  .move(charger.state.stock, pack.state.charge, 100)
+  .response(charger.state.open.atLeast(1), []))
+  .precondition(all(shop, pack.state.points.atLeast(10), pack.state.charge.atMost(260)));
 
 // A beaming pack in reach wears a ghost down; once it has no health, the ghost hands that pack its ectoplasm.
 // Transaction, doubling: a broken-off trap may leave the ecto with both, and the ghost's next release tries again.
-export const trap = transaction("trap", { initiator: ghost, responder: pack, onPart: "doubling" });
-trap.move(ghost.state.soul, pack.state.trapped, 1);
-trap.respond(pack.state.trapped.atMost(7), pack.state.busted.add(1));
 const buster = pack.far.where(pack.state.beam.atLeast(1));
 ghost.every(seconds(1), ghost.state.health.subtract(1)).precondition(all(buster, ghost.state.health.atLeast(1)));
-ghost.every(seconds(1), trap.start(buster))
+ghost.every(seconds(1), transaction({ onPart: "doubling" })
+  .move(ghost.state.soul, pack.state.trapped, 1)
+  .response(pack.state.trapped.atMost(7), pack.state.busted.add(1)))
   .precondition(all(buster, ghost.state.health.atMost(0), ghost.state.soul.atLeast(1)));
 
 export default definePackage({ classes: [base, charger, ghost, pack], root: "partial",

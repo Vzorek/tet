@@ -11,6 +11,7 @@ import {
   type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
+import { interfaceNames } from "./device-types.js";
 import { unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
@@ -89,7 +90,9 @@ export const leaveReadCode = 1018;
  */
 export const callbackCode = 1019;
 /** Information: the hosts the build found for a guest class (tet/docs/guests.md#programs-for-guests). */
-export const guestHostsCode = 1021;
+export const guestHostsCode = 1022;
+/** Warning: two fields read one setup key with different ranges (tet/docs/scoped-setup.md). */
+export const setupKeyCode = 1023;
 /** What the build says of a function given where a JS callback goes. */
 export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
 const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
@@ -150,6 +153,7 @@ export function readDeviceClasses(
   let adaptersNode: Expr | undefined;
   let neighborhoodNode: Expr | undefined;
   let deviceTypesNode: Expr | undefined;
+  const declaredInterfaces: Record<string, string[]> = {};
   let expectedHours: number | undefined;
   let invariantsNode: Expr | undefined;
   for (const problem of definition.trace.problems) {
@@ -250,8 +254,7 @@ export function readDeviceClasses(
     ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
-    ["transaction", 2], ["Transaction.move", 3], ["Transaction.moveUpTo", 3], ["Transaction.onSettled", 1],
-    ["Transaction.onFailed", 1],
+    ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
     ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
     ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
@@ -290,11 +293,6 @@ export function readDeviceClasses(
   const requestRules = new Map<Call, Call>();
   /** The `precondition` of each `on` and `every`, the guard of its event. */
   const preconditions = new Map<Call, Call>();
-  // Transactions and their `move`, `respond`, `onSettled` and `onFailed` calls, in call order.
-  const transactionCalls: Call[] = [];
-  const transactionMembers: Call[] = [];
-  const transactionStatements = ["Transaction.move", "Transaction.moveUpTo", "Transaction.respond", "Transaction.onSettled",
-    "Transaction.onFailed"];
   // `host.provisions(guest)` calls; card-layout.ts checks them once every class is known.
   const provisionCalls: Call[] = [];
   // `cls.invariant(name, check)` calls; invariants.ts reads them with the package's `invariants`.
@@ -315,6 +313,9 @@ export function readDeviceClasses(
     } else {
       const input = callIn(call.args[0], "DeviceClass.input") ?? callIn(call.args[0], "DeviceClass.timer");
       if (input && input.owner !== call.owner) fail(argOf(call, 0), "A rule is on its own class's inputs and timers.");
+      if (!input && typeof literalOf(argOf(call, 0)) !== "string") {
+        fail(argOf(call, 0), "on takes an event's name, cls.input(...) or cls.timer(...), a timeline event, or on the root class a request.");
+      }
       const name = input?.kind === "DeviceClass.timer" ? timerName(input) : nameOf(input ? argOf(input, 0) : argOf(call, 0), "event name");
       if (events.has(name)) fail(call, `Duplicate event "${name}".`);
       events.set(name, call);
@@ -571,8 +572,6 @@ export function readDeviceClasses(
     if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request") declareRootMember(call, kind);
     if (kind === "DeviceClass.provisions") provisionCalls.push(call);
     if (kind === "DeviceClass.invariant") invariantCalls.push(call);
-    if (kind === "transaction") transactionCalls.push(call);
-    if (transactionStatements.includes(kind)) transactionMembers.push(call);
   }
 
   for (const call of definition.trace.statements) {
@@ -1000,7 +999,7 @@ export function readDeviceClasses(
   }
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(),
+    keys, environment, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
@@ -1071,13 +1070,23 @@ export function readDeviceClasses(
     return declared;
   }
 
-  // RAM budgets of the neighbor and transaction tables per device type.
+  // RAM budgets of the neighbor and transaction tables per device type, and the interfaces it hosts.
   function budgets(): DeviceTypeBudget[] {
     const byType = entriesOf(deviceTypesNode);
     if (deviceTypesNode && !byType) fail(deviceTypesNode, "Declare deviceTypes as a static object of device types.");
-    return [...byType ?? []].map(([deviceType, node]) => {
+    return [...byType ?? []].flatMap(([deviceType, node]) => {
       shortString(node, deviceType, "device type");
-      const entries = properties(node, ["neighborhoodBytes", "transactionBytes"], "device type");
+      const entries = properties(node, ["neighborhoodBytes", "transactionBytes", "hosts"], "device type");
+      const hosts = entries.get("hosts");
+      if (hosts) {
+        declaredInterfaces[deviceType] = (itemsOf(hosts) ?? []).map(item => {
+          const value = literalOf(item);
+          if (!interfaceNames.includes(value as string)) fail(item, `A device type hosts ${interfaceNames.map(name => `"${name}"`).join(" or ")}.`);
+          return value as string;
+        });
+        if (!declaredInterfaces[deviceType].length) fail(hosts, "List the interfaces the device type hosts, such as [\"nfc\"].");
+      }
+      if (!entries.has("neighborhoodBytes") && !entries.has("transactionBytes")) return [];
       const bytes = (key: "neighborhoodBytes" | "transactionBytes", fallback: number) => {
         const value = entries.has(key) ? literalOf(entries.get(key)!) : fallback;
         if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 0xffff) {
@@ -1109,8 +1118,22 @@ export function readDeviceClasses(
       }
       const min = Math.max(...uses.map(use => use.min));
       const max = Math.min(...uses.map(use => use.max));
+      // A key is read by name alone, so two fields may share one unawares, in classes that have nothing else to do with each other.
+      const stated = uses.filter(use => use.min > 0 || use.max < maxU32);
+      const other = stated.find(use => use.min !== stated[0].min || use.max !== stated[0].max);
+      const shown = (use: BundleUse) => {
+        const { file, line } = placeOf(nodeOf(use.node));
+        return `${use.min} to ${use.max} (${file}:${line})`;
+      };
       if (min > max) {
-        fail(uses[uses.length - 1].node, `Setup key "${name}" has no value allowed by every field using it.`);
+        const low = uses.find(use => use.min === min)!;
+        const high = uses.find(use => use.max === max)!;
+        fail(uses[uses.length - 1].node, `Setup key "${name}" has no value allowed by every field using it: ${shown(high)}, ` +
+          `${shown(low)}. Fields of one name read one key; rename one if they are apart.`);
+      }
+      if (other) {
+        report(nodeOf(other.node), setupKeyCode, `Setup key "${name}" is read with two ranges, ${shown(stated[0])} and ` +
+          `${shown(other)}: a setup's value must be in both, ${min} to ${max}. Rename one if they are apart.`, ts.DiagnosticCategory.Warning);
       }
       const labelled = uses.filter(use => use.labels);
       const labels = labelled[0]?.labels ?? [];
@@ -1220,117 +1243,35 @@ export function readDeviceClasses(
     item.code = index + 1;
   });
 
-  // Transactions are package-wide, coded by name from 1 (tet/docs/neighborhood-interactions.md#transactions).
-  type LegSide = { owner: object; field: GameModel["fields"][number] };
+  /**
+   * A transaction that rules of class `initiator` start with a neighbor of class `responder` (`startTransaction`), coded
+   * in the order the rules are read. `words` are what its offer carries, by what reads them (`wordOf`).
+   */
   type DeclaredTransaction = {
-    call: Call; name: string; code: number; initiator: object; responder: object;
-    onPart: "loss" | "doubling"; giveUpAfter: number; data: Capture[];
-    legs: { from: LegSide; to: LegSide; amount: number; datum?: number; upTo?: boolean }[];
-    respond?: Call; settled?: Call; failed?: Call;
+    call: Call; name: string; code: number; initiator: object; responder: object; onPart: "loss" | "doubling"; giveUpAfter: number;
+    data: Capture[]; words: Map<string, Capture>;
+    legs: Record<"initiator" | "responder", TransactionRole["legs"]>;
+    /** The request's changes that no leg reserves, and the rest of the chain. */
+    settled?: Expr; response?: Call; error?: Call; isNeighbor(ref: Ref): boolean;
   };
-  const transactions = transactionCalls.map((call): DeclaredTransaction => {
-    const name = nameOf(argOf(call, 0), "transaction name");
-    const options = properties(argOf(call, 1), ["initiator", "responder", "onPart", "giveUpAfter", "data"], "transaction options");
-    const party = (key: "initiator" | "responder") => {
-      const node = options.get(key);
-      const found = node && classes.find(item => item.definition === node.value);
-      if (!found) fail(node ?? call, `A transaction's ${key} must be a device class of this package.`);
-      if (found.definition === rootDefinition) {
-        fail(node, "The root class takes no part in transactions: the root never moves.", scopeRuleCode);
-      }
-      return found;
-    };
-    const initiatorClass = party("initiator");
-    const responderClass = party("responder");
-    const initiator = initiatorClass.definition;
-    const responder = responderClass.definition;
-    if (initiator === responder) fail(call, "A transaction is between two different classes: one could not tell its legs' directions.");
-    // A guest meets only its hosts, during a visit, which resolves the transaction whole (guests.md).
-    const hosts = (guest: typeof initiatorClass, host: typeof initiatorClass) =>
-      !guest.guest || (!host.guest && guest.guest.hosts.includes(host.name));
-    if (!hosts(initiatorClass, responderClass) || !hosts(responderClass, initiatorClass)) {
-      fail(call, "A guest class trades only with a class that hosts it, during a visit.");
-    }
-    const onPartNode = options.get("onPart");
-    const onPart = literalOf(onPartNode);
-    if (onPart !== "loss" && onPart !== "doubling") {
-      fail(onPartNode ?? call, 'A transaction declares onPart: "loss" or "doubling", its only failure when the two part midway.');
-    }
-    const giveUpNode = options.get("giveUpAfter");
-    const giveUpAfter = giveUpNode ? milliseconds(giveUpNode) : defaultGiveUpAfter;
-    if (giveUpAfter < minGiveUpAfter || giveUpAfter > maxGiveUpAfter) {
-      fail(giveUpNode, `A transaction's giveUpAfter must be from ${minGiveUpAfter} through ${maxGiveUpAfter} ms.`);
-    }
-    const dataNode = options.get("data");
-    const data = dataNode ? dataCaptures(dataNode, "transaction data") : [];
-    if (data.some(item => item.list)) fail(dataNode, "Transaction data are event.u32 values, not lists.");
-    if (data.length > maxTransactionData) fail(dataNode, `A transaction carries at most ${maxTransactionData} data words.`);
-    return { call, name, code: 0, initiator, responder, onPart, giveUpAfter, data, legs: [] };
-  }).sort((a, b) => a.name < b.name ? -1 : 1);
-  transactions.forEach((item, index) => {
-    if (index && transactions[index - 1].name === item.name) fail(item.call, `Duplicate transaction "${item.name}".`);
-    item.code = index + 1;
-  });
-  const classOf = (definition: object) => classes.find(item => item.definition === definition)!;
-  const className = (definition: object) => classOf(definition).name;
-  for (const member of transactionMembers) {
-    const kind = member.kind;
-    const tx = transactions.find(item => item.call === callOf(member.owner));
-    if (!tx) fail(member, "Use a transaction declared with transaction(name, options).");
-    if (kind === "Transaction.move" || kind === "Transaction.moveUpTo") {
-      const side = (input: Expr | undefined): LegSide => {
-        const ref = fieldRefOf(input?.value);
-        const owner = ref?.section === "state" ? ref.cls : undefined;
-        if (!owner || (owner !== tx.initiator && owner !== tx.responder)) {
-          fail(input, `A leg of "${tx.name}" moves a state field of ${className(tx.initiator)} or ${className(tx.responder)}.`);
-        }
-        const game = games.find(item => item.definition === owner)!.game;
-        const name = ref!.name;
-        const found = game.fields.find(item => item.name === name && item.section === "state");
-        if (!found || found.scope !== "local" || found.codecKind !== "number") {
-          fail(input, `A leg moves an amount: "${name}" must be a local.number field of class "${className(owner)}".`);
-        }
-        return { owner, field: found };
-      };
-      const from = side(argOf(member, 0));
-      const to = side(argOf(member, 1));
-      if (from.owner === to.owner) fail(member, "A leg moves from one side's field to the other side's.");
-      // Each leg checks its own field's funds and room, so two legs on one field could overdraw it together.
-      if (tx.legs.some(leg => [leg.from.field, leg.to.field].some(field => field === from.field || field === to.field))) {
-        fail(member, `"${tx.name}" moves a field in one leg at most.`);
-      }
-      const room = Math.min(from.field.max! - from.field.min!, to.field.max! - to.field.min!);
-      if (room < 1) fail(member, "A leg's fields have no room to move a unit.");
-      // The amount is a literal, or one of the transaction's data words, which its start gives.
-      const given = argOf(member, 2)!;
-      const datum = refOf(given.value);
-      const word = datum?.kind === "capture" && datum.data && callOf(datum.binding) === tx.call
-        ? tx.data.findIndex(item => item.name === datum.name) : undefined;
-      if (word === -1) fail(given, `"${(datum as { name: string }).name}" is no data word of "${tx.name}".`);
-      // As much as fits: only a visit holds both sides' states to tell how much that is (tet/docs/guests.md).
-      const upTo = kind === "Transaction.moveUpTo";
-      if (upTo && word === undefined) fail(given, "moveUpTo takes its most as a data word, which then says what moved.");
-      if (upTo && tx.data[word!].min !== 0) fail(given, "moveUpTo may move nothing: its data word's minimum must be 0.");
-      if (upTo && !classOf(tx.initiator).guest && !classOf(tx.responder).guest) {
-        fail(member, "moveUpTo moves as much as fits, which only a visit can tell: one side must be a guest class.");
-      }
-      const amount = word === undefined ? u32(given, "leg amount", 1, room) : 0;
-      tx.legs.push({ from, to, amount, ...(word !== undefined ? { datum: word + 1 } : {}), ...(upTo ? { upTo } : {}) });
-      if (tx.legs.length > maxTransactionLegs) fail(member, `A transaction has at most ${maxTransactionLegs} legs.`);
-      continue;
-    }
-    const key = kind === "Transaction.respond" ? "respond" : kind === "Transaction.onSettled" ? "settled" : "failed";
-    if (tx[key]) fail(member, `Transaction "${tx.name}" declares ${kind.slice("Transaction.".length)} once.`);
-    if (key === "respond" && member.args.length > 2) fail(member, "respond takes an optional guard and an optional action.");
-    tx[key] = member;
+  const transactions: DeclaredTransaction[] = [];
+  const isTransaction = (call: Call | undefined) => call?.kind === "transaction" || !!call?.kind.startsWith("Transaction.");
+  /** The calls of a transaction's chain, in order, after `transaction(options)` itself, the first. */
+  function transactionChain(last: Call): Call[] {
+    const chain = [last];
+    while (chain[0].kind !== "transaction") chain.unshift(callOf(chain[0].owner)!);
+    return chain;
   }
-  for (const tx of transactions) {
-    if (!tx.legs.length) fail(tx.call, `Transaction "${tx.name}" moves nothing: give it a leg with move(from, to, n).`);
+  /** A half's arguments, `request` or `response`: an action, or a condition and an action. */
+  function halfOf(call: Call): { condition?: Expr; action: Expr } {
+    const name = call.kind.slice("Transaction.".length);
+    if (call.args.length < 1 || call.args.length > 2) fail(call, `${name} takes an action, or a condition and an action: ${name}(condition, action).`);
+    // A lone callback could be either; taken for the action, a condition would hold always.
+    if (call.args.length === 1 && callIn(call.args[0], "run")) {
+      fail(argOf(call, 0), `${name} with a JS callback takes a condition and an action: ${name}(condition, action), or ${name}(run(() => true), action).`, callbackCode);
+    }
+    return call.args.length === 2 ? { condition: argOf(call, 0), action: argOf(call, 1)! } : { action: argOf(call, 0)! };
   }
-  const isPredicate = (input: Expr) => {
-    const kind = callIn(input.value)?.kind;
-    return !!kind && (kind === "all" || guardKinds.includes(kind));
-  };
 
   function declared<T extends { call: Call }>(list: readonly T[], input: Expr | undefined, label: string): T {
     const found = list.find(item => item.call === callOf(input?.value));
@@ -1346,7 +1287,8 @@ export function readDeviceClasses(
   /** The root runs it: root state has one writer and its LVar reads are recorded on the root, in either kind of game. */
   const onRoot = (context: Context) => context === "root" || context === "rule";
 
-  function lowerEvents(definition: object, game: GameModel): void {
+  /** Lowers a class's rules; the function it returns lowers its parts in transactions, once every class's rules are read. */
+  function lowerEvents(definition: object, game: GameModel): () => void {
     const events = eventsByClass.get(definition)!;
     /** The field a handle stands for: a game-wide value (`game.params.x`) is every class's own param. */
     const fieldOf = (value: unknown): FieldRef | undefined => {
@@ -1463,6 +1405,8 @@ export function readDeviceClasses(
       readAll?: (at: Expr) => void;
       /** Whether the device makes the event, and so records what its neighbors advertise (`aggregateSlot`). */
       made?: boolean;
+      /** In a transaction's rules: whether `ref` is the other side's device id. */
+      counterpart?: (ref: Ref) => boolean;
     };
     /** The binding's capture named by `ref`, if it is one of the binding's. */
     const ownCapture = (captures: Binding | undefined, ref: Ref | undefined) => ref?.kind === "capture" && captures &&
@@ -1564,17 +1508,22 @@ export function readDeviceClasses(
       if (!captures?.made) {
         fail(input, "Only a device's events and ticks read other devices: a reaction, and a request's or transaction's rule, records none.");
       }
+      // Once per rule: the input's own, if it names the same read.
+      const once = (name: string, read: Pick<Capture, "min" | "max" | "observe">) =>
+        [...captures.slots.values()].find(slot => JSON.stringify(slot.descriptor.observe) === JSON.stringify(read.observe)) ??
+          Object.assign(extra(captures, name, read), { unnamed: true });
+
       if (observations[call.kind]) {
         const { min, max, observe } = observation(call, "", 0);
         const slot = observe!.slot ? `, ${JSON.stringify(observe!.slot)}` : "";
-        return Object.assign(extra(captures, `${call.kind}(${fieldOf(argOf(call, 0)?.value)!.name}${slot})`, { min, max, observe }), { unnamed: true });
+        return once(`${call.kind}(${fieldOf(argOf(call, 0)?.value)!.name}${slot})`, { min, max, observe });
       }
       const read = aggregate(call);
       const { range, where } = read.observe;
       const cls = games.find(item => item.definition === encounterTarget(ownerOf(call), "").cls)!.game.classInfo!.name;
       const field = fieldOf(argOf(call, 0)?.value)?.name ?? "";
       const name = `${ranges[range!]}.${call.kind.slice("Reach.".length)}(${cls}${field && `.${field}`})`;
-      return Object.assign(extra(captures, where ? `${name} where ${JSON.stringify(where)}` : name, read), { unnamed: true });
+      return once(where ? `${name} where ${JSON.stringify(where)}` : name, read);
     }
 
     // `charger.state.open.atLeast(1)`, alone or in `all`: tests of the bound class's own neighborhood number fields.
@@ -1731,7 +1680,7 @@ export function readDeviceClasses(
         fail(argOf(call, 0), `${kindName} reads numbers; "${ref!.name}" is a device id field, which a neighbor binding reads.`);
       }
       // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
-      if (target && kind !== "environment") partialOnly.push({ node: nodeOf(call), what: `${kindName} of monotonic field "${ref!.name}"` });
+      if (target && kind === "global") partialOnly.push({ node: nodeOf(call), what: `${kindName} of monotonic field "${ref!.name}"` });
       if (kind === "environment") {
         if (call.args.length !== (target?.kind === "keyed" ? 2 : 1)) {
           fail(call, target?.kind === "keyed" ? "Read a KeyedCounter at a slot: observe.environment(field, slot)."
@@ -1741,11 +1690,9 @@ export function readDeviceClasses(
       const flag = target ? target.kind === "flag" : (field as { codecKind?: string }).codecKind === "flag";
       const low = target ? target.kind === "max" ? target.min ?? 0 : 0 : (field as { min?: number }).min ?? 0;
       const high = flag ? 1 : target ? target.kind === "max" ? target.max ?? maxU32 : maxU32 : (field as { max?: number }).max ?? maxU32;
-      // A sum may exceed the field's range; the device saturates it at u32.
-      const sum = kind === "neighborhoodSum";
       const slot = target?.kind === "keyed" ? keyedSlot(argOf(call, 1), target, undefined, "event") : undefined;
       return {
-        name, code, min: sum ? 0 : low, max: sum ? maxU32 : high, count: 1,
+        name, code, min: low, max: high, count: 1,
         observe: { kind, code: field.ownerClass! * 0x1_0000 + field.fieldCode!, ...(slot ? { slot } : {}) },
       };
     }
@@ -1829,8 +1776,8 @@ export function readDeviceClasses(
     }
 
     /**
-     * A device id an id field takes or is compared with: a neighbor binding's `.id`, a bound neighbor's device field, a
-     * transaction's `counterpart` in its rules, an `event.device()` input, `self.id`, or a device field of this class.
+     * A device id an id field takes or is compared with: a neighbor binding's `.id` (in a transaction's rules, the other
+     * side's), a bound neighbor's device field, an `event.device()` input, `self.id`, or a device field of this class.
      * Undefined for anything else.
      */
     function idOperand(input: Expr | undefined, captures: Binding | undefined): Operand | undefined {
@@ -1840,8 +1787,7 @@ export function readDeviceClasses(
       if (!input || !ref) return;
       // `self.id`, or this class's own `cls.id`: this device's.
       if (ref.kind === "self" || (ref.kind === "classId" && ref.cls === definition)) return { value: 0, self: true };
-      if (ref.kind === "counterpart" && captures && callOf(ref.tx) === captures.call &&
-          transactions.some(item => item.call === captures.call)) return { value: 0, counterpart: true };
+      if (captures?.counterpart?.(ref)) return { value: 0, counterpart: true };
       const code = deviceCode(input.value);
       if (code !== undefined) return { value: 0, valueField: code };
       const bound = captures?.resolve?.(ref, input);
@@ -1855,8 +1801,8 @@ export function readDeviceClasses(
     function deviceId(input: Expr | undefined, captures: Binding | undefined): Operand {
       const id = idOperand(input, captures);
       if (!id) {
-        fail(input, "A device id comes from a neighbor binding's id, a bound neighbor's device field, a transaction's " +
-          "counterpart, an event.device() input, self.id or a device field.");
+        fail(input, "A device id comes from a neighbor binding's id, a bound neighbor's device field, " +
+          "an event.device() input, self.id or a device field.");
       }
       return id;
     }
@@ -1942,11 +1888,11 @@ export function readDeviceClasses(
     }
     /** Records one use of a JS callback, with the captures of its parts; its 1-based code in `game.callbacks`. */
     function useCallback(expression: Expr, captures: Binding | undefined, role: Callback["role"], context: Context,
-      allowed: { starts?: boolean; physical?: boolean } = {}): number {
+      allowed: { physical?: boolean } = {}): number {
       const node = callbackNode(expression);
       const parts = callbackParts(node, expression);
       const api = parts.includes("api");
-      const effects = api && role === "action" ? apiEffects(captures, context, !!allowed.starts) : [];
+      const effects = api && role === "action" ? apiEffects(context) : [];
       // What a part may hold is recorded with the event: the build does not read which of it the callback uses.
       if (parts.includes("neighbor")) {
         if (!captures?.neighbor) fail(expression, "This handler binds no neighbor: its callback has no `neighbor`.", callbackCode);
@@ -1977,26 +1923,20 @@ export function readDeviceClasses(
       return game.callbacks.length;
     }
     function callbackAction(expression: Expr, captures: Binding | undefined, context: Context,
-      allowed?: { starts?: boolean; physical?: boolean }): Action {
+      allowed?: { physical?: boolean }): Action {
       return { code: useCallback(expression, captures, "action", context, allowed), kind: "callback", value: 0 };
     }
     /**
      * What the `api` a callback gets may do where it runs (tet/docs/callback-handlers.md#the-api): all the DSL could do
      * there. A callback that does not name it gets none, so its event records no game time for it.
      */
-    function apiEffects(captures: Binding | undefined, context: Context, starts: boolean): CallbackEffect[] {
+    function apiEffects(context: Context): CallbackEffect[] {
       const effects: CallbackEffect[] = [];
       if (onRoot(context)) {
         effects.push(...timelineEvents.map(({ timelineEvent: { name, code, data } }) => ({ kind: "push" as const, name, code, data })));
       } else if (context !== "transaction") {
         // Only a package with a partial root declares requests.
         effects.push(...requests.map(({ name, code, captures: data }) => ({ kind: "send" as const, name, code, data })));
-      }
-      const owner = captures?.neighbor && captures.slots.get("id")?.descriptor;
-      if (context === "event" && starts && owner) {
-        effects.push(...transactions.filter(tx => tx.initiator === definition &&
-          games.find(item => item.definition === tx.responder)!.game.classInfo!.code - 1 === owner.observe!.code)
-          .map(({ name, code, data }) => ({ kind: "start" as const, name, code, data, owner: owner.code })));
       }
       if (context !== "rule" && context !== "transaction") {
         for (const [name, code] of dueFields) {
@@ -2026,7 +1966,7 @@ export function readDeviceClasses(
     }
 
     /** An action's steps in order: `read` reads each DSL action, `callback` the JS callback given instead. */
-    function flatten<T>(input: Expr, read: (call: Call) => T, limit: number, callback: (expression: Expr) => T): T[] {
+    function flatten<T>(input: Expr, read: (call: Call, expression: Expr) => T, limit: number, callback: (expression: Expr) => T): T[] {
       const active = new Set<unknown>();
       const memo = new Map<unknown, T[]>();
 
@@ -2049,7 +1989,7 @@ export function readDeviceClasses(
           if (!root) refuseStep(expression);
           const given = callbackOf(expression);
           if (given) result.push(callback(given));
-          else if (call) result.push(read(call));
+          else if (call) result.push(read(call, expression));
           else fail(expression, "An action must be a static field action, action array or sequence, or a JS callback, run(...).");
         }
         if (object) {
@@ -2094,6 +2034,8 @@ export function readDeviceClasses(
             return;
           }
           if (call.kind in aggregates || call.kind === "run") return;
+          // A response is the other side's rule.
+          if (call.kind === "Transaction.response") return visit(call.owner, reads);
           for (const arg of call.args) visit(arg, reads && call.kind !== "absent");
           visit(call.owner, reads);
           return;
@@ -2110,6 +2052,15 @@ export function readDeviceClasses(
     /** A guard: a predicate call, or a `match` arm's test that its subject equals its value. */
     type Guard = Call | { node: Expr; subject: Expr; value: Expr };
     const guardKind = (guard: Guard) => "subject" in guard ? "match" : guard.kind;
+
+    /** The conditions of the requests of the transactions that `action` starts. */
+    function requestGuards(action: Expr): Call[] {
+      return flatten(action, call => call, maxElements, () => undefined).flatMap(call => {
+        const request = call && isTransaction(call) ? transactionChain(call).find(item => item.kind === "Transaction.request") : undefined;
+        const condition = request && halfOf(request).condition;
+        return condition ? readGuards(condition) : [];
+      });
+    }
 
     function readGuards(dependency: Expr): Call[] {
       const guards: Call[] = [];
@@ -2319,8 +2270,195 @@ export function readDeviceClasses(
       });
     }
 
+    /** The event being lowered, whose transactions are named after it. */
+    let lowering = "";
+
+    /**
+     * An inline transaction (tet/docs/neighborhood-interactions.md#transactions), started by the rule it is an action of
+     * with the neighbor that rule binds. Each number field the request adds to or subtracts from is a leg of the
+     * initiator alone, reserved; the rest of the request runs once the responder agrees. What the other rules read of
+     * this one (its inputs and the neighbor's values; in the response, this class's fields too) travels as data words.
+     */
+    function startTransaction(last: Call, captures: Binding | undefined, context: Context): Action {
+      if (context !== "event") fail(last, "Only a device's events start a transaction: not reactions, the root's rules or a transaction's rules.");
+      if (!captures?.neighbor) fail(last, "A transaction is with the neighbor its rule names: give it as a condition, .precondition(charger.near).");
+      const chain = transactionChain(last);
+      const call = chain[0];
+      for (const item of chain) {
+        const arity = arities.get(item.kind);
+        if (arity !== undefined && item.args.length !== arity) fail(item, `${item.kind} requires ${arity} arguments.`);
+        if (["Transaction.request", "Transaction.response", "Transaction.error"].includes(item.kind) &&
+            chain.some(other => other !== item && other.kind === item.kind)) {
+          fail(item, `A transaction has one ${item.kind.slice("Transaction.".length)}.`);
+        }
+      }
+      const owner = captures.slots.get("id")!.descriptor;
+      const other = games[owner.observe!.code];
+      const responder = other.definition;
+      if (responder === definition) fail(last, "A transaction is between two different classes: one could not tell its sides apart.");
+      const options = properties(argOf(call, 0), ["onPart", "giveUpAfter"], "transaction options");
+      const onPartNode = options.get("onPart");
+      const onPart = literalOf(onPartNode);
+      if (onPart !== "loss" && onPart !== "doubling") {
+        fail(onPartNode ?? call, 'A transaction declares onPart: "loss" or "doubling", its only failure when the two part midway.');
+      }
+      const giveUpNode = options.get("giveUpAfter");
+      const giveUpAfter = giveUpNode ? milliseconds(giveUpNode) : defaultGiveUpAfter;
+      if (giveUpAfter < minGiveUpAfter || giveUpAfter > maxGiveUpAfter) {
+        fail(giveUpNode, `A transaction's giveUpAfter must be from ${minGiveUpAfter} through ${maxGiveUpAfter} ms.`);
+      }
+
+      const isNeighbor = (ref: Ref) => ref.kind === "capture" && ref.name === "id" && captures.subject!(ref.binding) ||
+        ref.kind === "classId" && ref.cls === responder;
+      const data: Capture[] = [];
+      const words = new Map<string, Capture>();
+      const args: Operand[] = [];
+      /** The data word `key`, given by `value`; `upTo` one that says the most that moves, then what did. */
+      const word = (key: string, value: Expr, upTo = false, given = operand(value, captures)): number => {
+        const known = words.get(key);
+        if (known) return known.code;
+        const source = given.capture !== undefined ? [...captures.slots.values()].find(slot => slot.descriptor.code === given.capture)!.descriptor
+          : given.valueField !== undefined ? game.fields[given.valueField - 1] : given.container === undefined ? { min: given.value, max: given.value } : undefined;
+        if (!source) fail(value, "A transaction carries numbers: literals, fields, inputs and a bound neighbor's values.");
+        if (data.length === maxTransactionData) fail(value, `A transaction carries at most ${maxTransactionData} values to its other rules.`);
+        const name = key.startsWith("in:") ? key.slice(3) : `${key}__word`;
+        const word: Capture = { name, code: data.length + 1, min: upTo ? 0 : source.min ?? 0,
+          max: source.max ?? maxU32, count: 1, payloadWord: data.length + 1 };
+        data.push(word);
+        words.set(key, word);
+        args.push(given);
+        return word.code;
+      };
+      /** The rule's values that another rule of the transaction reads, as data words. */
+      const carry = (value: unknown, at: Call, response: boolean, seen = new Set<unknown>()): void => {
+        if (typeof value !== "object" || value === null || seen.has(value)) return;
+        seen.add(value);
+        const ref = refOf(value);
+        if (ref) {
+          const key = wordOf(ref, response, captures, responder);
+          if (key) word(key, { value, at: { call: at, path: [] } });
+          return;
+        }
+        const inner = callOf(value);
+        if (isTransaction(inner)) fail(inner, "A transaction starts no other.");
+        if (inner?.kind === "run") {
+          const given = callbackOf({ value, at: { call: at, path: [] } })!;
+          if (callbackParts(callbackNode(given), given).includes("inputs")) {
+            for (const [name, slot] of captures.slots) {
+              if (slot.descriptor.observe || slot.unnamed || slot.descriptor.payloadWord === undefined) continue;
+              if (slot.list || slot.descriptor.id) fail(given, `This callback's inputs hold "${name}", which is no number: a transaction carries none.`);
+              word(`in:${name}`, given, false, { value: 0, capture: slot.descriptor.code, element: 0 });
+            }
+          }
+          return;
+        }
+        if (inner) for (const item of [...inner.args, inner.owner]) carry(item, inner, response, seen);
+        else if (Array.isArray(value)) for (const item of value) carry(item, at, response, seen);
+      };
+
+      const legs: DeclaredTransaction["legs"] = { initiator: [], responder: [] };
+      const add = (at: Where, role: "initiator" | "responder", field: number, gives: boolean, amount: { amount: number; datum?: number; upTo?: boolean }) => {
+        const owned = role === "initiator" ? game : other.game;
+        if (legs[role].some(leg => leg.field === field)) {
+          fail(at, `A transaction changes a field once: "${owned.fields[field].name}" is in two of its changes.`);
+        }
+        legs[role].push({ field, gives, ...amount });
+        if (legs[role].length > maxTransactionLegs) fail(at, `A transaction moves or reserves at most ${maxTransactionLegs} fields a side.`);
+      };
+      /** An amount: a literal up to `room`, or a value the offer carries. */
+      const amountOf = (input: Expr, room: number): { amount: number; datum?: number } => {
+        if (literalOf(input) !== undefined) return { amount: u32(input, "amount", 1, room) };
+        const ref = refOf(input.value);
+        const key = ref && wordOf(ref, true, captures, responder) || ref && wordOf(ref, false, captures, responder);
+        if (!key) fail(input, "An amount is a literal, or a number of this rule: its class's field, an input or a bound neighbor's value.");
+        return { amount: 0, datum: word(key, input) };
+      };
+      const spread = (field: GameModel["fields"][number]) => field.max! - field.min!;
+      // `move` before the request's own changes, so that both sides' legs of one are at one place.
+      for (const item of chain) {
+        if (item.kind !== "Transaction.move" && item.kind !== "Transaction.moveUpTo") continue;
+        const side = (input: Expr | undefined) => {
+          const ref = fieldOf(input?.value);
+          if (ref?.section !== "state" || (ref.cls !== definition && ref.cls !== responder)) {
+            fail(input, `A transaction moves between state fields of ${game.classInfo!.name} and ${other.game.classInfo!.name}.`);
+          }
+          const role = ref.cls === definition ? "initiator" as const : "responder" as const;
+          const { fields } = role === "initiator" ? game : other.game;
+          const index = fields.findIndex(found => found.name === ref.name && found.section === "state");
+          if (index < 0 || fields[index].scope !== "local" || fields[index].codecKind !== "number") {
+            fail(input, `A transaction moves an amount: "${ref.name}" must be a local.number field.`);
+          }
+          return { role, index, field: fields[index] };
+        };
+        const upTo = item.kind === "Transaction.moveUpTo";
+        if (upTo && (item.args.length < 2 || item.args.length > 3)) fail(item, "moveUpTo takes two fields and, optionally, the most that moves.");
+        const from = side(argOf(item, 0)), to = side(argOf(item, 1));
+        if (from.role === to.role) fail(item, "move is from one side's field to the other side's.");
+        const room = Math.min(spread(from.field), spread(to.field));
+        if (room < 1) fail(item, "The fields have no room to move a unit.");
+        // As much as fits: only a visit holds both sides' states to tell how much that is (tet/docs/guests.md).
+        if (upTo && !game.guest && !other.game.guest) fail(item, "moveUpTo moves as much as fits, which only a visit can tell: one side must be a guest class.");
+        // Each has a word of its own, which then says what moved.
+        const amount = upTo ? { amount: 0, upTo, datum: word(`upTo:${data.length}`, argOf(item, 2) ?? { value: room, at: { call: item, path: [] } }, true) }
+          : amountOf(argOf(item, 2)!, room);
+        add(item, from.role, from.index, true, amount);
+        add(item, to.role, to.index, false, amount);
+      }
+
+      const member = (name: string) => chain.find(item => item.kind === `Transaction.${name}`);
+      const request = member("request"), response = member("response"), error = member("error");
+      let settled: Expr | undefined;
+      if (request) {
+        const { action } = halfOf(request);
+        const rest = flatten(action, (step, expression): Expr | undefined => {
+          if (step.kind === "guards" || step.kind === "match" || step.kind.startsWith("Arms.")) {
+            fail(expression, "A request does not branch: choose between transactions, guards().when(condition, transaction(...)).");
+          }
+          const code = step.kind === "U32Field.add" || step.kind === "U32Field.subtract" ? scalarCode(step.owner) : undefined;
+          const field = code !== undefined ? game.fields[code - 1] : undefined;
+          if (!field || field.section !== "state" || field.scope !== "local" || field.codecKind !== "number") return expression;
+          add(step, "initiator", code! - 1, step.kind === "U32Field.subtract", amountOf(argOf(step, 0)!, spread(field)));
+          return undefined;
+        }, maxElements, () => action).filter(item => item !== undefined);
+        if (rest.length) settled = { value: rest.length === 1 ? rest[0].value : rest.map(item => item.value), at: rest.length === 1 ? rest[0].at : action.at };
+        for (const item of rest) carry(item.value, request, false);
+      }
+      if (response) {
+        const { condition, action } = halfOf(response);
+        for (const item of [condition, action]) carry(item?.value, response, true);
+      }
+      if (error) carry(error.args[0], error, false);
+      if (!request && !response && !legs.initiator.length) fail(call, "This transaction does nothing: give it a request, a response or a move.");
+
+      const name = `${game.classInfo!.name}.${lowering}`;
+      const shape = JSON.stringify(data);
+      let tx = transactions.find(item => item.call === last && item.initiator === definition && item.responder === responder && JSON.stringify(item.data) === shape);
+      if (!tx) {
+        const count = transactions.filter(item => item.name === name || item.name.startsWith(`${name} `)).length;
+        tx = { call: last, name: count ? `${name} ${count + 1}` : name, code: transactions.length + 1, initiator: definition, responder, onPart, giveUpAfter,
+          data, words, legs, settled, response, error, isNeighbor };
+        transactions.push(tx);
+      }
+      return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
+    }
+
+    /**
+     * What a transaction's rule reads of the rule that started it, as the key of a data word: an input of it, or the
+     * bound neighbor's advertised value; in the `response`, the initiator's field. Nothing for anything else.
+     */
+    function wordOf(ref: Ref, response: boolean, captures: Binding, responder: object): string | undefined {
+      if (ref.kind === "capture" && ref.name !== "id" && ownCapture(captures, ref)) return `in:${ref.name}`;
+      if (ref.kind === "neighborValue" && captures.subject!(ref.binding)) return `theirs:${ref.name}`;
+      const field = ref.kind === "field" ? ref : undefined;
+      if (field?.section === "physical") return undefined;
+      if (field && response && field.cls === definition) return `own:${field.section}.${field.name}`;
+      if (field && !response && field.cls === responder) return `theirs:${field.name}`;
+    }
+
     // One action of a device event, a reaction or a root rule.
     function readAction(call: Call, captures: Binding | undefined, context: Context): Action {
+      if (isTransaction(call)) return startTransaction(call, captures, context);
+
       const kind = call.kind;
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
         const code = contributionCode(call, target);
@@ -2339,8 +2477,8 @@ export function readDeviceClasses(
           const target = timerName(timer);
           const code = dueFields.get(target);
           if (code === undefined) fail(call, `Timer "${target}" has no rule: say what it does, with cls.on(timer, action).`);
-          scheduled.add(target);
           if (kind === "Timer.cancel") return { code, kind: "set", value: 0 };
+          scheduled.add(target);
           // A delay is a literal or a setup param of this class, whose declared minimum bounds it.
           const field = scalarCode(argOf(call, 0)?.value);
           const param = field === undefined ? undefined : game.fields[field - 1];
@@ -2365,27 +2503,6 @@ export function readDeviceClasses(
           partialOnly.push({ node: nodeOf(call), what: "sending a request" });
           const request = declared(requests, ownerOf(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(argOf(call, 0), request.captures, captures, "request data") };
-        }
-        case "Transaction.start": {
-          if (context !== "event") {
-            fail(call, "Only events of a transaction's initiator class start it: not reactions, the root's rules or a transaction's rules.");
-          }
-          const tx = transactions.find(item => item.call === callOf(call.owner));
-          if (!tx) fail(call, "Use a transaction declared with transaction(name, options).");
-          if (tx.initiator !== definition) {
-            fail(call, `Transaction "${tx.name}" is started by class "${className(tx.initiator)}", its initiator.`);
-          }
-          if (call.args.length < 1 || call.args.length > 2) fail(call, "start takes the bound neighbor and optional data.");
-          if (!captures?.neighbor || !captures.subject?.(argOf(call, 0)?.value)) {
-            fail(argOf(call, 0), "start takes the neighbor this event binds: cls.near, or an encounter's other.");
-          }
-          const owner = captures.slots.get("id")!.descriptor;
-          const responder = games.find(item => item.definition === tx.responder)!.game;
-          if (owner.observe!.code !== responder.classInfo!.code - 1) {
-            fail(argOf(call, 0), `Transaction "${tx.name}" is between ${className(tx.initiator)} and ${responder.classInfo!.name}: bind a ${responder.classInfo!.name}.`);
-          }
-          const args = tx.data.length || argOf(call, 1) ? argumentsOf(argOf(call, 1), tx.data, captures, "transaction data") : [];
-          return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
         }
         case "TimelineEvent.send": {
           if (!onRoot(context)) fail(call, "Only the root class's events and request rules send timeline events.");
@@ -2523,8 +2640,9 @@ export function readDeviceClasses(
       // The neighbor a rule uses must be there: that is its first condition, unless it says absent(cls.near).
       const found: ReturnType<typeof neighborOf> = encounter ? { read: false } : neighborOf([dependency?.value, merge?.value,
         ...arm ? [...arm.conditions.flatMap(item => [item.node.value, item.subject?.value]), ...arm.actions.map(item => item.value)] : [action.value]]);
-      // An arm holds when its event's dependency and its own conditions do.
-      const written = [...dependency ? readGuards(dependency) : [], ...arm ? armGuards(arm) : []];
+      // An arm holds when its event's dependency, its own conditions and its transaction's request's do.
+      const written = [...dependency ? readGuards(dependency) : [], ...arm ? armGuards(arm) : [],
+        ...(arm ? arm.actions : [action]).flatMap(requestGuards)];
       const absent = written.some(guard => guardKind(guard) === "absent");
       const timer = callIn(events.get(name)!.args[0], "DeviceClass.timer");
       // A timer's event is due first of all.
@@ -2568,6 +2686,7 @@ export function readDeviceClasses(
     // The root class's own events (organizer inputs) run on the root, where its state has one writer.
     const eventContext: Context = definition === rootDefinition ? "root" : "event";
     for (const name of names) {
+      lowering = eventOf(name);
       const event = events.get(name)!;
       const { captures: inputNode, action, merge, encounter, tick: tickNode, arm } = shapes.get(name)!;
       const drawNode = drawn.get(name);
@@ -2586,11 +2705,11 @@ export function readDeviceClasses(
       }
       // An onLeave sees only the neighbor's id, so it cannot trade with it.
       if (encounter === "leave") {
-        const start = actions(call => call, () => undefined).find(call => call?.kind === "Transaction.start");
+        const start = actions(call => call, () => undefined).find(isTransaction);
         if (start) fail(start, "onLeave sees only the neighbor's id: start a transaction with it in onEnter.", leaveReadCode);
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
-      if (!capturesNode && !encounter && !dependency && !merge && !arm) {
+      if (!capturesNode && !encounter && !dependency && !merge && !arm && !tickNode) {
         const stable = stableContribution(action);
         if (stable) {
           game.operations.push({ name, predicate: 0, apply: [], reconcile: [], contribution: stable, sourceNode: nodeOf(event) });
@@ -2620,7 +2739,7 @@ export function readDeviceClasses(
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
       const authored = actions(call => readAction(call, captures, eventContext),
-        item => callbackAction(item, captures, eventContext, { starts: encounter !== "leave" }));
+        item => callbackAction(item, captures, eventContext));
       if (authored.filter(item => item.kind === "push").length > 1) {
         fail(action, `Event "${name}" sends at most one timeline event.`);
       }
@@ -2634,12 +2753,9 @@ export function readDeviceClasses(
         const bound = new Set([...captures.slots.values()].map(slot => slot.descriptor)
           .filter(item => item.observe?.kind === "neighbor" || item.observe?.kind === "neighborValue").map(item => item.code));
         const uses = (item: Operand | undefined) => item?.capture !== undefined && bound.has(item.capture);
-        const acts = (item: Action) => item.kind === "callback" && (game.callbacks![item.code - 1].parts.includes("neighbor") ||
-          game.callbacks![item.code - 1].effects?.some(effect => effect.kind === "start"));
+        const acts = (item: Action) => item.kind === "callback" && game.callbacks![item.code - 1].parts.includes("neighbor");
         if (authored.some(item => acts(item) || uses(item) || uses(item.slot) || item.args?.some(uses))) {
-          fail(action, authored.some(item => acts(item) && !game.callbacks![item.code - 1].parts.includes("neighbor"))
-            ? `Event "${name}" has a callback whose api may start a transaction with its bound neighbor: its neighbor must be there, so not with absent().`
-            : `Event "${name}" acts on its bound neighbor, which must be there, so not with absent().`);
+          fail(action, `Event "${name}" acts on its bound neighbor, which must be there, so not with absent().`);
         }
       }
       // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
@@ -2718,58 +2834,61 @@ export function readDeviceClasses(
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
     }
 
-    // This class's parts in transactions, by code: the responder's rule, the initiator's onSettled and onFailed.
-    for (const tx of transactions.filter(item => item.initiator === definition || item.responder === definition)) {
-      const role = tx.initiator === definition ? "initiator" : "responder";
-      const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
-      const rule = (input: Call | undefined, label: string, physical: boolean) => {
-        const captures: Binding = {
-          call: tx.call, slots: new Map(tx.data.map(item => [item.name, { list: false, descriptor: { ...item } }])),
-          matches: ref => !!ref.data && callOf(ref.binding) === tx.call,
-        };
-        const args = input ? argsOf(input) : [];
-        // A lone callback could be either; taken for the action, a guard would accept everything.
-        if (label === "Respond" && args.length === 1 && callIn(args[0].value, "run")) {
-          fail(args[0], "respond with a JS callback takes a guard and an action: respond(guard, action), or respond(run(() => true), action).", callbackCode);
-        }
-        const guardNode = args.length === 2 || (args.length === 1 && isPredicate(args[0])) ? args[0] : undefined;
-        const actionNode = args.length === 2 ? args[1] : args.length === 1 && !guardNode ? args[0] : undefined;
-        const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
-        const lowered = ruleOf(actionNode, guardNode ? readGuards(guardNode) : [], captures, "transaction", `${tx.name}${label}`, apply => {
-          if (apply.some(item => writes.includes(item.kind) && game.fields[item.code - 1]?.scope === "global")) {
-            fail(input, "A transaction's rules write local fields only: a global write there is refused for now.");
-          }
-          return apply;
-        }, { physical });
-        const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
-        if (polled.length && !physical) fail(input, "onSettled and onFailed read no physical state: the outcome arrives by radio, not by an event.");
-        return { ...lowered, ...(polled.length ? { physical: polled } : {}) };
-      };
-      const legs = tx.legs.map(leg => {
-        const side = leg.from.owner === definition ? leg.from : leg.to;
-        return { field: game.fields.indexOf(side.field), amount: leg.amount, gives: side === leg.from,
-          ...(leg.datum ? { datum: leg.datum } : {}), ...(leg.upTo ? { upTo: true } : {}) };
-      });
-      const part: TransactionRole = {
-        name: tx.name, code: tx.code, role, onPart: tx.onPart, giveUpAfter: tx.giveUpAfter, counterpart: other.classInfo!.code - 1,
-        legs, data: tx.data, sourceNode: nodeOf(tx.call),
-      };
-      if (role === "responder") part.respond = rule(tx.respond, "Respond", true);
-      // The initiator's actions take no guard of their own; one that branches keeps its arms'.
-      const outcome = (input: Call, label: string) => {
-        const { apply, arms: found } = rule(input, label, false);
-        return { apply, ...(found ? { arms: found } : {}) };
-      };
-      if (role === "initiator" && tx.settled) part.settled = outcome(tx.settled, "Settled");
-      if (role === "initiator" && tx.failed) part.failed = outcome(tx.failed, "Failed");
-      (game.transactions ??= []).push(part);
-    }
-
     // Events and reactions may start a timer.
     for (const name of dueFields.keys()) {
       if (!scheduled.has(name)) {
-        fail(callOf(events.get(name)!.args[0])!, `Nothing starts the timer "${name}": no event or reaction has ${name}.start(ms).`);
+        fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event or reaction has ${name}.start(ms).`);
       }
+    }
+
+    return () => transactionParts();
+
+    /** This class's parts in transactions, by code: the responder's rule, the initiator's on a yes and on an error. */
+    function transactionParts(): void {
+    for (const tx of transactions.filter(item => item.initiator === definition || item.responder === definition)) {
+      const role = tx.initiator === definition ? "initiator" : "responder";
+      const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
+      const rule = (action: Expr | undefined, label: string, condition?: Expr) => {
+        const response = role === "responder";
+        const slots = new Map([...tx.words].map(([key, word]) => [key, { list: false, unnamed: !key.startsWith("in:"), descriptor: { ...word } }]));
+        const captures: Binding = {
+          call: tx.call, slots: new Map([...slots.values()].map(slot => [slot.descriptor.name, slot])),
+          resolve: ref => {
+            const key = ref.kind === "capture" ? `in:${ref.name}` : ref.kind === "neighborValue" ? `theirs:${ref.name}`
+              : ref.kind !== "field" ? undefined : response && ref.cls === tx.initiator ? `own:${ref.section}.${ref.name}`
+              : !response && ref.cls === tx.responder ? `theirs:${ref.name}` : undefined;
+            return key === undefined ? undefined : slots.get(key);
+          },
+          counterpart: ref => response ? ref.kind === "classId" && ref.cls === tx.initiator : tx.isNeighbor(ref),
+        };
+        const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
+        const lowered = ruleOf(action, condition ? readGuards(condition) : [], captures, "transaction", `${tx.name}${label}`, apply => {
+          if (apply.some(item => writes.includes(item.kind) && game.fields[item.code - 1]?.scope === "global")) {
+            fail(action, "A transaction's rules write local fields only: a global write there is refused for now.");
+          }
+          return apply;
+        }, { physical: response });
+        const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
+        if (polled.length && !response) fail(action, "A request's and an error's action read no physical state: the outcome arrives by radio, not by an event.");
+        return { ...lowered, ...(polled.length ? { physical: polled } : {}) };
+      };
+      const part: TransactionRole = {
+        name: tx.name, code: tx.code, role, onPart: tx.onPart, giveUpAfter: tx.giveUpAfter, counterpart: other.classInfo!.code - 1,
+        legs: tx.legs[role], data: tx.data, sourceNode: nodeOf(tx.call),
+      };
+      if (role === "responder") {
+        const { condition, action } = tx.response ? halfOf(tx.response) : { condition: undefined, action: undefined };
+        part.respond = rule(action, "Response", condition);
+      }
+      // The initiator's actions take no guard of their own; one that branches keeps its arms'.
+      const outcome = (action: Expr, label: string) => {
+        const { apply, arms: found } = rule(action, label);
+        return { apply, ...(found ? { arms: found } : {}) };
+      };
+      if (role === "initiator" && tx.settled) part.settled = outcome(tx.settled, "Request");
+      if (role === "initiator" && tx.error) part.failed = outcome(argOf(tx.error, 0)!, "Error");
+      (game.transactions ??= []).push(part);
+    }
     }
   }
 
@@ -2789,7 +2908,9 @@ export function readDeviceClasses(
     game.targets = [...game.guest ? [] : environmentTargets,
       ...game.targets.filter(target => target.scope !== "environment")];
     if (game.targets.length > maxEntries) fail(callOf(definition), `At most ${maxEntries} visible monotonic fields are supported.`);
-    lowerEvents(definition, game);
+    return { game, parts: lowerEvents(definition, game) };
+  }).map(({ game, parts }) => {
+    parts();
     return game;
   });
 
@@ -2926,6 +3047,11 @@ export function readDeviceClasses(
     }
   }
 
+  function placeOf(node: ts.Node): { file: string; line: number } {
+    const source = node.getSourceFile();
+    return { file: source.fileName.replace(/^.*\//, ""), line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1 };
+  }
+
   function report(node: ts.Node, code: number, messageText: string, category: ts.DiagnosticCategory): void {
     diagnostics.push({ file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), code, source: "GAME", category, messageText });
   }
@@ -3007,7 +3133,8 @@ type FieldRef = Extract<Ref, { kind: "field" }>;
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
   "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
-  "Timer.start", "Timer.cancel", "Transaction.start", "sequence", "guards", "match", "Arms.when",
+  "Timer.start", "Timer.cancel", "transaction", "Transaction.request", "Transaction.move",
+  "Transaction.moveUpTo", "Transaction.response", "Transaction.error", "sequence", "guards", "match", "Arms.when",
   "Arms.else", "run"]);
 /** The kinds of the calls that make a predicate, an invariant or an aggregate. */
 const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", "Reach.count", "observe.environment", "observe.global", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
@@ -3015,7 +3142,7 @@ const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", 
 
 /**
  * The first action or predicate the definition made that nothing it declared reaches: not a registration (an encounter's
- * callback's action included), a reaction, a transaction or its members, nor the exported package. Such a record is a
+ * callback's action included), a reaction, nor the exported package. Such a record is a
  * dropped rule (a stray `p.state.b.add(1);`, the left operand of an `&&` that got past the operator check), which would
  * otherwise build without it.
  */

@@ -25,7 +25,7 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const header = `import { deviceClass, setup, local, event, all, sequence, seconds, definePackage } from AUTHORING;
+const header = `import { deviceClass, setup, local, event, all, sequence, guards, seconds, definePackage } from AUTHORING;
 const player = deviceClass({ name: "player", state: { rings: local.number({ min: 0, max: 9 }, 0) } });
 const ring = player.state.rings.add(1);
 `;
@@ -135,6 +135,12 @@ player.on(alarm, ring).precondition(player.state.rings.atLeast(0), ring);
 `), "");
   assert.match(await buildErrors(`player.on(player.timer("ring"), ring);\n`),
     /Nothing starts the timer "ring": no event or reaction has ring\.start\(ms\)/);
+  // One whose rule branches, and one that is only cancelled.
+  assert.match(await buildErrors(`player.on(player.timer("ring"), guards().when(player.state.rings.atLeast(1), ring).else(ring));\n`),
+    /Nothing starts the timer "ring"/);
+  assert.match(await buildErrors(`const alarm = player.timer("ring");
+player.on("off", alarm.cancel());
+player.on(alarm, ring);\n`), /Nothing starts the timer "ring"/);
   assert.match(await buildErrors(`player.on("arm", [ring, player.timer("ring").start(seconds(5))]);\n`),
     /Nothing uses the timer "ring": say what it does/);
   await scratch(`${header}const other = deviceClass({ name: "other", state: { n: local.number({ min: 0, max: 9 }, 0) } });

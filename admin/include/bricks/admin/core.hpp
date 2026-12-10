@@ -14,7 +14,7 @@ struct Setup {
     std::string assignments{}; ///< Device rows, one `MAC|name=NAME [class] [key=value ...]` per line.
     std::string cards{};       ///< Card rows, one `[uid=…] [colour=…] [marking=…] class [key=value ...]` per line.
     std::uint32_t revision = 0;
-    std::string info{}; ///< The game's values, `key=value ...`, which every class reads (`game.info`).
+    std::string info{}; ///< The game's values, `key=value ...`, which every class reads (`defineGameParams`).
 };
 struct Association {
     std::string root, session, run, game, setup;

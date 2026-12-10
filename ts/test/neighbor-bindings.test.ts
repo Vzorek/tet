@@ -146,6 +146,11 @@ player.every(seconds(1), player.state.charge.set(0)).precondition(player.near.co
   assert.deepEqual(reads("enter_charger").map(item => item[0]), ["id", "state.level", "near.max(charger.level)"]);
   assert.deepEqual(reads("every~001"), [["near.count(player)", 1, 0, 0xffff, "neighborhoodCount", 1, 1]]);
 
+  // An input's read used in place too is the one read.
+  const once = await read(game(`const seen = player.input("seen", { level: charger.near.max(charger.state.level) });
+player.on(seen, player.state.charge.set(charger.near.max(charger.state.level)));`));
+  assert.deepEqual(operation(once.games!, "seen").captures!.map(item => item.name), ["level"]);
+
   const [source, full] = [partialGameSource(player(games!), []), runtimeGameSource(player(games!))];
   for (const text of [source, full]) assert.match(text, /api\.observe\(\d+, 1, 0, 65535, 9, 0, 0, 0\);\n  api\.where\(\d+, \d+, 1, 4294967295\);/);
   // Reading a class makes the reader listen to it, and the class advertise; counting it does too.
@@ -219,9 +224,7 @@ charger.onLeave(card, self => self.state.level.set(card.state.level));`)
   (self, open) => self.state.seen.set(open.id));`)).errors, [], "a where on onLeave");
   // Nor does it trade with the neighbor that left: a transaction's start there is refused as a read.
   const traded = await read(game(`import { transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-const sale = transaction("sale", { initiator: player, responder: charger, onPart: "loss" });
-sale.move(player.state.charge, charger.state.secret, 1);
-player.onLeave(charger, () => sale.start(charger));`, `, root: "partial"`));
+player.onLeave(charger, () => transaction({ onPart: "loss" }).move(player.state.charge, charger.state.secret, 1));`, `, root: "partial"`));
   assert.deepEqual([traded.errors, traded.code],
     [["onLeave sees only the neighbor's id: start a transaction with it in onEnter."], 1018], "a start in onLeave");
 });
@@ -407,9 +410,9 @@ ${body}`).replace("classes: [charger, player]", "classes: [card, charger, player
     [`(match(self.state.n).else([]) as any).else([])`, /else is the last arm of match/], ["guards()", /guards takes at least one arm/],
     ["match(self.state.n)", /match takes at least one arm/]] as const) {
     assert.match((await read(guest(`card.onEnter(charger, self => ${chain});`))).errors.join("\n"), message);
-    assert.match((await read(guest(`card.onEnter(charger, self => ${one}.else([]).when(self.state.n.atLeast(2), []));`)))
-      .errors.join("\n"), /Property 'when' does not exist on type 'Branch</);
   }
+  assert.match((await read(guest(`card.onEnter(charger, self => ${one}.else([]).when(self.state.n.atLeast(2), []));`)))
+    .errors.join("\n"), /Property 'when' does not exist on type 'Branch</);
   // Each call makes a chain of its own: the one it extends stays as it was, and one nothing uses is refused.
   const shared = await read(guest(`const low = (self: typeof card) => guards().when(self.state.n.atMost(1), self.state.n.set(1));
 card.onEnter(charger, self => low(self).else(self.state.n.set(2)));`));
@@ -458,14 +461,6 @@ test("self in an encounter of a class with its own class is this device; the sec
   assert.deepEqual(operation(two.games!, "enter_player").apply[0], { code: 2, kind: "set", value: 0, self: true });
   const neighbor = await read(game(`player.onEnter(player, (self, other) => self.state.seen.set(other.id));`));
   assert.deepEqual(operation(neighbor.games!, "enter_player").apply, [{ code: 2, kind: "set", value: 0, capture: 1, element: 0 }]);
-  // `start(self)` of a one-parameter callback names no neighbor either: it is refused as a start with this device,
-  // where before it started one with the neighbor.
-  const sale = `import { transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-const sale = transaction("sale", { initiator: player, responder: charger, onPart: "loss" });
-sale.move(player.state.charge, charger.state.secret, 1);
-`;
-  assert.match(await refused(`${sale}player.onEnter(player, self => sale.start(self as any));`, `, root: "partial"`),
-    /start takes the neighbor this event binds/);
 });
 
 test("an encounter's guard tests its neighbor's values, whether by the callback's parameter or a class meeting its own", async () => {
@@ -524,13 +519,13 @@ player.on(told, guards().when(elapsed(5000), player.state.charge.add(told.data.n
   .precondition(player.state.charge.atMost(90));
 player.on(later, player.state.charge.set(0));
 player.on("ask", ask.send({ n: 1 }));
-export const sale = transaction("sale", { initiator: player, responder: charger, onPart: "loss", giveUpAfter: seconds(9), data: {} });
-sale.move(charger.state.stock, player.state.charge, 1);
-sale.respond(charger.state.stock.atLeast(5), guards().when(charger.state.stock.atLeast(20), charger.state.stock.subtract(1))
-  .else(charger.state.stock.add(1)));
-sale.onSettled(match(player.state.charge).when(9, sequence(player.state.charge.set(1), later.cancel())).else(player.state.charge.add(1)));
 const ch = charger.far;
-player.on("buy", sale.start(ch, {}));
+const sale = transaction({ onPart: "loss", giveUpAfter: seconds(9) })
+  .move(charger.state.stock, player.state.charge, 1)
+  .response(charger.state.stock.atLeast(5), guards().when(charger.state.stock.atLeast(20), charger.state.stock.subtract(1))
+    .else(charger.state.stock.add(1)))
+  .error(match(player.state.charge).when(9, sequence(player.state.charge.set(1), later.cancel())).else(player.state.charge.add(1)));
+player.on("buy", sale).precondition(ch);
 ${body}
 export default definePackage({ classes: [base, player, charger], root: "partial" });
 `;
@@ -552,13 +547,13 @@ export default definePackage({ classes: [base, player, charger], root: "partial"
   assert.deepEqual(reaction.arms!.map(arm => [arm.predicates.map(code => own.predicates[code - 1].source), arm.apply.map(item => item.kind)]),
     [[["time"], ["add"]], [[], ["schedule"]]]);
   assert.equal(charger.transactions![0].respond!.arms!.length, 2);
-  assert.deepEqual(own.transactions![0].settled!.arms!.map(arm => arm.apply.map(item => item.kind)), [["set", "set"], ["add"]]);
+  assert.deepEqual(own.transactions![0].failed!.arms!.map(arm => arm.apply.map(item => item.kind)), [["set", "set"], ["add"]]);
   assert.equal([...partialGameSource(own, base.requests!).matchAll(/api\.arm\(\d+, \d+, 2\)/g)].length, 2);
 
   // What a rule's record does not hold stays refused, with the reason.
   const problem = async (body: string) => (await read(root(body))).errors.join("\n");
-  assert.match(await problem(`sale.onFailed(later.start(1000));`), /no game time/);
-  assert.match(await problem(`sale.onFailed(guards().when(elapsed(5000), player.state.charge.add(1)));`), /no game time/);
+  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).request(later.start(1000))).precondition(ch);`), /no game time/);
+  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).response(elapsed(5000), [])).precondition(ch);`), /no game time/);
   assert.match(await problem(`player.on(told, guards().else(player.state.charge.add(1)));`), /already|one reaction|twice/);
 });
 

@@ -8,6 +8,7 @@ defineAdapter<typeof pack>(game => ({
     check: () => game.events.check(),
     alarm: () => game.events.alarm(),
     buy: () => game.events.buy(),
+    survey: () => game.events.survey(),
   },
   render() {
     return `charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +

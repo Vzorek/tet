@@ -515,10 +515,10 @@ function installEnd(game: GameModel, lvarWrites: boolean, lvarReads = false): st
   return `  }, ${JSON.stringify(table.join("\n"))});`;
 }
 
-/** An effect of a callback: what, its name and code, a start's neighbor, then its data's shape. */
+/** An effect of a callback: what, its name and code, then its data's shape. */
 function effectWords(effect: CallbackEffect): (string | number)[] {
-  if (!("data" in effect)) return [effect.kind, effect.name, effect.code - 1, 0, 0];
-  return [effect.kind, effect.name, effect.code, effect.kind === "start" ? effect.owner : 0, effect.data.length,
+  if (!("data" in effect)) return [effect.kind, effect.name, effect.code - 1, 0];
+  return [effect.kind, effect.name, effect.code, effect.data.length,
     ...effect.data.flatMap(item => [item.name, item.min, item.max, item.count, Number(!!item.list)])];
 }
 

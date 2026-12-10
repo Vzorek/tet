@@ -1,6 +1,6 @@
 import {
-  definePackage, deviceClass, local, neighborhood, environment, event, all, seconds,
-  transaction,
+  definePackage, deviceClass, local, neighborhood, environment, all, seconds,
+  run, transaction,
 } from "../authoring.js";
 
 // A test game for transactions whose giving fields the holders' own rules also change
@@ -8,7 +8,7 @@ import {
 // coins for 1 of a stall's goods (`swap`, doubling) and sells 2 gold for 1 of its gems (`sell`, loss): legs both ways
 // in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with
-// a clamp while tapped. A `tip` (loss) moves as many coins as its data word says, which the offer carries.
+// a clamp while tapped. A `tip` (loss) moves as many coins as the trader's field says, which the offer carries.
 export const hub = deviceClass({
   name: "hub", singleton: true,
   state: { trades: environment.GCounter() },
@@ -42,6 +42,8 @@ export const trader = deviceClass({
     spent: local.number({ min: 0, max: 1_000_000 }, 0),
     leaking: local.number({ min: 0, max: 1 }, 0),
     tapped: local.number({ min: 0, max: 1 }, 0),
+    tip: local.number({ min: 1, max: 5 }, 3),
+    refused: local.number({ min: 0, max: 99 }, 0),
   },
 });
 trader.on("earn", [trader.state.coins.add(1), trader.state.gold.add(1), trader.state.earned.add(1)])
@@ -55,25 +57,34 @@ trader.on("tap", trader.state.tapped.set(1)).precondition(trader.state.tapped.at
 trader.on("untap", trader.state.tapped.set(0)).precondition(trader.state.tapped.atLeast(1));
 trader.every(seconds(1), trader.state.goods.addClamped(300)).precondition(trader.state.tapped.atLeast(1));
 
-export const swap = transaction("swap", { initiator: trader, responder: stall, onPart: "doubling" });
-swap.move(trader.state.coins, stall.state.coins, 2);
-swap.move(stall.state.goods, trader.state.goods, 1);
-swap.respond(stall.state.open.atLeast(1));
-
-export const sell = transaction("sell", { initiator: trader, responder: stall, onPart: "loss" });
-sell.move(trader.state.gold, stall.state.gold, 2);
-sell.move(stall.state.gems, trader.state.gems, 1);
-sell.respond(stall.state.open.atLeast(1));
-
-export const tip = transaction("tip", { initiator: trader, responder: stall, onPart: "loss",
-  data: { coins: event.u32(1, 5) } });
-tip.move(trader.state.coins, stall.state.coins, tip.data.coins);
-tip.respond(stall.state.open.atLeast(1));
-
 const counter = stall.near.where(stall.state.open.atLeast(1));
-trader.on("swap", swap.start(counter)).precondition(all(counter, trader.state.coins.atLeast(2)));
-trader.on("sell", sell.start(counter)).precondition(all(counter, trader.state.gold.atLeast(2)));
-trader.on("tip", tip.start(counter, { coins: 3 })).precondition(all(counter, trader.state.coins.atLeast(3)));
+const open = stall.state.open.atLeast(1);
+trader.on("swap", transaction({ onPart: "doubling" })
+  .move(trader.state.coins, stall.state.coins, 2)
+  .move(stall.state.goods, trader.state.goods, 1)
+  .response(open, []))
+  .precondition(all(counter, trader.state.coins.atLeast(2)));
+trader.on("sell", transaction({ onPart: "loss" })
+  .move(trader.state.gold, stall.state.gold, 2)
+  .move(stall.state.gems, trader.state.gems, 1)
+  .response(open, []))
+  .precondition(all(counter, trader.state.gold.atLeast(2)));
+trader.on("tip", transaction({ onPart: "loss" })
+  .move(trader.state.coins, stall.state.coins, trader.state.tip)
+  .response(open, []))
+  .precondition(all(counter, trader.state.coins.atLeast(3)));
+
+// The same trade as `swap` in two halves, each side changing its own fields alone, in both modes; what did not come
+// about is counted.
+const halves = (onPart: "loss" | "doubling") => transaction({ onPart })
+  .request(trader.state.coins.atLeast(2), [trader.state.coins.subtract(2), trader.state.goods.add(1)])
+  .response(open, [stall.state.coins.add(2), stall.state.goods.subtract(1)])
+  .error(trader.state.refused.add(1));
+trader.on("vend", halves("loss")).precondition(counter);
+trader.on("ward", halves("doubling")).precondition(counter);
+// A request that is a callback: 15 coins once the stall agrees, refused at once when they do not fit.
+trader.on("zap", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.coins += 15; })))
+  .precondition(counter);
 
 export default definePackage({ classes: [hub, stall, trader], root: "partial",
   neighborhood: {

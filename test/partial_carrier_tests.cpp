@@ -7,6 +7,7 @@
 #include "bricks/tet/partial/lvar_table.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
+#include "support/neighborhood.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -349,8 +350,8 @@ void neighborhood() {
     const auto two = beacon(1, 70);
     require(heard.hear(1, 0, 5, one, std::nullopt, 0) == Heard::Entered, "first advertisement: entered");
     require(heard.hear(2, 0, 1, two, std::nullopt, 100) == Heard::Entered, "second owner");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 200) == 2 &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 200) == 70,
+    require(tet::test::heard_by(heard, Observation::NeighborhoodSum, lit, 200) == 2 &&
+                tet::test::heard_by(heard, Observation::NeighborhoodMax, speed, 200) == 70,
             "sum and max over the neighbors present");
     require(heard.find(1)->class_index == 0 && heard.find(1)->distance == partial::Distance::Far &&
                 !heard.find(1)->measured,
@@ -358,14 +359,14 @@ void neighborhood() {
 
     const auto older = beacon(0, 99);
     require(heard.hear(1, 0, 4, older, std::nullopt, 300) == Heard::Older &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 300) == 70,
+                tet::test::heard_by(heard, Observation::NeighborhoodMax, speed, 300) == 70,
             "an older advertisement is ignored");
 
     // Owner 1 stays near (same sequence), owner 2 falls silent: after the class's 20 s leave time only owner 1 counts.
     require(heard.hear(1, 0, 5, one, std::nullopt, 15'000) == Heard::Same, "the same advertisement refreshes");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'099) == 2, "owner 2 still present");
-    require(heard.aggregate(Observation::NeighborhoodSum, lit, 20'100) == 1 &&
-                heard.aggregate(Observation::NeighborhoodMax, speed, 20'100) == 40 &&
+    require(tet::test::heard_by(heard, Observation::NeighborhoodSum, lit, 20'099) == 2, "owner 2 still present");
+    require(tet::test::heard_by(heard, Observation::NeighborhoodSum, lit, 20'100) == 1 &&
+                tet::test::heard_by(heard, Observation::NeighborhoodMax, speed, 20'100) == 40 &&
                 !heard.present(*heard.find(2), 20'100),
             "owner 2 left 20 s after last heard");
     require(heard.hear(2, 0, 1, two, std::nullopt, 20'200) == Heard::Entered, "heard again after leaving: entered");
@@ -373,21 +374,21 @@ void neighborhood() {
     // A newer advertisement replaces the owner's values.
     const auto dark = beacon(0, 10);
     require(heard.hear(1, 0, 9, dark, std::nullopt, 21'000) == Heard::Newer &&
-                heard.aggregate(Observation::NeighborhoodSum, lit, 21'000) == 1,
+                tet::test::heard_by(heard, Observation::NeighborhoodSum, lit, 21'000) == 1,
             "a newer advertisement replaces");
 
     // Nobody present: a max reads the field's declared minimum, a sum reads 0.
-    require(heard.aggregate(Observation::NeighborhoodMax, speed, 60'000) == 3 &&
-                heard.aggregate(Observation::NeighborhoodSum, speed, 60'000) == 0,
+    require(tet::test::heard_by(heard, Observation::NeighborhoodMax, speed, 60'000) == 3 &&
+                tet::test::heard_by(heard, Observation::NeighborhoodSum, speed, 60'000) == 0,
             "nobody present: the minimum for a max, 0 for a sum");
-    require(heard.aggregate(Observation::NeighborhoodMax, speed, 21'000) == 70, "someone present: their max");
+    require(tet::test::heard_by(heard, Observation::NeighborhoodMax, speed, 21'000) == 70, "someone present: their max");
 
     // The leave time is per class: class index 1 leaves after 8 s; a class not heard is ignored.
     constexpr std::uint32_t glow = 0x20001;
     require(heard.hear(7, 1, 1, Bytes{4}, std::nullopt, 30'000) == Heard::Entered,
             "a neighbor of the second class");
-    require(heard.aggregate(Observation::NeighborhoodSum, glow, 37'999) == 4 &&
-                heard.aggregate(Observation::NeighborhoodSum, glow, 38'000) == 0,
+    require(tet::test::heard_by(heard, Observation::NeighborhoodSum, glow, 37'999) == 4 &&
+                tet::test::heard_by(heard, Observation::NeighborhoodSum, glow, 38'000) == 0,
             "it leaves after its class's 8 s");
     require(heard.hear(8, 2, 1, Bytes{1}, std::nullopt, 30'000) == Heard::Ignored && !heard.find(8),
             "a class this one does not hear is ignored");
@@ -403,8 +404,8 @@ void neighborhood() {
     require(crowded.hear(100, 0, 1, beacon(0, 5), std::nullopt, 1000) == Heard::Entered,
             "a fifth neighbor");
     require(crowded.size() == 4 && !crowded.find(1) &&
-                crowded.aggregate(Observation::NeighborhoodSum, lit, 1000) == 3 &&
-                crowded.aggregate(Observation::NeighborhoodMax, speed, 1000) == 5,
+                tet::test::heard_by(crowded, Observation::NeighborhoodSum, lit, 1000) == 3 &&
+                tet::test::heard_by(crowded, Observation::NeighborhoodMax, speed, 1000) == 5,
             "the one heard longest ago made room");
     require(crowded.hear(1, 0, 1, beacon(1, 0), std::nullopt, 1001) == Heard::Entered && !crowded.find(2),
             "the dropped neighbor enters again, dropping the next oldest");
@@ -614,7 +615,7 @@ void carrier_line() {
     }
 
     // Resident 2 hears residents 1 and 3 (their beacons' `lit`); its own is not counted.
-    require(line.residents[1].carrier->neighborhood().aggregate(Observation::NeighborhoodSum, 0x10001, 30'000) == 4,
+    require(tet::test::heard_by(line.residents[1].carrier->neighborhood(), Observation::NeighborhoodSum, 0x10001, 30'000) == 4,
             "neighbours' beacons, not its own");
 
     // Once they agree, the line goes quiet: about a beacon every 5 s, far under the 1 frame/s budget.
@@ -639,9 +640,9 @@ void carrier_checks() {
     carrier.open(4, 2);
 
     // Nobody in reach: a max reads the field's declared minimum from the package, a sum reads 0.
-    require(carrier.aggregate(Observation::NeighborhoodMax, 0x10002, 0) == 3 &&
-                carrier.aggregate(Observation::NeighborhoodMax, 0x10001, 0) == 0 &&
-                carrier.aggregate(Observation::NeighborhoodSum, 0x10002, 0) == 0,
+    require(tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodMax, 0x10002, 0) == 3 &&
+                tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodMax, 0x10001, 0) == 0 &&
+                tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodSum, 0x10002, 0) == 0,
             "an empty neighborhood reads the declared minimum for a max");
 
     // Owner 1's beacon carried by a resident that is not owner 1 is not taken; its LVar entries are.
@@ -662,7 +663,7 @@ void carrier_checks() {
     require(carrier.receive(1, encode(unknown), 0) && carrier.neighborhood().size() == 0,
             "a beacon that is not its class's size is not taken");
     require(carrier.receive(1, encode(forged), 0) && carrier.neighborhood().size() == 1, "from its owner, it is");
-    require(carrier.aggregate(Observation::NeighborhoodMax, 0x10001, 0) == 9, "a heard value, not the minimum");
+    require(tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodMax, 0x10001, 0) == 9, "a heard value, not the minimum");
     require(!carrier.receive(1, Bytes{tet::AckFrame::tag, 4, 0}, 0), "not a state frame");
 
     // A differing digest starts the rotation; hearing this resident's digest back ends it.

@@ -8,6 +8,7 @@
 #include "bricks/tet/partial/neighborhood.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
+#include "support/neighborhood.hpp"
 #include "support/payloads.hpp"
 
 #include <fstream>
@@ -439,7 +440,7 @@ void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>&
     require(beacon(resident, neighbour, 12'000) == Heard::Same, "after a restart: the same beacon, not an older one");
     require(resident.play->input("pick", {.now = 13'000, .game = 13'000}) == R::Applied, "pick");
     require(beacon(resident, neighbour, 13'000) == Heard::Newer &&
-                neighbour.aggregate(bayou::Observation::NeighborhoodMax, 65538, 13'000) == 1,
+                tet::test::heard_by(neighbour, bayou::Observation::NeighborhoodMax, 65538, 13'000) == 1,
             "and its next change is news");
 }
 

@@ -85,7 +85,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
           game: (text: string) => adapterGame(text, { read: code => values.get(code) ?? 0,
             lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now }),
           renderer: (fn: Render) => { render = fn; },
-          adapter: (fn: typeof input) => { input = name => fn(name) ?? []; },
+          adapter: (on: Record<string, () => number[] | undefined>) => { input = name => on[name]?.() ?? []; },
         } },
       };
       const code = await readFile(join(out, file), "utf8");

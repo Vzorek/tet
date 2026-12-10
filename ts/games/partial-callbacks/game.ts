@@ -32,13 +32,6 @@ export const player = deviceClass({
   },
 });
 const stand = stall.near;
-export const sale = transaction("sale", {
-  initiator: player, responder: stall, onPart: "loss", giveUpAfter: seconds(30), data: { tip: event.u32(0, 9) },
-});
-sale.move(player.state.gold, stall.state.till, 5);
-sale.onSettled(run(({ local, inputs, api }) => { if (inputs.tip > 0) local.partner = api.counterpart; }));
-sale.respond(stall.state.open.atLeast(1));
-
 const points = { amount: event.u32(0, 200) };
 player.on("unknown", run(({ api }) => { api.send["no" + "where"](); }));
 // Two requests from one event, with numbers the api clamps and rounds down, and an LVar after another one.
@@ -63,15 +56,15 @@ player.on(player.input("arm", points), run(({ inputs, api }) => {
   else api.timers.alarm.cancel();
 }));
 player.on(player.timer("alarm"), run(({ local }) => { local.alarms += 1; }));
-player.on("buy", run(({ local, params, api }) => {
-  if (local.gold > params.spare) api.start.sale({ tip: 99 });
-})).precondition(all(stand, player.state.gold.atLeast(5)));
+// A transaction whose halves are callbacks: the player's condition, what it notes once the stall agrees, and the stall's
+// rule, which takes the price itself.
+player.on("buy", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
+  .request(run(({ local, params }) => local.gold > params.spare), run(({ local, api }) => { local.gold -= 5; local.partner = api.counterpart; }))
+  .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local }) => { local.till += 5; })))
+  .precondition(all(stand, player.state.gold.atLeast(5)));
 // What the neighbor advertises, the device's own id and the event's game time.
 player.on("look", run(({ local, neighbor, api }) => {
   if (neighbor.state.open && neighbor.id !== api.self) local.alarms = api.time / 1000;
-})).precondition(stand);
-player.on("twice", run(({ api }) => {
-  for (let i = 0; i < 2; ++i) api.start.sale({ tip: 1 });
 })).precondition(stand);
 player.on(player.input("wrong", points), run(({ api }) => {
   const data: any = { amount: 1 };

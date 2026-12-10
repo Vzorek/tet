@@ -65,6 +65,7 @@ export default definePackage({
   allowPause: true,
   pausedEvents: "discard",
   classes: [office, box, truck],
+  deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {
     office: { laptop: "../card-trucks/office-laptop.ts" },
     box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "./truck-reader.ts" },

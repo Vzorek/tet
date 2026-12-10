@@ -173,7 +173,7 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
   const cases: [string[], RegExp | [number, number]][] = [
     [["setup.number({ min: 0, max: 10 })", "setup.number({ min: 5, max: 20 })"], [5, 10]],
     [["setup.number({ min: 0, max: 4 })", "setup.number({ min: 5, max: 20 })"],
-      /Setup key "level" has no value allowed by every field using it/],
+      /Setup key "level" has no value allowed by every field using it: 0 to 4 \(game\.ts:\d+\), 5 to 20 \(game\.ts:\d+\)/],
     [["setup.number()", "setup.Flag()"], /Setup key "level" is used as both a number and a flag/],
     [["setup.number()", "setup.number({ min: 0, max: 1 }, { values: { x: 0 } })"], [0, 1]],
     [["setup.number({ min: 0, max: 1 }, { values: { high: 9 } })"],
@@ -195,6 +195,8 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
         assert.ok(result.files.length, report);
         const [level] = decodeSetup(await readFile(join(output, "package.bin"))).keys;
         assert.deepEqual([level.min, level.max], expected);
+        assert.equal(/warning GAME1023: Setup key "level" is read with two ranges, 5 to 20 \(game\.ts:3\) and 0 to 10 \(game\.ts:2\)/.test(report),
+          fields[1]?.includes("20") ?? false, report);
       }
     });
   }
@@ -247,19 +249,17 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
     // Module comments are relative to the device adapter, so the bytes do not depend on the checkout location.
     assert.ok(!code.includes(dirname(output)), "the bundle names no absolute path");
 
-    let input: (event: string) => number[] = () => [];
+    let on: Record<string, () => number[]> = {};
     let render: (paused: boolean) => string = () => "";
     const state = [1, 42];
     runInNewContext(code, { __mjaculusModules: { "tet-bayou": {
-      adapter(callback: typeof input) { input = callback; },
+      adapter(handlers: typeof on) { on = handlers; },
       renderer(callback: typeof render) { render = callback; },
       game: (text: string) => gameOf(text, { read: index => state[index], gameTime: () => 0 }),
     } } });
     // Arrays come from the vm realm; compare their elements.
-    assert.deepEqual(Array.from(input("score:4")), [2, 4]);
-    assert.deepEqual(Array.from(input("find")), [1]);
-    assert.equal(input("other"), undefined);
-    assert.equal(input("toString"), undefined, "only what it names itself");
+    assert.deepEqual(Array.from(on["score:4"]()), [2, 4]);
+    assert.deepEqual(Array.from(on.find()), [1]);
     assert.equal(render(true), "paused blue  42");
   });
 });
@@ -280,6 +280,7 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
     ["types", { "adapters/badge.ts": badge.replace("game.state.points.get()", "game.params.points.get()") },
       /badge\.ts.*error TS2339: Property 'points' does not exist/],
     ["arity", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.score()") }, /Event "score" of class "player" takes 1 recorded inputs/],
+    ["leftover", { "adapters/badge.ts": badge.replace("on: {", "input: () => undefined, on: {") }, /not assignable to type 'undefined'/],
     ["twice", { "adapters/badge.ts": badge + "defineAdapter(() => ({ on: {}, render: () => '' }));\n" },
       /must register `adapter` and `renderer` once each, `poller` at most once, and call nothing else; it called adapter, renderer, adapter, renderer/],
     ["registration", { "adapters/host.js": `__mjaculusModules["tet-bayou"].field([0]);\n` }, /it called field/],
@@ -322,6 +323,9 @@ test("the probe accepts exactly one `adapter` and one `renderer`", () => {
   assert.equal(probeAdapter(`${binding}.renderer(function () {}); ${binding}.adapter(function () {});`), undefined);
   assert.match(probeAdapter(`${binding}.adapter(function () {});`) ?? "", /it called adapter\./);
   assert.match(probeAdapter(`${binding}.adapter(1); ${binding}.renderer(function () {});`) ?? "", /must return on, .* and a render function/);
+  const tap = `${binding}.adapter({ tap: function () {} }); ${binding}.renderer(function () {});`;
+  assert.equal(probeAdapter(tap, 1000, ["tap"]), undefined);
+  assert.match(probeAdapter(tap, 1000, ["light"]) ?? "", /has no hardware event "tap": it has light/);
   assert.match(probeAdapter(`throw new Error("boom")`) ?? "", /loading failed: boom/);
   assert.match(probeAdapter(`for (;;) {}`, 50) ?? "", /loading failed/);
 });

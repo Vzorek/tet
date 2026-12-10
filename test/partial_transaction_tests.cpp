@@ -58,21 +58,21 @@ void require(bool ok, const char* what, std::source_location where = std::source
 }
 
 /// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; the advertised `open` and
-/// `beam`; each class's state words in name order; the transactions, in declaration order; the base's `shots`.
+/// `beam`; each class's state words in name order; the transactions; the base's `shots`.
 constexpr std::size_t Charger = 1, Ghost = 2, Pack = 3;
 constexpr std::uint32_t open_code = 0x20001, beam_code = 0x40001, shots = 65537;
 enum PackWord : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
 enum ChargerWord : std::size_t { Open, Stock, Till };
 enum GhostWord : std::size_t { Health, Soul };
-constexpr std::uint8_t sale = 1, trap = 2;
+constexpr std::uint8_t trap = 1, sale = 2; // Coded in the order the classes are read.
 constexpr std::uint32_t give_up_ms = 20'000;
 
 /// The barter test game's codes: class indexes hub 0, stall 1, trader 2; each class's state words in name order;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 1, Trader = 2;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped };
-constexpr std::uint8_t sell = 1, swap = 2, tip = 3; // Coded by name.
+enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip };
+constexpr std::uint8_t sell = 1, swap = 2, tip = 3, vend = 4, ward = 5; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x20006;
 
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
@@ -1903,6 +1903,111 @@ void confirm_lost_both_ways(const Loader& load) {
     }
 }
 
+/**
+ * The crash table of a transaction in two halves (tet/docs/neighborhood-interactions.md#the-crash-table): either side
+ * leaves or dies at each step. `vend` (loss) and `ward` (doubling) give the stall 2 of the trader's coins for a good.
+ */
+void crash_table(const Loader& load) {
+    for (const auto type : {vend, ward}) {
+        const auto loses = type == vend;
+        const auto* event = loses ? "vend" : "ward";
+        const auto holds = [](const Device& trader, const Device& stall, int coins, int goods, int errors, int paid) {
+            return trader[Coins] == static_cast<unsigned>(coins) && trader[Goods] == static_cast<unsigned>(goods) &&
+                   trader[Refusals] == static_cast<unsigned>(errors) && stall[StallCoins] == static_cast<unsigned>(paid) &&
+                   stall[StallGoods] == 10u - static_cast<unsigned>(paid) / 2;
+        };
+        const auto settle = [&](Barter& b) {
+            require(b.world.until([&] { return b.trader.escrows(type, Role::Initiator) == 0; }, give_up_ms + 2000),
+                    "the trader's part ends");
+            b.world.run(1000);
+        };
+
+        { // Nothing fails. Until the stall agrees the trader's fields show nothing.
+            Barter b(load);
+            b.press(b.trader, event);
+            require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader.out(Coins) == 2 && b.trader.in(Goods) == 1,
+                    "the request is reserved, not shown");
+            settle(b);
+            require(holds(b.trader, b.stall, 8, 1, 0, 2), "both halves");
+        }
+        { // The stall refuses: its goods would go below 0.
+            Barter b(load);
+            b.press(b.stall, "use", 10);
+            b.press(b.trader, event);
+            settle(b);
+            require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader[Refusals] == 1 && b.stall[StallCoins] == 0 &&
+                        b.stall[StallGoods] == 0,
+                    "a write past a limit refuses: the error, no half");
+        }
+        { // They part before the stall hears it: no answer.
+            Barter b(load);
+            b.press(b.trader, event);
+            b.world.x[10] = 100;
+            settle(b);
+            require(holds(b.trader, b.stall, loses ? 8 : 10, 0, 1, 0), "the trader gives up by its mode: the error");
+        }
+        { // The trader dies before the stall hears it.
+            Barter b(load);
+            b.world.drop = [](const Device&, std::uint8_t, Kind) { return true; };
+            b.press(b.trader, event);
+            b.world.restart(b.trader);
+            b.world.drop = nullptr;
+            settle(b);
+            require(holds(b.trader, b.stall, 10, 0, 0, 0), "as if it never started");
+        }
+        { // The stall dies before it hears it, and comes back.
+            Barter b(load);
+            b.world.down(b.stall);
+            b.press(b.trader, event);
+            b.world.run(3000);
+            b.stall.boot(load, b.world.directory);
+            settle(b);
+            require(holds(b.trader, b.stall, 8, 1, 0, 2), "the offer comes again");
+        }
+
+        for (const auto part : {0, 1, 2, 3}) { // The stall saved, its answer lost.
+            Barter b(load);
+            b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
+                return from.type == Stall && tag == partial::AnswerFrame::tag;
+            };
+            b.press(b.trader, event);
+            require(b.world.until([&] { return b.stall[StallCoins] == 2; }), "the stall saves its half");
+            require(holds(b.trader, b.stall, 10, 0, 0, 2), "the trader does not know");
+
+            if (part == 0)
+                b.world.x[10] = 100; // They part.
+            else if (part == 1)
+                b.world.restart(b.trader);
+            else if (part == 2)
+                b.world.restart(b.stall);
+
+            b.world.drop = nullptr;
+            settle(b);
+            const auto once = part >= 2;
+            require(once ? holds(b.trader, b.stall, 8, 1, 0, 2)
+                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? 1 : 0, 2),
+                    "parting ends it by its mode; a dead trader forgets it; the stall's record answers the offer again");
+        }
+        { // Either dies once both saved.
+            Barter b(load);
+            b.press(b.trader, event);
+            settle(b);
+            b.world.restart(b.trader);
+            b.world.restart(b.stall);
+            b.world.run(give_up_ms + 1000);
+            require(holds(b.trader, b.stall, 8, 1, 0, 2), "saved is saved");
+        }
+    }
+
+    // A request's callback is tried at once.
+    Barter b(load);
+    require(b.world.press(b.trader, "zap") == Play::Result::Refused, "15 coins on 10 pass the 20");
+    b.press(b.trader, "spend", 5);
+    b.press(b.trader, "zap");
+    require(b.trader[Coins] == 5, "nothing shown");
+    require(b.world.until([&] { return b.trader[Coins] == 20; }), "once the stall agrees");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1964,6 +2069,7 @@ int main(int argc, char** argv) {
     reserved_room(barter);
     data_word_over_radio(barter);
     confirm_lost_both_ways(barter);
+    crash_table(barter);
 
     const auto seeds = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 20;
     const auto started = std::chrono::steady_clock::now();

@@ -51,7 +51,7 @@ export function formatDiagnostic(diagnostic: ts.Diagnostic, base = ts.sys.getCur
     getNewLine: () => ts.sys.newLine,
   };
   const formatted = ts.formatDiagnostic(diagnostic, host);
-  return diagnostic.code >= 1001 && diagnostic.code <= 1021 && diagnostic.source === "GAME"
+  return diagnostic.code >= 1001 && diagnostic.code <= 1023 && diagnostic.source === "GAME"
     ? formatted.replace(` TS${diagnostic.code}: `, ` GAME${diagnostic.code}: `)
     : formatted;
 }

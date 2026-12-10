@@ -104,9 +104,20 @@ test("a guest's hosts are the classes with an onEnter between them, either way",
   for (const meet of ["truck.onEnter(box, () => []);", "box.onEnter(truck, () => []);"]) {
     const { report, bytes } = await build(truck(cargo, loadEvent, `"full"`, meet));
     assert.ok(bytes, report);
-    assert.match(report, /GAME1021: Guest class "truck" is hosted by "box"/);
+    assert.match(report, /GAME1022: Guest class "truck" is hosted by "box"/);
     assert.deepEqual([...bytes.subarray(bytes.indexOf(Buffer.from("truck")) + 6).subarray(0, 4)], [1, 0, 0, 0]);
   }
+});
+
+test("a class meets its guests only on device types that host cards", async () => {
+  const on = (type: string, deviceTypes = "") => truck(cargo, loadEvent).replace("classes: [box, truck]",
+    `classes: [box, truck], adapters: { box: { ${type}: "./adapter.ts" } }${deviceTypes}`);
+  const refusal = /A card cannot visit a device of type "semaphore": guest class "truck" needs a host that hosts nfc, and class "box" hosts it there/;
+  assert.match((await build(on("semaphore"))).report, refusal);
+  for (const source of [on("rg_box"), on("generic"), on("semaphore", `, deviceTypes: { semaphore: { hosts: ["nfc"] } }`)]) {
+    assert.doesNotMatch((await build(source)).report, /cannot visit/);
+  }
+  assert.match((await build(on("semaphore", `, deviceTypes: { semaphore: { hosts: ["wifi"] } }`))).report, /not assignable|hosts "nfc"/);
 });
 
 test("a device class's name is unique in its game, listed or not", async () => {

@@ -1,5 +1,6 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
+import { deviceEvents } from "./device-types.js";
 import { tableLine, type GameModel } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
@@ -83,18 +84,15 @@ export function adapterTables(game: GameModel): AdapterTables {
   return tables;
 }
 
-// Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (the
-// event translation function, which runs the handler `on` has for the hardware event), `renderer` and, with definePoll,
+// Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (`on`,
+// where the runtime finds a hardware event's handler, `JsGame::adapter_input`), `renderer` and, with definePoll,
 // `poller`, which gets the hardware's readings and returns the physical fields. Every adapter carries this, so all it
 // can is in the runtime.
 export const shim = `
 var api = __mjaculusModules["tet-bayou"];
 export function defineAdapter(factory) {
   var adapter = factory(api.game(__tetClass));
-  var on = adapter.on;
-  api.adapter(on && function (event, now, host) {
-    if (Object.prototype.hasOwnProperty.call(on, event)) return on[event](now, host);
-  }, adapter);
+  api.adapter(adapter.on);
   api.renderer(adapter.render, adapter);
 }
 export function definePoll(poll) { api.poller(poll, __tetClass); }
@@ -144,8 +142,8 @@ export function adapterGame(text: string,
 export interface AdapterPlatform {
   bundle(entry: string, logic: ReadonlySet<string>, authoring: ReadonlySet<string>,
     otherEntries: ReadonlyMap<string, string>): Promise<{ code: string; inputs: string[] }>;
-  /** Loads the bundle against a recording stub (see `probeVerdict`); undefined when it loads correctly. */
-  probe(code: string, timeoutMs: number): string | undefined | Promise<string | undefined>;
+  /** Loads the bundle against a recording stub (see `probeVerdict`); undefined when it loads correctly. `events`: its device's, if known. */
+  probe(code: string, timeoutMs: number, events?: readonly string[]): string | undefined | Promise<string | undefined>;
 }
 
 export async function bundleAdapters(
@@ -216,7 +214,7 @@ export async function bundleAdapters(
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
       continue;
     }
-    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000);
+    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, deviceEvents(entry.deviceType));
     if (probe) {
       report(`Device adapter ${label}: ${probe}`, entry.node);
       continue;
@@ -298,12 +296,19 @@ export function es5Violations(code: string): string[] {
 /**
  * What a load probe concludes from the binding calls a bundle made while loading. Loading must register exactly
  * `adapter` (the event translation function) and `renderer` once each, and `poller` at most once, and call nothing
- * else: no game registration, reads or mutations happen while a device adapter loads.
+ * else: no game registration, reads or mutations happen while a device adapter loads. A call `on <name>` is a handler for
+ * that hardware event, which must be one of `events`, if the device type's are known.
  */
-export function probeVerdict(calls: readonly string[]): string | undefined {
+export function probeVerdict(calls: readonly string[], events?: readonly string[]): string | undefined {
   if (calls.some(call => call.endsWith(" without a function"))) {
     return "defineAdapter must return on, an object of its hardware events, and a render function, and definePoll must be given a function.";
   }
+  const handled = calls.filter(call => call.startsWith("on ")).map(call => call.slice(3));
+  const unknown = handled.find(name => events && !events.includes(name));
+  if (unknown !== undefined) {
+    return `this device type has no hardware event "${unknown}": it has ${events!.join(", ")}.`;
+  }
+  calls = calls.filter(call => !call.startsWith("on "));
   const expected = calls.includes("poller") ? ["adapter", "poller", "renderer"] : ["adapter", "renderer"];
   if ([...calls].sort().join() !== expected.join()) {
     return `loading must register \`adapter\` and \`renderer\` once each, \`poller\` at most once, and call nothing ` +

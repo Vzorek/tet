@@ -863,7 +863,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         fit({guest.game, guest.slot.state, *theirs, card}, {m_game, trial, *side, own}, data);
 
-        if (!affords(guest.game, guest.slot.state, *theirs, card, data))
+        Report report{.transaction = static_cast<std::uint8_t>(start.type), .counterpart = m_owner};
+        std::ranges::copy(data, report.data.begin());
+
+        if (!affords(guest.game, guest.slot.state, *theirs, card, data) ||
+            !could_settle(guest.game, guest.slot.state, report, card, guest.reads))
             return false;
 
         std::optional<Game::Call> call;
@@ -875,12 +879,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         const auto accepted = call && decide(m_game, trial, *side, *call, own, guest.host_reads, data);
-        Report report{.transaction = static_cast<std::uint8_t>(start.type),
-                      .role = Role::Responder,
-                      .ending = accepted ? Ending::Settled : Ending::Refused,
-                      .sequence = guest.slot.events,
-                      .counterpart = guest.card};
-        std::ranges::copy(data, report.data.begin());
+        report.role = Role::Responder;
+        report.ending = accepted ? Ending::Settled : Ending::Refused;
+        report.sequence = guest.slot.events;
+        report.counterpart = guest.card;
         stage(report, guest.host_reads);
 
         // The guest's `onSettled` or `onFailed` that applies takes the next card event number, as any run of its logic.
@@ -914,15 +916,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         fit({m_game, current(), *side, own}, {guest.game, guest.slot.state, *theirs, card}, data);
 
-        if (!affords(m_game, current(), *side, own, data))
-            return false;
-
         Report report{.transaction = static_cast<std::uint8_t>(start.type),
                       .role = Role::Responder,
                       .ending = Ending::Settled,
                       .sequence = m_sequence + ahead() - 1,
-                      .counterpart = m_owner};
+                      .counterpart = guest.card};
         std::ranges::copy(data, report.data.begin());
+
+        if (!affords(m_game, current(), *side, own, data) ||
+            !could_settle(m_game, current(), report, own, guest.host_reads))
+            return false;
+
+        report.counterpart = m_owner;
         auto state = guest.slot.state;
         std::optional<Game::Call> call;
 
@@ -1052,8 +1057,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * Runs an event on a copy of the state and journals it. One that starts a transaction reserves its legs as its
-     * record applies (step 1): it is refused without a bound neighbor, the funds for its legs or room for the
-     * responder's; when no escrow slot is free, the oldest open transaction is given up first and the event run again
+     * record applies (step 1): it is refused without a bound neighbor, the funds for its legs, room for the
+     * responder's or a request that could settle; when no escrow slot is free, the oldest open transaction is given up first and the event run again
      * on the state that left.
      */
     Result play(const Game::Call& call, const bayou::Reads& reads, bayou::DeviceTime time) {
@@ -1076,6 +1081,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                         !affords(m_game, candidate, *starts, context(),
                                  std::span(started->data).first(started->data_bytes))))
             return Result::Refused;
+
+        if (started) {
+            Report report{.transaction = static_cast<std::uint8_t>(started->type), .counterpart = started->owner};
+            report.data = started->data;
+
+            if (!could_settle(m_game, candidate, report, context(), Replay::Recorded{}))
+                return Result::Refused;
+        }
 
         // Giving up writes the outcome action's values where `call`'s may be: they are kept apart first.
         if (started && m_book.full()) {
@@ -1196,7 +1209,24 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return false;
 
         Replay::move(game, state, side, data, false, true);
-        return conclude(game, state, call, context, reads, Game::Phases::Action);
+        auto exact = context;
+        exact.exact = true;
+        return conclude(game, state, call, exact, reads, Game::Phases::Action);
+    }
+
+    /**
+     * Whether an initiator of `game` on `state`, its event's result, could end its part `report` settled, no write of
+     * its request past a field's bounds: what keeps a request that cannot apply from being offered.
+     */
+    static bool could_settle(Game& game, State state, Report report, bayou::ExecutionContext context,
+                             const bayou::Reads& reads) {
+        std::vector<std::uint8_t> values(Game::max_record_bytes);
+        report.role = Role::Initiator;
+        report.ending = Ending::Settled;
+        context.counterpart = report.counterpart;
+        context.exact = true;
+        const auto call = Replay::settle(game, state, report, Game::RecordBytes(values.data(), values.size()));
+        return !call || conclude(game, state, *call, context, reads, Game::Phases::Both);
     }
 
     /**

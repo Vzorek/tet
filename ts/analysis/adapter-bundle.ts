@@ -59,15 +59,16 @@ async function bundle(
 }
 
 /** Runs the bundle once against a recording stub in a Node vm context, with a time limit (`probeVerdict`). */
-export function probeAdapter(code: string, timeoutMs = 1000): string | undefined {
+export function probeAdapter(code: string, timeoutMs = 1000, events?: readonly string[]): string | undefined {
   const calls: string[] = [];
   const binding: any = new Proxy({}, {
     get: (_, name) => (...args: unknown[]) => {
       if (name === "game") return adapterGame(String(args[0]), binding);
       calls.push(String(name));
-      if ((name === "adapter" || name === "renderer" || name === "poller") && typeof args[0] !== "function") {
+      const type = typeof args[0];
+      if (type !== "function" && (name === "renderer" || name === "poller" || (name === "adapter" && (type !== "object" || !args[0])))) {
         calls.push(`${String(name)} without a function`);
-      }
+      } else if (name === "adapter") calls.push(...Object.keys(args[0] as object).map(event => `on ${event}`));
     },
   });
   try {
@@ -77,5 +78,5 @@ export function probeAdapter(code: string, timeoutMs = 1000): string | undefined
     const message = (error as { message?: unknown } | null)?.message;
     return `loading failed: ${typeof message === "string" ? message : String(error)}`;
   }
-  return probeVerdict(calls);
+  return probeVerdict(calls, events);
 }

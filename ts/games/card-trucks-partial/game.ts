@@ -48,14 +48,12 @@ truck.on(unload, [
 
 truck.on("visit", truck.state.visits.add(1));
 truck.on("inspect", truck.state.inspections.add(1)).precondition(truck.state.inspections.atLeast(0));
-export const buy = transaction("buy", { initiator: truck, responder: box, onPart: "loss" });
-buy.move(box.state.wares, truck.state.wares, 1);
 box.onEnter(truck, self => guards().when(self.state.served.atLeast(1), docked.send({ n: 1 })));
-const seller = box.far;
-truck.on("buy", buy.start(seller)).precondition(seller);
+truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.far);
 
 export default definePackage({
   root: "partial",
   classes: [office, box, truck],
+  deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: { box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "../card-trucks/truck-reader.ts" } },
 });

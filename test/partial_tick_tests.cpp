@@ -46,7 +46,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
 constexpr std::uint32_t open = 131073, shots = 65537;
 constexpr std::uint8_t storm = 1;
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
-enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Recharge, Fire, Idle };
+enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
 
 /// Owners 3 to 5 play chargers.
 struct Setup final : partial::StateCarrier::Directory {
@@ -209,9 +209,10 @@ struct Resident {
     }
 
     /// A frame of open charger `from` at signal strength `rssi`.
-    void hear(std::uint32_t from, std::int8_t rssi, std::uint64_t now, std::uint32_t sequence = 1) {
+    void hear(std::uint32_t from, std::int8_t rssi, std::uint64_t now, std::uint32_t sequence = 1,
+              std::uint8_t is_open = 1) {
         partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
-        frame.advertise(Bytes{1, 0, 0, 0});
+        frame.advertise(Bytes{is_open, 0, 0, 0});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
         require(carrier->receive(from, bytes, now, rssi), "a state frame");
@@ -348,8 +349,18 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     r.tick(2000);
     require(r[Charge] == 59 - 1 + 10, "recharged");
     const auto events = r.events();
-    const auto recharge = events[events.size() - 2];
+    const auto recharge = events.back();
     require(recharge.first == Recharge && recharge.second.front() == 3, "bound to charger 3");
+
+    // A survey takes two open chargers near: the one far away does not count, nor does a closed one.
+    const auto survey = [&] { return r.play->input("survey", {.now = 2100, .game = 2100}); };
+    require(survey() == Play::Result::Refused, "one near, one far");
+    for (int i = 0; i < 20; ++i) // its signal is smoothed
+        r.hear(4, -20, 2050, 2, 0);
+
+    require(survey() == Play::Result::Refused, "the second near, but closed");
+    r.hear(4, -20, 2060, 3);
+    require(survey() == Play::Result::Applied && r[Points] == 31, "two open chargers near");
 
     // Neither is heard for the leave time, and the recharge stops.
     r.hear(3, -32, 2500);
