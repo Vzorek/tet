@@ -101,6 +101,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_record.values.reserve(Game::max_record_bytes);
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
+        m_scheduled.reset();
         m_timeline_events = 0;
         m_events = 0;
         m_full = false;
@@ -220,18 +221,24 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return event_record(*call);
     }
 
-    /// The root class's scheduled event due at this game time, if any.
+    /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
     Result due(bayou::DeviceTime time) {
         if (m_full)
             return Result::Full;
 
+        const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
+        if (!due)
+            return Result::Ignored;
+
         Live reads(*this);
-        auto call = m_game.due(m_state, time.game, reads, m_values);
+        auto call = m_game.scheduled(due->code, m_state, time.game, reads, m_values);
 
         if (call)
             call = first_arm(*call, reads, time.game);
 
-        return call ? event_record(*call) : Result::Ignored;
+        const auto result = call ? event_record(*call) : Result::Refused;
+        m_scheduled.tried(*due, result == Result::Applied, time.game, m_changes);
+        return result;
     }
 
     /**
@@ -524,6 +531,8 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     std::uint32_t m_timeline_events = 0;
     std::uint32_t m_events = 0;
     std::uint32_t m_refused = 0; ///< Timeline events the timeline refused.
+    std::uint32_t m_changes = 0; ///< Records since boot that set the state, for `m_scheduled`.
+    bayou::ScheduledEvents m_scheduled;
     bool m_full = false;
     bool m_oversized = false;
     std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.
@@ -644,6 +653,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
 
         if (candidate) {
             m_state = *candidate;
+            ++m_changes;
             publish();
         }
 

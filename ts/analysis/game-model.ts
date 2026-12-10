@@ -366,10 +366,10 @@ export function located({ name, sourceNode, armNode }: { name: string; sourceNod
   return `${name} [${file.fileName.split("/").pop()}:${line + 1}]`;
 }
 
-/** Normalize legacy single guards and scoped conjunctions. Indices are one-based. */
 /** Action kinds that write a container. */
 export const containerActions: readonly Action["kind"][] = ["append", "pop", "clear", "put"];
 
+/** Normalize legacy single guards and scoped conjunctions. Indices are one-based. */
 export function operationPredicates(game: GameModel, operation: Operation): Predicate[] {
   return (operation.predicates ?? (operation.predicate ? [operation.predicate] : []))
     .map(index => game.predicates[index - 1]);

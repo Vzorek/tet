@@ -7,6 +7,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/device_view.hpp"
 #include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "support/payloads.hpp"
 #include "support/runtime_packages.hpp"
@@ -284,12 +285,12 @@ void reactions_and_schedules(const Golden& golden) {
     require(game.value(state, Finished) == 1 && game.value(state, CelebrateDue) == 6000);
 
     // The schedule counts from the game time recorded in the reaction, so the celebration is due at 6000.
-    require(!game.due(state, 5999, heard, out));
-    const auto due = game.due(state, 6000, heard, out);
+    require(!game.due(state, 5999) && game.due(state, 6000)->code == celebrate);
+    const auto due = game.scheduled(celebrate, state, 6000, heard, out);
     require(due && due->entry == Entry::Event && due->code == celebrate && copy(due->values) == bytes({{6000}}));
     require(game.execute(state, *due, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, Cheer) == 1 && game.value(state, CelebrateDue) == 0 &&
-            !game.due(state, 7000, heard, out));
+            !game.due(state, 7000));
 
     // A timeline event outside its declared data is refused when run.
     auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
@@ -504,9 +505,57 @@ void branched_rules() {
     // Past its own guard, no arm is asked.
     require(run(Entry::Request) == Outcome::Refused && game.value(state, 0) == 20);
 
+    // A guard of an arm that throws stops the game, as the rule's own does.
+    auto throwing = logic;
+    throwing.replace(throwing.find("n.read(0) === 1"), 15, "boom()");
+    Game thrower(throwing, std::nullopt);
+    state = thrower.initial();
+    std::optional<bricks::tet::Error> error;
+
+    try {
+        thrower.execute(state, {.entry = Entry::Request, .code = 1}, {}, heard, emitted);
+    } catch (const bricks::tet::HardError& thrown) {
+        error = thrown.code();
+    } catch (const std::runtime_error&) {
+    }
+
+    require(error == bricks::tet::Error::Logic);
+
     auto broken = logic;
     broken.replace(broken.find("n.arm(2, 4, 2)"), 14, "n.arm(1, 4, 2)"); // An event's arms are events.
     require(throws([&] { Game(broken, std::nullopt); }));
+}
+
+/**
+ * Under "always" (ABI 1) a merge's arms are tested within it: one that reads a container past its size does not hold and
+ * the next runs, but an action that reads past it fails (full_root_schwi_tests has a reaction's arms).
+ */
+void arms_past_a_container() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(true, 1);
+            n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
+            n.field([3, 4, 0, 14, 0, 1], 1);
+            n.event(1, false, 0, 255, 0, 255, 0);
+            n.event(2, false, 0, 255, 0, 255, 0);
+            function holds(guard) { return n.read(0, 4) && guard; }
+            n.install(function(event, phase) {
+                if (phase === 0) return false;
+                if (event === 2) n.set(0, n.read(0, 2, 0));
+                else if (holds(n.read(0, 2, 0) === 0)) n.set(0, 50);
+                else if (true) n.set(0, 7);
+                return true;
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(logic, std::nullopt);
+    auto state = game.initial();
+    const auto app = game.application();
+
+    app.reconcile(state, Game::Payload{1, 0}, {});
+    require(game.value(state, 0) == 7);
+    app.reconcile(state, Game::Payload{2, 0}, {});
+    require(game.value(state, 0) == 7);
 }
 
 /**
@@ -1526,6 +1575,169 @@ void callback_lists() {
     require(gold(5) == 77 && game.value(state, 2) == 8);
 }
 
+/**
+ * Scheduled events 1 `shut` and 3 `ring`, due at 1000 and 2000 from the start: shut's guard wants field 3 set and ring
+ * counts in field 4. Inputs 4 `open` sets field 3, 6 `break` schedules 5 `broken`, whose guard throws, at 4000, and
+ * 7 `poll` and 9 `ask` schedule 2 `polled`, which reads physical state, and 8 `asked`, which sends a request, at 1500.
+ */
+const std::string stuck_logic = R"(
+    (function(n) {
+        n.configure(false, 1, 2);
+        n.field([0, 0, 4294967295, 0, 1000, 0, 65537, 0, 0, 1, 4, 0]);
+        n.field([1, 0, 4294967295, 0, 0, 0, 65538, 0, 0, 1, 4, 4]);
+        n.field([2, 0, 4294967295, 0, 2000, 0, 65539, 0, 0, 1, 4, 8]);
+        n.field([3, 0, 1, 0, 0, 0, 65540, 0, 0, 1, 1, 12]);
+        n.field([4, 0, 9, 0, 0, 0, 65541, 0, 0, 1, 1, 13]);
+        n.field([5, 0, 4294967295, 0, 0, 0, 65542, 0, 0, 1, 4, 14]);
+        n.field([6, 0, 4294967295, 0, 0, 0, 65543, 0, 0, 1, 4, 18]);
+        n.physical(0, 0, 9);
+        n.event(1, false, 0, 255, 0, 255, 0); n.recordTime(1); n.schedule(1, 0);
+        n.event(2, false, 0, 255, 0, 255, 0); n.observe(2, 1, 0, 9, 7, 0, 0, 0); n.recordTime(2); n.schedule(2, 1);
+        n.event(3, false, 0, 255, 0, 255, 0); n.recordTime(3); n.schedule(3, 2);
+        n.event(4, false, 0, 255, 0, 255, 0);
+        n.event(5, false, 0, 255, 0, 255, 0); n.recordTime(5); n.schedule(5, 5);
+        n.event(6, false, 0, 255, 0, 255, 0);
+        n.event(7, false, 0, 255, 0, 255, 0);
+        n.event(8, false, 0, 255, 0, 255, 0); n.recordTime(8); n.schedule(8, 6);
+        n.event(9, false, 0, 255, 0, 255, 0);
+        n.message(0, 1, 0, 1, 1);
+        n.install(function(event, phase) {
+            if (phase === 0) {
+                if (event === 5) throw new Error("broken");
+                return event !== 1 || n.read(3) === 1;
+            }
+            if (event === 1) n.set(0, 0);
+            if (event === 3) { n.set(2, 0); n.add(4, 1); }
+            if (event === 4) n.set(3, 1);
+            if (event === 6) n.set(5, 4000);
+            if (event === 7) n.set(1, 1500);
+            if (event === 8) { n.set(6, 0); n.request(1, [1]); }
+            if (event === 9) n.set(6, 1500);
+            return true;
+        });
+    })(__mjaculusModules["tet-bayou"]);
+)";
+const std::string stuck_adapter = R"(
+    (function(n) {
+        var codes = { open: 4, break: 6, poll: 7, ask: 9 };
+        n.adapter(function(event) { return [codes[event]]; });
+    })(__mjaculusModules["tet-bayou"]);
+)";
+
+/**
+ * A refused scheduled event waits its second while a later one fires, and one whose logic throws still stops the game;
+ * `play` is a device's or the root's, opened in the first run, and `open` opens it in a run.
+ */
+template <class Play>
+void stuck_events(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
+                  const std::function<void(std::uint32_t run)>& open) {
+    using Result = typename Play::Result;
+    const auto at = [](std::uint64_t now) {
+        return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
+    };
+    const auto due = [&](std::uint64_t now) { return play.due(at(now)); };
+    // Guards and actions run by a second's polls, one each 10 ms, less one.
+    const auto work = [&](std::uint64_t now) {
+        const auto before = game.logic_calls();
+
+        for (std::uint64_t i = 0; i < 99; ++i)
+            due(now + i * 10);
+
+        return game.logic_calls() - before;
+    };
+
+    require(due(999) == Result::Ignored && due(1000) == Result::Refused);
+    require(due(1010) == Result::Ignored); // Not tried again at once, but in a new run.
+    require(journal.start_run(Bytes{2}));
+    open(6);
+    require(due(1010) == Result::Refused);
+
+    // Shut waits, and ring fires after it.
+    require(due(2000) == Result::Applied && game.value(play.state(), 4) == 1);
+
+    // What is stuck is tried once more, as the state changed, then costs nothing for a second.
+    require(due(2003) == Result::Refused);
+    require(work(2010) == 0);
+    require(work(3010) == 1);
+
+    // A change of state gives shut its turn at once; ring, gone, does not fire again.
+    require(play.input("open", at(4010)) == Result::Applied && due(4010) == Result::Applied);
+    require(game.value(play.state(), 0) == 0 && game.value(play.state(), 4) == 1);
+
+    // What is recorded replays alike.
+    const auto live = play.state();
+    open(6);
+    require(play.state() == live);
+
+    // A guard that throws is a hard error, also behind a refused event.
+    require(play.input("break", at(4020)) == Result::Applied);
+    bool stopped = false;
+
+    try {
+        due(4030);
+    } catch (const bricks::tet::HardError& failure) {
+        stopped = failure.code() == bricks::tet::Error::Logic;
+    }
+
+    require(stopped);
+}
+
+void stuck_schedules() {
+    namespace partial = bricks::tet::partial;
+    const Alone alone;
+    Game game(stuck_logic, stuck_adapter);
+
+    // On a device, a failed poll lets the later event pass too.
+    using Result = partial::LocalPlay::Result;
+    const auto at = [](std::uint32_t now) { return bayou::DeviceTime{.now = now, .game = now}; };
+    {
+        Viewed device(game, alone);
+        auto& play = device.play;
+        require(play.input("poll", at(10)) == Result::Applied);
+        require(play.due(at(2000)) == Result::Refused && play.due(at(2001)) == Result::Refused);
+        require(play.due(at(2002)) == Result::Applied && game.value(play.state(), 4) == 1);
+    }
+
+    // As does one whose request the full outbox has no room for; it fires once there is room.
+    {
+        Viewed device(game, alone);
+        auto& play = device.play;
+        require(play.input("ask", at(10)) == Result::Applied);
+
+        while (!device.outbox.full())
+            require(device.outbox.push(1, Bytes{1}).has_value());
+
+        require(play.due(at(2000)) == Result::Refused && play.due(at(2001)) == Result::Full);
+        require(play.due(at(2002)) == Result::Applied && game.value(play.state(), 4) == 1);
+        require(play.due(at(2003)) == Result::Refused && play.due(at(2004)) == Result::Full);
+        require(play.due(at(2005)) == Result::Ignored && !play.full());
+
+        bricks::tet::AckFrame ack{.run = 5};
+        ack.add({.owner = 2, .sequence = 1});
+        Bytes frame(bricks::tet::frame_bytes);
+        frame.resize(*ack.write(frame));
+        require(device.outbox.receive(frame) && !device.outbox.full());
+        require(play.due(at(3004)) == Result::Refused && play.due(at(3005)) == Result::Applied);
+        require(device.outbox.requests().back().sequence == 65);
+    }
+
+    {
+        Viewed device(game, alone);
+        stuck_events(game, device.play, device.journal, [&](std::uint32_t run) { device.play.open(run, 2); });
+    }
+
+    {
+        esp_partition_t flash(64 * 4096);
+        bricks::tet::DeviceJournal journal(&flash);
+        require(journal.start_run(Bytes{1}));
+        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+        bricks::tet::AckBatch acks;
+        partial::RootPlay play(game, journal, carrier, acks);
+        play.open(5, 1);
+        stuck_events(game, play, journal, [&](std::uint32_t run) { play.open(run, 1); });
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1545,11 +1757,13 @@ int main(int argc, char** argv) {
     widths();
     clamps();
     branched_rules();
+    arms_past_a_container();
     shared_engine();
     containers();
     adapter_game();
     global_device();
     random_draws();
+    stuck_schedules();
     views();
     judged();
     root_views();

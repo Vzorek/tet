@@ -20,13 +20,13 @@ card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:50:29 re
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:54:1 enter(truck) -> enter(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:56:1 leave(truck) -> leave(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:10:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:11] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-card-trucks-always/class-1.js d8d7d0ce13556e9b89fa24ed5a67ec4a07908ad1c2000fb15bfc48c70d6073b4
+card-trucks-always/class-1.js 686ee18b00f3ca63d7609c942a34436cdfd97db28249387bbe86af1bde8dca8b
 card-trucks-always/class-2.js 0b87ded8982ff1fe1680be15e5467c01c562083cbf0bb95dc3aa11471b57eb21
 card-trucks-always/class-3.js 9475bd1055a6ae543833e9f9f35c5a7d8d08a02187dcc5cab50eb30c3d7bacbf
 card-trucks-always/adapter-office-laptop.js 8475499f910500aed3d04cffc2d5bf4e3c78bc0fc683450a94d5ef6697534dbf
 card-trucks-always/adapter-box-reader.js 260b654235fcab2b9f94979792d44bd0bc32a4b487a069a2e22a615dc21488d6
 card-trucks-always/adapter-truck-reader.js c1892c147dbfc5c7d5f2e54336d71919ecc6b763ad0f8518775de0899c6d3470
-card-trucks-always/package.bin 3ddc34b3b32b1723b1671042bcc9441661f9f86a876ee74f0adc048fef39988d
+card-trucks-always/package.bin 47646a4fbfb8a2f5f6079cd306594fbb831d2bc9b6933b53af36ffbb35e3dba7
 card-trucks-partial/class-1.js 7365aaee1c1301b2c0c339c93de99c81ad367115d5ec721d0f05ab8b9802e77e
 card-trucks-partial/class-2.js a3405c8d8a94ce17d5f1bd2248c7d26a864375d0c952d6de6beefa13af3e9e46
 card-trucks-partial/class-3.js f9e845b1bc5a6b348bce357620318436f5b2f9c8bda3b3f1205d7bf2b3bafcc0
@@ -70,11 +70,11 @@ full-charging/invariants.js 037773a6243e69042e1c21e0f6e1fcabe3c57861cc6787da3991
 full-charging/package.bin f0ed249c79bf9972fae668de9eb59f33b93e34ffbff94e13b5928bfc94c2fcbd
 full-claims message GAME1015 ts/games/full-claims/game.ts:16:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call [game.ts:17] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-full-claims/class-1.js 7e7c997a000c5ac7bed80b5bdfabaa33e6515b69ffc17ea87a952719118b3b3c
+full-claims/class-1.js c144c012f01e8cf8c9f9ae395cf71256465d4ce4943e09902d4718e7f96f4ba8
 full-claims/class-2.js 24e4bea7ff976843fd281c7b535012da4e97d7eb7ae617e9d2eefd10159bb1a9
-full-claims/adapter-player-generic.js cabcc2e05a2441607eba86c53d92bcc29ee23d3c99c0b0953244ea0bac681044
+full-claims/adapter-player-generic.js 5adb5573d588c9521f78a11a17f29e928ec646f3d4ad8f82e54b1b256b1e8f1f
 full-claims/adapter-referee-generic.js daa48e789d573eaedfac6db6977ce3386cf322707a466cff361faf35318efded
-full-claims/package.bin 1ff998735e97b81f8a9fe9bc0b14f0385a3ef563290bc49f477b2a3139f54039
+full-claims/package.bin d02a495477595569697ea5a51db93ae95b3f074a9e9fbfcf93db1b819cbcc0a7
 full-invariants/class-1.js 65b09e88de8c3abf27f2d1e26be4f88c3af8585507628246cf47bb49df31e98e
 full-invariants/class-2.js be075f9185943773d2c5ba478330bb4cbb45ec250dc0edda41ce6a6cb4f0b082
 full-invariants/adapter-player-generic.js 180bc47211fee62b9d6774c4f512d5785a727089c9e428fe33b4b58a3b04a5ca

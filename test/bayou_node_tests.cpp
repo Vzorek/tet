@@ -415,6 +415,16 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.run(130'000);
     require(field.value(ticks) == 3 && field.history().progress().received[1] == made);
     require(field.history().progress().committed == made);
+
+    // The stuck tick does not hold up a later event: a press still rings, 30 s on. The tick goes on once a start lets it.
+    const auto pressed = field.now - 1000;
+    require(field.input("press") && field.value(ring_due) == pressed + 30'000);
+    field.run(field.now + 30'000);
+    field.player->poll(field.local());
+    require(field.value(rings) == 2 && field.value(ring_due) == 0 && field.value(ticks) == 3);
+    require(field.input("start"));
+    field.run(field.now + 10'200);
+    require(field.value(ticks) == 4);
 }
 
 /// The error an action throws, or empty.

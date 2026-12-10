@@ -725,7 +725,7 @@ void duration() {
     require(!game->due(state, 12'999) && game->due(state, 13'000), "its finish is due at 13 s, not before");
 
     std::array<std::uint8_t, bayou::SessionGame::max_record_bytes> early{};
-    const auto finish = game->due(state, 13'000, reads, early);
+    const auto finish = game->scheduled(game->due(state, 13'000)->code, state, 13'000, reads, early);
     require(finish && finish->values.size() >= 4, "a finish records its game time");
     const auto judged = [&](std::uint32_t time) {
         // The recorded game time is the first word of a record without inputs (tet/docs/game-time.md#representation).

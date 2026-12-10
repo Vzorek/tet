@@ -3,6 +3,7 @@
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/game/container.hpp"
+#include "bricks/tet/game/scheduled_events.hpp"
 #include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
@@ -874,17 +875,12 @@ class JsGame final {
     }
 
     /**
-     * The scheduled event that is due at this game time, as its device submits it: the one whose due-time field holds
-     * the earliest nonzero time not after `game_time`, with its reads from `reads` (games with a full root). Its guard
-     * and recorded time are checked like any event's. Without `reads` an event that reads is refused.
+     * Game with a full root: scheduled event `code` (`due`) as its device submits it, with its reads from `reads`. Its
+     * guard and recorded time are checked like any event's. Without `reads` an event that reads is refused.
      */
-    std::optional<Payload> due(const State& state, std::uint32_t game_time, const Reads* reads) const {
-        const auto found = due(state, game_time);
-
-        if (!found || m_abi != bayou_abi)
-            return found;
-
-        return made((*found)[0], state, game_time, reads);
+    std::optional<Payload> scheduled(std::uint8_t code, const State& state, std::uint32_t game_time,
+                                     const Reads* reads) const {
+        return made(code, state, game_time, reads);
     }
 
     /**
@@ -914,10 +910,9 @@ class JsGame final {
         return made(code, state, game_time, &forced);
     }
 
-    /// The scheduled event due at this game time, by its code alone; see `due` with reads.
-    std::optional<Payload> due(const State& state, std::uint32_t game_time) const {
-        std::optional<Payload> out;
-        std::uint32_t earliest = 0;
+    /// The first scheduled event after `after` that is due at this game time.
+    std::optional<Due> due(const State& state, std::uint32_t game_time, Due after = {}) const {
+        std::optional<Due> out;
 
         for (std::size_t i = 0; i < m_event_count; ++i) {
             const auto field = m_events[i].due_field;
@@ -925,12 +920,10 @@ class JsGame final {
             if (field == no_due_field || m_later.test(i))
                 continue;
 
-            const auto at = value(state, field);
-            if (at == 0 || at > game_time || (out && at >= earliest))
-                continue;
-
-            out = Payload{static_cast<std::uint8_t>(i + 1)};
-            earliest = at;
+            const Due due{.at = static_cast<std::uint32_t>(value(state, field)),
+                          .code = static_cast<std::uint8_t>(i + 1)};
+            if (due.at != 0 && due.at <= game_time && due > after && (!out || due < *out))
+                out = due;
         }
 
         return out;
@@ -1019,15 +1012,12 @@ class JsGame final {
     }
 
     /**
-     * Partial-root runtime: the scheduled event due at this game time as a complete record in `out`, as `due` finds it.
-     * A due event records no inputs from the event translation function, only its reads and its game time.
+     * Partial-root runtime: scheduled event `code` (`due`) as a complete record in `out`. It records no inputs from the
+     * event translation function, only its reads and its game time.
      */
-    std::optional<Call> due(const State& state, std::uint32_t game_time, const Reads& reads, RecordBytes out) const {
-        const auto payload = due(state, game_time);
-        if (!payload)
-            return std::nullopt;
-
-        return complete((*payload)[0], state, game_time, reads, out);
+    std::optional<Call> scheduled(std::uint8_t code, const State& state, std::uint32_t game_time, const Reads& reads,
+                                  RecordBytes out) const {
+        return complete(code, state, game_time, reads, out);
     }
 
     /// The next arm of branched event or tick `code` after it, tried when its guard does not hold; nothing after the
@@ -1406,7 +1396,7 @@ class JsGame final {
             m_valid = true;
             ++m_logic_calls;
 
-            if (m_handler->template call<bool>(arm, 0) && m_valid)
+            if (handle(arm, 0) && m_valid)
                 return arm;
         }
 
@@ -2803,7 +2793,8 @@ class JsGame final {
      * A field of `from` (the state before the event, or as its writes left it): scalar field `code`, or with `op`
      * container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3). Past its size a
      * rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device adapter's reads
-     * undefined (tet/docs/state-layout.md#containers).
+     * undefined (tet/docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
+     * guard that `runtime-game.ts` evaluates within an action.
      */
     jac::Value field_read(const State* from, double code, jac::Value op, jac::Value at) {
         const auto context = m_seat.machine().context();
@@ -2823,6 +2814,9 @@ class JsGame final {
         const auto kind = word(op.to<double>());
         if (kind == 0)
             return jac::Value::from(context, static_cast<double>(count));
+
+        if (kind == 4)
+            return jac::Value::from(context, std::exchange(m_valid, true));
 
         if (kind == 3)
             return jac::Value::from(context, container::has(*from, layout, id(at.to<double>())));

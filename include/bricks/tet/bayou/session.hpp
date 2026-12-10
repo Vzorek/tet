@@ -143,36 +143,33 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 
     /**
-     * A refused scheduled event (its guard fails) is tried again once the view changes or a second of game time has
-     * passed, so a stuck schedule costs one guard evaluation per second. Nothing fires while the view is being
-     * rebuilt; the event fires at a later poll with the game time it was due at.
+     * A scheduled event that is refused, or that the journal has no room for, lets later due ones fire and is tried
+     * again once the view changes or a second of game time has passed (`ScheduledEvents`). Of a branched event's arms
+     * the first the history takes is fired; it is refused when none is. Nothing fires while the view is being rebuilt;
+     * the event fires at a later poll.
      */
     std::optional<Result> fire(TimePoint now, std::uint32_t game_time) override {
         if (!m_replica.current())
+            return std::nullopt;
+
+        const auto& view = m_replica.view();
+        const auto due = m_scheduled.next(m_game, view, game_time, m_replica.publication_revision());
+        if (!due)
             return std::nullopt;
 
         std::optional<SessionGame::Payload> payload;
 
         // Its reads are this device's: a due event that reads nothing it heard is refused, as is a failed poll.
         try {
-            payload = m_game.due(m_replica.view(), game_time, m_heard);
+            payload = m_game.scheduled(due->code, view, game_time, m_heard);
+        } catch (const HardError&) {
+            throw;
         } catch (const std::runtime_error&) {
-            return std::nullopt;
         }
 
-        if (!payload)
-            return std::nullopt;
+        const auto result = payload ? first_arm(*payload, now, game_time) : Result::Invalid;
 
-        const auto revision = m_replica.publication_revision();
-        if (m_refused && m_refused->revision == revision && game_time - m_refused->game_time < refire_ms)
-            return std::nullopt;
-
-        const auto result = first_arm(*payload, now, game_time);
-        if (result == Result::Applied)
-            m_refused.reset();
-        else
-            m_refused = Refusal{.revision = m_replica.publication_revision(), .game_time = game_time};
-
+        m_scheduled.tried(*due, result == Result::Applied, game_time, m_replica.publication_revision());
         return result;
     }
 
@@ -248,14 +245,6 @@ template <class Journal> class JournalSession : public OwnerSession {
     }
 
   protected:
-    /// A scheduled event refused at this view revision and game time.
-    struct Refusal {
-        std::uint32_t revision = 0;
-        std::uint32_t game_time = 0;
-    };
-
-    static constexpr std::uint32_t refire_ms = 1000;
-
     SessionGame& m_game;
     Journal m_journal;
     SessionReplica m_replica;
@@ -264,7 +253,7 @@ template <class Journal> class JournalSession : public OwnerSession {
     SessionReplica::CanForget m_can_forget;
     void* m_eviction_context;
     std::function<std::optional<bool>(TimePoint, TimePoint)> m_discard_paused;
-    std::optional<Refusal> m_refused;
+    ScheduledEvents m_scheduled;
     const Reads* m_heard;
 
     static std::optional<bool> discard(void* context, const SessionReplica::OperationType& operation, TimePoint now) {

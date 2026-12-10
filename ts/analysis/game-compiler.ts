@@ -236,8 +236,9 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
         ? `it needs about ${kib(needs)} of memory${together.length ? ` with ${together.join(" and ")}` : ""}, and has ${kib(arenaBytes)}` : error}`));
     }
   }
-  if (!host.loadLogic && games.some(g => g.callbacks?.length)) {
-    diagnostics.push({ ...packageDiagnostic("Not checked: whether the classes with JS callbacks load and fit on a device. Build " +
+  // Without the engine, a warning for the classes likeliest not to fit: those with callbacks, and hosts with their guests.
+  if (!host.loadLogic && games.some(g => g.callbacks?.length || g.guest)) {
+    diagnostics.push({ ...packageDiagnostic("Not checked: whether the game's classes load and fit on a device. Build " +
       "Studio's engine (studio/scripts/build-wasm.mjs), or name it in TET_ENGINE."), category: ts.DiagnosticCategory.Warning });
   }
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };

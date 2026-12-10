@@ -44,7 +44,7 @@ test("every game builds to its recorded bytes", async () => {
       // games its precondition-stability checks time out or not with the machine's load, so their results are not pinned.
       const unstable = (item: ts.Diagnostic) => build.name.startsWith("stress-games/") && (item.code === 1001 || item.code === 1003) &&
         / -> \S+: (A concurrent operation can invalidate|Precondition stability is unverified)/.test(String(item.messageText)) ||
-        /^Not checked: whether the classes with JS callbacks load/.test(String(item.messageText)); // Studio's engine is not built.
+        /^Not checked: whether the game's classes load/.test(String(item.messageText)); // Studio's engine is not built.
       lines.push(...result.diagnostics.filter(item => !unstable(item)).map(item => {
         const where = item.file && item.start !== undefined ? item.file.getLineAndCharacterOfPosition(item.start) : undefined;
         const at = item.file && where ? `${relative(tet, item.file.fileName)}:${where.line + 1}:${where.character + 1}` : "package";

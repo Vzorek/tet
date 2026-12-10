@@ -122,6 +122,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_replayed = 0;
         m_corrected = 0;
         m_full = false;
+        m_scheduled.reset();
         m_interactions.reset();
         m_merge.reset();
         m_book.open(initiators);
@@ -281,26 +282,30 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
     }
 
-    /// The scheduled event due at this game time, if any.
+    /// The scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
     Result due(bayou::DeviceTime time) {
+        // The beacon's sequence grows with every change of the state.
+        const auto due = m_scheduled.next(m_game, m_state, time.game, beacon_sequence());
+        if (!due)
+            return Result::Ignored;
+
         Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.due(m_state, time.game, reads, m_values);
+            call = m_game.scheduled(due->code, m_state, time.game, reads, m_values);
 
             if (call)
                 call = first_arm(*call, m_state, time.game, reads);
         } catch (const HardError&) {
             throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
-            return Result::Refused; // A failed poll.
+            // A failed poll: refused, like a false guard.
         }
 
-        if (!call)
-            return Result::Ignored;
-
-        return play(*call, reads, reads.time);
+        const auto result = call ? play(*call, reads, reads.time) : Result::Refused;
+        m_scheduled.tried(*due, result == Result::Applied, time.game, beacon_sequence());
+        return result;
     }
 
     /**
@@ -771,6 +776,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::uint32_t m_timeline_events = 0;
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
+    bayou::ScheduledEvents m_scheduled;
     std::uint32_t m_corrected = 0; ///< The number of the newest pause correction applied.
     bool m_full = false;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};

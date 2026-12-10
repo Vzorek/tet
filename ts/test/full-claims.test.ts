@@ -44,7 +44,9 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     assert.match(player, /api\.captureDefinition\(2, 65535, 1, 65535, 1, 1\);\n\s*api\.captureDefinition\(2, 1, 0, 1000, 1, 1\);\n\s*api\.reaction\(2, 1\);/);
     assert.match(player, /api\.message\(1, 1, 0, 1000, 1\);/);
     assert.doesNotMatch(player, /api\.message\(0,|request/);
-    assert.match(player, /case 2:\n\s*if \(phase === 0\) return true;\n\s*if \(n\.read\(0\) <= 999\) \{/);
+    // The guards of its arms are evaluated in its action, where one that reads a container past its size is only false.
+    assert.match(player, /case 2:\n\s*if \(phase === 0\) return true;\n\s*if \(true\) \{\n\s*if \(holds\(n\.read\(0, 2, 0\) === 9\)\) \{/);
+    assert.match(player, /else if \(holds\(n\.read\(0\) <= 999\)\) \{/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

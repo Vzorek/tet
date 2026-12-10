@@ -726,9 +726,9 @@ void schedule_boundaries() {
     game.assign(state, 0, 5000);
     game.assign(state, 1, 4000);
     require(!game.due(state, 3999));
-    require(game.due(state, 4000) == Game::Payload{2} && game.due(state, 9000) == Game::Payload{2});
+    require(game.due(state, 4000)->code == 2 && game.due(state, 9000)->code == 2);
     game.assign(state, 1, 0);
-    require(!game.due(state, 4999) && game.due(state, 5000) == Game::Payload{1});
+    require(!game.due(state, 4999) && game.due(state, 5000)->code == 1);
 
     require(load_fails(registration("n.event(1, true, 0, 255, 0, 255, 0); n.schedule(1, 0);"), std::nullopt,
                        "invalid schedule descriptor"));
@@ -778,7 +778,7 @@ void scheduling(const Stored& package) {
         };
 
         require(submit(press, 1000) == bayou::Result::Applied && game.value(player.view(), ring_due) == 31'000);
-        require(!game.due(player.view(), 30'999) && game.due(player.view(), 31'000) == Game::Payload{ring});
+        require(!game.due(player.view(), 30'999) && game.due(player.view(), 31'000)->code == ring);
 
         // Submitted early, the scheduled event fails its own guard.
         require(submit(ring, 30'999) == bayou::Result::Invalid);
@@ -790,18 +790,18 @@ void scheduling(const Stored& package) {
         // Pressing again before the ring moves it.
         require(submit(press, 40'000) == bayou::Result::Applied && submit(press, 50'000) == bayou::Result::Applied);
         require(game.value(player.view(), ring_due) == 80'000 && game.value(player.view(), presses) == 3);
-        require(game.due(player.view(), 80'000) == Game::Payload{ring} &&
+        require(game.due(player.view(), 80'000)->code == ring &&
                 submit(ring, 80'000) == bayou::Result::Applied);
 
         // A periodic flow, bounded by its own guard.
         require(submit(start, 100'000) == bayou::Result::Applied && game.value(player.view(), tick_due) == 110'000);
         for (const std::uint32_t at : {110'000u, 120'000u, 130'000u}) {
-            require(game.due(player.view(), at) == Game::Payload{tick} && !game.due(player.view(), at - 1));
+            require(game.due(player.view(), at)->code == tick && !game.due(player.view(), at - 1));
             require(submit(tick, at) == bayou::Result::Applied);
         }
 
         require(game.value(player.view(), ticks) == 3 && game.value(player.view(), tick_due) == 140'000);
-        require(game.due(player.view(), 140'000) == Game::Payload{tick});
+        require(game.due(player.view(), 140'000)->code == tick);
         require(submit(tick, 140'000) == bayou::Result::Invalid && game.value(player.view(), ticks) == 3);
 
         // Another replica replays the same recorded words into the same state.
@@ -821,7 +821,7 @@ void scheduling(const Stored& package) {
     Replica restored(epoch, 1, restored_owned->application(), restored_owned->targets(), {}, Journal::persist,
                      &journal);
     require(restored_owned->recover(journal, restored, package.id, 1));
-    require(restored.view() == final && restored_owned->due(restored.view(), 140'000) == Game::Payload{tick});
+    require(restored.view() == final && restored_owned->due(restored.view(), 140'000)->code == tick);
 
     for (const auto& operation : made)
         require(restored.operation(operation.id)->payload == operation.payload);

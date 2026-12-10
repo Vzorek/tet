@@ -62,6 +62,9 @@ export function runtimeGameSource(game: GameModel): string {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
   }
   lines.push(...bitFunction(game), ...callbackScope(game));
+  // A reaction's guard and a branch's are evaluated within the action. One that read a container past its size is false
+  // there too, and must not fail the action: a reaction that fails holds up its device's timeline.
+  if (game.containers?.length) lines.push("  function holds(guard) { return n.read(0, 4) && guard; }");
   lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
   for (const [index, operation] of game.operations.entries()) {
     lines.push(`    case ${index + 1}:`);
@@ -79,7 +82,7 @@ export function runtimeGameSource(game: GameModel): string {
     lines.push(`    case ${game.operations.length + index + 1}:`);
     const guards = reaction.predicates.map(code => game.predicates[code - 1]);
     lines.push('      if (phase === 0) return true;');
-    lines.push(`      if (${guards.map(item => bayouGuard(item, game)).join(' && ') || 'true'}) {`);
+    lines.push(`      if (${within(guards)}) {`);
     for (const action of reaction.apply) lines.push(`        ${statement(action, game)}`);
     branch(reaction.arms ?? []);
     lines.push('      }', '      return true;');
@@ -87,11 +90,17 @@ export function runtimeGameSource(game: GameModel): string {
   lines.push('    default: return false;', '    }', installEnd(game, false), '})(__mjaculusModules["tet-bayou"]);', '');
   return lines.join('\n');
 
+  /** Guards evaluated within an action. */
+  function within(guards: readonly Predicate[]): string {
+    const all = guards.map(item => bayouGuard(item, game)).join(" && ");
+    return !all ? "true" : game.containers?.length ? `holds(${all})` : all;
+  }
+
   /** A branched action: the first arm whose guard holds, before any of it runs; none changes nothing. */
   function branch(arms: readonly RuleArm[]): void {
     for (const [index, arm] of arms.entries()) {
       const guards = arm.predicates.map(code => game.predicates[code - 1]);
-      lines.push(`        ${index ? "else " : ""}if (${guards.map(item => bayouGuard(item, game)).join(" && ") || "true"}) {`);
+      lines.push(`        ${index ? "else " : ""}if (${within(guards)}) {`);
       for (const action of arm.apply) lines.push(`          ${statement(action, game)}`);
       lines.push("        }");
     }
@@ -185,8 +194,7 @@ export function targetSlots(target: Target): number {
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * tet/docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
  * declares and any class may send.
- */
-/**
+ *
  * `fullRoot`: the class is of a game with a full root, where its callbacks contribute to no LVar from the root class
  * (`rootClass`) or from a reaction, as its DSL actions may not (game-compiler.ts `fullRootConstruct`).
  */
