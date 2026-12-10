@@ -402,6 +402,11 @@ function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[]
       const { parts } = game.callbacks![predicate.code - 1];
       return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical", "params"].includes(part)));
     }
+    // What a shared value is, only the device that made the event knows.
+    if (predicate?.source === "shared") {
+      if (!space) throw new Unsupported("A shared value's guard is not verified");
+      return space.havoc("bool", false);
+    }
     if (predicate?.source === "time") {
       const time = values.get("time");
       if (!time) throw new Unsupported("A timer on an event that records no game time");
@@ -501,6 +506,8 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
       }
       continue;
     }
+    // A shared value is no field.
+    if (item.kind === "share") continue;
     // A container write changes no modeled field; that it may fail only widens what the model lets succeed.
     if (item.kind === "append" || item.kind === "pop" || item.kind === "clear" || item.kind === "put") continue;
     if (item.kind === "send") {

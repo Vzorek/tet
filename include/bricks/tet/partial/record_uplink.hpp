@@ -14,9 +14,9 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A device's game records but `P` and `H`, sent to a full root from flash in journal order, numbered from 1 for
- * a cumulative ack. A transaction's part is one record, its ending, so the root sees it whole. See
- * tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox.
+ * @brief A device's game records but `P`, `H`, `W` and `A`, sent to a full root from flash in journal order, numbered from 1
+ * for a cumulative ack. A transaction's part is one record, its ending, so the root sees it whole.
+ * See tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox.
  */
 template <chronicler::Journal Log>
 class BasicRecordUplink final : public Airtime::Source,
@@ -27,8 +27,10 @@ class BasicRecordUplink final : public Airtime::Source,
 
     static bool sent(std::uint8_t kind) {
         return kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind &&
-               kind != DeviceJournal::start_kind && kind != DeviceJournal::control_kind &&
-               kind != DeviceJournal::clock_kind && kind != DeviceJournal::increment_kind;
+               kind != LocalRecords::write_kind &&
+               kind != LocalRecords::answer_kind && kind != DeviceJournal::start_kind &&
+               kind != DeviceJournal::control_kind && kind != DeviceJournal::clock_kind &&
+               kind != DeviceJournal::increment_kind;
     }
 
     /// Starts a run for `owner` from `journal`'s current run: the records it holds are made, the synced ones acked.
@@ -38,18 +40,23 @@ class BasicRecordUplink final : public Airtime::Source,
 
         const auto unsynced = journal.log().get_unsynced();
         std::uint32_t present = 0, synced = 0, before = 0;
-        std::optional<std::uint32_t> counted;
+        std::optional<std::uint32_t> uploads;
         m_oldest.reset();
         m_snapshot.reset();
+        m_answer = 0;
+        m_counted = 0;
 
         journal.records([&](const typename DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes,
                             std::size_t index) {
             if (bytes[0] == LocalRecords::snapshot_kind) {
-                counted = LocalRecords::snapshot(bytes).uploads;
+                uploads = LocalRecords::snapshot(bytes).uploads;
                 before = present;
                 m_snapshot = entry.handle.entry_id;
                 return true;
             }
+
+            if (bytes[0] == LocalRecords::answer_kind)
+                answered(entry.handle.entry_id, LocalRecords::answer(bytes, owner).counters[0].counted);
 
             if (!sent(bytes[0]))
                 return true;
@@ -64,7 +71,7 @@ class BasicRecordUplink final : public Airtime::Source,
             return true;
         });
 
-        const auto reclaimed = counted ? *counted - before : 0;
+        const auto reclaimed = uploads ? *uploads - before : 0;
         m_made = reclaimed + present;
 
         if (m_oldest)
@@ -93,10 +100,27 @@ class BasicRecordUplink final : public Airtime::Source,
         m_snapshot = entry_id;
     }
 
-    /// A record acknowledged and older than the newest `P` may be overwritten.
-    bool discardable(const typename DeviceJournal::Entry& entry, std::span<const std::uint8_t>) const override {
+    /// An `A` was journaled, which says that the root has counted this device's writes up to `counted`.
+    void answered(std::uint32_t entry_id, std::uint16_t counted) {
+        m_answer = entry_id;
+        m_counted = counted;
+    }
+
+    /// A record acknowledged and older than the newest `P` may be overwritten; so may a `W` older than it which the
+    /// newest `A` says the root has counted, and every other `A`.
+    bool discardable(const typename DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes) const override {
         const auto id = entry.handle.entry_id;
-        return m_snapshot && id < *m_snapshot && (!m_oldest || id < m_oldest->entry_id);
+
+        if (bytes[0] == LocalRecords::answer_kind)
+            return id < m_answer;
+
+        if (!m_snapshot || id >= *m_snapshot)
+            return false;
+
+        if (bytes[0] == LocalRecords::write_kind)
+            return LocalRecords::write(bytes).number <= m_counted;
+
+        return (!m_oldest || id < m_oldest->entry_id);
     }
 
     bool receive(std::span<const std::uint8_t> bytes) {
@@ -136,6 +160,8 @@ class BasicRecordUplink final : public Airtime::Source,
     std::uint32_t m_made = 0;
     std::optional<Place> m_oldest;         ///< The oldest record not acknowledged.
     std::optional<std::uint32_t> m_snapshot; ///< Entry id of the newest `P`.
+    std::uint32_t m_answer = 0;  ///< Entry id of the newest `A`,
+    std::uint16_t m_counted = 0; ///< and how many of this device's writes it says are counted.
     mutable std::optional<Place> m_cursor; ///< The record last read, where the next read starts.
     mutable std::vector<std::uint8_t> m_buffer;
 

@@ -3,6 +3,7 @@
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
+#include "bricks/tet/shared/held.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +54,9 @@ class Interactions {
     /// The singleton's global values this device heard published, for `observe.global` (a game with a full root); null
     /// where none are, when a read records the field's minimum.
     const bayou::Reads* published = nullptr;
+
+    /// The shared values this device shows; null in a game without any.
+    const shared::Held* shared_values = nullptr;
 
     std::size_t _polls = 0; ///< Calls of the poll function, for tests.
 
@@ -127,6 +131,11 @@ class Interactions {
 
         std::optional<std::uint64_t> global(std::uint32_t code) const override {
             return m_others ? m_others->global(code) : std::nullopt;
+        }
+
+        std::optional<std::int32_t> shared(std::uint32_t slot) const override {
+            const auto* held = m_interactions.shared_values;
+            return held ? std::optional(held->shown(static_cast<std::uint8_t>(slot))) : std::nullopt;
         }
 
         std::uint32_t physical(std::uint32_t index) const override {

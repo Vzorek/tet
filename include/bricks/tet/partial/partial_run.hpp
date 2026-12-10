@@ -100,6 +100,9 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * correction's result before it is issued (`preview`): warnings, never refusals
  * (tet/docs/neighborhood-interactions.md#game-invariants).
  *
+ * A game with shared values also spreads them (`shared::Gossip`): a device's are in its `LocalPlay`, the root's in its
+ * `RootPlay` (tet/docs/shared-state.md#how-writes-spread).
+ *
  * A device whose class hosts guest classes runs their visits (`visit`, `bayou::Host`): the guest's event is the
  * device's own, its requests go out through its outbox and, under a full root, its `V` record to the root, which keeps
  * the guest's views from it (tet/docs/guests.md).
@@ -236,6 +239,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
         }
 
+        if (m_gossip && m_gossip->receive(bytes, local_ms))
+            return;
+
         if (m_full_root && m_publications.receive(sender, bytes, local_ms))
             return;
 
@@ -302,10 +308,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
-        if (!m_local)
-            return m_game->render(m_root->state(), !m_device.active(), time(local_ms), guest, reason);
+        // The adapter reads shared values, and the environment's LVars as this resident heard them.
+        if (!m_local) {
+            const typename RootPlay::Live reads(*m_root);
+            return m_game->render(m_root->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
+        }
 
-        // The adapter reads the environment's LVars as this device heard them.
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
         return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
     }
@@ -570,6 +578,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::unique_ptr<bayou::Host> m_host; ///< The guest classes this device hosts, reading `m_setup`'s card rows.
     std::vector<bool> m_guests;          ///< By class index: a guest class, which no resident plays.
     RecordUplink m_records;
+    std::unique_ptr<shared::Gossip> m_gossip; ///< In a game with shared values.
     bayou::PublicationTraffic m_publications;
     std::unique_ptr<bayou::Relay> m_relay; ///< On a device of a game with a full root; on the heap for its ring.
     Passing m_passing{m_relay, m_publications};
@@ -745,6 +754,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             }
 
             start_values(session);
+
+            if (!m_game->shared().empty())
+                m_gossip = std::make_unique<shared::Gossip>(
+                    m_local ? static_cast<shared::Store&>(*m_local) : *m_root, run, m_local ? m_resident.mac : 0,
+                    m_resident.random, [this](std::uint64_t local_ms) { return time(local_ms).session; });
         } catch (const HardError&) {
             throw;
         } catch (const std::bad_alloc&) {
@@ -787,6 +801,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         if (m_root)
             add(m_acks, Airtime::Priority::Ack);
+
+        if (m_gossip)
+            add(*m_gossip, Airtime::Priority::Shared);
 
         if (m_local) {
             add(m_full_root ? static_cast<Airtime::Source&>(m_records) : m_outbox, Airtime::Priority::Requests);

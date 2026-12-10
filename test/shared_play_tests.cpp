@@ -1,0 +1,412 @@
+// A device that changes a shared value (tet/docs/shared-state.md): an altar of the raid-boss example, played
+// by LocalPlay over a device journal, with the `W` records its hits leave.
+
+#include "bricks/tet/device_journal.hpp"
+#include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/local_play.hpp"
+
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <source_location>
+#include <vector>
+
+namespace bayou = bricks::tet::bayou;
+namespace tet = bricks::tet;
+namespace partial = bricks::tet::partial;
+namespace shared = bricks::tet::shared;
+using bricks::tet::DeviceJournal;
+using Bytes = std::vector<std::uint8_t>;
+using Play = partial::LocalPlay;
+using R = Play::Result;
+
+namespace {
+
+constexpr tet::DeviceId own = 2, other = 3;
+/// An altar's device adapter that hits only a boss of more than 500, whose slot is 0.
+constexpr const char* gated_adapter = R"((function () {
+    var api = __mjaculusModules["tet-bayou"], game = api.game("events\thit\t1\nglobal\thp\t0\t5");
+    api.adapter(function () { return game.global.hp.get() > 500 ? game.events.hit() : undefined; }, {});
+    api.renderer(function () { return ""; }, {});
+})();)";
+constexpr std::size_t hits = 2; ///< The altar's state field, after its two setup values.
+
+void require(bool ok, const char* what, std::source_location where = std::source_location::current()) {
+    if (!ok) {
+        std::cerr << where.file_name() << ':' << where.line() << ": " << what << '\n';
+        std::abort();
+    }
+}
+
+struct Directory final : partial::StateCarrier::Directory {
+    bool has(std::uint64_t) const override {
+        return true;
+    }
+
+    std::optional<std::size_t> class_of(tet::DeviceId) const override {
+        return 0;
+    }
+};
+
+/// What loads the altar's class, and its setup row.
+struct Package {
+    std::function<std::unique_ptr<bayou::SessionGame>()> load;
+    std::vector<bayou::SetupEntry> row;
+};
+
+/// One altar, over flash that outlives its restarts.
+struct Altar {
+    std::unique_ptr<bayou::SessionGame> game;
+    Directory directory;
+    DeviceJournal journal;
+    partial::StateCarrier carrier;
+    partial::Outbox outbox;
+    partial::RecordUplink uplink;
+    Play play;
+
+    Altar(const Package& package, esp_partition_t& flash, bool fresh, std::size_t snapshot_every = 256)
+        : game(package.load()), journal(&flash),
+          carrier([] { return std::uint64_t{3}; }, directory, std::span<const partial::LvarTable::Slot>{},
+                  {.advertise_ms = 5000, .neighbors = {}}),
+          play(*game, journal, carrier, outbox) {
+        if (fresh)
+            require(journal.start_run(Bytes{1}), "a run starts");
+
+        uplink.open(5, own, journal);
+        journal.use(&uplink);
+        play.uploads = &uplink;
+        play.snapshot_every = snapshot_every;
+        play.open(5, own, {.mac = {0, 0, 0, 0, 0, own}, .run_seed = 9, .row = package.row});
+    }
+
+    ~Altar() {
+        journal.use(nullptr);
+    }
+
+    R hit(std::uint32_t session) {
+        return play.input("hit", {.now = session, .game = session, .session = session});
+    }
+
+    std::int32_t hp() {
+        return play.shared()->shown(0);
+    }
+
+    std::string render() {
+        const partial::Interactions::Live reads(play.interactions(), {});
+        return game->render(play.state(), false, {}, {}, tet::RenderReason::Changed, &reads);
+    }
+
+    std::vector<std::uint8_t> kinds() {
+        std::vector<std::uint8_t> out;
+        journal.records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            out.push_back(bytes[0]);
+            return true;
+        });
+        return out;
+    }
+};
+
+shared::Write change(tet::DeviceId device, std::uint16_t number, std::uint32_t when, std::int32_t amount) {
+    return {.device = device,
+            .number = number,
+            .when = when,
+            .event = 1,
+            .parts = {{.operation = shared::Operation::Add, .slot = 0, .amount = amount}}};
+}
+
+void hitting(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true);
+        require(altar.hp() == 1000 && altar.render() == "boss=1000 hits=0", "the boss starts whole");
+
+        require(altar.hit(100) == R::Applied && altar.render() == "boss=900 hits=1", "a hit shows at once");
+        require(*altar.play.shared()->write(own, 1) == change(own, 1, 100, -100), "and is held as a write");
+        require(altar.kinds() == Bytes{'E', 'W'}, "which the journal has right after its event");
+        require(altar.uplink.journaled() == 1, "and the root is sent the event alone");
+        altar.journal.records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            require(bytes[0] != 'E' || partial::LocalRecords::event(bytes, *altar.game).write == 1, "which names it");
+            return true;
+        });
+
+        // Others' writes come between ours, in the order they happened.
+        require(altar.play.shared()->hold(change(other, 1, 50, 100)) && altar.hp() == 900, "a heal of a whole boss");
+        require(altar.play.shared()->hold(change(other, 2, 150, 100)) && altar.hp() == 1000, "and of a hurt one");
+
+        // The session clock may step back; a device's writes do not.
+        require(altar.hit(90) == R::Applied && altar.play.shared()->write(own, 2)->when == 100,
+                "a hit at 90, after 100");
+        require(altar.play.shared()->hold(change(other, 3, 200, -850)) && altar.hp() == 50, "nearly dead");
+        require(altar.hit(300) == R::Applied && altar.hp() == 0, "it stops at 0");
+        require(altar.hit(400) == R::Refused && altar.play.value(hits) == 3 && altar.hp() == 0,
+                "a dead boss is not hit");
+    }
+
+    // The device's own writes come back from its journal; others' are to be heard again.
+    Altar altar(package, flash, false);
+    require(altar.play.value(hits) == 3 && altar.hp() == 700 && altar.play.shared()->heard(own) == 3, "a restart");
+    require(altar.kinds() == Bytes{'E', 'W', 'E', 'W', 'E', 'W'}, "which journals nothing again");
+    require(altar.hit(80) == R::Applied && altar.play.shared()->write(own, 4)->when == 300, "it goes on from there");
+}
+
+/// Power lost at each write of a hit: after the restart the hit never happened, or its write is there, once.
+void power_cuts(const Package& package) {
+    std::size_t none = 0, whole = 0, mended = 0;
+
+    for (int cut = 0; cut < 12; ++cut) {
+        esp_partition_t flash(16 * 4096);
+        {
+            Altar altar(package, flash, true);
+            flash.writes_until_failure = cut;
+
+            try {
+                altar.hit(100);
+            } catch (const std::exception&) {
+            }
+
+            flash.writes_until_failure = -1;
+        }
+
+        std::size_t events = 0, writes = 0;
+        DeviceJournal(&flash).records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            events += bytes[0] == partial::LocalRecords::event_kind;
+            writes += bytes[0] == partial::LocalRecords::write_kind;
+            return true;
+        });
+
+        mended += events == 1 && writes == 0;
+
+        for (int restart = 0; restart < 2; ++restart) {
+            Altar altar(package, flash, false);
+            const auto expected = events ? Bytes{'E', 'W'} : Bytes{};
+            require(altar.kinds() == expected && altar.hp() == (events ? 900 : 1000),
+                    "an event and its write, or neither");
+            require(!events || *altar.play.shared()->write(own, 1) == change(own, 1, 100, -100),
+                    "the write of that event");
+        }
+
+        ++(events ? whole : none);
+    }
+
+    require(none && whole && mended, "every outcome occurs");
+}
+
+/// Writes outlive the snapshots that replay starts from, and are not reclaimed with the events until they are counted.
+void snapshots(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true, 2);
+
+        for (std::uint32_t i = 1; i <= 5; ++i)
+            require(altar.hit(i) == R::Applied, "a hit");
+    }
+
+    Altar altar(package, flash, false, 2);
+    require(altar.hp() == 500 && altar.play.shared()->heard(own) == 5 && altar.play.replayed() == 1,
+            "after a snapshot");
+    std::optional<bool> event, write;
+    tet::AckFrame frame{.run = 5};
+    frame.add({.owner = own, .sequence = 5});
+    Bytes ack(tet::frame_bytes);
+    ack.resize(*frame.write(ack));
+    require(altar.uplink.receive(ack), "the root has every event");
+    altar.journal.records([&](const auto& entry, std::span<const std::uint8_t> bytes, std::size_t) {
+        auto& first = bytes[0] == 'W' ? write : event;
+
+        if (!first)
+            first = altar.uplink.discardable(entry, bytes);
+
+        return true;
+    });
+    require(event == true && write == false, "an event may go, its write stays");
+}
+
+/// A device that lost its journal hears its old writes from others, which it numbers its new ones past.
+void reflashed(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true);
+        require(!altar.play.take(change(own, 2, 20, -100), 0), "not before the first");
+        require(altar.play.take(change(own, 1, 10, -100), 0) && altar.play.take(change(own, 2, 20, -100), 0), "heard from others");
+        require(!altar.play.take(change(own, 2, 20, -100), 0), "and once");
+        require(altar.hit(30) == R::Applied && altar.hp() == 700, "its own comes on top");
+        require(*altar.play.shared()->write(own, 3) == change(own, 3, 30, -100), "as the third");
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.hp() == 700 && altar.play.value(hits) == 1, "a restart has all three");
+    require(altar.hit(40) == R::Applied && altar.hp() == 600 && altar.play.shared()->heard(own) == 4, "and goes on");
+}
+
+/// A device that lost its journal and plays before it hears its old writes: whichever first write the root hears counts.
+void reflashed_and_played(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true);
+        require(altar.hit(30) == R::Applied, "a new first write");
+        require(!altar.play.take(change(own, 1, 10, -50), 0) && altar.hp() == 900, "the old first is not shown beside it");
+        require(altar.play.take(change(own, 2, 20, -50), 0) && altar.hp() == 850, "the old second is");
+        require(altar.hit(25) == R::Applied && *altar.play.shared()->write(own, 3) == change(own, 3, 30, -100),
+                "the next is past both, in number and in time");
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.hp() == 750 && altar.hit(50) == R::Applied && altar.hp() == 650, "a restart has them");
+}
+
+/// The root has counted writes, and their records are gone or were never there.
+void counted(const Package& package) {
+    esp_partition_t flash(32 * 4096), reclaimed(32 * 4096);
+    {
+        Altar altar(package, flash, true, 2);
+        altar.hit(10);
+        altar.hit(20);
+        altar.play.take({.number = 2, .values = {{.value = 800}}, .counters = {{own, 2}}}, 0);
+        require(altar.hp() == 800 && altar.hit(30) == R::Applied && altar.hit(40) == R::Applied && altar.hp() == 600,
+                "two are counted, two are not");
+    }
+
+    // Until the root answers again, its values are the last saved, and what it has not counted is on top.
+    {
+        Altar altar(package, flash, false, 2);
+        require(altar.hp() == 600 && !altar.play.shared()->write(own, 2) && altar.play.shared()->write(own, 3), "a restart");
+        require(altar.hit(5) == R::Applied && *altar.play.shared()->write(own, 5) == change(own, 5, 40, -100), "goes on");
+        require(!altar.play.take(change(other, 1, 35, -100), 0), "the saved answer may count another's, so it waits");
+        altar.play.take({.number = 1, .values = {{.value = 900}}, .counters = {{own, 1}}}, 0);
+        require(altar.hp() == 500 && altar.play.number() == 0, "an older answer is not taken");
+        altar.play.take({.number = 5, .values = {{.value = 500}}, .counters = {{own, 5}}}, 0);
+        require(altar.hp() == 500 && altar.play.take(change(other, 1, 35, 0), 0), "a newer is");
+        require(altar.hit(60) == R::Applied, "and its snapshot");
+    }
+
+    // Its journal once the root has counted them all and they are overwritten: the snapshot and the answer are all there is.
+    {
+        Altar altar(package, reclaimed, true);
+        DeviceJournal(&flash).records([&](const auto&, std::span<const std::uint8_t> record, std::size_t) {
+            if (record[0] == 'P')
+                altar.journal.append(record);
+
+            return true;
+        });
+        partial::LocalRecords::Bytes bytes;
+        altar.journal.append(*partial::LocalRecords::encode({.number = 6, .values = {{.value = 700}}}, 6, bytes));
+    }
+
+    Altar altar(package, reclaimed, false);
+    require(altar.kinds().back() == 'A' && altar.play.shared()->heard(own) == 6 && altar.hp() == 700, "no write is left");
+    require(altar.hit(1) == R::Applied && *altar.play.shared()->write(own, 7) == change(own, 7, 60, -100),
+            "the next has the next number, and a time no earlier than the last");
+}
+
+/// The root counts a write the device never heard of, as one from before it lost its journal.
+void counted_unheard(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true);
+        altar.hit(10);
+        altar.play.take({.number = 3, .values = {{.value = 500}}, .counters = {{own, 3}}}, 0);
+        require(altar.hit(20) == R::Applied && altar.hp() == 400 && altar.play.shared()->heard(own) == 4, "the fourth");
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.hp() == 400 && altar.play.shared()->counted(own) == 3 && altar.play.shared()->heard(own) == 4,
+            "a restart shows the same");
+}
+
+/// The root counts into the writes a device out of memory has combined: it takes the rest of its own from its journal.
+void combined(const Package& package) {
+    constexpr std::uint16_t many = shared::Held::cap;
+    esp_partition_t flash(64 * 4096);
+    Altar altar(package, flash, true);
+    auto& held = *altar.play.shared();
+
+    for (std::uint16_t i = 1; i <= many; ++i)
+        require(held.hold(change(other, i, i, 0)), "another's fill it");
+
+    altar.hit(1000);
+    altar.hit(1001);
+    altar.hit(1002);
+    require(held.combined() == 1 && held.writes() == many && altar.hp() == 700, "its own are combined");
+    require(!held.write(own, 1) && altar.play.held(own, 1) == change(own, 1, 1000, -100) && !altar.play.held(own, 4),
+            "and handed over from its journal");
+    altar.play.take({.number = many + 1, .values = {{.value = 900}}, .counters = {{own, 1}, {other, many}}}, 0);
+    require(held.heard(own) == 3 && held.write(own, 2) && altar.hp() == 700, "one is counted, the rest held again");
+    require(altar.hit(1003) == R::Applied && held.heard(own) == 4 && altar.hp() == 600, "and on");
+}
+
+/// A run much longer than the journal: what the root has and has counted makes room.
+void long_run(const Package& package) {
+    constexpr std::uint16_t many = 4000;
+    esp_partition_t flash(8 * 4096);
+    {
+        Altar altar(package, flash, true);
+
+        for (std::uint16_t i = 1; i <= many; ++i) {
+            require(altar.hit(i) == R::Applied, "a hit");
+            altar.play.take({.number = i, .values = {{.value = 1000}}, .counters = {{own, i}}}, 1000u * i);
+            tet::AckFrame frame{.run = 5};
+            frame.add({.owner = own, .sequence = i});
+            Bytes ack(tet::frame_bytes);
+            ack.resize(*frame.write(ack));
+            altar.uplink.receive(ack);
+        }
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.play.value(hits) == many && altar.play.shared()->heard(own) == many, "all are there after a restart");
+    altar.play.take({.number = many, .values = {{.value = 1000}}, .counters = {{own, many}}}, 0);
+    require(altar.hit(many) == R::Applied && altar.hp() == 900, "it goes on");
+    require(altar.play.shared()->heard(own) == many + 1, "with the next number");
+}
+
+/// A device adapter's `input` sees the value as the device shows it.
+void input_reads(const Package& gated) {
+    esp_partition_t flash(32 * 4096);
+    Altar altar(gated, flash, true);
+
+    for (std::uint32_t i = 1; i <= 5; ++i)
+        require(altar.hit(i) == R::Applied, "a hit of more than 500");
+
+    require(altar.hit(6) == R::Ignored && altar.hp() == 500, "which the adapter ignores at 500");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    require(argc == 2, "usage: shared_play_tests <raid-boss package.bin>");
+    std::ifstream input(argv[1], std::ios::binary);
+    const Bytes bytes{std::istreambuf_iterator<char>(input), {}};
+    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
+    tet::Library library(&cache_a, &cache_b);
+    const auto id = library.put(bytes);
+    const auto index = tet::decode_package_index(library.package_source(id));
+
+    const auto load = [&](const char* adapter) {
+        const auto altar = *index.find_class("altar");
+        const auto range = *index.adapter_range(altar, "generic");
+        const tet::PackageCode code = [&](tet::PackageIndex::Range at) {
+            return adapter && at.offset == range.offset ? std::string(adapter) : library.package_code(id)(at);
+        };
+        return bayou::load_class<bayou::SessionGame>(index, code, altar, range, bayou::SessionGame::arena_bytes);
+    };
+    Package package{.load = [&] { return load(nullptr); }, .row = {}};
+    Package gated{.load = [&] { return load(gated_adapter); }, .row = {}};
+
+    for (const auto& key : index.keys)
+        package.row.push_back({.key = key.key, .value = 100});
+
+    gated.row = package.row;
+    hitting(package);
+    power_cuts(package);
+    snapshots(package);
+    reflashed(package);
+    reflashed_and_played(package);
+    counted(package);
+    counted_unheard(package);
+    combined(package);
+    long_run(package);
+    input_reads(gated);
+    std::cout << "writes to shared values passed\n";
+}

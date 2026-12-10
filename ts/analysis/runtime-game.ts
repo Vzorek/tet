@@ -1,5 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
-import { callbackEffects, statePartNames, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
+import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
@@ -225,6 +225,10 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push(`  api.target(${JSON.stringify(definition(game, target, index, place))}, ${lvarKinds[target.kind]}, ${
       target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
   }
+  // The package's shared values, by slot; a guest has none.
+  for (const { kind, value, min, max } of game.guest ? [] : game.package?.shared ?? []) {
+    lines.push(`  api.field([${sharedKinds.indexOf(kind)}, ${value}, ${min}, ${max}], 3);`);
+  }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
   // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling), give-up
@@ -368,6 +372,8 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     case "heard": return `n.eventTime() <= n.capture(${predicate.code}, 0) + ${predicate.value}`;
     // A threshold on a growing value stays true; a replaying device answers it with the largest value.
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
+    // Not that it fails: in replay it reads NaN, and a guard that held still does.
+    case "shared": return `!(n.read(${predicate.code - 1}, 5) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
@@ -381,6 +387,8 @@ function partialStatement(action: Action, game: GameModel, mode = 0): string {
   const data = () => `[${(action.args ?? []).map(operand).join(", ")}]`;
   switch (action.kind) {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
+    // set(slot, amount, op): add (4), subtract (5).
+    case "share": return `n.set(${action.code - 1}, ${operand(action)}, ${action.subtract ? 5 : 4});`;
     case "send": return `n.request(${action.code}, ${data()});`;
     case "push": return `n.pushTimelineEvent(${action.code}, ${data()});`;
     // set(container, value, op, at): append (0), pop (1), clear (2), set element `at` (3).

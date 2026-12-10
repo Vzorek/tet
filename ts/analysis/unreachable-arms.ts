@@ -155,7 +155,7 @@ function search(games: readonly GameModel[], game: GameModel, keys: readonly Set
           }
           break;
         }
-        default: bounded = false; // Timers, due times, LVars, heard times.
+        default: bounded = false; // Timers, due times, LVars, shared values, heard times.
       }
     }
     return bounded ? constraints : undefined;

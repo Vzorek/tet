@@ -28,7 +28,7 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-guest-golden.hex)
 
-foreach(host_test airtime_tests uplink_tests partial_carrier_tests bayou_replica_tests bayou_transport_tests bayou_setup_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_replica_tests bayou_transport_tests bayou_setup_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${host_test} ${host_test}.cpp)
     target_include_directories(${host_test} PRIVATE ../include ../../events/include ../../utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -275,6 +275,15 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/house-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
         VERBATIM)
+    # Shared values under a full root (tet/docs/shared-state.md).
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/raid-boss/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/raid-boss
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/raid-boss/game.ts ../ts/games/raid-boss/altar-generic.ts
+            ../ts/games/raid-boss/boss-generic.ts ../ts/games/raid-boss/shrine-generic.ts
+        VERBATIM)
     # Game invariants under a full root, checked by the root over every device's state.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-invariants/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -326,7 +335,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
-        ${BAYOU_JS_DIR}/full-invariants/package.bin
+        ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
         ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
@@ -351,6 +360,15 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex
         ${BAYOU_JS_DIR})
+
+    # A device's writes to shared values, as the raid-boss example makes them, and their `W` records.
+    add_executable(shared_play_tests shared_play_tests.cpp)
+    add_dependencies(shared_play_tests bayou_js_packages)
+    target_link_libraries(shared_play_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(shared_play_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME shared_play_tests COMMAND shared_play_tests ${BAYOU_JS_DIR}/raid-boss/package.bin)
 
     # A device's own play in games with a partial root (Outbox, its records, LocalPlay on the device journal) on the same golden package.
     add_executable(partial_local_tests partial_local_tests.cpp)
@@ -545,6 +563,18 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME full_final_schwi_tests COMMAND full_final_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_final_schwi_tests PROPERTIES TIMEOUT 600)
+
+    # Shared values among five devices that lose a third of what they hear (raid-boss).
+    add_executable(shared_schwi_tests shared_schwi_tests.cpp)
+    add_dependencies(shared_schwi_tests bayou_js_packages)
+    target_include_directories(shared_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(shared_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(shared_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME shared_schwi_tests COMMAND shared_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(shared_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Neighbor bindings, entering and leaving, ticks and physical state under a full root (full-charging); ticks under
     # remoteReconciliation "always" (full-ticks).

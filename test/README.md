@@ -19,6 +19,10 @@ when storage fills. Its fixed contribution table is a small test model, not the
 TypeScript Bayou engine. These three targets also build with
 `-DTET_BUILD_RUNTIME_TESTS=OFF`; they do not require mQuickJS.
 
+`shared_tests` covers the values and order of the [shared state](../docs/shared-state.md) proposal
+without radio or a game; `shared_play_tests` the writes one device of the `raid-boss` example makes
+and journals, and `full_final_schwi_tests` the same through `Node`.
+
 `bayou_replica_tests`, `bayou_transport_tests` and `bayou_native_journal_tests`
 exercise the C++ replica, binary transport and durable journal directly.
 `bayou_setup_tests` checks setup resolution and the fixed random-draw vectors that a

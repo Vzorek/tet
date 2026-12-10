@@ -133,6 +133,10 @@ class Host {
             return m_host.global(code);
         }
 
+        std::optional<std::int32_t> shared(std::uint32_t slot) const override {
+            return m_host.shared(slot);
+        }
+
         std::uint32_t physical(std::uint32_t index) const override {
             return m_host.physical(index);
         }
@@ -182,6 +186,7 @@ class Host {
 
         std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> requests;
         std::vector<Start> starts;
+        std::vector<shared::Part> parts;
 
         void request(std::uint32_t type, std::span<const std::uint8_t> data) override {
             requests.push_back({type, {data.begin(), data.end()}});
@@ -196,10 +201,17 @@ class Host {
             starts.push_back({type, owner, {data.begin(), data.end()}, game_time});
         }
 
-        /// Passes the requests on; a start is its host's to resolve.
+        void share(const shared::Part& part) override {
+            parts.push_back(part);
+        }
+
+        /// Passes the requests and shared changes on; a start is its host's to resolve.
         void pass(Effects& to) const {
             for (const auto& [type, data] : requests)
                 to.request(type, data);
+
+            for (const auto& part : parts)
+                to.share(part);
         }
     };
 

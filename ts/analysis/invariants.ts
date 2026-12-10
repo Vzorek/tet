@@ -13,6 +13,9 @@ export interface InvariantReader {
   definition: Definition;
   /** The package's classes, in class index order, with their fields; an invariant cannot read a guest class. */
   classes: readonly { definition: object; name: string; fields: readonly Field[]; guest: boolean }[];
+  /** The package's shared values, which no invariant reads yet, and the class that declares them. */
+  shared: readonly string[];
+  root: string | undefined;
   fail(where: Expr | Call | undefined, message: string, code?: number): never;
 }
 
@@ -193,6 +196,21 @@ function check(game, start) {
 `;
 
 /**
+ * The shared value an invariant's function names: a game-wide one's `game` is untyped, so a name counts unless another
+ * class has a field of it and the function does not name the singleton class.
+ */
+function sharedRead({ classes, shared, root }: InvariantReader, fn: ts.Node): string | undefined {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return shared.find(name => names.has(name) &&
+    (names.has(root!) || !classes.some(item => item.fields.some(field => field.name === name))));
+}
+
+/**
  * An invariant's function as ES5 syntax: it may use only its parameters, its own variables and the library mQuickJS
  * provides, as it runs on the root without the game's modules. Its text is the source's, where the definition gave it:
  * a function expression, or a const initialised with one.
@@ -214,6 +232,8 @@ function lower(reader: InvariantReader, input: Expr): string {
     fail(input, "An invariant's function must be written where the invariant is declared, or as a const: its text runs on the root.", invariantCode);
   }
   const node = fn;
+  const read = sharedRead(reader, node);
+  if (read) fail(input, `An invariant cannot read shared value "${read}" yet.`, invariantCode);
   const inside = (item: ts.Node) => item.pos >= node.pos && item.end <= node.end && item.getSourceFile() === node.getSourceFile();
   const visit = (item: ts.Node): void => {
     if (ts.isTypeNode(item)) return;

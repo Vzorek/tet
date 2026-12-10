@@ -72,6 +72,12 @@ const deviceMethods: Methods = {
   present: "DeviceField.present", absent: "DeviceField.absent",
 };
 const threshold: Methods = { atLeast: "LvarThreshold.atLeast" };
+/** A shared value's methods by its codec's kind (tet/docs/shared-state.md). */
+const sharedMethods: Record<string, Methods> = {
+  Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
+  Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
+};
+const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
   inBits: "ElementValue.inBits", notInBits: "ElementValue.notInBits",
@@ -213,6 +219,7 @@ export function createAuthoring(): Authoring {
     const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
     if (section !== "state") return own(ref, section === "params" && kindOf(codec) === "setup.Flag" ? {} : u32Reads);
     const environment = scope === "environment";
+    if (scope === "global" && factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
     switch (factory) {
       case "device": return own(ref, deviceMethods);
       case "Flag": return own(ref, { raise: "FlagField.raise", ...environment ? threshold : {} });
@@ -431,7 +438,7 @@ export function createAuthoring(): Authoring {
     runtime: codec("runtime", ["number", "Flag"]),
     local: codec("local", [...scoped, "ring", "stack", "array"]),
     neighborhood: codec("neighborhood", scoped),
-    global: codec("global", scoped),
+    global: codec("global", [...scoped, ...Object.keys(sharedMethods)]),
     environment: codec("environment", ["Flag", "GCounter", "Max", "KeyedCounter"]),
     physical: codec("physical", ["number", "Flag"]),
     // A device adapter's own calls: an adapter file a project lists among its roots runs without effect, as the

@@ -11,6 +11,8 @@
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/run_control.hpp"
+#include "bricks/tet/shared/gossip.hpp"
+#include "bricks/tet/shared/order.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,8 +53,12 @@ namespace bricks::tet::partial {
  * place among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart). The
  * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
  * device's own `X` record arrives (tet/docs/neighborhood-interactions.md#pause-corrections).
+ *
+ * In a game with shared values it puts every write in order (`shared::Order`), each journaled as a `W` record before it
+ * counts, at the time it counts for. What a root event changes is a write of the root's own, journaled after the event
+ * (tet/docs/shared-state.md#the-roots-own-writes).
  */
-template <chronicler::Journal Log> class BasicRootPlay final {
+template <chronicler::Journal Log> class BasicRootPlay final : public shared::Store {
   public:
     using DeviceJournal = BasicDeviceJournal<Log>;
 
@@ -112,6 +118,13 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         m_index.clear();
         m_unindexed.reset();
         m_corrections.open(run);
+        m_order.reset();
+        m_staged = {};
+        m_session = 0;
+
+        if (!m_game.shared().empty())
+            m_order = std::make_unique<shared::Order>(m_game.shared());
+
         recover();
         publish();
     }
@@ -201,6 +214,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         if (m_full)
             return Result::Full;
 
+        m_session = std::max(m_session, time.session);
         Live reads(*this);
         std::optional<Game::Call> call;
 
@@ -351,6 +365,56 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         return m_corrections;
     }
 
+    /// The shared values of the run, or null in a game without any.
+    shared::Order* order() const {
+        return m_order.get();
+    }
+
+    /// Counts a device's write, in its place in time, once it is in the journal.
+    bool take(const shared::Write& write, std::uint32_t session) override {
+        if (m_full || write.number != m_order->counted(write.device) + 1)
+            return false;
+
+        auto counted = write;
+        counted.when = std::min(write.when, session);
+        m_session = std::max(m_session, counted.when);
+        LocalRecords::Bytes bytes;
+
+        if (!m_journal.append(LocalRecords::encode(counted, bytes))) {
+            m_full = true;
+            return false;
+        }
+
+        return m_order->count(counted, session);
+    }
+
+    void take(const shared::Confirmation&, std::uint32_t) override {}
+
+    std::uint32_t number() const override {
+        return m_order->number();
+    }
+
+    shared::Confirmation answer(std::uint32_t since) override {
+        return m_order->confirm(since);
+    }
+
+    /// What the root has heard, it has counted.
+    std::vector<shared::Counter> uncounted() const override {
+        return {};
+    }
+
+    std::uint16_t heard(DeviceId device) const override {
+        return m_order->counted(device);
+    }
+
+    std::uint16_t counted(DeviceId device) const override {
+        return m_order->counted(device);
+    }
+
+    std::optional<shared::Write> held(DeviceId, std::uint16_t) const override {
+        return std::nullopt;
+    }
+
     /// The last request sequence applied for `owner`.
     std::uint32_t applied(DeviceId owner) const {
         return m_last.get(owner);
@@ -453,6 +517,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         const StateCarrier& carrier;
         std::vector<LvarRead>& reads;
         std::optional<TimelineEvent> emitted;
+        std::vector<shared::Part> shares;
         bool twice = false;
 
         Recorder(const StateCarrier& source, std::vector<LvarRead>& out) : carrier(source), reads(out) {
@@ -460,6 +525,10 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         }
 
         void request(std::uint32_t, std::span<const std::uint8_t>) override {}
+
+        void share(const shared::Part& part) override {
+            shares.push_back(part);
+        }
 
         void push_timeline_event(std::uint32_t type, std::span<const std::uint8_t> data) override {
             twice = twice || emitted.has_value();
@@ -478,7 +547,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         }
     };
 
-    /// LVar values as the root reads them live: the joined table, floored by what journaled records read.
+  public:
+    /// Shared and LVar values as the root reads them live: the LVars' joined table, floored by what journaled records
+    /// read.
     struct Live final : bayou::Reads {
         const BasicRootPlay& play;
 
@@ -494,6 +565,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         }
     };
 
+  private:
     /// LVar values as a journaled record holds them.
     struct Recorded final : bayou::Reads {
         const StateCarrier& carrier;
@@ -543,6 +615,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
     /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
     mutable std::optional<std::uint32_t> m_unindexed;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
+    std::unique_ptr<shared::Order> m_order; ///< The shared values, in a game with any.
+    shared::Write m_staged;                 ///< What the last root event changes of them, until it is journaled.
+    std::uint32_t m_session = 0;            ///< The latest the session clock is known to have been.
     Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
@@ -595,7 +670,7 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         auto candidate = m_state;
         auto outcome = m_game.execute(candidate, call, context, reads, recorder);
 
-        if (recorder.twice)
+        if (recorder.twice || recorder.shares.size() > shared::Write::max_parts)
             outcome = Game::Outcome::Failed;
 
         const auto applied = outcome == Game::Outcome::Applied;
@@ -632,12 +707,34 @@ template <chronicler::Journal Log> class BasicRootPlay final {
         commit(record, applied ? &candidate : nullptr);
         index_timeline_event(record, handle->entry_id);
         ++m_since;
+
+        if (applied)
+            m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
+
+        share();
         snapshot();
 
         if (record.pushed() && on_timeline_event)
             on_timeline_event(*record.emitted);
 
         return Result::Applied;
+    }
+
+    /// Counts what the last root event changed as the root's own write, which happened now: after all it had counted.
+    void share() {
+        if (m_staged.parts.empty())
+            return;
+
+        auto write = std::exchange(m_staged, {});
+        const auto last = m_order->counted(m_owner);
+
+        if (last == std::numeric_limits<std::uint16_t>::max())
+            throw HardError(Error::Requests, "the root's 65,535 writes to shared values are made");
+
+        write.device = m_owner;
+        write.number = last + 1;
+        write.when = ++m_session;
+        take(write, m_session);
     }
 
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
@@ -733,6 +830,17 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                     return true;
                 }
 
+                if (m_order && bytes[0] == LocalRecords::write_kind) {
+                    const auto write = LocalRecords::write(bytes);
+                    m_session = std::max(m_session, write.when);
+                    m_order->count(write, write.when);
+
+                    if (write.device == m_owner)
+                        m_staged = {};
+
+                    return true;
+                }
+
                 if (!RootRecord::is(bytes))
                     throw std::runtime_error("an unknown record in a root's journal");
 
@@ -742,6 +850,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
                 ++m_replayed;
                 return true;
             });
+
+        // Power was cut before the last event's write.
+        share();
     }
 
     void restore(const RootSnapshot& snapshot) {
@@ -836,6 +947,9 @@ template <chronicler::Journal Log> class BasicRootPlay final {
             throw std::runtime_error("a journaled root record no longer replays the same");
 
         commit(record, applied ? &candidate : nullptr);
+
+        if (applied)
+            m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
     }
 
     /**

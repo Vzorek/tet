@@ -155,7 +155,8 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
     for (const operation of game.operations) {
       const bytes = capturedBytes(operation.captures ?? []) + (operation.timed ? partialFrames.gameTimeBytes : 0);
       check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`,
-        partialFrames.eventFixedBytes, bytes,
+        // In a game with shared values, also the number of the write it made.
+        partialFrames.eventFixedBytes + (game.package?.shared?.length ? 2 : 0), bytes,
         "inputs, recorded reads and game time", record);
     }
     // A reaction that reads physical state records those values in its L record, after the timeline event's data.

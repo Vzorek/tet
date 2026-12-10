@@ -82,6 +82,10 @@ struct Layouts {
     const bayou::TransactionSide* transaction(std::uint32_t type, bayou::TransactionRole) const {
         return type == side.type ? &side : nullptr;
     }
+
+    std::span<const bricks::tet::shared::Slot> shared() const {
+        return {};
+    }
 };
 
 /// The frame an Airtime source wrote, or nothing.

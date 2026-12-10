@@ -44,11 +44,12 @@ class Airtime {
         Command = 1,      ///< The root's register push, by Flood: a start, a pause, a run, a timeline event.
         Ack = 2,          ///< The root's acknowledgements of uplink events.
         Register = 3,     ///< Run control passed on between neighbours.
-        Requests = 4,     ///< A resident's uplink events to the root.
-        Transactions = 5, ///< Offers and answers of transactions between neighbours (games with a partial root).
-        Session = 6,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
-        Corrections = 7,  ///< A full root's pause corrections, at most one frame a second.
-        Transfer = 8,     ///< Object adverts, wants and chunks; takes what the others leave.
+        Shared = 4,       ///< Shared values, before the events that changed them (`shared::Gossip`).
+        Requests = 5,     ///< A resident's uplink events to the root.
+        Transactions = 6, ///< Offers and answers of transactions between neighbours (games with a partial root).
+        Session = 7,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
+        Corrections = 8,  ///< A full root's pause corrections, at most one frame a second.
+        Transfer = 9,     ///< Object adverts, wants and chunks; takes what the others leave.
     };
 
     using Config = AirtimeConfig;
@@ -70,7 +71,7 @@ class Airtime {
         virtual std::optional<Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
     };
 
-    static constexpr std::size_t max_sources = 8;
+    static constexpr std::size_t max_sources = 10;
 
     std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send; ///< By Flood; may be empty.
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;

@@ -1,0 +1,252 @@
+#pragma once
+
+#include "bricks/tet/codec.hpp"
+#include "bricks/tet/device_id.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <tuple>
+#include <vector>
+
+/**
+ * Shared values: the values many devices change in a game with a full root (tet/docs/shared-state.md). Devices gossip
+ * their writes and hold them until the root has counted them (`Held`); the root puts them in the order they happened
+ * (`Order`).
+ */
+namespace bricks::tet::shared {
+
+/// How a shared value changes. A record as a `Latest` is several slots, which one write sets together.
+enum class Kind : std::uint8_t { Sum, Max, Min, Flag, Latest, Bounded };
+
+/// One shared value as the game declares it, with the range it keeps to; a Flag's is to be declared 0 to 1.
+struct Slot {
+    Kind kind = Kind::Sum;
+    std::int32_t initial = 0;
+    std::int32_t low = std::numeric_limits<std::int32_t>::min();
+    std::int32_t high = std::numeric_limits<std::int32_t>::max();
+};
+
+/// One shared value.
+struct Value {
+    std::int32_t value = 0;
+    std::uint32_t set_at = 0; ///< When it was last set: what happened before no longer matters.
+
+    bool operator==(const Value&) const = default;
+};
+
+/// `Local` changes nothing: it is a local value the event's condition read, for the root to check.
+enum class Operation : std::uint8_t { Add, Raise, Lower, Set, Local };
+
+/// What an event of a device writes to a value of `kind`; the organizer may also set or add to any.
+constexpr Operation operation(Kind kind) {
+    switch (kind) {
+    case Kind::Max:
+    case Kind::Flag:
+        return Operation::Raise;
+    case Kind::Min:
+        return Operation::Lower;
+    case Kind::Latest:
+        return Operation::Set;
+    case Kind::Sum:
+    case Kind::Bounded:
+        break;
+    }
+
+    return Operation::Add;
+}
+
+/// One change of a write, or one local value it carries.
+struct Part {
+    Operation operation = Operation::Add;
+    std::uint8_t slot = 0; ///< The shared value's, or which local value it is.
+    std::int32_t amount = 0;
+
+    bool operator==(const Part&) const = default;
+};
+
+/// "Add `add`, then keep between `low` and `high`": any run of changes to one value is exactly one of these.
+struct Effect {
+    std::int64_t add = 0; ///< Wide, so that a run of any amounts adds up.
+    std::int32_t low = std::numeric_limits<std::int32_t>::min();
+    std::int32_t high = std::numeric_limits<std::int32_t>::max();
+
+    static Effect of(const Slot& slot, Operation operation, std::int32_t amount) {
+        const auto bound = std::clamp(amount, slot.low, slot.high);
+
+        switch (operation) {
+        case Operation::Add:
+            return {amount, slot.low, slot.high};
+        case Operation::Raise:
+            return {0, bound, slot.high};
+        case Operation::Lower:
+            return {0, slot.low, bound};
+        case Operation::Set:
+            return {0, bound, bound};
+        case Operation::Local:
+            break;
+        }
+
+        return {};
+    }
+
+    std::int32_t apply(std::int32_t value) const {
+        return static_cast<std::int32_t>(std::clamp<std::int64_t>(value + add, low, high));
+    }
+
+    /// This effect, then `next`.
+    Effect then(const Effect& next) const {
+        return {add + next.add, next.apply(low), next.apply(high)};
+    }
+};
+
+/// The device the organizer's changes are counted under: the highest id, so they come last at their moment.
+inline constexpr DeviceId organizer = environment_id;
+
+/**
+ * @brief What one event of a device did to shared values, complete in itself, so that anyone can hand it to the root.
+ *
+ * As bytes: the device's 6, u16 number, u32 when, u8 event, then each part's u8 operation, u8 slot and 4 bytes of
+ * amount to the end, so one change takes 11 bytes besides the device and number.
+ */
+struct Write {
+    static constexpr std::size_t fixed_bytes = device_id_bytes + 2 + 4 + 1;
+    static constexpr std::size_t part_bytes = 1 + 1 + 4;
+    /// What one event may change, so that a write's size is known.
+    static constexpr std::size_t max_parts = 4;
+
+    DeviceId device = 0;
+    std::uint16_t number = 0; ///< From 1, without gaps.
+    std::uint32_t when = 0;   ///< The session clock when it happened.
+    std::uint8_t event = 0;
+    std::vector<Part> parts; ///< At least one.
+
+    bool operator==(const Write&) const = default;
+
+    bool encode(bayou::detail::PacketWriter& out) const {
+        out.bytes(id_bytes(device));
+        out.value(number, 2);
+        out.value(when, 4);
+        out.byte(event);
+
+        for (const auto& part : parts) {
+            out.byte(static_cast<std::uint8_t>(part.operation));
+            out.byte(part.slot);
+            out.value(static_cast<std::uint32_t>(part.amount), 4);
+        }
+
+        return out.ok();
+    }
+
+    /// The device's write `bytes` hold, or nothing if they are malformed.
+    static std::optional<Write> decode(std::span<const std::uint8_t> bytes) {
+        Write out;
+        bayou::detail::PacketReader in(bytes);
+
+        for (std::size_t i = 0; i < device_id_bytes; ++i) {
+            std::uint8_t byte = 0;
+            in.byte(byte);
+            out.device = out.device << 8 | byte;
+        }
+
+        in.value(out.number, 2);
+        in.value(out.when, 4);
+        in.byte(out.event);
+
+        if (!in.ok() || out.device == 0 || out.device == organizer || out.number == 0)
+            return std::nullopt;
+
+        do {
+            Part part;
+            in.value(part.operation, 1);
+            in.byte(part.slot);
+            in.value(part.amount, 4);
+
+            if (!in.ok() || part.operation > Operation::Local)
+                return std::nullopt;
+
+            out.parts.push_back(part);
+
+            if (out.parts.size() > max_parts)
+                return std::nullopt;
+        } while (!in.done());
+
+        return out;
+    }
+};
+
+/// The last write of a device that the root has counted.
+struct Counter {
+    DeviceId device = 0;
+    std::uint16_t counted = 0;
+};
+
+/**
+ * @brief The root's answer: results, and the writes counted in them.
+ *
+ * Its number is how many writes are counted in all, so a newer answer has a higher one and a root that restarts from
+ * its journal goes on from where it was.
+ */
+struct Confirmation {
+    std::uint32_t number = 0;
+    std::uint32_t since = 0; ///< It lists every counter that changed after the answer of this number; 0 is all.
+    std::vector<Value> values;
+    std::vector<Counter> counters;
+};
+
+/// One part of a write, as tables keep it: a write's parts are neighbours.
+struct Entry {
+    std::uint32_t when = 0;
+    std::int32_t amount = 0;
+    std::uint16_t number = 0;
+    std::uint8_t device = 0; ///< Its index.
+    std::uint8_t event = 0;
+    std::uint8_t slot = 0;
+    Operation operation = Operation::Add;
+
+    static Entry of(std::uint8_t device, const Write& write, const Part& part) {
+        return {write.when, part.amount, write.number, device, write.event, part.slot, part.operation};
+    }
+};
+
+static_assert(sizeof(Entry) == 16);
+
+/// The devices that tables of writes name by a one-byte index.
+class DeviceTable {
+  public:
+    static constexpr std::size_t max_devices = 256;
+
+    /// The index of `id`, which is added if it is new; nothing if there are too many devices.
+    std::optional<std::uint8_t> index(DeviceId id) {
+        const auto at = find(id);
+
+        if (at || m_ids.size() == max_devices)
+            return at;
+
+        m_ids.push_back(id);
+        return static_cast<std::uint8_t>(m_ids.size() - 1);
+    }
+
+    std::optional<std::uint8_t> find(DeviceId id) const {
+        const auto at = std::ranges::find(m_ids, id, [](PackedId held) { return DeviceId{held}; });
+        return at != m_ids.end() ? std::optional(static_cast<std::uint8_t>(at - m_ids.begin())) : std::nullopt;
+    }
+
+    DeviceId id(std::uint8_t index) const {
+        return m_ids[index];
+    }
+
+    /// The order things happened: by time, at the same moment by the devices' ids, and one device's by number.
+    auto order() const {
+        return [this](const auto& a, const auto& b) {
+            return std::tuple(a.when, id(a.device), a.number) < std::tuple(b.when, id(b.device), b.number);
+        };
+    }
+
+  private:
+    std::vector<PackedId> m_ids;
+};
+
+} // namespace bricks::tet::shared

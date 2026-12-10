@@ -33,6 +33,9 @@ export interface AdapterTables {
    */
   lvars: Record<string, [number, number]>;
   environment: Record<string, [number, number]>;
+  /** Shared values by name -> [slot, 5] (tet/docs/shared-state.md), in a class that shows them (`sharedHere`). */
+  global: Record<string, [number, number]>;
+  sharedHere: boolean;
   /** Its scheduled events by name -> the field of their due time. */
   scheduled: Record<string, number>;
   /** Physical field names in index order: what the poll function returns. */
@@ -81,6 +84,9 @@ export function adapterTables(game: GameModel): AdapterTables {
     if (target.kind !== "flag" && target.kind !== "counter") continue;
     tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
+  if (tables.sharedHere) {
+    for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
+  }
   return tables;
 }
 
@@ -105,6 +111,7 @@ export function tableText(tables: AdapterTables): string {
     ...Object.entries({ ...tables.state, ...tables.lvars }).map(([name, entry]) => ["state", name, ...entry]),
     ...Object.entries(tables.params).map(([name, entry]) => ["params", name, ...entry]),
     ...Object.entries(tables.environment).map(([name, entry]) => ["environment", name, ...entry]),
+    ...Object.entries(tables.global).map(([name, entry]) => ["global", name, ...entry]),
     ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
     ...tables.physical.length ? [["physical", ...tables.physical]] : [],
   ].map(tableLine).join("\n");
@@ -316,15 +323,16 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
   }
 }
 
-// `game.events.<name>` must name this class's event, with its recorded input count.
+// `game.events.<name>` must name this class's event, with its recorded input count, and `game.global.<name>` a shared
+// value that this class shows.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
 ): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const result: ts.Diagnostic[] = [];
-  const isEvents = (node: ts.Expression): boolean => {
+  const isPart = (node: ts.Node, part: string): boolean => {
     const symbol = checker.getTypeAtLocation(node).getSymbol() ?? checker.getTypeAtLocation(node).aliasSymbol;
-    return symbol?.getName() === "AdapterEvents" &&
+    return symbol?.getName() === part &&
       !!symbol.declarations?.some(declaration => authoring.has(resolve(declaration.getSourceFile().fileName)));
   };
   const check = (access: ts.Node, name: string): void => {
@@ -339,10 +347,18 @@ function eventUses(
       result.push(adapterDiagnostic(`Event "${name}" of class "${tables.className}" takes ${entry[1]} recorded inputs.`, call));
     }
   };
+  const checkShared = (access: ts.Node, name: string): void => {
+    if (name in tables.global) return;
+    result.push(adapterDiagnostic(tables.sharedHere ? `The game has no shared value "${name}".`
+      : `Class "${tables.className}" does not show shared value "${name}": a guest knows none.`, access));
+  };
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && isEvents(node.expression)) check(node, node.name.text);
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && isEvents(node.expression)) {
-      check(node, node.argumentExpression.text);
+    const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? [node.expression, node.argumentExpression.text]
+      : ts.isBindingElement(node) ? [node.parent, (node.propertyName ?? node.name).getText()] : [];
+    if (from && name !== undefined) {
+      if (!ts.isBindingElement(node) && isPart(from, "AdapterEvents")) check(node, name);
+      if (isPart(from, "AdapterShared")) checkShared(node, name);
     }
     ts.forEachChild(node, visit);
   };

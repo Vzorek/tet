@@ -7,6 +7,7 @@
 #include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
+#include "bricks/tet/shared/values.hpp"
 
 #include <jac/machine/functionFactory.h>
 #include <jac/machine/machine.h>
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -140,6 +142,11 @@ class Reads {
         return std::nullopt;
     }
 
+    /// Shared value `slot` as this device shows it; nothing in replay, where a test of one that held stays true.
+    virtual std::optional<std::int32_t> shared(std::uint32_t) const {
+        return std::nullopt;
+    }
+
     /**
      * Physical field `index` as the device's poll function reports it, clamped to its range (`JsGame::poll`).
      * @throws std::runtime_error Where nothing is polled: replay, the root, a class without a poll function.
@@ -172,6 +179,9 @@ class Effects {
     /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data` at their
     /// widths; the event recorded `game_time`.
     virtual void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) {}
+
+    /// A device's event changes a shared value (tet/docs/shared-state.md).
+    virtual void share(const shared::Part&) {}
 };
 
 /**
@@ -603,6 +613,11 @@ class JsGame final {
         return describe(m_target_definitions.at(index));
     }
 
+    /// The package's shared values, the same in every class.
+    std::span<const shared::Slot> shared() const {
+        return m_shared;
+    }
+
     /// Monotonic field `index` as a partial-root runtime LVar.
     LvarDescription lvar_description(std::size_t index) const {
         if (m_abi != partial_abi || index >= m_target_count)
@@ -984,6 +999,7 @@ class JsGame final {
         {
             auto snapshot = state;
             Invocation active(*this, snapshot, time.game);
+            m_reads = &reads;
             m_seat.enter();
             const auto values = adapter_input(event, time, host);
             if (values.length() == 0)
@@ -1506,6 +1522,10 @@ class JsGame final {
             return m_base.global(code);
         }
 
+        std::optional<std::int32_t> shared(std::uint32_t slot) const override {
+            return m_base.shared(slot);
+        }
+
         std::uint32_t physical(std::uint32_t index) const override {
             return m_base.physical(index);
         }
@@ -1602,6 +1622,7 @@ class JsGame final {
     std::array<Definition, Targets> m_target_definitions{};
     std::array<Lattice, Targets> m_targets{};
     std::array<Lvar, Targets> m_lvars{};
+    std::vector<shared::Slot> m_shared;
     std::array<Event, Events> m_events{};
     std::array<RandomCapture, Captures> m_captures{};
     std::array<Read, Captures> m_observations{};
@@ -1826,10 +1847,23 @@ class JsGame final {
         }));
         // field(definition), a scalar field; field([capacity, bits, min, max, fill, offset], kind), a container of
         // ContainerKind `kind` after the scalar fields (tet/docs/state-layout.md#containers). Of a container only what
-        // keeps it within the state is checked: the build guarantees the rest.
+        // keeps it within the state is checked: the build guarantees the rest. field([kind, initial, low, high], 3), the
+        // package's next shared value (tet/docs/shared-state.md), without an export of its own, as each takes room in
+        // every engine.
         module.addExport("field", ff.newFunction([this](jac::Array data, jac::Value kind) {
             registration(Phase::Logic);
             auto at = [&](unsigned i) { return word(data.get<double>(i)); };
+            if (!kind.isUndefined() && word(kind.to<double>()) == 3) {
+                if (at(0) > static_cast<std::uint32_t>(shared::Kind::Bounded) || m_shared.size() == 255)
+                    throw std::runtime_error("shared value capacity or kind");
+
+                m_shared.push_back({.kind = static_cast<shared::Kind>(at(0)),
+                                    .initial = static_cast<std::int32_t>(at(1)),
+                                    .low = static_cast<std::int32_t>(at(2)),
+                                    .high = static_cast<std::int32_t>(at(3))});
+                return;
+            }
+
             if (!kind.isUndefined()) {
                 const ContainerLayout layout{.kind = static_cast<ContainerKind>(word(kind.to<double>())),
                                              .capacity = static_cast<std::uint8_t>(at(0)),
@@ -2304,13 +2338,17 @@ class JsGame final {
         }));
         // set(code, value), a scalar field. With `op`, container `code`: append `value` (0), pop (1), clear (2), or set
         // element `at` to `value` (3). Writes compose on the staged state in order; one that does not apply fails the
-        // action.
+        // action. Shared value `code` (tet/docs/shared-state.md): change it by `value` (4), or by as much down (5).
         module.addExport("set", ff.newFunction([this](double code, double value, jac::Value op, jac::Value at) {
             const auto index = word(code);
             if (op.isUndefined())
                 return set(index, id(value));
 
             const auto kind = word(op.to<double>());
+
+            if (kind >= 4)
+                return share(index, value, kind == 5);
+
             container_write(index, kind, id(value), kind == 3 ? word(at.to<double>()) : 0);
         }));
         module.addExport("add", ff.newFunction([this](double code, double value) {
@@ -2814,7 +2852,8 @@ class JsGame final {
      * container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3). Past its size a
      * rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device adapter's reads
      * undefined (tet/docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
-     * guard that `runtime-game.ts` evaluates within an action.
+     * guard that `runtime-game.ts` evaluates within an action. Op 5: shared value `code` as the device shows it, or NaN
+     * in replay, which no comparison holds for.
      */
     jac::Value field_read(const State* from, double code, jac::Value op, jac::Value at) {
         const auto context = m_seat.machine().context();
@@ -2825,6 +2864,9 @@ class JsGame final {
 
             return jac::Value::from(context, static_cast<double>(load_value(*from, placement(index))));
         }
+
+        if (word(op.to<double>()) == 5)
+            return jac::Value::from(context, shown(index).value_or(std::numeric_limits<double>::quiet_NaN()));
 
         if (!from || index >= m_containers.size())
             throw std::runtime_error("container read outside invocation or bounds");
@@ -3006,7 +3048,8 @@ class JsGame final {
                     return false;
                 }
 
-                constexpr std::array kinds{Method::Number, Method::Flag, Method::Size, Method::LvarNumber, Method::LvarFlag};
+                constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,
+                                           Method::LvarNumber, Method::LvarFlag, Method::Shared};
                 const auto kind = kinds.at(line.index());
                 members.set(name, kind == Method::Size ? container_object(index, false) : value_object(kind, index));
                 return false;
@@ -3318,6 +3361,14 @@ class JsGame final {
             return jac::Value::from(context, static_cast<double>(lvar_value(container, 0)));
         case Method::LvarFlag:
             return jac::Value::from(context, lvar_value(container, 0) != 0);
+        case Method::Shared: {
+            const auto value = shown(container);
+
+            if (!value)
+                throw std::runtime_error("no shared value to show here");
+
+            return jac::Value::from(context, *value);
+        }
         case Method::Scheduled: {
             const auto name = a.toString();
             const auto found = std::ranges::find(m_scheduled, name, &std::pair<std::string, std::uint32_t>::first);
@@ -3647,6 +3698,26 @@ class JsGame final {
     const Read* global_read(std::uint32_t code) const {
         const auto* read = read_of(m_events[m_entry], code);
         return read && read->kind == Observation::Global ? read : nullptr;
+    }
+
+    /// Shared value `slot` as the device shows it, where it does.
+    std::optional<double> shown(std::uint32_t slot) const {
+        if (slot >= m_shared.size())
+            throw std::runtime_error("no such shared value");
+
+        const auto value = m_reads ? m_reads->shared(slot) : std::nullopt;
+        return value ? std::optional<double>(*value) : std::nullopt;
+    }
+
+    /// An event changes shared value `slot`, by the operation its kind has.
+    void share(std::uint32_t slot, double amount, bool subtract) {
+        if (!m_mutable || !m_effects || slot >= m_shared.size())
+            throw std::runtime_error("a shared value changes only in an event's action");
+
+        const auto change = static_cast<std::int32_t>(std::min<std::uint32_t>(word(amount), 0x7fffffffu));
+        m_effects->share({.operation = shared::operation(m_shared[slot].kind),
+                          .slot = static_cast<std::uint8_t>(slot),
+                          .amount = subtract ? -change : change});
     }
 
     /// The running partial-root runtime LVar `target`, and its slot index; outside one, or for a bad slot, it throws.

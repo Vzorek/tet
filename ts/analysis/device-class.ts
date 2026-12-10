@@ -8,7 +8,7 @@ import {
   InvalidDefinition, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type Target,
+  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, sharedKinds, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { interfaceNames } from "./device-types.js";
@@ -27,6 +27,9 @@ const maxElements = 64;
 const maxU32 = 0xffff_ffff;
 /** A KeyedCounter has one slot per value of its setup key's range. */
 const maxKeyedSlots = 16;
+/** A shared value is an i32, and one event changes shared values at most this often (`shared::Write::max_parts`). */
+const maxShared = 0x7fff_ffff;
+const maxSharedParts = 4;
 /** Request or timeline event data: no element fits a frame past one byte each. */
 const maxDataElements = partialFrames.datagramBytes;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
@@ -54,7 +57,7 @@ const guardKinds = ["elapsed", "ReadableU32Field.atLeast", "ReadableU32Field.atM
   "ReadableU32Field.isNot", "ObservedValue.atLeast",
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
-  "LvarThreshold.atLeast", "present", "absent", "Stale.heardWithin"];
+  "LvarThreshold.atLeast", "SharedValue.atLeast", "SharedValue.atMost", "present", "absent", "Stale.heardWithin"];
 /** A container test by the predicate it calls (tet/docs/state-layout.md#containers). */
 const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
   "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot",
@@ -82,6 +85,8 @@ export const frameSizeCode = 1013;
  * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
  */
 export const reconciliationCode = 1016;
+/** Warning: an environment value under a full root, where a shared value is meant (tet/docs/shared-state.md). */
+export const sharedCode = 1021;
 /** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (tet/docs/guests.md). */
 export const leaveReadCode = 1018;
 /**
@@ -628,6 +633,8 @@ export function readDeviceClasses(
   const bundle = new Map<string, { descriptor: Extract<Initializer, { kind: "bundle" }>; uses: BundleUse[] }>();
   /** KeyedCounter targets and their declarations; their slots come from the key's range once keys are resolved. */
   const keyedNodes = new Map<Target, Call>();
+  /** The package's shared values, in slot order. */
+  const sharedValues: SharedValue[] = [];
 
   function shortString(node: Where, value: string, label: string): void {
     if (value.length === 0 || utf8Length(value) > maxShortString) {
@@ -840,6 +847,11 @@ export function readDeviceClasses(
           (game.containers ??= []).push(container(codec, name, factory));
           continue;
         }
+        const shared = scopeName === "global" && sharedKinds.find(kind => kind === factory && kind !== "Flag");
+        if (shared) {
+          sharedValues.push(sharedValue(codec, name, shared, singleton && section === "state" && !gameField));
+          continue;
+        }
         if (!scopes.has(scopeName) || (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar)) {
           fail(codec, "Use a scoped number, Flag, GCounter or device codec, or an environment Max or KeyedCounter.");
         }
@@ -926,6 +938,51 @@ export function readDeviceClasses(
     gameField = false;
     return { definition, game };
   });
+
+  /**
+   * Refuses a shared value a JS callback names to its `api`: in every call of the api's own
+   * methods, wherever it is and by whatever name, whose first argument the type checker knows to be one. One it does
+   * not know, the runtime refuses by name.
+   */
+  function sharedInCallbacks(): void {
+    const own = new Set(games.flatMap(({ game }) => game.targets.map(target => target.name)));
+    const names = new Set(sharedValues.map(item => item.name).filter(name => !own.has(name)));
+    if (!names.size) return;
+    const checker = definition_.program.getTypeChecker();
+    const visit = (node: ts.Node): void => {
+      ts.forEachChild(node, visit);
+      if (!ts.isCallExpression(node) || !node.arguments.length) return;
+      const method = checker.getResolvedSignature(node)?.declaration?.parent;
+      if (!method || !ts.isInterfaceDeclaration(method) || method.name.text !== "CallbackApi") return;
+      const type = checker.getTypeAtLocation(node.arguments[0]);
+      for (const item of type.isUnion() ? type.types : [type]) {
+        if (!item.isStringLiteral() || !names.has(item.value)) continue;
+        throw new InvalidDefinition(node, `A JS callback does not read or change shared value "${item.value}": use the event's ` +
+          "actions and guard.", callbackCode);
+      }
+    };
+    for (const file of definition_.program.getSourceFiles()) {
+      if (!file.isDeclarationFile && !definition_.program.isSourceFileFromExternalLibrary(file)) visit(file);
+    }
+  }
+
+  /**
+   * `global.Sum(initial?)`, or `global.Bounded|Max|Min|Latest({ min, max }, initial?)`: a shared value
+   * (tet/docs/shared-state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
+   */
+  function sharedValue(codec: Call, name: string, kind: SharedValue["kind"], declarable: boolean): SharedValue {
+    if (!declarable) fail(codec, "Declare shared values in the singleton class's state.");
+    fullOnly.push({ node: nodeOf(codec), what: `shared value "${name}"`, why: kind === "Max" || kind === "Sum"
+      ? `there, declare it as environment.${kind === "Max" ? "Max" : "GCounter"}`
+      : kind === "Min" ? "no LVar that keeps a minimum is built" : "any device may lower it or overwrite it, so its changes need an order" });
+    const range = kind === "Sum" ? undefined : properties(argOf(codec, 0), ["min", "max"], `${kind} bounds`);
+    const min = range ? u32(range.get("min"), `${kind} minimum`, 0, maxShared) : 0;
+    const max = range ? u32(range.get("max"), `${kind} maximum`, min, maxShared) : maxShared;
+    const initial = argOf(codec, range ? 1 : 0);
+    if (codec.args.length > (range ? 2 : 1)) fail(codec, `global.${kind} takes ${range ? "a range and " : ""}an optional initial value.`);
+    const value = initial ? u32(initial, `${kind} initial value`, min, max) : kind === "Min" ? max : min;
+    return { name, kind, min, max, value };
+  }
 
   /**
    * `local.ring|stack(capacity, element)` or `local.array(size, element, fill?)` (tet/docs/state-layout.md#containers):
@@ -1363,6 +1420,21 @@ export function readDeviceClasses(
         if (shared !== undefined) return shared;
       }
       if (ref.cls === definition) return targetCodes.get(`state.${ref.name}`);
+    }
+
+    /** A shared value of the package, 1-based. */
+    function sharedCode(value: unknown): number | undefined {
+      const ref = fieldOf(value);
+      const index = ref?.section === "state" && ref.cls === root?.definition ? sharedValues.findIndex(item => item.name === ref.name) : -1;
+      return index < 0 ? undefined : index + 1;
+    }
+
+    /** The shared value a guard or action uses, and whether its rule may. */
+    function usesShared(call: Call, context: Context): number {
+      if (context !== "event" || game.guest) {
+        fail(call, "Only events read and change shared values yet: not reactions, the rules of transactions or guests.");
+      }
+      return sharedCode(call.owner)!;
     }
 
     function updateCode(call: Call): number {
@@ -2204,6 +2276,10 @@ export function readDeviceClasses(
           const time = heardSlot(captures!, slot, guard);
           return push({ source: "heard", code: time.descriptor.code, value: milliseconds(argOf(guard, 0)) });
         }
+        if (kind.startsWith("SharedValue.")) {
+          return push({ source: "shared", code: usesShared(guard, context), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
+            ...operand(argOf(guard, 0), captures) });
+        }
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a timeline event's replay records no read.");
           if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
@@ -2510,6 +2586,10 @@ export function readDeviceClasses(
           return { code: note.code, kind: "push", value: 0, args: argumentsOf(argOf(call, 0), note.data, captures, "timeline event data") };
         }
       }
+      if (kind.startsWith("SharedValue.")) {
+        return { code: usesShared(call, context), kind: "share", ...(kind === "SharedValue.subtract" ? { subtract: true } : {}),
+          ...operand(argOf(call, 0), captures) };
+      }
       if (kind.startsWith("ListField.") || kind === "ArrayField.set") {
         const { code, container } = ownContainer(call);
         const element = (input: Expr | undefined) => {
@@ -2746,6 +2826,9 @@ export function readDeviceClasses(
       // A transaction's start is native: its legs are reserved after the action, so it is no update of the action.
       const starts = authored.filter(item => item.kind === "start");
       if (starts.length > 1) fail(action, `Event "${name}" starts at most one transaction.`);
+      if (authored.filter(item => item.kind === "share").length > maxSharedParts) {
+        fail(action, `Event "${name}" changes shared values at most ${maxSharedParts} times.`);
+      }
       const updates = authored.filter(item => item.kind !== "start");
       const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...updates];
       // A bound neighbor's values and owner are 0 or minimums when none is bound: an action using them must not run then.
@@ -2943,7 +3026,9 @@ export function readDeviceClasses(
     definition, fail,
     classes: games.map(({ definition, game }) =>
       ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
+    shared: sharedValues.map(item => item.name), root: root?.game.classInfo!.name,
   }, invariantCalls, invariantsNode);
+  sharedInCallbacks();
   oneEncounterPerBinding();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
   // hold whenever they do. It is reported at its own condition, once.
@@ -3020,6 +3105,9 @@ export function readDeviceClasses(
       report(nodeOf(globalReads[0]), reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
         "its root class, whose state is the root's own play and is not published.", error);
     }
+    if (sharedValues.length && setting === "always") {
+      report(exportNode, reconciliationCode, 'Shared values need remoteReconciliation: "never": under "always" the root replays whole events.', error);
+    }
     // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing or an
     // encounter.
     // A guest's event is final on the card under either setting: no root replays it (guests.md#guests-under-always).
@@ -3039,6 +3127,10 @@ export function readDeviceClasses(
         'remoteReconciliation: "never": under "always" the root replays whole events in histories, which hold no transaction.', error);
     }
     if (setting === "always") return;
+    for (const { name } of environmentTargets) {
+      report(exportNode, sharedCode, `Environment value "${name}" merges as heard, in no order: under a full root, declare a shared value ` +
+        "(global.Sum, global.Max, ...) instead.", ts.DiagnosticCategory.Warning);
+    }
     // Each device is the only writer of its fields, so the root never judges an event and a merge action never runs
     // (tet/docs/commitment-engine.md). Stage 7 of its plan deletes the merge argument with "always".
     for (const { node, name } of merges) {

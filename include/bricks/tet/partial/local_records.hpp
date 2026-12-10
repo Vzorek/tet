@@ -2,6 +2,7 @@
 
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/outbox.hpp"
+#include "bricks/tet/shared/values.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,26 +16,33 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A device's records in the device journal: `E` events, `C` runs of identical tick firings, `L` timeline events
- * applied, `X` pause corrections applied (`Correction`), `R` requests, `H` held marks, `V` visits and `P` snapshots.
+ * applied, `X` pause corrections applied (`Correction`), `R` requests, `H` held marks, `V` visits, `W` writes to shared
+ * values, `A` the root's answer to them and `P` snapshots.
  *
  * Every game value is written at its declared width, little endian, with no length and no word count: the class
  * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
  * tet/docs/state-layout.md#records describes. Protocol integers have fixed widths too, each the narrowest its range
  * allows (tet/docs/state-layout.md#protocol-integers): event sequences, times and counters
  * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds the u32 session clock when it was
- * made, then an event's code and its recorded values (a `C` the session clock at its first period, so that a full root's should view can leave out what a device made in a pause it had not heard),
- * an `L` a timeline event's number, type, the device's game time when it applied it, whether the class's
- * reaction applied, and its data, then the physical values its reaction read, if it read them; the values of both run
- * to the record's end. A `C` holds the periods it encodes and one period's firings to the record's end, each a code and
- * its recorded values. An `R` holds one request (sequence, type, data bytes as they travel) and is the only record
- * pushed with `should_sync`; one of type 0 is a transaction part's ending
+ * made, then an event's code, in a game with shared values the u16 number of the write it made (0 for none), and its
+ * recorded values (a `C` the session clock at its first period, so that a full root's should view can leave out what a device made in a pause it had not heard),
+ * an `L` a
+ * timeline event's number, type, the device's game time when it applied it, whether the class's reaction applied, and
+ * its data, then the physical values its reaction read, if it read them; the values of both run to the record's end. A
+ * `C` holds the periods it encodes and one period's firings to the record's end, each a code and its recorded values.
+ * An `R` holds one request (sequence, type, data bytes as they travel) and is the only record pushed with
+ * `should_sync`; one of type 0 is a transaction part's ending
  * (`Report`), which for a responder whose rule's action applied is followed by the physical values the rule read. An
  * `H`, a held mark, holds the 28-byte report of a part a giving responder accepted and has not ended: it applies
  * nothing, is never synced or sent, and a boot ends the part given up if no ending follows it.
  * A `V`, journaled by a host under a full root, holds a guest's event that a visit committed on its card: the
  * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
- * state bytes) to the record's end; it changes nothing on the host (tet/docs/guests.md#the-hosts-record). A `P` holds
- * the device's own play (counters, the number of the newest correction applied, then state bytes: the apparent state,
+ * state bytes) to the record's end; it changes nothing on the host (tet/docs/guests.md#the-hosts-record). A `W`,
+ * right after the `E` that made it, holds the device's `shared::Write`; it is never synced, and gossip sends it, not the uplink
+ * (tet/docs/shared-state.md). An `A` holds the last answer: its u32 number, how many of this device's writes it counts
+ * (u16) and each value's i32 and u32 time; only the newest is kept. A `P` holds
+ * the device's own play (counters, the number of the newest correction applied and the time of its newest
+ * write, then state bytes: the apparent state,
  * with no transaction tables, which are RAM only, and no LVar table). See
  * tet/docs/partial-root-games.md#local-state-and-journal, tet/docs/neighborhood-interactions.md#tick-merging and
  * #the-transaction-protocol.
@@ -47,6 +55,8 @@ struct LocalRecords {
     static constexpr std::uint8_t held_kind = 'H';
     static constexpr std::uint8_t run_kind = 'C';
     static constexpr std::uint8_t visit_kind = 'V';
+    static constexpr std::uint8_t write_kind = 'W';
+    static constexpr std::uint8_t answer_kind = 'A';
     static constexpr std::size_t state_bytes = bayou::device_limits::state_bytes;
     /// Widths of the protocol integers: event sequences, game times and counters of records.
     static constexpr std::uint8_t number_width = 4;
@@ -60,10 +70,10 @@ struct LocalRecords {
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + request_sequence_width + 1 + Outbox::max_data_bytes;
-    /// Kind, the u32 sequence, the u16 timeline number and request count, the u32 uploads and correction, then the
-    /// state bytes.
+    /// Kind, the u32 sequence, the u16 timeline number and request count, the u32 uploads and correction, the u32
+    /// time of the newest write, then the state bytes.
     static constexpr std::size_t max_snapshot_bytes =
-        1 + number_width + timeline_width + request_sequence_width + 2 * number_width + state_bytes;
+        1 + number_width + timeline_width + request_sequence_width + 3 * number_width + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
     static_assert(1 + device_id_bytes + 1 + number_width + state_bytes <= max_record_bytes,
@@ -73,6 +83,8 @@ struct LocalRecords {
         std::uint8_t code = 0;
         std::span<const std::uint8_t> values{};
         std::uint32_t made = 0; ///< The session clock when it was made.
+        /// In a game with shared values, the number of the write it made, 0 for none: its `W`.
+        std::optional<std::uint16_t> write{};
     };
 
     struct TimelineEvent {
@@ -102,6 +114,7 @@ struct LocalRecords {
         std::uint32_t made = 0;          ///< Requests made.
         std::uint32_t uploads = 0; ///< Records journaled to be sent to a full root before this one (`RecordUplink`).
         std::uint32_t corrected = 0;           ///< The number of the newest pause correction applied.
+        std::uint32_t written_at = 0;          ///< When the newest write to shared values happened.
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
@@ -121,8 +134,37 @@ struct LocalRecords {
         writer.byte(event_kind);
         writer.value(event.made, number_width);
         writer.byte(event.code);
+
+        if (event.write)
+            writer.value(*event.write, 2);
+
         writer.bytes(event.values);
         return done(writer.ok(), out, writer.size());
+    }
+
+    /// A write's bytes, into `out`.
+    static std::span<const std::uint8_t> encode(const shared::Write& write, Bytes& out) {
+        bayou::detail::PacketWriter writer{out};
+        writer.byte(write_kind);
+        write.encode(writer);
+        return done(writer.ok(), out, writer.size());
+    }
+
+    /// The bytes of the root's `answer`, which counts `counted` of this device's writes, into `out`; nothing if they
+    /// exceed it.
+    static std::optional<std::span<const std::uint8_t>> encode(const shared::Confirmation& answer,
+                                                               std::uint16_t counted, Bytes& out) {
+        bayou::detail::PacketWriter writer{out};
+        writer.byte(answer_kind);
+        writer.value(answer.number, number_width);
+        writer.value(counted, 2);
+
+        for (const auto& value : answer.values) {
+            writer.value(static_cast<std::uint32_t>(value.value), 4);
+            writer.value(value.set_at, 4);
+        }
+
+        return writer.written();
     }
 
     /// A run's bytes, into `out`; nothing if it exceeds one frame.
@@ -182,6 +224,7 @@ struct LocalRecords {
         writer.value(snapshot.made, request_sequence_width);
         writer.value(snapshot.uploads, number_width);
         writer.value(snapshot.corrected, number_width);
+        writer.value(snapshot.written_at, number_width);
         writer.bytes(snapshot.state);
         return snapshot.state.size() <= state_bytes ? writer.written() : std::nullopt;
     }
@@ -192,6 +235,9 @@ struct LocalRecords {
         Event out;
 
         if (!reader.value(out.made, number_width) || !reader.byte(out.code))
+            throw std::runtime_error("malformed event record");
+
+        if (!game.shared().empty() && !reader.value(out.write.emplace(), 2))
             throw std::runtime_error("malformed event record");
 
         out.values = rest(reader, game.record_bytes(Game::Entry::Event, out.code));
@@ -269,6 +315,35 @@ struct LocalRecords {
         return out;
     }
 
+    /// A `W` record's write. @throws std::runtime_error If malformed.
+    static shared::Write write(std::span<const std::uint8_t> bytes) {
+        auto out = shared::Write::decode(body(bytes, write_kind));
+
+        if (!out)
+            throw std::runtime_error("malformed write record");
+
+        return std::move(*out);
+    }
+
+    /// An `A` record's answer, its one counter that of device `own`. @throws std::runtime_error If malformed.
+    static shared::Confirmation answer(std::span<const std::uint8_t> bytes, DeviceId own) {
+        bayou::detail::PacketReader reader(body(bytes, answer_kind));
+        shared::Confirmation out{.counters = {{.device = own}}};
+        reader.value(out.number, number_width);
+        reader.value(out.counters[0].counted, 2);
+
+        while (reader.ok() && reader.remaining()) {
+            auto& value = out.values.emplace_back();
+            reader.value(value.value, 4);
+            reader.value(value.set_at, 4);
+        }
+
+        if (!reader.ok())
+            throw std::runtime_error("malformed answer record");
+
+        return out;
+    }
+
     /// A `P` record's snapshot; its state views `bytes`. @throws std::runtime_error If malformed.
     static Snapshot snapshot(std::span<const std::uint8_t> bytes) {
         const auto content = body(bytes, snapshot_kind);
@@ -277,7 +352,8 @@ struct LocalRecords {
         const bool ok = reader.value(out.next_sequence, number_width) &&
                         reader.value(out.timeline_events, timeline_width) &&
                         reader.value(out.made, request_sequence_width) && reader.value(out.uploads, number_width) &&
-                        reader.value(out.corrected, number_width);
+                        reader.value(out.corrected, number_width) &&
+                        reader.value(out.written_at, number_width);
 
         if (!ok || reader.remaining() > state_bytes)
             throw std::runtime_error("malformed device snapshot");

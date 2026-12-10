@@ -499,11 +499,37 @@ export interface KeyedCounterField extends ReadableField<number>, Scoped<"enviro
   /** One slot's counter, for a threshold. `slot` as for `add`. */
   at(slot: U32Operand): LvarThreshold;
 }
+/**
+ * A shared value (tet/docs/shared-state.md), under a full root: any device's event may change it, and reads what its
+ * device knows of it. Only events of device classes read and change it; a screen reads `game.global.<name>`.
+ */
+export interface SharedField {
+  atLeast(value: U32PredicateOperand): Predicate;
+  atMost(value: U32PredicateOperand): Predicate;
+}
+/** The sum of what is added; it starts at 0 or its declared value. Grow-only. */
+export interface SumField extends SharedField { add(amount: U32Operand): Action }
+/** A number that stops at its bounds at once, so that what an addition or subtraction does depends on their order. */
+export interface BoundedField extends SharedField {
+  add(amount: U32Operand): Action;
+  subtract(amount: U32Operand): Action;
+}
+/** The largest value given. */
+export interface SharedMaxField extends SharedField { max(value: U32Operand): Action }
+/** The smallest value given. */
+export interface SharedMinField extends SharedField { min(value: U32Operand): Action }
+/** The value set last. */
+export interface LatestField extends SharedField { set(value: U32Operand): Action }
 declare const codecBrand: unique symbol;
 declare const scopeBrand: unique symbol;
 export interface Codec<T> { readonly [codecBrand]: T }
 export type DeviceScope = "local" | "neighborhood" | "global";
 export type FieldScope = DeviceScope | "environment";
+/** A shared value's codec; its handle is an `F`. */
+export interface SharedValueCodec<F extends SharedField> extends Codec<number> {
+  readonly [scopeBrand]: "shared";
+  readonly field: F;
+}
 export interface MaxCodec extends Codec<number> {
   readonly [scopeBrand]: "environment";
   readonly kind: "max";
@@ -548,7 +574,8 @@ type SharedCodec = MaxCodec | KeyedCounterCodec | FlagCodec<"environment"> | GCo
 export type CodecMap = Readonly<Record<string, Codec<unknown>>>;
 export type TypeOf<C extends Codec<unknown>> = C extends Codec<infer T> ? T : never;
 export type StateHandles<S extends CodecMap> = {
-  readonly [K in keyof S]: S[K] extends MaxCodec ? MaxField
+  readonly [K in keyof S]: S[K] extends SharedValueCodec<infer F> ? F
+    : S[K] extends MaxCodec ? MaxField
     : S[K] extends KeyedCounterCodec ? KeyedCounterField
     : S[K] extends FlagCodec<"environment"> ? EnvironmentFlagField
     : S[K] extends GCounterCodec<"environment"> ? EnvironmentGCounterField
@@ -780,6 +807,16 @@ export declare namespace global {
   function Flag(initial?: Initializer<boolean>): FlagCodec<"global">;
   function GCounter(initial?: Initializer<number>): GCounterCodec<"global">;
   function device(): DeviceCodec<"global">;
+  /**
+   * Shared values, in the singleton class's state: many devices change one, and the root puts the changes in the order they
+   * happened (tet/docs/shared-state.md). They replace `environment` under a full root.
+   */
+  function Sum(initial?: number): SharedValueCodec<SumField>;
+  function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;
+  function Max(range: NumberRange, initial?: number): SharedValueCodec<SharedMaxField>;
+  /** It starts at the range's `max`. */
+  function Min(range: NumberRange, initial?: number): SharedValueCodec<SharedMinField>;
+  function Latest(range: NumberRange, initial?: number): SharedValueCodec<LatestField>;
 }
 /**
  * Shared monotonic fields declared on the singleton root and contributed to by every class: in a game with a partial root, the
@@ -1024,6 +1061,8 @@ export interface AdapterGame<C> {
    * singleton class declares them, so the adapter of any other class names them here, untyped.
    */
   readonly environment: Readonly<Record<string, AdapterValue<number>>>;
+  /** The game's shared values, by name, as this device shows them; untyped, as `environment`. */
+  readonly global: AdapterShared;
   /**
    * The game time at which this class's timer `timer` ends, from the rules' own record of it, or undefined
    * while it is not running (tet/docs/game-time.md#scheduled-events).

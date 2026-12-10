@@ -33,6 +33,10 @@ export type Field = FieldMetadata & {
 export type Target = FieldMetadata & {
   name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
 };
+/** The kinds of shared value (tet/docs/shared-state.md), in the order of the C++ `shared::Kind`. */
+export const sharedKinds = ["Sum", "Max", "Min", "Flag", "Latest", "Bounded"] as const;
+/** A value many devices change, declared `global.<kind>` in the singleton class's state and kept within `min` and `max`. */
+export type SharedValue = { name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number };
 /**
  * A container field of a class's local state (tet/docs/state-layout.md#containers): `capacity` elements of `bits` bits,
  * numbers or device ids in `min`..`max`, packed from index 0; the all-ones pattern marks an empty slot. A ring drops its
@@ -63,13 +67,15 @@ export type Operand = {
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  * `captureAtMost`: the recorded value of capture `code` is at most the operand: a physical value, fixed in the record.
  * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
+ * `shared`: the package's shared value `code` (1-based), as the device shows it, is `atLeast` or `atMost` the operand
+ * (`test`); nothing recorded.
  * `container`: a test of container `code` (1-based): whether it holds the operand, or its element `index` (-1 its
  * last; none, its size) against the operand. Past its size the guard is false.
  */
 export type Predicate = {
   name: string;
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
-    | "equal" | "differs" | "container" | "callback";
+    | "equal" | "differs" | "container" | "callback" | "shared";
   /** For `callback`, the 1-based index of the JS callback in `GameModel.callbacks` (tet/docs/callback-handlers.md). */
   code: number; value: number;
   /** `inBits` / `notInBits`: bit `element` of the operand is 1 / 0 (0 for an element of 32 or more). */
@@ -118,14 +124,16 @@ export type Capture = {
  * `valueField`); fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
+ * `share`: change shared value `code` (1-based) by the operand, subtracting it if `subtract`.
  * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).
  * `callback`: run JS callback `code` (1-based in `GameModel.callbacks`; tet/docs/callback-handlers.md).
  */
 export type Action = {
   code: number;
   kind: "add" | "subtract" | "subtractClamped" | "addClamped" | "set" | "schedule" | "contribute" | "send" | "push" | "start"
-    | "append" | "pop" | "clear" | "put" | "callback";
+    | "append" | "pop" | "clear" | "put" | "callback" | "share";
   index?: number;
+  subtract?: boolean;
   value: number;
   capture?: number;
   element?: number;
@@ -283,6 +291,8 @@ export interface PackageMetadata {
   adapters: AdapterDeclaration[];
   /** Neighborhood timing and distances; the defaults when the package declares none. */
   neighborhood?: NeighborhoodDeclaration;
+  /** The shared values, each one's place its slot in every class. */
+  shared?: SharedValue[];
   /** Table budgets of the device types the package names; others have the defaults. */
   deviceTypes?: DeviceTypeBudget[];
   /** The interfaces each device type that the package says so for hosts guests by (device-types.ts). */
