@@ -6,8 +6,10 @@
 // record to the root, which replays it into its actual view of the device: the neighbor values travel on the
 // advertisement and each record holds what it read, so the root never asks a neighbor table. Merged tick runs replay
 // as their firings; a pack out of the root's reach plays on and syncs everything once back. Ticks under
-// remoteReconciliation "always" (full-ticks) still play on Bayou histories.
+// remoteReconciliation "always" (full-ticks) still play on Bayou histories, and its encounter events name a charger's
+// whole id. The root's console views and encounter log, also across a root restart.
 #include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/console_views.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -15,10 +17,12 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -59,7 +63,9 @@ struct Act {
 
 struct Resident {
     std::size_t index;
+    const char* kind;
     std::uint64_t skew;
+    std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
     // As on a device: a 576 KiB journal (tet/docs/runtime.md#journal).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
@@ -68,17 +74,24 @@ struct Resident {
     std::unique_ptr<Router> router;
     std::unique_ptr<tet::test::Node> node;
 
-    Resident(std::size_t i, const char* kind)
-        : index(i), skew(1000 + 333'333 * i), random(i),
+    Resident(std::size_t i, const char* declared)
+        : index(i), kind(declared), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        boot();
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    /// Starts the node again on its storage and, for the root, its archive, as after a power cut.
+    void boot() {
+        node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
 
-        // Under "always" the root plays the base and replays the packs' histories: two engines.
+        // Under "always" the root plays the base and replays the chargers' and packs' histories: three engines.
         if (index == Root)
             services =
                 bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                         .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
+                                                         .total_arena_bytes = 3 * bayou::SessionGame::arena_bytes});
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
@@ -91,11 +104,10 @@ struct Resident {
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
     std::uint64_t local() const {
-        return static_cast<std::uint64_t>(now.count()) + skew;
+        return static_cast<std::uint64_t>((now - booted).count()) + skew;
     }
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
@@ -180,6 +192,15 @@ struct Field {
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
+    }
+
+    /// A power cut: `i` starts again from its journal, the root from its archive too.
+    void restart(std::size_t i) {
+        act(i, [this, i](tet::test::Node&, std::uint64_t) {
+            resident(i).booted = resident(i).now;
+            resident(i).skew = 0;
+            resident(i).boot();
+        });
     }
 
     void move(std::size_t i, schwi::Position to) {
@@ -582,6 +603,159 @@ void measured_runs() {
 }
 
 /**
+ * The organizer's live view over the root's console (tet/docs/console-library.md#live-views): every device with its
+ * values, field descriptions, and the encounters the root admitted, which place Pat at charger A and then away.
+ */
+void console_views() {
+    archive = archive_root / "console";
+    Field field;
+    const auto check = [](bool ok, const std::string& what) {
+        if (!ok)
+            std::cerr << "failed: " << what << "\n";
+
+        require(ok, "the console's views");
+    };
+    const auto query = [&](const std::string& command) {
+        const auto& root = field.resident(Root);
+        const auto reply = tet::views_query(field.node(Root).partial(), mac(Root), command, root.local());
+        check(reply && reply->size() < 2048, "a bounded reply");
+        return *reply;
+    };
+    const auto refused = [&](const std::string& command) {
+        try {
+            query(command);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+
+    check(!tet::views_query(field.node(Root).partial(), mac(Root), "status", 0), "other commands are not queries");
+    check(refused("device 0"), "no views before a run loads");
+    open(field, true);
+    field.pass(5000ms);
+    field.move(Pat, {1, 5});
+    check(field.settle([&] { return field.pack(Pat, "docked") == 1; }), "Pat docks at A");
+    const auto arrival = std::format("{:x}.{:x}.e.", mac(Pat), mac(ChargerA));
+    check(field.settle([&] { return query("encounters 0").find(arrival) != std::string::npos; }),
+          "the root admits Pat's arrival");
+
+    // The root itself, then the four devices, then the end.
+    const auto root = query("device 0");
+    check(root.starts_with("TET OK device 5 20000000000 0 root 0 0 0 "), "index 0 is the root: " + root);
+    check(query("device 5") == "TET OK device 5 0", "an index past the devices ends the list");
+    check(refused("device") && refused("device x") && refused("device 1 2"), "malformed queries are refused");
+
+    std::string pat;
+
+    for (std::size_t i = 1; i < 5; ++i) {
+        const auto line = query("device " + std::to_string(i));
+        std::istringstream in(line.substr(std::string("TET OK device 5 ").size()));
+        std::string id, type, kind, admitted, heard, broken, values;
+        check(static_cast<bool>(in >> id >> type >> kind >> admitted >> heard >> broken >> values), line);
+        check(kind == "member" && broken == "0" && heard != "-" && std::stoull(heard, nullptr, 16) < 10'000,
+                "a member heard lately: " + line);
+
+        if (std::stoull(id, nullptr, 16) == mac(Pat)) {
+            pat = values;
+            check(std::stoul(admitted, nullptr, 16) == field.views(Pat).admitted && field.views(Pat).admitted > 0,
+                  "Pat's records admitted");
+        }
+    }
+
+    check(!pat.empty() && pat.find('/') == std::string::npos, "Pat's values, with no drift: " + pat);
+    const auto pack_class = field.views(Pat).class_index;
+    const auto fields = query("fields " + std::to_string(pack_class));
+    check(fields.starts_with("TET OK fields " + std::to_string(pack_class) + " "), fields);
+    check(std::ranges::count(fields, ',') + 1 == std::ranges::count(pat, ',') + 1, "a description per value");
+    check(refused("fields 1f"), "no class the root has not loaded");
+
+    // Pat entered A; the log holds it with A's id and the session clock.
+    const auto entered = query("encounters 0");
+    std::cout << "console views: " << entered << "\n";
+    check(entered.find(arrival) != std::string::npos, "Pat entering A is logged: " + entered);
+
+    std::istringstream header(entered.substr(std::string("TET OK encounters ").size()));
+    std::string newest, oldest;
+    header >> newest >> oldest;
+    check(oldest == "1", "the log keeps the oldest while not full");
+    check(query("encounters " + newest) == "TET OK encounters " + newest + " 1 -", "nothing after the newest");
+
+    // Pat walks back out of A's reach: it leaves A, after what the organizer read last.
+    field.move(Pat, {5, 0});
+    const auto departure = std::format("{:x}.{:x}.l.", mac(Pat), mac(ChargerA));
+    check(field.settle([&] { return query("encounters " + newest).find(departure) != std::string::npos; }),
+          "Pat leaving A is logged after what the organizer read: " + query("encounters 0") + " undocked " +
+              std::to_string(field.pack(Pat, "undocked")));
+
+    // A restarted root replays its archive in admission order, so its log numbers the same encounters the same: the
+    // organizer's page, which reads only what is newer than it has, stays right (admin/docs/live-view.md).
+    const auto log = [&] {
+        std::vector<std::string> entries;
+        std::uint64_t last = 0;
+
+        for (;;) {
+            std::istringstream in(query(std::format("encounters {:x}", last)).substr(18));
+            std::string top, first, list;
+            in >> top >> first >> list;
+
+            if (list == "-")
+                return std::pair{std::stoull(top, nullptr, 16), entries};
+
+            for (std::size_t start = 0, end = 0; end != std::string::npos; start = end + 1) {
+                end = list.find(',', start);
+                entries.push_back(list.substr(start, end - start));
+            }
+
+            last = std::stoull(entries.back().substr(0, entries.back().find('.')), nullptr, 16);
+        }
+    };
+    const auto [before, kept] = log();
+    check(before >= 2 && kept.size() == before, "the log holds every encounter so far");
+    field.restart(Root);
+    check(field.settle([&] {
+        try {
+            return log().first >= before;
+        } catch (const std::runtime_error&) {
+            return false; // no views until the run loads again
+        }
+    }),
+          "the restarted root replays its encounters");
+    const auto again = log().second;
+    check(std::equal(kept.begin(), kept.end(), again.begin()),
+          "the same encounters under the same numbers after a restart");
+}
+
+/// The encounter log alone (`partial::EncounterLog`): numbered from 1, the newest 64 kept, older ones overwritten and
+/// told by `oldest`, so a reader that fell further behind sees the gap in the numbers.
+void encounter_log() {
+    using Log = tet::partial::EncounterLog;
+    Log log;
+    require(log.newest() == 0 && log.oldest() == 0, "an empty log");
+
+    for (std::uint32_t i = 1; i <= 100; ++i)
+        log.add(mac(Pat), 0x020000000000ULL + i, i % 2 ? Log::Kind::Enter : Log::Kind::Leave, i * 10);
+
+    require(log.newest() == 100 && log.oldest() == 100 - Log::capacity + 1, "the newest 64 kept after wrapping");
+
+    for (auto n = log.oldest(); n <= log.newest(); ++n) {
+        const auto& entry = log.at(n);
+        require(entry.number == n && entry.neighbor == 0x020000000000ULL + n && entry.made == n * 10,
+                "each kept entry under its own number, whole ids included");
+    }
+
+    // Two logs fed the same admissions in the same order, as a restarted root replays them, number them alike.
+    Log replayed;
+
+    for (std::uint32_t i = 1; i <= 100; ++i)
+        replayed.add(mac(Pat), 0x020000000000ULL + i, i % 2 ? Log::Kind::Enter : Log::Kind::Leave, i * 10);
+
+    for (auto n = log.oldest(); n <= log.newest(); ++n)
+        require(replayed.at(n) == log.at(n), "a replay numbers the same");
+}
+
+/**
  * Ticks under remoteReconciliation "always" (full-ticks; tet/docs/neighborhood-interactions.md#remote-reconciliation):
  * each firing is its own operation, replayed by the root in commit order. Pat fires out of the root's reach while the
  * root empties its charge in Pat's history: the firings after the empty are refused at commit and do nothing, and Pat
@@ -613,6 +787,27 @@ void always_ticks(const std::vector<std::uint8_t>& ticks) {
               << " committed\n";
 }
 
+/**
+ * The encounter events of a game that runs as a `FullRun` (full-ticks, under remoteReconciliation "always"): Pat docks
+ * at charger A and leaves it, and both events record A's whole 6-byte id, which the root commits. `Interactions::meet`
+ * once kept the leaving neighbors in 32-bit words, so the leave recorded 1 for 020000000001.
+ */
+void always_encounters(const std::vector<std::uint8_t>& ticks) {
+    archive = archive_root / "always-encounters";
+    Field field(ticks);
+    open(field, true);
+    field.pass(5000ms);
+    field.move(Pat, {1, 5});
+    require(field.settle([&] { return field.pack(Pat, "station") == mac(ChargerA); }),
+            "Pat docks at A under always, its station A's whole id");
+    field.move(Pat, {5, 0});
+    require(field.settle([&] { return field.pack(Pat, "left") == mac(ChargerA); }),
+            "Pat leaves A under always, the onLeave event naming A's whole id");
+    require(field.settle([&] { return field.committed(Pat); }), "the root commits Pat's history");
+    require(field.pack(Pat, "left") == mac(ChargerA), "and the committed leave names A whole");
+    std::cout << "encounters under always: left " << std::hex << field.pack(Pat, "left") << std::dec << "\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -622,8 +817,11 @@ int main(int argc, char** argv) {
     require(directory != nullptr, "a temporary archive directory");
     archive_root = directory;
     package = read_package(argv[1], "full-charging");
+    encounter_log();
     always_ticks(read_package(argv[1], "full-ticks"));
+    always_encounters(read_package(argv[1], "full-ticks"));
     walk();
+    console_views();
     merged_runs();
     measured_runs();
     std::filesystem::remove_all(archive_root);

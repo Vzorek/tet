@@ -28,7 +28,8 @@ try {
   assert.equal(sim.dispatch(0,'call'),true);
   sim.advanceTo(40000);
   assert.equal(frame().devices[0].shown,'rounds=1');
-  for(let i=1;i<4;i++) assert.equal(frame().devices[i].shown,'heard=1 last=1');
+  // The call pushes the rounds before it (atomic events), so the first round carries 0.
+  for(let i=1;i<4;i++) assert.equal(frame().devices[i].shown,'heard=1 last=0');
   for(const device of frame().devices) assert.equal(device.error,null,device.problem);
   console.log('Real full-root archived histories and notification reactions passed in Wasm');
 } finally {sim.delete();}

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,9 +21,15 @@ const authoringFiles = [
 export interface BuildResult extends Omit<CompileResult, "artifacts" | "runtimePackage"> {
   /** The written files, absolute: each class's JS, the adapters, `invariants.js` if any, and `package.bin` last. */
   files: readonly string[];
+  /** The names table written beside them, absolute (`names.txt`): not part of the package. */
+  namesFile?: string;
 }
 
-/** Builds a game project into a runtime package in `outDir`: each class's JS, its adapters and `package.bin`. */
+/**
+ * Builds a game project into a runtime package in `outDir`: each class's JS, its adapters, `package.bin`, and beside it
+ * `names.txt`, the names table the organizer's admin reads for its live view (tet/docs/game-build.md#names-table): the
+ * package's SHA-256 first, so it names this build only. Devices never get it; the package bytes do not change.
+ */
 export async function buildGame(project: string, outDir: string, options: BuildOptions = {}): Promise<BuildResult> {
   const { program, diagnostics: compilerDiagnostics } = loadProject(project);
   if (!program) return { diagnostics: compilerDiagnostics, files: [] };
@@ -34,10 +41,11 @@ export async function buildGame(project: string, outDir: string, options: BuildO
     const adapters = options.package.adapters.map(adapter => ({ ...adapter, path: resolve(adapter.path) }));
     resolved.package = { ...options.package, adapters };
   }
-  const { artifacts, runtimePackage: _, ...result } = await compileGame(program, resolved,
+  const { artifacts, runtimePackage: _, names, ...result } = await compileGame(program, resolved,
     { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), build, bundleAdapters,
       loadLogic: await loadEngine() }, compilerDiagnostics);
   const files: string[] = [];
+  let namesFile: string | undefined;
   if (artifacts) {
     const output = resolve(outDir);
     await mkdir(output, { recursive: true });
@@ -45,8 +53,14 @@ export async function buildGame(project: string, outDir: string, options: BuildO
       files.push(resolve(output, artifact.name));
       await writeFile(files[files.length - 1], artifact.content);
     }
+    const bytes = artifacts.find(artifact => artifact.name === "package.bin")?.content;
+    if (bytes !== undefined && names !== undefined) {
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      namesFile = resolve(output, "names.txt");
+      await writeFile(namesFile, `TETNAMES1 ${digest}\n${names}`);
+    }
   }
-  return { ...result, files };
+  return { ...result, files, ...(namesFile ? { namesFile } : {}) };
 }
 
 /** Runs a type-checked program's game definition with Node's esbuild (tests read its classes with readDeviceClasses). */

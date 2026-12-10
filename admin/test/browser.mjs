@@ -20,7 +20,10 @@ try {
     await page.getByRole('button',{name:'Export setup',exact:true}).click();
     const download = await downloadPromise;
     const exported = await readFile(await download.path());
-    assert.equal(exported[0], 83); assert.equal(exported[1], 3);
+    // A setup is 'S' then its u16 little-endian length-prefixed name; objects carry no format version byte.
+    const name = 'Forest ' + mode;
+    assert.equal(exported[0], 83); assert.equal(exported.readUInt16LE(1), name.length);
+    assert.equal(exported.subarray(3, 3 + name.length).toString(), name);
     await page.reload(); await page.getByText('Workspace ready.',{exact:true}).waitFor();
     assert.match(await page.locator('#setup-list').innerText(),/Forest/);
     await page.locator('#show-sessions').click();

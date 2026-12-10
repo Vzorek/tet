@@ -64,7 +64,7 @@ std::string decode(std::string_view s) {
 }
 
 Fields form(std::string_view s) {
-    if (s.size() > 16384)
+    if (s.size() > command_limit)
         throw std::runtime_error("Command too large");
 
     Fields fields;
@@ -400,6 +400,7 @@ struct Reader {
     bool classes = false; ///< Before BADMIN04: assignment rows name a class.
     bool cards = false;   ///< From BADMIN05: setups have card rows.
     bool info = false;    ///< From BADMIN06: setups have game values.
+    bool map = false;     ///< From BADMIN07: the workspace ends with its maps and names tables.
     std::uint32_t n() {
         if (bytes.size() < 4)
             throw std::runtime_error("Truncated workspace");
@@ -412,9 +413,9 @@ struct Reader {
         return n;
     }
 
-    std::string str() {
+    std::string str(std::size_t limit = 4096) {
         auto size = n();
-        if (size > 4096 || size > bytes.size())
+        if (size > limit || size > bytes.size())
             throw std::runtime_error("Invalid workspace field");
 
         std::string s(bytes.substr(0, size));
@@ -458,8 +459,136 @@ void association_valid(const Association& a) {
         identity(*id, 16);
 }
 
+constexpr std::size_t max_placements = 64;
+constexpr std::size_t max_image_bytes = 32768;
+constexpr std::uint32_t field_extent = 10000;
+
+/// The background image's media types: what a browser shows in an `<img>`, raster only (no scripts in SVG).
+bool image_type(std::string_view type) {
+    return type == "image/png" || type == "image/jpeg" || type == "image/webp";
+}
+
+constexpr std::size_t max_maps = 8;
+constexpr std::size_t max_names = 8;
+constexpr std::size_t max_names_bytes = 16384;
+
+void map_valid(const Map& map) {
+    if (map.id.size() > 32 || !map.id.starts_with("map-"))
+        throw std::runtime_error("Invalid map id");
+
+    text(map.name);
+    if (map.placements.size() > max_placements)
+        throw std::runtime_error("At most 64 placed devices");
+
+    std::set<std::string> devices;
+    for (const auto& placement : map.placements) {
+        identity(placement.device, 12);
+        if (placement.x > field_extent || placement.y > field_extent)
+            throw std::runtime_error("A placement lies outside the field");
+
+        if (!devices.insert(placement.device).second)
+            throw std::runtime_error("A device is placed twice");
+    }
+
+    if (map.image.size() > max_image_bytes || map.image.empty() != map.image_type.empty() ||
+        (!map.image.empty() && !image_type(map.image_type)))
+        throw std::runtime_error("Background image must be PNG, JPEG or WebP of at most 32 KiB");
+}
+
+/**
+ * A build's names table (`names.txt`, tet/docs/game-build.md#names-table): `TETNAMES1 SHA256` of its package, then
+ * `class INDEX NAME`, `value INDEX CODE NAME` and `label INDEX CODE VALUE LABEL` lines. Returns the game's object id,
+ * the digest's first 16 hex digits.
+ */
+std::string names_game(std::string_view names) {
+    if (names.empty() || names.size() > max_names_bytes)
+        throw std::runtime_error("A names table is 1 to 16384 bytes");
+
+    std::string game;
+    std::size_t lines = 0;
+    for (std::size_t start = 0; start < names.size();) {
+        auto end = names.find('\n', start);
+        if (end == std::string_view::npos)
+            end = names.size();
+
+        auto line = names.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+
+        if (line.empty())
+            continue;
+
+        if (++lines > 4096)
+            throw std::runtime_error("A names table has at most 4096 lines");
+
+        std::vector<std::string_view> words;
+        for (std::size_t at = 0; at <= line.size() && words.size() < 4;) {
+            const auto space = line.find(' ', at);
+            words.push_back(line.substr(at, space == std::string_view::npos ? std::string_view::npos : space - at));
+            if (space == std::string_view::npos)
+                break;
+
+            at = space + 1;
+            if (words.size() == 4)
+                words.push_back(line.substr(at)); // a label is the rest of the line
+        }
+
+        if (game.empty()) {
+            if (words.size() != 2 || words[0] != "TETNAMES1" || words[1].size() != 64 ||
+                words[1].find_first_not_of("0123456789abcdef") != std::string_view::npos)
+                throw std::runtime_error("A names table starts with TETNAMES1 and its package's SHA-256");
+
+            game = std::string(words[1].substr(0, 16));
+            continue;
+        }
+
+        const auto kind = words[0];
+        const std::size_t expected = kind == "class" ? 3 : kind == "value" ? 4 : kind == "label" ? 5 : 0;
+        if (!expected || words.size() != expected)
+            throw std::runtime_error("A names table line is class, value or label");
+
+        if (number(words[1]) > 255)
+            throw std::runtime_error("A names table names at most 256 classes");
+
+        if (kind != "class")
+            (void)number(words[2]);
+
+        if (kind == "label")
+            (void)number(words[3]);
+
+        text(words.back(), kind == "label" ? 255 : 64);
+        if (kind != "label" && words.back().find_first_of(" \t") != std::string_view::npos)
+            throw std::runtime_error("A name has no spaces");
+    }
+
+    if (game.empty())
+        throw std::runtime_error("A names table starts with TETNAMES1 and its package's SHA-256");
+
+    return game;
+}
+
+/// Placement rows, `ID X Y` per line, X and Y in ten-thousandths of the field; blank lines are ignored.
+std::vector<Placement> placements(std::string_view rows) {
+    std::vector<Placement> out;
+    std::istringstream in{std::string(rows)};
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream row(line);
+        std::string device, x, y, extra;
+        if (!(row >> device))
+            continue;
+
+        if (!(row >> x >> y) || row >> extra)
+            throw std::runtime_error("A placement row is ID X Y");
+
+        out.push_back({device, number(x), number(y)});
+    }
+
+    return out;
+}
+
 std::string pack(const State& state) {
-    std::string raw = "BADMIN06";
+    std::string raw = "BADMIN07";
     put(raw, state.revision);
     put(raw, state.next_id);
     put(raw, static_cast<std::uint32_t>(state.setups.size()));
@@ -482,9 +611,27 @@ std::string pack(const State& state) {
         }
     }
 
+    put(raw, static_cast<std::uint32_t>(state.maps.size()));
+    for (const auto& map : state.maps) {
+        put(raw, map.id);
+        put(raw, map.name);
+        put(raw, static_cast<std::uint32_t>(map.placements.size()));
+        for (const auto& placement : map.placements) {
+            put(raw, placement.device);
+            put(raw, placement.x);
+            put(raw, placement.y);
+        }
+
+        put(raw, map.image_type);
+        put(raw, map.image);
+    }
+
+    put(raw, static_cast<std::uint32_t>(state.names.size()));
+    for (const auto& names : state.names)
+        put(raw, names.text);
     put(raw, checksum(raw));
-    if (raw.size() > 65536)
-        throw std::runtime_error("Workspace capacity reached (64 KiB)");
+    if (raw.size() > snapshot_limit / 2)
+        throw std::runtime_error("Workspace capacity reached (128 KiB)");
 
     constexpr char hex[] = "0123456789abcdef";
     std::string result;
@@ -502,23 +649,29 @@ State unpack(std::string_view snapshot) {
     if (snapshot.empty())
         return state;
 
-    if (snapshot.size() > 131072 || snapshot.size() % 2)
+    if (snapshot.size() > snapshot_limit || snapshot.size() % 2)
         throw std::runtime_error("Invalid workspace size");
 
     std::string raw;
+    raw.reserve(snapshot.size() / 2);
     for (std::size_t i = 0; i < snapshot.size(); i += 2)
         raw += char(digit(snapshot[i]) * 16 + digit(snapshot[i + 1]));
 
     const auto format = raw.substr(0, std::min<std::size_t>(raw.size(), 8));
     const auto version = format.starts_with("BADMIN0") ? format.back() - '0' : 0;
-    if (raw.size() < 24 || version < 1 || version > 6)
+    if (raw.size() < 24 || version < 1 || version > 7)
         throw std::runtime_error("Unsupported workspace format");
 
     Reader check{std::string_view(raw).substr(raw.size() - 4)};
     if (check.n() != checksum(std::string_view(raw).substr(0, raw.size() - 4)))
         throw std::runtime_error("Workspace checksum mismatch");
 
-    Reader r{std::string_view(raw).substr(8, raw.size() - 12), version == 1, version < 4, version >= 5, version >= 6};
+    Reader r{std::string_view(raw).substr(8, raw.size() - 12),
+             version == 1,
+             version < 4,
+             version >= 5,
+             version >= 6,
+             version >= 7};
     state.revision = r.n();
     state.next_id = r.n();
     auto count = r.n();
@@ -557,6 +710,49 @@ State unpack(std::string_view snapshot) {
         }
 
         state.sessions.push_back(s);
+    }
+
+    if (r.map) {
+        auto maps = r.n();
+        if (maps > max_maps)
+            throw std::runtime_error("Too many maps");
+
+        std::set<std::string> map_ids;
+        while (maps--) {
+            Map map{r.str(), r.str(), {}, {}, {}};
+            auto placed = r.n();
+            if (placed > max_placements)
+                throw std::runtime_error("Too many placed devices");
+
+            while (placed--) {
+                Placement placement{r.str(), 0, 0};
+                placement.x = r.n();
+                placement.y = r.n();
+                map.placements.push_back(placement);
+            }
+
+            map.image_type = r.str();
+            map.image = r.str(max_image_bytes);
+            map_valid(map);
+            if (!map_ids.insert(map.id).second)
+                throw std::runtime_error("Duplicate map id");
+
+            state.maps.push_back(std::move(map));
+        }
+
+        auto tables = r.n();
+        if (tables > max_names)
+            throw std::runtime_error("Too many names tables");
+
+        std::set<std::string> games;
+        while (tables--) {
+            Names names{"", r.str(max_names_bytes)};
+            names.game = names_game(names.text);
+            if (!games.insert(names.game).second)
+                throw std::runtime_error("Duplicate names table");
+
+            state.names.push_back(std::move(names));
+        }
     }
 
     if (!r.bytes.empty())
@@ -604,6 +800,29 @@ std::string json(const State& state) {
         out += "]}";
     }
 
+    out += "],\"maps\":[";
+    for (std::size_t m = 0; m < state.maps.size(); ++m) {
+        const auto& map = state.maps[m];
+        out += (m ? "," : "") + std::string("{\"id\":") + quote(map.id) + ",\"name\":" + quote(map.name) +
+               ",\"placements\":[";
+        for (std::size_t i = 0; i < map.placements.size(); ++i) {
+            const auto& placement = map.placements[i];
+            out += (i ? "," : "") + std::string("{\"device\":") + quote(placement.device) +
+                   ",\"x\":" + std::to_string(placement.x) + ",\"y\":" + std::to_string(placement.y) + "}";
+        }
+
+        out += "],\"image\":";
+        out += map.image.empty() ? "null"
+                                 : "{\"type\":" + quote(map.image_type) +
+                                       ",\"size\":" + std::to_string(map.image.size()) + "}";
+        out += "}";
+    }
+
+    // The listing names the games that have a table; `op=names` reads one.
+    out += "],\"names\":[";
+    for (std::size_t i = 0; i < state.names.size(); ++i)
+        out += (i ? "," : "") + quote(state.names[i].game);
+
     return out + "]}";
 }
 } // namespace
@@ -625,6 +844,41 @@ Result execute(std::string_view snapshot, std::string_view command) {
             if (f.size() != 1)
                 throw std::runtime_error("Unexpected fields");
 
+            result.body = json(state);
+            return result;
+        }
+
+        // A map's background image, as hex in `artifact`: the listing gives only its type and size.
+        if (op == "map-image") {
+            if (f.size() != 2)
+                throw std::runtime_error("Unexpected fields");
+
+            const auto map = std::find_if(state.maps.begin(), state.maps.end(),
+                                          [&](const auto& m) { return m.id == f.at("id"); });
+            if (map == state.maps.end())
+                throw std::runtime_error("Select an existing map");
+
+            constexpr char hex[] = "0123456789abcdef";
+            for (unsigned char c : map->image) {
+                result.artifact += hex[c >> 4];
+                result.artifact += hex[c & 15];
+            }
+
+            result.body = json(state);
+            return result;
+        }
+
+        // A game build's names table, as its text in `artifact`.
+        if (op == "names") {
+            if (f.size() != 2)
+                throw std::runtime_error("Unexpected fields");
+
+            const auto names = std::find_if(state.names.begin(), state.names.end(),
+                                            [&](const auto& n) { return n.game == f.at("game"); });
+            if (names == state.names.end())
+                throw std::runtime_error("No names table for that game");
+
+            result.artifact = names->text;
             result.body = json(state);
             return result;
         }
@@ -732,6 +986,66 @@ Result execute(std::string_view snapshot, std::string_view command) {
                 throw std::runtime_error("Draft runtime history limit reached");
 
             it->associations.push_back(a);
+        } else if (op == "save-map") {
+            // `id` empty creates a map. The image field is `keep`, `none`, or the new image's bytes as hex with its
+            // `image-type`.
+            const auto& image = f.at("image");
+            const bool replace = image != "keep" && image != "none";
+            if (f.size() != (replace ? 7u : 6u))
+                throw std::runtime_error("Unexpected fields");
+
+            auto existing = std::find_if(state.maps.begin(), state.maps.end(),
+                                         [&](const auto& m) { return m.id == f.at("id"); });
+            if (!f.at("id").empty() && existing == state.maps.end())
+                throw std::runtime_error("Select an existing map");
+
+            if (f.at("id").empty() && state.maps.size() == max_maps)
+                throw std::runtime_error("Map limit reached");
+
+            Map map = f.at("id").empty() ? Map{"map-" + std::to_string(state.next_id), "", {}, {}, {}} : *existing;
+            map.name = f.at("name");
+            map.placements = placements(f.at("placements"));
+            if (image == "none")
+                map.image_type = map.image = "";
+
+            if (replace) {
+                if (image.empty() || image.size() % 2 || image.size() > 2 * max_image_bytes)
+                    throw std::runtime_error("Background image must be PNG, JPEG or WebP of at most 32 KiB");
+
+                map.image.clear();
+                for (std::size_t i = 0; i < image.size(); i += 2)
+                    map.image += char(digit(image[i]) * 16 + digit(image[i + 1]));
+
+                map.image_type = f.at("image-type");
+            }
+
+            map_valid(map);
+            if (f.at("id").empty()) {
+                ++state.next_id;
+                state.maps.push_back(std::move(map));
+            } else
+                *existing = std::move(map);
+        } else if (op == "delete-map") {
+            if (f.size() != 3)
+                throw std::runtime_error("Unexpected fields");
+
+            const auto removed = std::erase_if(state.maps, [&](const auto& m) { return m.id == f.at("id"); });
+            if (!removed)
+                throw std::runtime_error("Select an existing map");
+        } else if (op == "save-names") {
+            // Adds a build's names table, or replaces the one kept for the same game.
+            if (f.size() != 3)
+                throw std::runtime_error("Unexpected fields");
+
+            Names names{names_game(f.at("names")), f.at("names")};
+            auto same = std::find_if(state.names.begin(), state.names.end(),
+                                     [&](const auto& n) { return n.game == names.game; });
+            if (same != state.names.end())
+                *same = std::move(names);
+            else if (state.names.size() == max_names)
+                throw std::runtime_error("Names table limit reached");
+            else
+                state.names.push_back(std::move(names));
         } else if (op == "create-session") {
             if (f.size() != 5 || state.sessions.size() == 32)
                 throw std::runtime_error("Invalid fields or session limit reached");

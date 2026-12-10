@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +10,7 @@ import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const use = `import { defineGame as define, definePackage, DeviceClass, object, local, global, random, sequence } from ${JSON.stringify(authoring)};\n`;
+const use = `import { defineGame as define, definePackage, DeviceClass, object, local, global, random, sequence, setup } from ${JSON.stringify(authoring)};\n`;
 const params = `
   fields: { resources: 1, applied: 0 },
   targets: { visits: "counter", factory: "flag" },
@@ -213,3 +214,27 @@ test("device class rejects forged stable actions and dynamic registrations", asy
   });
 });
 
+
+test("the build writes the admin's names table beside the package, naming that package by its SHA-256", async () => {
+  await scenario(async build => {
+    const { result, generated } = await build(`
+      export const pack = new DeviceClass("pack", { state: object({
+        charge: local.number({ min: 0, max: 100 }, 5),
+        team: local.number({ min: 0, max: 1 }, setup.fromBundle("team", { values: { red: 0, blue: 1 } })),
+      }) });
+      pack.registerEvent("drain", pack.state.charge.atLeast(1), pack.state.charge.subtract(1));
+      export default definePackage({ classes: [pack] });
+    `);
+    assert.equal(result.namesFile, join(generated, "names.txt"), diagnostics(result));
+    const bytes = await readFile(join(generated, "package.bin"));
+    const names = await readFile(result.namesFile!, "utf8");
+    assert.equal(names.split("\n")[0], `TETNAMES1 ${createHash("sha256").update(bytes).digest("hex")}`);
+    assert.match(names, /^class 0 pack$/m);
+    assert.match(names, /^value 0 65537 charge$/m);
+    assert.match(names, /^value 0 65538 team$/m);
+    assert.match(names, /^label 0 65538 0 red$/m);
+    assert.match(names, /^label 0 65538 1 blue$/m);
+    // The names stay off the devices: this game has no device adapter, so no field name is in its package.
+    assert.ok(!bytes.includes(Buffer.from("charge")));
+  });
+});

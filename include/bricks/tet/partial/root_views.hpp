@@ -2,6 +2,7 @@
 
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/partial/device_view.hpp"
+#include "bricks/tet/partial/encounter_log.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/radio/per_device.hpp"
 #include "bricks/tet/radio/publication_traffic.hpp"
@@ -35,6 +36,9 @@ namespace bricks::tet::partial {
  * A host's `V` record sets the view of the guest it visited, created at its first `V`: it takes the card's state after
  * the event, the highest-numbered event the root has of that card (tet/docs/guests.md#root-view). A malformed `V` marks
  * its host broken. A guest has no published values and sends no records.
+ *
+ * Each applied `onEnter` or `onLeave` record and each `V` also goes into `encounters()`, the newest 64, for the
+ * organizer's live view (admin/docs/live-view.md#where-encounters-come-from).
  */
 class RootViews {
   public:
@@ -168,9 +172,22 @@ class RootViews {
                 visited(record.record);
             else
                 found->view->admit(record.record);
+
+            met(*found, record);
         } catch (const std::runtime_error& error) {
             found->broken = error.what();
         }
+    }
+
+    /// The latest encounters among the records admitted, for the organizer's map.
+    const EncounterLog& encounters() const {
+        return m_encounters;
+    }
+
+    /// The game of class `class_index` if a device of it was added, else null: what the console reads views with.
+    const Game* loaded(std::size_t class_index) const {
+        const auto found = m_games.find(class_index);
+        return found == m_games.end() ? nullptr : found->second.get();
     }
 
     const Device* device(DeviceId id) const {
@@ -250,6 +267,41 @@ class RootViews {
     std::vector<std::unique_ptr<Device>> m_devices;
     PerDevice<std::size_t> m_index; ///< Per device, its place in `m_devices` plus one.
     std::uint64_t m_admissions = 0;
+    EncounterLog m_encounters;
+
+    /// Logs an applied record that is an encounter: an `onEnter` or `onLeave` event, whose first value is the
+    /// neighbor's 6-byte id, little endian, or a visit, the card meeting its host.
+    void met(const Device& device, const DeviceRecord& record) {
+        if (record.record.empty())
+            return;
+
+        if (record.record[0] == LocalRecords::visit_kind) {
+            m_encounters.add(LocalRecords::visit(record.record).card, device.id, EncounterLog::Kind::Visit, 0);
+            return;
+        }
+
+        if (record.record[0] != LocalRecords::event_kind)
+            return;
+
+        const auto& game = class_game(device.class_index);
+        const auto event = LocalRecords::event(record.record, game);
+
+        for (const auto& trigger : game.triggers()) {
+            if (trigger.code != event.code || event.values.size() < device_id_bytes)
+                continue;
+
+            DeviceId neighbor = 0;
+
+            for (std::size_t byte = 0; byte < device_id_bytes; ++byte)
+                neighbor |= DeviceId{event.values[byte]} << (8 * byte);
+
+            m_encounters.add(device.id, neighbor,
+                             trigger.kind == Game::Encounter::Enter ? EncounterLog::Kind::Enter
+                                                                    : EncounterLog::Kind::Leave,
+                             event.made);
+            return;
+        }
+    }
 
     /// Global field `code` of a singleton class as committed: see `Committed`.
     std::optional<std::uint64_t> global(std::uint32_t code) const {

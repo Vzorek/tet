@@ -63,7 +63,7 @@ test("runtime build uses existing analysis and emits no game-specific C++", asyn
   try {
     const project = fileURLToPath(new URL("../../games/partitioned-combat/tsconfig.json", import.meta.url));
     const result = await buildGame(project, output);
-    assert.deepEqual(await readdir(output), ["game.js", "package.bin"]);
+    assert.deepEqual(await readdir(output), ["game.js", "names.txt", "package.bin"]);
     assert.equal(result.files.length, 2);
     const code = await readFile(result.files[0], "utf8");
     assert.match(code, /n\.subtract\(1, 100\)/);

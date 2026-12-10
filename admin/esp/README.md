@@ -19,6 +19,14 @@ In **Bricks organizer**, set the AP/HTTP password (12–63 characters), SSID and
 SDMMC CLK/CMD/D0 pins. The default empty password deliberately prevents hosting.
 Copy the complete compiled Wasm web directory to `/web` on the SD card, then mount
 the card in the host. `/workspace` is created on first successful startup.
+
+**Updating the host firmware: copy the web directory again.** Each admin version's page
+must match its firmware, and the firmware checks every asset it serves at startup
+(`index.html`, `app.js`, `style.css`, `browser-store.js`, `live.js`, `core.js`,
+`core.wasm`). A card prepared for an older version lacks `live.js` (added with the live view),
+so the host stops at startup with "Copy the complete compiled admin web directory to SD
+/web first" on UART until the new directory is copied. The workspace under `/workspace`
+is kept; replace only `/web`.
 No card formatting or existing workspace removal is automatic.
 
 After flashing using the board's normal programming connection, join the configured

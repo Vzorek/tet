@@ -26,6 +26,8 @@ try{
  await panel.getByRole('button',{name:'Add timed action',exact:true}).click();await saved();
  assert.equal((await scenario()).actions.length,(initial.actions?.length??0)+1);
  assert.equal(await panel.locator('fieldset').filter({has:page.locator('legend',{hasText:'0 · Root'})}).getByRole('button').isDisabled(),true);
+ // Scenario saved means written to the project; the project reaches browser storage after a short debounce.
+ await page.locator('#storage-status').getByText('Saved on this browser.',{exact:true}).waitFor();
  await page.reload();await page.locator('#files').getByRole('treeitem',{name:'game.ts',exact:true}).waitFor();assert.equal((await scenario()).devices.at(-1).name,'Authored player');
  console.log('Scenario browser authoring, map drag, export and reload passed');
 }finally{await browser.close();}

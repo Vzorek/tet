@@ -52,7 +52,10 @@ device is its state as played, and no device publishes. Its merging cases compar
 pack's ticks merged and unmerged: equal after every step of 20 random seeds, replayed
 equal by the root, and measured for records and flash written; a pack out of the root's
 reach for ten minutes sends every record once back. `always_ticks` plays `full-ticks`
-under `"always"` on Bayou histories. See
+under `"always"` on Bayou histories. `console_views` reads the root's views through the
+[live-view console queries](../docs/console-library.md#live-views): every device and its
+values, field descriptions, and the packs' `onEnter` and `onLeave` at a charger with the
+charger's full id. See
 [both kinds of root](../docs/neighborhood-interactions.md#both-kinds-of-root) and [tick
 merging under a full root](../docs/neighborhood-interactions.md#under-a-full-root).
 
@@ -411,3 +414,7 @@ settings dialog. See [device linking](../docs/device-linking.md) for the API.
 channel load and loss, gossip, reconnects, floods, the session clock and the root's tables,
 over Schwi's ns-3 backend. They build with `-DSCHWI_WITH_NS3=ON` and take minutes, so only
 `ctest -C Measurements -L measurements` runs them; the doc's `run_all.sh` reruns its numbers.
+
+`live_console_demo` is not a test: it runs `full-charging` in real time over Schwi, packs
+walking between two chargers, and serves the root's console on a pseudo-terminal for the
+admin's [live view](../../admin/docs/live-view.md#trying-it-without-boards).

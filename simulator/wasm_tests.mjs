@@ -66,10 +66,17 @@ if (process.argv[3]) {
   const native = JSON.parse(await readFile(process.argv[3], 'utf8'));
   assert.deepEqual(report, native, 'Wasm must match native state, hardware, and Schwi trace');
 }
-for (const patch of [
-  {devices:[]}, {pollMs:-1}, {range:-1}, {devices:[...scenario.devices,scenario.devices[0]]}, {loss:0.1},
-]) {
-  // Duplicate implicit MACs are not duplicates; the last scenario uses the root class twice.
+for (const patch of [{devices:[]}, {pollMs:-1}, {range:-1}, {loss:0.1}])
   assert.throws(()=>new module.TetSimulator(hex,JSON.stringify({...scenario,...patch})));
+// A device declares its class itself, so a second device of the root's singleton class is a valid scenario:
+// its own node refuses the setup, as a physical device would, instead of the scenario being rejected.
+{
+  const sim = new module.TetSimulator(hex, JSON.stringify({...scenario, devices:[...scenario.devices, scenario.devices[0]]}));
+  try {
+    sim.advanceTo(3000);
+    const extra = JSON.parse(sim.readFrame()).devices[4];
+    assert.equal(extra.status, 'Invalid');
+    assert.match(extra.problem, /singleton class referee must be played by the root/);
+  } finally { sim.delete(); }
 }
 console.log('Real TET Wasm round trip, replay and validation passed' + (process.argv[3] ? '; native state/hardware/trace parity passed' : ''));

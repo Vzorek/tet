@@ -1,3 +1,4 @@
+import { initLive, renderMap } from './live.js';
 const mode = new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
 const $ = id => document.getElementById(id);
 let observedRoot = null, uploadedSetup = null, selectedPackage = null, pendingAssociation = null;
@@ -6,7 +7,7 @@ const setupForm = $('setup-form');
 function notice(message, error = false) { $('notice').textContent = message; $('notice').className = error ? 'error' : ''; }
 function lock(value) { busy = value; document.querySelectorAll('button,input,textarea,select').forEach(e => e.disabled = value); rootButtons(); }
 function view(name) {
-  for (const section of ['setups','sessions','root']) { $(section + '-view').hidden = section !== name; $('show-' + section).classList.toggle('active', section === name); }
+  for (const section of ['setups','sessions','root','live']) { $(section + '-view').hidden = section !== name; $('show-' + section).classList.toggle('active', section === name); }
 }
 function edit(setup) {
   if (dirty && !confirm('Discard unsaved setup edits?')) return;
@@ -50,18 +51,18 @@ function render() {
     download.onclick = () => exportSetup('export-session-setup', session.id); item.append(download); $('session-list').append(item);
   }
   if (state.sessions.some(s => s.id === selectedDraft)) $('root-draft').value = selectedDraft;
-  rootButtons();
+  rootButtons(); renderMap();
   for (const kind of ['setup','session']) if (!state[kind === 'setup' ? 'setups' : 'sessions'].length) {
     const text = document.createElement('p'); text.className = 'empty'; text.textContent = kind === 'setup' ? 'No setups yet. Create your first game setup to get started.' : 'No sessions yet. Save a setup, then create a session draft.'; $(kind+'-list').append(text);
   }
 }
-async function execute(fields) {
+async function execute(fields, quiet = false) {
   if (busy) return null;
   lock(true);
   try {
     const result = await store.execute(new URLSearchParams(fields).toString());
     if (result.status !== 200) throw new Error(result.error || 'Operation failed');
-    state = result.state; render(); notice(fields.op === 'list' ? 'Workspace ready.' : fields.op.startsWith('export-') ? 'Setup exported. Root validation is still required before use.' : 'Saved.'); return result;
+    state = result.state; render(); if (!quiet) notice(fields.op === 'list' ? 'Workspace ready.' : fields.op.startsWith('export-') ? 'Setup exported. Root validation is still required before use.' : 'Saved.'); return result;
   } catch (error) { notice(error.message + ' Your unsaved form is preserved. Reload the page before retrying a conflict.', true); return null; }
   finally { lock(false); }
 }
@@ -87,6 +88,8 @@ $('session-form').onsubmit = async e => { e.preventDefault(); await execute({ op
 $('new-setup').onclick = () => edit(null);
 $('show-root').onclick = () => view('root');
 $('show-setups').onclick = () => view('setups'); $('show-sessions').onclick = () => view('sessions');
+$('show-live').onclick = () => view('live');
+initLive({ execute, state: () => state, busy: () => busy, notice });
 $('mode-label').textContent = mode === 'browser' ? 'Browser workspace' : 'Service workspace';
 $('storage-detail').textContent = mode === 'browser' ? 'Stored in this browser. Clearing site data removes this workspace.' : 'Stored by the local service on disk.';
 $('switch-mode').textContent = mode === 'browser' ? 'Use service storage →' : 'Use browser storage →'; $('switch-mode').href = '?mode=' + (mode === 'browser' ? 'service' : 'browser');

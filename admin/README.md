@@ -40,13 +40,21 @@ Run the browser checks against a fresh service workspace with both sets of asset
 ADMIN_URL=http://127.0.0.1:8787 node admin/test/browser.mjs
 ```
 
+Check the Wasm core at the workspace's limits, the way the browser store calls it, and the
+live view's page logic (both in Node, no browser):
+
+```sh
+node admin/test/wasm-store.mjs /tmp/bricks-admin-wasm/web
+node admin/test/live-page.mjs
+```
+
 Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 `CHROMIUM_PATH` optionally select existing installations. The script tests real
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
 assets at CMake configure time: rerun configuration after editing web files.
 
-Admin 0.8.0 reads BADMIN01 through BADMIN05 workspaces and writes BADMIN06, which adds the game's values to each
-setup, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
+Admin 0.9.0 reads BADMIN01 through BADMIN06 workspaces and writes BADMIN07, which adds the live view's maps and
+names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
 [workspace doc](docs/workspace.md#current-workflow) describes the setup rows and the format history. Draft seeds are planning metadata; TET’s root still
 chooses the actual session nonce. Exports require root validation before deployment.
 
@@ -77,7 +85,14 @@ do not create another runtime session merely to retry a workspace save.
 Catalog and session readback require TET firmware with the
 [library-query extension](../tet/docs/console-library.md).
 
+*Live view* shows a running game's devices with their values, named by the game build's
+`names.txt`, and playing-field maps where you place static devices over an optional
+background image; it needs a full root with the
+[live-view queries](../tet/docs/console-library.md#live-views). See the [live view](docs/live-view.md),
+which also explains how to try it against a simulated root with no boards.
+
 The optional [Game Studio](../studio/README.md) edits, verifies and simulates game
-packages in the browser. Copy its compiled `dist/` contents to `web/studio/` in
-your hosting directory to serve it at `/studio/`; localhost or HTTPS with the
+packages in the browser. Copy its compiled `dist/` contents, including the
+`hosted-files.txt` list the build writes, to `web/studio/` in your hosting
+directory to serve it at `/studio/`; localhost or HTTPS with the
 documented isolation headers is required for browser compilation.

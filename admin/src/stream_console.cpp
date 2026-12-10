@@ -41,6 +41,9 @@ std::string StreamConsole::exchange(std::string_view command) {
                 reply.starts_with("TET ERROR " + verb + ":"))
                 return reply;
 
+            if (hard_error_line(reply))
+                continue;
+
             if (reply.starts_with("TET OK ") || reply.starts_with("TET ERROR ") || reply.starts_with("TET STATUS "))
                 throw std::runtime_error("Unexpected root response");
 

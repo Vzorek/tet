@@ -227,7 +227,7 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
     const { result, output, report } = await build();
     assert.ok(result.files.length, report);
     assert.deepEqual((await readdir(output)).sort(),
-      ["adapter-player-esp32-badge.js", "adapter-player-generic.js", "class-1.js", "class-2.js", "package.bin"]);
+      ["adapter-player-esp32-badge.js", "adapter-player-generic.js", "class-1.js", "class-2.js", "names.txt", "package.bin"]);
     const decoded = decodeSetup(await readFile(join(output, "package.bin")));
     // Sorted by (class index, device type bytes); logic is stored once per class.
     assert.deepEqual(decoded.adapters.map(item => [item.classIndex, item.deviceType]), [[0, "esp32-badge"], [0, "generic"]]);

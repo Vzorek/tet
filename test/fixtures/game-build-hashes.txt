@@ -80,13 +80,15 @@ full-invariants/class-2.js be075f9185943773d2c5ba478330bb4cbb45ec250dc0edda41ce6
 full-invariants/adapter-player-generic.js 180bc47211fee62b9d6774c4f512d5785a727089c9e428fe33b4b58a3b04a5ca
 full-invariants/invariants.js 26a2133021c33bf71e9792221239a925cc28ebb3dbbe18d67635b916a593ccb4
 full-invariants/package.bin 34067dd36f119fe556714cb7307c8c467614c313b978886310f59a5118dc1853
-full-ticks warning GAME1001 ts/games/full-ticks/game.ts:17:29 empty -> emptyDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
-full-ticks warning GAME1001 ts/games/full-ticks/game.ts:18:31 fire -> fireDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
+full-ticks warning GAME1001 ts/games/full-ticks/game.ts:25:29 empty -> emptyDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
+full-ticks warning GAME1001 ts/games/full-ticks/game.ts:26:31 fire -> fireDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: (not pinned)
 full-ticks/class-1.js a721d030bd37759b9eba6867160f51a452a8ab7a38f0a06a0ea993226c14b94b
-full-ticks/class-2.js c95e2d3316b2ff7e9125b3548fa76bd1d33f80ec9bf49166c30190dff57b4073
+full-ticks/class-2.js ee2721ce8c87ae1327180839e9b3f5e9934b3680bd00d49a2cdbb7df1cc78579
+full-ticks/class-3.js d2992ccce5ef0a1a2f13a2535240cce2c349059d78177c6a6e616c77b4324052
 full-ticks/adapter-base-generic.js 25b64be28b8b686ff05d2e90678fbff9fe02b7aeba1276a4f7092433b78d979e
-full-ticks/adapter-pack-generic.js a2609603d5b62d94fc0348492d7cffd10cedec2a7406d6993e9d8afdff5dd5bf
-full-ticks/package.bin c4690c6a9ddd7cecb914f68ff42e3ab628557dad55e9657165971e79b5ce8015
+full-ticks/adapter-charger-generic.js 3102dc62f907af381c769a431f294d80492d7806bf03c661ac1e872ee6537526
+full-ticks/adapter-pack-generic.js 10a8af294e85f3b62924487685a3b435d058da85d220f08f4c4002a5f7dabbf2
+full-ticks/package.bin cd16af0127ab8898359c8d2aeddf119c80e1d150aed8b7c0c248caba465a1461
 ghostbuster/class-1.js 39fa99a291b06f92d77180db7cfa5ec6994cf2aa7c8e2465a1c4a21f91ec980e
 ghostbuster/class-2.js cfbb4d35b20068877f594eb3835bf2076cf511aa020f58817e2cb244912a7e9f
 ghostbuster/class-3.js 5860871f5ab6558d89a65c2b2042c6b7afc676b9ba60d36483ade573b1eeb5cc

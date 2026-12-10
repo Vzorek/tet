@@ -84,8 +84,10 @@ try {
   await (
     await import("node:fs/promises")
   ).writeFile("/tmp/studio-starter.tet-game", first);
+  // A package is 'G' then its u16 little-endian length-prefixed name; it carries no format version byte.
   assert.equal(first[0], 71);
-  assert.equal(first[1], 4);
+  assert.equal(first.readUInt16LE(1), "discovery-trail".length);
+  assert.equal(first.subarray(3, 3 + "discovery-trail".length).toString(), "discovery-trail");
   const rootCalls = [];
   const observed = {
     mac: "020000000001",

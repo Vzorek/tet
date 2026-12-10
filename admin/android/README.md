@@ -17,7 +17,8 @@ admin/android/gradlew -PwasmWebDir=/tmp/bricks-admin-wasm/web assembleDebug asse
 Gradle wrapper in `disnet/android`. The APK is
 `admin/android/app/build/outputs/apk/debug/app-debug.apk`.
 
-Use an emulator first, selecting its serial explicitly:
+Use an emulator first, then a real phone, always selecting the serial explicitly
+(`adb devices` lists it):
 
 ```sh
 adb -s emulator-5556 install -r admin/android/app/build/outputs/apk/debug/app-debug.apk
@@ -43,3 +44,9 @@ with `adb -s emulator-5556 shell cat /proc/net/unix` (look for
 adb -s emulator-5556 forward tcp:9223 localabstract:webview_devtools_remote_<PID>
 node admin/test/android-webview.mjs
 ```
+
+Keep the screen on and unlocked with the activity in front. The activity loads the
+page only while resumed, so with the screen off the DevTools target has an empty URL
+and the script reports "Start the organizer activity"; its final screenshot also
+needs a drawn frame and times out with the screen off. Remove the forward afterwards
+with `adb -s <serial> forward --remove tcp:9223`.

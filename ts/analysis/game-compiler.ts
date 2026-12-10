@@ -15,7 +15,7 @@ import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
+import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -84,6 +84,11 @@ export interface CompileResult {
   rootVerification?: ScopedRootVerification;
   /** The printout of each class's state layout (tet/docs/state-layout.md). */
   layouts?: string;
+  /**
+   * The names table's lines after its header (tet/docs/game-build.md#names-table): for the admin's live view only,
+   * never in the package. The filesystem build writes it as `names.txt` with the package's SHA-256 first.
+   */
+  names?: string;
 }
 
 function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
@@ -291,7 +296,37 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   ];
   const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g)))),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
-  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout };
+  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
+    names: namesTable(games, shared?.keys ?? []) };
+}
+
+/**
+ * The names table's lines (tet/docs/game-build.md#names-table): per class `class INDEX NAME`, then each of its own
+ * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, and for
+ * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`.
+ */
+export function namesTable(games: readonly Game[], keys: readonly SetupKey[]): string {
+  const lines: string[] = [];
+  const labels = (index: number, code: number, key: SetupKey | undefined) => {
+    for (const { value, label } of key?.labels ?? []) lines.push(`label ${index} ${code} ${value} ${label}`);
+  };
+  games.forEach((game, index) => {
+    lines.push(`class ${index} ${game.classInfo?.name ?? "game"}`);
+    const own = (item: Field | Target) => !game.classInfo || item.ownerClass === game.classInfo.code;
+    const code = (item: Field | Target, at: number) => (item.ownerClass ?? 0) * 65536 + (item.fieldCode ?? at + 1);
+    game.fields.forEach((field, at) => {
+      if (!own(field)) return;
+      lines.push(`value ${index} ${code(field, at)} ${field.name}`);
+      const init = field.initializer;
+      if (init?.kind === "bundle") labels(index, code(field, at), keys.find(key => key.key === init.key));
+    });
+    game.targets.forEach((target, at) => {
+      if (!own(target)) return;
+      lines.push(`value ${index} ${code(target, at)} ${target.name}`);
+      if (target.kind === "keyed") labels(index, code(target, at), keys.find(key => key.name === target.key));
+    });
+  });
+  return lines.map(line => line + "\n").join("");
 }
 
 /**

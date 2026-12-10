@@ -24,8 +24,9 @@ try {
     assert.equal(await page.locator('#create-root').isDisabled(), true);
     await page.locator('#refresh-root').click();
     await page.getByText('Root status refreshed.', {exact:true}).waitFor();
+    // A 'G' kind byte with no name: packages carry no format version, so a malformed one is refused as malformed.
     await page.locator('#package-file').setInputFiles({name:'invalid.tet', mimeType:'application/octet-stream', buffer:Buffer.from([71,3])});
-    await page.getByText(/rebuild this game/).waitFor();
+    await page.getByText(/truncated Tet data/).waitFor();
     assert.equal(await page.locator('#install-package').isDisabled(), true);
     await page.locator('#package-file').setInputFiles({name:'golden.tet', mimeType:'application/octet-stream', buffer:packageBytes});
     await page.getByText('Package inspected. Nothing sent to root.', {exact:true}).waitFor();

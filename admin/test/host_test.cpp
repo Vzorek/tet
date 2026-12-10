@@ -133,5 +133,23 @@ int main() {
         return int(n);
     });
     assert(console.exchange("games 0 -") == "TET OK games 7 2a 3");
-    std::cout << "SD cut-point recovery, associations, library queries and shared stream transport passed\n";
+
+    // A hard error starting between two exchanges prints `TET ERROR <Name>` unsolicited; it is a diagnostic, and
+    // the next exchange still reads its own reply, a refusal included.
+    reply = "TET ERROR StorageFull\r\nTET STATUS mac=020000000001 error=StorageFull\r\n";
+    assert(console.exchange("status") == "TET STATUS mac=020000000001 error=StorageFull");
+    reply = "TET ERROR StorageFull\nTET ERROR games: library changed\n";
+    assert(console.exchange("games 0 7") == "TET ERROR games: library changed");
+    assert(hard_error_line("TET ERROR StorageFull") && !hard_error_line("TET ERROR games: library changed") &&
+           !hard_error_line("TET ERROR ") && !hard_error_line("TET OK games 7 2a 3"));
+    reply = "TET OK read 3 0203\n";
+    bool unexpected = false;
+    try {
+        console.exchange("games 0 -");
+    } catch (const std::exception&) {
+        unexpected = true;
+    }
+
+    assert(unexpected); // a stray reply still blocks
+    std::cout << "SD cut-point recovery, associations, library queries and shared stream transport, hard-error lines passed\n";
 }

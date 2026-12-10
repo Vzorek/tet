@@ -1,0 +1,158 @@
+#pragma once
+
+#include "bricks/tet/partial/encounter_log.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdint>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace bricks::tet {
+
+/**
+ * Read-only bounded console queries of a full root's views, for the organizer's live view (tet/docs/console-library.md,
+ * admin/docs/live-view.md). `run` is the root's partial run (`Node::partial()`), null when none is loaded; `root` is
+ * the root's own id. Answers nothing for a command that is not one of them; throws for a malformed one or when no
+ * full root's views are loaded: no run, a partial root, or a full root under `remoteReconciliation: "always"`, which
+ * runs as a `FullRun` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
+ * `fields` for 64 fields with 64-bit ranges (64 × 45 bytes); a `device` reply holds at most 256 state bytes of values
+ * twice (about 1.3 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
+ *
+ * - `device INDEX`: `TET OK device COUNT ID CLASS KIND ADMITTED HEARD BROKEN VALUES`. Index 0 is the root's own class
+ *   (kind `root`), then every device of the views in the order the root added them (`member` or `guest`). COUNT is
+ *   the devices in all; an index past them answers `TET OK device COUNT 0`. HEARD is how many ms ago the root last
+ *   heard it (`PartialRun::heard`), `-` if not since boot. VALUES are the class's values in `Game::value` order,
+ *   comma-separated, each the actual view's and, where the should view differs, `/` and the should view's; `-` for none.
+ * - `fields CLASS`: `TET OK fields CLASS FIELDS COMPONENTS LIST`, a scalar field per item `code.scope.min.max`, then an
+ *   own LVar component per item `code.kind.slot`; `-` for none. Only for a class whose game the root has loaded.
+ * - `encounters SINCE`: `TET OK encounters NEWEST OLDEST LIST`, at most 16 entries numbered after SINCE, each
+ *   `number.device.neighbor.kind.made`, kind `e` enter, `l` leave or `v` visit (`partial::EncounterLog`); `-` for none.
+ */
+template <class Run>
+std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::string_view command,
+                                       std::uint64_t now_ms) {
+    std::istringstream input{std::string(command)};
+    std::string verb, argument, extra;
+    input >> verb;
+
+    if (verb != "device" && verb != "fields" && verb != "encounters")
+        return std::nullopt;
+
+    if (!(input >> argument) || input >> extra)
+        throw std::runtime_error(verb + " requires one argument");
+
+    std::uint64_t number = 0;
+    const auto [end, error] = std::from_chars(argument.data(), argument.data() + argument.size(), number, 16);
+
+    if (error != std::errc{} || end != argument.data() + argument.size())
+        throw std::runtime_error("invalid query argument");
+
+    const auto* views = run ? run->views() : nullptr;
+
+    if (!views || !run->root())
+        throw std::runtime_error(
+            "no full root's views are loaded (none without a run, under a partial root, or under remoteReconciliation "
+            "always)");
+
+    std::ostringstream out;
+    out << "TET OK " << verb << ' ' << std::hex;
+
+    if (verb == "encounters") {
+        const auto& log = views->encounters();
+        out << log.newest() << ' ' << log.oldest() << ' ';
+        const auto first = std::max<std::uint64_t>(number + 1, log.oldest());
+        const auto last = std::min<std::uint64_t>(log.newest(), first + 15);
+        constexpr char kinds[] = {'e', 'l', 'v'};
+
+        if (log.newest() == 0 || first > last)
+            out << '-';
+
+        for (auto i = first; log.newest() != 0 && i <= last; ++i) {
+            const auto& entry = log.at(static_cast<std::uint32_t>(i));
+            out << (i == first ? "" : ",") << entry.number << '.' << entry.device << '.' << entry.neighbor << '.'
+                << kinds[static_cast<std::size_t>(entry.kind)] << '.' << entry.made;
+        }
+
+        return out.str();
+    }
+
+    const auto game_of = [&](std::size_t class_index) {
+        return class_index == run->class_index() ? run->game() : views->loaded(class_index);
+    };
+
+    if (verb == "fields") {
+        const auto* game = game_of(number);
+
+        if (!game)
+            throw std::runtime_error("no device of that class");
+
+        out << number << ' ' << game->field_count() << ' ' << game->component_count() << ' ';
+
+        if (game->field_count() + game->component_count() == 0)
+            out << '-';
+
+        for (std::size_t i = 0; i < game->field_count(); ++i) {
+            const auto field = game->field(i);
+            out << (i ? "," : "") << field.code << '.' << static_cast<unsigned>(field.scope) << '.' << field.min << '.'
+                << field.max;
+        }
+
+        for (std::size_t i = 0; i < game->component_count(); ++i) {
+            const auto component = game->component(i);
+            out << (i || game->field_count() ? "," : "") << component.code << '.'
+                << static_cast<unsigned>(component.kind) << '.' << component.slot;
+        }
+
+        return out.str();
+    }
+
+    const auto devices = views->devices();
+    out << devices.size() + 1 << ' ';
+
+    if (number > devices.size()) {
+        out << '0';
+        return out.str();
+    }
+
+    // The root's own class has one view, so it passes it as both.
+    const auto values = [&](const auto& game, const auto& actual, const auto& should) {
+        const auto count = game.field_count() + game.component_count();
+
+        if (count == 0)
+            out << '-';
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto value = game.value(actual, i);
+            out << (i ? "," : "") << value;
+
+            if (game.value(should, i) != value)
+                out << '/' << game.value(should, i);
+        }
+    };
+
+    if (number == 0) {
+        out << root << ' ' << run->class_index() << " root 0 0 0 ";
+        values(*run->game(), run->root()->state(), run->root()->state());
+        return out.str();
+    }
+
+    const auto& device = *devices[number - 1];
+    const auto heard = run->heard(device.id);
+    out << device.id << ' ' << device.class_index << ' ' << (device.owner ? "member " : "guest ") << device.admitted
+        << ' ';
+
+    if (heard && *heard <= now_ms)
+        out << now_ms - *heard;
+    else
+        out << '-';
+
+    out << ' ' << !device.broken.empty() << ' ';
+    values(*views->loaded(device.class_index), device.view->actual(), device.view->should());
+    return out.str();
+}
+
+} // namespace bricks::tet

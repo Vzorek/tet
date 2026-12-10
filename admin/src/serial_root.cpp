@@ -91,6 +91,9 @@ std::string SerialRootConsole::exchange(std::string_view command) {
                 return line;
 
             // Unexpected protocol responses indicate another writer or a stale reply.
+            if (hard_error_line(line))
+                continue;
+
             if (line.starts_with("TET OK ") || line.starts_with("TET ERROR ") || line.starts_with("TET STATUS "))
                 throw std::runtime_error("Unexpected console response");
 

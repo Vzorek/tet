@@ -37,6 +37,8 @@ class Root:
         self.wrong_state = False
         self.oversized_log = False
         self.corrupt_read = False
+        self.hard_error = None
+        self.hard_error_sent = False
         self.thread = threading.Thread(target=self.loop)
         self.thread.start()
 
@@ -54,6 +56,10 @@ class Root:
                 line = line.decode().strip()
                 self.commands.append(line)
                 op = line.split(' ')[0]
+                if self.hard_error and not self.hard_error_sent:
+                    # A hard error starts between two requests: the root prints it unsolicited.
+                    os.write(self.fd, f'TET ERROR {self.hard_error}\r\n'.encode())
+                    self.hard_error_sent = True
                 if self.oversized_log:
                     os.write(self.fd, b'L' * 9000 + b'\n')
                     continue
@@ -80,7 +86,7 @@ class Root:
                     os.write(self.fd, f'TET OK read {len(data):x} {chunk.hex() or "-"}\n'.encode())
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:016x} run={self.run:016x} running={self.running} error=none uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:016x} run={self.run:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':
@@ -208,6 +214,15 @@ with service() as (root, request, port):
     assert 'put' not in root.commands
 
 with service() as (root, request, port):
+    # An unsolicited hard-error line is a diagnostic: the next exchange still gets its own reply.
+    assert request({'op':'status'})[0] == 200
+    root.hard_error, root.hard_error_sent = 'StorageFull', False
+    code, body = request({'op':'status'})
+    assert code == 200 and body['observed']['error'] == 'StorageFull', body
+    assert root.hard_error_sent
+    assert request({'op':'status'})[0] == 200
+
+with service() as (root, request, port):
     root.oversized_log = True
     code, body = request({'op':'status'})
     assert code == 503 and body['uncertain']
@@ -273,7 +288,7 @@ with service() as (root, request, port):
     before = len(root.commands)
     assert request({'op':'install-package', **current, 'artifact':data.hex() + '00'})[0] == 400
     assert request({'op':'inspect-package', 'artifact':'00' * 70000})[0] == 413
-    assert request({'op':'list', 'padding':'x' * 17000}, '/api/workspace')[0] == 413
+    assert request({'op':'list', 'padding':'x' * 74000}, '/api/workspace')[0] == 413
     assert len(root.commands) == before
 
 with service() as (root, request, port):

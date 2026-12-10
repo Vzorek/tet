@@ -23,7 +23,7 @@ export async function openBrowserStore() {
         read.onsuccess = () => {
           try {
             if (read.result !== undefined && (typeof read.result !== 'string' || read.result.length === 0)) throw new Error('Invalid stored workspace');
-            result = JSON.parse(core.ccall('admin_execute', 'string', ['string', 'string'], [read.result ?? '', command]));
+            result = JSON.parse(execute(core, read.result ?? '', command));
             if (result.status === 200 && result.changed) store.put(result.snapshot, 'state');
             delete result.snapshot;
           } catch (error) {
@@ -35,4 +35,28 @@ export async function openBrowserStore() {
     },
     close() { db.close(); },
   };
+}
+
+// ccall's 'string' arguments are copied onto the 64 KiB Emscripten stack; a snapshot (up to
+// 256 KiB of hex) and a command (up to 72 KiB) overflow it and corrupt memory. Copy them to
+// the heap instead and free them after the call.
+export function execute(core, snapshot, command) {
+  const heap = text => {
+    const size = core.lengthBytesUTF8(text) + 1;
+    const pointer = core._malloc(size);
+    if (!pointer) throw new Error('Out of memory for the workspace');
+    core.stringToUTF8(text, pointer, size);
+    return pointer;
+  };
+  const snapshotPointer = heap(snapshot);
+  try {
+    const commandPointer = heap(command);
+    try {
+      return core.UTF8ToString(core._admin_execute(snapshotPointer, commandPointer));
+    } finally {
+      core._free(commandPointer);
+    }
+  } finally {
+    core._free(snapshotPointer);
+  }
 }

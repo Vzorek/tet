@@ -49,7 +49,7 @@ extern "C" void app_main() {
         if (store.transact("op=list").status != 200)
             throw std::runtime_error("SD workspace recovery failed");
 
-        for (const auto* asset : {"index.html", "app.js", "style.css", "browser-store.js", "core.js", "core.wasm"}) {
+        for (const auto* asset : {"index.html", "app.js", "style.css", "browser-store.js", "live.js", "core.js", "core.wasm"}) {
             struct stat info{};
             const auto path = std::string("/sd/web/") + asset;
             if (stat(path.c_str(), &info) || !S_ISREG(info.st_mode) || info.st_size <= 0)

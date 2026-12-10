@@ -29,7 +29,7 @@ Result FileStore::transact(std::string_view command) {
         std::string snapshot;
         auto path = directory + "/workspace.bin";
         if (std::filesystem::exists(path)) {
-            if (std::filesystem::file_size(path) > 131072)
+            if (std::filesystem::file_size(path) > snapshot_limit)
                 throw std::runtime_error("Workspace too large");
 
             std::ifstream in(path, std::ios::binary);

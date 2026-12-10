@@ -7,7 +7,8 @@ defineAdapter<typeof pack>(game => ({
     return undefined;
   },
   render() {
-    return `charge=${game.state.charge.get()} shots=${game.state.shots.get()}`;
+    return `charge=${game.state.charge.get()} shots=${game.state.shots.get()} station=${game.state.station.get()} ` +
+      `left=${game.state.left.get()}`;
   },
 }));
 

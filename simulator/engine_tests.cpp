@@ -104,7 +104,8 @@ void full_root(const std::vector<std::uint8_t>& package) {
     require(engine.dispatch(0, "call"), "full-root organizer reads committed contributions");
     engine.advance_to(40000);
     contains(engine.read_frame(), "\"shown\":\"rounds=1\"");
-    contains(engine.read_frame(), "\"shown\":\"heard=1 last=1\"");
+    // The call pushes the rounds before it (atomic events), so the first round carries 0.
+    contains(engine.read_frame(), "\"shown\":\"heard=1 last=0\"");
     std::cout << "Real full-root archived histories and notification reactions passed\n";
 }
 

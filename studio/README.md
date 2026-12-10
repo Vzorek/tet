@@ -30,7 +30,9 @@ Edit `game.ts`, rebuild, and rerun to change behavior. Export package produces
 bytes installable through the organizer's existing package workflow.
 
 For shared hosting, copy `studio/dist/` to `studio/` within the admin web directory
-and visit `/studio/`. Remote browser compilation requires HTTPS with
+and visit `/studio/`. The admin service serves exactly the files listed in the
+build's `dist/hosted-files.txt` ([admin hosting](../admin/docs/platform-hosting.md#optional-game-development-page)).
+Remote browser compilation requires HTTPS with
 `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`; ordinary remote HTTP is insufficient.
 The local development and admin servers already set these headers.

@@ -80,30 +80,32 @@ void send_asset(int fd, const std::string& path, const std::string& type) {
     }
 }
 
-std::string studio_asset_type(const std::string& path) {
-    if (path == "/studio/" || path == "/studio/index.html")
-        return "text/html; charset=utf-8";
+// Studio's build lists every file it produced, with its content type, in
+// studio/hosted-files.txt (studio/scripts/hosted-files.ts). Serve exactly those.
+std::string studio_asset_type(const std::string& web, const std::string& path) {
+    const std::string prefix = "/studio/";
+    if (!path.starts_with(prefix))
+        return {};
 
-    const std::string prefix = "/studio/assets/";
-    if (path.starts_with(prefix)) {
-        const auto name = path.substr(prefix.size());
-        if (name.empty() || name.find("..") != std::string::npos ||
-            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
-                std::string::npos)
+    const auto name = path == prefix ? std::string("index.html") : path.substr(prefix.size());
+    if (name.find("..") != std::string::npos ||
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./") !=
+            std::string::npos)
+        return {};
+
+    std::ifstream manifest(web + "/studio/hosted-files.txt");
+    std::string line;
+    while (std::getline(manifest, line)) {
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos || std::string_view(line).substr(0, tab) != name)
+            continue;
+
+        auto type = line.substr(tab + 1);
+        if (type.empty() || type.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-+./;= ") != std::string::npos)
             return {};
 
-        for (const auto& [suffix, mime] : std::map<std::string, std::string>{
-                 {".js", "text/javascript"}, {".css", "text/css"}, {".ttf", "font/ttf"}, {".woff2", "font/woff2"}})
-            if (name.ends_with(suffix))
-                return mime;
+        return type;
     }
-
-    if (path == "/studio/compiler/esbuild.wasm" || path == "/studio/compiler/z3-built.wasm" ||
-        path == "/studio/wasm/tet_simulator.wasm")
-        return "application/wasm";
-
-    if (path == "/studio/compiler/z3-built.js" || path == "/studio/wasm/tet_simulator.js")
-        return "text/javascript";
 
     return {};
 }
@@ -198,7 +200,7 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
         }
 
         auto size = std::stoul(length);
-        if (size > (path == "/api/root" ? bricks::admin::root_request_limit : 16384)) {
+        if (size > (path == "/api/root" ? bricks::admin::root_request_limit : bricks::admin::command_limit)) {
             send_response(fd, 413, "{}");
             return;
         }
@@ -241,13 +243,13 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
     }
 
     path = path.substr(0, path.find('?'));
-    if (auto type = studio_asset_type(path); !type.empty()) {
+    if (auto type = studio_asset_type(web, path); !type.empty()) {
         send_asset(fd, web + (path == "/studio/" ? "/studio/index.html" : path), type);
         return;
     }
 
     const std::map<std::string, std::string> assets{
-        {"/", "text/html; charset=utf-8"}, {"/app.js", "text/javascript"},  {"/browser-store.js", "text/javascript"},
+        {"/", "text/html; charset=utf-8"}, {"/app.js", "text/javascript"},  {"/browser-store.js", "text/javascript"}, {"/live.js", "text/javascript"},
         {"/style.css", "text/css"},        {"/core.js", "text/javascript"}, {"/core.wasm", "application/wasm"}};
     auto asset = assets.find(path);
     if (asset == assets.end()) {

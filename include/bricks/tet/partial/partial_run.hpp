@@ -218,6 +218,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (!m_game || bytes.empty())
             return;
 
+        if (m_views)
+            hear(sender, bytes, local_ms);
+
         if (m_carrier->receive(sender, bytes, local_ms, rssi)) {
             meet(local_ms);
             return;
@@ -461,6 +464,17 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_views.get();
     }
 
+    /// A full root: the local time it last heard device `id`, directly or by a record frame it sent; none since boot.
+    std::optional<std::uint64_t> heard(DeviceId id) const {
+        const auto at = m_heard.get(id);
+        return at ? std::optional(at - 1) : std::nullopt;
+    }
+
+    /// This resident's class: on a root, the root class, whose state `root()` holds.
+    std::size_t class_index() const {
+        return m_class_index;
+    }
+
     /**
      * Root, under a full root: where device `device`'s should view differs from its actual view
      * (tet/docs/commitment-engine.md#the-two-views).
@@ -560,6 +574,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::unique_ptr<bayou::Relay> m_relay; ///< On a device of a game with a full root; on the heap for its ring.
     Passing m_passing{m_relay, m_publications};
     std::unique_ptr<RootViews> m_views;
+    PerDevice<std::uint64_t> m_heard; ///< A full root: per device of its views, when last heard plus one (`heard`).
     std::unique_ptr<RootViews::Values> m_own_values;
     std::unique_ptr<Invariants> m_invariants;          ///< A full root's game invariants, if the package has any.
     std::vector<Invariants::Violation> m_found;        ///< Those that did not hold when last checked.
@@ -617,6 +632,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         m_local->tick(time(local_ms));
         m_local->meet(time(local_ms), resumed);
+    }
+
+    /// A full root notes when it heard a device of the run: the frame's sender, and the owner a record frame names,
+    /// which another resident may have carried.
+    void hear(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        if (m_views->device(sender))
+            m_heard.at(sender) = local_ms + 1;
+
+        if (bytes[0] != UplinkFrame::tag)
+            return;
+
+        if (const auto frame = UplinkFrame::read(bytes); frame && frame->run == m_run && m_views->device(frame->owner))
+            m_heard.at(frame->owner) = local_ms + 1;
     }
 
     /**

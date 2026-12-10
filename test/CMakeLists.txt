@@ -299,7 +299,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/full-ticks
         DEPENDS game_build ${game_build_sources}
             ../ts/games/full-ticks/game.ts ../ts/games/full-ticks/base-generic.ts
-            ../ts/games/full-ticks/pack-generic.ts
+            ../ts/games/full-ticks/charger-generic.ts ../ts/games/full-ticks/pack-generic.ts
         VERBATIM)
     # The widths example: every width and device id guards on the runtime's JS (tet/docs/state-layout.md#widths).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/widths/package.bin
@@ -558,6 +558,12 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME full_neighbor_schwi_tests COMMAND full_neighbor_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_neighbor_schwi_tests PROPERTIES TIMEOUT 600)
+
+    # Not a test: a full root's console on a pseudo-terminal for trying the admin's live view (admin/docs/live-view.md).
+    add_executable(live_console_demo live_console_demo.cpp)
+    add_dependencies(live_console_demo bayou_js_packages)
+    target_include_directories(live_console_demo PRIVATE ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(live_console_demo PRIVATE tet_runtime schwi)
 
     # The flag-race example (ts/games/flag-race) with six residents and a partial root; its congestion run with twenty
     # residents is a ctest entry of its own, as it takes longer.
