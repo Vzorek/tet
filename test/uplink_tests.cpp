@@ -186,6 +186,26 @@ void giving_way() {
     require(sent(other, 0, out)->count == 1, "one larger than a frame of 250 B goes alone");
 }
 
+/// Giving way, a device that is near the root for 4 minutes of every 34 still hands over nearly everything.
+void visits() {
+    Events events(20);
+    tet::Uplink uplink;
+    uplink.open(7, 3, events);
+    uplink.give_way(true);
+    Bytes out;
+    constexpr std::uint64_t minute = 60'000;
+
+    for (std::uint64_t now = 0; now < 240 * minute; now += 100) {
+        if (now % 10'000 == 0)
+            ++events.made_count;
+
+        if (const auto frame = sent(uplink, now, out); frame && now % (34 * minute) >= 30 * minute)
+            uplink.acknowledge(frame->first + frame->count - 1);
+    }
+
+    require(events.made_count == 1440 && events.acknowledged_up_to > 1200, "what a visitor made arrives");
+}
+
 /// A frame reads back its events, and a malformed one is refused.
 void frames() {
     Events events(3);
@@ -214,6 +234,7 @@ int main() {
     cumulative_acks();
     streaming();
     giving_way();
+    visits();
     frames();
     std::cout << "Uplink tests passed\n";
 }

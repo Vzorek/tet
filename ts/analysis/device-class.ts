@@ -47,6 +47,8 @@ export const defaultMaxMerge = 10_000;
 const maxShortString = 255;
 /** The most legs and data words of one transaction; their escrow is a fixed record in RAM. */
 export const maxTransactionLegs = 4;
+/** The most values of one side that a transaction holds back changes of. */
+export const maxTransactionChanges = 8;
 export const maxTransactionData = 4;
 /** `giveUpAfter`: its default, and its bounds. */
 export const defaultGiveUpAfter = 20_000;
@@ -1279,7 +1281,7 @@ export function readDeviceClasses(
     call: Call; name: string; code: number; initiator: object; responder: object; onPart: "loss" | "doubling"; giveUpAfter: number;
     data: Capture[]; words: Map<string, Capture>;
     legs: Record<"initiator" | "responder", TransactionRole["legs"]>;
-    /** The request's changes that no leg reserves, and the rest of the chain. */
+    /** The request's action, and the rest of the chain. */
     settled?: Expr; response?: Call; error?: Call; isNeighbor(ref: Ref): boolean;
   };
   const transactions: DeclaredTransaction[] = [];
@@ -2336,9 +2338,9 @@ export function readDeviceClasses(
 
     /**
      * An inline transaction (tet/docs/neighborhood-interactions.md#transactions), started by the rule it is an action of
-     * with the neighbor that rule binds. Each number field the request adds to or subtracts from is a leg of the
-     * initiator alone, reserved; the rest of the request runs once the responder agrees. What the other rules read of
-     * this one (its inputs and the neighbor's values; in the response, this class's fields too) travels as data words.
+     * with the neighbor that rule binds. The request runs on a copy of the state and what it changes is held back until
+     * the responder agrees. What the other rules read of this one (the neighbor's values; in the response, this
+     * class's fields too) travels as data words.
      */
     function startTransaction(last: Call, captures: Binding | undefined, context: Context): Action {
       if (context !== "event") fail(last, "Only a device's events start a transaction: not reactions, the root's rules or a transaction's rules.");
@@ -2382,8 +2384,7 @@ export function readDeviceClasses(
           : given.valueField !== undefined ? game.fields[given.valueField - 1] : given.container === undefined ? { min: given.value, max: given.value } : undefined;
         if (!source) fail(value, "A transaction carries numbers: literals, fields, inputs and a bound neighbor's values.");
         if (data.length === maxTransactionData) fail(value, `A transaction carries at most ${maxTransactionData} values to its other rules.`);
-        const name = key.startsWith("in:") ? key.slice(3) : `${key}__word`;
-        const word: Capture = { name, code: data.length + 1, min: upTo ? 0 : source.min ?? 0,
+        const word: Capture = { name: `${key}__word`, code: data.length + 1, min: upTo ? 0 : source.min ?? 0,
           max: source.max ?? maxU32, count: 1, payloadWord: data.length + 1 };
         data.push(word);
         words.set(key, word);
@@ -2396,23 +2397,12 @@ export function readDeviceClasses(
         seen.add(value);
         const ref = refOf(value);
         if (ref) {
-          const key = wordOf(ref, response, captures, responder);
+          const key = wordOf(ref, response, captures.subject!, responder);
           if (key) word(key, { value, at: { call: at, path: [] } });
           return;
         }
         const inner = callOf(value);
         if (isTransaction(inner)) fail(inner, "A transaction starts no other.");
-        if (inner?.kind === "run") {
-          const given = callbackOf({ value, at: { call: at, path: [] } })!;
-          if (callbackParts(callbackNode(given), given).includes("inputs")) {
-            for (const [name, slot] of captures.slots) {
-              if (slot.descriptor.observe || slot.unnamed || slot.descriptor.payloadWord === undefined) continue;
-              if (slot.list || slot.descriptor.id) fail(given, `This callback's inputs hold "${name}", which is no number: a transaction carries none.`);
-              word(`in:${name}`, given, false, { value: 0, capture: slot.descriptor.code, element: 0 });
-            }
-          }
-          return;
-        }
         if (inner) for (const item of [...inner.args, inner.owner]) carry(item, inner, response, seen);
         else if (Array.isArray(value)) for (const item of value) carry(item, at, response, seen);
       };
@@ -2424,18 +2414,19 @@ export function readDeviceClasses(
           fail(at, `A transaction changes a field once: "${owned.fields[field].name}" is in two of its changes.`);
         }
         legs[role].push({ field, gives, ...amount });
-        if (legs[role].length > maxTransactionLegs) fail(at, `A transaction moves or reserves at most ${maxTransactionLegs} fields a side.`);
+        if (legs[role].length > maxTransactionLegs) fail(at, `A transaction moves at most ${maxTransactionLegs} fields a side.`);
       };
       /** An amount: a literal up to `room`, or a value the offer carries. */
       const amountOf = (input: Expr, room: number): { amount: number; datum?: number } => {
         if (literalOf(input) !== undefined) return { amount: u32(input, "amount", 1, room) };
         const ref = refOf(input.value);
-        const key = ref && wordOf(ref, true, captures, responder) || ref && wordOf(ref, false, captures, responder);
-        if (!key) fail(input, "An amount is a literal, or a number of this rule: its class's field, an input or a bound neighbor's value.");
+        // `fieldOf`: a game-wide param is this class's too.
+        const key = ref && (wordOf(ref.kind === "field" ? fieldOf(input.value)! : ref, true, captures.subject!, responder) ??
+          wordOf(ref, false, captures.subject!, responder));
+        if (!key) fail(input, "An amount is a literal, this class's number field or param, or a bound neighbor's value.");
         return { amount: 0, datum: word(key, input) };
       };
       const spread = (field: GameModel["fields"][number]) => field.max! - field.min!;
-      // `move` before the request's own changes, so that both sides' legs of one are at one place.
       for (const item of chain) {
         if (item.kind !== "Transaction.move" && item.kind !== "Transaction.moveUpTo") continue;
         const side = (input: Expr | undefined) => {
@@ -2471,25 +2462,26 @@ export function readDeviceClasses(
       let settled: Expr | undefined;
       if (request) {
         const { action } = halfOf(request);
-        const rest = flatten(action, (step, expression): Expr | undefined => {
+        const steps = flatten(action, (step, expression) => {
           if (step.kind === "guards" || step.kind === "match" || step.kind.startsWith("Arms.")) {
             fail(expression, "A request does not branch: choose between transactions, guards().when(condition, transaction(...)).");
           }
-          const code = step.kind === "U32Field.add" || step.kind === "U32Field.subtract" ? scalarCode(step.owner) : undefined;
-          const field = code !== undefined ? game.fields[code - 1] : undefined;
-          if (!field || field.section !== "state" || field.scope !== "local" || field.codecKind !== "number") return expression;
-          add(step, "initiator", code! - 1, step.kind === "U32Field.subtract", amountOf(argOf(step, 0)!, spread(field)));
-          return undefined;
-        }, maxElements, () => action).filter(item => item !== undefined);
-        if (rest.length) settled = { value: rest.length === 1 ? rest[0].value : rest.map(item => item.value), at: rest.length === 1 ? rest[0].at : action.at };
-        for (const item of rest) carry(item.value, request, false);
+          return step;
+        }, maxElements, () => undefined);
+        if (steps.length) {
+          holdsBack(action.value, request);
+          settled = action;
+        }
+        carry(action.value, request, false);
       }
       if (response) {
         const { condition, action } = halfOf(response);
         for (const item of [condition, action]) carry(item?.value, response, true);
+        // What a move takes from the responder waits for a confirmation, and with it all its half does.
+        if (legs.responder.some(leg => leg.gives)) holdsBack(action.value, response);
       }
       if (error) carry(error.args[0], error, false);
-      if (!request && !response && !legs.initiator.length) fail(call, "This transaction does nothing: give it a request, a response or a move.");
+      if (!settled && !response && !legs.initiator.length) fail(call, "This transaction does nothing: give it a request, a response or a move.");
 
       const name = `${game.classInfo!.name}.${lowering}`;
       const shape = JSON.stringify(data);
@@ -2504,12 +2496,29 @@ export function readDeviceClasses(
     }
 
     /**
-     * What a transaction's rule reads of the rule that started it, as the key of a data word: an input of it, or the
-     * bound neighbor's advertised value; in the `response`, the initiator's field. Nothing for anything else.
+     * Refuses a change that a half holding its changes back cannot hold (tet/docs/neighborhood-interactions.md#reservations):
+     * only a number's or a counter's is a difference. A JS callback's is found when it runs.
      */
-    function wordOf(ref: Ref, response: boolean, captures: Binding, responder: object): string | undefined {
-      if (ref.kind === "capture" && ref.name !== "id" && ownCapture(captures, ref)) return `in:${ref.name}`;
-      if (ref.kind === "neighborValue" && captures.subject!(ref.binding)) return `theirs:${ref.name}`;
+    function holdsBack(value: unknown, half: Call, seen = new Set<unknown>()): void {
+      if (typeof value !== "object" || value === null || seen.has(value)) return;
+      seen.add(value);
+      if (Array.isArray(value)) return value.forEach(item => holdsBack(item, half, seen));
+      const call = callOf(value);
+      if (!call) return;
+      if (/^(FlagField\.raise|MaxField\.max|DeviceField\.(set|clear)|ArrayField\.set|ListField\.(append|pop|clear)|Timer\.(start|cancel))$/.test(call.kind)) {
+        fail(call, `A ${half.kind.slice("Transaction.".length)}'s changes are held back until the other side answers, as amounts: numbers and ` +
+          "counters. Change this in the event itself, beside the transaction.");
+      }
+      for (const item of call.args) holdsBack(item, half, seen);
+      holdsBack(call.owner, half, seen);
+    }
+
+    /**
+     * What a transaction's rule reads of the rule that started it, as the key of a data word: the bound neighbor's
+     * advertised value; in the `response`, the initiator's field. Nothing for anything else.
+     */
+    function wordOf(ref: Ref, response: boolean, bound: (binding: object) => boolean, responder: object): string | undefined {
+      if (ref.kind === "neighborValue" && bound(ref.binding)) return `theirs:${ref.name}`;
       const field = ref.kind === "field" ? ref : undefined;
       if (field?.section === "physical") return undefined;
       if (field && response && field.cls === definition) return `own:${field.section}.${field.name}`;
@@ -2918,11 +2927,11 @@ export function readDeviceClasses(
       const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
       const rule = (action: Expr | undefined, label: string, condition?: Expr) => {
         const response = role === "responder";
-        const slots = new Map([...tx.words].map(([key, word]) => [key, { list: false, unnamed: !key.startsWith("in:"), descriptor: { ...word } }]));
+        const slots = new Map([...tx.words].map(([key, word]) => [key, { list: false, unnamed: true, descriptor: { ...word } }]));
         const captures: Binding = {
           call: tx.call, slots: new Map([...slots.values()].map(slot => [slot.descriptor.name, slot])),
           resolve: ref => {
-            const key = ref.kind === "capture" ? `in:${ref.name}` : ref.kind === "neighborValue" ? `theirs:${ref.name}`
+            const key = ref.kind === "neighborValue" ? `theirs:${ref.name}`
               : ref.kind !== "field" ? undefined : response && ref.cls === tx.initiator ? `own:${ref.section}.${ref.name}`
               : !response && ref.cls === tx.responder ? `theirs:${ref.name}` : undefined;
             return key === undefined ? undefined : slots.get(key);
@@ -2931,6 +2940,13 @@ export function readDeviceClasses(
         };
         const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
         const lowered = ruleOf(action, condition ? readGuards(condition) : [], captures, "transaction", `${tx.name}${label}`, apply => {
+          // What is held back, by the half's changes and its legs.
+          const held = label === "Request" || response && tx.legs.responder.some(leg => leg.gives);
+          const changed = new Set([...apply.filter(item => writes.includes(item.kind)).map(item => item.code - 1),
+            ...apply.filter(item => item.kind === "contribute").map(item => `lvar ${item.code}`), ...tx.legs[role].map(leg => leg.field)]);
+          if (held && changed.size > maxTransactionChanges) {
+            fail(action, `A transaction's half changes at most ${maxTransactionChanges} values; this one changes ${changed.size}.`);
+          }
           if (apply.some(item => writes.includes(item.kind) && game.fields[item.code - 1]?.scope === "global")) {
             fail(action, "A transaction's rules write local fields only: a global write there is refused for now.");
           }

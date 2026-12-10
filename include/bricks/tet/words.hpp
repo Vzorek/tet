@@ -1,10 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <concepts>
-#include <cstdlib>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace bricks::tet {
 
@@ -23,18 +24,15 @@ class Words {
         return *this;
     }
 
-    /// The next word as a decimal number; anything else is 0 and fails.
+    /// The next word as a decimal number; anything else, or one out of range, is 0 and fails.
     template <std::integral T> Words& operator>>(T& out) {
         std::string word;
         *this >> word;
-        char* end = nullptr;
-        out = static_cast<T>(std::strtoull(word.c_str(), &end, 10));
-
-        if (*end) {
-            out = 0;
-            m_ok = false;
-        }
-
+        const auto* end = word.data() + word.size();
+        T number = 0;
+        const auto [at, error] = std::from_chars(word.data() + word.starts_with('+'), end, number);
+        m_ok = m_ok && error == std::errc{} && at == end;
+        out = m_ok ? number : T{0};
         return *this;
     }
 

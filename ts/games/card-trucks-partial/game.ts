@@ -2,7 +2,8 @@ import { definePackage, deviceClass, local, event, transaction, guards } from ".
 
 // The card trucks under a partial root (tet/docs/guests.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
-// from the box it visits.
+// from the box it visits, or haggles: the same trade, each side changing its own fields. A box that has served thrice
+// takes a truck's cargo for a ware.
 export const office = deviceClass({
   name: "office", singleton: true,
   state: {
@@ -48,12 +49,21 @@ truck.on(unload, [
 
 truck.on("visit", truck.state.visits.add(1));
 truck.on("inspect", truck.state.inspections.add(1)).precondition(truck.state.inspections.atLeast(0));
-box.onEnter(truck, self => guards().when(self.state.served.atLeast(1), docked.send({ n: 1 })));
+box.onEnter(truck, self => guards()
+  .when(self.state.served.atLeast(3), transaction({ onPart: "loss" })
+    .request(self.state.wares.subtract(1))
+    .response(truck.state.cargo.subtract(1))
+    .error(self.state.served.add(1)))
+  .when(self.state.served.atLeast(1), docked.send({ n: 1 })));
 truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.far);
+truck.on("haggle", transaction({ onPart: "loss" })
+  .request([truck.state.cargo.subtract(1), truck.state.wares.add(1)])
+  .response(box.state.wares.subtract(1))
+  .error(truck.state.inspections.add(1))).precondition(box.far);
 
 export default definePackage({
   root: "partial",
   classes: [office, box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
-  adapters: { box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "../card-trucks/truck-reader.ts" } },
+  adapters: { box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "./truck-reader.ts" } },
 });

@@ -1332,8 +1332,10 @@ void callbacks(const char* directory) {
         return player->value(state, alarms);
     };
     require(looks(1, 7) == 3 && looks(0, 7) == 0 && looks(1, 0xabcdef) == 0);
-    require(player->execute(state, {.entry = Entry::Settled, .code = 1, .values = {}},
-                            {.counterpart = 0xabcdef}, heard, emitted) == Outcome::Applied &&
+    require(player->execute(state, {.entry = Entry::Settled, .code = 1, .values = {}}, {}, heard, emitted) ==
+                Outcome::Applied &&
+            player->execute(state, {.entry = Entry::Failed, .code = 1, .values = {}}, {.counterpart = 0xabcdef}, heard,
+                            emitted) == Outcome::Applied &&
             player->value(state, partner) == 0xabcdef && player->value(state, gold) == 15);
 
     // The stall's half: exact, so a write past its till's 100 fails, where an event's would clamp.

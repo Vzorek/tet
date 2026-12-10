@@ -553,7 +553,7 @@ export default definePackage({ classes: [base, player, charger], root: "partial"
 
   // What a rule's record does not hold stays refused, with the reason.
   const problem = async (body: string) => (await read(root(body))).errors.join("\n");
-  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).request(later.start(1000))).precondition(ch);`), /no game time/);
+  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).request(later.start(1000))).precondition(ch);`), /held back/);
   assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).response(elapsed(5000), [])).precondition(ch);`), /no game time/);
   assert.match(await problem(`player.on(told, guards().else(player.state.charge.add(1)));`), /already|one reaction|twice/);
 });

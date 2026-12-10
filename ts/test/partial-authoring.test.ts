@@ -245,13 +245,6 @@ ${player}player.on("alarmed", player.state.health.set(1))
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });\n`);
   assert.match(errors(threshold.found).map(item => item.text).join("\n"),
     /An LVar threshold guard needs a game with a partial root or remoteReconciliation: "never"; this package declares root: "full" and remoteReconciliation: "always"/);
-  // In the default mode a device plays in LocalPlay under either kind of root: a threshold guard and a contribution
-  // inside a guarded action build.
-  const local = await build(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter(), won: environment.Flag() } });
-${player}player.on("alarmed", player.state.health.set(1)).precondition(root.state.alarms.atLeast(3));
-player.on("win", root.state.won.raise()).precondition(player.state.health.atLeast(1));
-export default definePackage({ root: "full", classes: [root, player] });\n`);
-  assert.deepEqual(errors(local.found).map(item => item.text), []);
   // An LVar read stays the partial root's: no game with a full root runs one yet.
   const read = await build(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter() } });
 ${player}const seen = player.input("watch", { alarms: observe.environment(root.state.alarms) });

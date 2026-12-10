@@ -68,15 +68,28 @@ template <class Node> std::uint64_t list(const Node& node) {
 
 /**
  * `share set|add <value> <amount> ...`, the rest of `in`: the organizer's change of shared values, by their number from 0,
- * made at once; answers its number after the invariants it would break (`warn`). Without any, one line per shared
- * value, `TET SHARED <value> <amount>`, and their count.
+ * made at once; answers its number after the invariants it would break (`warn`). `after <number>` first refuses it if
+ * the organizer's last change has another number, so that a change whose answer was lost can be repeated. Without any,
+ * one line per shared value, `TET SHARED <value> <amount>`, and the number of the last change.
  */
 template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, std::uint64_t now) {
     namespace shared = bricks::tet::shared;
+    const auto* run = node.partial();
+    auto* order = run && run->root() ? run->root()->order() : nullptr;
+    const std::uint64_t last = order ? order->counted(shared::organizer) : 0;
     std::vector<shared::Part> parts;
     std::string operation;
 
     while (in >> operation) {
+        if (operation == "after") {
+            std::uint64_t number = 0;
+
+            if (!(in >> number) || number != last)
+                throw std::runtime_error("the organizer's last change is " + std::to_string(last));
+
+            continue;
+        }
+
         unsigned slot = 0;
         std::int32_t amount = 0;
 
@@ -93,14 +106,12 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
         return node.change(parts, now);
     }
 
-    const auto* run = node.partial();
-    auto* order = run && run->root() ? run->root()->order() : nullptr;
-    std::uint64_t count = 0;
+    unsigned slot = 0;
 
     for (const auto& value : order ? order->values() : std::span<const shared::Value>{})
-        printf("TET SHARED %llu %ld\n", count++, static_cast<long>(value.value));
+        printf("TET SHARED %u %ld\n", slot++, static_cast<long>(value.value));
 
-    return count;
+    return last;
 }
 
 } // namespace corrections_console

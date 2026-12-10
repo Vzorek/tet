@@ -97,7 +97,7 @@ player.on("mine", player.state.station.clear())
   .precondition(all(player.state.station.present(), player.state.station.is(self.id) as never));
 const buy = dock.far;
 player.on("buy", transaction({ onPart: "loss" }).move(player.state.coins, dock.state.stock, 1)
-  .request(player.state.station.set(buy.id)).response(dock.state.owner.set(player.id)))
+  .error(player.state.station.set(buy.id)).response(dock.state.owner.set(player.id)))
   .precondition(all(buy, player.state.coins.atLeast(1)));`));
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
@@ -106,7 +106,7 @@ player.on("buy", transaction({ onPart: "loss" }).move(player.state.coins, dock.s
   assert.match(source, /return n\.read\(3\) === 0;/, "absent");
   assert.match(source, /return n\.read\(3\) !== 0 && n\.read\(3\) === n\.self\(\);/, "present and is self");
   assert.match(source, /n\.set\(3, 0\);/, "clear");
-  assert.match(source, /n\.set\(3, n\.counterpart\(\)\);/, "the initiator keeps its neighbor's id once it agrees");
+  assert.match(source, /n\.set\(3, n\.counterpart\(\)\);/, "the initiator keeps the id of a neighbor that did not agree");
   const dockSource = partialGameSource(named(built.games!, "dock"), []);
   assert.match(dockSource, /n\.set\(\d, n\.counterpart\(\)\);/, "the responder keeps its counterpart's id");
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");

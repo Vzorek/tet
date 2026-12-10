@@ -273,15 +273,29 @@ type Reserve = { out: (Expr | undefined)[]; in: (Expr | undefined)[] };
 function reserveVars(game: GameModel, space: Space, state: readonly Expr[]): Reserve {
   const reserve: Reserve = { out: [], in: [] };
   for (const part of game.transactions ?? []) {
-    for (const leg of part.legs) {
-      const kind = leg.gives ? "out" : part.role === "initiator" ? "in" : undefined;
-      if (!kind || reserve[kind][leg.field]) continue;
-      const item = game.fields[leg.field];
+    const hold = (kind: "in" | "out", field: number): void => {
+      if (reserve[kind][field]) return;
+      const item = game.fields[field];
       const min = item.min ?? 0, max = item.max ?? wordMax;
-      const value = space.int(`r${kind}${leg.field}`, 0, max - min, [0, wordMax]);
-      space.domain.push(kind === "out" ? bin("ge", state[leg.field], bin("add", int(min), value))
-        : bin("le", bin("add", state[leg.field], value), int(max)));
-      reserve[kind][leg.field] = value;
+      const value = space.int(`r${kind}${field}`, 0, max - min, [0, wordMax]);
+      space.domain.push(kind === "out" ? bin("ge", state[field], bin("add", int(min), value))
+        : bin("le", bin("add", state[field], value), int(max)));
+      reserve[kind][field] = value;
+    };
+    for (const leg of part.legs) {
+      if (leg.gives) hold("out", leg.field);
+      else if (part.role === "initiator") hold("in", leg.field);
+    }
+    // What a request changes, and a response beside a move that takes from its side.
+    const held = part.role === "initiator" ? part.settled : part.legs.some(leg => leg.gives) ? part.respond : undefined;
+    for (const action of (held ? ruleArms({ predicates: [], ...held }) : []).flatMap(arm => arm.apply)) {
+      const changed = action.kind === "callback" ? game.fields.flatMap((item, index) => item.section === "state" && item.codecKind === "number" &&
+          callbackWrites(game, [action], item.scope) ? [index] : [])
+        : ["add", "addClamped", "subtract", "subtractClamped", "set"].includes(action.kind) ? [action.code - 1] : [];
+      for (const field of changed) {
+        if (!action.kind.startsWith("subtract")) hold("in", field);
+        if (!action.kind.startsWith("add")) hold("out", field);
+      }
     }
   }
   return reserve;

@@ -163,7 +163,7 @@ export function ownComponents(game: GameModel): number[] {
 
 /**
  * The handler entries of a class's parts in transactions, after its events, rules and reactions, by transaction code:
- * the responder's rule (`api.respond`, always), then the initiator's `onSettled` and `onFailed` (`api.settled`,
+ * the responder's rule (`api.respond`, always), then the initiator's request and error (`api.settled`,
  * `api.failed`), when declared. Their captures are the transaction's data; a responder's rule then the physical values
  * it reads.
  */

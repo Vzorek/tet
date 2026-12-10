@@ -237,6 +237,15 @@ class BasicDevice {
         return m_clock;
     }
 
+    /**
+     * @brief Whether a root that lost the clock resumes it about where it stopped, until a device of the run tells a
+     * later time, rather than 7 days on: for games that count events by when they happened
+     * (tet/docs/distribution.md#game-clock).
+     */
+    void resume_clock(bool on) {
+        m_resumes = on;
+    }
+
     bool active() const {
         return running();
     }
@@ -318,6 +327,8 @@ class BasicDevice {
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint64_t s_lost_time_ms = 7ULL * 24 * 3600 * 1000;
+    /// A root that resumed its clock was off for at most this long: a game lasts about 12 hours.
+    static constexpr std::uint64_t s_max_off_ms = 12ULL * 3600 * 1000;
     static constexpr std::uint32_t control_format = 0x35435942;
     std::function<void(std::uint64_t)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
@@ -334,6 +345,9 @@ class BasicDevice {
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
     Trickle m_trickle;
+    bool m_resumes = false;        ///< See `resume_clock`.
+    bool m_provisional = false;    ///< The root resumed its clock and no device has told it a later time yet.
+    std::optional<std::uint64_t> m_behind_ms; ///< When a command that is behind this device's clock was first heard.
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
     bool m_full = false;           ///< The journal refused a control or clock record in this run.
     bool m_push_due = false;       ///< A command not pushed yet.
@@ -434,13 +448,52 @@ class BasicDevice {
         std::uint64_t earliest = 0;
 
         if (m_register.seq != 0) {
-            if (!m_clock._synchronized)
+            if (!m_clock._synchronized) {
                 m_last_alive = earliest_time() + s_save_period_ms;
+                m_provisional = m_resumes;
+            }
 
-            earliest = earliest_time() + s_lost_time_ms;
+            earliest = earliest_time() + (m_resumes ? s_save_period_ms : s_lost_time_ms);
         }
 
         m_clock.define(earliest, local_ms);
+    }
+
+    /// The root resumed its clock and `time`, of a device that went on, is later: moves to it, once, and tells everyone.
+    /// A run that is going is paused in between, so that game time does not count what was skipped.
+    void move_clock(std::uint64_t time, std::uint64_t local_ms) {
+        const auto now = m_clock.now(local_ms);
+
+        if (!m_provisional || m_restarted || time <= now + GameClock::tolerance_ms || time > now + s_max_off_ms)
+            return;
+
+        auto next = m_register;
+
+        if (next.timeline.running()) {
+            // Those two boundaries leave the room a restart needs.
+            if (next.timeline.bytes() + 2 * Timeline::boundary_bytes + Timeline::restart_reserve > Timeline::capacity)
+                return;
+
+            next.timeline.toggle(now);
+            next.timeline.toggle(time);
+        }
+
+        m_provisional = false;
+        m_clock.set(time, local_ms);
+        command(std::move(next), local_ms, m_restart_paused);
+    }
+
+    /// Whether a command of time `time` waits, as it is behind this device's clock: the root may have resumed its own,
+    /// and is to hear this one's first. Only for `s_reference_delay_ms`, then the root is right.
+    bool waits(std::uint64_t time, std::uint64_t local_ms) {
+        if (!m_resumes || m_is_root || !m_clock._synchronized || time == 0 ||
+            time + GameClock::tolerance_ms >= m_clock.now(local_ms))
+            return false;
+
+        if (!m_behind_ms)
+            m_behind_ms = local_ms;
+
+        return local_ms < *m_behind_ms + s_reference_delay_ms;
     }
 
     /// A game never runs on across a restart of the root. The pause takes effect at the boot or, if the
@@ -570,7 +623,14 @@ class BasicDevice {
 
         const bool is_new = received.seq > m_register.seq;
 
+        if (is_new && received.run == m_register.run && waits(packet.time, local_ms)) {
+            m_trickle.inconsistent(local_ms);
+            return Receive::Duplicate;
+        }
+
         if (is_new) {
+            m_behind_ms.reset();
+
             // The members come in their own packet; those of this run are kept.
             if (received.run == m_register.run)
                 received.members = m_register.members;
@@ -587,6 +647,8 @@ class BasicDevice {
         // A new command brings the time along; otherwise a clock is only replaced if there is none.
         if (is_new || !m_clock._synchronized)
             m_clock.set(packet.time, local_ms);
+        else if (received.run == m_register.run)
+            move_clock(packet.time, local_ms);
 
         judge(packet, local_ms);
         return is_new ? Receive::Accepted : Receive::Duplicate;

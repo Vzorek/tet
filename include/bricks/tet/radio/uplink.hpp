@@ -162,8 +162,7 @@ class Uplink final : public Airtime::Source {
         if (!written)
             return std::nullopt;
 
-        if (!m_due_ms)
-            m_sent_ms = now;
+        m_sent_ms = now;
 
         if (m_streaming) {
             m_cursor = written->last + 1;
@@ -202,7 +201,7 @@ class Uplink final : public Airtime::Source {
     std::uint32_t m_cursor = 0; ///< While streaming: the event the next frame starts at.
     bool m_giving_way = false;
     bool m_answered = false;                  ///< An acknowledgment came since the last poll.
-    std::uint64_t m_sent_ms = 0;              ///< When the frame not acknowledged was first sent.
+    std::uint64_t m_sent_ms = 0;              ///< When the frame not acknowledged was last sent.
     std::uint64_t m_rest_until_ms = 0;        ///< While giving way: nothing new before this.
     std::optional<std::uint64_t> m_filling_ms; ///< When the frame to come got its first event,
     std::uint32_t m_filled = 0;               ///< and how far it was looked at.

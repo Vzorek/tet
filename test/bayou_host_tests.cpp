@@ -1141,6 +1141,38 @@ void guest_buys_under_a_partial_root(Field& field) {
     require(outbox.requests().empty());
 }
 
+/// Transactions in two halves within a visit, started by the truck and by the box: both halves, or the starter's error
+/// where the other refuses or its own cannot apply; the box's records replay to the same.
+void visits_in_halves(Field& field) {
+    FakeCard card(1600), empty(1601);
+    const auto cargo = [](const auto& visit) { return +visit.slot.state[0]; };
+    const auto bought = [](const auto& visit) { return +visit.slot.state[9]; };
+    field.settle();
+    require(field.visit(field.a(), empty, "load").journaled && field.visit(field.a(), card, "load").journaled);
+    const auto wares = box(field.a(), 1);
+
+    auto visit = field.visit(field.a(), card, "haggle");
+    require(cargo(visit) == 1 && bought(visit) == 1 && box(field.a(), 1) == wares - 1);
+
+    for (auto served = box(field.a(), 0); served < 3; ++served)
+        require(field.a().input("serve", field._now));
+
+    // The box starts now: a truck with no cargo refuses, as its field would pass its limit.
+    FakeCard bare(1602);
+    visit = field.visit(field.a(), bare, "inspect");
+    require(cargo(visit) == 0 && box(field.a(), 1) == wares - 1 && box(field.a(), 0) == 4);
+    visit = field.visit(field.a(), empty, "inspect");
+    require(cargo(visit) == 1 && box(field.a(), 1) == wares - 2 && box(field.a(), 0) == 4);
+
+    // Both: the box takes the last cargo, so the truck's request cannot apply and it does nothing.
+    visit = field.visit(field.a(), card, "haggle");
+    require(visit.event_refused && cargo(visit) == 0 && bought(visit) == 1 && box(field.a(), 1) == wares - 3);
+
+    field.settle();
+    field.reboot_a();
+    require(box(field.a(), 1) == wares - 3 && box(field.a(), 0) == 4);
+}
+
 /// A box with no ware left refuses a truck's purchase: the event still applies, the card gains no ware, and the box
 /// reports its part refused.
 void refused_purchase(Field& field) {
@@ -1157,6 +1189,12 @@ void refused_purchase(Field& field) {
     require(visit.journaled && !visit.event_refused && visit.slot.state[9] == bought && box(field.a(), 1) == 0);
     const auto report = Report::decode(field.a().partial()->outbox().requests().back().data);
     require(report && report->ending == tet::partial::Ending::Refused && report->visit);
+
+    const auto inspections = visit.slot.state[5];
+    FakeCard laden(1701);
+    require(field.visit(field.a(), laden, "load").journaled);
+    const auto haggled = field.visit(field.a(), laden, "haggle");
+    require(haggled.slot.state[0] == 2 && haggled.slot.state[5] == inspections + 1 && haggled.slot.state[9] == 0);
 }
 
 /**
@@ -1421,6 +1459,7 @@ int main(int argc, char** argv) {
     guest_requests_under_a_partial_root(field);
     guest_buys_under_a_partial_root(field);
     host_requests_first_after_a_cut(field);
+    visits_in_halves(field);
     refused_purchase(field);
     std::cout << "guest cards, their hosts' records and the root's views passed\n";
 }

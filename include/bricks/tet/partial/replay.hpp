@@ -146,29 +146,29 @@ class Replay {
     }
 
     /**
-     * What a part's ending does to `state` from its report alone, live and in replay: the side's
-     * giving legs leave its fields when it settled, in loss mode when it gave up or was abandoned, and on an initiator
-     * also when the responder answered abandoned; a refused part keeps them, and so does a doubling part given up, or a
-     * doubling responder's abandoned. An initiator that settled adds the responder's legs. Returns the initiator's
-     * `onSettled` or `onFailed` action, if the class has one.
-     * @throws std::runtime_error If the class takes no such side.
+     * Of the `changes` that `side` of a transaction held back, those that its part makes when it ends with `ending`.
+     * An initiator: all when it settled; when it gave up or was abandoned in loss mode, or the
+     * responder answered abandoned, what leaves it; else none. A responder that accepted: all, but what leaves it stays
+     * when a doubling part did not settle.
      */
-    static std::optional<Game::Call> settle(const Game& game, State& state, const Report& report,
-                                            Game::RecordBytes values) {
-        const auto* legs = game.transaction(report.transaction, report.role);
+    static Changes made(const Side& side, const Changes& changes, Ending ending) {
+        if (ending == Ending::Settled)
+            return changes;
 
-        if (!legs)
-            throw std::runtime_error("a transaction this class does not take");
+        if (ending == Ending::Refused)
+            return {};
 
-        const auto initiator = report.role == bayou::TransactionRole::Initiator;
-        const auto doubling = legs->mode == bayou::TransactionMode::Doubling;
-        const auto keeps = report.ending == Ending::Refused || (report.ending != Ending::Settled && doubling &&
-                                                                (report.ending == Ending::GivenUp || !initiator));
-        move(game, state, *legs, report.data, !keeps, initiator && report.ending == Ending::Settled);
+        const auto doubling = side.mode == bayou::TransactionMode::Doubling;
 
-        const auto entry = report.ending == Ending::Settled ? Game::Entry::Settled : Game::Entry::Failed;
-        const auto data = std::span(report.data).first(legs->data_bytes());
-        return initiator ? game.outcome(entry, report.transaction, data, values) : std::nullopt;
+        if (side.role == bayou::TransactionRole::Responder)
+            return doubling ? changes.only(false) : changes;
+
+        return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
+    }
+
+    /// Whether `side` holds its part back until it ends: an initiator, and a responder that gives.
+    static bool holds(const Side& side) {
+        return side.role == bayou::TransactionRole::Initiator || side.gives();
     }
 
     /// Whether going from `before` to `after` changed a global field.
@@ -277,9 +277,9 @@ class Replay {
     }
 
     /**
-     * An `R` record of type 0, a part's ending: a responder's part that accepted first takes the initiator's legs and
-     * runs its rule's action, if it applied live, on the data and then the physical values the record holds after the
-     * report; then the side's legs, then the initiator's action if it applied live.
+     * An `R` record of type 0, a part's ending: the changes it holds; or, of a responder that held nothing back and
+     * accepted, the initiator's legs and its rule's action, if it applied live, on the data and then the physical values
+     * the record holds. Then an initiator's `error` if it applied live.
      */
     void ending(Played& played, const Outbox::Request& request) const {
         if (request.type != Report::type)
@@ -291,15 +291,22 @@ class Replay {
         if (!report)
             throw std::runtime_error("a malformed transaction ending");
 
-        auto moved = played.state;
-        const auto* legs = m_game.transaction(report->transaction, report->role);
+        const auto* side = m_game.transaction(report->transaction, report->role);
 
-        if (legs && report->role == bayou::TransactionRole::Responder && report->ending != Ending::Refused) {
-            move(m_game, moved, *legs, report->data, false, true);
+        if (!side)
+            throw std::runtime_error("a transaction this class does not take");
+
+        auto moved = played.state;
+        const auto rest = data.subspan(Report::bytes);
+
+        if (holds(*side)) {
+            Changes::decode(m_game, rest).apply(m_game, moved);
+        } else if (report->ending != Ending::Refused) {
+            move(m_game, moved, *side, report->data, false, true);
 
             if (report->acted) {
-                std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + legs->data_bytes());
-                values.insert(values.end(), data.begin() + Report::bytes, data.end());
+                std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + side->data_bytes());
+                values.insert(values.end(), rest.begin(), rest.end());
                 const auto call = m_game.respond(report->transaction, values, m_values);
 
                 if (!call)
@@ -309,10 +316,15 @@ class Replay {
             }
         }
 
-        const auto call = settle(m_game, moved, *report, m_values);
+        if (report->role == bayou::TransactionRole::Initiator && report->ending != Ending::Settled && report->acted) {
+            const auto call = m_game.outcome(Game::Entry::Failed, report->transaction,
+                                             std::span(report->data).first(side->data_bytes()), m_values);
 
-        if (call && report->acted)
+            if (!call)
+                throw std::runtime_error("a device's failed transaction no longer applies");
+
             run(played, moved, *call, Game::Phases::Both, report->counterpart);
+        }
 
         number(played, moved);
     }

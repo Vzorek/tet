@@ -270,7 +270,7 @@ void counted(const Package& package) {
 
     // Until the root answers again, its values are the last saved, and what it has not counted is on top.
     {
-        Altar altar(package, flash, false, 2);
+        Altar altar(package, flash, false, 1);
         require(altar.hp() == 600 && !altar.play.shared()->write(own, 2) && altar.play.shared()->write(own, 3), "a restart");
         require(altar.hit(5) == R::Applied && *altar.play.shared()->write(own, 5) == change(own, 5, 40, -100), "goes on");
         altar.play.take({.number = 1, .values = {{.value = 900}}, .counters = {{own, 1}}}, 0);
@@ -362,6 +362,73 @@ void long_run(const Package& package) {
     require(altar.play.shared()->heard(own) == many + 1, "with the next number");
 }
 
+/// A run much longer than the journal in which nothing shared happens any more.
+void quiet_run(const Package& package) {
+    constexpr std::uint32_t many = 2000;
+    esp_partition_t flash(8 * 4096);
+    {
+        Altar altar(package, flash, true);
+
+        for (std::uint16_t i = 1; i <= 2; ++i) {
+            require(altar.hit(i) == R::Applied, "a hit");
+            altar.play.take({.number = i, .values = {{.value = 1000 - 100 * i}}, .counters = {{own, i}, {other, 7}}}, 1000u * i);
+        }
+
+        for (std::uint32_t i = 1; i <= many; ++i) {
+            require(altar.play.correct({.device = own, .number = i, .pause = 1}) == R::Applied, "a record");
+            tet::AckFrame frame{.run = 5};
+            frame.add({.owner = own, .sequence = 2 + i});
+            Bytes ack(tet::frame_bytes);
+            ack.resize(*frame.write(ack));
+            altar.uplink.receive(ack);
+        }
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.play.number() == 2 && altar.hp() == 800 && altar.play.answer(0).counted(other) == 7,
+            "a restart has the last answer");
+    bool goes = true;
+    altar.journal.records([&](const auto& entry, std::span<const std::uint8_t> bytes, std::size_t) {
+        if (bytes[0] == 'A')
+            goes = altar.uplink.discardable(entry, bytes);
+
+        return true;
+    });
+    require(!goes, "which is not overwritten");
+    require(altar.hit(3) == R::Applied && altar.play.shared()->heard(own) == 3, "and goes on");
+}
+
+/// Power lost between an event and its write, which follows on one the saved answer does not tell of.
+void numbered(const Package& package) {
+    bool cut = false;
+
+    for (int writes = 0; writes < 12; ++writes) {
+        esp_partition_t flash(16 * 4096);
+        {
+            Altar altar(package, flash, true);
+            altar.play.take({.number = 1, .values = {{.value = 900}}, .counters = {{own, 1}}}, 0);
+            altar.play.take({.number = 2, .values = {{.value = 700}}, .counters = {{own, 3}}}, 1);
+            flash.writes_until_failure = writes;
+
+            try {
+                altar.hit(100);
+            } catch (const std::exception&) {
+            }
+
+            flash.writes_until_failure = -1;
+
+            if (altar.kinds() != Bytes{'A', 'E'})
+                continue;
+        }
+
+        cut = true;
+        Altar altar(package, flash, false);
+        require(altar.play.shared()->heard(own) == 4 && altar.play.shared()->write(own, 4), "the fourth is the fourth");
+    }
+
+    require(cut, "power was lost there");
+}
+
 /// A device adapter's `input` sees the value as the device shows it.
 void input_reads(const Package& gated) {
     esp_partition_t flash(32 * 4096);
@@ -408,6 +475,8 @@ int main(int argc, char** argv) {
     counted_unheard(package);
     combined(package);
     long_run(package);
+    quiet_run(package);
+    numbered(package);
     input_reads(gated);
     std::cout << "writes to shared values passed\n";
 }

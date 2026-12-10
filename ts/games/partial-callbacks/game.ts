@@ -56,11 +56,12 @@ player.on(player.input("arm", points), run(({ inputs, api }) => {
   else api.timers.alarm.cancel();
 }));
 player.on(player.timer("alarm"), run(({ local }) => { local.alarms += 1; }));
-// A transaction whose halves are callbacks: the player's condition, what it notes once the stall agrees, and the stall's
+// A transaction whose halves are callbacks: the player's condition, what it pays once the stall agrees, who it was that did not, and the stall's
 // rule, which takes the price itself.
 player.on("buy", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
-  .request(run(({ local, params }) => local.gold > params.spare), run(({ local, api }) => { local.gold -= 5; local.partner = api.counterpart; }))
-  .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local }) => { local.till += 5; })))
+  .request(run(({ local, params }) => local.gold > params.spare), run(({ local }) => { local.gold -= 5; }))
+  .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local }) => { local.till += 5; }))
+  .error(run(({ local, api }) => { local.partner = api.counterpart; })))
   .precondition(all(stand, player.state.gold.atLeast(5)));
 // What the neighbor advertises, the device's own id and the event's game time.
 player.on("look", run(({ local, neighbor, api }) => {

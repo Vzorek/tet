@@ -284,14 +284,14 @@ export interface TransactionOptions {
  * (tet/docs/neighborhood-interactions.md#transactions): an action of a device's event or tick, or an arm of one, once each.
  * A half is an action, or a condition and an action; what it leaves out always holds.
  *
- * The other rules may read this one's inputs, and the response this class's number fields, as they were when it
- * started: they travel with the offer, at most four numbers.
+ * The response and the error may read what the neighbor advertised, and the response this class's number fields, as
+ * they were when it started: they travel with the offer, at most four numbers.
  */
 export interface Transaction extends Action {
   /**
-   * This device's half. Its condition is one more of the rule's, or of the arm's. A `local.number` field it adds to or
-   * subtracts from is reserved at once (a write past the field's limit refuses the rule) and changes once the other
-   * side agrees; the rest, a JS callback included, is tried at once and runs then.
+   * This device's half. Its condition is one more of the rule's, or of the arm's. The action runs once, when
+   * it starts (a write past a field's limit refuses the rule), but what it changed is held back, reserved and unshown,
+   * until the other side agrees. So it changes amounts: numbers and counters.
    */
   request(action: Handler): Transaction;
   request(condition: Guard, action: Handler): Transaction;

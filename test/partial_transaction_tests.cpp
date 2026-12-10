@@ -71,8 +71,8 @@ constexpr std::uint32_t give_up_ms = 20'000;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 1, Trader = 2;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip };
-constexpr std::uint8_t sell = 1, swap = 2, tip = 3, vend = 4, ward = 5; // Coded in the order the rules are read, by name.
+enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip, Wealth };
+constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x20006;
 
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
@@ -1182,8 +1182,7 @@ void torn_records(const Loader& load) {
     }
 }
 
-/// Two packs at one charger are two transactions; a pack's second sale with the same charger waits for the first;
-/// each reserves its points and room for its charge, so a third finds no room for its charge.
+/// Two packs at one charger are two transactions; a pack has one open sale with a charger, and after it another.
 void neighbors(const Loader& load) {
     World world(load);
     auto& a = world.add(Pack, 10, 0);
@@ -1192,22 +1191,14 @@ void neighbors(const Loader& load) {
     world.start();
     world.run(2000);
 
-    require(a[Charge] + 200 <= 360 && a[Charge] + 300 > 360, "a has room for two sales' charge, not three");
     require(world.press(a) == Play::Result::Applied && world.press(b) == Play::Result::Applied, "both buy");
+    require(world.press(a) == Play::Result::Refused, "a has a sale open with the charger");
+    require(a.escrows(sale, Role::Initiator) == 1 && a[Points] == 30 && a.out(Points) == 10 && a.in(Charge) == 100,
+            "which reserves 10 points and room for 100 charge");
+    require(world.until([&] { return a.escrows(sale, Role::Initiator) == 0; }), "it settles");
     require(world.press(a) == Play::Result::Applied, "a buys once more");
-    require(a.escrows(sale, Role::Initiator) == 2 && a[Points] == 30 && a.out(Points) == 20 && a.in(Charge) == 200,
-            "two sales of a reserve 20 points and room for 200 charge");
-    require(world.press(a) == Play::Result::Refused, "its guard holds, but no room is left for a third sale's charge");
-
-    const auto& first = a.play->transactions().escrows()[0];
-    const auto& second = a.play->transactions().escrows()[1];
-    require(a.play->transactions().first_with(first) && !a.play->transactions().first_with(second),
-            "only a's oldest sale with the charger is offered");
-    require(world.until([&] {
-                return charger[Till] == 30 && charger.escrows(sale, Role::Responder) == 0 &&
-                       a.escrows(sale, Role::Initiator) == 0;
-            }),
-            "three sales close, a's in order");
+    require(world.until([&] { return charger[Till] == 30 && charger.escrows(sale, Role::Responder) == 0; }),
+            "three sales close");
 
     require(a[Points] == 10 && a.out(Points) == 0 && a.in(Charge) == 0, "a's points went, its room filled");
     require(world.reported(sale, Role::Initiator, Ending::Abandoned) == 0, "the room was reserved: none abandoned");
@@ -1935,9 +1926,15 @@ void crash_table(const Loader& load) {
             b.press(b.stall, "use", 10);
             b.press(b.trader, event);
             settle(b);
-            require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader[Refusals] == 1 && b.stall[StallCoins] == 0 &&
-                        b.stall[StallGoods] == 0,
-                    "a write past a limit refuses: the error, no half");
+
+            for (const auto again : {false, true}) {
+                if (again)
+                    b.world.restart(b.trader);
+
+                require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader[Refusals] == 1 &&
+                            b.stall[StallCoins] == 0 && b.stall[StallGoods] == 0,
+                        "a write past a limit refuses: the error, no half; replayed alike");
+            }
         }
         { // They part before the stall hears it: no answer.
             Barter b(load);
@@ -1987,6 +1984,10 @@ void crash_table(const Loader& load) {
             require(once ? holds(b.trader, b.stall, 8, 1, 0, 2)
                          : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? 1 : 0, 2),
                     "parting ends it by its mode; a dead trader forgets it; the stall's record answers the offer again");
+            b.world.restart(b.trader);
+            require(once ? holds(b.trader, b.stall, 8, 1, 0, 2)
+                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? 1 : 0, 2),
+                    "replayed alike, the error too");
         }
         { // Either dies once both saved.
             Barter b(load);
@@ -2006,6 +2007,69 @@ void crash_table(const Loader& load) {
     b.press(b.trader, "zap");
     require(b.trader[Coins] == 5, "nothing shown");
     require(b.world.until([&] { return b.trader[Coins] == 20; }), "once the stall agrees");
+    b.world.restart(b.trader);
+    require(b.trader[Coins] == 20, "and after a reboot");
+}
+
+/// A request changes the trader by what it did at the start, whatever it is made of, and nothing can take that away
+/// meanwhile; so does the stall's half beside a move that takes from it.
+void held_back(const Loader& load) {
+    const auto idle = [](Barter& b) {
+        b.world.run(2 * give_up_ms);
+        require(b.trader.play->reserved() == Play::Reserve{} && b.stall.play->reserved() == Play::Reserve{},
+                "every part ended");
+    };
+    {
+        Barter b(load);
+        b.press(b.trader, "pay");
+        b.press(b.trader, "clip");
+        b.press(b.trader, "coax");
+        require(b.trader[Coins] == 10 && b.trader[Wealth] == 10 && b.trader[Goods] == 0, "nothing shown");
+        require(b.trader.out(Coins) == 10 && b.trader.out(Wealth) == 5 && b.trader.in(Goods) == 1, "all reserved");
+        require(b.world.press(b.trader, "spend") == Play::Result::Refused, "its own rules cannot spend it");
+        require(b.world.press(b.trader, "vend") == Play::Result::Refused, "nor another transaction");
+        idle(b);
+
+        for (const auto again : {false, true}) {
+            if (again)
+                b.world.restart(b.trader);
+
+            require(b.trader[Coins] == 0 && b.trader[Wealth] == 5 && b.trader[Goods] == 1 && b.stall[Made] == 15,
+                    "each paid once and whole; replayed alike");
+        }
+    }
+    { // A clamped change is what it took at the start, though the field grows meanwhile.
+        Barter b(load);
+        b.press(b.trader, "spend", 7);
+        b.press(b.trader, "clip");
+        b.press(b.trader, "earn", 2);
+        require(b.trader[Coins] == 5 && b.trader.out(Coins) == 3, "3 of 5 were there to take");
+        idle(b);
+        require(b.trader[Coins] == 2, "so 3 go");
+    }
+
+    for (const auto reboots : {false, true}) {
+        Barter b(load);
+        b.world.drop = [](const Device&, std::uint8_t tag, Kind kind) {
+            return tag == partial::AnswerFrame::tag && kind == Kind::Confirm;
+        };
+        b.press(b.trader, "mix");
+        require(b.world.until([&] { return b.stall.escrows(mix, Role::Responder) == 1; }), "the stall accepts");
+        require(b.stall[StallGoods] == 10 && b.stall.out(StallGoods) == 5 && b.stall.out(StallGems) == 1,
+                "its half and the move are held back");
+        b.press(b.stall, "use", 5);
+        require(b.world.press(b.stall, "use") == Play::Result::Refused, "and not its to use");
+
+        if (reboots)
+            b.world.restart(b.stall);
+
+        b.world.drop = nullptr;
+        idle(b);
+        require(b.trader[Goods] == 5 && b.trader[Gems] == 1 && b.stall[StallGoods] == 0 && b.stall[StallGems] == 4,
+                "both halves and the move, also from the held mark of a stall that rebooted");
+        b.world.restart(b.stall);
+        require(b.stall[StallGoods] == 0 && b.stall[StallGems] == 4, "replayed alike");
+    }
 }
 
 } // namespace
@@ -2070,6 +2134,7 @@ int main(int argc, char** argv) {
     data_word_over_radio(barter);
     confirm_lost_both_ways(barter);
     crash_table(barter);
+    held_back(barter);
 
     const auto seeds = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 20;
     const auto started = std::chrono::steady_clock::now();

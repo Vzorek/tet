@@ -2,6 +2,7 @@
 
 #include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/game/types.hpp"
+#include "bricks/tet/hardware.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/package.hpp"
 #include "bricks/tet/partial/frames.hpp"
@@ -19,6 +20,135 @@ namespace bricks::tet::partial {
 /// refused, given up (also when its escrow slot was taken by a newer one, or the responder said stale), or abandoned
 /// (an initiator that answered an accept with abandoned, a responder told so).
 enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abandoned = 3 };
+
+/**
+ * @brief What one side of a transaction changes in its own state once the other agrees: for each number or counter, by
+ * `Game::value`'s index, the units that leave it (`gives`) or arrive in it. Its legs and its rule's action together, held
+ * back as differences, so that what the device does meanwhile keeps its effect
+ * (tet/docs/neighborhood-interactions.md#reservations).
+ */
+class Changes {
+  public:
+    static constexpr std::size_t capacity = bayou::device_limits::transaction_changes;
+    static constexpr std::size_t change_bytes = 6;
+    static constexpr std::size_t max_bytes = capacity * change_bytes;
+
+    struct Change {
+        std::uint8_t value = 0;
+        bool gives = false;
+        Packed<std::uint32_t> units = 0;
+    };
+
+    std::span<const Change> list() const {
+        return std::span(m_changes).first(m_count);
+    }
+
+    /// Adds a change. @throws HardError If there are `capacity` already.
+    void add(const Change& change) {
+        if (m_count == capacity)
+            throw HardError(Error::Logic, "a transaction changes too many values of one side");
+
+        m_changes[m_count++] = change;
+    }
+
+    /**
+     * What turns `before` into `after`, two states of `game`.
+     * @throws HardError If that is no sum of differences: a device id, a list, a Flag or a Max changed.
+     */
+    template <class Game>
+    static Changes between(const Game& game, const typename Game::State& before, const typename Game::State& after) {
+        Changes out;
+
+        for (std::size_t i = 0; i < game.field_count() + game.component_count(); ++i) {
+            const auto from = game.value(before, i), to = game.value(after, i);
+
+            if (from == to)
+                continue;
+
+            const auto counts = i < game.field_count() || counter(game.component(i - game.field_count()).kind);
+
+            if (!counts || game.placement(i).width > 4)
+                throw HardError(Error::Logic, "a transaction holds back a change that is no number's");
+
+            out.add({.value = static_cast<std::uint8_t>(i),
+                     .gives = to < from,
+                     .units = static_cast<std::uint32_t>(to < from ? from - to : to - from)});
+        }
+
+        auto made = before;
+        out.apply(game, made);
+
+        if (made != after)
+            throw HardError(Error::Logic, "a transaction holds back a change that is no number's");
+
+        return out;
+    }
+
+    /// Makes the changes in `state`. Nothing is clamped on the device, which reserved them; a should view may have
+    /// diverged.
+    template <class Game> void apply(const Game& game, typename Game::State& state) const {
+        for (const auto& change : list()) {
+            const auto field = change.value < game.field_count();
+            const std::uint64_t min = field ? game.field(change.value).min : 0;
+            const std::uint64_t max = field ? game.field(change.value).max : 0xffffffffu;
+            const auto at = game.value(state, change.value);
+            game.assign(state, change.value, change.gives ? (at >= min + change.units ? at - change.units : min)
+                                                          : std::min<std::uint64_t>(at + change.units, max));
+        }
+    }
+
+    /// Those that leave a value, or those that arrive.
+    Changes only(bool gives) const {
+        Changes out;
+
+        for (const auto& change : list()) {
+            if (change.gives == gives)
+                out.add(change);
+        }
+
+        return out;
+    }
+
+    std::vector<std::uint8_t> encode() const {
+        std::vector<std::uint8_t> out(m_count * change_bytes);
+        bayou::detail::PacketWriter writer(out);
+
+        for (const auto& change : list()) {
+            writer.byte(change.value);
+            writer.byte(change.gives);
+            writer.value(std::uint32_t{change.units}, 4);
+        }
+
+        return out;
+    }
+
+    /// @throws std::runtime_error If `bytes` are not a list of changes to values of `game`.
+    template <class Game> static Changes decode(const Game& game, std::span<const std::uint8_t> bytes) {
+        Changes out;
+        bayou::detail::PacketReader reader(bytes);
+
+        while (reader.remaining() > 0) {
+            std::uint8_t value = 0, gives = 0;
+            std::uint32_t units = 0;
+
+            if (!reader.byte(value) || !reader.byte(gives) || !reader.value(units, 4) || gives > 1 ||
+                value >= game.field_count() + game.component_count())
+                throw std::runtime_error("malformed changes of a transaction");
+
+            out.add({.value = value, .gives = gives != 0, .units = units});
+        }
+
+        return out;
+    }
+
+  private:
+    std::uint8_t m_count = 0;
+    std::array<Change, capacity> m_changes{};
+
+    static bool counter(bayou::LvarKind kind) {
+        return kind == bayou::LvarKind::Counter || kind == bayou::LvarKind::Keyed;
+    }
+};
 
 /**
  * @brief The transaction state of one device in a game with a partial root: its escrows, the transactions it closed
@@ -45,10 +175,10 @@ class Transactions {
     static constexpr std::uint32_t last_backoff_ms = 8000;
 
     /**
-     * One open transaction: what this side reserves in its own state until the other side confirms, its giving legs
-     * and room for its receiving legs. Its legs come from its type; an initiator that gives nothing still has an entry
-     * while it waits. Ids and the wider numbers are `Packed`, so an entry takes 52 B, not 72. The only record of what
-     * it reserves: `LocalPlay::reserved` adds them up.
+     * One open transaction, with the `changes` this side holds back until the other side answers: what they take is
+     * reserved in its own state, and room for what they add. An initiator that changes nothing still has an entry while
+     * it waits. Ids and the wider numbers are `Packed`, to save RAM. The only record of what it reserves:
+     * `LocalPlay::reserved` adds them up.
      */
     struct Escrow {
         std::uint8_t type = 0;
@@ -59,6 +189,7 @@ class Transactions {
         Packed<std::uint32_t> deadline = 0; ///< This side's game time to give up; an initiator's is also its offer's.
         std::uint8_t data_bytes = 0;
         std::array<std::uint8_t, bayou::device_limits::transaction_data_bytes> data{}; ///< At their widths.
+        Changes changes{};
         Packed<std::uint64_t> next_ms = 0; ///< RAM: when to send its offer or accept next.
         std::uint32_t backoff_ms = 0;      ///< RAM: the wait after that send.
 
@@ -88,7 +219,7 @@ class Transactions {
         bool operator==(const Resolved&) const = default;
     };
 
-    static_assert(sizeof(Escrow) == 52 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
+    static_assert(sizeof(Escrow) == 100 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
 
     /// RAM of the tables for `initiators` entries in the responder table, as the device type's budget counts it.
     static constexpr std::size_t bytes(std::size_t initiators) {
@@ -294,11 +425,10 @@ class Transactions {
  *
  * Self-contained, so that replay ends the part without an escrow: the transaction type, the side's
  * role and ending, the transaction's sequence, the counterpart (for a responder, the initiator) and the transaction's
- * data, and whether the side's action applied: an initiator's `onSettled` or `onFailed`, a responder's rule (live, one
- * that breaks a bound or eats into a reservation is skipped, and replay has no reservations to tell). A responder's
- * part is this one record: unless refused it takes the initiator's
- * legs and runs the rule's action before its own legs move, and its journal record holds after the report the
- * physical values that action read; the outbox takes the report alone. The initiator's id is the sender's or the
+ * data, and whether the side's action applied: an initiator's `error`, a responder's `response` (live, one
+ * that breaks a bound or eats into a reservation is skipped, and replay has no reservations to tell). In the journal
+ * there follows what the part changes: the `Changes` this side held back, or for a responder that holds nothing the
+ * physical values its action read, as replay runs it again; the outbox takes the report alone. The initiator's id is the sender's or the
  * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b2 the `Ending`, b3
  * acted, b4 within a visit: tet/docs/guests.md#transactions-within-a-visit); the u32 sequence; the counterpart's 6-byte
  * id; the data at their widths, zeros to 16 bytes. See tet/docs/neighborhood-interactions.md#reports-to-the-root.

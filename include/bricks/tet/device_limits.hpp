@@ -55,6 +55,8 @@ inline constexpr std::size_t neighbor_bytes = 26;
 
 /// Legs of one transaction, each moving an amount from a field of one side to a field of the other.
 inline constexpr std::size_t transaction_legs = 4;
+/// Values of one side that a transaction holds back changes of, its legs' fields included.
+inline constexpr std::size_t transaction_changes = 8;
 /// Data values one transaction carries from its initiator to its responder, and their bytes at most, four each.
 inline constexpr std::size_t transaction_data = 4;
 inline constexpr std::size_t transaction_data_bytes = 4 * transaction_data;
@@ -68,7 +70,7 @@ inline constexpr std::size_t escrows = 4;
 /// tet/docs/neighborhood-interactions.md#limits-1.
 inline constexpr std::size_t transaction_bytes = 2048;
 /// The fixed part of the transaction tables, and one responder table entry (`partial::Transactions`).
-inline constexpr std::size_t transaction_table_bytes = 508;
+inline constexpr std::size_t transaction_table_bytes = 700;
 inline constexpr std::size_t initiator_bytes = 15;
 
 } // namespace bricks::tet::bayou::device_limits

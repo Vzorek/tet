@@ -1,10 +1,10 @@
-barter warning GAME1019 ts/games/barter/game.ts:86:62 Class trader's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+barter warning GAME1019 ts/games/barter/game.ts:95:16 Class trader's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 barter/class-1.js 6db35153c7b4eb11a3645418d94995e8f76dfddbb7716d61df9964680d3056ed
-barter/class-2.js 12a375ef3a818e1fb5eb124136060bd3382e0e9ffad94dd720327663715fbc95
-barter/class-3.js 98711f0065543576d68c18dc0755e3a824dd12abc90c4c57bad1d58de0e2f05b
+barter/class-2.js 7600ddbcd5b383092338d566bfef2653af4b2bf29b1e5eac0b32f555dee1f36e
+barter/class-3.js 58550fb5c05272158c27a47ef0926e29e68b147e95e4f58f949a3a59ee0a8f40
 barter/adapter-stall-generic.js 47d171ef0c05d4a61995e8bd909b4a15315b3ba204f59c30aa879857cf06bb80
-barter/adapter-trader-generic.js a4efcb9b2f3d009c91ae59b5464cfd9303ad856ec4e471e7c1c1df015ca36d97
-barter/package.bin e21cbe4c89f17b9b84ad457c063deafdf9c824e51ede78f153c25fac8c19fa6c
+barter/adapter-trader-generic.js eaabef82e433d5099bdde60f6e475a50041af960cfd32e75afadee2a83a02569
+barter/package.bin 25c8d61cfd82c8c6565e64a61f4fadfcea147b2b9b35666e5b665892597f3cfd
 callbacks warning GAME1003 ts/games/callbacks/game.ts:28:17 buy -> buyDependency: Precondition stability is unverified. A JS callback guard is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:35:45 bonus -> bonusDependency: Precondition stability is unverified. A JS callback is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:41:47 broken -> brokenDependency: Precondition stability is unverified. A JS callback is not verified
@@ -29,13 +29,13 @@ card-trucks-always/adapter-office-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad12
 card-trucks-always/adapter-box-reader.js 053ce0188f2926531331e5022fa130465e3f7582d5ba4244eb447bfd847089eb
 card-trucks-always/adapter-truck-reader.js c844b45b39e04b1dfe44d00fdeb9692706d90ec48d61fc5c17590783a0799f4c
 card-trucks-always/package.bin 22f7a0ef538a378640b878ccb2f184136b8f516120c58c2f4c9cef642d94f891
-card-trucks-partial message GAME1022 ts/games/card-trucks-partial/game.ts:29:25 Guest class "truck" is hosted by "box".
-card-trucks-partial/class-1.js 7365aaee1c1301b2c0c339c93de99c81ad367115d5ec721d0f05ab8b9802e77e
+card-trucks-partial message GAME1022 ts/games/card-trucks-partial/game.ts:30:25 Guest class "truck" is hosted by "box".
+card-trucks-partial/class-1.js e4e5c527e4d71a275d75fe3199cb3feb2c871c0875680faa7c3e6bf295c1ad53
 card-trucks-partial/class-2.js a3405c8d8a94ce17d5f1bd2248c7d26a864375d0c952d6de6beefa13af3e9e46
-card-trucks-partial/class-3.js f9e845b1bc5a6b348bce357620318436f5b2f9c8bda3b3f1205d7bf2b3bafcc0
-card-trucks-partial/adapter-box-reader.js 9f4a571ac790d815ab4c943b968b9c806f14ebf7a7aa8bee14b17c3895d2dd5a
-card-trucks-partial/adapter-truck-reader.js 6e4a4d894d5738d29b336b3c5541dd420a7f38b9fcfa7f7e335bde17c0722707
-card-trucks-partial/package.bin 7eaf74390a6a1ff8538b0d83f40c498e2c7868d9cf8b42eeaf1f9fe1f27f9cb6
+card-trucks-partial/class-3.js 50295a5980075010443dcb11d41989e2adb3fb87b259bf66a1f41ece8d33014d
+card-trucks-partial/adapter-box-reader.js cc21abb68c1b95bdcd7bade9e0474b4dbe18982966a632d46574e9713246bb1b
+card-trucks-partial/adapter-truck-reader.js 4808cf7784b4f1936cf88c842bd872f6c3471eecec03117d895134fabbf79c32
+card-trucks-partial/package.bin 65f512ba57dc1c4cdc8f063021e07f1d6bcb6f64c8abfbce89d23353599cb402
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:12:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:33:25 Guest class "truck" is hosted by "box".
 card-trucks warning GAME1015 ts/games/card-trucks/game.ts:12:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:14] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
@@ -135,12 +135,12 @@ partial-bench/package.bin 53821d143b6e406f47b333225ebaaaccf7c868667546fc7db459f7
 partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:12:1 The timeline holds at least 170 timeline events of the widest type, "announce" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:12:1 Timeline event "announce" may be pushed an unbounded number of times in one run (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:15:21 Class base's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:58:38 Class player's JS callbacks (9) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:58:38 Class player's JS callbacks (10) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:63:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks/class-1.js d98fe3b82f5d90c8fadb42f1b01a7d492cd71cede6536d9e2b60aabaf6ea4eb4
-partial-callbacks/class-2.js 15375ce6481f62ac7be8cf0117bde5d9ac7df650ed2ac27ff45fd1b35c6749e2
+partial-callbacks/class-2.js 7ff49eaa69ba34c2ae6d0300b133003a6ccaf4175db76aaca13c1fcadd966fa9
 partial-callbacks/class-3.js 8328367a9cf7fd3cb8e16bdb4ea913b94d533b621daade2ca209f8c85a07ea8d
-partial-callbacks/package.bin f3412a41b6849d1ed9f9c7fb5ddd61473a7449f6fb9af734951565164f20e604
+partial-callbacks/package.bin 1851293cecc88ee1356384f200021fff5a1f62cdef55bcfd1d3b97c5e43c72f7
 partial-counter message GAME1010 ts/games/partial-counter/game.ts:8:1 This package is a game with a partial root: every construct is allowed under a partial root.
 partial-counter/class-1.js 9fe3e55c5adefb1ada0fd7b40b623fad90107120855e67f7a3f98e40f0a0e874
 partial-counter/adapter-player-generic.js 4a11c5b16d455495a4213aec3b2f747afc09637b3dfe030ecbbd8239ec614ab5

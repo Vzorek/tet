@@ -121,7 +121,7 @@ a.onEnter(a.near.where(a.state.open.atLeast(1)), (self, other) => guards().when(
 a.every(seconds(2), v.sum.add(a.near.max(a.state.open))).precondition(all(v.hp.atLeast(a.near.count()), a.state.n.atLeast(1)));
 a.on("pick", match(a.state.n).when(1, v.sum.add(1)).when(2, v.sum.add(2))).precondition(v.hp.atLeast(5));`);
   assert.deepEqual(errors, []);
-  // The write names its event by code, an arm's its own, whose guard holds the rule's precondition too.
+  // An arm is an event of its own code, whose guard holds the rule's precondition and the arm's test.
   for (const value of [1, 2]) {
     const guard = a.split("\n").find(line => line.includes("if (phase === 0)") && line.includes("(n.read(0, 5) < 5)") && line.includes(`n.read(0) === ${value}`));
     assert.ok(guard, a);

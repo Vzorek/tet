@@ -39,7 +39,7 @@ export const deviceLimits = {
   neighborhoodBytes: 8192,
   neighborBytes: 26,
   transactionBytes: 2048,
-  transactionTableBytes: 508,
+  transactionTableBytes: 700,
   initiatorBytes: 15,
 } as const;
 

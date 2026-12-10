@@ -38,6 +38,7 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
+    bool off = false; ///< It neither polls nor hears.
     esp_partition_t journal{64 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
@@ -49,7 +50,7 @@ struct Resident {
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this, lost = std::mt19937(static_cast<unsigned>(i))](Packet packet) mutable {
-            if (lost() % 3)
+            if (lost() % 3 && !off)
                 router->handle_packet(packet);
         });
     }
@@ -149,7 +150,10 @@ struct Field {
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
-                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
+                sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) {
+                    if (!resident(i).off)
+                        node(i).poll(local);
+                }});
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
@@ -294,6 +298,88 @@ void late(Field& field) {
     require(field.show({Root, West, Wing, East, Late}, 400), "a late joiner learns the value");
     field.inputs(Late, "hit", 1);
     require(field.show({Root, West, Wing, East, Late}, 300), "and takes part");
+}
+
+/// A root that reboots alone, and among devices that stayed on: what is done after they meet counts in order.
+void alone(Field& field) {
+    const auto clock = [&](std::size_t i) { return field.node(i).device().clock().now(field.resident(i).local()); };
+    const auto apart = [&](std::size_t i) {
+        field.pass(20ms);
+        return std::int64_t(clock(i)) - std::int64_t(clock(Root));
+    };
+    const auto games = [&](std::size_t i) { return field.node(i).device().game_time(field.resident(i).local()); };
+
+    // The root is off for a minute while everyone is away, and starts again alone.
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 900}}, local);
+    });
+    require(field.show({Root, West, Wing, East, Late}, 900), "the boss at 900");
+    field.place(West, 1000);
+    field.place(Wing, 1000);
+    field.place(East, 2000);
+    field.place(Late, 3000);
+    field.resident(Root).off = true;
+    field.pass(60'000ms);
+    field.resident(Root).off = false;
+    field.restart(Root);
+    require(apart(East) > 40'000 && apart(East) < 80'000, "its clock is about a minute behind");
+
+    // A clock that cannot be right moves it not: too far ahead, or of another run.
+    const auto tell = [&](std::uint64_t ahead, std::uint64_t run) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            tet::RegisterPacket packet{.state = n.device().state(), .time = n.device().clock().now(local) + ahead};
+            packet.state.run = run;
+            --packet.state.seq;
+            n.receive(mac(East), tet::encode(packet), local);
+        });
+    };
+    const auto run = field.node(Root).device().state().run;
+    tell(13ULL * 3600 * 1000, run);
+    tell(60'000, run - 1);
+    require(apart(East) > 40'000, "a wrong clock is not taken");
+
+    // West comes home, and the root hears its clock.
+    const auto before = games(Root);
+    field.place(West, 0);
+    require(field.show({Root, West}, 900), "one comes home");
+    field.pass(3000ms);
+    require(std::abs(apart(East)) < 1000 && std::abs(apart(West)) < 1000, "and the root has its time");
+    require(games(Root) - before < 60'000, "game time leaves out what it skipped");
+    tell(60'000, run);
+    require(std::abs(apart(East)) < 1000, "once only");
+    field.inputs(West, "hit", 3);
+    require(field.show({Root, West}, 600), "three hits at home");
+
+    field.inputs(East, "heal", 2);
+    require(field.show({East}, 1000), "then two heals away, of which the healer sees one wasted");
+
+    for (const auto i : {Wing, East, Late})
+        field.place(i, 0);
+
+    require(field.show({Root, West, Wing, East, Late}, 800), "none was: they came after the hits");
+
+    // Again, but only West is there when the root restarts, and it restarts too.
+    for (const auto i : {Wing, East, Late})
+        field.place(i, 1000.0 * static_cast<double>(i));
+
+    field.restart(West);
+    field.restart(Root);
+    field.pass(5000ms);
+    require(field.hp(West) == 800, "soon answered");
+    field.inputs(West, "hit", 3);
+    require(field.show({Root, West}, 500), "three more hits");
+    field.inputs(East, "heal", 4);
+    require(field.show({East}, 1000), "two wasted, as the healer sees it");
+
+    for (const auto i : {Wing, East, Late})
+        field.place(i, 0);
+
+    require(field.show({Root, West, Wing, East, Late}, 900), "again none was");
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 300}}, local);
+    });
+    require(field.show({Root, West, Wing, East, Late}, 300), "and it goes on");
+    field.pass(3000ms);
 }
 
 /// The organizer sets and adds, whatever is heard late, and is warned of an invariant that would not hold.
@@ -464,6 +550,7 @@ int main(int argc, char** argv) {
     pause(field);
     late(field);
     organizer(field);
+    alone(field);
     scramble(field);
     revive(field);
     std::cout << "Shared values over the radio passed\n";

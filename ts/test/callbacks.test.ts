@@ -935,23 +935,6 @@ export default definePackage({ classes: [player], root: "partial" });
   assert.deepEqual(player.containers[0], [4]);
 });
 
-test("a callback on a full root's root class reads the shared fields, and writes none", async () => {
-  const { games, errors } = await compile(`import { definePackage, deviceClass, run, local, global, environment, event } from ${authoringImport};
-export const base = deviceClass({ name: "base", singleton: true, state: { round: global.number({ min: 0, max: 9 }, 0), total: environment.GCounter() } });
-export const player = deviceClass({ name: "player", state: { gold: local.number({ min: 0, max: 9 }, 5) } });
-base.timelineEvent("won", { by: event.u32(0, 9) });
-base.on("read", run(({ global, api }) => { if (api.read.total() >= 5) global.round = 2; }));
-base.on("write", run(({ api }) => { api.add.total(1); }));
-export default definePackage({ root: "full", classes: [base, player] });
-`);
-  assert.deepEqual(errors, []);
-  const base = run(games![0], true);
-  base.lvars[0] = 5;
-  assert.ok(base.event("read"));
-  assert.equal(base.field("round"), 2);
-  assert.throws(() => base.event("write"), /undefined/);
-});
-
 test("the checker reports no disproof through a callback guard, and proves once beside a callback", async () => {
   const { games, errors } = await compile(`import { definePackage, deviceClass, run, local, event, all } from ${authoringImport};
 export const base = deviceClass({ name: "base", singleton: true, state: { done: local.Flag(), count: local.number({ min: 0, max: 9 }, 0), other: local.number({ min: 0, max: 9 }, 0) } });

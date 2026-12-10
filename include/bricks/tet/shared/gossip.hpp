@@ -190,7 +190,8 @@ class Gossip final : public Airtime::Source {
     Gossip(Store& store, std::uint32_t run, DeviceId own, const std::function<std::uint64_t()>& random,
            std::function<std::uint32_t(std::uint64_t local_ms)> session)
         : m_store(store), m_run(run), m_own(own), m_random(random), m_session(std::move(session)),
-          m_trickle(random, timing), m_flooded(own ? store.heard(own) : 0) {}
+          m_trickle(random, timing), m_flooded(own ? store.heard(own) : 0), m_sample(store.number()),
+          m_settled(m_sample) {}
 
     /// Takes a frame; false if it is not one of these.
     bool receive(std::span<const std::uint8_t> bytes, std::uint64_t now) {
@@ -262,8 +263,8 @@ class Gossip final : public Airtime::Source {
     std::optional<Repair> m_repair;
     std::uint64_t m_learnt_ms = 0;  ///< When something new was heard last.
     std::uint64_t m_sampled_ms = 0; ///< When `m_sample` was the last answer's number.
-    std::uint32_t m_sample = 0;
-    std::uint32_t m_settled = 0; ///< The number of an answer this resident has had for `settle_ms`.
+    std::uint32_t m_sample;
+    std::uint32_t m_settled; ///< The number of an answer this resident has had for `settle_ms`.
 
     void sample(std::uint64_t now) {
         if (now < m_sampled_ms + settle_ms)

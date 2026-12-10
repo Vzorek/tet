@@ -44,6 +44,7 @@ export const trader = deviceClass({
     tapped: local.number({ min: 0, max: 1 }, 0),
     tip: local.number({ min: 1, max: 5 }, 3),
     refused: local.number({ min: 0, max: 99 }, 0),
+    wealth: neighborhood.number({ min: 0, max: 20 }, 10),
   },
 });
 trader.on("earn", [trader.state.coins.add(1), trader.state.gold.add(1), trader.state.earned.add(1)])
@@ -85,6 +86,17 @@ trader.on("ward", halves("doubling")).precondition(counter);
 // A request that is a callback: 15 coins once the stall agrees, refused at once when they do not fit.
 trader.on("zap", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.coins += 15; })))
   .precondition(counter);
+// Every way to pay, each held back whole until the stall agrees: an advertised number, a clamped change, a callback.
+const paid = stall.state.made.add(5);
+trader.on("pay", transaction({ onPart: "loss" }).request(trader.state.wealth.subtract(5)).response(open, paid)).precondition(counter);
+trader.on("clip", transaction({ onPart: "loss" })
+  .request([trader.state.coins.subtractClamped(5), trader.state.goods.add(1)]).response(open, paid)).precondition(counter);
+trader.on("coax", transaction({ onPart: "loss" })
+  .request(run(() => true), run(({ local }) => { if (local.coins >= 5) local.coins -= 5; })).response(open, paid)).precondition(counter);
+// A move from the stall, so that its half too is held back until the trader confirms.
+trader.on("mix", transaction({ onPart: "loss" })
+  .move(stall.state.gems, trader.state.gems, 1)
+  .request(trader.state.goods.add(5)).response(open, stall.state.goods.subtract(5))).precondition(counter);
 
 export default definePackage({ classes: [hub, stall, trader], root: "partial",
   neighborhood: {

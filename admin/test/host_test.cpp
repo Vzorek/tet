@@ -107,6 +107,10 @@ int main() {
     int slot = 0, amount = 0, bad = 1;
     assert(words >> word >> word >> slot >> amount && word == "set" && slot == 2 && amount == -5);
     assert(!(words >> bad) && bad == 0 && !(words >> word));
+    int large = 1;
+    unsigned negative = 1;
+    assert(!(bricks::tet::Words("4294967297") >> large) && large == 0 && !(bricks::tet::Words("-5") >> negative));
+    assert(bricks::tet::Words("+3") >> large && large == 3);
     FakeLibrary library;
     assert(bricks::tet::library_query(library, "games 0 -") == "TET OK games 7 2a 3");
     assert(bricks::tet::library_query(library, "games 1 7") == "TET OK games 7 0 0");
