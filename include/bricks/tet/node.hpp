@@ -493,10 +493,15 @@ class Node {
         return !m_full || m_full->checkpoint();
     }
 
-    /// Other owners' history datagrams this resident carries in a full-root session; see relays.md.
+    /// Other devices' frames this resident carries in a full-root session; see relays.md.
     const bayou::Relay& relay() const {
         static const bayou::Relay closed;
-        return m_full ? m_full->relay() : closed;
+
+        if (m_full)
+            return m_full->relay();
+
+        const auto* relay = m_partial ? m_partial->relay() : nullptr;
+        return relay ? *relay : closed;
     }
 
     using Published = FullRun::Published;

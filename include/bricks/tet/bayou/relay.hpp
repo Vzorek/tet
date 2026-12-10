@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -14,8 +15,8 @@ namespace bricks::tet::bayou {
 /**
  * @brief Fixed RAM ring of history datagrams a relaying resident carries, oldest first.
  *
- * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops the oldest until it
- * fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
+ * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops those worth least until
+ * it fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
  * tet/docs/relays.md for the size.
  */
 template <std::size_t Bytes> class RelayRing {
@@ -28,14 +29,16 @@ template <std::size_t Bytes> class RelayRing {
         std::uint32_t owner;  ///< Owner id from the datagram's address.
         std::uint32_t hash;   ///< FNV-1a of the datagram, for deduplication.
         std::uint32_t stored; ///< Local time it was stored, modulo 2^32.
-        std::uint8_t sends;   ///< How often it was sent on.
+        std::uint32_t due;    ///< Local time it may next be sent, modulo 2^32.
+        std::uint8_t sends;   ///< How often it was sent on, up to 127.
+        bool delayed;         ///< Put off since its last send, as another resident sent the same.
         std::uint16_t bytes;  ///< Datagram size.
         std::size_t position; ///< Offset of its header in the ring, valid until the next change.
     };
 
     enum class Push : std::uint8_t { Stored, Duplicate, TooLarge };
 
-    static constexpr std::size_t header_bytes = 16;
+    static constexpr std::size_t header_bytes = 20;
     static constexpr std::size_t max_datagram_bytes = link_datagram_bytes;
 
     static std::uint32_t hash(std::span<const std::uint8_t> bytes) {
@@ -47,8 +50,11 @@ template <std::size_t Bytes> class RelayRing {
         return value;
     }
 
-    /// Stores a datagram as the newest entry, dropping the oldest ones while it does not fit.
-    Push push(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> datagram, std::uint64_t local_ms) {
+    /// Stores a datagram as the newest entry. While it does not fit, drops the entry of the smallest `worth(const
+    /// Entry&)`, of equal ones the oldest.
+    template <class Worth>
+    Push push(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> datagram, std::uint64_t local_ms,
+              Worth&& worth) {
         if (datagram.empty() || datagram.size() > max_datagram_bytes || header_bytes + datagram.size() > Bytes)
             return Push::TooLarge;
 
@@ -64,7 +70,16 @@ template <std::size_t Bytes> class RelayRing {
             return Push::Duplicate;
 
         while (m_used + header_bytes + datagram.size() > Bytes) {
-            erase(0);
+            std::optional<std::pair<std::uint64_t, std::size_t>> least;
+
+            each([&](const Entry& entry) {
+                const std::uint64_t value = worth(entry);
+
+                if (!least || value < least->first)
+                    least = {value, entry.position};
+            });
+
+            erase(least->second);
             ++_evicted;
         }
 
@@ -72,7 +87,9 @@ template <std::size_t Bytes> class RelayRing {
                       .owner = owner,
                       .hash = digest,
                       .stored = static_cast<std::uint32_t>(local_ms),
+                      .due = static_cast<std::uint32_t>(local_ms),
                       .sends = 0,
+                      .delayed = false,
                       .bytes = static_cast<std::uint16_t>(datagram.size()),
                       .position = m_used});
         std::memcpy(m_bytes.data() + m_used + header_bytes, datagram.data(), datagram.size());
@@ -113,14 +130,13 @@ template <std::size_t Bytes> class RelayRing {
         return {m_bytes.data() + entry.position + header_bytes, entry.bytes};
     }
 
-    /// Counts one more send of the entry, and removes it once it has been sent `limit` times.
-    void sent(const Entry& entry, std::uint8_t limit) {
-        if (entry.sends + 1 >= limit) {
-            erase(entry.position);
-            return;
-        }
+    /// Keeps `entry`'s `due`, `sends` and `delayed`.
+    void update(const Entry& entry) {
+        write_header(entry);
+    }
 
-        m_bytes[entry.position + 2] = static_cast<std::uint8_t>(entry.sends + 1);
+    void remove(const Entry& entry) {
+        erase(entry.position);
     }
 
     void clear() {
@@ -143,16 +159,18 @@ template <std::size_t Bytes> class RelayRing {
     std::size_t m_used = 0;
     std::size_t m_count = 0;
 
-    // Header: direction, datagram size's low byte, sends, its high byte, owner, hash, stored (little-endian u32 each).
+    // Header: direction, datagram size's low byte, sends with `delayed` as the top bit, size's high byte, owner, hash,
+    // stored, due (little-endian u32 each).
     void write_header(const Entry& entry) {
         auto* out = m_bytes.data() + entry.position;
         out[0] = static_cast<std::uint8_t>(entry.direction);
         out[1] = static_cast<std::uint8_t>(entry.bytes);
-        out[2] = entry.sends;
+        out[2] = static_cast<std::uint8_t>(entry.sends | (entry.delayed ? 0x80 : 0));
         out[3] = static_cast<std::uint8_t>(entry.bytes >> 8);
         write_u32(out + 4, entry.owner);
         write_u32(out + 8, entry.hash);
         write_u32(out + 12, entry.stored);
+        write_u32(out + 16, entry.due);
     }
 
     Entry read_header(std::size_t position) const {
@@ -161,7 +179,9 @@ template <std::size_t Bytes> class RelayRing {
                 .owner = read_u32(in + 4),
                 .hash = read_u32(in + 8),
                 .stored = read_u32(in + 12),
-                .sends = in[2],
+                .due = read_u32(in + 16),
+                .sends = static_cast<std::uint8_t>(in[2] & 0x7f),
+                .delayed = (in[2] & 0x80) != 0,
                 .bytes = static_cast<std::uint16_t>(in[1] | in[3] << 8),
                 .position = position};
     }
@@ -189,13 +209,15 @@ template <std::size_t Bytes> class RelayRing {
 };
 
 /**
- * @brief Carries other owners' history datagrams between residents that do not hear each other at the same time.
+ * @brief Carries other owners' history datagrams and uplink frames between residents that do not hear each other at the same time.
  *
- * A traffic class of `HistoryRouter`, open on every resident of a full-root session except the root. It stores an
+ * Open on every resident of a full-root session except the root: a traffic class of a `FullRun`'s `HistoryRouter`, or
+ * part of a `PartialRun`. It stores an
  * owner's datagram or uplink frame it overhears while the root is out of its reach, and the root's datagram or ack
  * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
  * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
- * it names its owners itself. See tet/docs/relays.md.
+ * it names its owners itself. An uplink frame is kept, and sent again every few seconds, until an ack frame heard
+ * covers it. See tet/docs/relays.md.
  */
 class Relay final : public TrafficClass {
   public:
@@ -208,7 +230,10 @@ class Relay final : public TrafficClass {
         std::uint64_t reach_ms = 5000;      ///< A resident heard this recently is in reach.
         std::uint64_t max_age_ms = 600'000; ///< A stored datagram older than this is dropped.
         std::uint64_t client_ms = 600'000;  ///< Root datagrams are kept for an owner carried for this recently.
-        std::uint8_t sends = 2;             ///< Times each stored datagram is sent on before it is dropped.
+        std::uint8_t sends = 2;             ///< Times a history datagram or ack frame is sent on before it is dropped.
+        std::uint64_t retry_ms = 4000;      ///< Time between two sends of an uplink frame, short enough for a brief visit.
+        std::uint64_t resend_ms = 1000;     ///< Time between the sends of anything else.
+        std::uint64_t put_off_ms = 2000;    ///< An uplink frame waits this long after another resident sent it.
     };
 
     Relay() {}
@@ -221,13 +246,14 @@ class Relay final : public TrafficClass {
     };
 
     /**
-     * Starts relaying for a run whose root is `root`. Uplink and ack frames name residents by MAC, the ring keeps
-     * owners by their history's number, so the roster (`join`) maps one to the other; an uplink frame is stored only
-     * from the resident it names: copies other residents send on are not stored again.
+     * Starts relaying for run `run`, whose root is `root`; uplink and ack frames of other runs are ignored. These name
+     * residents by MAC, the ring keeps owners by their history's number, so the roster (`join`) maps one to the other;
+     * an uplink frame is stored only from the resident it names: copies other residents send on are not stored again.
      */
-    void open(std::uint64_t root) {
+    void open(std::uint64_t root, std::uint32_t run) {
         close();
         m_root = root;
+        m_run = run;
         m_roster.clear();
         m_open = true;
     }
@@ -253,17 +279,37 @@ class Relay final : public TrafficClass {
         if (const auto uplink = UplinkFrame::read(bytes)) {
             const auto owner = owner_of(uplink->owner);
 
-            if (owner && uplink->owner == sender)
+            if (!owner || uplink->run != m_run)
+                return false;
+
+            if (uplink->owner == sender)
                 up(*owner, sender, bytes, now);
+            else
+                overheard(Carried::Up, *owner, bytes, now);
 
             return false;
         }
 
         if (const auto acks = AckFrame::read(bytes)) {
+            if (acks->run != m_run)
+                return false;
+
             for (const auto& entry : acks->entries()) {
                 const auto owner = owner_of(entry.owner);
 
-                if (sender == m_root && owner && down(*owner, bytes, now))
+                if (owner)
+                    acknowledged(*owner, entry.sequence);
+            }
+
+            for (const auto& entry : acks->entries()) {
+                const auto owner = owner_of(entry.owner);
+
+                if (!owner)
+                    continue;
+
+                if (sender != m_root)
+                    overheard(Carried::Down, *owner, bytes, now);
+                else if (down(*owner, bytes, now))
                     break;
             }
 
@@ -298,7 +344,8 @@ class Relay final : public TrafficClass {
         }
     }
 
-    /// Sends on the oldest stored datagram whose destination is in reach, preferring those sent least often.
+    /// Sends on the oldest stored datagram that is due and whose destination is in reach, preferring those sent least
+    /// often.
     std::optional<std::size_t> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
         if (!m_open)
             return std::nullopt;
@@ -309,8 +356,10 @@ class Relay final : public TrafficClass {
 
         // The root admits an owner's events in order, so of its uplink frames sent as often the earliest goes first.
         m_ring.each([&](const Ring::Entry& entry) {
-            if (reachable(entry, now) && (!chosen || entry.sends < chosen->sends ||
-                                          (entry.sends == chosen->sends && earlier(entry, *chosen))))
+            if (!due(entry, now) || !reachable(entry, now))
+                return;
+
+            if (!chosen || entry.sends < chosen->sends || (entry.sends == chosen->sends && earlier(entry, *chosen)))
                 chosen = entry;
         });
 
@@ -329,7 +378,8 @@ class Relay final : public TrafficClass {
             output[0] = static_cast<std::uint8_t>(chosen->direction);
 
         std::copy(datagram.begin(), datagram.end(), output.begin() + header);
-        m_ring.sent(*chosen, m_config.sends);
+        chosen->delayed = false;
+        spent(*chosen, now);
         ++(chosen->direction == Carried::Up ? _sent_up : _sent_down);
         return size;
     }
@@ -348,20 +398,23 @@ class Relay final : public TrafficClass {
 
     /// Counters for diagnostics and tests.
     std::size_t _stored_up = 0, _stored_down = 0, _sent_up = 0, _sent_down = 0, _expired = 0;
+    std::size_t _acknowledged = 0; ///< Stored uplink frames dropped because the root acknowledged their events.
+    std::size_t _delayed = 0;      ///< Sends put off or left out because another resident sent the same frame.
 
   private:
     using Ring = RelayRing<ring_bytes>;
 
-    /// An owner whose resident this relay has heard.
+    /// An owner this relay carries for.
     struct Client {
         std::uint32_t owner = 0; ///< Zero for a free slot.
         std::uint64_t mac = 0;
-        std::optional<std::uint64_t> heard;
-        std::optional<std::uint64_t> carried; ///< When this relay last stored a datagram of it.
+        std::uint64_t heard = 0;
+        std::uint64_t carried = 0; ///< When this relay last stored a datagram of it.
     };
 
     Config m_config;
     std::uint64_t m_root = 0;
+    std::uint32_t m_run = 0;
     std::vector<Member> m_roster;
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard;
@@ -377,6 +430,21 @@ class Relay final : public TrafficClass {
         return static_cast<std::uint32_t>(static_cast<std::uint32_t>(now) - entry.stored);
     }
 
+    static bool due(const Ring::Entry& entry, std::uint64_t now) {
+        return static_cast<std::int32_t>(static_cast<std::uint32_t>(now) - entry.due) >= 0;
+    }
+
+    /// What an entry is worth keeping when the ring is full: the less the more recently its owner was heard, as an owner
+    /// left behind needs carrying most; least if it was sent on already, but for an uplink frame, which may not have
+    /// arrived.
+    std::uint64_t worth(const Ring::Entry& entry, std::uint64_t now) const {
+        if (entry.sends && !is_uplink(entry))
+            return 0;
+
+        const auto* client = find(entry.owner);
+        return 1 + (client ? now - client->heard : age(entry, now));
+    }
+
     bool reachable(const Ring::Entry& entry, std::uint64_t now) const {
         if (entry.direction == Carried::Up)
             return in_reach(m_root_heard, now);
@@ -387,12 +455,12 @@ class Relay final : public TrafficClass {
 
     /// An owner's datagram or uplink frame toward the root, stored while the root is out of reach.
     void up(std::uint32_t owner, std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) {
-        auto& client = remember(owner, sender, now);
+        heard(sender, now);
 
         if (in_reach(m_root_heard, now))
             return;
 
-        client.carried = now;
+        remember(owner, sender, now);
         store(Carried::Up, owner, bytes, now);
     }
 
@@ -400,11 +468,71 @@ class Relay final : public TrafficClass {
     bool down(std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         const auto* client = find(owner);
 
-        if (!client || !client->carried || now - *client->carried > m_config.client_ms || in_reach(client->heard, now))
+        if (!client || now - client->carried > m_config.client_ms || in_reach(client->heard, now))
             return false;
 
         store(Carried::Down, owner, bytes, now);
         return true;
+    }
+
+    /// The root holds `owner`'s events up to `sequence`: stored uplink frames of nothing newer have arrived.
+    void acknowledged(std::uint32_t owner, std::uint32_t sequence) {
+        _acknowledged += m_ring.erase_if([&](const Ring::Entry& entry) {
+            if (entry.direction != Carried::Up || entry.owner != owner)
+                return false;
+
+            const auto stored = UplinkFrame::read(m_ring.datagram(entry));
+            return stored && stored->first + stored->count <= sequence + 1;
+        });
+    }
+
+    /// Counts a send of `entry`. The last one drops it, but never an uplink frame: only the root's ack shows that one
+    /// arrived.
+    void spent(Ring::Entry entry, std::uint64_t now) {
+        if (entry.sends + 1 >= m_config.sends && !is_uplink(entry)) {
+            m_ring.remove(entry);
+            return;
+        }
+
+        entry.due = static_cast<std::uint32_t>(now + (is_uplink(entry) ? m_config.retry_ms : m_config.resend_ms));
+        entry.sends = static_cast<std::uint8_t>(std::min(entry.sends + 1, 127));
+        m_ring.update(entry);
+    }
+
+    /// Another resident sent on a frame stored here too. An uplink frame is put off a little, once between two sends, as
+    /// the other may be out of the root's reach; an ack frame, which the root sends again, counts as sent if its owner
+    /// is in reach here too.
+    void overheard(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
+        const auto digest = Ring::hash(bytes);
+        std::optional<Ring::Entry> copy;
+
+        m_ring.each([&](const Ring::Entry& entry) {
+            if (entry.direction == direction && entry.owner == owner && entry.hash == digest &&
+                entry.bytes == bytes.size())
+                copy = entry;
+        });
+
+        if (!copy || copy->delayed)
+            return;
+
+        if (!is_uplink(*copy)) {
+            if (reachable(*copy, now)) {
+                spent(*copy, now);
+                ++_delayed;
+            }
+
+            return;
+        }
+
+        const auto later = now + m_config.put_off_ms;
+
+        if (!due(*copy, later))
+            return;
+
+        copy->delayed = true;
+        copy->due = static_cast<std::uint32_t>(later);
+        m_ring.update(*copy);
+        ++_delayed;
     }
 
     /// A newer acknowledgment from the same resident supersedes an older one, and a newer uplink frame of an owner
@@ -424,7 +552,10 @@ class Relay final : public TrafficClass {
             });
         }
 
-        if (m_ring.push(direction, owner, bytes, now) == Ring::Push::Stored)
+        const auto pushed =
+            m_ring.push(direction, owner, bytes, now, [&](const Ring::Entry& entry) { return worth(entry, now); });
+
+        if (pushed == Ring::Push::Stored)
             ++(direction == Carried::Up ? _stored_up : _stored_down);
     }
 
@@ -451,10 +582,13 @@ class Relay final : public TrafficClass {
         return a && b && entry.owner == than.owner && a->first < b->first;
     }
 
+    bool is_uplink(const Ring::Entry& entry) const {
+        return m_ring.datagram(entry)[0] == UplinkFrame::tag;
+    }
+
     static bool is_history(std::span<const std::uint8_t> datagram) {
         return LinkEnvelope<>::decode(datagram).has_value();
     }
-
 
 
     const Client* find(std::uint32_t owner) const {
@@ -470,24 +604,22 @@ class Relay final : public TrafficClass {
         return const_cast<Client*>(std::as_const(*this).find(owner));
     }
 
-    /// The owner's slot, taking a free one or the one heard longest ago.
-    Client& remember(std::uint32_t owner, std::uint64_t mac, std::uint64_t now) {
+    /// The owner's slot: a free one, one not carried for lately, or that of the owner heard last, as one left behind
+    /// needs carrying most.
+    void remember(std::uint32_t owner, std::uint64_t mac, std::uint64_t now) {
         auto* slot = find(owner);
 
         if (!slot) {
-            slot = &*std::min_element(m_clients.begin(), m_clients.end(), [](const Client& a, const Client& b) {
-                if (!a.owner || !b.owner)
-                    return !a.owner && b.owner;
+            const auto spare = [&](const Client& client) {
+                if (!client.owner || now - client.carried > m_config.client_ms)
+                    return std::numeric_limits<std::uint64_t>::max();
 
-                return a.heard.value_or(0) < b.heard.value_or(0);
-            });
-            // A new owner in the slot: nothing carried of it yet.
-            *slot = Client{.owner = owner, .mac = mac, .heard = std::nullopt, .carried = std::nullopt};
+                return client.heard;
+            };
+            slot = &*std::ranges::max_element(m_clients, {}, spare);
         }
 
-        slot->mac = mac;
-        slot->heard = now;
-        return *slot;
+        *slot = Client{.owner = owner, .mac = mac, .heard = now, .carried = now};
     }
 };
 

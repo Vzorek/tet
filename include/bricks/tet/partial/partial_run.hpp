@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/airtime.hpp"
+#include "bricks/tet/bayou/relay.hpp"
 #include "bricks/tet/device.hpp"
 #include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/library.hpp"
@@ -90,7 +91,8 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * record but a `P` to the root through a `RecordUplink` in place of the outbox, which is also its journal's reclaiming
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device and of its own class, keyed by
- * each member's place in the register plus two: a device reads the singleton's with `observe.global`. While the run is
+ * each member's place in the register plus two: a device reads the singleton's with `observe.global`. Every device
+ * relays others' records to the root and its acks back (`bayou::Relay`, tet/docs/relays.md). While the run is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
  * record arrives, and a device applies one only while it knows the run is paused at the pause the correction names
  * (tet/docs/neighborhood-interactions.md#pause-corrections). The root checks the package's game invariants over every
@@ -149,10 +151,18 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                                          index->adapter_range(own->class_index, m_resident.device_type), engine);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
+
         if (m_full_root)
             open_publications(static_cast<std::uint32_t>(control.run), *index);
 
-        // A run that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does not run. `open_records` hands the journal one, `attach` the airtime.
+        // The root is the relayed frames' destination and relays nothing.
+        if (m_full_root && !m_resident.is_root) {
+            m_relay = std::make_unique<bayou::Relay>();
+            m_relay->open(control.root, static_cast<std::uint32_t>(control.run));
+        }
+
+        // A run that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does
+        // not run. `open_records` hands the journal one, `attach` the airtime.
         try {
             open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
         } catch (...) {
@@ -203,6 +213,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
                  std::optional<std::int8_t> rssi) override {
         m_now = local_ms;
+        heard(sender, local_ms);
 
         if (!m_game || bytes.empty())
             return;
@@ -225,6 +236,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_full_root && m_publications.receive(sender, bytes, local_ms))
             return;
 
+        // The root's acks go on to this device's own uplink: one may be for both.
+        if (m_relay)
+            m_relay->receive(sender, bytes, local_ms);
+
         if (m_local) {
             if (m_full_root)
                 m_records.receive(bytes);
@@ -238,15 +253,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (bytes[0] != RequestFrame::tag)
             return;
 
-        // A duplicate is a request sent again because its ack did not arrive: the root's Flood missed.
+        // A duplicate from the device itself is sent again because its ack did not arrive: the root's Flood missed.
+        // Another device's copy, carried here, is not.
         const auto duplicates = m_root->_duplicates;
         m_root->receive(bytes);
 
-        if (m_root->_duplicates != duplicates)
+        if (m_root->_duplicates != duplicates && sender_of(bytes) == sender)
             m_airtime.flood().missed(local_ms);
     }
 
-    void heard(std::uint64_t, std::uint64_t) override {}
+    void heard(std::uint64_t sender, std::uint64_t local_ms) override {
+        if (m_relay)
+            m_relay->heard(sender, local_ms);
+    }
 
     /// Pushes or applies the timeline's events, then fires the ticks and a scheduled event that are due while the run is
     /// active.
@@ -459,6 +478,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_views->drift(*target);
     }
 
+    /// Other devices' frames this device of a game with a full root carries, or null.
+    const bayou::Relay* relay() const {
+        return m_relay.get();
+    }
+
     /// Publications of the root's committed global values under a full root; see publications.md.
     const bayou::PublicationTraffic& publications() const {
         return m_publications;
@@ -484,18 +508,31 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const std::unique_ptr<LocalPlay>& m_play;
     };
 
-    /// The publications as an airtime source, to neighbours only.
-    class Publishing final : public Airtime::Source {
+    /// What a resident under a full root passes on, as one airtime source: frames it relays, by Flood, at most one per
+    /// `relay_interval_ms` as through a `HistoryRouter`, and the publications, to neighbours only.
+    class Passing final : public Airtime::Source {
       public:
-        explicit Publishing(bayou::PublicationTraffic& traffic) : m_traffic(traffic) {}
+        Passing(const std::unique_ptr<bayou::Relay>& relay, bayou::PublicationTraffic& publications)
+            : m_relay(relay), m_publications(publications) {}
 
         std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
-            const auto bytes = m_traffic.poll(local_ms, output);
+            if (m_relay && local_ms >= m_next_relay) {
+                if (const auto bytes = m_relay->poll(local_ms, output)) {
+                    m_next_relay = local_ms + relay_interval_ms;
+                    return Airtime::Frame{.bytes = *bytes, .nearby = false};
+                }
+            }
+
+            const auto bytes = m_publications.poll(local_ms, output);
             return bytes ? std::optional(Airtime::Frame{.bytes = *bytes, .nearby = true}) : std::nullopt;
         }
 
       private:
-        bayou::PublicationTraffic& m_traffic;
+        static constexpr std::uint64_t relay_interval_ms = 1000;
+
+        const std::unique_ptr<bayou::Relay>& m_relay;
+        bayou::PublicationTraffic& m_publications;
+        std::uint64_t m_next_relay = 0;
     };
 
     RunResident m_resident;
@@ -520,7 +557,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     std::vector<bool> m_guests;          ///< By class index: a guest class, which no resident plays.
     RecordUplink m_records;
     bayou::PublicationTraffic m_publications;
-    Publishing m_publishing{m_publications};
+    std::unique_ptr<bayou::Relay> m_relay; ///< On a device of a game with a full root; on the heap for its ring.
+    Passing m_passing{m_relay, m_publications};
     std::unique_ptr<RootViews> m_views;
     std::unique_ptr<RootViews::Values> m_own_values;
     std::unique_ptr<Invariants> m_invariants;          ///< A full root's game invariants, if the package has any.
@@ -540,6 +578,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         0; ///< Local time of the frame being handled: a timeline event applied from it is stamped with it.
     bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
     std::string m_capacity;  ///< Under a full root, why the root's journal may not hold the game.
+
+    /// The device an uplink frame names as its own, 0 if it does not read.
+    static DeviceId sender_of(std::span<const std::uint8_t> bytes) {
+        const auto frame = UplinkFrame::read(bytes);
+        return frame ? frame->owner : 0;
+    }
 
     /// Root: the timeline events its records hold and the register's timeline lacks (`partial::push_timeline`).
     void push_timeline(std::uint64_t local_ms) {
@@ -724,7 +768,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         add(*m_carrier, Airtime::Priority::Session);
 
         if (m_full_root)
-            add(m_publishing, Airtime::Priority::Session);
+            add(m_passing, Airtime::Priority::Session);
 
         if (m_views)
             add(m_root->corrections(), Airtime::Priority::Corrections);
@@ -868,7 +912,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /**
-     * The register's members joined to a full root's publications, each keyed by its place plus two; on the root,
+     * The register's members joined to a full root's publications and, on a device, to its relay, each keyed by its
+     * place plus two; on the root,
      * also to its views, every member but the root and guests, each publishing its committed global values.
      */
     void join_members() {
@@ -880,6 +925,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             const auto owner = static_cast<std::uint32_t>(m_members + 2);
             const auto own = member.id == m_resident.mac;
             m_publications.join({.owner = owner, .mac = member.id, .class_id = member.class_index + 1u});
+
+            if (m_relay)
+                m_relay->join({.owner = owner, .mac = member.id});
 
             if (!m_views || (!own && m_guests.at(member.class_index)))
                 continue;

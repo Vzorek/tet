@@ -10,7 +10,8 @@
 // the pause, sent until delivered, kept across a root restart, undelivered at resume; an environment value lowered at a
 // new generation, which an older copy does not raise again; a value's 128th correction refused. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
-// a correction is issued.
+// a correction is issued. A device out of the root's reach sends its records and hears their acks through another that
+// walks between them, playing or only relaying (tet/docs/relays.md).
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -31,7 +32,7 @@ namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
 using namespace tet::test;
 
-enum : std::size_t { Root, Ann, Ben, Count };
+enum : std::size_t { Root, Ann, Ben, Cat };
 
 /// The player class's state words, its fields in name order.
 enum : std::size_t { Ecto, Score };
@@ -46,6 +47,7 @@ struct Act {
 
 struct Resident {
     std::size_t index;
+    std::string class_name; ///< The class it declares; empty for a device outside the game.
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
@@ -54,9 +56,10 @@ struct Resident {
     SchwiTransport transport;
     std::unique_ptr<Router> router;
     std::unique_ptr<tet::test::Node> node;
+    std::optional<std::size_t> deaf_to; ///< The resident whose frames it does not hear.
 
-    explicit Resident(std::size_t i)
-        : index(i), skew(1000 + 333'333 * i), random(i),
+    Resident(std::size_t i, std::string plays)
+        : index(i), class_name(std::move(plays)), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
@@ -68,14 +71,17 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == Root ? "house" : "player", Router::max_payload_size, index == Root,
+            mac(index), "generic", class_name, Router::max_payload_size, index == Root,
             [this] { return random(); }, tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 0); };
         router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+            [this](Packet received) {
+                if (deaf_to != received.source.value - 1u)
+                    node->receive(mac(received.source.value - 1u), received.payload, local());
+            });
     }
 
     std::uint64_t local() const {
@@ -99,9 +105,13 @@ struct Field {
     std::chrono::milliseconds now{0};
     std::uint64_t setup = 0;
 
-    explicit Field(const std::vector<std::uint8_t>& package) {
+    explicit Field(const std::vector<std::uint8_t>& package, const std::string& ben = "player",
+                   std::size_t count = 3) {
         const auto type = sim.add_device_class(
-            [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
+            [ben, index = std::size_t{0}]() mutable {
+                const auto i = index++;
+                return State{.resident = std::make_unique<Resident>(i, i == Root ? "house" : i == Ben ? ben : "player")};
+            },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
                 act.run(state.resident->local());
@@ -111,7 +121,7 @@ struct Field {
                 state.resident->transport.handle_radio_receive(event.payload);
             }));
 
-        for (std::size_t i = 0; i < Count; ++i) {
+        for (std::size_t i = 0; i < count; ++i) {
             nodes.push_back(sim.add_device(type));
             near(i);
         }
@@ -119,7 +129,7 @@ struct Field {
         const auto index = tet::decode_package_index(package);
         const tet::Setup plan{.name = "lights-score", .revision = 1, .game = index.name};
 
-        for (std::size_t i = 0; i < Count; ++i)
+        for (std::size_t i = 0; i < count; ++i)
             node(i).library().put(package);
 
         setup = node(Root).library().put(tet::encode(plan));
@@ -148,7 +158,11 @@ struct Field {
     }
 
     void away(std::size_t i) {
-        sim.set_position(nodes[i], {.x = 1000.0, .y = 0.0});
+        place(i, 1000.0);
+    }
+
+    void place(std::size_t i, double x) {
+        sim.set_position(nodes[i], {.x = x, .y = 0.0});
     }
 
     void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
@@ -159,7 +173,7 @@ struct Field {
 
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
-            for (std::size_t i = 0; i < Count; ++i)
+            for (std::size_t i = 0; i < nodes.size(); ++i)
                 sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
@@ -617,6 +631,166 @@ void invariants_at_scale(const std::vector<std::uint8_t>& package) {
               << "check needs " << high << " of the arena's " << Invariants::arena_bytes / sizeof(JSWord) << " words\n";
 }
 
+/**
+ * Ann plays out of the root's reach and Ben walks between her and the root, never within reach of both: her records
+ * reach the root and its ack reaches her through him, whether he plays himself or only relays.
+ */
+void relaying(const std::vector<std::uint8_t>& package, bool ben_plays) {
+    Field field(package, ben_plays ? "player" : "");
+    field.open();
+    require(field.settle([&] { return lights(field, Ann) && (!ben_plays || lights(field, Ben)); }),
+            "the players heard the lights");
+
+    // The walk between the two ends passes a place out of reach of everyone.
+    const auto walk = [&](double x) {
+        field.place(Ben, 500.0);
+        field.pass(6000ms);
+        field.place(Ben, x);
+        field.pass(12'000ms);
+    };
+
+    field.away(Ann);
+    field.pass(6000ms);
+
+    for (int i = 0; i < 3; ++i)
+        require(field.input(Ann, "bust"), "Ann busts out of reach");
+
+    const auto& records = field.run(Ann).records();
+    const auto made = records.made();
+    walk(1003.0);
+    require(field.node(Ben).relay().stored() > 0, "Ben holds Ann's records");
+
+    if (ben_plays)
+        require(field.input(Ben, "bust"), "Ben busts with the lights he heard");
+
+    require(field.views(Ann).admitted < made, "the root does not hold them yet");
+    walk(1.5);
+    require(field.views(Ann).admitted == made && field.root(Ann, Score) == 3, "the root holds Ann's records");
+    require(records.acked() < made, "Ann does not know yet");
+
+    if (ben_plays)
+        require(field.agreed(Ben), "the root holds Ben's own record");
+
+    walk(1003.0);
+    require(field.agreed(Ann), "the root's ack reached Ann");
+
+    const auto& relay = field.node(Ben).relay();
+    std::cout << "carried by " << (ben_plays ? "a player" : "a device outside the game") << ": " << relay._sent_up
+              << " up, " << relay._sent_down << " down\n";
+}
+
+/**
+ * Ben and Cat both carry Ann's records. The root does not hear Ben, who hears it and sends them on in vain, next to
+ * Cat; Cat keeps hers, and they reach the root when she does.
+ */
+void carried_in_vain(const std::vector<std::uint8_t>& package) {
+    Field field(package, "player", 4);
+    field.place(Cat, 3.0);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann).has_value(); }), "Ann heard the lights");
+    field.away(Ann);
+    field.place(Ben, 1002.0);
+    field.place(Cat, 1003.0);
+    field.pass(7000ms);
+
+    for (int i = 0; i < 3; ++i)
+        require(field.input(Ann, "bust"), "Ann busts out of reach");
+
+    field.pass(12'000ms);
+    field.resident(Root).deaf_to = Ben;
+    const auto& ben = field.node(Ben).relay();
+    const auto& cat = field.node(Cat).relay();
+    require(ben.stored() > 0 && cat.stored() > 0, "both hold Ann's records");
+
+    field.place(Ben, 5.0);
+    field.place(Cat, 10.0);
+    field.pass(12'000ms);
+    require(ben._sent_up >= 2 && field.views(Ann).admitted == 0, "Ben sends them on in vain");
+
+    field.place(Ben, 500.0);
+    field.place(Cat, 1.5);
+    field.pass(15'000ms);
+    require(field.views(Ann).admitted == 3, "Cat still holds them and the root hears her");
+    std::cout << "carried in vain by one, then by another: " << ben._sent_up << " and " << cat._sent_up << " up\n";
+}
+
+/// After a minute of sends the root does not hear, a visit of 10 s to it is enough.
+void brief_visit(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann).has_value(); }), "Ann heard the lights");
+    field.away(Ann);
+    field.place(Ben, 1002.0);
+    field.pass(7000ms);
+
+    for (int i = 0; i < 3; ++i)
+        require(field.input(Ann, "bust"), "Ann busts out of reach");
+
+    field.pass(12'000ms);
+    field.resident(Root).deaf_to = Ben;
+    field.place(Ben, 5.0);
+    field.pass(58'000ms);
+    require(field.node(Ben).relay()._sent_up > 1 && field.views(Ann).admitted == 0, "Ben sends in vain");
+
+    field.resident(Root).deaf_to.reset();
+    field.pass(10'000ms);
+    require(field.views(Ann).admitted == 3, "the root holds Ann's records");
+}
+
+/**
+ * The root takes a record that repeats as a sign that its Flood does not reach the device, only if the device itself
+ * sent it: a copy another device carried says nothing of that.
+ */
+void carried_copies_keep_the_flood_ttl(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann).has_value(); }), "Ann heard the lights");
+    require(field.input(Ann, "bust") && field.settle([&] { return field.agreed(Ann); }), "the root holds a bust");
+
+    std::vector<std::uint8_t> again(32);
+    bayou::detail::PacketWriter writer(again);
+    require(writer.byte(tet::UplinkFrame::tag) &&
+                writer.number(static_cast<std::uint32_t>(field.node(Root).device().state().run)) &&
+                writer.value(mac(Ann), tet::device_id_bytes) && writer.number(1) && writer.byte(1) &&
+                writer.number(1) && writer.byte('x'),
+            "a frame of her first record fits");
+    again.resize(writer.size());
+
+    const auto hear = [&](std::size_t sender) {
+        for (unsigned i = 0; i < tet::FloodTtlConfig{}.misses; ++i)
+            field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.receive(mac(sender), again, local); });
+
+        return field.node(Root).airtime().flood().ttl();
+    };
+    const auto before = field.node(Root).airtime().flood().ttl();
+    const auto duplicates = field.run(Root).root()->_duplicates;
+    require(hear(Ben) == before, "copies Ben carries do not raise the TTL");
+    require(field.run(Root).root()->_duplicates == duplicates + tet::FloodTtlConfig{}.misses, "they are repeats");
+    require(hear(Ann) > before, "Ann's own repeats do");
+}
+
+/// The root's acks drop a frame a device carries for another that reached the root by itself.
+void nothing_carried_in_reach(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann).has_value(); }), "Ann heard the lights");
+
+    // Ann is between the root and Ben, who is two hops from the root: Flood connects them.
+    field.place(Ann, 5.0);
+    field.place(Ben, 10.0);
+    field.pass(6000ms);
+    const auto& relay = field.node(Ben).relay();
+    const auto before = relay._sent_up;
+
+    for (int i = 0; i < 5; ++i) {
+        require(field.input(Ann, "bust"), "a bust");
+        field.pass(8000ms);
+    }
+
+    require(field.agreed(Ann), "the root holds every bust");
+    require(relay._sent_up == before && relay.stored() == 0, "Ben sends none of them again");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -626,6 +800,12 @@ int main(int argc, char** argv) {
     corrections(read_package(argv[1], "lights-score-paused"));
     expected_hours(read_package(argv[1], "lights-score"));
     invariants(read_package(argv[1], "full-invariants"));
+    relaying(read_package(argv[1], "lights-score"), true);
+    relaying(read_package(argv[1], "lights-score"), false);
+    carried_in_vain(read_package(argv[1], "lights-score"));
+    brief_visit(read_package(argv[1], "lights-score"));
+    carried_copies_keep_the_flood_ttl(read_package(argv[1], "lights-score"));
+    nothing_carried_in_reach(read_package(argv[1], "lights-score"));
     invariants_at_scale(read_package(argv[1], "full-invariants"));
     std::cout << "Final local effects under a full root passed\n";
 }

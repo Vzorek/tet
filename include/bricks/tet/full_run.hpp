@@ -659,7 +659,7 @@ class FullRun final : public Run {
         bayou::PublicationTraffic::Run run{.epoch = static_cast<std::uint32_t>(control.run)};
 
         if (!m_resident.is_root)
-            m_relay.open(control.root);
+            m_relay.open(control.root, static_cast<std::uint32_t>(control.run));
 
         for (const auto& value : session.environment)
             run.environment.push_back({.key = value.code, .value = value.value});
