@@ -65,12 +65,7 @@ _Avoid_: item
 
 **Network**:
 An abstract mesh network of _devices_, not necessarily built on a single network
-technology. Games rely on two properties of it:
-
-- **Near on the network means near in the world**: devices that hear each other
-  directly are close together.
-- **Its reach is in metres**: one _hop_ spans metres, not kilometres, as it is what a
-  _neighborhood_ is measured by.
+technology.
 
 **Resident**:
 A _device_ with its own radio: it can reach other residents, and the _root_, itself.
@@ -99,11 +94,18 @@ _visit_ is the card held to the reader. Its _device type_ is the tag's model.
 
 **Hop**:
 One edge of the _network_: two _residents_ within radio reach, or a _guest_ and the
-_host_ it is visiting.
+_host_ it is visiting. Each has a cost:
+
+| Cost | Between | Networks |
+| --- | --- | --- |
+| 0 | parts of one device | USB |
+| 1 | devices close in the world | ESP-NOW, Bluetooth, NFC |
+| 2 | devices anywhere | Ethernet, the internet |
 
 **Neighborhood**:
-The set of _devices_ one _hop_ from a given device. A _guest_'s neighborhood during a
-_visit_ is its _host_ alone; a host's neighborhood includes the guests visiting it.
+The set of _devices_ that a given device reaches at a cost of at most 1 in all. A
+_guest_'s neighborhood during a _visit_ is its _host_ alone; a host's neighborhood
+includes the guests visiting it.
 _Avoid_: nearby, in range
 
 **Neighbor**:
