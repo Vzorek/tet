@@ -263,6 +263,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
         ? { corrections: shared.corrections } : {}),
     requiredRoot: requiredRoot(games), ...(local ? { abi: 2 as const } : {}),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
+    ...(shared?.autoMergeAfter !== undefined ? { autoMergeAfter: shared.autoMergeAfter } : {}),
     keys: shared?.keys ?? [], environment: shared?.environment ?? [],
     classes: games.map((g, i) => ({
       name: g.classInfo?.name ?? "game", root: g.classInfo?.root ?? false, ownerScoped: !!g.classInfo,

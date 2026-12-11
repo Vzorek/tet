@@ -76,7 +76,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The timeline event index keeps the record of every 16th timeline event.
     static constexpr std::size_t event_stride = 16;
 
-    /// An event's merge applies by itself this long after the event, when most that happened before it is heard.
+    /// An event's merge applies by itself this long after the event, when most that happened before it is heard: the
+    /// package's `auto_merge_ms`; set before `open`.
     std::uint32_t settle_ms = 120'000;
     /// The entries the table of shared values reserves (`shared::Order`); set before `open`.
     std::size_t capacity = shared::Order::default_capacity;

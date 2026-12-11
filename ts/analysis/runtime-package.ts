@@ -8,6 +8,8 @@ export type DeviceTypeSettings = DistanceThreshold & { neighborhoodBytes: number
 
 /** The cache's largest object (`Library::max_object_size`). */
 export const maxPackageSize = 64 * 1024;
+/** How long after its event a merge marked "auto" applies by itself, unless the package says otherwise. */
+export const defaultAutoMergeAfter = 120_000;
 
 /**
  * Index capacities of a package, as C++ `PackageIndex` and `Setup::max_values` decode them: a device reserves room
@@ -53,6 +55,8 @@ export interface RuntimePackage {
   requiredRoot: "partial" | "full";
   /** How many hours a run is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
   expectedHours?: number;
+  /** How long after its event a merge marked "auto" applies by itself, in ms (definePackage's `autoMergeAfter`). */
+  autoMergeAfter?: number;
   /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;
   keys: readonly SetupKey[];
@@ -257,6 +261,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.integer(value.width, 1, "published width");
   }
   out.integer(game.expectedHours ?? 8, 1, "expected hours");
+  out.integer(game.autoMergeAfter ?? defaultAutoMergeAfter, 4, "auto merge delay");
   out.string(game.invariants ?? "", 4, "invariants");
 
   const result = out.bytes();

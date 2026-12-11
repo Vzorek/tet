@@ -93,6 +93,19 @@ test("encounters under always take no merge action: a refused one does nothing",
   assert.ok(met.logic.replace(/\s+/g, "").includes("n.add(0,1);}else{}"));
 });
 
+test("a merge marked auto applies two minutes after its event, or as long as autoMergeAfter says", async () => {
+  // The package ends with the u32 delay and an empty str32 of invariants.
+  const delay = (bytes: Buffer) => bytes.readUInt32LE(bytes.length - 8);
+  const plain = await build(`export default definePackage({ root: "full", classes: [player] });`);
+  assert.equal(plain.errors, "");
+  assert.equal(delay(plain.bytes!), 120_000);
+  const quick = await build(`export default definePackage({ root: "full", autoMergeAfter: seconds(30), classes: [player] });`);
+  assert.equal(quick.errors, "");
+  assert.equal(delay(quick.bytes!), 30_000);
+  const odd = await build(`export default definePackage({ root: "full", autoMergeAfter: 1500, classes: [player] });`);
+  assert.match(odd.errors, /autoMergeAfter is whole seconds from seconds\(1\) to minutes\(1440\)/);
+});
+
 test("duringPause is refused; a partial root takes only pausedCorrectionsOnly", async () => {
   const paused = await build(`export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
     corrections: "duringPause", classes: [player] });`);

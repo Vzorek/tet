@@ -34,6 +34,8 @@ const maxSharedParts = 4;
 const countKinds: Record<string, DeviceValues["counts"][number]["of"]> = {
   "Everyone.count": "count", "Everyone.sum": "sum", "Everyone.max": "max", "Everyone.min": "min",
 };
+/** How long after its event a merge marked "auto" applies by itself, at most. */
+const maxAutoMergeAfter = 86_400_000;
 /** The bytes of numbers in a class's global state that `all` reads, so that one root's answer holds 100 devices. */
 const maxCountBytes = 4;
 
@@ -174,6 +176,7 @@ export function readDeviceClasses(
   let deviceTypesNode: Expr | undefined;
   const declaredInterfaces: Record<string, string[]> = {};
   let expectedHours: number | undefined;
+  let autoMergeAfter: number | undefined;
   let invariantsNode: Expr | undefined;
   for (const problem of definition.trace.problems) {
     fail({ value: undefined, at: locAt(problem.site, problem.arg < 0 ? [] : [{ arg: problem.arg }]) }, problem.message);
@@ -182,7 +185,7 @@ export function readDeviceClasses(
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
     const options = properties(argOf(wrapper, 0),
       ["root", "allowPause", "pausedEvents", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
-        "expectedHours", "invariants"], "package");
+        "expectedHours", "autoMergeAfter", "invariants"], "package");
     invariantsNode = options.get("invariants");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
@@ -210,6 +213,13 @@ export function readDeviceClasses(
       fail(hoursNode, "Package expectedHours must be a whole number of hours from 1 to 255.");
     }
     expectedHours = hours as number | undefined;
+    const mergeNode = options.get("autoMergeAfter");
+    if (mergeNode) {
+      autoMergeAfter = milliseconds(mergeNode);
+      if (autoMergeAfter < 1000 || autoMergeAfter > maxAutoMergeAfter || autoMergeAfter % 1000) {
+        fail(mergeNode, "Package autoMergeAfter is whole seconds from seconds(1) to minutes(1440).");
+      }
+    }
     adaptersNode = options.get("adapters");
     const why = "every game with a partial root may be paused, and pausing drops nothing";
     if (pausable) fullOnly.push({ node: nodeOf(pausable), what: "allowPause", why });
@@ -1203,6 +1213,7 @@ export function readDeviceClasses(
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { corrections: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
+    ...(autoMergeAfter !== undefined ? { autoMergeAfter } : {}),
   };
 
   // Timing per interaction and distance thresholds per device type; see docs/rules.md.

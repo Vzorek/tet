@@ -759,6 +759,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         try {
             if (m_resident.is_root) {
                 m_root = std::make_unique<RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
+                m_root->settle_ms = index.auto_merge_ms;
                 m_root->fits = [this](const TimelineEvent& timeline_event) {
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };

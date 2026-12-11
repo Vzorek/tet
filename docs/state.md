@@ -222,7 +222,7 @@ Only with values of the game or counts of devices, and a full root. The device t
 
 A conflict stands, and is listed for the organizer, unless a merge says otherwise. Conflicts come and go: a change heard late can make a test fail, or hold again.
 
-NOTE: the root tests again only the values of the game in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does.
+NOTE: the root tests again only the values of the game and the counts of devices in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does. With `corrections: "pausedCorrectionsOnly"`, a device's own state is never undone.
 
 ### `<merge>`
 
@@ -234,7 +234,7 @@ altar.on("heal", game.state.global.hp.add(100)).precondition(game.state.global.h
 
 A heal only for a badly hurt boss. If it turns out that it was not, the heal is taken back.
 
-- The event and its merge change only values of the game: no own state, no JS callback, no timer.
+- The event and its merge change only values of the game: no own state, no JS callback, no timer. With `corrections: "liveCorrections"`, the merge may change the device's own state too.
 - The merge has no `guards()` or `match()`, and at most 4 changes. Its amounts are numbers, params or inputs.
 - A rule has one merge. The condition without it then tests no value of the game.
 - Not for `every`.
@@ -245,7 +245,7 @@ Who applies the merge.
 
 - **`"manualHighSeverity"`**: the organizer, who is warned. The default.
 - **`"manualLowSeverity"`**: the organizer, who finds it in the list.
-- **`"auto"`**: the root, two minutes after the event. The organizer can still decide otherwise.
+- **`"auto"`**: the root, two minutes after the event, or as long as `autoMergeAfter` in `definePackage` says: `autoMergeAfter: seconds(30)`. The organizer can still decide otherwise.
 
 ## Changes by the organizer
 

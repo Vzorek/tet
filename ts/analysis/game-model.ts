@@ -354,6 +354,8 @@ export interface PackageMetadata {
   hostInterfaces?: Readonly<Record<string, readonly string[]>>;
   /** How many hours a run is expected to last, from definePackage's `expectedHours`. */
   expectedHours?: number;
+  /** How long after its event a merge marked "auto" applies by itself, in ms, from definePackage's `autoMergeAfter`. */
+  autoMergeAfter?: number;
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";

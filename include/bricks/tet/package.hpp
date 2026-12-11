@@ -48,7 +48,8 @@ struct PackageSource {
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending
  * (docs/radio.md). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
- * docs/storage.md). str32 invariants: the code a full root checks its game invariants with, empty
+ * docs/storage.md). u32 ms after which a merge marked "auto" applies by itself (`autoMergeAfter`; docs/state.md).
+ * str32 invariants: the code a full root checks its game invariants with, empty
  * for none (docs/full-root.md). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
  * host class mask, u8 state pages. See docs/storage.md. A class another class hears (b3) then has u32
@@ -263,6 +264,7 @@ struct PackageIndex {
 
     std::vector<Published> published; ///< Every global and environment value, by code.
     std::uint8_t expected_hours = 8; ///< How long a run is expected to last; a full root checks its journal against it.
+    std::uint32_t auto_merge_ms = 120'000; ///< How long after its event a merge marked "auto" applies by itself.
     Range invariants{}; ///< The game invariants' code, empty for none; only a full root runs it.
 
     /// What the game sets for `device_type`, or the defaults.
@@ -780,6 +782,8 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     if (out.expected_hours == 0)
         throw std::runtime_error("invalid package expected hours");
+
+    out.auto_merge_ms = static_cast<std::uint32_t>(in.get(4));
 
     out.invariants = in.skip_string(4);
 

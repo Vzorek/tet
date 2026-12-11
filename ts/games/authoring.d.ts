@@ -1032,6 +1032,8 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
   /** How many hours a run is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
   readonly expectedHours?: number;
+  /** How long after its event a merge marked "auto" applies by itself: `minutes(2)` unless said (docs/state.md). */
+  readonly autoMergeAfter?: number;
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
 }): {
@@ -1039,7 +1041,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
-  readonly invariants?: readonly GameInvariant[];
+  readonly autoMergeAfter?: number; readonly invariants?: readonly GameInvariant[];
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
