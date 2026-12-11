@@ -1012,7 +1012,7 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
     const auto duty = std::ranges::find(index.keys, std::string_view("duty"), [](const auto& k) { return k.name; });
     require(duty != index.keys.end());
     const std::array entries{bayou::SetupEntry{.key = duty->key, .value = 1}};
-    tet::partial::RootViews views(1, load, {}, {});
+    tet::partial::RootViews views(1, load, {});
     views.add(a_mac, 1, organizer, entries);
     std::array<std::uint8_t, bayou::SessionGame::State{}.size()> state{};
     state[0] = 2; // A blue truck, its first visit logged.

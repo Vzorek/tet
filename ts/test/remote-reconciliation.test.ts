@@ -43,7 +43,7 @@ const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
 const bust = `player.on("bust", sequence(player.state.ecto.add(1), player.state.score.add(1)))
   .precondition(player.state.ecto.atMost(99), MERGE);`;
 
-test("under never, the default, an event takes no merge action", async () => {
+test("under never, the default, an event without a test of a shared value takes no merge action", async () => {
   const plain = await build(`player.on("plain", player.state.ecto.subtract(1))
     .precondition(player.state.ecto.atLeast(1));
     export default definePackage({ root: "full", classes: [house, player] });`);
@@ -53,7 +53,7 @@ test("under never, the default, an event takes no merge action", async () => {
   const merged = await build(`import { sequence } from ${JSON.stringify(authoring)};
     ${bust.replace("MERGE", "player.state.late.add(1)")}
     export default definePackage({ root: "full", classes: [house, player] });`);
-  assert.match(merged.errors, /GAME1016: Event "bust" takes no merge action under remoteReconciliation: "never": each device is the only writer of its fields/);
+  assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of shared values are checked again later/);
   assert.equal(merged.bytes, undefined);
 });
 

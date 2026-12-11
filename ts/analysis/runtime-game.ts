@@ -307,6 +307,12 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push(`  api.arm(${entry}, ${entries.length + 1}, ${arms.length});`);
     entries.push(...arms.map(arm => ({ guards: guardsOf(arm), apply: arm.apply, mode })));
   }
+  // The events' merges, also after every entry's.
+  for (const [index, { merge }] of game.operations.entries()) {
+    if (!merge) continue;
+    entries.push({ guards: [], apply: merge.apply });
+    lines.push(`  api.merge(${index + 1}, ${entries.length}, ${merge.application});`);
+  }
 
   for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
@@ -373,7 +379,8 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     // A threshold on a growing value stays true; a replaying device answers it with the largest value.
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
     // Not that it fails: in replay it reads NaN, and a guard that held still does.
-    case "shared": return `!(n.read(${predicate.code - 1}, 5) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
+    // With the bound, one that a precondition makes: the root checks it again.
+    case "shared": return `!(n.read(${predicate.code - 1}, ${predicate.test === "atMost" ? 6 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`

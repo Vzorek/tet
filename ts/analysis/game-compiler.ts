@@ -302,16 +302,17 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
   return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
-    names: namesTable(games, shared?.keys ?? []) };
+    names: namesTable(games, shared?.keys ?? [], shared?.shared ?? []) };
 }
 
 /**
  * The names table's lines (tet/docs/game-build.md#names-table): per class `class INDEX NAME`, then each of its own
  * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, and for
- * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`.
+ * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`. Before them the
+ * shared values, `shared SLOT NAME`; after each class's fields its events, `event INDEX CODE NAME`.
  */
-export function namesTable(games: readonly Game[], keys: readonly SetupKey[]): string {
-  const lines: string[] = [];
+export function namesTable(games: readonly Game[], keys: readonly SetupKey[], shared: readonly { name: string }[] = []): string {
+  const lines = shared.map(({ name }, slot) => `shared ${slot} ${name}`);
   const labels = (index: number, code: number, key: SetupKey | undefined) => {
     for (const { value, label } of key?.labels ?? []) lines.push(`label ${index} ${code} ${value} ${label}`);
   };
@@ -330,6 +331,8 @@ export function namesTable(games: readonly Game[], keys: readonly SetupKey[]): s
       lines.push(`value ${index} ${code(target, at)} ${target.name}`);
       if (target.kind === "keyed") labels(index, code(target, at), keys.find(key => key.name === target.key));
     });
+    // A name is one word of at most 64 bytes; an arm's and a tick's are the start of their source.
+    game.operations.forEach((item, at) => lines.push(`event ${index} ${at + 1} ${item.name.replace(/[^!-~]+/g, "_").slice(0, 64)}`));
   });
   return lines.map(line => line + "\n").join("");
 }

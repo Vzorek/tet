@@ -664,7 +664,7 @@ void console_views() {
         }
     }
 
-    check(!pat.empty() && pat.find('/') == std::string::npos, "Pat's values, with no drift: " + pat);
+    check(!pat.empty(), "Pat's values");
     const auto pack_class = field.views(Pat).class_index;
     const auto fields = query("fields " + std::to_string(pack_class));
     check(fields.starts_with("TET OK fields " + std::to_string(pack_class) + " "), fields);

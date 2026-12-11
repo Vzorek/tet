@@ -10,14 +10,20 @@ const game = defineGameParams({
 });
 
 export const boss = deviceClass({ name: "boss", singleton: true, state: { hp: global.Bounded({ min: 0, max: 1000 }, 1000) } });
-/** The organizer's: a boss that was killed stands up whole. */
-boss.on("revive", boss.state.hp.add(1000)).precondition(boss.state.hp.atMost(0));
+/**
+ * The organizer's: a boss that was killed stands up whole. One that turns out to have lived
+ * need not.
+ */
+boss.on("revive", boss.state.hp.add(1000)).precondition(boss.state.hp.atMost(0), []);
 
 export const altar = deviceClass({ name: "altar", state: { hits: local.number({ min: 0, max: 60_000 }, 0) } });
 altar.on("hit", [boss.state.hp.subtract(game.params.hit), altar.state.hits.add(1)]).precondition(boss.state.hp.atLeast(1));
-
 export const shrine = deviceClass({ name: "shrine", state: { heals: local.number({ min: 0, max: 60_000 }, 0) } });
 shrine.on("heal", [boss.state.hp.add(game.params.heal), shrine.state.heals.add(1)]);
+// Heals for a boss that is badly hurt. If it turns out that it was not, the game takes back a mending, and the organizer may
+// make a nursing a drop in the bucket.
+shrine.on("mend", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(500), [], "auto");
+shrine.on("nurse", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(500), boss.state.hp.add(1), "manualLowSeverity");
 
 export default definePackage({
   root: "full",

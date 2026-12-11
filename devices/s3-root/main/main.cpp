@@ -249,7 +249,7 @@ void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& fail
 
 /// Erases the partitions named; `tet_root_journal`, which a partition table may leave out, only where it is. Of
 /// `tet_archive` only LittleFS's superblock pair (its first two 4 KiB blocks), so the next boot formats it: erasing all
-/// 6.9 MiB takes longer than the bench waits for a restart.
+/// of it takes longer than the bench waits for a restart.
 void erase_partitions(std::initializer_list<const char*> labels) {
     for (const auto* label : labels) {
         const std::string_view name(label);
@@ -628,6 +628,8 @@ class Console {
             result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
         } else if (name == "corrections") {
             result = corrections_console::list(m_node);
+        } else if (name == "conflicts") {
+            result = corrections_console::conflicts(m_node, in, now_ms());
         } else if (name == "share") {
             result = corrections_console::share(m_node, in, now_ms());
         } else if (name == "in") {

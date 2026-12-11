@@ -231,6 +231,7 @@ test("the build writes the admin's names table beside the package, naming that p
     assert.match(names, /^class 0 pack$/m);
     assert.match(names, /^value 0 65537 charge$/m);
     assert.match(names, /^value 0 65538 team$/m);
+    assert.match(names, /^event 0 1 drain$/m);
     assert.match(names, /^label 0 65538 0 red$/m);
     assert.match(names, /^label 0 65538 1 blue$/m);
     // The names stay off the devices: this game has no device adapter, so no field name is in its package.

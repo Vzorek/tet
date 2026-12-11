@@ -66,7 +66,7 @@ test("the default mode builds ABI 2 classes with global fields and a global read
   // Each device is the only writer of its fields: nothing judges the bust again, so it takes no merge action.
   const merged = await build(`${bust.replace("));", "), player.state.late.add(1));")}
     export default definePackage({ root: "full", classes: [house, player] });`);
-  assert.match(merged.errors, /GAME1016: Event "bust" takes no merge action under remoteReconciliation: "never"/);
+  assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of shared values are checked again later/);
 
   // Under "always" the classes stay Bayou's.
   const always = await build(`${bust.replace("));", "), player.state.ecto.subtract(1));")}

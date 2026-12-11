@@ -634,6 +634,19 @@ if (TET_BUILD_RUNTIME_TESTS)
                 COMMAND shared_state_measurements ${experiment} 1 2 3)
             set_tests_properties(shared_state_${experiment} PROPERTIES TIMEOUT 7200 LABELS measurements)
         endforeach()
+        add_executable(shared_field_measurements shared_field_measurements.cpp)
+        add_dependencies(shared_field_measurements bayou_js_packages)
+        target_include_directories(shared_field_measurements PRIVATE
+            ../../disnet/include ../../disnet/test ../../utility/include)
+        target_link_libraries(shared_field_measurements PRIVATE tet_runtime schwi schwi_ns3)
+        if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(shared_field_measurements PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        foreach (layout dense spread)
+            add_test(NAME shared_field_${layout} CONFIGURATIONS Measurements
+                COMMAND shared_field_measurements ${BAYOU_JS_DIR} ${layout} 100 1)
+            set_tests_properties(shared_field_${layout} PROPERTIES TIMEOUT 7200 LABELS measurements)
+        endforeach()
         add_test(NAME flag_race_crowd_ns3 CONFIGURATIONS Measurements
             COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} crowd --ns3 50 100)
         add_test(NAME flag_race_clock CONFIGURATIONS Measurements

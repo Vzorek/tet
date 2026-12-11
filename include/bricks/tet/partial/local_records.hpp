@@ -25,8 +25,7 @@ namespace bricks::tet::partial {
  * allows (tet/docs/state-layout.md#protocol-integers): event sequences, times and counters
  * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds the u32 session clock when it was
  * made, then an event's code, in a game with shared values the u16 number of the write it made (0 for none), and its
- * recorded values (a `C` the session clock at its first period, so that a full root's should view can leave out what a device made in a pause it had not heard),
- * an `L` a
+ * recorded values (a `C` the session clock at its first period), an `L` a
  * timeline event's number, type, the device's game time when it applied it, whether the class's reaction applied, and
  * its data, then the physical values its reaction read, if it read them; the values of both run to the record's end. A
  * `C` holds the periods it encodes and one period's firings to the record's end, each a code and its recorded values.

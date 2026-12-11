@@ -2,6 +2,7 @@
 
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/partial/transactions.hpp"
+#include "bricks/tet/shared/values.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -299,6 +300,40 @@ struct DeviceRecord {
         bayou::detail::PacketReader in(bytes.subspan(1));
         in.value(out.device, device_id_bytes);
         out.record = bytes.subspan(header_bytes);
+        return out;
+    }
+};
+
+/// A full root's `J` record: what becomes of the conflicts of the event `device` made at session clock `when`
+/// (`shared::Decision`; `Settle` is of no device).
+struct Ruling {
+    static constexpr std::uint8_t kind = 'J';
+
+    shared::Decision decision = shared::Decision::Dismiss;
+    DeviceId device = 0;
+    std::uint32_t when = 0;
+
+    /// The bytes, into `out_bytes`; nothing if they do not fit it.
+    std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
+        bayou::detail::PacketWriter out(out_bytes);
+        out.byte(kind);
+        out.byte(static_cast<std::uint8_t>(decision));
+        out.value(device, device_id_bytes);
+        out.value(when, 4);
+        return out.written();
+    }
+
+    /// @throws std::runtime_error If `bytes` are not a `J` record.
+    static Ruling decode(std::span<const std::uint8_t> bytes) {
+        bayou::detail::PacketReader in(bytes.subspan(1));
+        Ruling out;
+        in.value(out.decision, 1);
+        in.value(out.device, device_id_bytes);
+        in.value(out.when, 4);
+
+        if (!in.done() || out.decision > shared::Decision::Settle)
+            throw std::runtime_error("a malformed ruling in a root's journal");
+
         return out;
     }
 };

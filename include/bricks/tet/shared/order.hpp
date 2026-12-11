@@ -2,6 +2,8 @@
 
 #include "bricks/tet/shared/values.hpp"
 
+#include <array>
+
 namespace bricks::tet::shared {
 
 /**
@@ -45,6 +47,112 @@ class Order {
         return true;
     }
 
+    /// An event of a device, as its record says: what `check` adds to it.
+    struct Event {
+        DeviceId device = 0;
+        std::uint32_t when = 0;
+        std::uint16_t write = 0; ///< The number of what it wrote, or 0.
+        std::uint8_t code = 0;
+        Application application = Application::ManualHighSeverity;
+        bool merges = false; ///< It has a merge.
+    };
+
+    /**
+     * Adds to `event` a test of shared values that its precondition made, or a change that its merge would make. From
+     * then on it is a conflict while a test does not hold where it happened, and if the merge applies, its changes
+     * take the place of what the event wrote.
+     */
+    void check(const Event& event, const Part& part) {
+        const auto index = m_devices.index(event.device);
+
+        if (!index)
+            return;
+
+        Entry entry{event.when, part.amount, event.write ? event.write : Entry::no_write, *index, event.code, part.slot,
+                    part.operation};
+        entry.application = event.merges ? event.application : Application::ManualHighSeverity;
+        entry.merges = event.merges;
+        entry.merge = !tests(part.operation);
+        m_entries.push_back(entry);
+
+        // It may be merged at once, without a write that says so.
+        m_number += event.application == Application::Auto && event.when <= m_settled;
+    }
+
+    /// Calls `report(device, entry)`, in the order things happened, for each event that is a conflict or merged, with
+    /// its first test that fails, or if none does any more its first.
+    template <class Report> void conflicts(Report&& report) {
+        values();
+
+        for (const auto& entry : m_entries) {
+            if (entry.open || entry.merged)
+                report(m_devices.id(entry.device), entry);
+        }
+    }
+
+    /// How many events are conflicts, undecided, of `application`.
+    std::size_t conflicts(Application application) {
+        values();
+        return m_open[static_cast<std::size_t>(application)];
+    }
+
+    /// How many in all.
+    std::size_t conflicts() {
+        values();
+        return m_open[0] + m_open[1] + m_open[2];
+    }
+
+    /// The organizer's decision about `device`'s event at session clock `when`; false if it is no conflict nor merged, or
+    /// has no merge to apply.
+    bool decide(DeviceId device, std::uint32_t when, Decision decision) {
+        values();
+
+        const auto index = m_devices.find(device);
+        const auto apply = decision == Decision::Apply;
+        const auto its = [&](const Entry& entry) {
+            return index && entry.device == *index && tests(entry.operation) && (!apply || entry.merges);
+        };
+        const auto first = first_at(when);
+        const auto end = std::find_if(first, m_entries.end(), [&](const Entry& entry) { return entry.when != when; });
+
+        if (std::none_of(first, end, [&](const Entry& entry) {
+                return its(entry) && (apply ? entry.failed && !entry.merged : entry.open || entry.merged);
+            }))
+            return false;
+
+        for (auto at = first; at != end; ++at) {
+            if (its(*at)) {
+                at->applied = apply;
+                at->dismissed = !apply;
+            }
+        }
+
+        ++m_number;
+        compute(when / minute_ms, when / minute_ms);
+        return true;
+    }
+
+    /// Whether events up to session clock `until` wait for their merge to apply by itself.
+    bool unsettled(std::uint32_t until) {
+        if (!conflicts(Application::Auto))
+            return false;
+
+        const auto at = waiting();
+        return at != m_entries.end() && at->when <= until;
+    }
+
+    /// Applies the merges that apply by themselves, of events up to session clock `until`, from now on.
+    void settle(std::uint32_t until) {
+        values();
+
+        const auto first = waiting();
+        m_settled = std::max(m_settled, until);
+        ++m_number;
+
+        if (first != m_entries.end())
+            compute(first->when / minute_ms, until / minute_ms);
+    }
+
     /// The last write of `device` that is counted.
     std::uint16_t counted(DeviceId device) const {
         const auto at = m_devices.find(device);
@@ -59,7 +167,7 @@ class Order {
         return m_values;
     }
 
-    /// How many writes are counted.
+    /// How many writes are counted, and how often merges came or went.
     std::uint32_t number() const {
         return m_number;
     }
@@ -100,11 +208,15 @@ class Order {
         std::inplace_merge(m_entries.begin(), fresh, m_entries.end(), m_devices.order());
         m_replayed = m_entries.size();
 
+        compute(first, last);
+    }
+
+    /// Computes the values again from `first`, a minute where something changed, as it did up to minute `last`.
+    void compute(std::uint32_t first, std::uint32_t last) {
         auto index = saved(first);
         auto values = std::vector(values_at(index), values_at(index + 1));
 
-        for (auto at = std::ranges::lower_bound(m_entries, first * minute_ms, {}, &Entry::when); at != m_entries.end();
-             ++at) {
+        for (auto at = first_at(first * minute_ms); at != m_entries.end();) {
             if (at->when / minute_ms != m_minutes[index]) {
                 ++index;
 
@@ -114,7 +226,12 @@ class Order {
                 std::ranges::copy(values, values_at(index));
             }
 
-            apply(values, *at);
+            const auto end = std::find_if(at, m_entries.end(), [&](const Entry& entry) {
+                return entry.when != at->when || entry.device != at->device || entry.number != at->number ||
+                       (entry.number == Entry::no_write && entry.event != at->event);
+            });
+            happen(values, at, end);
+            at = end;
         }
 
         m_values = std::move(values);
@@ -141,8 +258,57 @@ class Order {
         return m_saved.begin() + static_cast<std::ptrdiff_t>(index * m_slots.size());
     }
 
-    void apply(std::vector<Value>& values, const Entry& entry) const {
-        if (entry.operation == Operation::Local || entry.slot >= values.size())
+    using Entries = std::vector<Entry>::iterator;
+
+    /// The first entry from session clock `when` on.
+    Entries first_at(std::uint32_t when) {
+        return std::ranges::lower_bound(m_entries, when, {}, &Entry::when);
+    }
+
+    /// The first event that waits for its merge to apply by itself.
+    Entries waiting() {
+        return std::find_if(std::ranges::upper_bound(m_entries, m_settled, {}, &Entry::when), m_entries.end(),
+                            [](const Entry& entry) { return entry.open && entry.application == Application::Auto; });
+    }
+
+    /// One event happens, all its entries: its changes, or its merge's if that applies.
+    void happen(std::vector<Value>& values, Entries first, Entries end) {
+        const auto changes = std::find_if(first, end, [](const Entry& entry) { return !tests(entry.operation); });
+        const auto failed = std::find_if(first, changes, [&](const Entry& test) { return fails(values, test); });
+        bool merged = false;
+
+        if (first != changes) {
+            const auto itself = failed != changes && !first->dismissed && first->application == Application::Auto && first->when <= m_settled;
+            // What it wrote must be here to be taken back: it may be heard later, or count at another time (a wrong clock's).
+            const auto whole = first->number == Entry::no_write || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
+            merged = first->merges && whole && (first->applied || itself);
+        }
+
+        for (auto at = first; at != changes; ++at) {
+            auto& open = m_open[static_cast<std::size_t>(at->application)];
+            open -= at->open;
+            at->failed = at == failed;
+            at->open = at == failed && !at->dismissed && !merged;
+            at->merged = merged && at == (failed != changes ? failed : first);
+            open += at->open;
+        }
+
+        for (auto at = changes; at != end; ++at) {
+            if (at->merge == merged)
+                apply(values, *at);
+        }
+    }
+
+    static bool fails(const std::vector<Value>& values, const Entry& test) {
+        if (test.slot >= values.size())
+            return false;
+
+        const auto value = values[test.slot].value;
+        return test.operation == Operation::AtLeast ? value < test.amount : value > test.amount;
+    }
+
+    void apply(std::vector<Value>& values, const Entry& entry) {
+        if (entry.slot >= values.size())
             return;
 
         auto& value = values[entry.slot];
@@ -157,7 +323,9 @@ class Order {
     std::vector<Value> m_values; ///< By the entries replayed.
     DeviceTable m_devices;
     std::vector<Counted> m_counted;       ///< By device index.
-    std::uint32_t m_number = 0;           ///< Writes counted.
+    std::uint32_t m_number = 0;           ///< See `number`.
+    std::uint32_t m_settled = 0;          ///< Up to then, merges apply by themselves.
+    std::array<std::size_t, 3> m_open{};  ///< Conflicts, by `Application`.
     std::vector<Entry> m_entries;         ///< In the order things happened, then those not replayed yet as they came.
     std::size_t m_replayed = 0;
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.

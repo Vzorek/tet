@@ -312,7 +312,7 @@ struct Register {
 /**
  * @brief A register as sent to other devices, with the sender's clock and its count of members, but not the members.
  *
- * Wire format: the register's journal format with the members left out, then u64 time, little endian, 0 if unknown.
+ * Wire format: the register's journal format with the members left out, then u32 time, 0 if unknown, and u32 latest, little endian.
  */
 struct RegisterPacket {
     /// Bytes of a packet whose timeline is full: one datagram.
@@ -320,8 +320,9 @@ struct RegisterPacket {
     static_assert(max_bytes == bayou::max_datagram_bytes);
 
     Register state{}; ///< Without members when decoded.
-    std::uint64_t time = 0;
-    std::size_t members = 0; ///< The sender's count of members, when decoded.
+    std::uint64_t time = 0;   ///< The sender's clock; 0 if it does not have the time.
+    std::uint64_t latest = 0; ///< The latest clock it knows of, in a game that keeps time across a root's reboot, or 0.
+    std::size_t members = 0;  ///< The sender's count of members, when decoded.
 };
 
 /**
@@ -456,7 +457,10 @@ inline Register decode_register(detail::Reader& in) {
 
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
     auto out = detail::put_register(packet.state, false);
-    detail::put(out, packet.time, 8);
+
+    for (const auto time : {packet.time, packet.latest})
+        detail::put(out, std::min<std::uint64_t>(time, UINT32_MAX), 4);
+
     return out;
 }
 
@@ -467,9 +471,10 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
     detail::Reader in{.bytes = bytes};
     RegisterPacket out;
     out.state = detail::get_register(in, false, out.members);
-    out.time = in.get(8);
+    out.time = in.get(4);
+    out.latest = in.get(4);
 
-    if (in.remaining() != 0 || out.time > std::uint64_t{1} << 60)
+    if (in.remaining() != 0)
         throw std::runtime_error("invalid register packet");
 
     return out;

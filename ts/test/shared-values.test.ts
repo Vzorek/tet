@@ -33,7 +33,8 @@ export default definePackage({ ${options.includes("classes:") ? "" : "classes: [
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     const logic = async (code: number) => result.files.length ? await readFile(join(dir, "out", `class-${code}.js`), "utf8") : "";
     const invariants = result.files.find(file => file.endsWith("invariants.js"));
-    return { invariants: invariants ? await readFile(invariants, "utf8") : "", errors: texts(ts.DiagnosticCategory.Error), warnings: texts(ts.DiagnosticCategory.Warning), a: await logic(1), root: await logic(2) };
+    const names = result.namesFile ? await readFile(result.namesFile, "utf8") : "";
+    return { names, invariants: invariants ? await readFile(invariants, "utf8") : "", errors: texts(ts.DiagnosticCategory.Error), warnings: texts(ts.DiagnosticCategory.Warning), a: await logic(1), root: await logic(2) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -61,9 +62,9 @@ a.every(seconds(5), v.hp.subtract(1)).precondition(v.hp.atLeast(1));`);
     assert.ok(a.includes(line) && root.includes(line), line);
   }
 
-  for (const line of ["!(n.read(0, 5) < 1) && !(n.read(3, 5) > n.read(0))", "n.set(0, n.capture(1, 0), 5);", "n.set(0, 3, 4);",
+  for (const line of ["!(n.read(0, 5, 1) < 1) && !(n.read(3, 6, n.read(0)) > n.read(0))", "n.set(0, n.capture(1, 0), 5);", "n.set(0, 3, 4);",
     "n.set(3, n.read(0), 4);", "n.set(4, 7, 4);", "n.set(2, 2, 4);", "n.set(1, 5, 4);",
-    "!(n.read(0, 5) < 500)", "!(n.read(0, 5) > 499)"]) assert.ok(a.includes(line), `${line}\n${a}`);
+    "!(n.read(0, 5) < 500)", "!(n.read(0, 6) > 499)"]) assert.ok(a.includes(line), `${line}\n${a}`);
 
   assert.doesNotMatch(a, /contribute/);
 });
@@ -83,7 +84,7 @@ test("only the singleton class declares one, and only events use it, the root's 
   await refused(hp, 'const t = root.timelineEvent("t", {}); root.on("e", t.send({})); a.on(t, a.state.n.add(1)).precondition(v.hp.atLeast(1));', only);
   const { errors, root } = await build(hp, 'const t = root.timelineEvent("t", {}); root.on("e", [v.hp.add(9), t.send({})]).precondition(v.hp.atMost(0));');
   assert.deepEqual(errors, []);
-  for (const line of ["!(n.read(0, 5) > 0)", "n.set(0, 9, 4);"]) assert.ok(root.includes(line), root);
+  for (const line of ["!(n.read(0, 6, 0) > 0)", "n.set(0, 9, 4);"]) assert.ok(root.includes(line), root);
 });
 
 test("an event changes shared values at most four times", async () => {
@@ -123,10 +124,42 @@ a.on("pick", match(a.state.n).when(1, v.sum.add(1)).when(2, v.sum.add(2))).preco
   assert.deepEqual(errors, []);
   // An arm is an event of its own code, whose guard holds the rule's precondition and the arm's test.
   for (const value of [1, 2]) {
-    const guard = a.split("\n").find(line => line.includes("if (phase === 0)") && line.includes("(n.read(0, 5) < 5)") && line.includes(`n.read(0) === ${value}`));
+    const guard = a.split("\n").find(line => line.includes("if (phase === 0)") && line.includes("(n.read(0, 5, 5) < 5)") && line.includes(`n.read(0) === ${value}`));
     assert.ok(guard, a);
   }
-  for (const line of ["!(n.read(0, 5) < 10)", "!(n.read(0, 5) < n.capture("]) assert.ok(a.includes(line), `${line}\n${a}`);
+  for (const line of ["!(n.read(0, 5) < 10)", "!(n.read(0, 5, n.capture("]) assert.ok(a.includes(line), `${line}\n${a}`);
+});
+
+test("a merge changes shared values by what is fixed or recorded; anything else is refused", async () => {
+  const test = "v.hp.atLeast(1)", hit = "v.hp.subtract(5)";
+  const { errors, a, root, names } = await build(`${hp}, sum: global.Sum()`, `
+const hit = a.input("hit", { amount: event.u32(0, 10) });
+a.on(hit, v.hp.subtract(hit.amount)).precondition(all(${test}, a.state.n.atLeast(0)), [v.hp.subtract(1), v.sum.add(hit.amount)], "auto");
+a.on("low", ${hit}).precondition(${test}, v.sum.add(1), "manualLowSeverity");
+a.on("none", ${hit}).precondition(${test}, []);
+a.on("plain", ${hit}).precondition(${test});
+root.on("r", ${hit}).precondition(${test}, v.sum.add(2), "manualHighSeverity");`);
+  assert.deepEqual(errors, []);
+  // Events 1 to 4; a merge's code comes after every entry's.
+  assert.deepEqual([...a.matchAll(/api\.merge\((.*)\);/g)].map(item => item[1]), ["1, 5, 0", "2, 6, 2", "3, 7, 1"]);
+  assert.deepEqual([...root.matchAll(/api\.merge\((.*)\);/g)].map(item => item[1]), ["1, 2, 1"]);
+  for (const line of ["n.set(0, 1, 5);", "n.set(1, n.capture(1, 0), 4);", "n.set(1, 1, 4);"]) assert.ok(a.includes(line), `${line}\n${a}`);
+  for (const line of ["shared 0 hp", "shared 1 sum", "event 0 1 hit", "event 1 1 r"]) assert.ok(names.split("\n").includes(line), `${line}\n${names}`);
+
+  const own = "a.state.n.add(1)";
+  for (const [events, message] of [
+    [`a.on("e", ${hit}).precondition(${test}, ${own});`, /The merge of event "e" changes the a's own state, which is not supported yet/],
+    [`a.on("e", [${hit}, ${own}]).precondition(${test}, ${hit});`, /The action of event "e" also changes the a's own state, which a merge cannot take back yet/],
+    [`a.on("e", ${hit}).precondition(${test}, v.hp.subtract(a.state.n));`, /An amount in the merge of event "e" is the a's own state/],
+    [`a.on("e", ${hit}).precondition(${test}, run(({ api }) => { api.add.hp(1); }));`, /The merge of event "e" runs a JS callback/],
+    [`a.on("e", ${hit}).precondition(${test}, guards().when(v.hp.atLeast(2), ${hit}));`, /The merge of event "e" branches/],
+    [`a.on("e", ${hit}).precondition(a.state.n.atLeast(1), ${hit});`, /The merge of event "e" would never run: only tests of shared values are checked/],
+    [`a.on("e", ${hit}).precondition(${test}, [${Array(5).fill(hit).join(", ")}]);`, /The merge of event "e" changes shared values at most 4 times/],
+    [`a.on("e", ${hit}).precondition(${test}, undefined, "auto");`, /An application says who applies the merge: there is none/],
+    [`a.on("e", ${hit}).precondition(${test}, ${hit}, "sometimes" as "auto");`, /The application of a merge is "auto", "manualHighSeverity", "manualLowSeverity"/],
+    [`a.every(seconds(5), ${hit}).precondition(${test}, ${hit});`, /A merge is not built for ticks, reactions and request rules: only an event has one/],
+    [`a.on("e", ${hit}).postcondition(${test}, ${hit});`, /postcondition is not built yet/],
+  ] as const) await refused(hp, events, message);
 });
 
 test("a transaction changes none in its halves, but one beside it", async () => {

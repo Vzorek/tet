@@ -51,7 +51,7 @@ test("class lowering keeps setup codes, param slots and environment contribution
     player.on("shared", root.state.count.add(2));
     player.on("heal", player.state.health.set(player.params.health))
       .precondition(player.state.health.atLeast(player.params.health), player.state.health.set(0));
-    export default definePackage({ root: "full", classes: [root, player] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
   `);
   assert.deepEqual(player.classInfo, { name: "player", code: 1, singleton: false });
   assert.deepEqual(root.classInfo, { name: "root", code: 2, singleton: true });
@@ -77,7 +77,7 @@ test("lowering assigns fixed payload positions to recorded scalar and list input
     });
     player.on(values, player.state.points.add(values.roll))
       .precondition(player.state.points.atLeast(values.limit), player.state.points.set(values.peers.at(1)));
-    export default definePackage({ root: "full", classes: [player] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
   `);
   assert.deepEqual(game.operations[0].captures, [
     { name: "limit", code: 1, min: 2, max: 8, count: 1, payloadWord: 1 },

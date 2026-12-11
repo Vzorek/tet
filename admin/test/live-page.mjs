@@ -34,8 +34,8 @@ globalThis.fetch = async (_url, request) => {
 };
 
 const observed = (run, error = 'none') => ({ mac: '020000000000', session: '00000000000000aa', run, running: '1', error });
-const device = (id, cls, kind = 'member', heard = 1000) => ({ id, class: cls, kind, admitted: 1, heard, broken: false, values: [], drift: {} });
-const devices = [device(A, 0), device(B, 0), { ...device(pat, 1), values: ['7', '1'], drift: { 0: '5' } }, device(card, 2, 'guest', null)];
+const device = (id, cls, kind = 'member', heard = 1000) => ({ id, class: cls, kind, admitted: 1, heard, broken: false, values: [] });
+const devices = [device(A, 0), device(B, 0), { ...device(pat, 1), values: ['7', '1'] }, device(card, 2, 'guest', null)];
 const classes = { 1: { fields: [{ code: 131073 }, { code: 131074 }], components: [] } };
 const live = (run, entries, { newest = entries.at(-1)?.number ?? 0, oldest = entries[0]?.number ?? 0, error } = {}) => since => ({
   status: 200,
@@ -69,7 +69,7 @@ assert.deepEqual(near().filter(m => m.id === pat).map(m => m.left), ['25%']);
 assert.doesNotMatch($('map-unlocated').textContent, /0003/);
 
 // Without a names table the values are numbered, and the page says what is missing.
-assert.match($('live-devices').children[2].children[5].textContent, /field 0=7 \(should 5\)  field 1=1/);
+assert.match($('live-devices').children[2].children[5].textContent, /field 0=7  field 1=1/);
 assert.match($('live-status').textContent, /No names table for this build \(game 00000000000000aa\)/);
 assert.deepEqual($('map-choice').children.map(o => o.textContent), ['Forest', 'Park']);
 assert.equal($('map-choice').value, 'map-1');
@@ -90,7 +90,7 @@ assert.deepEqual(near().filter(m => m.id === pat).map(m => m.left), ['75%']);
 workspace.names = ['00000000000000aa'];
 replies = [live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
-assert.match($('live-devices').children[2].children[5].textContent, /charge=7 \(should 5\)  team=Blue team \(1\)/);
+assert.match($('live-devices').children[2].children[5].textContent, /charge=7  team=Blue team \(1\)/);
 assert.doesNotMatch($('live-status').textContent, /No names table/);
 
 // Another map chosen: Pat's charger B is not on it, so Pat is not located there.

@@ -13,10 +13,17 @@ namespace bricks::tet {
  */
 struct GameClock {
     static constexpr std::uint64_t tolerance_ms = 1000;
+    /// A clock further ahead than this is wrong: a game lasts about 12 hours.
+    static constexpr std::uint64_t max_ahead_ms = 12ULL * 3600 * 1000;
 
     std::int64_t _offset = 0; ///< Clock minus local clock.
     bool _synchronized = false;
     std::uint64_t _earliest = 0; ///< A time known to have passed.
+
+    /// Whether `time` is later than `now`, and may be right.
+    static bool ahead(std::uint64_t time, std::uint64_t now) {
+        return time > now + tolerance_ms && time <= now + max_ahead_ms;
+    }
 
     std::uint64_t now(std::uint64_t local_ms) const {
         return static_cast<std::uint64_t>(std::max<std::int64_t>(static_cast<std::int64_t>(local_ms) + _offset, 1));

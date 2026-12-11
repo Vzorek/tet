@@ -82,10 +82,11 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
 
     while (in >> operation) {
         if (operation == "after") {
-            std::uint64_t number = 0;
+            std::string number;
 
-            if (!(in >> number) || number != last)
-                throw std::runtime_error("the organizer's last change is " + std::to_string(last));
+            // In hexadecimal, as it was answered.
+            if (!(in >> number) || std::stoull(number, nullptr, 16) != last)
+                throw std::runtime_error("the organizer made another change since");
 
             continue;
         }
@@ -112,6 +113,52 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
         printf("TET SHARED %u %ld\n", slot++, static_cast<long>(value.value));
 
     return last;
+}
+
+/**
+ * `conflicts`: one line for each event whose precondition did not hold where it happened (its format is in
+ * tet/docs/shared-state.md#the-console-of-the-root); `conflicts apply|dismiss <mac> <time>` decides about one. Answers
+ * how many are undecided.
+ */
+template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+    namespace shared = bricks::tet::shared;
+    std::string verb, device;
+
+    if (in >> verb) {
+        std::uint32_t when = 0;
+
+        if ((verb != "apply" && verb != "dismiss") || !(in >> device >> when))
+            throw std::runtime_error("conflicts takes nothing, or apply or dismiss, a device and a time");
+
+        node.decide(std::stoull(device, nullptr, 16), when,
+                    verb == "apply" ? shared::Decision::Apply : shared::Decision::Dismiss, now);
+    }
+
+    const auto* run = node.partial();
+    auto* order = run && run->root() ? run->root()->order() : nullptr;
+
+    if (!order)
+        return 0;
+
+    if (verb.empty()) {
+        const auto session = node.device().session_time(now);
+        constexpr const char* severities[] = {"auto", "high", "low"};
+
+        order->conflicts([&](bricks::tet::DeviceId id, const shared::Entry& entry) {
+            const auto* of = run->views() ? run->views()->device(id) : nullptr;
+            printf("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s\n", static_cast<unsigned long long>(id),
+                   static_cast<unsigned long>(entry.when),
+                   static_cast<unsigned long>(session > entry.when ? session - entry.when : 0),
+                   static_cast<unsigned>(of ? of->class_index : run->class_index()), static_cast<unsigned>(entry.event),
+                   static_cast<unsigned>(entry.slot),
+                   entry.operation == shared::Operation::AtLeast ? "atLeast" : "atMost",
+                   static_cast<long>(entry.amount), severities[static_cast<std::size_t>(entry.application)],
+                   entry.merges ? "merge" : "none",
+                   !entry.merged ? "open" : entry.failed ? "merged" : "unneeded");
+        });
+    }
+
+    return order->conflicts();
 }
 
 } // namespace corrections_console

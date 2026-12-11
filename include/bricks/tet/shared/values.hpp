@@ -37,8 +37,13 @@ struct Value {
     bool operator==(const Value&) const = default;
 };
 
-/// `Local` changes nothing: it is a local value the event's condition read, for the root to check.
-enum class Operation : std::uint8_t { Add, Raise, Lower, Set, Local };
+/// `AtLeast` and `AtMost` change nothing and are in no write: they are tests of an event's precondition.
+enum class Operation : std::uint8_t { Add, Raise, Lower, Set, AtLeast, AtMost };
+
+/// Whether it is a test, not a change.
+constexpr bool tests(Operation operation) {
+    return operation > Operation::Set;
+}
 
 /// What an event of a device writes to a value of `kind`; the organizer may also set or add to any.
 constexpr Operation operation(Kind kind) {
@@ -58,10 +63,18 @@ constexpr Operation operation(Kind kind) {
     return Operation::Add;
 }
 
-/// One change of a write, or one local value it carries.
+/// Who applies an event's merge once its precondition turns out not to have held: the root once that is settled, or the
+/// organizer, who is warned or only finds it listed.
+enum class Application : std::uint8_t { Auto, ManualHighSeverity, ManualLowSeverity };
+
+/// What becomes of a conflict: the event stands, its merge takes its place, or, of no one event, the merges that apply
+/// by themselves do up to a time (`Order::settle`). Values are journaled.
+enum class Decision : std::uint8_t { Dismiss, Apply, Settle };
+
+/// One change of a write, or one test of a precondition.
 struct Part {
     Operation operation = Operation::Add;
-    std::uint8_t slot = 0; ///< The shared value's, or which local value it is.
+    std::uint8_t slot = 0; ///< The shared value's.
     std::int32_t amount = 0;
 
     bool operator==(const Part&) const = default;
@@ -85,7 +98,8 @@ struct Effect {
             return {0, slot.low, bound};
         case Operation::Set:
             return {0, bound, bound};
-        case Operation::Local:
+        case Operation::AtLeast:
+        case Operation::AtMost:
             break;
         }
 
@@ -164,7 +178,7 @@ struct Write {
             in.byte(part.slot);
             in.value(part.amount, 4);
 
-            if (!in.ok() || part.operation > Operation::Local)
+            if (!in.ok() || tests(part.operation))
                 return std::nullopt;
 
             out.parts.push_back(part);
@@ -186,8 +200,8 @@ struct Counter {
 /**
  * @brief The root's answer: results, and the writes counted in them.
  *
- * Its number is how many writes are counted in all, so a newer answer has a higher one and a root that restarts from
- * its journal goes on from where it was.
+ * Its number is how many writes are counted in all, and how often merges came or went, so a newer answer has a higher
+ * one and a root that restarts from its journal goes on from where it was.
  */
 struct Confirmation {
     std::uint32_t number = 0;
@@ -202,8 +216,11 @@ struct Confirmation {
     }
 };
 
-/// One part of a write, as tables keep it: a write's parts are neighbours.
+/// One part of a write, as tables keep it: a write's parts are neighbours. The root's also holds the tests of the event
+/// that made it and the changes of that event's merge (`Order::check`), under the same number.
 struct Entry {
+    static constexpr std::uint16_t no_write = 0xffff; ///< The number of an event that wrote nothing.
+
     std::uint32_t when = 0;
     std::int32_t amount = 0;
     std::uint16_t number = 0;
@@ -211,6 +228,20 @@ struct Entry {
     std::uint8_t event = 0;
     std::uint8_t slot = 0;
     Operation operation = Operation::Add;
+    // The rest is a test's, but for `merge`.
+    Application application = Application::ManualHighSeverity;
+    bool merges : 1 = false;    ///< Its event has a merge.
+    bool failed : 1 = false;    ///< The first test of its event that does not hold there.
+    bool dismissed : 1 = false; ///< The organizer lets its event stand,
+    bool applied : 1 = false;   ///< or applied the merge.
+    bool open : 1 = false;      ///< `failed`, and the event stands, undecided.
+    bool merged : 1 = false;    ///< The first test of an event whose merge took its place.
+    bool merge : 1 = false;     ///< A change of a merge.
+
+    /// An event's tests come before what it wrote.
+    std::uint8_t phase() const {
+        return tests(operation) ? 0 : 1;
+    }
 
     static Entry of(std::uint8_t device, const Write& write, const Part& part) {
         return {write.when, part.amount, write.number, device, write.event, part.slot, part.operation};
@@ -244,10 +275,11 @@ class DeviceTable {
         return m_ids[index];
     }
 
-    /// The order things happened: by time, at the same moment by the devices' ids, and one device's by number.
+    /// The order things happened: by time, at the same moment by the devices' ids, one device's by number, and what
+    /// wrote nothing by event.
     auto order() const {
         return [this](const auto& a, const auto& b) {
-            return before({a.when, a.number, a.device}, {b.when, b.number, b.device});
+            return before(moment(a), moment(b));
         };
     }
 
@@ -256,11 +288,25 @@ class DeviceTable {
         std::uint32_t when = 0;
         std::uint16_t number = 0;
         std::uint8_t device = 0;
+        std::uint8_t event = 0;
+        std::uint8_t phase = 0;
     };
+
+    static Moment moment(const auto& item) {
+        Moment out{.when = item.when, .number = item.number, .device = item.device};
+
+        if constexpr (requires { item.phase(); }) {
+            out.event = item.number == Entry::no_write ? item.event : 0;
+            out.phase = item.phase();
+        }
+
+        return out;
+    }
 
     /// Once, not in every sort: it saves kilobytes of flash.
     [[gnu::noinline]] bool before(Moment a, Moment b) const {
-        return std::tuple(a.when, id(a.device), a.number) < std::tuple(b.when, id(b.device), b.number);
+        return std::tuple(a.when, id(a.device), a.number, a.event, a.phase) <
+               std::tuple(b.when, id(b.device), b.number, b.event, b.phase);
     }
 
     std::vector<PackedId> m_ids;

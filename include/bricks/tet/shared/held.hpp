@@ -100,7 +100,7 @@ class Held {
             while (combined != m_combined.end() && m_devices.order()(*combined, entry))
                 apply_combined();
 
-            if (entry.operation != Operation::Local && entry.slot == slot)
+            if (entry.slot == slot)
                 apply(entry.when, Effect::of(m_slots[slot], entry.operation, entry.amount));
         }
 
@@ -238,7 +238,7 @@ class Held {
     /// Adds a write to its device's combined effects; false if it needs new ones and there is no room.
     bool combine(std::uint8_t index, const Write& write) {
         const auto changes = [this](const Part& part) {
-            return part.operation != Operation::Local && part.slot < m_slots.size();
+            return part.slot < m_slots.size();
         };
         const auto same = [&](const Part& part) {
             return [=](const Combined& combined) { return combined.device == index && combined.slot == part.slot; };

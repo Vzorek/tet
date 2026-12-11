@@ -69,9 +69,9 @@ void live() {
     ScriptedRoot root;
     root.replies = {
         {"status", status},
-        // The root, Pat with drift on value 1, and a card that visited.
+        // The root, Pat and a card that visited.
         {"device 0", "TET OK device 3 20000000000 0 root 0 0 0 5"},
-        {"device 1", "TET OK device 3 20000000003 1 member 15 3e8 0 a,1/2,20000000001"},
+        {"device 1", "TET OK device 3 20000000003 1 member 15 3e8 0 a,1,20000000001"},
         {"device 2", "TET OK device 3 a0b0c0d0e0f 2 guest 1 - 0 -"},
         {"device 3", "TET OK device 3 0"},
         {"fields 0", "TET OK fields 0 1 0 10003.3.0.3e7"},
@@ -92,10 +92,10 @@ void live() {
     const auto& body = result.body;
     assert(body.find("\"observed\":{\"mac\":\"020000000000\"") != std::string::npos);
     assert(body.find("{\"id\":\"020000000003\",\"class\":1,\"kind\":\"member\",\"admitted\":21,\"heard\":1000,"
-                     "\"broken\":false,\"values\":[\"10\",\"1\",\"2199023255553\"],\"drift\":{\"1\":\"2\"}}") !=
+                     "\"broken\":false,\"values\":[\"10\",\"1\",\"2199023255553\"]}") !=
            std::string::npos);
     assert(body.find("{\"id\":\"0a0b0c0d0e0f\",\"class\":2,\"kind\":\"guest\",\"admitted\":1,\"heard\":null,"
-                     "\"broken\":false,\"values\":[],\"drift\":{}}") != std::string::npos);
+                     "\"broken\":false,\"values\":[]}") != std::string::npos);
     assert(body.find("\"1\":{\"fields\":[{\"code\":131073,\"scope\":\"local\",\"min\":0,\"max\":100},"
                      "{\"code\":131074,\"scope\":\"neighborhood\"") != std::string::npos);
     assert(body.find("\"2\":{\"fields\":[],\"components\":[{\"code\":196609,\"kind\":1,\"slot\":0}]}") !=

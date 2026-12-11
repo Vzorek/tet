@@ -197,8 +197,7 @@ struct Resident {
 
     /// The full root's view of the pack from its records, as a root replays them, and the next number.
     std::pair<Play::State, std::uint32_t> actual() const {
-        const partial::Replay::Committed none{};
-        partial::DeviceView view(*game, 5, 2, none, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+        partial::DeviceView view(*game, 5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             view.admit(bytes);

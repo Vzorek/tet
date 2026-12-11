@@ -1605,8 +1605,7 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
     // its open run of merged firings is journaled.
     for (const auto& device : world.devices) {
         device->play->control();
-        const partial::Replay::Committed none{};
-        partial::DeviceView view(*device->game, 5, device->owner, none,
+        partial::DeviceView view(*device->game, 5, device->owner,
                                  {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .run_seed = 9});
 
         device->journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
@@ -1616,7 +1615,6 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
 
         require(view.actual() == device->play->state() && view.sequence() == device->play->sequence(),
                 "the actual view is the device's");
-        require(view.should() == view.actual(), "with no global reads to judge, so is the should view");
     }
 
     return world.conserve();

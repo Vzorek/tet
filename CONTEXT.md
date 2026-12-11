@@ -214,10 +214,9 @@ Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
 **Full root**:
-A _root_ that archives and orders every _device_'s history, keeps an _actual view_ and a
-_should view_ of each device's state and publishes their global fields from the actual
-view. Each device is the only writer of its own state, so the root never acts on its
-judgment: the should view only advises. It also checks the _game invariants_ and sends the
+A _root_ that archives and orders every _device_'s history, keeps an _actual view_ of
+each device's state and publishes their global fields from it. Each device is the only
+writer of its own state. It also checks the _game invariants_ and sends the
 _organizer_'s _corrections_. A game with a full root has no requests
 ([commitment engine](docs/commitment-engine.md)).
 Say "a game with a full root".
@@ -226,16 +225,6 @@ _Avoid_: full game
 **Actual view**:
 A _full root_'s copy of one _device_'s state as the device holds it, rebuilt from the
 device's records in its order. It is what the root publishes.
-
-**Should view**:
-A _full root_'s copy of one _device_'s state as the game should look in the root's commit
-order: each of the device's events judged again, with its global reads and environment
-counters answered by the committed values, and left out where its guard no longer holds or
-where the device made it in a pause it had not heard of, by the session clock its record
-holds. Neighborhood reads and transaction legs stay as the device recorded them. Advice
-only: nothing is dropped or adopted from it
-([commitment engine](docs/commitment-engine.md#the-two-views)).
-_Avoid_: committed view (for this)
 
 **Correction**:
 The _organizer_'s change to one _device_'s state, sent by a _full root_: the only way
@@ -247,11 +236,6 @@ organizer's runtime policy (`auto`, `atPause`, `manual`) decides when the root r
 it. Being built ([commitment engine](docs/commitment-engine.md)); today it is a pause
 correction, sent and applied only while the _run_ is paused.
 _Avoid_: reconciliation (for this), pause correction
-
-**Drift**:
-Where a _device_'s _should view_ differs from its _actual view_, per field: how far the
-conflicts the device could not see have taken it from what the game should look like. The
-_organizer_ (or, proposed, a game predicate) decides whether it is large enough to correct.
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a

@@ -1182,7 +1182,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);
-        m_staged.write.when = time.session;
+        // One time for both its records, no earlier than the last write's: the session clock may step back.
+        const auto made = std::max(m_written_at, time.session);
+        m_staged.write.when = made;
         const auto started = m_staged.started;
         const auto* starts = started ? m_game.transaction(started->type, Role::Initiator) : nullptr;
 
@@ -1222,7 +1224,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (!journal(LocalRecords::encode(LocalRecords::Event{.code = static_cast<std::uint8_t>(call.code),
                                                               .values = call.values,
-                                                              .made = time.session,
+                                                              .made = made,
                                                               .write = linked()},
                                           bytes)))
             return Result::Full;

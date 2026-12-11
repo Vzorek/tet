@@ -410,13 +410,13 @@ struct Field {
         return true;
     }
 
-    /// The root holds every record device `i` made and has acknowledged it, and both its views are the device's
-    /// state: the should view judges each record again, LVar guards and contributions included.
+    /// The root holds every record device `i` made and has acknowledged it, and its view is the device's
+    /// state.
     bool agreed(std::size_t i) {
         const auto* device = run(Root).views()->device(mac(i));
         const auto& records = run(i).records();
         return device != nullptr && records.acked() == records.made() && device->admitted == records.made() &&
-               device->view->actual() == run(i).local()->state() && device->view->should() == run(i).local()->state();
+               device->view->actual() == run(i).local()->state();
     }
 
     /// The root's view of a truck is the card as its last visit left it.

@@ -366,6 +366,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                    " is no longer replayed: " + device->broken;
         }
 
+        constexpr auto severity = shared::Application::ManualHighSeverity;
+
+        if (const auto count = m_root && m_root->order() ? m_root->order()->conflicts(severity) : 0)
+            out += (out.empty() ? "conflicts: " : "; conflicts: ") + std::to_string(count);
+
         for (const auto& violation : m_violations)
             out += (out.empty() ? "" : "; ") + Invariants::describe(violation);
 
@@ -436,6 +441,18 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             throw std::invalid_argument("only a full root changes shared values");
 
         return m_root->change(parts, time(local_ms).session);
+    }
+
+    /**
+     * Root, under a full root: the organizer's decision about a conflict (`RootPlay::decide`).
+     * @throws std::invalid_argument If this is not a full root, or there is no such conflict.
+     * @throws std::runtime_error If the journal is full.
+     */
+    void decide(DeviceId device, std::uint32_t when, shared::Decision decision) {
+        if (!m_root || !m_views)
+            throw std::invalid_argument("only a full root has conflicts");
+
+        m_root->decide(device, when, decision);
     }
 
     /// The invariants that would not hold after such a change.
@@ -517,23 +534,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// This resident's class: on a root, the root class, whose state `root()` holds.
     std::size_t class_index() const {
         return m_class_index;
-    }
-
-    /**
-     * Root, under a full root: where device `device`'s should view differs from its actual view
-     * (tet/docs/commitment-engine.md#the-two-views).
-     * @throws std::invalid_argument If this is not a full root or no device of the run has that id.
-     */
-    std::vector<RootViews::Drift> drift(DeviceId device) {
-        if (!m_views)
-            throw std::invalid_argument("only a full root keeps views of the devices");
-
-        const auto* target = m_views->device(device);
-
-        if (!target)
-            throw std::invalid_argument("no device of the run has that id");
-
-        return m_views->drift(*target);
     }
 
     /// Other devices' frames this device of a game with a full root carries, or null.
@@ -894,14 +894,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
             return bayou::load_class<Game>(index, code, class_index, std::nullopt, Game::arena_bytes);
         };
-        m_views = std::make_unique<RootViews>(
-            run, std::move(load), external,
-            RootViews::Root{.game = m_game.get(),
-                            .class_index = m_class_index,
-                            .state = &m_root->state(),
-                            .running = [this](std::uint32_t session) {
-                                return m_device.state().timeline.running_at(session);
-                            }});
+        m_views = std::make_unique<RootViews>(run, std::move(load), external);
         m_root->views = m_views.get();
 
         // A device's initial state, for `conserved`, from the setup as it joined (`join_members`).

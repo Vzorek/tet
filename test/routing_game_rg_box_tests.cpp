@@ -222,8 +222,7 @@ int main(int argc, char** argv) {
         const auto* device = root.partial()->views()->device(mac);
         const auto& records = router.partial()->records();
         return device != nullptr && records.acked() == records.made() && device->admitted == records.made() &&
-               device->view->actual() == router.partial()->local()->state() &&
-               device->view->should() == router.partial()->local()->state();
+               device->view->actual() == router.partial()->local()->state();
     };
     for (const auto until = now + 60'000; !(agreed(box, box_mac) && agreed(c, c_mac)) && now < until;)
         run(now + 1000);

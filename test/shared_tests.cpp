@@ -6,11 +6,15 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
 #include <source_location>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -113,7 +117,7 @@ void write_bytes() {
                      .number = 513,
                      .when = 0xfedcba98,
                      .event = 7,
-                     .parts = {{Operation::Add, 3, -100}, {Operation::Set, 255, 1 << 30}, {Operation::Local, 1, 4}}};
+                     .parts = {{Operation::Add, 3, -100}, {Operation::Set, 255, 1 << 30}, {Operation::Lower, 1, 4}}};
     std::array<std::uint8_t, 64> buffer{};
     bayou::detail::PacketWriter out(buffer);
     require(made.encode(out), "a write fits");
@@ -335,10 +339,9 @@ void hands_over_past_the_cap() {
         Held held(every_kind);
 
         for (unsigned i = 0; i < Held::cap + extra; ++i) {
-            // Two changes and a local value take a write's one place.
+            // Two changes take a write's one place.
             auto made = write(1 + i % devices, static_cast<std::uint16_t>(1 + i / devices), 1000 + i, 1);
             made.parts.push_back({Operation::Add, 5, -1});
-            made.parts.push_back({Operation::Local, 0, 7});
             require(held.hold(made), "there is room");
         }
 
@@ -624,7 +627,8 @@ void change(const Slot& slot, std::int64_t& now, const Part& part) {
     case Operation::Set:
         now = part.amount;
         break;
-    case Operation::Local:
+    case Operation::AtLeast:
+    case Operation::AtMost:
         return;
     }
 
@@ -842,20 +846,323 @@ void devices_settle_on_the_root() {
     }
 }
 
-/// Local values stay with a write and change nothing.
-void local_values_are_carried() {
-    Write made = write(west, 1, 1000, -100);
-    made.event = 9;
-    made.parts.push_back({Operation::Local, 0, 77});
+/// Events test the bar before they hit it. What holds in the end is judged where each happened.
+void conflicts_come_and_go() {
     Order order(bar);
-    Held held(bar);
-    require(tell(order, made) && held.hold(made), "taken");
-    require(value(order) == 700 && held.shown(0) == 700, "a local value changes nothing");
-    require(held.write(west, 1) == made, "it is handed over whole");
+    const auto conflicts_of = [](Order& of) {
+        std::vector<std::uint32_t> out;
+        of.conflicts([&](DeviceId, const shared::Entry& entry) { out.push_back(entry.when); });
+        require(out.size() == of.conflicts(), "as many as listed");
+        return out;
+    };
+    const auto conflicts = [&] { return conflicts_of(order); };
+    const auto hit = [&](DeviceId device, std::uint16_t number, std::uint32_t when) {
+        tell(order, write(device, number, when, -800));
+        order.check({.device = device, .when = when, .write = number, .code = 1}, {Operation::AtLeast, 0, 1});
+    };
 
-    made.parts.clear();
-    made.number = 2;
-    require(!tell(order, made) && !held.hold(made), "a write of nothing is refused");
+    hit(west, 1, at(2));
+    require(conflicts().empty(), "a hit's own write comes after its test");
+    hit(east, 1, at(3));
+    require(conflicts() == std::vector{at(3)}, "a hit on a dead boss");
+
+    // The record before its write, and an event that writes nothing.
+    order.check({.device = west, .when = at(4), .write = 2, .code = 1}, {Operation::AtMost, 0, 0});
+    order.check({.device = west, .when = at(1), .write = 0, .code = 2}, {Operation::AtMost, 0, 799});
+    require(conflicts() == std::vector{at(1), at(3)}, "in the order they happened");
+    tell(order, write(west, 2, at(4), 700));
+    require(conflicts() == std::vector{at(1), at(3)}, "judged before the write");
+
+    tell(order, write(0xbb0000000004, 1, at(2, 30), 500));
+    require(conflicts() == std::vector{at(1)}, "a late heal before the hit: the boss was alive");
+    order.check({.device = 0xcc0000000005, .when = at(1), .write = 0, .code = 2}, {Operation::AtMost, 0, 1000});
+    require(conflicts() == std::vector{at(1)}, "a test that holds changes nothing");
+
+    Order other(bar);
+    tell(other, write(west, 1, at(2), -800));
+    other.check({.device = east, .when = at(3), .write = 0, .code = 1}, {Operation::AtLeast, 0, 1});
+    require(other.conflicts() == 1 && !other.decide(east, at(2), shared::Decision::Dismiss) && !other.decide(west, at(2), shared::Decision::Dismiss) && other.decide(east, at(3), shared::Decision::Dismiss) &&
+                other.conflicts() == 0,
+            "dismissed");
+    tell(other, write(west, 2, at(1), 100));
+    tell(other, write(east, 1, at(1), -100));
+    require(other.conflicts() == 0, "for good");
+    tell(other, write(west, 3, at(1), 800));
+    require(conflicts_of(other).empty() && other.conflicts() == 0, "also once it holds again,");
+    tell(other, write(west, 4, at(1), -800));
+    require(conflicts_of(other).empty() && other.conflicts() == 0, "and no longer does");
+
+    // Two tests of one event are one conflict; one that holds is none to dismiss.
+    Order both(bar);
+    both.check({.device = west, .when = at(1), .write = 0, .code = 1}, {Operation::AtLeast, 0, 1});
+    require(both.conflicts() == 0 && !both.decide(west, at(1), shared::Decision::Dismiss), "it holds");
+    tell(both, write(east, 1, at(1), -800));
+    both.check({.device = east, .when = at(1, 1), .write = 0, .code = 1}, {Operation::AtLeast, 0, 1});
+    both.check({.device = east, .when = at(1, 1), .write = 0, .code = 1}, {Operation::AtLeast, 0, 100});
+    require(both.conflicts() == 1, "an event, not its tests");
+
+    // An event that wrote nothing comes after what its device wrote in the same millisecond.
+    tell(both, write(0xbb0000000004, 1, at(5), 700));
+    both.check({.device = 0xbb0000000004, .when = at(5), .write = 0, .code = 1}, {Operation::AtLeast, 0, 1});
+    require(both.conflicts() == 1, "after the heal");
+}
+
+/// An event that tests the bar, changes it, and has a merge.
+struct Tested {
+    Order::Event event;
+    Part test;
+    std::optional<std::int32_t> change, merge;
+    bool counted = false, checked = false; ///< The root has its write, its record.
+};
+
+void hear(Order& order, const Tested& made) {
+    require(tell(order, write(made.event.device, made.event.write, made.event.when, *made.change)), "a write counts");
+}
+
+void check(Order& order, const Tested& made) {
+    order.check(made.event, made.test);
+
+    if (made.merge)
+        order.check(made.event, {Operation::Add, 0, *made.merge});
+}
+
+/// A hit on a live boss, which is worth `merge` if it was dead.
+Tested hit_at(DeviceId device, std::uint16_t number, std::uint32_t when, std::int32_t merge, shared::Application application) {
+    return {.event = {.device = device, .when = when, .write = number, .code = 1, .application = application, .merges = true},
+            .test = {Operation::AtLeast, 0, 1},
+            .change = -800,
+            .merge = merge};
+}
+
+/// The state of `device`'s event, as listed.
+std::string state(Order& order, DeviceId device) {
+    std::string out;
+    order.conflicts([&](DeviceId id, const shared::Entry& entry) {
+        if (id == device)
+            out += !entry.merged ? "open" : entry.failed ? "merged" : "unneeded";
+    });
+    return out;
+}
+
+void merges() {
+    using enum shared::Application;
+    using enum shared::Decision;
+
+    // By itself, once settled; a late write takes it back, and makes it again.
+    Order order(bar);
+    const auto late = hit_at(east, 1, at(3), 30, Auto);
+    tell(order, write(west, 1, at(2), -800));
+    hear(order, late);
+    check(order, late);
+    require(value(order) == 0 && order.conflicts(Auto) == 1 && state(order, east) == "open", "a hit of a dead boss");
+    require(!order.unsettled(at(2, 59)) && order.unsettled(at(3)), "waits");
+    auto number = order.number();
+    order.settle(at(4));
+    require(value(order) == 30 && order.number() > number && state(order, east) == "merged" && !order.conflicts(), "its merge");
+    require(!order.unsettled(at(9)), "once");
+    tell(order, write(0xbb0000000004, 1, at(1), 100));
+    tell(order, write(0xbb0000000004, 2, at(2, 30), 500));
+    require(value(order) == 0 && state(order, east).empty(), "it lived: a late heal");
+    tell(order, write(0xbb0000000004, 3, at(2, 40), -700));
+    require(value(order) == 30 && state(order, east) == "merged", "it did not: a late hit");
+    require(order.decide(east, at(3), Dismiss) && value(order) == 0 && state(order, east).empty(), "the organizer takes it back");
+    require(order.decide(east, at(3), Apply) && value(order) == 30, "or not");
+
+    // Only when both are here, the record and the write.
+    Order halves(bar);
+    tell(halves, write(west, 1, at(2), -800));
+    check(halves, late);
+    halves.settle(at(4));
+    require(value(halves) == 0 && state(halves, east) == "open", "not before the write is heard");
+    hear(halves, late);
+    require(value(halves) == 30 && state(halves, east) == "merged", "then at once");
+
+    // By hand; it stands, whatever is heard.
+    Order manual(bar);
+    const auto high = hit_at(east, 1, at(3), 30, ManualHighSeverity), low = hit_at(0xbb0000000004, 1, at(4), 5, ManualLowSeverity);
+    tell(manual, write(west, 1, at(2), -800));
+
+    for (const auto& made : {high, low}) {
+        hear(manual, made);
+        check(manual, made);
+    }
+
+    manual.settle(at(9));
+    require(value(manual) == 0 && manual.conflicts(ManualHighSeverity) == 1 && manual.conflicts(ManualLowSeverity) == 1, "both wait");
+    number = manual.number();
+    require(manual.decide(east, at(3), Apply) && manual.number() > number, "applied");
+    require(value(manual) == 0 && state(manual, east) == "merged" && state(manual, 0xbb0000000004).empty(), "so the next hits it");
+    require(!manual.decide(east, at(3), Apply) && !manual.decide(0xbb0000000004, at(4), Apply), "once");
+    tell(manual, write(west, 2, at(1), 100));
+    tell(manual, write(west, 3, at(2, 10), 400));
+    require(value(manual) == 0 && state(manual, east) == "unneeded", "not needed any more, but it stands");
+    require(manual.decide(east, at(3), Dismiss) && state(manual, east).empty(), "until taken back");
+
+    // Two that make each other fail: if one is merged, the other holds.
+    Order chain(bar);
+    auto first = hit_at(west, 1, at(2), 0, Auto), second = hit_at(east, 1, at(3), 0, Auto);
+    first.merge.reset();
+    first.event.merges = false;
+    tell(chain, write(0xbb0000000004, 1, at(1), -800));
+    tell(chain, write(0xbb0000000004, 2, at(1, 30), 300));
+
+    for (const auto& made : {first, second}) {
+        hear(chain, made);
+        check(chain, made);
+    }
+
+    chain.settle(at(4));
+    require(value(chain) == 0 && state(chain, west).empty() && state(chain, east) == "merged", "the second fails by the first");
+    tell(chain, write(0xbb0000000004, 3, at(1, 40), -300));
+    require(state(chain, west) == "open" && state(chain, east) == "merged", "both fail without the heal");
+    tell(chain, write(0xbb0000000004, 4, at(2, 30), 100));
+    require(value(chain) == 0 && state(chain, east).empty(), "the second holds by a heal between");
+
+    // One that wrote nothing, with a merge that does.
+    Order quiet(bar);
+    auto look = hit_at(east, 0, at(3), 30, Auto);
+    tell(quiet, write(west, 1, at(2), -800));
+    check(quiet, look);
+    quiet.settle(at(3));
+    require(value(quiet) == 30, "merged");
+
+    // Two of them in one millisecond, of which one was right.
+    Order two(bar);
+    auto right = hit_at(east, 0, at(3), 7, Auto);
+    right.event.code = 2;
+    right.test = {Operation::AtMost, 0, 30};
+    tell(two, write(west, 1, at(2), -800));
+    check(two, look);
+    check(two, right);
+    two.settle(at(3));
+    require(value(two) == 30 && state(two, east) == "merged", "each for itself");
+
+    // Two that settle at once, minutes apart, the first of which makes no difference.
+    Order apart(bar);
+    tell(apart, write(west, 1, at(1), -800));
+
+    for (const auto& made : {hit_at(east, 1, at(2), 0, Auto), hit_at(east, 2, at(4), 30, Auto)}) {
+        hear(apart, made);
+        check(apart, made);
+    }
+
+    apart.settle(at(5));
+    require(value(apart) == 30 && state(apart, east) == "mergedmerged", "both merged");
+}
+
+/// Writes, records, settling and the organizer's decisions, in any order. The values are always those of going through
+/// the events one by one; they never change under the same number; and a root that boots has the same from its journal.
+void merges_at_random() {
+    for (unsigned seed = 0; seed < 300; ++seed) {
+        std::mt19937 random(seed);
+        const std::array devices{west, east, DeviceId{0xbb0000000004}};
+        std::vector<Tested> events;
+
+        for (const auto device : devices) {
+            std::uint32_t when = 0;
+
+            for (std::uint16_t number = 1; number <= 8; ++number) {
+                when += 1 + random() % at(1);
+                const auto low = random() % 2 == 0;
+                const bool merges = random() % 4;
+                events.push_back({.event = {.device = device, .when = when, .write = number, .code = 1,
+                                            .application = static_cast<shared::Application>(random() % 3), .merges = merges},
+                                  .test = {low ? Operation::AtLeast : Operation::AtMost, 0, static_cast<std::int32_t>(random() % 1000)},
+                                  .change = static_cast<std::int32_t>(random() % 800) - 400,
+                                  .merge = merges && random() % 3 ? std::optional(static_cast<std::int32_t>(random() % 800) - 400) : std::nullopt});
+
+                if (!events.back().event.merges)
+                    events.back().event.application = shared::Application::ManualHighSeverity;
+            }
+        }
+
+        struct Ruled {
+            bool applied = false, dismissed = false;
+        };
+        std::map<std::pair<DeviceId, std::uint32_t>, Ruled> ruled;
+        std::vector<std::function<void(Order&)>> journal;
+        std::uint32_t settled = 0;
+        Order order(bar);
+        std::size_t open = 0;
+
+        // By its meaning: each event in turn, its merge instead if that applies.
+        const auto expected = [&] {
+            std::vector<const Tested*> in;
+
+            for (const auto& made : events) {
+                if (made.counted || made.checked)
+                    in.push_back(&made);
+            }
+
+            std::ranges::sort(in, {}, [](const Tested* made) { return std::tuple(made->event.when, made->event.device); });
+            std::int32_t value = 800;
+            open = 0;
+
+            for (const auto* made : in) {
+                const auto& [event, test, change, merge, counted, checked] = *made;
+                const auto fails = checked && (test.operation == Operation::AtLeast ? value < test.amount : value > test.amount);
+                const auto& ruling = ruled[{event.device, event.when}];
+                const auto itself = fails && !ruling.dismissed && event.application == shared::Application::Auto && event.when <= settled;
+                const auto merged = checked && counted && event.merges && (ruling.applied || itself);
+                open += fails && !ruling.dismissed && !merged;
+
+                if (const auto add = merged ? merge : counted ? change : std::nullopt)
+                    value = std::clamp(value + *add, 0, 1000);
+            }
+
+            return value;
+        };
+        const auto act = [&](std::function<void(Order&)> what) {
+            journal.push_back(what);
+            what(order);
+        };
+
+        for (int step = 0; step < 100; ++step) {
+            const auto number = order.number();
+            const auto before = value(order);
+            auto& made = events[random() % events.size()];
+
+            switch (random() % 4) {
+            case 0:
+                if (order.counted(made.event.device) + 1 == made.event.write) {
+                    made.counted = true;
+                    act([made](Order& to) { hear(to, made); });
+                }
+                break;
+            case 1:
+                if (!std::exchange(made.checked, true))
+                    act([made](Order& to) { check(to, made); });
+                break;
+            case 2:
+                if (const auto until = static_cast<std::uint32_t>(random() % at(8)); order.unsettled(until)) {
+                    settled = std::max(settled, until);
+                    act([until](Order& to) { to.settle(until); });
+                }
+                break;
+            case 3:
+                const auto apply = random() % 2 == 0;
+                const auto decision = apply ? shared::Decision::Apply : shared::Decision::Dismiss;
+
+                if (order.decide(made.event.device, made.event.when, decision)) {
+                    ruled[{made.event.device, made.event.when}] = {.applied = apply, .dismissed = !apply};
+                    journal.push_back([event = made.event, decision](Order& to) { to.decide(event.device, event.when, decision); });
+                }
+                break;
+            }
+
+            require(value(order) == expected(), "what happened, with the merges");
+            require(order.conflicts() == open, "what is left to decide");
+            require(value(order) == before || order.number() > number, "nothing changes under one number");
+        }
+
+        Order booted(bar);
+
+        for (const auto& what : journal)
+            what(booted);
+
+        require(value(booted) == value(order) && booted.number() == order.number() && booted.conflicts() == order.conflicts(),
+                "a root that boots has the same");
+    }
 }
 
 } // namespace
@@ -885,6 +1192,8 @@ int main() {
     combined_bar_keeps_its_clamps();
     any_delivery_gives_the_sorted_result();
     devices_settle_on_the_root();
-    local_values_are_carried();
+    conflicts_come_and_go();
+    merges();
+    merges_at_random();
     std::cout << "Shared value tests passed\n";
 }

@@ -91,6 +91,8 @@ export type Predicate = {
   self?: boolean;
   counterpart?: boolean;
   slot?: Operand;
+  /** Of a shared value's: whether it is the rule's precondition, not a branch's test. */
+  condition?: boolean;
 };
 /**
  * What a recorded read takes: an LVar's exact value, the max, sum or number of the neighbours in a range, the 6-byte id a neighbor
@@ -165,6 +167,9 @@ export type Callback = {
   /** What its `api` may do where it runs, besides LVars. */
   effects?: CallbackEffect[];
 };
+/** Who applies a merge; by the code `shared::Application` has. */
+export const applications = ["auto", "manualHighSeverity", "manualLowSeverity"] as const;
+export type Application = typeof applications[number];
 /** What a JS callback's argument may hold: the class's state by scope and its params, what the event recorded, the api. */
 export const statePartNames = ["local", "neighborhood", "global", "params"] as const;
 export const callbackPartNames = [...statePartNames, "inputs", "neighbor", "physical", "api"] as const;
@@ -186,6 +191,11 @@ export type Operation = {
   armNode?: ts.Node;
   apply: Action[];
   reconcile: Action[];
+  /**
+   * What the root may do later in the event's place under `remoteReconciliation: "never"`, and by whom, an index in
+   * `applications` (tet/docs/shared-state.md#conditions-and-merges).
+   */
+  merge?: { apply: Action[]; application: number };
   /** A merge action that branches: its arms, `reconcile` then empty. */
   reconcileArms?: RuleArm[];
   contribution?: Contribution;

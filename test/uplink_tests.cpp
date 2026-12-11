@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <source_location>
 #include <span>
 #include <vector>
@@ -152,7 +153,7 @@ void streaming() {
 }
 
 /// While giving way: a frame waits a minute or until it is full, rests ten times as long as the last took to be
-/// acknowledged, and is sent again at 1 s, doubling to 5 minutes.
+/// acknowledged, and is sent again after 5 s, doubling to 5 minutes.
 void giving_way() {
     Events events(100);
     tet::Uplink uplink;
@@ -168,15 +169,19 @@ void giving_way() {
     events.made_count = 4;
     require(!sent(uplink, 63'000, out) && !sent(uplink, 82'999, out), "rests 20 s after an ack in 2 s");
     require(sent(uplink, 83'000, out)->count == 2 && out.size() <= 250, "a full one does not wait longer");
-    require(sent(uplink, 84'000, out) && !sent(uplink, 85'999, out) && sent(uplink, 86'000, out), "again at 1 s, 2 s");
-    std::uint64_t now = 86'000;
+    require(!sent(uplink, 87'999, out) && sent(uplink, 88'000, out) && !sent(uplink, 97'999, out) &&
+                sent(uplink, 98'000, out),
+            "again after 5 s, 10 s");
+    std::uint64_t now = 98'000;
 
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < 12; ++i)
         sent(uplink, now += 300'000, out);
 
     require(!sent(uplink, now + 299'999, out) && sent(uplink, now + 300'000, out), "every 5 minutes at most");
+    uplink.acknowledge(2);
+    require(!sent(uplink, now + 301'000, out) && !sent(uplink, now + 315'999, out), "an ack right after a wait may be late");
     uplink.give_way(false);
-    require(sent(uplink, now + 300'001, out)->count == 3, "the rest at once when it need not");
+    require(sent(uplink, now + 316'000, out)->count == 2, "the rest at once when it need not");
 
     Events large(400);
     tet::Uplink other;
@@ -186,24 +191,75 @@ void giving_way() {
     require(sent(other, 0, out)->count == 1, "one larger than a frame of 250 B goes alone");
 }
 
-/// Giving way, a device that is near the root for 4 minutes of every 34 still hands over nearly everything.
-void visits() {
-    Events events(20);
-    tet::Uplink uplink;
-    uplink.open(7, 3, events);
-    uplink.give_way(true);
-    Bytes out;
+/// A device with a long backlog sends the less the later it is answered, or at least not more.
+void late_acks() {
+    int before = 1000, first = 1000;
+
+    for (const std::uint64_t delay : {900, 1100, 2900, 3100, 7200, 15'500}) {
+        Events events(20);
+        events.made_count = 60'000;
+        tet::Uplink uplink;
+        uplink.open(7, 3, events);
+        uplink.give_way(true);
+        Bytes out;
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> acks;
+        int frames = 0;
+
+        for (std::uint64_t now = 0; now < 3'600'000; now += 100) {
+            while (!acks.empty() && acks.front().first <= now) {
+                uplink.acknowledge(acks.front().second);
+                acks.erase(acks.begin());
+            }
+
+            if (const auto frame = sent(uplink, now, out)) {
+                ++frames;
+                acks.emplace_back(now + delay, frame->first + frame->count - 1);
+            }
+        }
+
+        require(frames > 10 && frames < (delay < 5000 ? before : first), "fewer frames an hour");
+        before = frames;
+
+        if (delay == 900)
+            first = frames;
+    }
+}
+
+/// Giving way, a device that is near the root for 4 minutes of every 34, which loses `lost` of ten frames, still hands
+/// over more than `least` percent of what it made.
+void visits(unsigned lost, unsigned least) {
     constexpr std::uint64_t minute = 60'000;
+    std::mt19937 random(1);
+    unsigned made = 0, arrived = 0;
 
-    for (std::uint64_t now = 0; now < 240 * minute; now += 100) {
-        if (now % 10'000 == 0)
-            ++events.made_count;
+    for (int device = 0; device < 20; ++device) {
+        Events events(20);
+        tet::Uplink uplink;
+        uplink.open(7, 3, events);
+        uplink.give_way(true);
+        Bytes out;
+        std::optional<std::pair<std::uint64_t, std::uint32_t>> ack;
+        const auto start = random() % 10'000;
 
-        if (const auto frame = sent(uplink, now, out); frame && now % (34 * minute) >= 30 * minute)
-            uplink.acknowledge(frame->first + frame->count - 1);
+        for (std::uint64_t now = start; now < 240 * minute; now += 100) {
+            if ((now - start) % 30'000 == 0)
+                ++events.made_count;
+
+            if (ack && now >= ack->first) {
+                uplink.acknowledge(ack->second);
+                ack.reset();
+            }
+
+            if (const auto frame = sent(uplink, now, out);
+                frame && now % (34 * minute) >= 30 * minute && random() % 10 >= lost)
+                ack = {now + 500, frame->first + frame->count - 1};
+        }
+
+        made += events.made_count;
+        arrived += events.acknowledged_up_to;
     }
 
-    require(events.made_count == 1440 && events.acknowledged_up_to > 1200, "what a visitor made arrives");
+    require(arrived * 100 > made * least, "what a visitor made arrives");
 }
 
 /// A frame reads back its events, and a malformed one is refused.
@@ -234,7 +290,9 @@ int main() {
     cumulative_acks();
     streaming();
     giving_way();
-    visits();
+    visits(0, 95);
+    visits(3, 70);
+    late_acks();
     frames();
     std::cout << "Uplink tests passed\n";
 }

@@ -210,12 +210,12 @@ function table() {
     const online = device.kind === 'root' || device.kind === 'guest' || (device.heard !== null && device.heard < onlineMs);
     const fieldNames = names(device);
     const values = device.values.map((value, i) => {
-      const should = device.drift[i], { name, labels: named } = fieldNames[i] ?? { name: 'value ' + i };
-      return `${name}=${shown(value, named)}${should === undefined ? '' : ' (should ' + shown(should, named) + ')'}`;
+      const { name, labels: named } = fieldNames[i] ?? { name: 'value ' + i };
+      return `${name}=${shown(value, named)}`;
     });
     const cells = [device.id, className(device.class), device.kind, heard, String(device.admitted), values.join('  ') || '—'];
     for (const text of cells) { const cell = document.createElement('td'); cell.textContent = text; row.append(cell); }
-    row.className = (online ? 'online' : 'offline') + (Object.keys(device.drift).length ? ' drift' : '') + (device.broken ? ' broken' : '');
+    row.className = (online ? 'online' : 'offline') + (device.broken ? ' broken' : '');
     if (device.broken) row.lastChild.textContent += '  · no longer replayed';
     if (!placed().has(device.id)) {
       row.draggable = true; row.title = 'Drag onto the playing field to place this device';

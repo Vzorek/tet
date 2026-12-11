@@ -102,9 +102,9 @@ test("the build refuses a container element whose range reaches the empty slot, 
   assert.deepEqual(always.errors, []);
   assert.ok(always.logic.includes("api.field([3, 4, 0, 14, 0, 1], 1);") && always.logic.includes("n.set(0, 0, 2);"), always.logic);
 
-  // Under "never" each device is the only writer of its fields: an event takes no merge action.
+  // Under "never" each device is the only writer of its fields: only a test of a shared value takes a merge action.
   const merged = (await build(player(`moves: local.stack(3, { max: 14 }), late: global.number(0)`, merge, `root: "full"`))).errors;
-  assert.match(merged[0]?.text ?? "", /Event "push" takes no merge action/);
+  assert.match(merged[0]?.text ?? "", /The merge of event "push" would never run/);
 });
 
 test("a guest class keeps its containers on the card, in its state pages", async () => {

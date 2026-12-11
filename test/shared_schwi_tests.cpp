@@ -2,7 +2,8 @@
 // the raid-boss example with its boss on the root, two altars in the west, a shrine in the east and an altar that
 // comes late. Two groups apart, one of which hands the other's hits to the root, where they count when they happened;
 // everyone converges on the root's value after a device's reboot, the root's, a late joiner, a pause and a long
-// scramble, with no write lost or counted twice; the root's own event changes the value too.
+// scramble, with no write lost or counted twice; the root's own event changes the value too; events whose condition did
+// not hold when they happened are listed.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -12,7 +13,9 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <random>
+#include <source_location>
 #include <string>
 #include <vector>
 
@@ -209,6 +212,15 @@ struct Field {
         return agree();
     }
 
+    /// How far `i`'s clock is ahead of the root's.
+    std::int64_t apart(std::size_t i) {
+        const auto clock = [&](std::size_t k) {
+            return static_cast<std::int64_t>(node(k).device().clock().now(resident(k).local()));
+        };
+        pass(20ms);
+        return clock(i) - clock(Root);
+    }
+
     /// The root has every record of `i` and its view is `i`'s state.
     bool agreed(std::size_t i) {
         const auto* own = node(i).partial();
@@ -302,11 +314,7 @@ void late(Field& field) {
 
 /// A root that reboots alone, and among devices that stayed on: what is done after they meet counts in order.
 void alone(Field& field) {
-    const auto clock = [&](std::size_t i) { return field.node(i).device().clock().now(field.resident(i).local()); };
-    const auto apart = [&](std::size_t i) {
-        field.pass(20ms);
-        return std::int64_t(clock(i)) - std::int64_t(clock(Root));
-    };
+    const auto apart = [&](std::size_t i) { return field.apart(i); };
     const auto games = [&](std::size_t i) { return field.node(i).device().game_time(field.resident(i).local()); };
 
     // The root is off for a minute while everyone is away, and starts again alone.
@@ -345,8 +353,6 @@ void alone(Field& field) {
     field.pass(3000ms);
     require(std::abs(apart(East)) < 1000 && std::abs(apart(West)) < 1000, "and the root has its time");
     require(games(Root) - before < 60'000, "game time leaves out what it skipped");
-    tell(60'000, run);
-    require(std::abs(apart(East)) < 1000, "once only");
     field.inputs(West, "hit", 3);
     require(field.show({Root, West}, 600), "three hits at home");
 
@@ -382,6 +388,107 @@ void alone(Field& field) {
     field.pass(3000ms);
 }
 
+/// Others go on far away while the root and West are off for a minute. The root hears of them by West, who visits them, or
+/// itself, after it has started a second time.
+void go_between(Field& field, bool twice) {
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 900}}, local);
+    });
+    require(field.show({Root, West, Wing, East, Late}, 900), "the boss at 900");
+    field.pass(12'000ms);
+    field.place(West, 1000);
+
+    for (const auto i : {Wing, East, Late})
+        field.place(i, 2000);
+
+    field.resident(Root).off = field.resident(West).off = true;
+    field.pass(60'000ms);
+
+    for (const auto i : {Root, West}) {
+        field.resident(i).off = false;
+        field.restart(i);
+    }
+
+    field.place(West, 0);
+    field.pass(5000ms);
+    require(field.apart(East) > 30'000 && std::abs(field.apart(West)) < 1000, "both are behind");
+    field.inputs(East, "heal", 2);
+    require(field.show({Wing, East, Late}, 1000), "two heals, one of them wasted");
+    field.inputs(Wing, "hit", 3);
+    require(field.show({Wing, East, Late}, 700), "then three hits");
+
+    if (twice) {
+        field.restart(Root);
+        field.pass(5000ms);
+        field.place(Wing, 0);
+    } else {
+        field.place(West, 2000);
+        field.pass(8000ms);
+        field.place(West, 0);
+    }
+
+    require(field.show({Root, West}, 700), "in the order they happened");
+    require(std::abs(field.apart(East)) < 1000, "and the root has their time");
+
+    for (const auto i : {Wing, East, Late})
+        field.place(i, 0);
+
+    require(field.show({Root, West, Wing, East, Late}, 700), "all agree");
+    field.pass(3000ms);
+}
+
+/// The root's battery is dead for two minutes of play; then all are switched off, and on together.
+void switched_on(Field& field) {
+    constexpr std::array others{West, Wing, East, Late};
+    field.resident(Root).off = true;
+    field.pass(120'000ms);
+
+    for (const auto i : others)
+        field.resident(i).off = true;
+
+    const auto boot = [&field](std::size_t i) {
+        field.resident(i).off = false;
+        field.act(i, [&field, i](tet::test::Node&, std::uint64_t) {
+            field.resident(i).booted = field.resident(i).now;
+            field.resident(i).skew = 0;
+            field.resident(i).boot();
+        });
+    };
+
+    for (const std::size_t i : {Root, West, Wing, East, Late})
+        boot(i);
+
+    field.pass(10'000ms);
+
+    for (const auto i : others)
+        require(std::abs(field.apart(i)) < 1000 && field.node(i).device().clock()._synchronized, "one clock");
+
+    // And a new run starts at its beginning, also for who was on longer than the root and hears only of the new.
+    field.resident(Root).off = true;
+    field.pass(60'000ms);
+
+    for (const auto i : others)
+        field.resident(i).off = true;
+
+    boot(Root);
+    field.pass(3000ms);
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+
+    for (const auto i : others)
+        boot(i);
+
+    field.pass(6000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(3000ms);
+
+    for (const auto i : others) {
+        require(std::abs(field.apart(i)) < 1000, "one clock again");
+        require(field.node(i).device().game_time(field.resident(i).local()) < 6000, "and no time has passed in the game");
+    }
+
+    require(field.input(West, "hit") && field.show({Root, West, Wing, East, Late}, 900), "they play");
+}
+
 /// The organizer sets and adds, whatever is heard late, and is warned of an invariant that would not hold.
 void organizer(Field& field) {
     using Operation = tet::shared::Operation;
@@ -411,15 +518,25 @@ void organizer(Field& field) {
     require(warned({{Operation::Set, 0, 50}}) && !warned({{Operation::Add, 0, -200}}) && !shown(), "a preview");
 
     // A hit by a device whose clock is far ahead happens when the root hears it, so a set after it overrides it.
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
-        std::vector<std::uint8_t> bytes(100);
-        std::optional<tet::shared::Write> hit{{.device = 77, .number = 1, .when = 0xf000'0000, .event = 1,
-                                               .parts = {{Operation::Add, 0, -1}}}};
-        bytes.resize(*tet::shared::WriteFrame::write(
-            bytes, static_cast<std::uint32_t>(n.device().state().run), [&] { return std::exchange(hit, std::nullopt); }, [](const auto&) {}));
-        n.receive(77, bytes, local);
-    });
-    require(field.order().counted(77) == 1 && field.hp(Root) == 299, "a hit from the future");
+    // One three minutes ahead waits a minute: the root's own clock may be behind.
+    const auto hit = [&](std::uint32_t when, std::uint16_t number = 1) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            std::vector<std::uint8_t> bytes(100);
+            std::optional<tet::shared::Write> hit{
+                {.device = 77, .number = number, .when = when, .event = 1, .parts = {{Operation::Add, 0, -1}}}};
+            bytes.resize(*tet::shared::WriteFrame::write(
+                bytes, static_cast<std::uint32_t>(n.device().state().run), [&] { return std::exchange(hit, std::nullopt); }, [](const auto&) {}));
+            n.receive(77, bytes, local);
+        });
+    };
+    const auto later = static_cast<std::uint32_t>(field.node(Root).device().clock().now(field.resident(Root).local())) + 180'000;
+    hit(later);
+    require(field.order().counted(77) == 0, "a hit to come");
+    field.pass(61'000ms);
+    hit(later);
+    require(field.order().counted(77) == 1 && field.hp(Root) == 299, "but not for ever");
+    hit(0xf000'0000, 2);
+    require(field.order().counted(77) == 2 && field.show({Root}, 298), "a hit from the future");
     require(change({{Operation::Set, 0, 50}}), "a set");
     require(field.show({Root, Wing, East, Late}, 50) && field.hp(West) == 200, "shows where it is heard");
     field.pass(3000ms);
@@ -540,11 +657,362 @@ void revive(Field& field) {
     require(field.show({Root, West, Wing, East, Late}, 900), "and once");
 }
 
+/// The boss is killed twice by two groups apart, and healed in time by a third that the root hears last.
+void conflicts(Field& field) {
+    using Lines = std::vector<std::pair<std::size_t, int>>;
+    const auto order = [&]() -> tet::shared::Order& { return *field.node(Root).partial()->root()->order(); };
+    std::uint32_t start = 0;
+
+    // Each conflict since then, as whose event it is and which.
+    const auto lines = [&] {
+        Lines out;
+        order().conflicts([&](tet::DeviceId id, const tet::shared::Entry& entry) {
+            if (entry.when >= start)
+                out.emplace_back(id - mac(0), entry.event);
+        });
+        return out;
+    };
+    const auto heard = [&](std::size_t i) {
+        for (int waited = 0; waited < 180 && !field.agreed(i); ++waited)
+            field.pass(1000ms);
+
+        require(field.agreed(i), "the root has its records");
+    };
+
+    for (const auto i : {West, Wing, East})
+        heard(i);
+
+    const auto before = order().conflicts();
+    require(field.show({Root, West, Wing, East, Late}, 900), "a boss of 900");
+    field.place(Wing, 1000);
+    field.place(East, 2000);
+    field.inputs(West, "hit", 9);
+    require(field.show({Root, West}, 0), "killed at home");
+    order().conflicts([&](tet::DeviceId, const tet::shared::Entry& entry) { start = std::max(start, entry.when + 1); });
+    field.inputs(East, "heal", 3);
+    require(field.hp(East) == 1000, "not where they do not know");
+    field.pass(2000ms);
+    require(field.hp(Wing) == 900, "nor here");
+    field.inputs(Wing, "hit", 1);
+    field.pass(1000ms);
+    require(field.input(Root, "revive"), "revived by the organizer");
+    field.place(Wing, 0);
+    heard(Wing);
+    heard(West);
+    require(lines() == Lines{{Wing, 1}} && order().conflicts() == before + 1, "a hit of a dead boss");
+    require(field.node(Root).warning().find("conflicts: " + std::to_string(before + 1)) != std::string::npos, "is warned of");
+    require(field.show({Root, West, Wing}, 1000), "and all the same counts");
+
+    field.restart(Root);
+    require(lines() == Lines{{Wing, 1}}, "a restarted root has it too");
+
+    // The heals come home: the boss lived when it was hit, and when it was revived.
+    field.place(East, 0);
+    require(field.show({Root, West, Wing, East}, 1000), "all together");
+
+    for (int waited = 0; waited < 60 && lines() != Lines{{Root, 1}}; ++waited)
+        field.pass(1000ms);
+
+    require(lines() == Lines{{Root, 1}}, "a root's event no longer follows, the hit does");
+
+    std::uint32_t when = 0;
+    order().conflicts([&](tet::DeviceId, const tet::shared::Entry& entry) { when = entry.when; });
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        n.decide(mac(Root), when, tet::shared::Decision::Dismiss, local);
+        bool refused = false;
+
+        try {
+            n.decide(mac(Root), 1, tet::shared::Decision::Dismiss, local);
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+
+        require(refused, "there is no such conflict");
+    });
+    require(lines().empty(), "dismissed");
+    field.restart(Root);
+    require(lines().empty() && field.show({Root, West, Wing, East}, 1000), "for good");
+}
+
+/// East mends and nurses a boss that the organizer had healed already. What was not called for is undone, once and
+/// everywhere, also where the root reboots in between and where devices are away; a hit heard still later calls for it.
+void merges(Field& field) {
+    using Operation = tet::shared::Operation;
+    const auto order = [&]() -> tet::shared::Order& { return *field.node(Root).partial()->root()->order(); };
+    const auto change = [&](Operation operation, int amount) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            n.change(std::vector<tet::shared::Part>{{operation, 0, amount}}, local);
+        });
+        field.pass(1000ms);
+    };
+    std::uint32_t start = 0;
+    std::uint32_t nursed = 0;
+
+    // What became of East's events, by their numbers.
+    const auto state = [&] {
+        std::string out;
+        order().conflicts([&](tet::DeviceId id, const tet::shared::Entry& entry) {
+            if (id != mac(East) || entry.when < start)
+                return;
+
+            out += std::to_string(entry.event) + (!entry.merged ? " open " : entry.failed ? " merged " : " unneeded ");
+
+            if (entry.event == 3)
+                nursed = entry.when;
+        });
+        return out;
+    };
+    const auto reach = [&](const std::string& expected) {
+        for (int waited = 0; waited < 300 && state() != expected; ++waited)
+            field.pass(1000ms);
+
+        if (state() != expected)
+            std::cerr << "East's: " << state() << '\n';
+
+        return state() == expected;
+    };
+    const auto decide = [&](tet::shared::Decision decision) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.decide(mac(East), nursed, decision, local); });
+    };
+
+    field.act(Root, [&](tet::test::Node&, std::uint64_t local) { start = field.node(Root).device().session_time(local); });
+    change(Operation::Set, 450);
+    require(field.show({Root, West, Wing, East, Late}, 450), "the boss at 450");
+    field.pass(3000ms);
+
+    // Everyone but West goes away, apart. Late hits it first, which is heard last.
+    field.place(Wing, 1000);
+    field.place(East, 2000);
+    field.place(Late, 3000);
+    field.inputs(Late, "hit", 1);
+    require(field.show({Late}, 350), "a hit");
+    change(Operation::Add, 100);
+    require(field.show({Root, West}, 550), "healed at home");
+    field.inputs(East, "mend", 1);
+    require(field.hp(East) == 550, "mended");
+    field.pass(2000ms);
+
+    field.place(East, 0);
+    require(field.show({Root, West, East}, 650), "both, at first");
+    field.restart(Root);
+    require(reach("2 open ") && field.hp(Root) == 650, "a conflict");
+    require(order().conflicts(tet::shared::Application::Auto) == 1, "of the game's own");
+    require(reach("2 merged "), "which it merges");
+    require(field.show({Root, West, East}, 550), "everywhere");
+    const auto number = order().number();
+    field.restart(Root);
+    require(field.show({Root, West, East}, 550) && state() == "2 merged " && order().number() == number, "also after a reboot");
+
+    // A device that was away takes it, and one that brings an earlier hit undoes it: 450 - 100 + 100 was not too much.
+    field.place(Wing, 0);
+    require(field.show({Root, Wing}, 550), "also who was away");
+    field.place(Late, 0);
+    require(field.show({Root, West, Wing, East, Late}, 550) && reach(""), "the mending was called for, as hit by then");
+
+    // By the organizer's hand, with a reboot right after each decision.
+    change(Operation::Set, 450);
+    require(field.show({Root, West, Wing, East, Late}, 450), "again");
+    field.pass(3000ms);
+    field.place(East, 2000);
+    field.place(Wing, 1000);
+    change(Operation::Add, 100);
+    field.inputs(East, "nurse", 1);
+    field.pass(2000ms);
+    field.place(East, 0);
+    require(reach("3 open ") && field.show({Root, West, East}, 650), "a conflict");
+    require(order().conflicts(tet::shared::Application::ManualLowSeverity) == 1, "which is not warned of");
+    decide(tet::shared::Decision::Apply);
+    field.restart(Root);
+    require(field.show({Root, West, East}, 551) && state() == "3 merged ", "applied");
+    field.restart(East);
+    field.place(Wing, 0);
+    require(field.show({Root, West, Wing, East}, 551), "once");
+    decide(tet::shared::Decision::Dismiss);
+    field.restart(Root);
+    require(field.show({Root, West, Wing, East, Late}, 650) && state().empty(), "and taken back");
+}
+
+/// A device whose clock is a little ahead of the root's kills the boss: that is no conflict.
+void ahead(Field& field) {
+    const auto before = field.node(Root).partial()->root()->order()->conflicts();
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 100}}, local);
+    });
+    require(field.show({Root, West}, 100), "a boss of 100");
+    field.pass(2000ms);
+    field.resident(West).skew += 400;
+    require(field.input(West, "hit") && field.show({Root, West}, 0), "killed");
+
+    for (int waited = 0; waited < 180 && !field.agreed(West); ++waited)
+        field.pass(1000ms);
+
+    require(field.agreed(West) && field.node(Root).partial()->root()->order()->conflicts() == before, "in time");
+}
+
+/// What a device showed at `local`.
+struct Seen {
+    std::uint64_t run, local;
+    bool sure; ///< It had the time, and the game ran.
+    std::uint32_t seq, session, game;
+};
+
+/// What an input changed.
+struct Made {
+    std::uint32_t when;
+    std::size_t device;
+    int change;
+};
+
+/**
+ * Everyone wanders, plays, reboots and is off for a while, at random; the root too. What the game clock promises
+ * (tet/docs/distribution.md#game-clock) holds all the time: the session clock never steps back, game time steps back only
+ * with a command, and it does not jump where the time is known. When all have met, all have one clock and one value,
+ * that of every write once and in order. Then a new run begins, at the root's clock.
+ */
+void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
+    const auto sure = [seed](bool condition, const char* message, std::source_location where = std::source_location::current()) {
+        if (!condition)
+            std::cerr << "seed " << seed << '\n';
+
+        require(condition, message, where);
+    };
+    Field field(package);
+    field.place(Late, 0);
+    field.pass(6000ms);
+    std::mt19937 random(seed);
+
+    for (int run = 0; run < 2; ++run) {
+        std::array<std::optional<Seen>, Count> seen;
+        std::array<std::uint16_t, Count> count{};
+        std::array<std::uint32_t, Count> last{};
+        std::vector<Made> made;
+        int reboots = 0;
+
+        const auto look = [&](std::size_t i) {
+            const auto& device = field.node(i).device();
+            const auto local = field.resident(i).local();
+            const Seen now{.run = device.state().run,
+                           .local = local,
+                           .sure = device.clock()._synchronized && device.state().timeline.running(),
+                           .seq = static_cast<std::uint32_t>(device.state().seq),
+                           .session = device.session_time(local),
+                           .game = device.game_time(local)};
+
+            if (seen[i] && seen[i]->run == now.run && seen[i]->local <= now.local) {
+                sure(now.session + 1000 >= seen[i]->session, "the clock steps back");
+                sure(now.seq != seen[i]->seq || now.game + 1000 >= seen[i]->game, "game time steps back");
+                sure(!now.sure || !seen[i]->sure || now.game <= seen[i]->game + (now.local - seen[i]->local) + 2000,
+                     "game time jumps");
+            }
+
+            seen[i] = now;
+        };
+        const auto boot = [&](std::size_t i) {
+            field.resident(i).off = false;
+            field.restart(i);
+            seen[i].reset();
+        };
+
+        for (int step = 0; step < 240; ++step) {
+            const auto i = random() % Count;
+
+            if (i != Root && random() % 4 == 0)
+                field.place(i, 1000.0 * (random() % 3));
+
+            // The root is off while all others go on elsewhere, then starts again with one who was off too.
+            if (random() % 60 == 0 && !field.resident(Root).off && reboots < 4) {
+                ++reboots;
+                const auto with = 1 + random() % (Count - 1);
+                field.resident(Root).off = true;
+
+                for (std::size_t k = West; k < Count; ++k)
+                    field.place(k, 1000.0 * (1 + random() % 2));
+
+                field.resident(with).off = true;
+                field.pass(40'000ms);
+                field.place(with, 0);
+                boot(with);
+                boot(Root);
+            }
+
+            if (field.resident(i).off ? random() % 4 == 0 : random() % 30 == 0 && (i != Root || ++reboots <= 4)) {
+                field.resident(i).off = !field.resident(i).off && random() % 2;
+
+                if (!field.resident(i).off)
+                    boot(i);
+            }
+
+            if (i != Root && !field.resident(i).off && field.node(i).device().state().run == field.node(Root).device().state().run) {
+                // A reboot may step the clock back a few seconds, not below the last write.
+                const auto when = std::max(last[i], field.node(i).device().session_time(field.resident(i).local() + 5));
+
+                if (field.input(i, i == East ? "heal" : "hit")) {
+                    ++count[i];
+                    last[i] = when;
+                    made.push_back({when, i, i == East ? 100 : -100});
+                }
+            }
+
+            field.pass(random() % 40 ? 500ms : 30'000ms);
+
+            for (std::size_t k = 0; k < Count; ++k) {
+                if (!field.resident(k).off)
+                    look(k);
+            }
+        }
+
+        for (std::size_t i = 0; i < Count; ++i) {
+            field.place(i, 0);
+
+            if (field.resident(i).off)
+                boot(i);
+        }
+
+        field.pass(90'000ms);
+        std::ranges::sort(made, {}, [](const Made& item) { return std::pair(item.when, item.device); });
+        int hp = 1000;
+
+        for (const auto& item : made)
+            hp = std::clamp(hp + item.change, 0, 1000);
+
+        sure(field.show({Root, West, Wing, East, Late}, hp), "one value, of everything in order");
+
+        for (std::size_t i = West; i < Count; ++i) {
+            sure(std::abs(field.apart(i)) < 1000 && field.node(i).device().clock()._synchronized, "one clock");
+            sure(field.order().counted(mac(i)) == count[i], "every write once");
+        }
+
+        // The next run, by a root with an earlier clock than one has who is away and hears of it late.
+        field.place(East, 1000);
+        field.resident(Root).off = true;
+        field.pass(30'000ms);
+
+        for (const auto i : {West, Wing, Late})
+            field.resident(i).off = true;
+
+        for (const auto i : {Root, West, Wing, Late})
+            boot(i);
+
+        field.pass(6000ms);
+        const auto root = [&] {
+            return field.node(Root).device().clock().now(field.resident(Root).local()) - field.resident(Root).local();
+        };
+        const auto clock = root();
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+        field.pass(6000ms);
+        field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+        field.place(East, 0);
+        field.pass(10'000ms);
+        sure(root() - clock + 1000 < 2000, "a run begins at the root's clock");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: shared_schwi_tests <bayou-js-dir>");
-    Field field(with_invariant(read_package(argv[1], "raid-boss")));
+    const auto package = with_invariant(read_package(argv[1], "raid-boss"));
+    Field field(package);
     two_groups(field);
     reboots(field);
     pause(field);
@@ -553,5 +1021,15 @@ int main(int argc, char** argv) {
     alone(field);
     scramble(field);
     revive(field);
+    conflicts(field);
+    go_between(field, false);
+    go_between(field, true);
+    ahead(field);
+    merges(field);
+    switched_on(field);
+
+    for (unsigned seed = 1; seed <= 6; ++seed)
+        clocks(package, seed);
+
     std::cout << "Shared values over the radio passed\n";
 }

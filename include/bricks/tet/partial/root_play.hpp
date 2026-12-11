@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/game_clock.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/partial/corrections.hpp"
@@ -75,6 +76,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The timeline event index keeps the record of every 16th timeline event.
     static constexpr std::size_t event_stride = 16;
 
+    /// An event's merge applies by itself this long after the event, when most that happened before it is heard.
+    std::uint32_t settle_ms = 120'000;
+
     /// Each timeline event once it is durable, to push into the run's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
     /// Whether a timeline event fits the run's timeline; asked before its record is journaled. Unset: all fit. One that
@@ -121,6 +125,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_order.reset();
         m_staged = {};
         m_session = 0;
+        m_ahead.reset();
+        m_settled = 0;
 
         if (!m_game.shared().empty())
             m_order = std::make_unique<shared::Order>(m_game.shared());
@@ -235,12 +241,25 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return event_record(*call);
     }
 
+    /// Applies, once a second, the merges that apply by themselves, of events `settle_ms` ago
+    /// (tet/docs/shared-state.md#conditions-and-merges).
+    void settle() {
+        if (!m_order || m_full || m_session < std::max(settle_ms, m_settled + settle_ms + 1000))
+            return;
+
+        m_settled = m_session - settle_ms;
+
+        if (m_order->unsettled(m_settled) && journal({.decision = shared::Decision::Settle, .when = m_settled}))
+            m_order->settle(m_settled);
+    }
+
     /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
     Result due(bayou::DeviceTime time) {
         if (m_full)
             return Result::Full;
 
         m_session = std::max(m_session, time.session);
+        settle();
 
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
@@ -289,8 +308,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                 return;
             }
 
-            views->admit(archived);
-            delivered(archived);
+            admit(archived);
             m_acks.add(frame->owner, number);
         }
     }
@@ -367,11 +385,24 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             return false;
 
         auto counted = write;
-        counted.when = std::min(write.when, session);
+
+        if (write.when > session + GameClock::tolerance_ms) {
+            // Made by a later clock, that the root may be about to hear of (`Device::resume_clock`): it waits a minute.
+            if (GameClock::ahead(write.when, session)) {
+                if (!m_ahead || session >= *m_ahead + 2 * ahead_ms)
+                    m_ahead = session;
+
+                if (session < *m_ahead + ahead_ms)
+                    return false;
+            }
+
+            counted.when = session;
+        }
+
         m_session = std::max(m_session, counted.when);
 
         // First, as it refuses a write of one device too many. One that is not in the journal is never answered.
-        if (!m_order->count(counted, session))
+        if (!m_order->count(counted, m_session))
             return false;
 
         LocalRecords::Bytes bytes;
@@ -410,6 +441,20 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             throw std::runtime_error("the root's journal is full, or the organizer made too many changes");
 
         return number;
+    }
+
+    /**
+     * The organizer's decision about the conflicts of the event `device` made at session clock `when`: it stands, or its
+     * merge takes its place.
+     * @throws std::invalid_argument If there are none, or it has no merge to apply.
+     * @throws std::runtime_error If the journal is full.
+     */
+    void decide(DeviceId device, std::uint32_t when, shared::Decision decision) {
+        if (!m_order || !m_order->decide(device, when, decision))
+            throw std::invalid_argument("no conflict of that device and time, or no merge of it");
+
+        if (!journal({.decision = decision, .device = device, .when = when}))
+            throw std::runtime_error("the root's journal is full");
     }
 
     /// Whether the organizer may make the change `parts`.
@@ -556,6 +601,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         std::vector<LvarRead>& reads;
         std::optional<TimelineEvent> emitted;
         std::vector<shared::Part> shares;
+        std::vector<shared::Part> tests;
         bool twice = false;
 
         Recorder(const StateCarrier& source, std::vector<LvarRead>& out) : carrier(source), reads(out) {
@@ -566,6 +612,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         void share(const shared::Part& part) override {
             shares.push_back(part);
+        }
+
+        void test(const shared::Part& part) override {
+            tests.push_back(part);
         }
 
         void push_timeline_event(std::uint32_t type, std::span<const std::uint8_t> data) override {
@@ -659,6 +709,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     std::unique_ptr<shared::Order> m_order; ///< The shared values, in a game with any.
     shared::Write m_staged;                 ///< What the last root event changes of them, until it is journaled.
+    std::uint32_t m_settled = 0;            ///< Up to when `settle` last looked.
+    static constexpr std::uint32_t ahead_ms = 60'000; ///< How long a write of a later clock waits.
+    std::optional<std::uint32_t> m_ahead;   ///< When one was last heard first.
     std::uint32_t m_session = 0;            ///< The latest the session clock is known to have been.
     Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
@@ -752,7 +805,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         ++m_since;
 
         if (applied)
-            m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
+            stage(record, recorder);
 
         share();
         snapshot();
@@ -761,6 +814,31 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             on_timeline_event(*record.emitted);
 
         return Result::Applied;
+    }
+
+    /// Keeps what the root event in `record` changes of shared values for `share`, and what it tested of them, where
+    /// that write comes.
+    void stage(const RootRecord& record, Recorder& recorder) {
+        m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
+
+        if (recorder.tests.empty())
+            return;
+
+        const Game::Call call{.entry = Game::Entry::Event, .code = record.code, .values = record.values};
+        Recorder merge(m_carrier, m_replay_reads);
+        auto state = m_state;
+        Recorded reads(m_carrier, m_replay_reads);
+        const auto application = m_game.merge(record.code);
+        const auto merges = application && m_game.execute(state, call, context(m_owner, m_events), reads, merge, Game::Phases::Merge) ==
+                                               Game::Outcome::Applied;
+        const auto write = m_staged.parts.empty() ? 0 : m_order->counted(m_owner) + 1;
+        check({.device = m_owner,
+               .when = record.made + 1,
+               .write = static_cast<std::uint16_t>(write),
+               .code = record.code,
+               .application = application.value_or(shared::Application::ManualHighSeverity),
+               .merges = merges},
+              recorder.tests, merge.shares);
     }
 
     /// Counts what the last root event changed as the root's own write, which happened now: after all it had counted.
@@ -857,9 +935,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     return true;
 
                 if (views && DeviceRecord::is(bytes)) {
-                    const auto record = DeviceRecord::decode(bytes);
-                    views->admit(record);
-                    delivered(record);
+                    admit(DeviceRecord::decode(bytes));
                     return true;
                 }
 
@@ -880,6 +956,17 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
                     if (write.device == m_owner)
                         m_staged = {};
+
+                    return true;
+                }
+
+                if (m_order && bytes[0] == Ruling::kind) {
+                    const auto ruling = Ruling::decode(bytes);
+
+                    if (ruling.decision == shared::Decision::Settle)
+                        m_order->settle(ruling.when);
+                    else
+                        m_order->decide(ruling.device, ruling.when, ruling.decision);
 
                     return true;
                 }
@@ -993,13 +1080,66 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         commit(record, applied ? &candidate : nullptr);
 
         if (applied)
-            m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
+            stage(record, recorder);
     }
 
-    /// A device's `X` record, its delivery of a correction, arrived in `record`.
-    void delivered(const DeviceRecord& record) {
+    /// A device's archived record: an `X` is its delivery of a correction, and an event's tests are checked from now on.
+    void admit(const DeviceRecord& record) {
+        views->admit(record);
+
+        const auto* device = views->device(record.device);
+
+        if (m_order && device->broken.empty() && !device->view->tests().empty())
+            check(record, *device);
+
         if (const auto correction = Correction::decode(record.record))
             m_corrections.delivered(record.device, correction->number);
+    }
+
+    /// The tests that the record just admitted made, and if it is an event what its merge would change.
+    void check(const DeviceRecord& record, const RootViews::Device& device) {
+        const auto& game = *views->loaded(device.class_index);
+        shared::Order::Event event{.device = record.device};
+        std::optional<std::vector<shared::Part>> merge;
+
+        if (record.record[0] == LocalRecords::event_kind) {
+            const auto made = LocalRecords::event(record.record, game);
+            const auto application = game.merge(made.code);
+            event.write = made.write.value_or(0);
+
+            if (application)
+                merge = device.view->merge(record.record);
+
+            if (merge) {
+                event.merges = true;
+                event.application = *application;
+            }
+        }
+
+        // A merged run of ticks holds many events.
+        for (const auto& test : device.view->tests()) {
+            event.when = test.made;
+            event.code = test.event;
+            m_order->check(event, test.part);
+        }
+
+        for (const auto& part : merge.value_or(std::vector<shared::Part>{}))
+            m_order->check(event, part);
+    }
+
+    /// A root event's tests and what its merge would change.
+    void check(const shared::Order::Event& event, std::span<const shared::Part> tests, std::span<const shared::Part> merge) {
+        for (const auto parts : {tests, merge}) {
+            for (const auto& part : parts)
+                m_order->check(event, part);
+        }
+    }
+
+    /// Journals a ruling; false if the journal is full.
+    bool journal(const Ruling& ruling) {
+        const auto bytes = m_full ? std::nullopt : ruling.encode(m_buffer);
+        m_full = !bytes || !m_journal.append(*bytes);
+        return !m_full;
     }
 
     /// Gives the carrier the root's own LVar components.

@@ -623,6 +623,70 @@ void full_journal_stops_input() {
     require(!resident.full() && resident._error.empty(), "and the journal is usable again");
 }
 
+/// A device in a game that keeps time across a root's reboot, alone, as it hears registers
+/// (tet/docs/distribution.md#game-clock).
+void later_clocks() {
+    using bricks::tet::RegisterPacket;
+
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{4};
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
+    resident.resume_clock(true);
+    std::uint64_t now = 600'000; // It is long on.
+    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+
+    const auto hear = [&](std::uint64_t time, std::uint64_t latest = 0) {
+        resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = time, .latest = latest}), now, 0x100);
+    };
+    const auto clock = [&] { return resident.clock().now(now); };
+    const auto said = [&](std::uint64_t within) {
+        std::vector<std::uint8_t> bytes(Router::max_payload_size);
+
+        for (const auto end = now + within; now < end; now += 10) {
+            resident.poll(now);
+
+            if (const auto frame = resident.neighbours().poll(now, bytes))
+                return std::optional(bricks::tet::decode_register_packet(std::span(bytes).first(frame->bytes)));
+        }
+
+        return std::optional<RegisterPacket>{};
+    };
+
+    hear(0);
+    require(!resident.clock()._synchronized && clock() < 1000, "how long it is on says nothing of the run");
+    hear(50'000);
+    require(resident.clock()._synchronized && clock() == 50'000, "told the time");
+    hear(90'000);
+    require(clock() == 50'000, "it keeps its own clock");
+    hear(50'000, 50'000);
+    const auto frame = said(2000);
+    require(frame && frame->time < 60'000 && frame->latest >= 90'000, "and passes a later one on");
+
+    // Among others that know as much it goes quiet, and speaks up to one who does not.
+    for (int i = 0; i < 120; ++i) {
+        for (int k = 0; k < 3; ++k)
+            hear(clock(), clock() + 40'000);
+
+        said(1000);
+    }
+
+    require(!said(300), "quiet");
+    hear(clock(), clock());
+    require(said(300).has_value(), "at once");
+
+    // A new run, at its root's clock; the last run's says nothing any more.
+    auto last = state;
+    state = {.seq = 2, .session = session + 1, .run = 2, .root = 0x100, .timeline = {}};
+    hear(0);
+    require(!resident.clock()._synchronized && clock() < 1000, "a new run's clock is not known yet");
+    std::swap(state, last);
+    hear(70'000);
+    require(!resident.clock()._synchronized, "nor by one in the last run");
+    std::swap(state, last);
+    hear(5000);
+    require(resident.clock()._synchronized && clock() == 5000, "only by the new one's");
+}
+
 } // namespace
 
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
@@ -631,6 +695,7 @@ void full_journal_stops_input() {
 int main() {
     timeline_cap();
     control_and_clock_survive_restart();
+    later_clocks();
     full_journal_stops_input();
 
     // The Trickle state, clock forwarding and the device journal's bookkeeping (its newest control and clock) are a

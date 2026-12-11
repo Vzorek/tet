@@ -1056,7 +1056,6 @@ void views() {
 
     Game game(views_logic, views_adapter);
     const Alone alone;
-    const partial::Replay::Committed none{};
     const auto at = [](std::uint64_t now) {
         return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
     };
@@ -1094,16 +1093,15 @@ void views() {
         play.control();
         const auto live = play.state();
         const auto sequence = play.sequence();
-        partial::DeviceView view(game, 5, 2, none);
+        partial::DeviceView view(game, 5, 2);
         device.admit(view);
         play.open(5, 2);
         require(view.actual() == live && play.state() == live && view.sequence() == sequence);
-        require(view.should() == live); // With no committed values to read, it judges as the device did.
     }
 
     // A responder's rule, applied twice: once on score 0 and once on score 3, which makes its 90,000 ecto break the
     // bound on the device, so it never acted there; the view replays both as the device ran them.
-    partial::DeviceView answers(game, 5, 2, none);
+    partial::DeviceView answers(game, 5, 2);
     partial::LocalRecords::Bytes bytes;
     const auto ending = [&](bool acted) {
         const auto encoded = partial::Report{.transaction = 1,
@@ -1123,45 +1121,6 @@ void views() {
 
     require(game.value(answers.actual(), Score) == 3 && game.value(answers.actual(), Ecto) == 5 &&
             answers.sequence() == 6 && answers.covered() == 4);
-}
-
-/**
- * The should view judges again (tet/docs/commitment-engine.md#the-two-views): a bust read the lights on, but the
- * committed lights are off, and one made while the run was paused by the session clock its record holds, are both left
- * out of the should view and kept in the actual view.
- */
-void judged() {
-    namespace partial = bricks::tet::partial;
-    enum Word : std::size_t { Ecto, Score };
-
-    struct Judge final : partial::Replay::Committed {
-        std::uint64_t lights = 1;
-
-        std::optional<std::uint64_t> global(std::uint32_t) const override {
-            return lights;
-        }
-
-        bool running(std::uint32_t session) const override {
-            return session < 5000;
-        }
-    } judge;
-
-    Game game(views_logic, views_adapter);
-    partial::DeviceView view(game, 5, 2, judge);
-    partial::LocalRecords::Bytes bytes;
-    const auto bust = [&](std::uint32_t made) {
-        return copy(partial::LocalRecords::encode(
-            partial::LocalRecords::Event{.code = 1, .values = Bytes{1}, .made = made}, bytes));
-    };
-
-    view.admit(bust(1000));
-    judge.lights = 0;
-    view.admit(bust(2000));
-    judge.lights = 1;
-    view.admit(bust(6000));
-    require(game.value(view.actual(), Score) == 3 && game.value(view.actual(), Ecto) == 3);
-    // The should view leaves out the bust on lights off and the one made in a pause.
-    require(game.value(view.should(), Score) == 1 && game.value(view.should(), Ecto) == 1 && view.sequence() == 4);
 }
 
 /**
@@ -1199,8 +1158,7 @@ void root_views() {
         });
     require(records.size() == 3);
 
-    const partial::Replay::Committed none{};
-    partial::RootViews live(5, load, {}, {});
+    partial::RootViews live(5, load, {});
     require(live.check(2, 1) == Result::Unlisted);
     live.add(2, 2, 0, {});
     std::vector<Bytes> archive;
@@ -1232,7 +1190,7 @@ void root_views() {
     require(live.device(4)->broken == "malformed visit record");
 
     // A restart replays the archive into the same views.
-    partial::RootViews replayed(5, load, {}, {});
+    partial::RootViews replayed(5, load, {});
     replayed.add(2, 2, 0, {});
     replayed.add(4, 4, 0, {});
 
@@ -1355,7 +1313,6 @@ void callbacks(const char* directory) {
     // A device's records replay alike at boot and in a root's view of it, whatever order its events came in.
     namespace partial = bricks::tet::partial;
     const Alone alone;
-    const partial::Replay::Committed none{};
 
     for (std::uint32_t seed = 1; seed <= 6; ++seed) {
         const auto logic = code(index.logic_range(*index.find_class("player")));
@@ -1376,10 +1333,10 @@ void callbacks(const char* directory) {
         }
 
         const auto live = device.play.state();
-        partial::DeviceView view(played, 5, 2, none);
+        partial::DeviceView view(played, 5, 2);
         device.admit(view);
         device.play.open(5, 2);
-        require(device.play.sequence() > 40 && view.actual() == live && view.should() == live &&
+        require(device.play.sequence() > 40 && view.actual() == live &&
                 device.play.state() == live);
     }
 
@@ -1836,7 +1793,6 @@ int main(int argc, char** argv) {
     random_draws();
     stuck_schedules();
     views();
-    judged();
     root_views();
     callbacks(argv[2]);
     callback_copies();

@@ -1,17 +1,39 @@
 #pragma once
 
 #include "bricks/tet/partial/encounter_log.hpp"
+#include "bricks/tet/words.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <concepts>
 #include <cstdint>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace bricks::tet {
+
+/// A reply of the console, its numbers hexadecimal: without `std::ostringstream`, as `Words`.
+struct Reply {
+    std::string text;
+
+    Reply& operator<<(std::string_view more) {
+        text += more;
+        return *this;
+    }
+
+    Reply& operator<<(char more) {
+        text += more;
+        return *this;
+    }
+
+    Reply& operator<<(std::unsigned_integral auto number) {
+        std::array<char, 16> digits{};
+        return *this << std::string_view(digits.data(), std::to_chars(digits.data(), digits.data() + digits.size(), number, 16).ptr);
+    }
+};
 
 /**
  * Read-only bounded console queries of a full root's views, for the organizer's live view (tet/docs/console-library.md,
@@ -20,13 +42,13 @@ namespace bricks::tet {
  * full root's views are loaded: no run, a partial root, or a full root under `remoteReconciliation: "always"`, which
  * runs as a `FullRun` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
  * `fields` for 64 fields with 64-bit ranges (64 × 45 bytes); a `device` reply holds at most 256 state bytes of values
- * twice (about 1.3 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
+ * (about 0.7 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
  *
  * - `device INDEX`: `TET OK device COUNT ID CLASS KIND ADMITTED HEARD BROKEN VALUES`. Index 0 is the root's own class
  *   (kind `root`), then every device of the views in the order the root added them (`member` or `guest`). COUNT is
  *   the devices in all; an index past them answers `TET OK device COUNT 0`. HEARD is how many ms ago the root last
  *   heard it (`PartialRun::heard`), `-` if not since boot. VALUES are the class's values in `Game::value` order,
- *   comma-separated, each the actual view's and, where the should view differs, `/` and the should view's; `-` for none.
+ *   comma-separated; `-` for none.
  * - `fields CLASS`: `TET OK fields CLASS FIELDS COMPONENTS LIST`, a scalar field per item `code.scope.min.max`, then an
  *   own LVar component per item `code.kind.slot`; `-` for none. Only for a class whose game the root has loaded.
  * - `encounters SINCE`: `TET OK encounters NEWEST OLDEST LIST`, at most 16 entries numbered after SINCE, each
@@ -35,7 +57,7 @@ namespace bricks::tet {
 template <class Run>
 std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::string_view command,
                                        std::uint64_t now_ms) {
-    std::istringstream input{std::string(command)};
+    Words input(command);
     std::string verb, argument, extra;
     input >> verb;
 
@@ -58,8 +80,8 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
             "no full root's views are loaded (none without a run, under a partial root, or under remoteReconciliation "
             "always)");
 
-    std::ostringstream out;
-    out << "TET OK " << verb << ' ' << std::hex;
+    Reply out;
+    out << "TET OK " << verb << ' ';
 
     if (verb == "encounters") {
         const auto& log = views->encounters();
@@ -77,7 +99,7 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
                 << kinds[static_cast<std::size_t>(entry.kind)] << '.' << entry.made;
         }
 
-        return out.str();
+        return out.text;
     }
 
     const auto game_of = [&](std::size_t class_index) {
@@ -107,7 +129,7 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
                 << static_cast<unsigned>(component.kind) << '.' << component.slot;
         }
 
-        return out.str();
+        return out.text;
     }
 
     const auto devices = views->devices();
@@ -115,29 +137,23 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
 
     if (number > devices.size()) {
         out << '0';
-        return out.str();
+        return out.text;
     }
 
-    // The root's own class has one view, so it passes it as both.
-    const auto values = [&](const auto& game, const auto& actual, const auto& should) {
+    const auto values = [&](const auto& game, const auto& state) {
         const auto count = game.field_count() + game.component_count();
 
         if (count == 0)
             out << '-';
 
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto value = game.value(actual, i);
-            out << (i ? "," : "") << value;
-
-            if (game.value(should, i) != value)
-                out << '/' << game.value(should, i);
-        }
+        for (std::size_t i = 0; i < count; ++i)
+            out << (i ? "," : "") << game.value(state, i);
     };
 
     if (number == 0) {
         out << root << ' ' << run->class_index() << " root 0 0 0 ";
-        values(*run->game(), run->root()->state(), run->root()->state());
-        return out.str();
+        values(*run->game(), run->root()->state());
+        return out.text;
     }
 
     const auto& device = *devices[number - 1];
@@ -150,9 +166,9 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
     else
         out << '-';
 
-    out << ' ' << !device.broken.empty() << ' ';
-    values(*views->loaded(device.class_index), device.view->actual(), device.view->should());
-    return out.str();
+    out << ' ' << static_cast<unsigned>(!device.broken.empty()) << ' ';
+    values(*views->loaded(device.class_index), device.view->actual());
+    return out.text;
 }
 
 } // namespace bricks::tet

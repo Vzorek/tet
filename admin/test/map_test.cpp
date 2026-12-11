@@ -126,7 +126,8 @@ int main(int argc, char** argv) {
     // A build's names table: kept for its game (the first 16 hex digits of its package's SHA-256), listed, read back,
     // and replaced by a newer table for the same game.
     const std::string digest = "0123456789abcdef" + std::string(48, 'a');
-    const std::string table = "TETNAMES1 " + digest + "\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\n"
+    const std::string table = "TETNAMES1 " + digest + "\nshared 0 hp\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\n"
+                              "event 1 3 every(1_s,_x)\n"
                               "label 1 131074 0 Red team\nlabel 1 131074 1 Blue\n";
     auto named = execute("", "op=save-names&revision=0&names=" + encoded(table));
     assert(named.status == 200 && named.changed && has(named, "\"names\":[\"0123456789abcdef\"]"));

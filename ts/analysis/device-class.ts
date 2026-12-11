@@ -5,7 +5,7 @@ import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
 import {
-  InvalidDefinition, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
   type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, sharedKinds, sharedOperations, type Target,
@@ -521,12 +521,18 @@ export function readDeviceClasses(
     const method = post ? "postcondition" : "precondition";
     if (call.args.length < 1 || call.args.length > 3) fail(call, `${method} takes a condition, and optionally a merge and an application.`);
     if (post) fail(call, "postcondition is not built yet: use precondition, which is tested when the event is made.");
-    if (call.args.length > 2) fail(argOf(call, 2), "The application of a merge is not built yet: leave it out.");
     const rule = callOf(call.owner)!;
     const what = callOf(rule.args[0])?.kind;
     if (call.args.length > 1 && (rule.kind === "DeviceClass.every" || what === "DeviceClass.request" || what === "DeviceClass.timelineEvent")) {
-      fail(argOf(call, 1), "A merge is not built for ticks, reactions and request rules: only an event of a game under " +
-        'remoteReconciliation: "always" has one.');
+      fail(argOf(call, 1), "A merge is not built for ticks, reactions and request rules: only an event has one.");
+    }
+    const application = argOf(call, 2);
+    if (application && !applications.includes(literalOf(application) as Application)) {
+      fail(application, `The application of a merge is ${applications.map(item => `"${item}"`).join(", ")}.`);
+    }
+    if (application && argOf(call, 1)!.value === undefined) fail(application, "An application says who applies the merge: there is none.");
+    if (application && reconciliation === "always") {
+      fail(application, 'Under remoteReconciliation: "always" the root applies every merge itself: leave its application out.');
     }
     if (preconditions.has(rule)) fail(call, "A rule has one precondition: put its conditions in all(...).");
     preconditions.set(rule, call);
@@ -2193,7 +2199,7 @@ export function readDeviceClasses(
 
     function predicates(
       guards: readonly Guard[], captures: Binding | undefined, context: Context, prefix: string, due?: number,
-      allowed?: { physical?: boolean },
+      allowed?: { physical?: boolean }, conditions?: ReadonlySet<Guard>,
     ): number[] {
       return guards.flatMap((item, index) => {
         const name = `${prefix}${guards.length > 1 ? index + 1 : ""}`;
@@ -2265,7 +2271,7 @@ export function readDeviceClasses(
         }
         if (kind.startsWith("SharedValue.")) {
           return push({ source: "shared", code: usesShared(guard, context), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
-            ...operand(argOf(guard, 0), captures) });
+            ...operand(argOf(guard, 0), captures), ...conditions?.has(guard) ? { condition: true } : {} });
         }
         if (kind === "LvarThreshold.atLeast") {
           if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a timeline event's replay records no read.");
@@ -2703,7 +2709,8 @@ export function readDeviceClasses(
 
     const names = [...events.keys()].sort();
     const shapes = new Map(names.map(name => [name, shape(events.get(name)!, name)]));
-    type Dependency = { dependency: Where; guards: Guard[] };
+    /** `conditions`: those of the guards that are the rule's precondition. */
+    type Dependency = { dependency: Where; guards: Guard[]; conditions: ReadonlySet<Guard> };
     /** The neighbor each event binds, its `cls.near`. */
     const bound = new Map<string, unknown>();
     /** The `random.capture` each event draws from. */
@@ -2715,7 +2722,8 @@ export function readDeviceClasses(
       const found: ReturnType<typeof neighborOf> = encounter ? { read: false } : neighborOf([dependency?.value, merge?.value,
         ...arm ? [...arm.conditions.flatMap(item => [item.node.value, item.subject?.value]), ...arm.actions.map(item => item.value)] : [action.value]]);
       // An arm holds when its event's dependency, its own conditions and its transaction's request's do.
-      const written = [...dependency ? readGuards(dependency) : [], ...arm ? armGuards(arm) : [],
+      const conditions = new Set<Guard>(dependency ? readGuards(dependency) : []);
+      const written = [...conditions, ...arm ? armGuards(arm) : [],
         ...(arm ? arm.actions : [action]).flatMap(requestGuards)];
       const absent = written.some(guard => guardKind(guard) === "absent");
       const timer = callIn(events.get(name)!.args[0], "DeviceClass.timer");
@@ -2725,7 +2733,7 @@ export function readDeviceClasses(
       if (guards.length > maxEntries) fail(events.get(name), `At most ${maxEntries} predicates are supported${arm ? " per arm" : " per event"}.`);
       if (found.reach) bound.set(name, found.reach);
       if (found.draws) drawn.set(name, { value: found.draws, at: { call: callOf(found.draws)!, path: [] } });
-      return guards.length ? [[name, { dependency: node, guards }]] : [];
+      return guards.length ? [[name, { dependency: node, guards, conditions }]] : [];
     }));
     /** The event an arm's key belongs to, by its registered name: the arms of a scheduled event share its due time. */
     const eventOf = (key: string) => armOf(definition, key)?.branched.event ?? key;
@@ -2790,7 +2798,12 @@ export function readDeviceClasses(
           continue;
         }
       }
-      if (eventContext === "root") {
+      const judged = merge && (reconciliation ?? "never") === "never" ? merge : undefined;
+      if (judged) {
+        if (game.guest) fail(judged, "A guest's event takes no merge action: a visit is final on the card, and nothing replays it.");
+        fullOnly.push({ node: nodeOf(judged), what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
+        unmerged.push({ node: nodeOf(event), name, game, tick: false, encounter: false });
+      } else if (eventContext === "root") {
         // Root state is not a history in either kind of game: nothing is merged later.
         if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
       } else if (merge && game.guest) {
@@ -2807,9 +2820,9 @@ export function readDeviceClasses(
         : reach ? neighborBinding(callOf(reach)!, undefined, reach)
         : capturesNode ? binding(capturesNode) : { call: event, slots: new Map() };
       captures.made = true;
-      const { guards } = dependencies.get(name) ?? { guards: [] };
+      const { guards, conditions } = dependencies.get(name) ?? { guards: [], conditions: undefined };
       const due = dueFields.get(eventOf(name));
-      const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due);
+      const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due, undefined, conditions);
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
       const authored = actions(call => readAction(call, captures, eventContext),
@@ -2835,12 +2848,11 @@ export function readDeviceClasses(
           fail(action, `Event "${name}" acts on its bound neighbor, which must be there, so not with absent().`);
         }
       }
-      // Without a merge (a game with a partial root) nothing is merged later; under today's solo runtime a partial-root package never runs
-      // its merge, so the event's own action stands in for it.
-      const merged = merge && ruleOf(merge, [], captures, eventContext, `${name}Merge`);
+      // Without a merge the root replays, the event's own action stands in for it.
+      const judgement = judged && declaredRoot !== "partial" ? judgedMerge(judged) : undefined;
+      const merged = merge && !judged ? ruleOf(merge, [], captures, eventContext, `${name}Merge`) : undefined;
       const reconcile = merged ? merged.apply : updates;
       const mergeArms = merged?.arms ?? [];
-      if (merge) merges.push({ node: nodeOf(merge), name });
       // elapsed(), a timer and its start read the event's recorded game time, the payload word after the inputs; a start
       // counts its give-up time from it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(guardKind(guard))) ||
@@ -2848,6 +2860,41 @@ export function readDeviceClasses(
         mergeArms.some(item => item.predicates.some(code => ["time", "heard"].includes(game.predicates[code - 1].source))) ||
         starts.length > 0 || usesApi([...apply, ...reconcile, ...mergeArms.flatMap(item => item.apply)],
           [...predicateCodes, ...mergeArms.flatMap(item => item.predicates)]);
+      /**
+       * The merge of an event of a game under `"never"`, which the root may run later in the event's place: only changes
+       * of shared values by amounts that do not depend on anything else by then, of an event that does the same
+       * (tet/docs/shared-state.md#conditions-and-merges).
+       */
+      function judgedMerge(merge: Expr): NonNullable<Operation["merge"]> {
+        const label = `event "${labelOf(name)}"`;
+        const application = literalOf(argOf(preconditions.get(event)!, 2)) as Application | undefined;
+        if (!predicateCodes.some(code => game.predicates[code - 1].source === "shared" && game.predicates[code - 1].condition)) {
+          fail(merge, `The merge of ${label} would never run: only tests of shared values are checked again later, and its precondition has none.`);
+        }
+        // What an action that is no change of a shared value is, in plain words.
+        const other = (items: readonly Action[]) => {
+          const item = items.find(item => item.kind !== "share");
+          return item && (item.kind === "callback" ? "runs a JS callback" : item.kind === "start" ? "starts a transaction"
+            : item.kind === "send" ? "sends a request" : item.kind === "push" ? "sends a timeline event"
+            : item.kind === "contribute" ? "changes an environment value"
+            : item.kind === "schedule" ? "starts or cancels a timer" : `changes the ${game.classInfo!.name}'s own state`);
+        };
+        const acts = other(authored);
+        if (acts) {
+          fail(merge, `The action of ${label} also ${acts}, which a merge cannot take back yet: an event with a merge changes only shared values.`);
+        }
+        if (arms(merge).some(arm => arm.choices.length)) fail(merge, `The merge of ${label} branches, which is not supported yet.`);
+        const { apply } = ruleOf(merge, [], captures, eventContext, `${name}Merge`);
+        const does = other(apply);
+        if (does) fail(merge, `The merge of ${label} ${does}, which is not supported yet: a merge changes only shared values.`);
+        if (apply.length > maxSharedParts) fail(merge, `The merge of ${label} changes shared values at most ${maxSharedParts} times.`);
+        if (apply.some(item => (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params")) {
+          fail(merge, `An amount in the merge of ${label} is the ${game.classInfo!.name}'s own state, which may be different by then: ` +
+            "use a number, a param or an input of the event.");
+        }
+        return { apply, application: applications.indexOf(application ?? "manualHighSeverity") };
+      }
+
       const node = nodeOf(dependency ?? event);
       game.operations.push({
         name: labelOf(name), key: name, predicate: predicateCodes[0] ?? 0,
@@ -2857,6 +2904,7 @@ export function readDeviceClasses(
         apply,
         reconcile,
         ...(mergeArms.length ? { reconcileArms: mergeArms } : {}),
+        ...(judgement ? { merge: judgement } : {}),
         captures: capturesNode || captures.slots.size ? [...captures.slots.values()].map(slot => slot.descriptor) : undefined,
         rejectOnSubmit: true,
         ...(timed ? { timed } : {}),
@@ -2977,7 +3025,6 @@ export function readDeviceClasses(
   }
 
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
-  const merges: { node: ts.Node; name: string }[] = [];
 
   const unmerged: { node: ts.Node; name: string; game: GameModel; tick: boolean; encounter: boolean }[] = [];
   const globalReads: Call[] = [];
@@ -3093,8 +3140,8 @@ export function readDeviceClasses(
 
   /**
    * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` each
-   * device is the only writer of its fields and the root judges nothing, so an event takes no merge action
-   * (tet/docs/commitment-engine.md). Under `"always"` the root replays whole events,
+   * device is the only writer of its fields and the root judges only tests of shared values, whose merges change only
+   * those (`judgedMerge`). Under `"always"` the root replays whole events,
    * local writes included, so every guarded event keeps its merge action, as before, but a tick or an encounter
    * (onEnter, onLeave): a refused one does nothing.
    */
@@ -3130,12 +3177,6 @@ export function readDeviceClasses(
     for (const { name } of environmentTargets) {
       report(exportNode, sharedCode, `Environment value "${name}" would merge as heard, in no order: under a full root, declare a shared value ` +
         "(global.Sum, global.Max, ...) instead.", error);
-    }
-    // Each device is the only writer of its fields, so the root never judges an event and a merge action never runs
-    // (tet/docs/commitment-engine.md). Stage 7 of its plan deletes the merge argument with "always".
-    for (const { node, name } of merges) {
-      report(node, reconciliationCode, `Event "${name}" takes no merge action under remoteReconciliation: "never": ` +
-        "each device is the only writer of its fields, and the root never judges an event.", error);
     }
   }
 

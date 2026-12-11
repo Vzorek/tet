@@ -487,6 +487,8 @@ class Console {
             result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
         } else if (name == "corrections") {
             result = corrections_console::list(m_node);
+        } else if (name == "conflicts") {
+            result = corrections_console::conflicts(m_node, in, now_ms());
         } else if (name == "share") {
             result = corrections_console::share(m_node, in, now_ms());
         } else if (name == "in") {

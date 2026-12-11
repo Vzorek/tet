@@ -182,6 +182,12 @@ class Effects {
 
     /// A device's event changes a shared value (tet/docs/shared-state.md).
     virtual void share(const shared::Part&) {}
+
+    /// The rule's precondition tests a shared value.
+    virtual void test(const shared::Part&) {}
+
+    /// In replay, event `code` follows, which a device made at session clock `made`.
+    virtual void made(std::uint32_t, std::uint8_t) {}
 };
 
 /**
@@ -333,8 +339,8 @@ class JsGame final {
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
 
     /// What `execute` runs: the guard, then the action; the guard alone (`Applied` when it holds, the state
-    /// unchanged); or the action alone, as a responder runs its rule's action after it moved the legs.
-    enum class Phases : std::uint8_t { Both, Guard, Action };
+    /// unchanged); the action alone, as a responder runs its rule's action after it moved the legs; or the event's merge.
+    enum class Phases : std::uint8_t { Both, Guard, Action, Merge };
 
     /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
     /// event's neighbor binding (`onEnter`, `onLeave`).
@@ -1334,6 +1340,12 @@ class JsGame final {
                      : call.values;
     }
 
+    /// Who applies the merge of event `code`, if it has one.
+    std::optional<shared::Application> merge(std::uint32_t code) const {
+        const auto index = find(Entry::Event, code);
+        return index && m_events[*index].merge ? std::optional(m_events[*index].application) : std::nullopt;
+    }
+
     /**
      * Partial-root runtime: run one record on `state`, its guard and then its action, as the device or root that owns
      * the state.
@@ -1377,7 +1389,9 @@ class JsGame final {
         if (phases == Phases::Guard)
             return Outcome::Applied;
 
-        const auto action = rule_arm(code);
+        const auto action = phases != Phases::Merge    ? rule_arm(code)
+                            : m_events[*index].merge ? std::optional<std::uint32_t>(m_events[*index].merge)
+                                                     : std::nullopt;
         if (!action)
             return Outcome::Refused;
 
@@ -1455,6 +1469,8 @@ class JsGame final {
         std::uint8_t next_arm = 0; ///< An arm of a branched event or tick: the code of the next arm, 0 for the last.
                                    ///< Of a branched rule: its first arm's handler code.
         std::uint8_t arm_count = 0; ///< A branched rule's arms (`rule_arm`).
+        std::uint8_t merge = 0;     ///< The handler code of an event's merge; 0 for none.
+        shared::Application application = shared::Application::ManualHighSeverity; ///< Who applies that.
         Entry entry = Entry::Event;
         std::uint8_t type = 0;    ///< The request or timeline event type of a rule or reaction.
         std::uint32_t period = 0; ///< A tick: the runtime makes it every `period` ms of game time.
@@ -2105,6 +2121,16 @@ class JsGame final {
             m_events[m_entry_count - 1].next_arm = static_cast<std::uint8_t>(to);
             m_later.set(to - 1);
         }));
+        // The event's merge, and who applies it: merge(event, handler code after every entry's, application).
+        module.addExport("merge", ff.newFunction([this](double event, double handler, double application) {
+            registration(Phase::Logic);
+            const auto at = word(event), code = word(handler), by = word(application);
+            if (at == 0 || at > m_event_count || code <= m_entry_count || code > 0xff || by > 2)
+                throw std::runtime_error("invalid merge descriptor");
+
+            m_events[at - 1].merge = static_cast<std::uint8_t>(code);
+            m_events[at - 1].application = static_cast<shared::Application>(by);
+        }));
         // The class's physical field `index`, in index order before its events, with its range.
         module.addExport("physical", ff.newFunction([this](double index, double min, double max) {
             registration(Phase::Logic);
@@ -2304,7 +2330,8 @@ class JsGame final {
             m_hardware->template to<jac::Object>().set("read", native_method(Method::Sense));
         }));
         // An operand reads the state before the event (atomic events): writes apply in order, reads never see them.
-        // With `op`, container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3); past
+        // Shared value `code` (5, 6), which a precondition tests to be at least or at most `at`, if given. With other
+        // `op`, container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3); past
         // its size a rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device
         // adapter's reads undefined (tet/docs/state-layout.md#containers).
         module.addExport("read", ff.newFunction([this](double code, jac::Value op, jac::Value at) {
@@ -2871,8 +2898,17 @@ class JsGame final {
             return jac::Value::from(context, static_cast<double>(load_value(*from, placement(index))));
         }
 
-        if (word(op.to<double>()) == 5)
+        if (const auto kind = word(op.to<double>()); kind >= 5) {
+            // The values are whole numbers, a bound need not be.
+            const auto bound = at.isUndefined() ? 0.0 : kind == 5 ? std::ceil(at.to<double>()) : std::floor(at.to<double>());
+
+            if (m_effects && !at.isUndefined())
+                m_effects->test({.operation = kind == 5 ? shared::Operation::AtLeast : shared::Operation::AtMost,
+                                 .slot = static_cast<std::uint8_t>(index),
+                                 .amount = static_cast<std::int32_t>(std::clamp(bound, -0x1p31, 0x1p31 - 1))});
+
             return jac::Value::from(context, shown(index).value_or(std::numeric_limits<double>::quiet_NaN()));
+        }
 
         if (!from || index >= m_containers.size())
             throw std::runtime_error("container read outside invocation or bounds");

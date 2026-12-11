@@ -387,7 +387,7 @@ ${player}player.on("x", req.send({ n: 1 }));`, /Request "req" has no rule/],
     [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
 export const done = root.timelineEvent("done", {});
 ${player}root.on("x", root.state.open.set(0)).precondition(root.state.open.atLeast(0), root.state.open.set(0));`,
-    /The root class's events take no merge/],
+    /The merge of event "x" would never run/],
     [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
 export const done = root.timelineEvent("done", {});
 export const req = root.request("req", { n: event.u32(0, 3) });

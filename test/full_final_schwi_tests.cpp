@@ -284,13 +284,6 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds the bust");
     require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score) == 2, "the bust counts whole");
 
-    // The root's should view judges her bust again with the lights it committed, off: there it did not happen. It only
-    // advises: the drift is shown, and nothing changes her state.
-    std::vector<tet::partial::RootViews::Drift> drift;
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { drift = n.drift(mac(Ann), local); });
-    require(drift == std::vector<tet::partial::RootViews::Drift>{{.index = Ecto, .actual = 2, .should = 1},
-                                                                 {.index = Score, .actual = 2, .should = 1}},
-            "the should view leaves out the bust on lights the root had switched off");
     require(field.settle([&] {
         const auto heard =
             field.run(Ben).publications().global(field.owner(Ann), field.run(Ann).game()->field(Score).code);
@@ -298,17 +291,13 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     }),
             "Ben hears Ann's score published");
 
-    // A restarted root rebuilds its views from its archive, the should view and its drift included.
+    // A restarted root rebuilds its views from its archive.
     const auto actual = field.views(Ann).view->actual();
     const auto admitted = field.views(Ann).admitted;
     field.restart(Root);
     field.pass(3000ms);
     require(admitted > 0 && field.views(Ann).admitted >= admitted && field.views(Ann).view->actual() == actual,
             "the restarted root replays its archive to the same view");
-    std::vector<tet::partial::RootViews::Drift> again;
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { again = n.drift(mac(Ann), local); });
-    require(again == drift, "and to the same drift");
-
     // Nothing of the root's writes a device's state.
     field.pass(3000ms);
     require(field.value(Ann, Score) == 2 && field.agreed(Ann), "the player's state stays its own");
@@ -337,14 +326,7 @@ void pausable(const std::vector<std::uint8_t>& package) {
     require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score) == 2, "made in the pause, it is kept whole");
     require(field.value(Ann, Ecto) == 2, "the player's state stays its own");
 
-    // Its record holds the session clock when she made it, in the pause: the should view leaves it out.
-    std::vector<tet::partial::RootViews::Drift> drift;
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { drift = n.drift(mac(Ann), local); });
-    require(drift == std::vector<tet::partial::RootViews::Drift>{{.index = Ecto, .actual = 2, .should = 1},
-                                                                 {.index = Score, .actual = 2, .should = 1}},
-            "the should view leaves out the bust made in the pause");
-    std::cout << "a pausable game: a bust in an unheard pause is kept, and left out of the should view; the root "
-                 "writes no device's state\n";
+    std::cout << "a pausable game: a bust in an unheard pause is kept; the root writes no device's state\n";
 }
 
 using Status = tet::partial::Corrections::Status;

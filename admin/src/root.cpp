@@ -337,22 +337,17 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
 
         const auto type = number(words[2], 16);
         classes.insert(type);
-        std::string values = "[", drift = "{";
+        std::string values = "[";
         const auto items = split(words[7], ',');
-        for (std::size_t v = 0; v < items.size(); ++v) {
-            const auto slash = items[v].find('/');
-            values += (v ? "," : "") + quote(decimal(items[v].substr(0, slash)));
-            if (slash != std::string::npos)
-                drift += (drift.size() > 1 ? "," : "") + quote(std::to_string(v)) + ":" +
-                         quote(decimal(items[v].substr(slash + 1)));
-        }
+        for (std::size_t v = 0; v < items.size(); ++v)
+            values += (v ? "," : "") + quote(decimal(items[v]));
 
         devices += (i ? "," : "") + std::string("{\"id\":") + quote(hex(number(words[1], 16), 12)) +
                    ",\"class\":" + std::to_string(type) + ",\"kind\":" + quote(words[3]) +
                    ",\"admitted\":" + std::to_string(number(words[4], 16)) +
                    ",\"heard\":" + (words[5] == "-" ? "null" : std::to_string(number(words[5], 16))) +
                    ",\"broken\":" + (words[6] == "1" ? "true" : "false") + ",\"values\":" + values +
-                   "],\"drift\":" + drift + "}}";
+                   "]}";
     }
 
     std::string described = "{";

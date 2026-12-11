@@ -1187,8 +1187,8 @@ export interface Request<D extends TimelineEventDataMap> {
   send(args: DataArguments<D>): Action;
 }
 /**
- * Who applies a merge when the organizer reorders the timeline: the game itself, or the organizer, told loudly or not.
- * Not built yet (tet/docs/authoring.md#conditions).
+ * Who applies a merge once the precondition turns out not to have held: the game itself, or the organizer, warned of it
+ * or not (tet/docs/authoring.md#conditions).
  */
 export type Application = "auto" | "manualHighSeverity" | "manualLowSeverity";
 /** What a rule may be on: an event's name, its input, a timer, a timeline event or a request. */
@@ -1199,9 +1199,10 @@ export type RuleParts<E, P extends CodecMap> = E extends string | Timer ? RuleRe
 /** A rule of `on` or `every`, whose conditions chain after it. */
 export interface Rule<S extends CodecMap, I extends ParamMap, E> {
   /**
-   * What must hold when the event is made: otherwise it does not happen. Under remoteReconciliation `"always"` the root
-   * tests it again on replay, and `merge` is what it does instead when it no longer holds; elsewhere the build refuses a
-   * `merge`, and an `application` everywhere, as not built yet.
+   * What must hold when the event is made: otherwise it does not happen. The root tests it again when it hears late what
+   * happened before (in the default mode only its tests of shared values), and `merge` is what then happens instead, `[]`
+   * for nothing. In the default mode both the action and the merge change only shared values (tet/docs/authoring.md#conditions).
+   * Without an `application`, `"manualHighSeverity"`.
    */
   precondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
   /** Not built yet: the build refuses it. What must hold after the event. */

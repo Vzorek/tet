@@ -32,8 +32,10 @@ class Uplink final : public Airtime::Source {
 
     // While giving way (tet/docs/shared-state.md#all-other-events).
     static constexpr std::size_t slow_frame_bytes = 250; ///< A frame that costs one token of `Airtime`.
+    static constexpr std::uint64_t slow_retry_ms = 5'000; ///< The first wait for an ack.
     static constexpr std::uint64_t fill_ms = 60'000;     ///< It waits this long to fill.
-    static constexpr std::uint64_t rest_share = 10; ///< After an ack, this many times as long as it took to come.
+    static constexpr std::uint64_t rest_share = 10; ///< After an ack, this many times as long as it took to come,
+    static constexpr std::uint64_t least_rest_ms = 15'000; ///< but at least the wait for it or this, as it may be a late one for an earlier frame.
     static constexpr std::uint64_t last_rest_ms = 300'000; ///< No wait is longer.
 
     /// The game type's side: the events and what an acknowledgment marks.
@@ -96,6 +98,7 @@ class Uplink final : public Airtime::Source {
             return;
 
         m_giving_way = on;
+        m_wait_ms = 0;
         m_rest_until_ms = 0;
         again();
     }
@@ -140,7 +143,7 @@ class Uplink final : public Airtime::Source {
             return std::nullopt;
 
         if (std::exchange(m_answered, false))
-            m_rest_until_ms = now + std::min(rest_share * (now - m_sent_ms), last_rest_ms);
+            m_rest_until_ms = now + std::clamp(rest_share * (now - m_sent_ms), std::min(m_wait_ms, least_rest_ms), last_rest_ms);
 
         if (m_acked >= m_events->made())
             return std::nullopt;
@@ -174,6 +177,7 @@ class Uplink final : public Airtime::Source {
         if (m_due_ms && m_flood)
             m_flood->missed(now);
 
+        m_wait_ms = m_retry_ms;
         m_due_ms = now + m_retry_ms;
         m_retry_ms = std::min(2 * m_retry_ms, m_giving_way ? last_rest_ms : last_retry_ms);
         return Airtime::Frame{.bytes = written->bytes, .nearby = false};
@@ -196,6 +200,7 @@ class Uplink final : public Airtime::Source {
     std::uint32_t m_acked = 0;
     std::optional<std::uint64_t> m_due_ms;
     std::uint64_t m_retry_ms = first_retry_ms;
+    std::uint64_t m_wait_ms = 0; ///< The last frame's wait for its ack.
     FloodTtl* m_flood = nullptr;
     bool m_streaming = false;
     std::uint32_t m_cursor = 0; ///< While streaming: the event the next frame starts at.
@@ -209,7 +214,7 @@ class Uplink final : public Airtime::Source {
     /// Sends at the next poll, or fills a new frame.
     void again() {
         m_due_ms.reset();
-        m_retry_ms = first_retry_ms;
+        m_retry_ms = m_giving_way ? slow_retry_ms : first_retry_ms;
         m_filling_ms.reset();
         m_filled = 0;
     }

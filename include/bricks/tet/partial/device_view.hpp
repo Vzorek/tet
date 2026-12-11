@@ -5,40 +5,43 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace bricks::tet::partial {
 
 /**
- * @brief A full root's two views of one device (tet/docs/commitment-engine.md#the-two-views): what it actually shows,
- * and what it should show by the root's commit order.
+ * @brief A full root's view of one device (tet/docs/commitment-engine.md#the-view-of-a-device): the state it shows,
+ * which the root publishes.
  *
- * `admit` takes the device's records in its order, as `LocalPlay` journals them. The **actual** view replays each as
- * `LocalPlay::open` replays it at boot (`Replay`): the device's state, which the root publishes. The **should** view
- * judges each rule a record ran again, on its own state, with `observe.global` and environment counters answered by
- * the committed values (`committed`): a rule whose guard no longer holds there is left out of it, and its writes clamp
- * (`Replay::Judging`); an event made in a pause the device had not heard is left out too. Neighborhood reads, other
- * LVar thresholds and a transaction's legs stay the record's facts. The should view only advises:
- * nothing is adopted or dropped from it. A full root's `RootViews` keeps one per device, and one per guest, which its
- * hosts' `V` records set (`set`).
+ * `admit` takes the device's records in its order, as `LocalPlay` journals them, and replays each as `LocalPlay::open`
+ * does at boot (`Replay`). A full root's `RootViews` keeps one per device, and one per guest, which its hosts' `V`
+ * records set (`set`).
  */
 class DeviceView {
   public:
     using Game = bayou::SessionGame;
     using State = Game::State;
 
-    /// The views of device `owner` playing `game` in `run`, both at the class's initial state; `committed` answers
-    /// `observe.global`, environment values and when the run ran in the should view.
-    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const Replay::Committed& committed,
-               const bayou::SetupContext& setup = {}, std::span<const bayou::SetupEntry> external = {})
-        : DeviceView(game, run, owner, committed, game.initial(setup, external)) {}
+    /// A test of a shared value that an event's precondition made, and which event that was.
+    struct Test {
+        std::uint32_t made = 0;
+        std::uint8_t event = 0;
+        shared::Part part;
+    };
 
-    /// The views of a device that starts at `start`: a guest, whose card the root first sees in a visit, after its
+    /// The view of device `owner` playing `game` in `run`, at the class's initial state.
+    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
+               std::span<const bayou::SetupEntry> external = {})
+        : DeviceView(game, run, owner, game.initial(setup, external)) {}
+
+    /// The view of a device that starts at `start`: a guest, whose card the root first sees in a visit, after its
     /// setup row (which the root does not resolve for cards) gave its first values.
-    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const Replay::Committed& committed, const State& start)
-        : m_replay(game, run, owner, m_ignored, m_values), m_judge(game, run, owner, m_ignored, m_values, &committed),
-          m_actual{.state = start}, m_should(m_actual) {
+    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const State& start)
+        : m_replay(game, run, owner, m_ignored, m_values), m_played{.state = start} {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -47,46 +50,76 @@ class DeviceView {
     DeviceView& operator=(const DeviceView&) = delete;
 
     /**
-     * Applies the device's next record to both views.
-     * @throws std::runtime_error If the record is malformed or no longer applies; the views are unchanged.
+     * Applies the device's next record.
+     * @throws std::runtime_error If the record is malformed or no longer applies; the view is unchanged.
      */
     void admit(std::span<const std::uint8_t> record) {
-        auto actual = m_actual;
-        auto should = m_should;
-        m_replay.apply(actual, record);
-        m_judge.apply(should, record);
-        m_actual = actual;
-        m_should = should;
+        auto played = m_played;
+        m_ignored.tests.clear();
+        m_replay.apply(played, record);
+        m_played = played;
     }
 
-    /// Sets both views to `state`, as a guest's visit leaves its card.
+    /// What the merge of the event in `record` would change of shared values, which does not depend on the device's state;
+    /// nothing if it has none or that fails.
+    std::optional<std::vector<shared::Part>> merge(std::span<const std::uint8_t> record) {
+        m_ignored.shares.clear();
+
+        try {
+            m_replay.merge(m_played, record);
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+
+        return std::move(m_ignored.shares);
+    }
+
+    /// Sets the view to `state`, as a guest's visit leaves its card.
     void set(const State& state) {
-        m_actual.state = m_should.state = state;
+        m_played.state = state;
     }
 
     /// The device's state as it shows it.
     const State& actual() const {
-        return m_actual.state;
+        return m_played.state;
     }
 
-    /// The device's state as the root's commit order says it should be.
-    const State& should() const {
-        return m_should.state;
+    /// The tests of shared values that the record last admitted made.
+    std::span<const Test> tests() const {
+        return m_ignored.tests;
     }
 
     /// The number of the device's next record.
     std::uint32_t sequence() const {
-        return m_actual.sequence;
+        return m_played.sequence;
     }
 
     /// The number of the device's newest record that changed a global field.
     std::uint32_t covered() const {
-        return m_actual.covered;
+        return m_played.covered;
     }
 
   private:
     /// A replayed rule's effects: its requests and the transaction it starts were made when it was live.
     struct Ignored final : bayou::Effects {
+        std::uint32_t at = 0;
+        std::uint8_t event = 0;
+        std::vector<Test> tests;
+        std::vector<shared::Part> shares;
+
+        void made(std::uint32_t made, std::uint8_t code) override {
+            at = made;
+            event = code;
+        }
+
+        void test(const shared::Part& part) override {
+            tests.push_back({at, event, part});
+        }
+
+        void share(const shared::Part& part) override {
+            shares.push_back(part);
+        }
+
         void request(std::uint32_t, std::span<const std::uint8_t>) override {}
 
         void push_timeline_event(std::uint32_t, std::span<const std::uint8_t>) override {}
@@ -97,9 +130,7 @@ class DeviceView {
     Ignored m_ignored{};
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     Replay m_replay;
-    Replay m_judge;
-    Replay::Played m_actual;
-    Replay::Played m_should;
+    Replay::Played m_played;
 };
 
 } // namespace bricks::tet::partial

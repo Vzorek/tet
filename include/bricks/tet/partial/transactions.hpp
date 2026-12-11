@@ -84,8 +84,7 @@ class Changes {
         return out;
     }
 
-    /// Makes the changes in `state`. Nothing is clamped on the device, which reserved them; a should view may have
-    /// diverged.
+    /// Makes the changes in `state`. Nothing is clamped on the device, which reserved them.
     template <class Game> void apply(const Game& game, typename Game::State& state) const {
         for (const auto& change : list()) {
             const auto field = change.value < game.field_count();
