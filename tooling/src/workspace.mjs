@@ -129,7 +129,7 @@ export async function initProject(root) {
         lib: ["ES2022"],
       },
       // Device adapters are checked each on its own.
-      include: ["game.ts", "players.ts"],
+      include: ["game.ts", "players.ts", "setup.ts", "setups/*.ts"],
     },
     null,
     2,

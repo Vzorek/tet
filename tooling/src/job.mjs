@@ -6,6 +6,7 @@ async function run({ project, simulate: simulated, scenario }) {
     ok: !!built.packageBytes,
     diagnostics: built.diagnostics,
     packageBytes: built.packageBytes,
+    setups: built.setups,
   };
   if (!result.ok || !simulated) return result;
   Object.assign(

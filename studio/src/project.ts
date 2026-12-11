@@ -165,6 +165,19 @@ export default definePackage({
   },
 });
 `,
+      "setup.ts": `import { defineSetup } from "./authoring.js";
+import * as rules from "./game.js";
+
+// What the organizer loads on the admin page: the boxes named A and B are players.
+export default defineSetup(rules, {
+  number: 1,
+  name: "Discovery trail",
+  devices: [
+    { name: "A", class: "player" },
+    { name: "B", class: "player" },
+  ],
+});
+`,
       "game-generic.ts": `import { defineAdapter } from "./authoring.js";
 import type { game } from "./game.js";
 

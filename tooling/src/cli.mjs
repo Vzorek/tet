@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { resolve, join } from "node:path";
-import { mkdir, readFile, writeFile, lstat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, lstat, readdir, unlink } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { Workspace, initProject } from "./workspace.mjs";
 import { runProject } from "./operations.mjs";
@@ -14,7 +14,7 @@ Usage: tet <command> [directory] [options]
   init <directory>       Create an example game in a new or empty directory
   docs [page]            Print a page of the manual, or the list of them
   studio [directory]     Serve Studio and open a browser (--no-open)
-  build [directory]      Verify and write .tet/game.tet
+  build [directory]      Verify and write .tet/game.tet and .tet/setups/
   test [directory]       Build and run scenario.json; write .tet/trace.json
   mcp [directory]        MCP server over stdio, bound to this directory
   devices                List serial devices as JSON
@@ -136,6 +136,18 @@ async function main() {
       await writeFile(path, data);
     };
     await save("game.tet", result.packageBytes);
+    // Each setup file as the admin page loads it; those of setups that are gone go too.
+    await mkdir(join(out, "setups"), { recursive: true });
+    const folder = await lstat(join(out, "setups"));
+    if (!folder.isDirectory() || folder.isSymbolicLink())
+      throw Error(".tet/setups must be a real directory");
+    for (const name of await readdir(join(out, "setups")))
+      if (/^\d+\.json$/.test(name)) await unlink(join(out, "setups", name));
+    for (const { file, ...setup } of result.setups ?? [])
+      await save(
+        join("setups", setup.number + ".json"),
+        JSON.stringify(setup, null, 2) + "\n",
+      );
     if (command === "test")
       await save(
         "trace.json",

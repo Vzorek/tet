@@ -95,6 +95,8 @@ test("a game's code reaches nothing but the build", async (t) => {
   // Each attempt says what came of it; a thread that got away would leave its file.
   const write = `const fs = process.getBuiltinModule("node:fs"); fs.writeFileSync(${JSON.stringify(outside)}, "x");`;
   const nested = `const w = process.getBuiltinModule("node:worker_threads"); new w.Worker(new URL("data:text/javascript," + encodeURIComponent(${JSON.stringify(write)})), { execArgv: [] });`;
+  // No game here, so no setup of one either.
+  delete project.files["setup.ts"];
   project.files["game.ts"] = `
 const { process, fetch, URL } = globalThis as any;
 const module = (name: string) => process.getBuiltinModule("node:" + name);
@@ -300,6 +302,31 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
   ]);
   await exec(process.execPath, [cli, "build", ws.root, "--json"]);
   assert.ok((await readFile(join(ws.root, ".tet/game.tet"))).length > 0);
+  // The setup file, as the admin page loads it.
+  assert.deepEqual(
+    JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")),
+    {
+      number: 1,
+      name: "Discovery trail",
+      game: "game",
+      values: "",
+      devices: "name=A player\nname=B player",
+      cards: "",
+    },
+  );
+  const setup = await readFile(join(ws.root, "setup.ts"), "utf8");
+  await writeFile(
+    join(ws.root, "setup.ts"),
+    setup.replace("number: 1,", "number: 1, values: { rounds: 3 },"),
+  );
+  await assert.rejects(
+    exec(process.execPath, [cli, "build", ws.root, "--json"]),
+    (e) =>
+      e.code === 1 &&
+      JSON.parse(e.stdout).diagnostics.some(
+        (d) => d.code === "GAME1024" && d.file === "/setup.ts" && /rounds/.test(d.message),
+      ),
+  );
   await writeFile(join(ws.root, "game.ts"), "broken !");
   await assert.rejects(
     exec(process.execPath, [cli, "build", ws.root, "--json"]),

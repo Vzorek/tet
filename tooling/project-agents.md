@@ -26,6 +26,7 @@ The project begins as a small example; replace all of it.
 | --- | --- |
 | `game.ts` | the rules: the classes of devices, and what happens when |
 | `<class>-generic.ts` | a class's buttons and screen in the simulator. For a real device, a file for its type too, such as `-rg_box` |
+| `setup.ts` | the setup: the game's values, and which devices and cards play what. `tet docs setups`; more go in `setups/` |
 | `scenario.json` | the devices that play, where they stand, and the `actions` of `tet test` |
 | `players.ts` | the simulated players, who play in Studio |
 | `expectations.json` | what must be true after `tet test` |
@@ -36,7 +37,7 @@ Leave `authoring.d.ts`, `schwi.d.ts` and `verification/` as they are.
 
 ## Commands
 
-- **`tet build`**: checks the game. Read `diagnostics`; `tet docs errors` explains them.
+- **`tet build`**: checks the game and its setups. Read `diagnostics`; `tet docs errors` explains them. The organizer loads `.tet/setups/<number>.json` on the admin page.
 - **`tet test`**: builds it, plays the `actions`, and says which were accepted, what `changes` showed on the screens, and how the `devices` are at the end. Nothing happens until the action `start`. An input that is not accepted has a name that the screen's `on` lacks, or its rule refused it. `tet docs tet` has all of `scenario.json`'s actions and `expectations.json`.
 - **`tet docs [page]`**: the manual of this version of Tet, offline.
 - **`tet studio --no-open`**: prints the address and runs until it is stopped.

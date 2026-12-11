@@ -52,7 +52,7 @@ export async function startMcp(workspace) {
   );
   tool(
     "build",
-    "Compile and verify the current game. Returns diagnostics and package hex.",
+    "Compile and verify the current game and its setup files (setup.ts, setups/*.ts). Returns diagnostics, package hex and the setups as the admin page loads them.",
     {},
     async () => {
       const r = await runProject((await workspace.read()).project);
