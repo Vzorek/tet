@@ -1,9 +1,10 @@
 """Starts the organizer's page against a simulated root, in one of the workflows' situations (docs/workflows.md).
 
-    python3 admin/test/try_page.py [SCENARIO] [--port 8787]
+    python3 admin/test/try_page.py [SCENARIO] [--port 8787] [--lan]
 
 Builds the service on first use (under ~/.cache/bricks-admin-try). Open the printed addresses: the page, and the
 controls, which unplug the root, break a device and so on while you use the page. Ctrl-C ends it; nothing is kept.
+With --lan other computers on the network can open both too, without a password.
 """
 import argparse
 import contextlib
@@ -15,6 +16,7 @@ import os
 import pathlib
 import random
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -39,7 +41,7 @@ scenarios = {
     'linking': 'a game ready on the root, whose devices wait for a class: two kinds of them, some linked already, one off',
     'hundred': 'the same with 100 devices (W9, W11)',
     'rows': 'a game running whose setup gives values to two devices that have not come',
-    'device-error': 'a game running with 6 devices standing still; one device cannot be followed any more, one differs, one is silent (W12)',
+    'device-error': 'a game running with 6 devices standing still; one device cannot be followed any more, one is silent (W12)',
     'run-error': 'a game running; the whole run has stopped with StorageFull (W12)',
 }
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -48,7 +50,15 @@ parser.add_argument('scenario', nargs='?', default='ready', choices=scenarios)
 parser.add_argument('--port', type=int, default=8787, help='the page; the controls are on the next port')
 parser.add_argument('--service', help='an admin-service already built')
 parser.add_argument('--web', default=str(admin / 'web'), help="the page's files; give a Wasm build's web/ for ?mode=browser")
+parser.add_argument('--lan', nargs='?', const='auto', metavar='ADDRESS',
+                    help="let other computers open it, at this computer's ADDRESS on the network (found by itself if left out)")
 args = parser.parse_args()
+
+def lan_address():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:  # Only asks the system for the route: UDP's connect sends nothing.
+        probe.connect(('192.0.2.1', 9))
+        return probe.getsockname()[0]
+address = '127.0.0.1' if not args.lan else lan_address() if args.lan == 'auto' else args.lan
 
 cache = pathlib.Path.home() / '.cache/bricks-admin-try'
 cache.mkdir(parents=True, exist_ok=True)
@@ -71,12 +81,14 @@ def object_id(data): return int.from_bytes(hashlib.sha256(data).digest()[:8], 'b
 root = Root()
 root.fields = {0: ['20001.1.0.ff', '20002.1.0.3'], 2: ['20001.1.0.ff', '20002.1.0.3']}
 root.classes = ['player', 'root', 'courier', 'parcel']
+root.params = [['hit', 100, 1, 1000], ['player.rest', 5, 0, 60]]
+root.shared = [40, 7]
 root.types = {'badge': ['player', 'courier'], 'semaphore': ['courier']}
 def wait(*ids):
     """Devices that came without a class."""
     for i in ids: root.waiting[0x020000000000 + i] = dict(type='semaphore' if i % 3 == 0 else 'badge', name=f'box-{i % 16}' if i % 2 else '-', at=time.monotonic())
 def names(data):
-    return f'TETNAMES1 {hashlib.sha256(data).hexdigest()}\nclass 0 player\nvalue 0 {0x20001} score\nvalue 0 {0x20002} team\nlabel 0 {0x20002} 1 Red\nlabel 0 {0x20002} 2 Blue\n'
+    return f'TETNAMES1 {hashlib.sha256(data).hexdigest()}\nshared 0 boss_hp\nshared 1 gold\nclass 0 player\nevent 0 1 hit_the_boss\nevent 0 2 buy_a_sword\nvalue 0 {0x20001} score\nvalue 0 {0x20002} team\nlabel 0 {0x20002} 1 Red\nlabel 0 {0x20002} 2 Blue\n'
 
 def populate(count):
     root.devices = [dict(id=0x020000000001, **{'class': 1}, kind='root', heard=None, broken=False, values='')]
@@ -153,10 +165,10 @@ has_root = True
 def start_service(connected=True):
     global process, has_root
     has_root = connected
-    process = subprocess.Popen([args.service, workspace, args.web, str(args.port)] + ([link] if connected else []), stdout=subprocess.DEVNULL)
+    process = subprocess.Popen([args.service, workspace, args.web, str(args.port)] + ([link] if connected else []), stdout=subprocess.DEVNULL, env=dict(os.environ, ADMIN_ADDRESS=address))
     for _ in range(100):
         with contextlib.suppress(OSError):
-            http.client.HTTPConnection('127.0.0.1', args.port, timeout=.2).connect()
+            http.client.HTTPConnection(address, args.port, timeout=.2).connect()
             return
         time.sleep(.05)
     raise SystemExit('The service did not start; is port %d taken?' % args.port)
@@ -166,7 +178,7 @@ def stop_service():
     process.wait(timeout=10)
 
 def post(path, **fields):
-    connection = http.client.HTTPConnection('127.0.0.1', args.port, timeout=15)
+    connection = http.client.HTTPConnection(address, args.port, timeout=15)
     connection.request('POST', path, urlencode(fields), {'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1'})
     response = connection.getresponse()
     body = json.loads(response.read())
@@ -203,6 +215,13 @@ def run_it(link=True):
 
 def card_leaves(): root.guests.pop(next(iter(root.guests), None), None)
 
+def conflicts():
+    """Hits and purchases that should not have counted, as late news has it."""
+    def one(device, time_, event, bound, severity, merge=True, state='open', ago=60):
+        return dict(device=0x020000000010 + device, time=time_, at=time.monotonic() - ago, **{'class': 0}, event=event, value=event - 1, test='atLeast', bound=bound, severity=severity, merge=merge, state=state)
+    root.shared = [0, 7]
+    root.conflicts = [one(0, 1000, 1, 1, 'high') | dict(fix='0:10'), one(3, 2000, 2, 10, 'low', False, ago=400), one(1, 3000, 2, 8, 'auto', ago=15), one(2, 4000, 1, 1, 'high', state='merged', ago=900), one(4, 5000, 2, 5, 'auto', state='unneeded', ago=4000)]
+
 def break_device():
     root.devices[2]['broken'] = True
     root.devices[3]['values'] = '5/4,2'
@@ -227,7 +246,7 @@ def helper_pause(): root.running, root.seq = 0, root.seq + 1
 controls = {
     'Unplug the root': root.unplug, 'Plug the root in': replug, 'A device cannot be followed': break_device, 'Everything is mended': mend_device,
     'A device joins': join, 'A player is switched off': switch_off, 'Everyone is switched on': switch_on, 'A player is swapped for another': swap,
-    'Another device comes without a class': another_waits, 'A card leaves its reader': card_leaves, 'The whole run stops with an error': fail_run,
+    'Another device comes without a class': another_waits, 'A card leaves its reader': card_leaves, 'Events that should not have counted': conflicts, 'The whole run stops with an error': fail_run,
     'A helper starts the run': helper_start, 'A helper pauses it': helper_pause,
 }
 
@@ -285,8 +304,8 @@ with tempfile.TemporaryDirectory(dir=cache) as directory:
         if name == 'unplug': root.unplug_at = 'data'
         if name == 'lost-create': root.unplug_at = 'create'
         if name == 'refused': root.reject, root.reject_reason = 'create', 'invalid setup: device 020000000010: class player requires setup key team'
-        print(f'{name}: {scenarios[name]}\nPage      http://127.0.0.1:{args.port}/?mode=service\nControls  http://127.0.0.1:{args.port + 1}/\nGame file {file}\nNames     {file.with_name("names.txt")}', flush=True)
-        http.server.HTTPServer(('127.0.0.1', args.port + 1), Controls).serve_forever()
+        print(f'{name}: {scenarios[name]}\nPage      http://{address}:{args.port}/?mode=service\nControls  http://{address}:{args.port + 1}/\nGame file {file}\nNames     {file.with_name("names.txt")}', flush=True)
+        http.server.HTTPServer((address, args.port + 1), Controls).serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

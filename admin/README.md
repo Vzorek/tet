@@ -57,7 +57,7 @@ Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
 assets at CMake configure time: rerun configuration after editing web files.
 
-Admin 0.18.0, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
+Admin 0.21.1, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
 names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
 [workspace doc](docs/workspace.md#current-workflow) describes the setup rows and the format history. Draft seeds are planning metadata; TET’s root still
 chooses the actual session nonce. Exports require root validation before deployment.

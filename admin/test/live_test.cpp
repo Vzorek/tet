@@ -158,7 +158,9 @@ void labels() {
     spec.reconciliation = tet::Reconciliation::Never;
     spec.execution = tet::PackageIndex::Execution::Partial;
     spec.classes = {{.name = "base", .singleton = true, .owner_scoped = true, .logic = "x"},
-                    {.name = "pack", .owner_scoped = true, .logic = "y"}};
+                    {.name = "pack", .owner_scoped = true,
+                     .logic = "api.field([0,0,9,2,7,0,131073,0,1,1,2,0]);\napi.field([1,0,9,0,0,0,131074,0,0,1,2,2]);\n"
+                              "api.field([1,0,0,9],3);api.field([2,0,9,2,7,0,131075,0,1"}};
     const auto package = tet::test::encode_package(spec);
     const auto game = tet::object_id(package);
     const auto session = tet::encode(tet::Session{.nonce = 1, .game = game, .setup = 5, .root = 0x020000000000});
@@ -172,7 +174,8 @@ void labels() {
     assert(result.status == 200);
     assert(result.body.find("\"labels\":{\"game\":\"" + id(game) + "\",\"name\":\"charging\",\"revision\":3,") !=
            std::string::npos);
-    assert(result.body.find("\"classes\":[{\"name\":\"base\",\"guest\":false},{\"name\":\"pack\",\"guest\":false}]") !=
+    assert(result.body.find("\"classes\":[{\"name\":\"base\",\"guest\":false,\"params\":[]},{\"name\":\"pack\",\"guest\":false,"
+                            "\"params\":[131073]}]") !=
            std::string::npos);
 }
 } // namespace

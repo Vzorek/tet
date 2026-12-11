@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -382,9 +383,11 @@ int main(int argc, char** argv) {
             root = std::make_unique<bricks::admin::RootProxy>(*console);
         }
 
-        bricks::admin::HttpServer server(store, argv[2], port, root.get());
+        const char* asked = std::getenv("ADMIN_ADDRESS");
+        const std::string address = asked ? asked : "127.0.0.1";
+        bricks::admin::HttpServer server(store, argv[2], port, root.get(), address);
         std::atomic_bool stop{false};
-        std::cout << "Admin: http://127.0.0.1:" << port << "/?mode=service\n" << std::flush;
+        std::cout << "Admin: http://" << address << ":" << port << "/?mode=service\n" << std::flush;
         server.run(stop);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

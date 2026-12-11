@@ -1,9 +1,13 @@
-import { askRoot, errorText, heardText, icons, initLive, language, locale, openTrouble, renderMap, t, texts, translate, withoutClass } from './live.js';
+import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, withoutClass } from './live.js';
 const mode = new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
 const $ = id => document.getElementById(id);
 let observedRoot = null, checkedAt = '', asking = false, rootMark = 0, playing = null, trouble = '';
 let readAt = 0, seenAs = '', picked = false, agreed = '', listedFor = '';
 let uploadedSetup = null, selectedPackage = null, pendingAssociation = null, rootGames = null, failed = null, working = null;
+/// The values the game on the root shares between devices, and the events whose condition did not hold after all, as last read; and which of those
+/// are to be kept as they are, by their keys, in a while.
+let shared = null, sharedFor = '', sharedAt = 0;
+const keeping = new Map();
 let state = { revision: 0, setups: [], sessions: [] }, store, busy = false, dirty = false;
 const setupForm = $('setup-form');
 const kept = { get: key => { try { return localStorage.getItem(key); } catch { return null; } }, set: (key, value) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* not kept */ } } };
@@ -13,13 +17,13 @@ for (const item of document.querySelectorAll('[data-icon]')) {
 }
 translate();
 
-let noticeTimer = 0, said = '';
+let noticeTimer = 0, said = '', undoing = null;
 /// Says something in a word: an error until something else is said, anything else for as long as it takes to read. Of an error the first
 /// sentence shows, the rest on request; but at once where it keeps from doing harm.
-/// `undo`: a button beside it, of that `name`, which does `act` and then is gone.
+/// `undo`: a button beside it, of that `name`, which does `act` and then is gone; sooner once it is not `still` so.
 function notice(message, error = false, detail = '', undo = null) {
   clearTimeout(noticeTimer);
-  said = message;
+  said = message; undoing = undo;
   if (message && !error) noticeTimer = setTimeout(() => notice(''), undo ? 30000 : 3000 + 50 * message.length);
   $('notice-undo').hidden = !undo; $('notice-undo').textContent = undo?.name ?? ''; $('notice-undo').onclick = () => { notice(''); undo.act(); };
   const first = error ? /^.*?[.!?](?=\s|$)/s.exec(message)?.[0] ?? message : message, rest = message.slice(first.length).trim();
@@ -29,6 +33,7 @@ function notice(message, error = false, detail = '', undo = null) {
   $('notice-details').hidden = !rest && !detail; $('notice-details').open = ['perhaps', 'runNotSavedDo', 'installPerhaps'].some(key => rest.includes(t(key)));
   $('notice-close').hidden = !error;
 }
+function checkUndo() { if (undoing?.still && !undoing.still()) { undoing = null; $('notice-undo').hidden = true; } }
 $('notice-close').onclick = () => notice('');
 
 /// Asks by the button it is about, in a word: whether to `act`. What is lost by it, if anything, is said under it. Only one thing is
@@ -55,12 +60,45 @@ function ask(anchor, question, act, loss = '', no = t('cancel')) {
     buttons.append(yes, button(no, () => end(false)));
     box.append(make('strong', question), ...(loss ? [make('p', loss, { className: 'hint' })] : []), buttons);
     document.body.append(box);
-    const at = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-    box.style.left = Math.max(8, Math.min(innerWidth - w - 8, at.left + at.width / 2 - w / 2)) + 'px';
-    box.style.top = (at.bottom + h + 16 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - h - 8)) + 'px';
+    standBy(box, anchor);
     addEventListener('pointerdown', outside, true);
     yes.focus();
   });
+}
+function standBy(box, anchor) {
+  box.style.left = box.style.top = 0;
+  const at = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.max(8, Math.min(innerWidth - w - 8, at.left + at.width / 2 - w / 2)) + 'px';
+  box.style.top = (at.bottom + h + 16 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - h - 8)) + 'px';
+}
+/// Opens the rest of what can be done with something, by its button: each of `items` is an icon, its words and what it does, or only words as a
+/// heading; `last` goes under them.
+let menuOf = null;
+function menu(anchor, items, last = null) {
+  const open = menuOf?.anchor === anchor;
+  menuOf?.close();
+  if (open) return;
+  const box = make('div', '', { className: 'ask menu' });
+  const close = () => { menuOf = null; box.remove(); removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', false); };
+  const outside = e => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
+  menuOf = { anchor, close };
+  for (const [icon, label, act] of items) {
+    if (!act) { box.append(make('strong', icon)); continue; }
+    const item = button('', () => { close(); anchor.focus(); act(anchor); }, 'plain');
+    item.innerHTML = icons[icon]; item.append(make('span', label)); box.append(item);
+  }
+  if (last) box.append(last);
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', anchor.getAttribute('aria-label')); anchor.setAttribute('aria-expanded', true);
+  box.onkeydown = e => {
+    const all = [...box.querySelectorAll('button,summary')], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); }
+    if (step) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + step) % all.length).focus(); }
+  };
+  box.addEventListener('focusout', e => { if (e.relatedTarget && !box.contains(e.relatedTarget)) close(); });
+  box.addEventListener('toggle', () => standBy(box, anchor), true);
+  document.body.append(box); standBy(box, anchor);
+  addEventListener('pointerdown', outside, true);
+  box.querySelector('button').focus();
 }
 let focused = null;
 /// `devices`: not the list and the map, whose further commands wait.
@@ -133,7 +171,7 @@ async function makeReady(anchor, id, name = '', seed = 1, game = '') {
     id = state.setups.at(-1).id;
   }
   if (!before && !await execute({ op: 'create-session', revision: state.revision, name: name || suggestName(id), seed, setup: id }, true)) { agreed = ''; return; }
-  sessionName.value = ''; keepName(); nameSession();
+  sessionName.value = ''; keepName(); nameSession(); $('session-form').hidden = true;
   if (!dirty) setupForm.hidden = true;
   await goReady(before || state.sessions.at(-1));
 }
@@ -181,33 +219,60 @@ function button(text, onclick, className = 'secondary') { return make('button', 
 function render() {
   $('revision').textContent = t('dataRevision', { n: state.revision });
   const draft = $('root-draft').value, setup = setupForm.elements.id.value || $('session-setup').value;
-  $('setup-list').replaceChildren(...state.setups.map(setup => {
-    const item = row(setup.name, (game => game ? t('nameRevision', { name: game.name, n: game.revision }) : setup.game)(rootGames?.games.find(game => game.selected && game.name === setup.game)), e => makeReady(e.currentTarget, setup.id));
-    item.append(iconButton('ready', t('makeReady'), e => makeReady(e.currentTarget, setup.id)), iconButton('pen', t('editSetup'), () => edit(setup)), iconButton('copy', t('copy'), () => edit(setup, true)), iconButton('save', t('export'), () => exportSetup('export-setup', setup.id)));
-    return item;
-  }));
+  $('setup-list').replaceChildren(...state.setups.flatMap(setup => setupRow(setup)), ...lostSetups().flatMap(setup => setupRow(setup, true)));
   $('session-setup').replaceChildren(...state.setups.map(s => make('option', s.name, { value: s.id })));
-  $('session-list').replaceChildren(...state.sessions.map(sessionRow).reverse());
   $('root-draft').replaceChildren(...state.sessions.map(s => make('option', s.name, { value: s.id })));
   if (state.setups.some(s => s.id === setup)) $('session-setup').value = setup;
   // The session chosen before, else the newest.
   if (state.sessions.length) $('root-draft').value = state.sessions.some(s => s.id === draft) ? draft : state.sessions.at(-1).id;
   showCatalog();
-  if (!state.sessions.length) $('session-list').append(make('p', t('noneYet'), { className: 'empty' }));
   nameSession(); rootButtons(); renderMap();
 }
 /// Whether the setup a session was made from has been changed since.
 function lacksChange(session) { const now = state.setups.find(s => s.id === session.setup.id); return !!now && now.revision !== session.setup.revision; }
-function sessionRow(session) {
-  const runs = session.associations || [], made = session.setup;
-  const item = row(session.name, `${made.name} · ${made.game}` + (runs.length ? ' · ' + t('runs', { n: runs.length }) : ''));
-  if (lacksChange(session)) item.firstElementChild.append(make('small', t('lacksChange'), { title: t('lacksChangeTitle') }));
-  const details = make('details');
+/// Setups that are gone, but games made from them are not.
+function lostSetups() { return [...new Map(state.sessions.filter(s => !state.setups.some(setup => setup.id === s.setup.id)).map(s => [s.setup.id, s.setup])).values()]; }
+/// A setup's row, and the games made ready from it: folded under it, or where there is just one, in it.
+const unfolded = new Set();
+function setupRow(setup, gone = false) {
+  const games = state.sessions.filter(s => s.setup.id === setup.id).reverse(), only = games.length === 1 && !gone ? games[0] : null;
+  const at = rootGames?.games.find(game => game.selected && game.name === setup.game), ready = e => makeReady(e.currentTarget, setup.id);
+  const item = row(setup.name, at ? t('nameRevision', { name: at.name, n: at.revision }) : setup.game, gone ? null : ready);
+  if (only) item.firstElementChild.append(...sessionNotes(only, only.name));
+  if (!gone) item.append(iconButton('ready', t('makeReady'), ready), moreButton(setup.name, () => [
+    ['pen', t('editSetup'), () => edit(setup)], ['copy', t('copy'), () => edit(setup, true)], ['save', t('export'), () => exportSetup('export-setup', setup.id)],
+    ['plus', t('underName'), () => { $('session-form').hidden = false; $('session-setup').value = setup.id; nameSession(); sessionName.focus(); }],
+    ...(only ? [[only.name], ['ready', t('readyAgain'), anchor => readySession(anchor, only)], ...sessionItems(only)] : []),
+  ], only ? () => sessionDetails(only) : undefined));
+  if (games.length < 2 && !gone) return [item];
+  const fold = make('details', '', { className: 'fold', open: unfolded.has(setup.id) });
+  fold.ontoggle = () => { if (fold.open) unfolded.add(setup.id); else unfolded.delete(setup.id); };
+  fold.append(make('summary', t('gamesOf', { n: games.length })), ...games.map(sessionRow));
+  return [item, fold];
+}
+function moreButton(name, items, last = () => null) {
+  const item = iconButton('more', t('more'), e => menu(e.currentTarget, items(), last()));
+  item.setAttribute('aria-label', t('more') + ': ' + name); item.setAttribute('aria-expanded', false); return item;
+}
+function sessionNotes(session, name = '') {
+  const runs = session.associations?.length;
+  return [...[name, runs ? t('runs', { n: runs }) : ''].filter(Boolean).length ? [make('small', [name, runs ? t('runs', { n: runs }) : ''].filter(Boolean).join(' · '))] : [],
+    ...lacksChange(session) ? [make('small', t('lacksChange'), { title: t('lacksChangeTitle') })] : []];
+}
+function sessionItems(session) {
+  return [['save', t('exportReady'), () => exportSetup('export-session-setup', session.id)],
+    ...(session.associations?.length ? [] : [['bin', t('deletePrepared'), async anchor => { if (await ask(anchor, t('deletePreparedQ', { name: session.name }), t('delete'))) await execute({ op: 'delete-session', revision: state.revision, id: session.id }); }]])];
+}
+function sessionDetails(session) {
+  const made = session.setup, details = make('details');
   details.append(make('summary', t('details')), make('pre', `${t('planning')} ${session.seed}\n${made.game}${made.info ? ' ' + made.info : ''}\n${made.assignments}${made.cards ? `\n${t('cards')}\n${made.cards}` : ''}`));
-  for (const a of runs) details.append(make('pre', t('runIs', a)));
-  item.firstElementChild.append(details);
-  item.append(iconButton('ready', t('makeReady'), e => readySession(e.currentTarget, session)), iconButton('save', t('export'), () => exportSetup('export-session-setup', session.id)));
-  if (!runs.length) item.append(iconButton('bin', t('deletePrepared'), async e => { if (await ask(e.currentTarget, t('deletePreparedQ', { name: session.name }), t('delete'))) await execute({ op: 'delete-session', revision: state.revision, id: session.id }); }));
+  for (const a of session.associations ?? []) details.append(make('pre', t('runIs', a)));
+  return details;
+}
+function sessionRow(session) {
+  const item = row(session.name, '', e => readySession(e.currentTarget, session));
+  item.firstElementChild.lastElementChild.remove(); item.firstElementChild.append(...sessionNotes(session));
+  item.append(iconButton('ready', t('makeReady'), e => readySession(e.currentTarget, session)), moreButton(session.name, () => sessionItems(session), () => sessionDetails(session)));
   return item;
 }
 /// Reads from the workspace without a word, and without keeping anything else from happening meanwhile.
@@ -344,6 +409,7 @@ function nameSession() {
   if (id && (!sessionName.value || sessionName.value === suggested)) sessionName.value = suggested = suggestName(id);
 }
 $('session-setup').onchange = nameSession;
+$('close-session').onclick = () => { $('session-form').hidden = true; };
 try { sessionName.value = sessionStorage.getItem('bricks-session-name') ?? ''; } catch { /* none */ }
 $('new-setup').onclick = () => edit(null);
 /// Live view answers are status too: the bar shows them, unless a command was sent since `mark`.
@@ -351,7 +417,7 @@ const pollLive = initLive({
   execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
   // `devices` is what is wrong with the run's devices, if anything.
   observe(observed, mark, game, devices = '') { if (mark === rootMark) { if (!observed) missing ||= 'read'; if (game) playing = { session: observed.session, game }; observe(observed); trouble = devices; showBar(); } },
-  observed: () => observedRoot, command: rootCommand, link: linkDevices, free, cards, saveCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
+  observed: () => observedRoot, command: rootCommand, link: linkDevices, free, cards, saveCards, sentCards, putBackCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
 });
 /// The devices of the loaded session's setup, or before a run of the chosen one's: those of its rows that give an address, which the map
 /// can place in advance. While placing, those of the setup that is being edited, else of the chosen session's as it is now.
@@ -360,7 +426,7 @@ function planned() {
     const id = setupForm.elements.id.value || chosenSession()?.setup.id || $('session-setup').value;
     return rowsOf(state.setups.find(s => s.id === id) ?? chosenSession()?.setup);
   }
-  return rowsOf((hasRun() ? loadedSession() : chosenSession())?.setup); }
+  return rowsOf((hasRun() ? ourSession() : chosenSession())?.setup); }
 function rowsOf(setup) {
   return (setup?.assignments || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words[0]).map(words => ({
     id: /^[0-9a-f]{12}$/i.test(words[0]) ? words[0].toLowerCase() : '', name: words[0].startsWith('name=') ? words[0].slice(5) : '',
@@ -375,6 +441,9 @@ $('switch-mode').href = '?mode=' + (mode === 'browser' ? 'service' : 'browser');
 function loadedSession() {
   return observedRoot && state.sessions.find(s => (s.associations || []).some(a => a.session === observedRoot.session && a.root === observedRoot.mac));
 }
+/// The same, also while the root is making that game anew with other classes or cards.
+let lastLoaded = '';
+function ourSession() { return loadedSession() ?? (renewing() ? state.sessions.find(s => s.id === lastLoaded) : undefined); }
 function chosenSession() { return state.sessions.find(s => s.id === $('root-draft').value); }
 /// Whether the chosen session is the one on the root.
 function loadedHere() { return isLoaded(chosenSession()); }
@@ -443,13 +512,14 @@ function tool(id, icon, label, why = '', look = '') {
 }
 const keys = { 'tool-connect': 'c', 'tool-ready': 'u', 'tool-play': 'p', 'tool-new': 'n', switch: 's' };
 function showBar() {
-  const o = observedRoot, session = loadedSession(), chosen = chosenSession(), error = stopped(), age = Math.round((Date.now() - readAt) / 1000), bad = failed && !failed.step.done();
+  if (loadedSession()) lastLoaded = loadedSession().id;
+  const o = observedRoot, session = ourSession(), chosen = chosenSession(), error = stopped(), age = Math.round((Date.now() - readAt) / 1000), bad = failed && !failed.step.done();
   const back = preparing() ? t('whyBack') : '', next = !o ? 'connect' : !chosen ? 'switch' : error ? 'new' : !hasRun() || !loadedHere() ? 'ready' : going() ? '' : 'play';
   const hint = name => (!preparing() || name === 'connect') && name === next ? ' next' : '';
   $('bar').className = preparing() ? 'setting' : error ? 'error' : !o ? '' : !hasRun() ? 'idle' : going() ? 'running' : 'paused';
   say('bar-run', t(preparing() ? 'settingUp' : !o ? (asking ? 'connectingNow' : 'notConnected') : !hasRun() ? 'noGameYet' : error ? 'stopped' : going() ? 'running' : played() ? 'paused' : 'isReady'));
   // What is on the root, where that is not the game shown as chosen.
-  const lost = preparing() && !o ? t(asking ? 'connectingNow' : 'notConnected') : '';
+  const lost = preparing() && !o && !renewing() ? t(asking ? 'connectingNow' : 'notConnected') : '';
   const others = hasRun() && (preparing() || session?.id !== chosen?.id) ? preparing() ? t(error ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: runName() }) : going() ? runName() : t('oneThere', { name: runName() }) : '';
   say('bar-game', [lost, others, o && age > 10 ? t('old', { n: age }) : ''].filter(Boolean).join(' · '));
   $('root-draft').hidden = preparing() || !chosen || (going() && session?.id !== chosen.id);
@@ -459,20 +529,21 @@ function showBar() {
   tool('tool-ready', 'ready', t(working ? working.title : 'makeReady'), working ? '' : back || (!chosen ? t('whySetUp') : going() ? t('whyRunning') : loadedHere() ? t('whyReady') : bad ? failed.why : ''), (working ? 'wait' : bad ? 'bad' : '') + hint('ready'));
   if (bad && !working && !back) $('tool-ready').setAttribute('aria-disabled', false);
   $('tool-ready').dataset.step = working ? `${steps.indexOf(working) + 1}/${steps.length}` : '';
-  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), back || (!o ? t('whyNotConnected') : !hasRun() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
+  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasRun() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
   tool('tool-new', 'restart', t('newRun'), back || (!o ? t('whyNotConnected') : !hasRun() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
   tool('switch', preparing() ? 'eye' : 'wrench', t(preparing() ? hasRun() ? 'backToGame' : 'doneSettingUp' : hasRun() ? 'setUpNext' : 'setUpGame'), '', hint('switch') || (preparing() && loadedWell() && !played() ? ' next' : ''));
   $('switch').href = preparing() ? '#map' : '#prepare';
   $('bar-trouble').hidden = !o || !(trouble || error); say('bar-trouble', error ? errorText(o.error) : trouble);
+  showBell();
   $('bar-trouble').title = t(error ? 'stoppedItself' : 'needsLook');
   say('root-status', o ? t('rootIs', { ...o, error: errorText(o.error), state: t(o.running === '1' ? 'running' : 'idle'), time: checkedAt }) : t('rootUnknown'));
 }
 /// The name of what is on the root.
-const runName = () => loadedSession()?.name ?? t('notPreparedHere');
+const runName = () => ourSession()?.name ?? t('notPreparedHere');
 const runKey = () => observedRoot && [observedRoot.mac, observedRoot.session, observedRoot.run].join();
 /// Whether the run on the root was ever started, as far as can be told: not if nothing was sent to it since it was created, nor if it
-/// was created here and not seen running since.
-const played = () => hasRun() && observedRoot.seq !== String(BigInt('0x' + observedRoot.run)) && kept.get('bricks-unplayed') !== runKey();
+/// was created here and not seen running since, nor if the root says so in its list of devices.
+const played = () => hasRun() && observedRoot.seq !== String(BigInt('0x' + observedRoot.run)) && kept.get('bricks-unplayed') !== runKey() && !neverStarted();
 function observe(observed) {
   const was = observedRoot, changedRun = !observed || observed.session !== was?.session || observed.run !== was?.run;
   observedRoot = observed;
@@ -480,6 +551,7 @@ function observe(observed) {
   if (observed) {
     readAt = Date.now();
     checkedAt = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    neverStarted();  // It is told of every start.
     if (going() && kept.get('bricks-unplayed') === runKey()) kept.set('bricks-unplayed', '');
     // What the last message said of the game no longer holds.
     const now = [runKey(), observed.running, observed.error].join();
@@ -493,7 +565,7 @@ function observe(observed) {
   }
   if (!observed) asked?.end(false);
   rootButtons();
-  if (changedRun) renderMap();
+  if (changedRun) { renderMap(); showParams(); showConflicts(); }
   if (!was !== !observed || was?.running !== observed?.running) showCatalog();
 }
 
@@ -502,7 +574,8 @@ const worked = { session: 'runRead' };
 /// read before sending anything; afterwards the page knows only what the answer says.
 /// One about devices shows what the page knew meanwhile. Devices that join change the root's status: if it refuses for that and the game is the same on a
 /// fresh look, nothing was sent yet and it is sent once more.
-const aboutDevices = ['link', 'unlink', 'blink', 'place', 'nickname'];
+/// So does one that sets a value of the game.
+const aboutDevices = ['link', 'unlink', 'blink', 'place', 'nickname', 'param', 'share', 'conflict'];
 /// What is done about one device while another's is on its way waits for that.
 async function free() { while (busy) await new Promise(done => setTimeout(done, 100)); }
 async function rootCommand(op, extra = {}, again = false) {
@@ -537,14 +610,19 @@ async function linkDevices(op, extra) {
   return result;
 }
 /// The card rows of the setup being prepared: of the game on the root, else of the one chosen.
-function cardSetup() { const id = (hasRun() ? loadedSession() : chosenSession())?.setup.id; return state.setups.find(s => s.id === id); }
+function cardSetup() { const id = (hasRun() ? ourSession() : chosenSession())?.setup.id; return state.setups.find(s => s.id === id); }
 function cards() { return cardSetup()?.cards.split('\n').filter(line => line.trim()); }
+/// Those that the game on the root was made with, if there is one.
+function sentCards() { return hasRun() ? ourSession()?.setup.cards.split('\n').filter(line => line.trim()) : undefined; }
+function saveCardRows(setup, lines) { return execute({ op: 'save-setup', revision: state.revision, ...Object.fromEntries(['id', 'name', 'game', 'info', 'assignments'].map(key => [key, setup[key]])), cards: lines.join('\n') }, true); }
+/// Forgets what was tried of them and never reached the root.
+async function putBackCards(lines) { const setup = cardSetup(); if (setup) await saveCardRows(setup, lines); }
 /// Saves other card rows in that setup and, where it is the game on the root, loads it anew on everyone, as rows are read when a session
 /// begins. The page has just seen that it was never started (`started`), and the root refuses if anything has happened since.
 async function saveCards(lines, started) {
   const setup = cardSetup(), session = loadedSession();
   if (busy || !setup || going() || (hasRun() && started !== false)) return false;
-  if (!await execute({ op: 'save-setup', revision: state.revision, ...Object.fromEntries(['id', 'name', 'game', 'info', 'assignments'].map(key => [key, setup[key]])), cards: lines.join('\n') })) return false;
+  if (!await saveCardRows(setup, lines)) return false;
   if (!session || !observedRoot) return true;
   notice(t('reloading'));
   const exported = await execute({ op: 'export-setup', id: setup.id, revision: state.revision }, true);
@@ -560,6 +638,179 @@ async function saveCards(lines, started) {
   notice(t('reloaded'));
   return true;
 }
+/// The numbers that the game on the root lets be changed as it runs (docs/organizer-menu.md#values), as last read.
+let params = [], paramsFor = '', paramsAt = 0;
+async function readParams() {
+  const mark = rootMark;
+  paramsAt = Date.now() + 30000;
+  let found = null;
+  try { const result = await askRoot({ op: 'params' }); if (mark === rootMark) { found = result.params; observe(result.observed); } }
+  catch (error) { if (error.uncertain) throw error; /* a root or a service from before there were any */ }
+  if (mark !== rootMark) return;
+  if (found || paramsFor !== runKey()) params = found ?? [];
+  paramsFor = runKey(); showParams(); checkUndo();
+}
+async function readShared() {
+  const mark = rootMark;
+  sharedAt = Date.now() + 30000;
+  let found = null;
+  try { const result = await askRoot({ op: 'shared' }); if (mark === rootMark) { found = result.shared; observe(result.observed); } }
+  catch (error) { if (error.uncertain) throw error; /* a root or a service from before there were any */ }
+  if (mark !== rootMark) return;
+  if (found || sharedFor !== runKey()) shared = found;
+  sharedFor = runKey(); showParams(); showConflicts(); checkUndo();
+}
+/// Reads anew what is about to be changed, or says that it cannot.
+async function lookFirst(read) {
+  try { await read(); return true; } catch (error) { observe(null); missing ||= 'read'; notice(error.message, true, error.detail); }
+}
+/// Each value keeps its field, so what is being typed stays, also while the game is made anew or the root is gone; Escape drops it.
+function showParams() {
+  const list = [...params.map(p => ({ ...p, key: p.name })), ...(shared?.values ?? []).map((value, slot) => ({ name: sharedName(slot), key: 'shared ' + slot, slot, value, min: -2147483648, max: 2147483647 }))];
+  const box = $('param-list'), rows = new Map([...box.children].map(row => [row.dataset.key, row]));
+  $('params').hidden = !list.length || (!!observedRoot && !hasRun());
+  list.forEach((p, i) => {
+    const row = rows.get(p.key) ?? paramRow(p), { value } = row.elements, [name, of] = 'slot' in p ? [p.name] : p.name.split('.').reverse();
+    rows.delete(p.key);
+    row.querySelector('strong').textContent = name; row.querySelector('small').textContent = [of, t(p.slot === undefined ? 'paramRange' : 'sharedValue', p)].filter(Boolean).join(' · ');
+    value.min = p.min; value.max = p.max;
+    if (value.value === value.dataset.was || value.dataset.was === undefined) value.value = value.dataset.was = p.value;
+    if (box.children[i] !== row) box.insertBefore(row, box.children[i] ?? null);
+  });
+  for (const row of rows.values()) row.remove();
+}
+function paramRow(p) {
+  const form = make('form', '', { className: 'row param' }), label = make('label', ''), input = make('input', '', { id: 'param-' + p.key, name: 'value', type: 'number', step: 1, required: true, disabled: busy });
+  label.htmlFor = input.id; label.append(make('strong', ''), make('small', ''));
+  const set = iconButton('tick', t('setValue'), null); set.type = 'submit'; set.disabled = busy;
+  form.dataset.key = p.key; form.append(label, input, set);
+  form.onsubmit = e => { e.preventDefault(); if ('slot' in p) share(p.slot, 'set', Number(input.value)); else setParam(p.name, Number(input.value)); };
+  input.onkeydown = e => { if (e.key === 'Escape') input.value = input.dataset.was; };
+  return form;
+}
+/// The root has the number that was typed: the field shows the root's again.
+function arrived(key, value) { const input = document.getElementById('param-' + key); if (input && Number(input.value) === value) input.dataset.was = input.value; }
+/// Changes one at once, as the old value is a press away for a while.
+/// `over`: only if it still is that.
+async function setParam(name, value, run = runKey(), over = undefined) {
+  await free();
+  if (run !== runKey()) return;
+  if (!await lookFirst(readParams)) return;
+  const now = () => params.find(p => p.name === name)?.value, was = now();
+  if (over !== undefined && was !== over) { notice(t('setSince')); return; }
+  if (run !== runKey() || was === undefined || !await rootCommand('param', { name, value })) return;
+  for (const p of params) if (p.name === name) p.value = value;
+  arrived(name, value); showParams();
+  notice(t('valueSet', { name: name.split('.').at(-1), was, now: value }), false, '', { name: t('undo'), still: () => now() === value, act: () => setParam(name, was, run, value) });
+}
+/// Changes a shared value at once. Undo takes back as much as that changed, as play may have changed it since; but
+/// no longer once anybody else set one: it is done only on top of the change numbered `after`.
+async function share(slot, change, amount, run = runKey(), after = '') {
+  await free();
+  if (run !== runKey() || !await lookFirst(readShared)) return;
+  if (after && shared?.change !== after) { notice(t('setSince')); return; }
+  const was = shared?.values[slot], name = sharedName(slot);
+  const result = run === runKey() && was !== undefined && await rootCommand('share', { change, value: slot, amount, after: shared.change });
+  if (!result) return;
+  // What it came to is read again, as the game may bound it.
+  if (!await lookFirst(readShared) || run !== runKey()) return;
+  const now = change === 'set' ? amount : shared?.values[slot], own = shared.change;
+  arrived('shared ' + slot, amount); showParams();
+  notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === runKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
+}
+/// The bell in the bar, and what it tells of in the panel (docs/organizer-menu.md#to-decide).
+const conflictKey = c => `${c.device} ${c.time}`;
+function undecided() { return (shared?.conflicts ?? []).filter(c => c.state === 'open' && !keeping.has(conflictKey(c))); }
+function showBell() {
+  const ring = observedRoot && sharedFor === runKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), label = t('conflictsN', { n: ring.length });
+  bell.hidden = !ring.length; bell.className = 'icon ' + (ring.some(c => c.severity === 'high') ? 'high' : 'low');
+  if (bell.title !== label) { bell.innerHTML = icons.bell; bell.append(make('span', ring.length)); bell.title = label; bell.setAttribute('aria-label', label); }
+}
+/// A choice: an icon and a word. Not by the second click of two, which was meant for what stood there before.
+let changedAt = 0;
+function choice(icon, word, title, act) {
+  const from = changedAt, item = iconButton(icon, title, e => { if (e.timeStamp > from) act(); });
+  item.classList.add('choice'); item.append(make('span', word)); item.disabled = busy; return item;
+}
+/// What a fix would change now; where the root cannot tell, whose event it stands in for.
+function fixTells(c, event) {
+  if (!c.fix) return t('fixDoes', { event });
+  return c.fix.length ? t('fixTo', { values: c.fix.map(([slot, value]) => `${sharedName(slot)} ${shared.values[slot] ?? '–'} → ${value}`).join(', ') }) : t('fixNothing');
+}
+/// Rows are kept by what they are about and, while the mouse is on them or they were just touched, keep their places: what is gone leaves a gap,
+/// and what comes goes to the end.
+let onConflicts = false, touchedAt = 0;
+const conflictRows = new Map();
+function showConflicts() {
+  const rank = ['high', 'low', 'auto'], all = sharedFor === runKey() ? shared?.conflicts ?? [] : [], list = $('conflict-list'), fixed = all.filter(c => c.state !== 'open');
+  const what = c => eventName(c.class, c.event), kind = c => `${c.class} ${c.event}`, left = undecided();
+  const holding = onConflicts || Date.now() < touchedAt + 5000;
+  const open = all.filter(c => c.state === 'open').sort((a, b) => rank.indexOf(a.severity) - rank.indexOf(b.severity) || kind(a).localeCompare(kind(b)));
+  const about = c => [t('earlier', { ago: ago(c.ago) }), t(c.test === 'atLeast' ? 'atLeast' : 'atMost', { name: sharedName(c.value), bound: c.bound, now: shared.values[c.value] ?? '–' }),
+    c.state === 'unneeded' && t('unneeded'), c.state === 'open' && c.severity === 'auto' && t('fixesItself'), c.state === 'open' && c.merge && fixTells(c, what(c))].filter(Boolean).join(' · ');
+  const rowOf = (key, title, small, mode, choices) => {
+    if (!conflictRows.has(key)) { const item = row('', ''); item.classList.add('conflict'); item.append(make('div', '', { className: 'choices' })); conflictRows.set(key, item); }
+    const item = conflictRows.get(key);
+    item.style.minHeight = holding && item.offsetHeight ? item.offsetHeight + 'px' : '';
+    item.querySelector('strong').textContent = title; item.querySelector('small').textContent = small;
+    if (item.dataset.mode !== mode + language) { changedAt = item.dataset.mode ? performance.now() + 800 : 0; item.dataset.mode = mode + language; item.className = 'row conflict ' + mode; const at = item.contains(document.activeElement); item.lastElementChild.replaceChildren(...choices()); if (at) item.querySelector('button')?.focus(); }
+    return item;
+  };
+  const one = c => {
+    const key = conflictKey(c), title = `${shortName(c.device)} · ${what(c)}`, held = keeping.has(key);
+    if (held) return rowOf(key, title, t('willKeep'), 'kept', () => [choice('again', t('undo'), t('undo'), () => { keeping.delete(key); showConflicts(); })]);
+    if (c.state !== 'open') return rowOf(key, title, about(c), 'fixed', () => [choice('again', t('undo'), t('conflictBack'), () => keep([c]))]);
+    return rowOf(key, title, about(c), `${c.severity} ${c.merge}`, () => [...c.merge ? [choice('tick', t('fix'), t('conflictFix'), () => fix([c]))] : [], choice('close', t('keep'), t('conflictLeave'), () => keep([c]))]);
+  };
+  const rows = [], kinds = new Set(open.map(kind));
+  for (const its of kinds) {
+    const group = open.filter(c => kind(c) === its), still = left.filter(c => kind(c) === its);
+    // All of a kind at once, where there are several.
+    if (group.length > 1) rows.push(rowOf('all ' + its, t('allOf', { event: what(group[0]), n: still.length }), '', still.length ? `all ${still.some(c => c.merge)}` : 'gone', () => !still.length ? [] : [
+      ...still.some(c => c.merge) ? [choice('tick', t('fix'), t('conflictFix'), () => fix(undecided().filter(c => kind(c) === its && c.merge)))] : [], choice('close', t('keep'), t('conflictLeave'), () => keep(undecided().filter(c => kind(c) === its)))]));
+    rows.push(...group.map(one));
+  }
+  const down = fixed.map(one), shown = [...rows, ...down];
+  for (const [key, item] of conflictRows) if (!shown.includes(item)) {
+    if (holding && list.contains(item)) rowOf(key, item.querySelector('strong').textContent, '', 'gone', () => []); else { item.remove(); conflictRows.delete(key); }
+  }
+  // An element that is put where it stood loses the keyboard.
+  const put = (box, items) => { if (items.length !== box.children.length || items.some((item, i) => item !== box.children[i])) box.replaceChildren(...items); };
+  const stay = holding ? [...list.children].filter(item => list.contains(item)) : [];
+  put(list, [...stay, ...rows.filter(item => !stay.includes(item))]);
+  put($('conflict-fixed').lastElementChild, down.filter(item => !stay.includes(item)));
+  $('conflict-fixed').hidden = !$('conflict-fixed').lastElementChild.children.length; $('conflict-fixed').firstElementChild.textContent = t('fixedN', { n: fixed.length });
+  $('conflicts').hidden = !list.children.length && !fixed.length;
+  showBell();
+}
+$('conflicts').onpointerenter = e => { if (e.pointerType === 'mouse') onConflicts = true; };
+$('conflicts').onpointerleave = e => { if (e.pointerType === 'mouse') { onConflicts = false; touchedAt = 0; showConflicts(); } };
+$('conflicts').onpointerdown = $('conflicts').onkeydown = () => { touchedAt = Date.now(); };
+async function answer(run, c, answer) { await free(); return run === runKey() && !!await rootCommand('conflict', { answer, device: c.device, time: c.time }); }
+/// Puts the game's fixes in place at once. Undo takes them back, which tet counts as keeping what happened.
+async function fix(list) {
+  const run = sharedFor, done = [];
+  for (const c of list) { if (!await answer(run, c, 'apply')) break; done.push(c); }
+  const failed = said;
+  if (!done.length || !await lookFirst(readShared)) return;
+  if (done.length < list.length) { notice(failed, true); return; }
+  notice(t('fixedOf', { what: whatOf(list) }), false, '', { name: t('undo'), still: () => run === runKey(), act: async () => { for (const c of done) if (!await answer(run, c, 'dismiss')) return; await lookFirst(readShared); } });
+}
+/// Leaves what happened as it is, which tet never takes back: so it is sent only after the half minute in which Undo can.
+const keepMs = 30000;
+function keep(list) {
+  const run = sharedFor, its = {};
+  for (const c of list) keeping.set(conflictKey(c), its);
+  const held = () => list.filter(c => keeping.get(conflictKey(c)) === its), drop = () => { for (const c of held()) keeping.delete(conflictKey(c)); showConflicts(); };
+  setTimeout(async () => {
+    for (const c of held()) if (!await answer(run, c, 'dismiss')) break;
+    if (run === runKey()) await lookFirst(readShared);
+    drop();
+  }, keepMs);
+  showConflicts();
+  notice(t('keptOf', { what: whatOf(list) }), false, '', { name: t('undo'), still: () => held().length > 0, act: drop });
+}
+function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.event)} · ${more.length + 1}` : `${shortName(c.device)} · ${eventName(c.class, c.event)}`; }
 /// Reads the root's status without a word: as the page opens, after the root refused something, and now and then while it is not connected.
 let retryAt = 0, retryIn = 0, missing = '';
 async function look(quietly = false) {
@@ -621,6 +872,9 @@ async function refresh() {
       await execute({ op: 'list' }, true);
     }
     if (preparing() && !going() && rootGames?.mac !== observedRoot.mac && Date.now() > gamesAt) { await readGames(); if (!observedRoot || mark !== rootMark) return; }
+    if (hasRun() && (paramsFor !== runKey() || (!$('panel').hidden && Date.now() > paramsAt))) { await readParams(); if (!observedRoot || mark !== rootMark) return; }
+    // Without shared values there are no conflicts over them either; then it is asked now and then, as one answer may have got lost.
+    if (hasRun() && (sharedFor !== runKey() || shared?.values.length || Date.now() > sharedAt)) { await readShared(); if (!observedRoot || mark !== rootMark) return; }
     if (hasRun() && $('live-auto').checked && await pollLive()) return;
     if (!observedRoot || mark !== rootMark) return;
     const result = await askRoot({ op: 'status' });
@@ -634,6 +888,7 @@ document.addEventListener('visibilitychange', refresh);
 function chooseSession() { uploadedSetup = null; failed = null; rootButtons(); }
 $('root-draft').onchange = () => { picked = true; chooseSession(); renderMap(); };
 $('install-here').onclick = () => $('package-file').click();
+$('bar-bell').onclick = () => { side('panel', true); $('conflicts').scrollIntoView({ block: 'nearest' }); $('conflict-list').querySelector('button')?.focus(); };
 $('bar-trouble').onclick = () => { if (stopped()) notice($('bar-trouble').title, true, t('errorIs', { error: observedRoot.error })); else { location.hash = 'map'; openTrouble(); } };
 
 async function checkGame() {
@@ -748,7 +1003,7 @@ async function saveAssociation(draft, instead = '') {
   const r = pendingAssociation;
   const saved = await execute({op:'record-session', revision:state.revision, id:draft, artifact:r.artifact, content:r.content, root:r.root, run:r.run, ...(instead && {instead})});
   if (saved) { kept.set(lostKey, ''); notice(''); }
-  else { $('recover').open = true; notice(t('runNotSaved') + ' ' + t('runNotSavedDo'), true); }
+  else { $('technical').open = $('recover').open = true; notice(t('runNotSaved') + ' ' + t('runNotSavedDo'), true); }
   return !!saved;
 }
 $('save-association').onclick = async () => { if (await saveAssociation($('root-draft').value)) { $('recover').open = false; notice(t('linked')); } };
@@ -788,13 +1043,14 @@ async function readGames() {
     observe(result.observed); render();
   } catch (error) { if (error.uncertain && mark === rootMark) { observe(null); missing ||= 'read'; notice(error.message, true, error.detail); } }
 }
-$('refresh-catalog').onclick = readCatalog;
+$('game-more').onclick = e => menu(e.currentTarget, [['again', t('listGames'), readCatalog], ['tag', t('namesFile'), () => $('names-file').click()]]);
 
 /// Shows everything in the language chosen. What was last said, in another, goes.
 $('language').onclick = () => {
   asked?.end(false);
   translate(Object.keys(texts).find(other => other !== language));
   notice(''); showTheme(); showAssociation(); if (uploadedSetup) $('root-upload').textContent = t('storedSetup', { id: uploadedSetup.id }); showPackage(); showCatalog(); render(); view();
+  showParams(); showConflicts();
 };
 /// The colours: as the device has them, until light or dark is chosen. The page's head sets them before anything shows.
 const dark = matchMedia('(prefers-color-scheme:dark)'), themes = { '': ['half', 'themeAuto'], light: ['sun', 'themeLight'], dark: ['moon', 'themeDark'] };

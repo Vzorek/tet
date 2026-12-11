@@ -1144,7 +1144,15 @@ void merges_at_random() {
                 const auto apply = random() % 2 == 0;
                 const auto decision = apply ? shared::Decision::Apply : shared::Decision::Dismiss;
 
-                if (order.decide(made.event.device, made.event.when, decision)) {
+                const auto listed = order.conflicts();
+                const auto preview = order.preview(made.event.device, made.event.when);
+                require(order.number() == number && order.conflicts() == listed && value(order) == before, "a preview changes nothing");
+
+                const auto decided = order.decide(made.event.device, made.event.when, decision);
+                require(!apply || decided == !preview.empty(), "where there is something to apply");
+                require(!apply || !decided || preview[0].value == value(order), "it tells what applying does");
+
+                if (decided) {
                     ruled[{made.event.device, made.event.when}] = {.applied = apply, .dismissed = !apply};
                     journal.push_back([event = made.event, decision](Order& to) { to.decide(event.device, event.when, decision); });
                 }

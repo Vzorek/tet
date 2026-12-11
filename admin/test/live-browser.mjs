@@ -36,14 +36,14 @@ try {
   await page.locator('#names-file').setInputFiles(process.env.NAMES_FILE);
   await page.getByText('Names file saved.', { exact: true }).waitFor();
   await page.locator('#switch').click();
-  await page.waitForFunction(() => /charge=\d+/.test(document.getElementById('live-devices').innerText));
-  assert.match(await page.locator('#live-devices').innerText(), /pack 0003[\s\S]*charge=\d+/);
+  await page.waitForFunction(() => /station=\w+/.test(document.getElementById('live-devices').innerText));
+  assert.match(await page.locator('#live-devices').innerText(), /generic 0003[\s\S]*station=\w+/);
 
   // The game's map only shows: pulling at a dot pans it.
   const field = page.locator('#map-field'), board = await page.locator('#board').boundingBox();
   const prepare = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor(); };
   const back = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor({ state: 'detached' }); };
-  // A device is found by the end of its id, as it is called by its type while setting up and by its class while the game runs.
+  // A device is found by the end of its id, whichever way it is named.
   // Both chargers are placed while setting up, one dragged from the list and one by the keyboard: the first placement creates a map.
   await prepare(page);
   const row = name => page.locator('#live-devices .pick', { hasText: name }), still = name => page.locator(`#map-field .dot.static[aria-label*="${name}"]`);
@@ -87,6 +87,18 @@ try {
   await page.locator('.box.pinned').waitFor();
   const json = async () => JSON.parse(await page.locator('.box pre').last().textContent());
   assert.equal((await json()).address, '020000000001');
+  // A dot that walks under its own kept box: the box goes out of its way, once the mouse is off it.
+  await page.mouse.move(board.x + 5, board.y + 5);
+  const covered = () => { const [a, b] = ['.box.pinned', '.dot.static[aria-label*="0001"]'].map(q => document.querySelector(q).getBoundingClientRect()); return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top; };
+  assert.ok(await page.evaluate(() => {
+    const dot = document.querySelector('.dot.static[aria-label*="0001"]'), to = document.querySelector('.box.pinned').getBoundingClientRect(), from = dot.getBoundingClientRect();
+    dot.style.translate = `${to.x + to.width / 2 - from.x}px ${to.y + 20 - from.y}px`;
+    const now = dot.getBoundingClientRect();
+    return now.left > to.left && now.right < to.right;
+  }));
+  const place = await page.locator('.box.pinned').getAttribute('style');
+  await page.waitForFunction(style => document.querySelector('.box.pinned').getAttribute('style') !== style, place);
+  assert.ok(!await page.evaluate(covered));
   await page.locator('.box').getByRole('button', { name: 'Close' }).click();
   await page.mouse.move(board.x + 5, board.y + 5);
   assert.equal(await page.locator('.box').count(), 0);

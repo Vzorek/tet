@@ -142,6 +142,32 @@ class Order {
         return true;
     }
 
+    /// The values there would be if the organizer applied the merge of `device`'s event at session clock `when`; none if
+    /// that is not possible.
+    std::vector<Value> preview(DeviceId device, std::uint32_t when) {
+        values();
+
+        const auto first = static_cast<std::ptrdiff_t>(first_at(when) - m_entries.begin());
+        const std::vector was(m_entries.begin() + first, std::ranges::upper_bound(m_entries, when, {}, &Entry::when));
+        const auto number = m_number;
+
+        if (!decide(device, when, Decision::Apply))
+            return {};
+
+        auto out = m_values;
+
+        // And back.
+        for (std::size_t i = 0; i < was.size(); ++i) {
+            auto& entry = m_entries[static_cast<std::size_t>(first) + i];
+            entry.applied = was[i].applied;
+            entry.dismissed = was[i].dismissed;
+        }
+
+        m_number = number;
+        compute(when / minute_ms, when / minute_ms);
+        return out;
+    }
+
     /// Whether events up to session clock `until` wait for their merge to apply by itself.
     bool unsettled(std::uint32_t until) {
         if (!conflicts(Application::Auto))

@@ -11,6 +11,8 @@ try {
     page.on('dialog', dialog => dialog.accept());
     await page.goto(process.env.ADMIN_URL + '/?mode=' + mode + '#prepare');
     await page.locator('body[data-ready]').waitFor();
+    const more = async (name, item) => { await page.locator('#setup-list').getByRole('button', {name:new RegExp('^More: .*' + name)}).first().click(); await page.locator('.menu').getByRole('button', {name:item,exact:true}).click(); };
+    const runs = () => page.locator('#setup-list small').evaluateAll(all => all.reduce((sum, item) => sum + Number(/(\d+) runs?$/.exec(item.textContent)?.[1] ?? 0), 0));
     // It opens on the map, with nothing over it.
     assert.equal(await page.locator('#setup-form').isVisible(), false);
     await page.locator('#new-setup').click();
@@ -18,13 +20,13 @@ try {
     await page.locator('#setup-form [name=game]').fill('test');
     await page.getByRole('button', {name:'Save setup',exact:true}).click();
     await page.locator('#notice', {hasText:/^Saved/}).waitFor();
-    await page.locator('#named > summary').click();
+    await more('Root test', 'Under another name');
     await page.locator('#session-form [name=name]').fill('Frozen round');
     const off = async id => assert.equal(await page.locator(id).getAttribute('aria-disabled'), 'true', id);
     const agree = () => page.locator('.ask button').first().click();
     await page.locator('#tool-connect.on').waitFor(); // Connected by itself, as the page opened.
     // Making it ready takes the setup, goes to the map and puts it on the root, as far as that goes: the root does not have the game.
-    await page.locator('#session-form button').click();
+    await page.locator('#session-form [type=submit]').click();
     if (mode === 'service') await agree(); // The root holds the first mode's run.
     await page.getByText(/does not have the game “test”/).first().waitFor();
     await page.locator('#switch').click();
@@ -46,14 +48,24 @@ try {
     if (mode === 'service') await page.locator('.ask', {hasText:'All its progress is lost.'}).getByRole('button', {name:'Replace'}).click();
     await page.getByText(/^Ready: golden/).waitFor();
     assert.match(await page.locator('#setup-list').innerText(), /golden, revision 7/);
+    await more('golden', 'Under another name');
     await page.locator('#session-form [name=name]').fill('Golden round');
-    await page.locator('#session-form [name=setup]').selectOption({label:'golden'});
-    await page.locator('#session-form button').click(); await agree();
+    await page.locator('#session-form [type=submit]').click(); await agree();
     await page.locator('#bar-game', {hasText:'Golden round is ready'}).waitFor();
     await page.getByText(/^Ready: golden/).waitFor();
     await page.locator('#switch.next').click();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     assert.equal(await page.locator('#root-draft option:checked').innerText(), 'Golden round');
+    // A value changed before the start leaves it ready, also for a browser that knows nothing of that change.
+    if (!await page.locator('#panel').isVisible()) await page.locator('#toggle-panel').click();
+    // Not while the page is busy, when no field takes a key.
+    for (let i = 0; i < 20 && !await page.locator('#notice', {hasText:'hit: 100 → 100.'}).count(); ++i) { const first = page.locator('#param-list form', {hasText:'1 to 1000'}).locator('input'); await first.fill('100'); await first.press('Enter'); await page.waitForTimeout(1000); }
+    await page.locator('#notice', {hasText:'hit: 100 → 100.'}).waitFor();
+    await page.evaluate(() => { for (const key of ['bricks-unplayed', 'bricks-devices']) localStorage.removeItem(key); });
+    await page.reload(); await page.locator('body[data-ready]').waitFor();
+    await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
+    await off('#tool-new');
+    await page.locator('#toggle-panel').click();
     // It asks in a popover: Escape leaves the game as it is, Enter agrees.
     await page.locator('#tool-play').click();
     await page.locator('.ask', {hasText:'Start Golden round?'}).waitFor();
@@ -61,12 +73,80 @@ try {
     await page.locator('.ask').waitFor({state:'detached'});
     await page.locator('#tool-play').press('p'); await page.keyboard.press('Enter');
     await page.locator('#bar.running').waitFor();
+    // The game's values are in the panel, also while it runs: one is set at once, and back by Undo.
+    await page.locator('#toggle-panel').click();
+    const hit = page.locator('#param-list form', {hasText:'1 to 1000'}).locator('input');
+    const setTo = async (key, value) => { assert.match(await page.locator('#param-list form', {hasText:'team'}).innerText(), /rest/); await hit.fill(value); await hit.press(key); };
+    await setTo('Enter', '250');
+    await page.locator('#notice', {hasText:'hit: 100 → 250.'}).waitFor();
+    assert.equal(await hit.inputValue(), '250');
+    await page.locator('#notice-undo').click();
+    await page.locator('#notice', {hasText:'hit: 250 → 100.'}).waitFor();
+    assert.equal(await hit.inputValue(), '100');
+    await setTo('Enter', '2000'); // Past its limit: it stays here.
+    await page.waitForTimeout(300);
+    assert.equal(await hit.evaluate(item => item.validity.rangeOverflow), true);
+    await page.locator('#bar.running').waitFor();
+    // So are the values that devices share: Undo adds what it took, as play goes on.
+    const hp = page.locator('#param-list form', {hasText:'value 0'}).locator('input');
+    for (const [act, said] of [[async () => { await hp.fill('40'); await hp.press('Enter'); }, '0 → 40.'], [() => page.locator('#notice-undo').click(), '40 → 0.']]) { await act(); await page.locator('#notice', {hasText:'value 0: ' + said}).waitFor(); }
+    // Not once somebody else has set one.
+    await hp.fill('30'); await hp.press('Enter'); await page.locator('#notice-undo').waitFor();
+    await page.evaluate(async () => {
+      const ask = async fields => (await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) })).json();
+      const { observed, shared } = await ask({ op: 'shared' }), { mac, session, run, seq, running } = observed;
+      await ask({ op: 'share', mac, session, run, seq, running, change: 'set', value: '0', amount: '0', after: shared.change });
+    });
+    await page.locator('#notice-undo').waitFor({state:'hidden'});
+    // A number being typed stays, with the keyboard, as other values come and go.
+    let hold = true;
+    await page.route('**/api/root', async route => { while (hold && /op=shared/.test(route.request().postData())) await page.waitForTimeout(100); await route.continue().catch(() => {}); });
+    await page.reload(); await page.locator('body[data-ready]').waitFor();
+    if (!await page.locator('#panel').isVisible()) await page.locator('#toggle-panel').click();
+    await hit.click(); await hit.fill('321'); hold = false; await hp.waitFor();
+    assert.deepEqual([await hit.inputValue(), await hit.evaluate(item => item === document.activeElement)], ['321', true]);
+    await page.unrouteAll({behavior:'ignoreErrors'}); await hit.press('Escape'); assert.equal(await hit.inputValue(), '100');
+    // The bell counts what there is to decide, not what settles itself; each takes its answer, and what is fixed can be taken back.
+    if (mode === 'browser') {
+      const bell = page.locator('#bar-bell.high', {hasText:'2'}), listed = page.locator('#conflict-list .conflict');
+      await bell.waitFor(); await page.locator('#toggle-panel').click(); await bell.click();
+      const small = await listed.locator('small').allInnerTexts(), what = /^\d+ s ago · value 0: needed at least 1 then, is 0 now( · |$)/;
+      assert.equal(small[0], ''); for (const text of small.slice(1)) assert.match(text, what);
+      assert.deepEqual(await listed.evaluateAll(rows => rows.map(row => row.innerText.match(/^(Fix|Keep)$/gm)?.length ?? 0)), [2, 2, 1, 2]); // All alike; serious; small, without a fix; settles itself.
+      assert.match(small[1], /Fix: the game’s own remedy for “event 3”/);
+      // What is kept waits for half a minute, here less, before it is sent; until then it can be undone in its place, where nothing moves.
+      const sent = []; page.on('request', r => /op=conflict/.test(r.postData() ?? '') && sent.push(new URLSearchParams(r.postData()).get('answer')));
+      const places = () => listed.evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top)), stood = await places();
+      await listed.nth(2).getByRole('button', {name:'Leave it as it is'}).click();
+      await page.locator('#bar-bell.high', {hasText:'1'}).waitFor();
+      await page.waitForTimeout(900); await listed.nth(2).getByRole('button', {name:'Undo'}).click();
+      await bell.waitFor(); assert.deepEqual(sent, []);
+      await listed.nth(1).getByRole('button', {name:'Put the game’s fix'}).dblclick();
+      await page.locator('#bar-bell.low', {hasText:'1'}).waitFor();
+      await page.waitForTimeout(1000); assert.deepEqual([sent, (await places()).map(Math.round)], [['apply'], stood.map(Math.round)]);
+      await page.evaluate(() => { const later = setTimeout; window.setTimeout = (act, ms, ...rest) => later(act, ms === 30000 ? 1500 : ms, ...rest); });
+      await listed.nth(2).getByRole('button', {name:'Leave it as it is'}).click();
+      await page.locator('#bar-bell').waitFor({state:'hidden'}); assert.deepEqual(sent, ['apply']);
+      for (let i = 0; sent.length < 2 && i < 50; ++i) await page.waitForTimeout(200);
+      assert.deepEqual(sent, ['apply', 'dismiss']);
+      // Elsewhere the mouse lets them settle: what is fixed is folded, and can be taken back.
+      await page.locator('#board').hover(); await page.locator('#conflict-fixed summary', {hasText:'2'}).click();
+      await page.locator('#conflict-fixed').getByRole('button', {name:'Take the fix back'}).last().click();
+      for (let i = 0; sent.length < 3 && i < 50; ++i) await page.waitForTimeout(200);
+      await page.locator('#board').hover(); await page.locator('#conflict-fixed summary', {hasText:'1'}).waitFor();
+    }
+    await page.locator('#toggle-panel').click();
     // Setting up the next game leaves the running one alone, up to pressing Make ready.
     await page.locator('#switch').click();
     await page.locator('#bar.setting', {hasText:/Golden round is running/}).waitFor();
     await page.locator('#setup-list').getByRole('button', {name:'Make ready',exact:true}).first().click();
     await page.locator('#notice', {hasText:/Prepared\. Golden round goes on/}).waitFor();
-    for (const id of ['#tool-ready', '#tool-play', '#tool-new']) await off(id);
+    for (const id of ['#tool-ready', '#tool-new']) await off(id);
+    // Pausing works from here too, and asks; starting does not.
+    await page.locator('#tool-play').click(); await agree();
+    await page.locator('#bar-game', {hasText:'Golden round is paused'}).waitFor(); await off('#tool-play');
+    await page.locator('#switch').click(); await page.locator('#tool-play').click(); await agree(); await page.locator('#bar.running').waitFor();
+    await page.locator('#switch').click(); await page.locator('#bar.setting').waitFor();
     await page.locator('#switch').click();
     await page.locator('#bar.running', {hasText:'Running'}).waitFor();
     assert.equal(await page.locator('#install-package').isDisabled(), true);
@@ -74,17 +154,18 @@ try {
     await page.locator('#tool-play').click(); await agree();
     await page.locator('#bar.paused #bar-run', {hasText:'Paused'}).waitFor();
     // Cancelling makes, chooses and sends nothing. What was prepared and not played can be deleted.
-    const sends = []; page.on('request', r => /api.root/.test(r.url()) && !/op=(status|live|labels|catalog|devices)/.test(r.postData()) && sends.push(r.postData()));
+    const sends = []; page.on('request', r => /api.root/.test(r.url()) && !/op=(status|live|labels|catalog|devices|params|shared)/.test(r.postData()) && sends.push(r.postData()));
     const prepared = () => page.locator('#root-draft option').allInnerTexts(), were = await prepared(), was = await page.locator('#root-draft').inputValue();
     await page.locator('#switch').click();
+    await more('Root test', 'Under another name');
     await page.locator('#session-form [name=name]').fill('Cancelled round');
-    for (const press of [page.locator('#session-form button'), page.locator('#session-list').getByRole('button', {name:'Make ready',exact:true}).last()]) {
-      await press.click();
+    for (const press of [() => page.locator('#session-form [type=submit]').click(), () => more('Root test', 'Make ready again')]) {
+      await press();
       await page.locator('.ask', {hasText:'All its progress is lost.'}).getByRole('button', {name:'Cancel'}).click();
       assert.deepEqual(await prepared(), were); assert.equal(await page.locator('#root-draft').inputValue(), was);
     }
     assert.deepEqual(sends, []);
-    await page.locator('#session-list').getByRole('button', {name:'Delete'}).first().click(); await agree();
+    await more('Root test', 'Delete'); await agree();
     await page.locator('#notice', {hasText:/^Saved/}).waitFor();
     assert.equal((await prepared()).length, were.length - 1);
     assert.equal(await page.locator('#root-draft').inputValue(), was);
@@ -124,14 +205,14 @@ try {
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     await page.goto(page.url().replace('#prepare', '#map'));
     await page.locator('#toggle-panel').click();
-    await page.locator('#recover summary').click();
+    await page.locator('#technical > summary').click(); await page.locator('#recover summary').click();
     await page.locator('#read-session').click();
     await page.getByText('Run read.', {exact:true}).waitFor();
     await page.locator('#save-association').click();
     await page.getByText('Linked.', {exact:true}).waitFor();
     await page.reload();
     await page.locator('body[data-ready]').waitFor();
-    assert.equal((await page.locator('#session-list').textContent()).match(/Run \w+ of session/g).length, 3);
+    assert.equal(await runs(), 3);
     // The reloaded page has read the root again by itself: the new run, not started yet, so there is no rematch of it.
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     await off('#tool-new');
@@ -154,7 +235,7 @@ try {
     await page.locator('#switch').click();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     assert.equal(creates, 1); await off('#tool-ready');
-    assert.equal((await page.locator('#session-list').textContent()).match(/Run \w+ of session/g).length, 4);
+    assert.equal(await runs(), 4);
     await page.unrouteAll({behavior:'ignoreErrors'});
     // Without an answer it knows nothing, and offers nothing that changes the root.
     await page.route('**/api/root', route => route.abort());

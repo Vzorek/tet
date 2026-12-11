@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     assert(named.status == 200 && named.changed && has(named, "\"names\":[\"0123456789abcdef\"]"));
     assert(execute(named.snapshot, "op=names&game=0123456789abcdef").artifact == table);
     assert(execute(named.snapshot, "op=names&game=0000000000000001").status == 400);
-    const auto newer = table + "value 1 131075 shots\n";
+    const auto newer = "TETNAMES1 " + digest + "\nshared 0 hp\nclass 1 pack\nvalue 1 131075 shots\nevent 1 3 drink\n";
     auto replaced = execute(named.snapshot, "op=save-names&revision=1&names=" + encoded(newer));
     assert(replaced.changed && has(replaced, "\"names\":[\"0123456789abcdef\"]"));
     assert(execute(replaced.snapshot, "op=names&game=0123456789abcdef").artifact == newer);
@@ -125,6 +125,8 @@ int main(int argc, char** argv) {
                                   "TETNAMES1 " + digest + "\nvalue 1 x charge\n",
                                   "TETNAMES1 " + digest + "\nvalue 1 2 two words\n",
                                   "TETNAMES1 " + digest + "\nclass 256 pack\n",
+                                  "TETNAMES1 " + digest + "\nevent 1 drink\n",
+                                  "TETNAMES1 " + digest + "\nshared 256 hp\n",
                                   "TETNAMES1 " + digest + "\nlabel 1 2 3\n"}) {
         auto r = execute("", "op=save-names&revision=0&names=" + encoded(invalid));
         assert(r.status == 400 && !r.changed);

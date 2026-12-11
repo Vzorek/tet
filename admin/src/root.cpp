@@ -323,6 +323,13 @@ class Budgeted : public RootConsole {
         return console_.exchange(command);
     }
 
+    std::string listing(std::string_view command, std::vector<std::string>& lines) override {
+        if (std::chrono::steady_clock::now() > deadline_)
+            throw Refused("the root answered too slowly; refresh");
+
+        return console_.listing(command, lines);
+    }
+
   private:
     RootConsole& console_;
     std::chrono::steady_clock::time_point deadline_;
@@ -430,6 +437,169 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
 
         list += "}";
     }
+}
+
+/// A whole number as the console writes a param's, in decimal.
+std::uint32_t param_number(const std::string& word) {
+    const auto value = word.size() > 10 ? UINT64_MAX : number(word, 10);
+    if (value > UINT32_MAX)
+        throw std::invalid_argument("Invalid value");
+
+    return static_cast<std::uint32_t>(value);
+}
+
+/// Whether a word may name a param: `hit`, or of a class `altar.rest`.
+bool param_name(std::string_view word) {
+    return !word.empty() && word.size() <= 64 && std::ranges::all_of(word, [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '$' || c == '.';
+    });
+}
+
+/// The loaded game's runtime params and their limits (docs/root-control.md#params).
+std::string params(RootConsole& root, std::chrono::milliseconds budget) {
+    constexpr std::size_t max_params = 64;
+    Budgeted console(root, budget);
+    std::string list, count;
+    for (std::size_t i = 0;; ++i) {
+        const auto words = live_query(console, "params " + std::to_string(i));
+        if (words.empty() || (i && words[0] != count))
+            throw Refused("Root changed during query; refresh");
+
+        count = words[0];
+        const auto all = param_number(count);
+        if (all > max_params)
+            throw Refused("the game has more than 64 params");
+
+        if (i >= all)
+            return "[" + list + "]";
+
+        if (words.size() != 5 || !param_name(words[1]))
+            throw Refused("the game's params cannot be read");
+
+        list += (i ? "," : "") + std::string("{\"name\":") + quote(words[1]);
+        const char* keys[] = {"value", "min", "max"};
+        for (std::size_t k = 0; k < 3; ++k)
+            list += ",\"" + std::string(keys[k]) + "\":" + std::to_string(param_number(words[k + 2]));
+
+        list += "}";
+    }
+}
+
+/// A whole number in decimal, perhaps below zero, as the console writes what a shared value holds.
+std::int64_t shared_number(std::string_view word) {
+    const bool below = word.starts_with('-');
+    const auto digits = word.substr(below);
+    if (digits.empty() || digits.size() > 10 || digits.find_first_not_of("0123456789") != std::string_view::npos)
+        throw std::invalid_argument("Invalid value");
+
+    const auto size = static_cast<std::int64_t>(number(digits, 10));
+    const auto value = below ? -size : size;
+    if (value < INT32_MIN || value > INT32_MAX)
+        throw std::invalid_argument("Invalid value");
+
+    return value;
+}
+
+/// The lines of a listing that start with `TET KIND`, each as the words after that.
+std::vector<std::vector<std::string>> listed(const std::vector<std::string>& lines, const std::string& kind) {
+    std::vector<std::vector<std::string>> out;
+    for (const auto& line : lines) {
+        if (!line.starts_with("TET " + kind + " "))
+            continue;
+
+        std::istringstream in(line.substr(5 + kind.size()));
+        auto& words = out.emplace_back();
+        for (std::string word; in >> word;)
+            words.push_back(word);
+    }
+
+    return out;
+}
+
+/// What a fix would make of shared values, `-`, `same` or `SLOT:VALUE,...`, as a list of both, or null.
+std::string fix(const std::string& word) {
+    if (word == "-")
+        return "null";
+
+    std::string out;
+    std::istringstream in(word == "same" ? "" : word);
+    for (std::string pair; std::getline(in, pair, ',');) {
+        const auto colon = std::min(pair.find(':'), pair.size());
+        out += std::string(out.empty() ? "" : ",") + "[" + std::to_string(param_number(pair.substr(0, colon))) + "," +
+               std::to_string(shared_number(std::string_view(pair).substr(std::min(colon + 1, pair.size())))) + "]";
+    }
+
+    return "[" + out + "]";
+}
+
+/// The events whose condition did not hold after all. None on a root from before there were any.
+std::string conflicts(RootConsole& console) {
+    const Refused malformed("the root's conflicts cannot be read");
+    std::vector<std::string> lines;
+    const auto reply = console.listing("conflicts", lines);
+    if (!reply.starts_with("TET OK conflicts ")) {
+        if (reply.starts_with("TET ERROR conflicts: unknown command"))
+            return "[]";
+
+        refuse(reply, "conflicts");
+    }
+
+    const auto one_of = [&](std::string_view word, std::initializer_list<std::string_view> words) {
+        if (std::ranges::find(words, word) == words.end())
+            throw malformed;
+
+        return quote(word);
+    };
+    std::string out;
+    std::size_t open = 0;
+    for (const auto& words : listed(lines, "CONFLICT")) {
+        if (words.size() != 12 || words[0].size() != 12)
+            throw malformed;
+
+        out += std::string(out.empty() ? "" : ",") + "{\"device\":" + quote(hex(number(words[0], 16), 12));
+        const char* numbers[] = {"time", "ago", "class", "event", "value"};
+        for (std::size_t i = 0; i < 5; ++i)
+            out += ",\"" + std::string(numbers[i]) + "\":" + std::to_string(param_number(words[i + 1]));
+
+        out += ",\"test\":" + one_of(words[6], {"atLeast", "atMost"}) +
+               ",\"bound\":" + std::to_string(shared_number(words[7])) +
+               ",\"severity\":" + one_of(words[8], {"auto", "high", "low"}) +
+               ",\"merge\":" + (one_of(words[9], {"merge", "none"}) == "\"merge\"" ? "true" : "false") +
+               ",\"state\":" + one_of(words[10], {"open", "merged", "unneeded"}) + ",\"fix\":" + fix(words[11]) + "}";
+        open += words[10] == "open";
+    }
+
+    // Other output may have spoiled a line.
+    if (lines.size() < max_listing_lines && number(std::string_view(reply).substr(17), 16) != open)
+        throw malformed;
+
+    return "[" + out + "]";
+}
+
+/// The game's shared values by number, the number of the organizer's last change of them, and the conflicts over them
+/// (docs/root-control.md#shared-values-and-conflicts).
+std::string shared(RootConsole& root, std::chrono::milliseconds budget) try {
+    Budgeted console(root, budget);
+    std::vector<std::string> lines;
+    const auto reply = console.listing("share", lines);
+    if (!reply.starts_with("TET OK share "))
+        refuse(reply, "share");
+
+    const auto change = number(std::string_view(reply).substr(13), 16);
+    std::string values;
+    std::size_t count = 0;
+    for (const auto& words : listed(lines, "SHARED")) {
+        if (words.size() != 2 || param_number(words[0]) != count)
+            throw Refused("the root's shared values cannot be read");
+
+        values += (count++ ? "," : "") + std::to_string(shared_number(words[1]));
+    }
+
+    return "{\"change\":" + quote(hex(change)) + ",\"values\":[" + values +
+           "],\"conflicts\":" + (count ? conflicts(console) : "[]") + "}";
+} catch (const std::invalid_argument&) {
+    // A number that other output spoiled: the answers are in step all the same.
+    throw Refused("the root's shared values cannot be read");
 }
 
 /// Stores an object on the root and returns its id.
@@ -708,15 +878,47 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
  * guest, from the package index. Field names are not in the package: the page reads them from the workspace's names
  * table for this game id (docs/live-view.md#where-the-names-come-from).
  */
+/**
+ * The codes of a class's params, as JSON. The root's `fields` does not tell them from state, but the code tet builds does:
+ * a field's definition is twelve numbers, the seventh its code and the ninth 1 for a param (`definition` in
+ * tet/ts/analysis/runtime-game.ts). Code of any other shape has none.
+ */
+std::string param_codes(std::string_view logic) {
+    constexpr std::string_view call = ".field([";
+    std::string out;
+
+    for (auto at = logic.find(call); at != std::string_view::npos; at = logic.find(call, at)) {
+        at += call.size();
+        const auto end = logic.find("])", at);
+
+        if (end == std::string_view::npos)
+            break;
+
+        const auto words = split(std::string(logic.substr(at, end - at)), ',');
+
+        if (words.size() != 12 || words[8] != "1" || words[6].empty() || words[6].size() > 10 ||
+            words[6].find_first_not_of("0123456789") != std::string::npos)
+            continue;
+
+        out += (out.empty() ? "" : ",") + std::string(words[6]);
+    }
+
+    return "[" + out + "]";
+}
+
 std::string labels(RootConsole& console, const Status& observed) {
     const auto session = tet::decode_session(read_object(console, number(observed.session, 16)));
     const auto bytes = read_object(console, session.game);
     const auto index = tet::decode_package_index(bytes);
     std::string out = "{\"game\":" + quote(hex(session.game)) + ",\"name\":" + quote(index.name) +
                       ",\"revision\":" + std::to_string(index.revision) + ",\"classes\":[";
-    for (std::size_t i = 0; i < index.classes.size(); ++i)
+    for (std::size_t i = 0; i < index.classes.size(); ++i) {
+        const auto code = index.logic_range(i);
+        const auto logic = std::span(bytes).subspan(code.offset, code.size);
         out += (i ? "," : "") + std::string("{\"name\":") + quote(index.classes[i].name) +
-               ",\"guest\":" + (index.classes[i].guest ? "true" : "false") + "}";
+               ",\"guest\":" + (index.classes[i].guest ? "true" : "false") + ",\"params\":" +
+               param_codes({reinterpret_cast<const char*>(logic.data()), logic.size()}) + "}";
+    }
 
     return out + "]}";
 }
@@ -780,7 +982,7 @@ RootResult RootProxy::execute(std::string_view form) {
             if (fields.size() != 2)
                 throw std::invalid_argument("Unexpected fields");
         } else if (op == "status" || op == "catalog" || op == "session" || op == "labels" ||
-                   op == "devices") {
+                   op == "devices" || op == "params" || op == "shared") {
             if (fields.size() != 1)
                 throw std::invalid_argument("Unexpected fields");
         } else if (op == "live") {
@@ -792,7 +994,8 @@ RootResult RootProxy::execute(std::string_view form) {
             // Per command, how many fields it has beside the six that say what was last seen of the root.
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
-                {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}};
+                {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
+                {"conflict", 3}, {"share", 4}};
             const auto found = commands.find(op);
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
@@ -820,6 +1023,32 @@ RootResult RootProxy::execute(std::string_view form) {
             linking = op == "link" || op == "unlink" || op == "blink";
             if (linking)
                 line = linking_line(op, fields);
+
+            if (op == "param") {
+                if (!param_name(fields.at("name")))
+                    throw std::invalid_argument("Invalid param name");
+
+                line = "param " + fields.at("name") + " " + std::to_string(param_number(fields.at("value")));
+            }
+
+            if (op == "conflict") {
+                const auto& answer = fields.at("answer");
+                if ((answer != "apply" && answer != "dismiss") || fields.at("device").size() != 12)
+                    throw std::invalid_argument("Invalid decision");
+
+                line = "conflicts " + answer + " " + hex(number(fields.at("device"), 16), 12) + " " +
+                       std::to_string(param_number(fields.at("time")));
+            }
+
+            if (op == "share") {
+                const auto& change = fields.at("change");
+                const auto value = param_number(fields.at("value"));
+                if ((change != "set" && change != "add") || value > 255 || fields.at("after").size() != 16)
+                    throw std::invalid_argument("Invalid change");
+
+                line = "share after " + hex(number(fields.at("after"), 16)) + " " + change + " " +
+                       std::to_string(value) + " " + std::to_string(shared_number(fields.at("amount")));
+            }
 
             if (op == "place" || op == "nickname")
                 said = changes(fields.at("devices"), op == "place");
@@ -885,14 +1114,18 @@ RootResult RootProxy::execute(std::string_view form) {
             observed = status(*console_);
         }
 
-        if ((op == "session" || op == "live" || op == "labels" || op == "devices") && observed.session == "0000000000000000")
+        if ((op == "session" || op == "live" || op == "labels" || op == "devices" || op == "params" ||
+             op == "shared") &&
+            observed.session == "0000000000000000")
             return fail(409, "No session loaded");
 
-        if (op == "live" || op == "labels" || op == "devices") {
+        if (op == "live" || op == "labels" || op == "devices" || op == "params" || op == "shared") {
             std::string data;
             try {
                 data = op == "live"      ? live(*console_, number(fields.at("since"), 10), budget_)
                        : op == "devices" ? devices(*console_, budget_)
+                       : op == "params"  ? params(*console_, budget_)
+                       : op == "shared"  ? shared(*console_, budget_)
                                          : labels(*console_, observed);
             } catch (const Refused& refused) {
                 return fail(409, refused.what());
@@ -923,7 +1156,7 @@ RootResult RootProxy::execute(std::string_view form) {
             fields.at("running") != observed.running)
             return fail(409, "Root changed since observation. Refresh status before deciding again.");
 
-        std::string object;
+        std::string object, warnings;
         if (op == "install-package" && observed.running == "1")
             return fail(409, "Pause the current run before installing a game package");
 
@@ -950,6 +1183,21 @@ RootResult RootProxy::execute(std::string_view form) {
                 const auto session = command(*console_, line);
                 if (op != "blink" && session)
                     object = hex(session);
+            } else if (op == "param") {
+                // It answers in decimal, with what it was told.
+                if (const auto reply = console_->exchange(line); reply != "TET OK " + line)
+                    refuse(reply, op);
+            } else if (op == "conflict" || op == "share") {
+                std::vector<std::string> lines;
+                const auto verb = line.substr(0, line.find(' '));
+                const auto reply = console_->listing(line, lines);
+                if (!reply.starts_with("TET OK " + verb + " "))
+                    refuse(reply, verb);
+
+                // What it warns of, such as an invariant the change breaks.
+                for (const auto& other : lines)
+                    if (other.starts_with("TET INVARIANT "))
+                        warnings += (warnings.empty() ? "" : ",") + quote(std::string_view(other).substr(14));
             } else if (!said.empty()) {
                 object = hex(say(*console_, said, op == "place"));
             } else {
@@ -963,7 +1211,7 @@ RootResult RootProxy::execute(std::string_view form) {
         const bool made = op == "create" || (linking && !object.empty());
         auto after = status(*console_);
         if (after.mac != observed.mac || (made && (after.session != object || after.running != "0")) ||
-            ((linking || !said.empty()) && !made && after.session != observed.session) ||
+            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share") && !made && after.session != observed.session) ||
             ((op == "start" || op == "pause") && (after.session != observed.session || after.run != observed.run ||
                                                   after.running != (op == "start" ? "1" : "0"))))
             throw std::runtime_error("Acknowledged command did not match subsequent root observation");
@@ -971,6 +1219,7 @@ RootResult RootProxy::execute(std::string_view form) {
         const auto runtime = made ? runtime_session(*console_, after) : "";
         return {200, "{\"acknowledged\":true,\"object\":" + quote(object) + ",\"observed\":" + after.json() +
                          (package.empty() ? "" : ",\"package\":" + package) +
+                         (warnings.empty() ? "" : ",\"warnings\":[" + warnings + "]") +
                          (runtime.empty() ? "" : ",\"runtime\":" + runtime) + "}"};
     } catch (const Refused& refused) {
         // Refused before anything changed: the root is as it was, and its answers are in step.

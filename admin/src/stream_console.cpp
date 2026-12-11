@@ -7,6 +7,10 @@ std::string StreamConsole::exchange(std::string_view command) {
     return ask(command, false);
 }
 
+std::string StreamConsole::listing(std::string_view command, std::vector<std::string>& lines) {
+    return ask(command, false, &lines);
+}
+
 void StreamConsole::resync() {
     if (reopen_)
         reopen_();
@@ -26,7 +30,7 @@ void StreamConsole::resync() {
     }
 }
 
-std::string StreamConsole::ask(std::string_view command, bool skip_strays) {
+std::string StreamConsole::ask(std::string_view command, bool skip_strays, std::vector<std::string>* lines) {
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::seconds(4);
     auto remaining = [&] {
@@ -70,6 +74,9 @@ std::string StreamConsole::ask(std::string_view command, bool skip_strays) {
 
             if (reply.starts_with("TET OK ") || reply.starts_with("TET ERROR ") || reply.starts_with("TET STATUS "))
                 throw std::runtime_error("Unexpected root response");
+
+            if (lines && lines->size() < max_listing_lines && reply.starts_with("TET "))
+                lines->push_back(std::move(reply));
 
             continue;
         }

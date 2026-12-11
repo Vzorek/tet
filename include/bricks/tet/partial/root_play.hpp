@@ -447,7 +447,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
      */
     std::uint32_t change(std::span<const shared::Part> parts, std::uint32_t session) {
         if (!changeable(parts))
-            throw std::invalid_argument("not a change of this game's shared values");
+            throw std::invalid_argument("not a change of this game's shared values, or past their limits");
 
         m_session = std::max(m_session, session);
         const auto number = static_cast<std::uint16_t>(m_order->counted(shared::organizer) + 1);

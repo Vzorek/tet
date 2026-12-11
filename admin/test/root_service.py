@@ -153,6 +153,91 @@ with service() as (root, request, port):
     assert request({'op':'upload', **observation(request), 'artifact':data})[0] == 200
 
 with service() as (root, request, port):
+    # The game's params, during the run too: their values and limits, and only a name and a number reach the console.
+    assert request({'op':'params'})[0] == 409  # No session.
+    setup = request({'op':'upload', **observation(request), 'artifact':artifact(request)})[1]['object']
+    request({'op':'create', **observation(request), 'setup':setup})
+    def ask(op, **fields): return request({'op':op, **observation(request), **fields})
+    assert request({'op':'params'})[1]['params'] == []
+    root.params = [['hit', 100, 1, 1000], ['altar.rest', 4294967295, 0, 4294967295]]
+    assert ask('start')[0] == 200
+    assert request({'op':'params'})[1]['params'] == [dict(name='hit', value=100, min=1, max=1000), dict(name='altar.rest', value=4294967295, min=0, max=4294967295)]
+    code, body = ask('param', name='hit', value='250')
+    assert code == 200 and body['observed']['running'] == '1' and root.params[0][1] == 250, body
+    assert ask('param', name='altar.rest', value='0')[0] == 200 and root.params[1][1] == 0
+    code, body = ask('param', name='hit', value='1001')
+    assert code == 409 and body == {'error': 'TET ERROR param: hit is from 1 through 1000', 'uncertain': False}, body
+    assert ask('param', name='heal', value='1')[0] == 409
+    assert request({'op':'param', **dict(observation(request), seq='77'), 'name':'hit', 'value':'1'})[0] == 409
+    identity, before = observation(request), len(root.commands)
+    for fields in (dict(name='hit'), dict(name='', value='1'), dict(name='hit 5\nstart', value='1'), dict(name='hit', value='-1'), dict(name='hit', value='4294967296'),
+                   dict(name='hit', value='1 2'), dict(name='hit', value=''), dict(name='hit', value='0x10'), dict(name='hit', value='1', devices='a')):
+        assert request({'op':'param', **identity, **fields})[0] == 400, fields
+    assert request({'op':'params', 'name':'hit'})[0] == 400 and len(root.commands) == before
+    assert root.params[0][1] == 250
+    # A lost answer is not sent again.
+    root.fail = 'param'
+    code, body = request({'op':'param', **identity, 'name':'hit', 'value':'7'})
+    assert code == 503 and body['uncertain'] and root.commands.count('param hit 7') == 1, body
+    root.fail = None
+    # One from before there were any.
+    root.old_console = True
+    assert request({'op':'status'})[0] == 200
+    code, body = request({'op':'params'})
+    assert code == 409 and not body['uncertain'], body
+
+def conflict(**fields): return dict(device=0x020000000004, time=183250, at=time.monotonic(), **{'class': 2}, event=3, value=0, test='atLeast', bound=1, severity='high', merge=True, state='open') | fields
+
+with service() as (root, request, port):
+    # The game's shared values, and the events whose condition did not hold after all.
+    assert request({'op':'shared'})[0] == 409  # No session.
+    setup = request({'op':'upload', **observation(request), 'artifact':artifact(request)})[1]['object']
+    request({'op':'create', **observation(request), 'setup':setup})
+    def ask(op, **fields): return request({'op':op, **observation(request), **fields})
+    def shared(): return request({'op':'shared'})[1]['shared']
+    assert shared() == dict(change='0' * 16, values=[], conflicts=[])
+    root.shared, root.changes = [0, -5], 9
+    assert shared() == dict(change=f'{9:016x}', values=[0, -5], conflicts=[])
+    root.conflicts = [conflict(fix='0:10,1:-7'), conflict(device=0x020000000001, time=5, severity='low', merge=False, test='atMost', bound=-7, value=1), conflict(time=9, severity='auto', state='unneeded', fix='same')]
+    first, second, third = shared()['conflicts']
+    assert 0 <= first.pop('ago') < 60000
+    assert first == dict(device='020000000004', time=183250, **{'class': 2}, event=3, value=0, test='atLeast', bound=1, severity='high', merge=True, state='open', fix=[[0, 10], [1, -7]])
+    assert (second['fix'], third['fix']) == (None, [])
+    assert (second['device'], second['test'], second['bound'], second['merge'], third['state']) == ('020000000001', 'atMost', -7, False, 'unneeded')
+    # Decided: only such a decision, device and time reach the console.
+    assert ask('conflict', answer='apply', device='020000000004', time='183250')[0] == 200 and root.conflicts[0]['state'] == 'merged'
+    code, body = ask('conflict', answer='apply', device='020000000001', time='5')
+    assert code == 409 and not body['uncertain'] and 'no such conflict' in body['error'], body
+    assert ask('conflict', answer='dismiss', device='020000000001', time='5')[0] == 200 and len(root.conflicts) == 2
+    # Set or added to, as far as nobody else did meanwhile; what that breaks is said.
+    code, body = ask('share', change='set', value='0', amount='40', after=f'{9:x}'.zfill(16))
+    assert code == 200 and root.shared == [40, -5] and 'warnings' not in body, body
+    code, body = ask('share', change='add', value='0', amount='-41', after=f'{9:x}'.zfill(16))
+    assert code == 409 and 'another change since' in body['error'] and root.shared[0] == 40, body
+    code, body = ask('share', change='add', value='0', amount='-41', after=f'{10:x}'.zfill(16))
+    assert code == 200 and root.shared[0] == -1 and body['warnings'] == ['invariant "alive" does not hold'], body
+    assert request({'op':'share', **dict(observation(request), seq='77'), 'change':'set', 'value':'0', 'amount':'1', 'after':f'{11:x}'.zfill(16)})[0] == 409
+    identity, before = observation(request), len(root.commands)
+    good = {'conflict': dict(answer='apply', device='020000000004', time='9'), 'share': dict(change='set', value='0', amount='1', after='0' * 16)}
+    for op, wrong in (('conflict', dict(answer='drop')), ('conflict', dict(device='4')), ('conflict', dict(device='02000000000g')), ('conflict', dict(time='-1')), ('conflict', dict(time='9 start')), ('conflict', dict(more='1')),
+                      ('share', dict(change='after')), ('share', dict(value='256')), ('share', dict(amount='--1')), ('share', dict(amount='2147483648')), ('share', dict(amount='1 add 0 5')), ('share', dict(after='9'))):
+        assert request({'op':op, **identity, **good[op], **wrong})[0] == 400, (op, wrong)
+    assert request({'op':'shared', 'since':'1'})[0] == 400 and len(root.commands) == before
+    # A line that other output spoiled refuses the reading and blocks nothing; a lost answer is not sent again.
+    for bad in (dict(severity='odd'), dict(bound='x'), dict(state='open TET'), dict(severity='open'), dict(fix='0'), dict(fix='0:x'), dict(fix='x:1')):
+        root.conflicts = [conflict(**bad)]
+        code, body = request({'op':'shared'})
+        assert code == 409 and not body['uncertain'], (bad, body)
+    root.conflicts = []
+    root.fail = 'share'
+    code, body = request({'op':'share', **identity, **good['share']})
+    assert code == 503 and body['uncertain'] and sum(c.startswith('share after') for c in root.commands) == 4, body
+    root.fail, root.old_console = None, True
+    assert request({'op':'status'})[0] == 200
+    code, body = request({'op':'shared'})
+    assert code == 409 and not body['uncertain'], body
+
+with service() as (root, request, port):
     # Classes linked by hand, and what the setup on the root says of the devices.
     root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck']}
     data = artifact(request)
@@ -370,7 +455,11 @@ with service() as (root, request, port):
 
 if '--browser' in sys.argv:
     with service() as (root, request, port):
+        root.params = [['hit', 100, 1, 1000], ['team.rest', 5, 0, 60]]
+        root.shared = [0]
+        root.conflicts = [conflict(severity='low', merge=False, time=1), conflict(time=2), conflict(time=3, severity='auto', state='merged'), conflict(time=4, severity='auto')]
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
         assert sum(c.startswith('create ') for c in root.commands) == 8  # Four runs per mode; one that could not be linked, or whose answer was lost, is never made again.
+        assert [(c['time'], c['state']) for c in root.conflicts] == [(2, 'merged'), (4, 'open')], root.conflicts
 print('Root proxy: package inspection/install/limits, upload hash, noisy serial, controls, stale guards, lost/late replies, staging contamination and origin rejection passed')

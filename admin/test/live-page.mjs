@@ -48,7 +48,7 @@ globalThis.fetch = async (_url, request) => {
   asked.push(fields);
   if (fields.op === 'devices') return { ok: true, json: async () => ({ observed: seen.observed, devices: roster }) };
   const reply = fields.op === 'labels'
-    ? { status: 200, body: { labels: { game: '00000000000000aa', name: 'charging', revision: 1, classes: [{ name: 'charger' }, { name: 'pack' }, { name: 'card', guest: true }] } } }
+    ? { status: 200, body: { labels: { game: '00000000000000aa', name: 'charging', revision: 1, classes: [{ name: 'charger' }, { name: 'pack', params: [131075] }, { name: 'card', guest: true }] } } }
     : replies.shift()(Number(fields.since));
   return { ok: reply.status === 200, json: async () => reply.body };
 };
@@ -70,22 +70,23 @@ let seen = null, preparing = false;
 const roster = { setup: 'aa', started: false, classes: { badge: ['pack', 'charger'], lamp: ['charger'] }, list: [
   told(A, 'joined', { class: 'charger', map: 'Forest', x: 2500, y: 5000 }), told(B, 'joined', { class: 'charger', map: 'Forest', x: 7500, y: 5000 }), told(pat, 'joined', { class: 'pack' }),
   told(waits, 'waiting') ] };
-const { initLive, withoutClass } = await import('../web/live.js');
+const { eventName, initLive, sharedName, withoutClass } = await import('../web/live.js');
 // Two maps; the page shows the first. The workspace has the names table of game aa.
-const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\n' +
-  'label 1 131074 1 Blue team\n';
+const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\nvalue 1 131075 reach\n' +
+  'label 1 131074 1 Blue team\nshared 0 boss_hp\nevent 1 2 drink_a_potion\n';
 const workspace = {
   revision: 1, names: [],
   maps: [{ id: 'map-1', name: 'Forest', image: null },
     { id: 'map-2', name: 'Park', image: null }],
 };
-let planned = [], commands = [], cards = undefined;
+let planned = [], commands = [], cards = undefined, sentCards = undefined;
 let mute = false, notices = [];
 const command = async (op, fields) => {
   if (mute) { seen.observed = null; return null; }
   commands.push([op, ...Object.values(fields)]); return { observed: seen.observed }; };
 initLive({
-  cards: () => cards, saveCards: async (lines, started) => { commands.push(['cards', lines, started]); cards = lines; return true; },
+  cards: () => cards, saveCards: async (lines, started) => { commands.push(['cards', lines, started]); cards = lines; return !mute; },
+  sentCards: () => sentCards, putBackCards: async lines => { commands.push(['put back', lines]); cards = lines; },
   state: () => workspace,
   busy: () => false,
   mark: () => 0, observed: () => seen?.observed ?? null, planned: () => planned, command, link: command, preparing: () => preparing, showMap: () => {},
@@ -115,24 +116,32 @@ assert.deepEqual(near().filter(m => m.id === pat).map(m => m.left), ['25%']);
 assert.ok(!waiting().includes(pat));
 
 // Without a names table the values are numbered, and the page says what is missing.
-assert.match($('live-devices').children[2].children[5].textContent, /field 0=7  field 1=1/);
-assert.match($('live-status').textContent, /No names table for this build \(game 00000000000000aa\)/);
+// In the list they would say nothing.
+assert.equal(lineOf(pat), '');
+assert.match($('live-status').textContent, /Values have no names/);
 assert.deepEqual($('map-choice').children.map(o => o.textContent), ['Forest', 'Park']);
 assert.equal($('map-choice').value, 'map-1');
 
 // What is printed on a device shows in its row whatever it is called, once, and is found by; one without has no label.
 const label = id => { const strong = rowOf(id).children[0].children.find(c => c.dataset.at?.startsWith('pick ')).children[1]; return [strong.children[0]?.textContent, strong.textContent.trim()]; };
-assert.deepEqual([pat, A, B, waits].map(label), [['Q7', 'Pat'], ['A', ''], [undefined, 'charger 0002'], ['<b>', '']]);
+assert.deepEqual([pat, A, B, waits].map(label), [['Q7', 'Pat'], ['A', ''], [undefined, 'badge 0002'], ['<b>', '']]);
 preparing = true; $('map-choice').onchange();
 assert.deepEqual([pat, A, B, waits].map(label), [['Q7', 'Pat'], ['A', ''], [undefined, 'badge 0002'], ['<b>', '']]);
 $('live-find').value = 'q7'; $('live-find').oninput();
 assert.deepEqual(rows(), [rowOf(pat)]);
 $('live-find').value = ''; $('live-find').oninput();
 // The card on a reader stands under its device, in words of what is on it, until the root no longer says so; one without a class is as good.
-const under = id => { const all = $('live-devices').children, next = all[all.indexOf(rowOf(id)) + 1]; return next?.className === 'guest' ? next.children[0].children.map(c => [c.children[0]?.textContent, c.textContent].filter(part => part !== undefined).join('|')) : null; };
-assert.deepEqual([pat, A, B].map(under), [['2|17', 'card'], ['0e10', ''], null]);
+const under = id => { const all = $('live-devices').children, next = all[all.indexOf(rowOf(id)) + 1]; return next?.className === 'guest' ? next.children[0].children.filter(c => c.tag !== 'small').map(c => [c.children[0]?.textContent, c.textContent].filter(part => part !== undefined).join('|')) : null; };
+assert.deepEqual([pat, A, B].map(under), [['colour 2, marking 17', 'card'], ['0e10', ''], null]);
 preparing = false; $('map-choice').onchange();
-assert.deepEqual([pat, A, B].map(under), [['2|17', 'card'], ['0e10', ''], null]);
+assert.deepEqual([pat, A, B].map(under), [['colour 2, marking 17', 'card'], ['0e10', ''], null]);
+// Its host says so again every minute; the root forgets it after 150 s.
+const there = roster.list[2].guest; delete roster.list[0].guest;
+const seenFor = async ms => { there.seen = ms; for (let i = 0; i < 7; ++i) await poll(); return under(pat); };
+assert.deepEqual(await seenFor(80000), ['colour 2, marking 17', 'card']);
+assert.ok(!$('live-devices').children.find(r => r.className === 'guest').children[0].style.opacity.toString().startsWith('0'));
+assert.deepEqual(await seenFor(140000), ['colour 2, marking 17', 'card']);
+assert.equal(await seenFor(150001), null);
 for (const d of roster.list) delete d.guest;
 replies = [live('0000000000000007', [meet(3, B, 'leave')])]; preparing = true;
 await poll();
@@ -142,7 +151,7 @@ await $('add-guest').onclick();
 assert.deepEqual(commands, []);
 cards = ['colour=1 marking=3 card']; $('map-choice').onchange();
 const cardRows = () => $('live-devices').children.filter(row => row.className === 'card').map(row => row.children[0]);
-assert.deepEqual(cardRows()[0].children[0].children[0].children[0].children[0].textContent, '1');
+assert.equal(cardRows()[0].children[0].children[0].children[0].textContent, 'colour 1, marking 3');
 const guestForm = () => $('live-devices').children[1]?.children[0];
 const submit = async () => { await guestForm().onsubmit({ preventDefault() {} }); await settled(); };
 replies = Array(9).fill(live('0000000000000007', [meet(3, B, 'leave')]));
@@ -199,7 +208,7 @@ give().value = 'charger'; give().onchange(); await settled();
 mute = false; Object.assign(roster.list[2], { class: 'charger' });
 replies = Array(2).fill(live('0000000000000007', [meet(3, B, 'leave')]));
 await poll();
-assert.match(notices.at(-1)[0], /Not given to lamp 00c1\. Why/);
+assert.match(notices.at(-1)[0], /Not given to <b>\. Why/);
 assert.match(give().children[0].textContent, /1 device/);
 Object.assign(roster.list[2], { class: 'pack' }); tick(waits); await poll(); commands.splice(0);
 // Nothing moves under the hand: the rows stay where they are, and get their places as the pointer leaves. Someone new goes to the end.
@@ -230,19 +239,56 @@ typing[0].value = 'x'.repeat(40); typing[0].oninput();
 assert.deepEqual([typing[0].value.length, typing[1].textContent], [24, '0 left']);
 await type(typing[0], 'Béďa ' + 'x'.repeat(40));
 assert.deepEqual(commands.splice(0), [['nickname', pat + '.' + Buffer.from('Béďa ' + 'x'.repeat(19)).toString('hex')]]);
+// What did not reach the root says so, with what sends it again; left alone, it goes some time after the root was read without it.
+const retry = row => row.children[0].children.find(c => c.dataset.at?.startsWith('again '));
+const failing = async name => {
+  mute = true; pickOf(pat).parent.children.find(c => c.dataset.at === 'pen ' + pat).onclick();
+  await type($('live-devices').children.flatMap(row => row.children[0]?.children ?? []).find(c => c.className === 'renaming').children[0], name);
+  mute = false; commands.splice(0); replies = Array(9).fill(live('0000000000000007', [meet(3, B, 'leave')]));
+};
+await failing('Cyril'); await poll();
+assert.match(pickOf(pat).children[2].textContent, /not sent: Cyril/);
+retry(rowOf(pat)).onclick(); await settled();
+assert.deepEqual(commands.splice(0), [['nickname', pat + '.' + Buffer.from('Cyril').toString('hex')]]);
+roster.list[2].nickname = 'Cyril'; await poll();
+assert.ok(!retry(rowOf(pat)));
+await failing('Dan'); await poll();
+const now = Date.now; Date.now = () => now() + 61000; await poll(); Date.now = now;
+assert.ok(!retry(rowOf(pat)));
+// So does a card that the game on the root was not made with, or still has.
+await poll(); cards = ['uid=0a0b0c0d0e0f card']; sentCards = ['colour=1 marking=3 card']; $('map-choice').onchange();
+const marked = $('live-devices').children.filter(row => row.className === 'card');
+assert.deepEqual(marked.map(row => row.children[0].children[0].children[1].textContent), ['not sent', 'not taken out yet']);
+await retry(marked[1]).onclick(); await settled();
+assert.deepEqual(commands.splice(0), [['cards', ['uid=0a0b0c0d0e0f card'], false]]);
+cards = sentCards = undefined;
+// One that was tried here and nobody sends again is given up.
+cards = []; sentCards = []; mute = true; $('add-guest').onclick(); guestForm().children[2].value = '0A0B0C0D0E0F'; await submit();
+mute = false; commands.splice(0); Date.now = () => now() + 61000; await poll(); Date.now = now;
+assert.deepEqual(commands.splice(0), [['put back', []]]);
+cards = sentCards = undefined; await poll();
 roster.list[2].nickname = 'Béďa'; roster.started = true;
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
 await poll();
 assert.deepEqual([choiceOf(pat).disabled, choiceOf(waits).disabled, rowOf(pat).children[0].children[0].disabled], [true, undefined, true]);
 assert.match(choiceOf(pat).title, /plays already/);
-assert.equal(rowOf(pat).children[0].children[1].children[1].textContent, 'Béďa');
+assert.equal(rowOf(pat).children[0].children[1].children[1].children[0].textContent, 'Q7');
 roster.list[2].nickname = ''; preparing = false; $('map-choice').onchange();
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
 await poll();
 
-// A card is never heard by radio and is not greyed.
-const cardRow = rowOf(card);
-assert.match(cardRow.className, /online/);
+// A card shows only under the device it is on: with what the run says of it, and its state a click away.
+assert.ok(!rowOf(card) && !group('card') && !waiting().includes(card));
+roster.list[1].guest = { id: card, class: 'card', colour: null, marking: 5, seen: 100 };
+const cardRow = () => $('live-devices').children.find(row => row.className.startsWith('guest'))?.children[0];
+for (let i = 0; i < 7 && !cardRow(); ++i) { replies = [live('0000000000000007', [meet(3, B, 'leave')])]; await poll(); }
+cardRow().onpointerenter({ pointerType: 'mouse' });
+assert.ok(box('card 0e0f') && !box('card 0e0f').className.includes('pinned'));
+cardRow().onpointerleave(); assert.ok(!box('card 0e0f'));
+cardRow().onclick(); assert.ok(box('card 0e0f').className.includes('pinned'));
+const dots = [...$('map-field').children, ...$('map-unlocated').children].map(c => c.dataset.at);
+assert.ok(!dots.includes('dot ' + card));
+delete roster.list[1].guest; box('card 0e0f').children[0].children[2].onclick();
 
 // A new run in the same session: its log starts again at 1. The page drops what it knew and reads from 0.
 asked = [];
@@ -255,9 +301,10 @@ assert.deepEqual(near().filter(m => m.id === pat).map(m => m.left), ['75%']);
 workspace.names = ['00000000000000aa'];
 replies = [live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
-assert.match($('live-devices').children[2].children[5].textContent, /charge=7  team=Blue team \(1\)/);
-assert.doesNotMatch($('live-status').textContent, /No names table/);
+assert.match(lineOf(pat), /charge=7  team=Blue team/);
+assert.doesNotMatch($('live-status').textContent, /have no names/);
 
+assert.deepEqual([sharedName(0), sharedName(1), eventName(1, 2), eventName(0, 2)], ['boss hp', 'value 1', 'drink a potion', 'event 2']);
 // Another map chosen: Pat's charger B is not on it, so Pat is not located there.
 $('map-choice').value = 'map-2'; $('map-choice').onchange();
 assert.deepEqual(near(), []);
@@ -268,7 +315,7 @@ $('map-choice').value = 'map-1'; $('map-choice').onchange();
 devices[1].broken = true;
 replies = [live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
-assert.equal(seen.devices, 'charger 0002');
+assert.equal(seen.devices, 'badge 0002');
 assert.equal(rows()[0], rowOf(B));
 $('live-find').value = 'pack'; $('live-find').oninput();
 assert.equal(rows().length, 1);
@@ -282,15 +329,30 @@ assert.equal(seen.observed, null);
 
 // Choosing a device in the list keeps a box of its state open, as JSON, which the next read updates; several may be open.
 open(pat); open(A);
-const state = () => JSON.parse(box('pack 0003').children[2].children[0].textContent);
-const details = () => JSON.parse(box('pack 0003').children[2].children[2].children[1].textContent);
-assert.deepEqual([state(), details().shouldBe, details().address], [{ charge: 7, team: 'Blue team (1)' }, { charge: 5 }, pat]);
-assert.equal(box('charger 0001').children[0].children[2].hidden, false);
+const state = () => JSON.parse(box('Q7').children[2].children[0].textContent);
+const details = () => JSON.parse(box('Q7').children[2].children[3].children[1].textContent);
+assert.deepEqual([state(), details().address], [{ charge: 7, team: 'Blue team (1)' }, pat]);
+assert.equal(box('A').children[0].children[2].hidden, false);
 devices[2].values = ['9', '1'];
 replies = [live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
 assert.equal(state().charge, 9);
 assert.equal($('boxes').children.length, 2);
+
+// A parameter of the game is in no line, hover or state, only in a closed fold of the box; what all of a class share is not in the line.
+const other = '0200000000b7', kept = classes[1].fields;
+classes[1].fields = [{ code: 131075 }, ...kept];
+Object.assign(devices[2], { values: ['40', '9', '1'] });
+devices.push({ ...device(other, 1), values: ['40', '3', '1'] });
+replies = [live('0000000000000008', [meet(1, B, 'enter')])];
+await poll();
+assert.deepEqual([lineOf(pat), lineOf(other)], ['charge=9', 'charge=3']);
+assert.match(rowOf(pat).children[0].children[0].title, /charge=9 .*team=Blue team$/);
+assert.deepEqual(state(), { charge: 9, team: 'Blue team (1)' });
+const fold = box('Q7').children[2].children[2];
+assert.deepEqual([fold.hidden, !!fold.open, fold.children[0].textContent, JSON.parse(fold.children[1].textContent)], [false, false, 'Parameters', { reach: 40 }]);
+assert.ok(box('A').children[2].children[2].hidden);
+devices.pop(); classes[1].fields = kept; Object.assign(devices[2], { values: ['9', '1'] });
 
 // A device the setup gives values but that has not joined is neither on the map nor counted: it is in a folded group. One that has joined is
 // listed once.
@@ -299,10 +361,18 @@ replies = [live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
 assert.equal(group(':absent').textContent, 'Not here yet · 1');
 assert.ok(!rowOf('0200000000aa') && !waiting().includes('0200000000aa'));
-assert.equal($('live-count').textContent, 4);
+assert.equal($('live-count').textContent, 3);
 group(':absent').onclick();
 assert.equal(lineOf('0200000000aa'), 'team=1');
 assert.equal(rows().filter(row => row === rowOf(A)).length, 1);
+// So does one that its name tells, until the device that keeps that name is heard.
+planned = [{ id: '', name: 'box-9', class: 'pack', values: 'team=1' }];
+await poll(); assert.equal(group(':absent').textContent, 'Not here yet · 1');
+const unnamed = roster.list.find(d => d.id === pat).name;
+roster.list.find(d => d.id === pat).name = 'box-9';
+for (let i = 0; i < 7; ++i) await poll();
+assert.equal(group(':absent'), undefined);
+roster.list.find(d => d.id === pat).name = unnamed;
 planned = [];
 
 // Devices join, move and go silent while the page watches. Who comes later is marked as new; one that met a device that is by a pinned
@@ -311,10 +381,10 @@ const late = '0200000000b1', silent = '020000000004';
 devices.push(device(silent, 1, 'member', 125000), device(late, 1));
 replies = [live('0000000000000008', [meet(1, B, 'enter'), { number: 2, device: late, neighbor: pat, kind: 'enter', made: 0 }])];
 await poll();
-const isNew = id => rowOf(id).children[0].children[0].children[1].children.length === 1;
+const isNew = id => rowOf(id).children[0].children[0].children[1].children.some(c => c.tag === 'em');
 assert.deepEqual([isNew(late), isNew(pat)], [true, false]);
 assert.deepEqual(near().filter(m => m.id === late).map(m => m.left), ['75%']);
-assert.deepEqual([$('live-status').textContent.replace(/^Read .*/, ''), $('live-count').textContent], ['', '5/6']);
+assert.deepEqual([$('live-status').textContent.replace(/^Read .*/, ''), $('live-count').textContent], ['', '4/5']);
 assert.equal(rowOf(silent).children[0].children[0].children[1].children[0].textContent, '2 min');
 const packs = rows().filter(row => / 0\d{3}| 00b1/.test(row.children[0].children[0].children[1].textContent) && row.children[0].children[0].children[1].textContent.startsWith('pack'));
 assert.equal(packs.at(-1), rowOf(silent));
@@ -341,7 +411,7 @@ await poll();
 assert.deepEqual(near().map(m => [m.id, m.left]).sort(), [[pat, '75%'], [late, '25%']].sort());
 assert.deepEqual(waiting().filter(id => id !== card), [lost]);
 open(late);
-assert.match(box('pack 00b1').children[2].children[1].children[0].textContent, /^Heard 2 min ago · Last seen at charger 0001, \d+ s ago$/);
+assert.match(box('pack 00b1').children[2].children[1].children[0].textContent, /^Heard 2 min ago · Last seen at A, \d+ s ago$/);
 // What is old shows fainter: a dot by how old its place is, a row by when the device was heard, its name always readable. Not an error.
 const seen_ = id => [$('map-field').children.find(c => c.dataset.at === 'dot ' + id)?.style.opacity, ...rowOf(id).children[0].children[0].children.slice(0, 2).map(c => c.style.opacity)];
 const ages = [];
@@ -367,7 +437,7 @@ replies = [live('0000000000000009', [both(9, '020000000009', A, 'enter')])];
 await poll();
 assert.equal(slot(late), before);
 // A nickname, cut to 24 letters, is shown in place of the name and found by; it is cleared when left empty.
-const name = async typed => { const bar = $('boxes').children.find(b => JSON.parse(b.children[2].children[2].children[1].textContent).address === late).children[0]; bar.children[1].onclick(); await type(bar.children[0].children[0], typed); };
+const name = async typed => { const bar = $('boxes').children.find(b => JSON.parse(b.children[2].children[3].children[1].textContent).address === late).children[0]; bar.children[1].onclick(); await type(bar.children[0].children[0], typed); };
 await name('Bára <b> ' + 'x'.repeat(40));
 const given = 'Bára <b> ' + 'x'.repeat(15);
 assert.equal(rowOf(late).children[0].children[0].children[1].textContent, given);

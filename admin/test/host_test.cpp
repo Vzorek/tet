@@ -186,6 +186,11 @@ int main() {
     assert(console.exchange("games 0 7") == "TET ERROR games: library changed");
     assert(hard_error_line("TET ERROR StorageFull") && !hard_error_line("TET ERROR games: library changed") &&
            !hard_error_line("TET ERROR ") && !hard_error_line("TET OK games 7 2a 3"));
+    // A listing's lines come with its reply; a hard error among them is none of them.
+    reply = "I (42) log\r\nTET SHARED 0 5\r\nTET ERROR StorageFull\nTET SHARED 1 -2\nTET OK share 3\n";
+    std::vector<std::string> lines;
+    assert(console.listing("share", lines) == "TET OK share 3");
+    assert((lines == std::vector<std::string>{"TET SHARED 0 5", "TET SHARED 1 -2"}));
     reply = "TET OK read 3 0203\n";
     bool unexpected = false;
     try {

@@ -12,11 +12,13 @@ class StreamConsole final : public RootConsole {
     explicit StreamConsole(Transfer transfer, std::function<void()> reopen = {})
         : transfer_(std::move(transfer)), reopen_(std::move(reopen)) {}
     std::string exchange(std::string_view command) override;
+    std::string listing(std::string_view command, std::vector<std::string>& lines) override;
     void resync() override;
 
   private:
     /// With `skip_strays`, answers to anything else are passed over rather than refused.
-    std::string ask(std::string_view command, bool skip_strays);
+    /// Lines that a command answers before its reply go to `lines`, if it is given.
+    std::string ask(std::string_view command, bool skip_strays, std::vector<std::string>* lines = nullptr);
     Transfer transfer_;
     std::function<void()> reopen_;
     std::uint32_t syncs_ = 0;

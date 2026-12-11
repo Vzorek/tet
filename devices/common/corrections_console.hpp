@@ -152,8 +152,21 @@ template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in
         constexpr const char* severities[] = {"auto", "high", "low"};
 
         order->conflicts([&](bricks::tet::DeviceId id, const shared::Entry& entry) {
+            // What its merge, once applied, would make of the values that would change.
+            std::string fix;
+            const auto fixed = entry.open && entry.merges ? order->preview(id, entry.when) : std::vector<shared::Value>{};
+            const auto now = order->values();
+
+            for (std::size_t slot = 0; slot < fixed.size(); ++slot) {
+                if (fixed[slot].value != now[slot].value)
+                    fix += (fix.empty() ? "" : ",") + std::to_string(slot) + ":" + std::to_string(fixed[slot].value);
+            }
+
+            if (fix.empty())
+                fix = fixed.empty() ? "-" : "same";
+
             const auto* of = run->views() ? run->views()->device(id) : nullptr;
-            printf("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s\n", static_cast<unsigned long long>(id),
+            printf("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s %s\n", static_cast<unsigned long long>(id),
                    static_cast<unsigned long>(entry.when),
                    static_cast<unsigned long>(session > entry.when ? session - entry.when : 0),
                    static_cast<unsigned>(of ? of->class_index : run->class_index()), static_cast<unsigned>(entry.event),
@@ -161,7 +174,7 @@ template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in
                    entry.operation == shared::Operation::AtLeast ? "atLeast" : "atMost",
                    static_cast<long>(entry.amount), severities[static_cast<std::size_t>(entry.application)],
                    entry.merges ? "merge" : "none",
-                   !entry.merged ? "open" : entry.failed ? "merged" : "unneeded");
+                   !entry.merged ? "open" : entry.failed ? "merged" : "unneeded", fix.c_str());
         });
     }
 

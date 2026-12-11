@@ -88,6 +88,10 @@ class Root:
         self.joining = {}  # Those that were given one, by id: when they join (time.monotonic).
         self.guests = {}  # The card on a device's reader, by the device's id: dicts of id, class, colour, marking, at (time.monotonic).
         self.guest_words = True  # Not: from before the console said so.
+        self.params = []  # The game's runtime params: lists of name, value, min, max.
+        self.shared = []  # The game's shared values. An organizer's change past 1000 is refused.
+        self.changes = 0  # How often the organizer changed them.
+        self.conflicts = []  # Dicts of device, time, at (time.monotonic), class, event, value, test, bound, severity, merge, state and perhaps fix (SLOT:VALUE,… or same).
         self.blinked = []
         self.relinked = False
         self.old_console = False  # From before linking: it knows neither `devices` nor `drop`.
@@ -156,6 +160,13 @@ class Root:
                     continue
                 if op in ('devices', 'classes', 'link', 'unlink', 'blink'):
                     os.write(self.fd, (f'TET ERROR {op}: unknown command' if self.old_console else self.linking(op, line.split()[1:])).encode() + b'\n')
+                    continue
+                if op in ('params', 'param'):
+                    os.write(self.fd, (f'TET ERROR {op}: unknown command' if self.old_console else self.param(op, line.split()[1:])).encode() + b'\n')
+                    continue
+                if op in ('share', 'conflicts'):
+                    lines = [f'TET ERROR {op}: unknown command'] if self.old_console else self.sharing(op, line.split()[1:])
+                    os.write(self.fd, ''.join(f'{each}\r\n' for each in ['I (235) esp: ordinary log', *lines]).encode())
                     continue
                 if op in ('device', 'fields', 'encounters'):
                     os.write(self.fd, (self.view(op, int(line.split()[1], 16)) + '\n').encode())
@@ -278,10 +289,49 @@ class Root:
         self.relinked = reload
         return f'TET OK {op} {self.create(key) if reload else 0:x}'
 
+    def param(self, op, words):
+        if not self.session: return f'TET ERROR {op}: no session is loaded'
+        if op == 'params':
+            found = self.params[int(words[0]):][:1]
+            return ' '.join(map(str, ['TET OK params', len(self.params), *(found[0] if found else [])]))
+        found = [p for p in self.params if p[0] == words[0]]
+        if not found: return f'TET ERROR param: the game has no runtime param {words[0]}'
+        name, _, low, high = found[0]
+        if not low <= int(words[1]) <= high: return f'TET ERROR param: {name} is from {low} through {high}'
+        found[0][1] = int(words[1])
+        self.seq += 1
+        return f'TET OK param {name} {words[1]}'
+
+    def sharing(self, op, words):
+        lines = []
+        if op == 'share' and not words:
+            return [f'TET SHARED {slot} {value}' for slot, value in enumerate(self.shared)] + [f'TET OK share {self.changes:x}']
+        if op == 'share':
+            assert words[0] == 'after'
+            if int(words[1], 16) != self.changes: return ['TET ERROR share: the organizer made another change since']
+            slot, amount = int(words[3]), int(words[4])
+            value = amount if words[2] == 'set' else self.shared[slot] + amount
+            if words[2] == 'set' and value > 1000: return [f'TET ERROR share: value {slot} is through 1000']
+            self.shared[slot] = min(value, 1000)
+            self.changes += 1
+            self.seq += 1
+            return (['TET INVARIANT invariant "alive" does not hold'] if value <= 0 else []) + [f'TET OK share {self.changes:x}']
+        if words:
+            found = [c for c in self.conflicts if f"{c['device']:012x} {c['time']}" == ' '.join(words[1:])]
+            if not found or (words[0] == 'apply' and not (found[0]['merge'] and found[0]['state'] == 'open')): return ['TET ERROR conflicts: there is no such conflict to decide']
+            if words[0] == 'apply': found[0]['state'] = 'merged'
+            else: self.conflicts.remove(found[0])
+            self.seq += 1
+        else:
+            for c in self.conflicts:
+                ago = int((time.monotonic() - c['at']) * 1000)
+                lines.append(f"TET CONFLICT {c['device']:012x} {c['time']} {ago} {c['class']} {c['event']} {c['value']} {c['test']} {c['bound']} {c['severity']} {'merge' if c['merge'] else 'none'} {c['state']} {c.get('fix', '-')}")
+        return [*lines, f"TET OK conflicts {sum(c['state'] == 'open' for c in self.conflicts):x}"]
+
     def guest(self, mac):
         if not self.guest_words: return ''
         g = self.guests.get(mac)
-        if not g: return ' - - - - -'
+        if not g or time.monotonic() - g['at'] > 150: return ' - - - - -'
         number = lambda value: '-' if value is None else format(value, 'x')
         return f" {g['id']:012x} {g.get('class') or '-'} {number(g.get('colour'))} {number(g.get('marking'))} {int((time.monotonic() - g['at']) * 1000):x}"
 

@@ -862,7 +862,7 @@ void merges(Field& field) {
     const auto event = "020000000004 " + std::to_string(nursed);
     const auto list = conflicts_console(field, "");
     const auto at = list.find("TET CONFLICT " + event + " ");
-    const auto tail = " 2 3 0 atMost 500 low merge open\n";
+    const auto tail = " 2 3 0 atMost 500 low merge open 0:551\n";
     require(at != std::string::npos && list.find(tail, at) < list.find('\n', at), "the console lists it");
     require(conflicts_console(field, "apply 020000000004 1").starts_with("no conflict"), "it is told apart by its time");
 

@@ -24,9 +24,32 @@ let joined = null;
 let roster = null, rosterTurn = 0, rosterRefused = '';
 const rosterKey = 'bricks-devices';
 function keepRoster() { try { localStorage.setItem(rosterKey, JSON.stringify(roster)); } catch { /* not kept */ } }
+/// When the game began to be made anew with other classes or cards, if it is: until the root has said what it has then, all stays as it was.
+let renewed = 0;
+export function renewing() { return Date.now() - renewed < 15000; }
+/// What was printed on each device and its type, as it last said while this browser listened: that stays its name while it is off.
+const labelsKey = 'bricks-labels';
+let printed = new Map();
+function rememberLabels() {
+  let changed = false;
+  for (const { id, name, type } of roster.list) {
+    const was = printed.get(id) ?? ['', ''], now = [name || was[0], type || was[1]];
+    if (now.join() !== was.join()) { printed.delete(id); printed.set(id, now); changed = true; }
+  }
+  if (changed) try { localStorage.setItem(labelsKey, JSON.stringify([...printed].slice(-500))); } catch { /* not kept */ }
+}
+const labelOf = id => said(id)?.name || printed.get(id)?.[0] || '';
 /// The roster, unless it is of another game than the one on the root.
-function known() { const o = workspace.observed(); return roster && (!o || (o.session === roster.session && o.mac === roster.mac)) ? roster : null; }
+function known() { const o = workspace.observed(); return roster && (!o || renewing() || (o.session === roster.session && o.mac === roster.mac)) ? roster : null; }
 function said(id) { return known()?.list.find(d => d.id === id); }
+
+/// Whether the root's list of devices said that the run there was never started; its status cannot tell that from play once anything was changed.
+export function neverStarted() {
+  const o = workspace?.observed();
+  if (!o || known()?.run !== o.run) return false;
+  if (o.running === '1') roster.started = true;
+  return !roster.started;
+}
 
 /// Returns the function that reads the live view once, and tells whether it could.
 export function initLive(context) {
@@ -48,8 +71,9 @@ export function initLive(context) {
     renderMap();
   };
   $('names-file').onchange = uploadNames;
-  try { roster = JSON.parse(localStorage.getItem(rosterKey)); } catch { /* none */ }
+  try { roster = JSON.parse(localStorage.getItem(rosterKey)); printed = new Map(JSON.parse(localStorage.getItem(labelsKey)) ?? []); } catch { /* none */ }
   initLinking(); initBoard(); restoreBoxes();
+  setInterval(clearDots, 300);
   return poll;
 }
 
@@ -109,7 +133,7 @@ function sharedMap() { return workspace.preparing() && workspace.observed()?.run
 /// A request has two minutes if it may move a whole package or setup, else 20 s: longer than the service takes itself.
 export async function askRoot(fields) {
   let response, result;
-  const read = ['status', 'live', 'devices', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'devices', 'blink', 'start', 'pause'].includes(fields.op);
+  const read = ['status', 'live', 'devices', 'params', 'shared', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'devices', 'params', 'param', 'shared', 'share', 'conflict', 'blink', 'start', 'pause'].includes(fields.op);
   const perhaps = read ? '' : ' ' + t('perhaps');
   try {
     response = await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields), signal: AbortSignal.timeout(quick ? 20000 : 120000) });
@@ -137,7 +161,8 @@ async function poll() {
   try {
     const seen = await readLive();
     // Who waits for a class matters most while setting up; a running game is asked less often, as asking of a hundred devices takes a while.
-    const due = !known() || workspace.preparing() || ++rosterTurn % (known().list.length > 30 ? 6 : 2) === 0;
+    const o = workspace.observed(), changed = neverStarted() && roster.seq !== o.seq;
+    const due = !known() || changed || workspace.preparing() || ++rosterTurn % (known().list.length > 30 ? 6 : 2) === 0;
     return due && workspace.observed() && await readRoster() || seen;
   } finally { polling = false; }
 }
@@ -148,8 +173,8 @@ async function readRoster() {
     const result = await askRoot({ op: 'devices' });
     // Something was sent meanwhile.
     if (mark !== workspace.mark()) return false;
-    roster = { ...result.devices, mac: result.observed.mac, session: result.observed.session, at: Date.now() };
-    rosterRefused = ''; keepRoster(); workspace.observe(result.observed, mark, undefined, live ? trouble() : '');
+    roster = { ...result.devices, mac: result.observed.mac, session: result.observed.session, run: result.observed.run, seq: result.observed.seq, at: Date.now() };
+    rosterRefused = ''; renewed = 0; keepRoster(); rememberLabels(); settleUnsent(); workspace.observe(result.observed, mark, undefined, live ? trouble() : '');
     if (first) {
       // The game keeps the map it began with.
       mapId = remembered(allMaps());
@@ -184,7 +209,7 @@ async function readLive() {
     }
     if (labels.game !== tableFor || (!table_ && (workspace.state().names || []).includes(labels.game))) await loadNames(labels.game);
     if (run !== runFor) {
-      runFor = run; joined = null; recallNicknames(run);
+      runFor = run; if (!renewing()) joined = null; recallNicknames(run);
       const from = since;
       since = recall(run);
       if (since !== from) { result = await askRoot({ op: 'live', since }); }
@@ -197,7 +222,7 @@ async function readLive() {
     status = { bad: hard, text: () => [hard && t('stoppedBy', { error: errorText(observed.error) }), missed && t('missed', { n: missed }), !auto && t('readAt', { time: clock(live.read) }), !table_ && t('unnamed')].filter(Boolean).join(' ') };
     $('live-detail').textContent = t('liveIs', { mac: observed.mac, session: observed.session, run: observed.run, name: labels.name, n: labels.revision, game: labels.game, time: clock(live.read) });
     renderMap(true);
-    if (!workspace.preparing()) for (const key of closedKeys.splice(0)) if (devices().some(d => keyOf(d) === key)) openBox(key, true);
+    if (!workspace.preparing()) for (const key of closedKeys.splice(0)) if (deviceOf(key)) openBox(key, true);
     return true;
   } catch (error) {
     const none = /no full root's views/.test(error.detail);
@@ -228,13 +253,15 @@ function look(devices) {
 }
 const isNew = device => Date.now() - (joined?.get(device.id) || 0) < newMs;
 /// How long ago something was, in the words of a glance.
-function ago(ms) { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; }
+export function ago(ms) { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; }
 /// Whether the devices last read are those of the run on the root.
-function current() { const o = workspace.observed(); return !!live && (!o || (o.session === live.observed.session && o.run === live.observed.run)); }
+function current() { const o = workspace.observed(); return !!live && (!o || renewing() || (o.session === live.observed.session && o.run === live.observed.run)); }
 /// The run's devices, then those the root knows of besides, then those the setup has values for that have not come.
 function devices() {
-  const seen = current() ? live.devices : [], rows = workspace.planned(), have = new Set(seen.map(d => d.id));
-  const others = (known()?.list ?? []).filter(d => !have.has(d.id)).map(d => ({ id: d.id, kind: d.state, class: d.class, type: d.type, heard: d.heard, name: '', values: rows.find(row => row.id === d.id)?.values ?? '', drift: {}, broken: false }));
+  const seen = current() ? live.devices.filter(d => d.kind !== 'guest') : [], named = new Map((known()?.list ?? []).filter(d => d.name).map(d => [d.name, d.id])), have = new Set(current() ? live.devices.map(d => d.id) : []);
+  // A row that gives a name is the device that keeps it, once the root has heard one say so.
+  const rows = workspace.planned().map(p => ({ ...p, id: p.id || named.get(p.name) || '' }));
+  const others = (known()?.list ?? []).filter(d => !have.has(d.id)).map(d => ({ id: d.id, kind: d.state, class: d.class, type: d.type, heard: d.heard, name: '', values: rows.find(row => row.id === d.id)?.values ?? '', broken: false }));
   for (const d of others) have.add(d.id);
   return [...seen, ...others, ...rows.filter(p => !p.id || !have.has(p.id)).map(p => ({ ...p, kind: 'planned', key: p.id || 'name=' + p.name }))];
 }
@@ -280,25 +307,21 @@ async function rename(device, set, typed) {
 }
 /// What a device has on itself to tell it by, as far as the root knows: the `name` it keeps, such as the A printed on a box; a row of the setup
 /// for such a name has it before the device comes. A card has a colour and a marking, which the root does not list yet (docs/organizer-menu.md#linking-classes).
-function markerOf(device) { return { name: said(device.id)?.name || (!device.id && device.name) || '' }; }
+function markerOf(device) { return { name: labelOf(device.id) || (!device.id && device.name) || '' }; }
 /// A marker in words: its `name`, or a card's `colour` and `marking`, or else the end of its `uid`.
 function markerText({ colour, name, marking, uid }) { return name || [colour != null && t('colourIs', { n: colour }), marking != null && t('markingIs', { n: marking })].filter(Boolean).join(', ') || uid?.slice(-4) || ''; }
-/// The label it shows as. Tet says no more of a colour than its number, which stands in a grey square; `shade` is how it looks, if that is ever known.
-function badge(marker) {
-  const { name, colour, marking, uid, shade } = marker, label = element('bdi', name || (marking ?? (colour == null ? uid?.slice(-4) ?? '' : '')), { className: 'marker', title: [t('marked', { name: markerText(marker) }), uid].filter(Boolean).join(' · ') });
-  if (colour != null) { const swatch = element('b', colour, { className: 'swatch' }); if (shade) swatch.style.background = shade; label.prepend(swatch); }
-  return label;
-}
+/// The label it shows as; a card's in words, until it is known what its colours are called.
+function badge(marker) { return element('bdi', markerText(marker), { className: 'marker', title: [t('marked', { name: markerText(marker) }), marker.uid].filter(Boolean).join(' · ') }); }
 const nickOf = id => nicknames.get(id) || said(id)?.nickname || '';
 function nameOf(device) { return nickOf(device.id) || properName(device); }
-const typeOf = device => device.type || said(device.id)?.type || '';
-/// The name a device keeps or its setup row gives, else its class and the end of its id; while setting up, as without a class, its type, which stays.
+const typeOf = device => device.type || said(device.id)?.type || printed.get(device.id)?.[1] || '';
+/// What is printed on it or its setup row gives, else its type, which stays the same whatever its class, and the end of its id. A card has no type.
 function properName(device) {
-  return said(device.id)?.name || (bare(device) && device.name) || `${(device.class === '' || workspace.preparing()) && typeOf(device) || className(device.class)} ${device.id.slice(-4)}`;
+  return labelOf(device.id) || (bare(device) && device.name) || `${typeOf(device) || className(device.class)} ${device.id.slice(-4)}`;
 }
-function shortName(id) { const device = devices().find(d => d.id === id); return device ? nameOf(device) : id.slice(-4); }
+export function shortName(id) { const device = deviceOf(id); return nameOf(device || { id, kind: 'known', class: '' }); }
 /// Not numbered ones, which say nothing at a glance: without a names file they are only in the device's box.
-function valuesText(device) { return bare(device) ? device.values : table_ ? valuesOf(device) : ''; }
+function valuesText(device, own = false) { return bare(device) ? device.values : table_ ? valuesOf(device, own) : ''; }
 /// What is wrong with a device, if anything.
 function stateOf(device) {
   if (device.broken) return t('needsLook');
@@ -306,19 +329,23 @@ function stateOf(device) {
   if (device.kind === 'linked') return t('joining');
   if (bare(device) && device.kind !== 'waiting') return '';
   if (!heardLately(device)) return device.heard === null ? t('notHeard') : t('heardAgo', { ago: ago(device.heard) });
-  return Object.keys(device.drift).length ? t('differs') : '';
+  return '';
 }
 function classOf(device) {
   return (device.kind === 'waiting' ? 'waits' : bare(device) ? 'absent' : heardLately(device) ? 'online' : 'offline') +
-    (!bare(device) && Object.keys(device.drift).length ? ' drift' : '') + (device.broken ? ' broken' : '') + (boxes.get(keyOf(device))?.pinned ? ' chosen' : '');
+    (device.broken ? ' broken' : '') + (boxes.get(keyOf(device))?.pinned ? ' chosen' : '');
 }
 /// Whether a device matches what is typed in Find: its id, name, class or values.
-function found(device) { return `${keyOf(device)} ${nameOf(device)} ${properName(device)} ${markerText(markerOf(device))} ${valuesText(device)}`.toLowerCase().includes($('live-find').value.trim().toLowerCase()); }
+function found(device) {
+  const guest = guestOf(device), typed = $('live-find').value.trim().toLowerCase();
+  return [device, ...(guest ? [cardOf(guest)] : [])].some(device => `${keyOf(device)} ${nameOf(device)} ${properName(device)} ${markerText(markerOf(device))} ${className(device.class)} ${valuesText(device)}`.toLowerCase().includes(typed));
+}
 
 function placed() { return new Set(placements().map(p => p.device)); }
 
 /// Reads the workspace's names table for `game`, if it has one, and parses it: per class, each value's name and labels
-/// by the field code the root describes it with (tet/docs/game-build.md#names-table).
+/// by the field code the root describes it with, and its events' names by their code; `shared` has those of the game's shared values
+/// (tet/docs/game-build.md#names-table).
 async function loadNames(game) {
   tableFor = game; table_ = null;
   if (!(workspace.state().names || []).includes(game)) return;
@@ -327,11 +354,13 @@ async function loadNames(game) {
 }
 
 export function parseNames(text) {
-  const classes = new Map();
-  const of = index => { if (!classes.has(index)) classes.set(index, { names: new Map(), labels: new Map() }); return classes.get(index); };
+  const classes = Object.assign(new Map(), { shared: new Map() });
+  const of = index => { if (!classes.has(index)) classes.set(index, { names: new Map(), labels: new Map(), events: new Map() }); return classes.get(index); };
   for (const line of text.split('\n').slice(1)) {
     const words = line.replace(/\r$/, '').split(' ');
     if (words[0] === 'value') of(Number(words[1])).names.set(Number(words[2]), words[3]);
+    if (words[0] === 'event') of(Number(words[1])).events.set(Number(words[2]), words[3]);
+    if (words[0] === 'shared') classes.shared.set(Number(words[1]), words[2]);
     if (words[0] === 'label') {
       const labels = of(Number(words[1])).labels;
       if (!labels.has(Number(words[2]))) labels.set(Number(words[2]), new Map());
@@ -340,6 +369,10 @@ export function parseNames(text) {
   }
   return classes;
 }
+
+/// A shared value and an event of a class, in words where the names table has them; its words stand apart by `_`.
+export function sharedName(slot) { return table_?.shared.get(slot)?.replace(/_/g, ' ') ?? t('sharedN', { n: slot }); }
+export function eventName(index, code) { return table_?.get(index)?.events.get(code)?.replace(/_/g, ' ') ?? t('eventN', { n: code }); }
 
 async function uploadNames() {
   const file = $('names-file').files[0];
@@ -449,28 +482,413 @@ function shown(value, labels) {
   return BigInt(value) > 0xffffffffn ? BigInt(value).toString(16).padStart(12, '0') : value;
 }
 
-function table() {
-  const body = $('live-devices');
-  body.replaceChildren();
-  for (const device of live.devices) {
-    const row = document.createElement('tr');
-    // A card is never heard by radio: it reaches the root through its host, so it is never greyed.
-    const heard = device.kind === 'root' ? 'root' : device.kind === 'guest' ? 'card, via its host' : device.heard === null ? 'not since boot' : `${Math.round(device.heard / 1000)} s ago`;
-    const online = device.kind === 'root' || device.kind === 'guest' || (device.heard !== null && device.heard < onlineMs);
-    const fieldNames = names(device);
-    const values = device.values.map((value, i) => {
-      const { name, labels: named } = fieldNames[i] ?? { name: 'value ' + i };
-      return `${name}=${shown(value, named)}`;
-    });
-    const cells = [device.id, className(device.class), device.kind, heard, String(device.admitted), values.join('  ') || '—'];
-    for (const text of cells) { const cell = document.createElement('td'); cell.textContent = text; row.append(cell); }
-    row.className = (online ? 'online' : 'offline') + (device.broken ? ' broken' : '');
-    if (device.broken) row.lastChild.textContent += '  · no longer replayed';
-    if (!placed().has(device.id)) {
-      row.draggable = true; row.title = 'Drag onto the playing field to place this device';
-      row.ondragstart = e => e.dataTransfer.setData('text/plain', device.id);
+/// Whether a value is a parameter: set before the game, or by the organizer, and not by play.
+function isParameter(device, i) {
+  const field = live.classes[device.class]?.fields[i];
+  return !!field && (field.scope === 'environment' || !!labels?.classes[device.class]?.params?.includes(field.code));
+}
+/// Whether all the devices of a class, where there are several, have the same value, so that it tells nothing of this one.
+function isCommon(device, i) {
+  const all = live.devices.filter(d => d.class === device.class);
+  return all.length > 1 && all.every(d => d.values[i] === device.values[i]);
+}
+
+/// What play has made of a device; `own`: only what tells it from the others of its class.
+function valuesOf(device, own) {
+  const fieldNames = names(device);
+  return device.values.map((value, i) => {
+    if (isParameter(device, i) || (own && isCommon(device, i))) return '';
+    const { name, labels } = fieldNames[i] ?? { name: t('valueN', { n: i }) };
+    return `${name}=${shown(value, labels)}`;
+  }).filter(Boolean).join('  ');
+}
+
+/// The devices hidden on the map.
+const hidden = new Set();
+const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+/// One set of icons, drawn alike (24 by 24, lines of one width).
+export const icons = {
+  list: svg('M4 6h16M4 12h16M4 18h16'), menu: svg('M5 4h14v16H5zM14 4v16'), close: svg('M6 6l12 12M18 6L6 18'), plus: svg('M12 5v14M5 12h14'), minus: svg('M5 12h14'), home: svg('M4 11l8-7 8 7M6 10v10h12V10'),
+  bell: svg('M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 22h4'), help: svg('M9 9a3 3 0 116 0c0 2-3 2.5-3 4.500M12 17.500v.5M12 2a10 10 0 100 20 10 10 0 000-20'), more: svg('M5 12h.1M12 12h.1M19 12h.1'), plug: svg('M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4'), tick: svg('M5 13l4 4L19 7'), ready: svg('M6 21V4h12l-3 4 3 4H6'), restart: svg('M6 5v14M19 5L9 12l10 7z'), upload: svg('M12 16V4M7 9l5-5 5 5M4 20h16'),
+  play: svg('M7 4l13 8-13 8z'), pause: svg('M8 5v14M16 5v14'), again: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), wrench: svg('M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z'), pen: svg('M4 20l1-5L16 4l4 4L9 19zM13 7l4 4'),
+  copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), save: svg('M12 4v12M7 11l5 5 5-5M4 20h16'), file: svg('M6 3h8l5 5v13H6zM14 3v5h5M12 18v-6M9.500 14.500L12 12l2.500 2.500'), tag: svg('M3 12V4h8l9 9-8 8zM7.500 8h.1'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'),
+  picture: svg('M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.1'), noPicture: svg('M3 5h18v14H3zM4 3l16 18'),
+  sun: svg('M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'), moon: svg('M20 14A8 8 0 1110 4a7 7 0 0010 10z'), half: svg('M12 3a9 9 0 100 18 9 9 0 000-18M12 3v18M12 7h7M12 11h9M12 15h8'),
+  blink: svg('M9 18h6M10 21h4M8 14a6 6 0 118 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'), eye: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'), shut: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM4 20L20 4'),
+};
+function element(tag, text, props = {}) { return Object.assign(document.createElement(tag), { textContent: text, ...props }); }
+
+/// The groups of the list that are folded, by name.
+const folded = new Set([':absent']), foldedHere = new Set();
+/// Whether rows keep their places: while the pointer is on the list, or somebody works in it, so that nothing moves away under their hand. It settles when
+/// they leave or press a filter. `order` is how the rows stood last.
+let still = false, order = { set: null, groups: [] };
+function settle() { if (still) { still = false; list(true); } }
+/// The Devices sidebar, also where devices are placed: the ones that need a look, then everyone by class, those not heard from lowest.
+/// `quietly`: not because of anything the organizer did; a drop-down they have opened is then left alone.
+function list(quietly = false) {
+  if (renaming) return;
+  if (quietly && (Date.now() - picking < 20000 || guestForm?.contains(document.activeElement))) return;
+  const body = $('live-devices'), held = document.activeElement?.dataset?.at, o = workspace.observed();
+  // What was last read stays, plainly marked, when the root is lost.
+  const set = workspace.preparing(), shown = devices(), here = shown.filter(d => d.kind === 'member'), lost = !!live && !o;
+  $('live-status').textContent = lost ? t('asItWas', { time: clock(live.read) }) : status.bad || current() ? (current() && Date.now() - live.read > 15000 ? t('readAt', { time: clock(live.read) }) + ' ' : '') + status.text() : '';
+  $('live-status').className = status.bad ? 'error' : 'hint';
+  if (set) {
+    $('live-status').textContent = !o && known() ? t('lastRead', { time: clock(new Date(roster.at)) }) : !o || !known() ? t(o && rosterRefused === o.run ? 'cannotLink' : 'needsGame') : t('dragHint');
+    $('live-status').className = 'hint';
+    showLinking(shown);
+  }
+  const groups = new Map(), low = d => heardLately(d) ? 0 : 1;
+  const late = d => !set && isNew(d) && heardLately(d), groupOf = d => d.broken ? ':broken' : late(d) ? ':new' : d.kind === 'waiting' ? ':waiting' : ['planned', 'known'].includes(d.kind) ? ':absent' : className(d.class), titles = { ':broken': t('needsLook'), ':waiting': t('waiting'), ':absent': t('notHereYet'), ':new': t('new') };
+  const rank = d => d.broken ? 0 : late(d) ? 0.5 : d.kind === 'waiting' ? 1 : ['planned', 'known'].includes(d.kind) ? 4 : d.kind === 'root' ? 3 : 2;
+  const left = new Map(shown.filter(found).map(d => [keyOf(d), d]));
+  // Where the rows stand still, each keeps its place, whatever its class is now; who is new goes to the end.
+  if (still && order.set === set) {
+    for (const [name, keys] of order.groups) {
+      const members = keys.map(key => left.get(key)).filter(Boolean);
+      for (const key of keys) left.delete(key);
+      if (members.length) groups.set(name, members);
     }
-    body.append(row);
+  }
+  const kept = groups.size > 0, coming = [...left.values()].filter(d => !set || !unlinked || classless(d));
+  if (kept) { if (coming.length) groups.set(':new', [...(groups.get(':new') ?? []), ...coming]); }
+  else for (const d of coming.sort((a, b) => rank(a) - rank(b) || groupOf(a).localeCompare(groupOf(b)) || low(a) - low(b))) {
+    if (!groups.has(groupOf(d))) groups.set(groupOf(d), []);
+    groups.get(groupOf(d)).push(d);
+  }
+  if (!kept) order = { set, groups: [...groups].map(([name, members]) => [name, members.map(keyOf)]) };
+  const down = $('devices').scrollTop;
+  body.replaceChildren();
+  // Of the cards in the setup and those the game on the root was made with, the ones that are not in both did not get through, or not yet.
+  const cards = set ? workspace.cards() ?? [] : [], sent = set && !renewing() && workspace.sentCards() || cards;
+  const inSetup = cards.map(text => [text, sent.includes(text) ? '' : 'notSent']), stillIn = sent.filter(text => !cards.includes(text)).map(text => [text, 'stillIn']);
+  $('devices').classList.toggle('renewing', renewing());
+  if (cards.length || stillIn.length || (set && guestForm)) {
+    body.append(element('li', `${t('guests')} · ${cards.length}`, { className: 'group guests' }), ...(guestForm ? [guestForm] : []), ...[...inSetup, ...stillIn].map(([text, unsent], at) => cardRow(text, at, cards, unsent)));
+  }
+  for (const [name, members] of groups) {
+    const open = !(set ? foldedHere : folded).has(name) || !!$('live-find').value.trim(), item = element('li', '', { className: 'group' });
+    const title = element('button', `${titles[name] ?? name} · ${members.length}`, { className: 'plain', onclick: () => { const all = set ? foldedHere : folded; if (!all.delete(name)) all.add(name); list(); } });
+    title.dataset.at = 'group ' + name; title.setAttribute('aria-expanded', open); item.append(title);
+    body.append(item, ...(open ? members.flatMap(device => { const guest = guestOf(device); return guest ? [listRow(device), guestRow(guest, set)] : [listRow(device)]; }) : []));
+  }
+  // Wanting to know how to join comes before there is anyone.
+  const typed = $('live-find').value.trim(), run = o && o.session !== '0000000000000000';
+  if (typed && !groups.size) body.append(element('li', t('nobodyMatches', { typed }), { className: 'empty' }));
+  else if (set && !shown.length) { if (known()) body.append(element('li', t('nobodyYetSetting'), { className: 'empty' })); }
+  else if (set && shown.length) { /* There are the setup's rows. */ }
+  else if (run && !current() && !status.bad) body.prepend(element('li', t('reading'), { className: 'empty' }));
+  else if (!here.length && o && !status.bad) body.prepend(element('li', t(run ? 'switchOn' : 'nobodyYet'), { className: 'empty', title: t('switchOnTitle') }));
+  if (set) { $('live-count').textContent = shown.filter(d => d.kind !== 'root').length; $('live-count').title = ''; }
+  else { const heard = here.filter(heardLately).length;
+  $('live-count').textContent = heard < here.length ? `${heard}/${here.length}` : here.length;
+  $('live-count').title = heard < here.length ? t('heardOf', { n: heard, all: here.length }) : t('allHeard'); }
+  $('add-guest').title = t(set && cardsLocked() ? cardsLocked() : 'addGuest'); $('add-guest').setAttribute('aria-disabled', !!cardsLocked());
+  if (held) heldAt(held)?.focus({ preventScroll: true });
+  $('devices').scrollTop = down;
+}
+/// A device's name in its row, its marker before it like a label; only that where it is the name.
+function nameCell(device) {
+  const marker = markerText(markerOf(device)), name = nameOf(device), item = element('strong', !marker ? name : name === marker ? '' : ' ' + name, { title: name });
+  if (marker) item.prepend(badge(markerOf(device)));
+  return item;
+}
+/// The card on a device's reader, as long as the root says so, under its row; one without a class is no less at home there, as it gets that as the
+/// game begins.
+const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (tet/docs/distribution.md).
+function guestOf(device) {
+  const guest = said(device.id)?.guest, age = guest ? guest.seen + Date.now() - roster.at : 0;
+  return guest && age < guestMs ? { ...guest, age } : null;
+}
+/// The card as a device: what the run says of it, by its id, or else what its host does.
+function cardOf(guest) { return current() && live.devices.find(d => d.id === guest.id) || { ...guest, kind: 'laid', heard: null, name: '', values: '', broken: false }; }
+/// What has a box of that key: a device of the list, or a card, which is in no list but under its host.
+function deviceOf(key) {
+  const guest = () => known()?.list.map(guestOf).find(guest => guest?.id === key);
+  return devices().find(d => keyOf(d) === key) ?? (current() && live.devices.find(d => d.id === key)) ?? (guest() && cardOf(guest()));
+}
+function guestRow(guest, set) {
+  const row = element('li', '', { className: 'guest' }), line = element(set ? 'div' : 'button', '', set ? {} : { className: 'plain pick' }), device = cardOf(guest);
+  line.append(badge({ ...guest, uid: guest.id }), element('span', set ? guest.class : nickOf(guest.id) || (device.class === '' ? '' : className(device.class))));
+  line.style.opacity = device.broken ? 1 : fade(Math.max(0, guest.age - guestEveryMs));
+  if (!set) {
+    line.append(element('small', [device.broken && t('needsLook'), valuesText(device, true)].filter(Boolean).join(' · ')));
+    line.dataset.at = 'pick ' + guest.id; line.setAttribute('aria-label', [nameOf(device), markerText({ ...guest, uid: guest.id })].join(', ')); line.onclick = () => { workspace.showMap(); openBox(guest.id, true); };
+    peek(line, guest.id); row.classList.toggle('broken', device.broken);
+  }
+  row.append(line); return row;
+}
+/// The guests the setup gives a class, each a card row: `uid=…`, or `colour=` and `marking=`, then the class and perhaps values.
+function cardRow(text, at, all, unsent) {
+  const words = text.trim().split(/\s+/), is = key => words.find(word => word.toLowerCase().startsWith(key + '='))?.slice(key.length + 1);
+  const rest = words.filter(word => !/^(uid|colour|marking)=/i.test(word)), row = element('li', '', { className: 'card' }), line = element('div', '', { className: 'set' });
+  const name = element('strong', ' ' + (rest[0] ?? '')), what = element('div', '', { className: 'pick' });
+  name.prepend(badge({ colour: is('colour'), marking: is('marking'), uid: is('uid') })); what.append(name, element('small', [rest.slice(1).join('  '), unsent && t(unsent)].filter(Boolean).join(' · ')));
+  if (unsent) { row.classList.add('unsent'); line.append(again(() => changeCards(workspace.cards()), 'card ' + at, cardsLocked())); }
+  const bin = rowIcon('close', t('guestRemove'), () => changeCards(all.filter((_, i) => i !== at)), 'guest ' + at), why = cardsLocked();
+  if (why) { bin.disabled = true; bin.dataset.locked = ''; bin.title = t(why); } else { bin.disabled = false; delete bin.dataset.locked; }
+  line.prepend(what); if (unsent !== 'stillIn') line.append(bin); row.append(line); return row;
+}
+/// What sends again what did not get through.
+function again(act, at, why = '', what = '') {
+  const item = rowIcon('again', t('sendAgain') + (what && ': ' + what), act, 'again ' + at);
+  if (why) { item.disabled = true; item.dataset.locked = ''; item.title = t(why); }
+  return item;
+}
+/// What this page could not tell the root of a device, its nickname or place, by those words; and the cards it tried, with those before. It is
+/// marked, to be sent again, and given up some time after the root was read without it.
+const unsent = new Map(), giveUpMs = 60000;
+let cardsTried = null;
+function settleUnsent() {
+  for (const [key, its] of unsent) {
+    const there = said(its.id) ?? {};
+    if (Object.entries(its.change).every(([name, value]) => (there[name] ?? '') === value) || Date.now() - (its.read ??= Date.now()) > giveUpMs) unsent.delete(key);
+  }
+  if (!cardsTried) return;
+  const same = (a, b) => a?.join('\n') === b?.join('\n'), { lines, former } = cardsTried, now = workspace.cards();
+  if (!same(now, lines) || same(now, workspace.sentCards())) cardsTried = null;
+  else if (Date.now() - (cardsTried.read ??= Date.now()) > giveUpMs) { cardsTried = null; workspace.putBackCards(former); }
+}
+const unsentOf = id => [...unsent].filter(([, its]) => its.id === id);
+/// Why guests cannot be added or removed now, if they cannot.
+function cardsLocked() { return !workspace.cards() ? 'needsGame' : workspace.observed() && (!known() || roster.started) ? 'guestsLocked' : ''; }
+/// Puts other guests in the setup, after a fresh look whether the game has started: it is loaded anew with them.
+async function changeCards(lines) {
+  if (workspace.observed() && (!await readRoster() || cardsLocked())) { workspace.notice(t('changedMeanwhile'), true); return false; }
+  const former = workspace.cards() ?? [];
+  if (workspace.observed()) renewed = Date.now();
+  const done = await workspace.saveCards(lines, workspace.observed() ? roster.started : undefined);
+  renewed = done && renewed ? Date.now() : 0;
+  cardsTried = done || former.join() === lines.join() ? null : { lines, former };
+  await poll(); list();
+  return done;
+}
+/// The row a guest is added in: its colour and marking, or its UID, and its class of those the game has for guests.
+let guestForm = null;
+function addGuest() {
+  const classes = (labels?.classes ?? []).filter(c => c.guest).map(c => c.name);
+  if (guestForm) { guestForm = null; list(); return; }
+  if (cardsLocked() || !classes.length) { workspace.notice(t(cardsLocked() || 'noGuests')); return; }
+  const form = element('form', '', { className: 'add' }), field = (name, props) => { const item = element('input', '', { name, title: t(name), placeholder: t(name), ...props }); item.setAttribute('aria-label', t(name)); return item; };
+  const numberField = (name, max) => {
+    const item = field(name, { inputMode: 'numeric', title: t('cardNumber', { name: t(name), max }) });
+    item.oninput = () => { item.setCustomValidity?.(/^\d*$/.test(item.value) && Number(item.value) <= max ? '' : t('cardNumber', { name: t(name), max })); item.reportValidity?.(); };
+    return item;
+  };
+  const colour = numberField('colour', 255), marking = numberField('marking', 65535), uid = field('cardId', { pattern: '[0-9A-Fa-f]{12}', maxLength: 12, spellcheck: false });
+  const choice = element('select', ''); choice.setAttribute('aria-label', t('guestClass')); choice.append(...classes.map(name => element('option', name, { value: name })));
+  choice.value = classes[0];
+  // It is told by its UID, or else by what its label says.
+  form.oninput = () => { colour.disabled = marking.disabled = !!uid.value; uid.disabled = !!(colour.value || marking.value); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const by = uid.value ? [`uid=${uid.value.toLowerCase()}`] : [colour.value && `colour=${colour.value}`, marking.value && `marking=${marking.value}`].filter(Boolean);
+    if (!by.length) { colour.focus(); return; }
+    const all = workspace.cards() ?? [], row = [...by, choice.value].join(' ');
+    guestForm = null;
+    await changeCards([...all, row]);
+  };
+  form.onkeydown = e => { if (e.key === 'Escape') { guestForm = null; list(); } };
+  form.append(colour, marking, uid, choice, element('button', '', { type: 'submit', className: 'icon', innerHTML: icons.plus, title: t('addGuest') }));
+  guestForm = element('li', ''); guestForm.append(form); list();
+  guestForm.scrollIntoView({ block: 'nearest' }); colour.focus();
+}
+function listRow(device) {
+  const set = workspace.preparing(), there = set && placed().has(device.id);
+  const key = keyOf(device), row = element('li', '', { className: classOf(device) }), line = element('div', '');
+  const pick = element('button', '', { className: 'plain pick', onclick: () => { workspace.showMap(); if (!set) openBox(key, true); else if (device.id) startPlacing(device); } });
+  pick.dataset.at = 'pick ' + key; pick.append(element('i', ''), nameCell(device), element('small', set ? [...unsentOf(device.id).map(([, { change }]) => t('notSent') + ': ' + (change.nickname ?? t('itsPlace'))), !nameOf(device).startsWith(typeOf(device)) && typeOf(device), there ? t('onMap') : device.id ? '' : t('notJoined')].filter(Boolean).join(' · ') : bare(device) ? device.kind === 'linked' ? t('joining') : device.values : valuesText(device, true)));
+  pick.title = set ? said(device.id)?.type ?? '' : [said(device.id)?.type, stateOf(device), valuesText(device)].filter(Boolean).join(' · ');
+  if (!set) peek(pick, key);
+  if (!set && !bare(device) && !heardLately(device)) pick.children[1].append(element('time', device.heard === null ? '–' : ago(device.heard)));
+  const plain = device.broken ? 1 : fade(heardAge(device));
+  pick.children[0].style.opacity = plain; pick.children[1].style.opacity = Math.max(plain, 0.7);  // The name stays readable.
+  if (isNew(device)) pick.children[1].append(element('em', t('new')));
+  if (set) {
+    if (device.id) { pick.draggable = true; pick.ondragstart = e => e.dataTransfer.setData('text/plain', device.id); }
+    // One row per device, for what is to be set of it (docs/organizer-menu.md#where-things-stand).
+    const its = linkableDevice(device), name = nameOf(device);
+    line.className = 'set'; row.append(line);
+    if (!its) { line.append(pick, ...unsentOf(device.id).map(([key, one]) => again(one.again, key, '', one.change.nickname ?? t('itsPlace'))), element('span', device.kind === 'planned' && !device.class ? '' : className(device.class))); return row; }
+    const tick = element('input', '', { type: 'checkbox', checked: ticked.has(device.id), title: t('tickOne', { name }), onchange: () => { still = true; if (!ticked.delete(device.id)) ticked.add(device.id); list(); } });
+    tick.dataset.at = 'tick ' + key; tick.setAttribute('aria-label', t('tickOne', { name }));
+    if (locked(its)) { tick.disabled = true; tick.dataset.locked = ''; tick.title = t(locked(its)); }
+    line.append(tick, pick, ...unsentOf(device.id).map(([key, one]) => again(one.again, key, '', one.change.nickname ?? t('itsPlace'))), blinker([device.id], t('blinkOne', { name })), rowIcon('pen', t('nicknameSetup'), () => nickname(device, pick), 'pen ' + key), classChoice(its, name));
+    return row;
+  }
+  const eye = element('button', '', { className: 'icon eye', title: t('showOnMap'), innerHTML: hidden.has(key) ? icons.shut : icons.eye, onclick: () => { if (!hidden.delete(key)) hidden.add(key); list(); draw(); } });
+  eye.dataset.at = 'eye ' + key; eye.setAttribute('aria-label', t('showOneOnMap', { name: nameOf(device) })); eye.setAttribute('aria-pressed', !hidden.has(key));
+  line.append(pick, ...(bare(device) ? [] : [eye])); row.append(line);
+  if (linkableDevice(device) && ['waiting', 'linked'].includes(device.kind)) line.append(blinker([device.id], t('blinkOne', { name: nameOf(device) })), classChoice(said(device.id), nameOf(device)));
+  return row;
+}
+
+/// Linking classes by hand (docs/organizer-menu.md#linking-classes): the devices ticked, whether only those without a class show, and when a
+/// drop-down was last opened.
+const ticked = new Set();
+let unlinked = false, picking = 0;
+/// What the root says of a device that can be given a class, if it is one.
+function linkableDevice(device) { return ['root', 'guest', 'planned'].includes(device.kind) || device.id === known()?.mac ? undefined : said(device.id); }
+const classless = device => !!linkableDevice(device) && !said(device.id).class;
+/// How many devices were heard that have no class, as the list last read says.
+export function withoutClass() { return devices().filter(d => d.kind === 'waiting' && heardLately(d)).length; }
+/// Why a device's class cannot change now, if it cannot.
+function locked(its) { return !workspace.observed() ? 'noRootNow' : its.state === 'joined' && roster.started ? 'classLocked' : ''; }
+/// Types and names come from the devices themselves: only text, whatever they are.
+function offered(its) { const all = known().classes; return Object.hasOwn(all, its.type) ? all[its.type] : []; }
+function heldAt(at) { return [...document.querySelectorAll('[data-at]')].find(item => item.dataset.at === at); }
+function rowIcon(icon, title, onclick, at) {
+  const item = element('button', '', { className: 'icon', title, innerHTML: icons[icon], onclick });
+  item.dataset.at = at; item.setAttribute('aria-label', title);
+  if (!workspace.observed()) { item.disabled = true; item.dataset.locked = ''; }
+  return item;
+}
+function blinker(ids, title) { return rowIcon('blink', title, () => workspace.command('blink', { devices: ids.slice(0, 64).join('_') }), 'blink ' + ids[0]); }
+function choices(select, classes) {
+  select.append(...[['', t('noClass')], ...classes.map(name => [name, name])].map(([value, text]) => element('option', text, { value })));
+  select.onpointerdown = select.onkeydown = () => { picking = Date.now(); };
+  select.onblur = () => { picking = 0; };
+}
+function classChoice(its, name) {
+  const choice = element('select', ''), classes = offered(its), why = locked(its);
+  choices(choice, classes.includes(its.class) || !its.class ? classes : [its.class, ...classes]);
+  choice.value = its.class; choice.dataset.at = 'class ' + its.id; choice.title = t(why || 'itsClass');
+  choice.setAttribute('aria-label', t('classOfOne', { name }));
+  if (why) { choice.disabled = true; choice.dataset.locked = ''; }
+  choice.onchange = () => linkTo([its.id], choice.value);
+  return choice;
+}
+function initLinking() {
+  $('add-guest').onclick = addGuest;
+  const area = $('devices');
+  area.onpointerenter = e => { if (e.pointerType === 'mouse') still = true; };
+  area.onpointerleave = e => { if (e.pointerType === 'mouse') { const key = peeked; peeked = ''; unpeek(key); settle(); } };
+  area.onkeydown = () => { still = true; };
+  area.onfocusout = e => { if (e.relatedTarget && !area.contains(e.relatedTarget)) settle(); };
+  globalThis.addEventListener?.('pointerdown', e => { if (!area.contains(e.target)) settle(); }, true);
+  $('only-all').onclick = () => { unlinked = still = false; list(); };
+  $('only-none').onclick = () => { unlinked = true; still = false; list(); };
+  $('tick-all').onchange = () => { const all = tickable(); if (all.every(d => ticked.has(d.id))) ticked.clear(); else for (const d of all) ticked.add(d.id); list(); };
+}
+/// The devices shown that can be ticked.
+function tickable() { return devices().filter(d => found(d) && linkableDevice(d) && !locked(said(d.id)) && (!unlinked || classless(d))); }
+/// The line over the list while setting up: what shows, and what is done to all that are ticked.
+function showLinking(shown) {
+  const all = tickable(), free = shown.filter(classless).length;
+  for (const id of ticked) if (!said(id) || locked(said(id))) ticked.delete(id);
+  $('linking').hidden = !shown.some(linkableDevice) && !known(); $('tick-all').checked = !!all.length && all.every(d => ticked.has(d.id)); $('tick-all').indeterminate = !!ticked.size && !$('tick-all').checked;
+  $('only-all').setAttribute('aria-pressed', !unlinked); $('only-none').setAttribute('aria-pressed', unlinked); $('only-none').textContent = t('noClass') + (free ? ` · ${free}` : '');
+  const ids = [...ticked];
+  // Its place is kept while nothing is ticked, so that ticking moves nothing.
+  $('give').hidden = false;
+  const choice = element('select', '', { id: 'give-class' });
+  const classes = [...new Set(ids.flatMap(id => offered(said(id))))];
+  choices(choice, classes);
+  for (const option of choice.children) {
+    const not = option.value ? ids.filter(id => !offered(said(id)).includes(option.value)) : [];
+    if (not.length) { option.disabled = true; option.textContent = t('notAll', { class: option.value, types: [...new Set(not.map(id => said(id).type || t('device')))].join(', ') }); }
+  }
+  if (!ids.length) { choice.disabled = true; choice.dataset.locked = ''; }
+  choice.prepend(element('option', ids.length ? t('giveClass', { n: ids.length }) : t('tickSome'), { value: ' ', disabled: true, selected: true }));
+  choice.value = ' '; choice.dataset.at = 'give'; choice.setAttribute('aria-label', t('giveClass', { n: ids.length })); choice.onchange = () => linkTo(ids, choice.value);
+  const blink = blinker(ids, t('blink'));
+  if (!ids.length) { blink.disabled = true; blink.dataset.locked = ''; }
+  $('give').replaceChildren(choice, blink);
+}
+/// Links a class to devices, or with '' none.
+function linkTo(ids, name) { return giveClasses(new Map(ids.map(id => [id, name]))); }
+/// Gives each device its class of `wanted`. The game is loaded anew where one of them has joined with another: nothing was played yet, or
+/// the root refuses. What was done can be undone before the start; those that did not get theirs are named and stay ticked.
+let owed = null;
+async function giveClasses(wanted, back = false) {
+  picking = 0; still = true;
+  const change = [...wanted].filter(([id, name]) => said(id) && said(id).class !== name), former = new Map(change.map(([id]) => [id, said(id).class]));
+  if (!change.length) { ticked.clear(); list(); return; }
+  const reload = change.some(([id]) => said(id).state === 'joined');
+  if (reload) { renewed = Date.now(); list(); workspace.notice(t('reloading')); }
+  let whole = true;
+  for (const name of new Set(change.map(([, name]) => name))) {
+    const ids = change.filter(([, its]) => its === name).map(([id]) => id);
+    for (let i = 0; whole && i < ids.length; i += 64) {
+      const some = ids.slice(i, i + 64), result = await workspace.link(name ? 'link' : 'unlink', { ...(name && { class: name }), devices: some.join('_') });
+      whole = !!result;
+      if (result) roster = { ...roster, session: result.observed.session, list: roster.list.map(d => some.includes(d.id) ? { ...d, class: name, state: name ? 'linked' : 'waiting' } : d) };
+    }
+  }
+  if (reload) renewed = whole ? Date.now() : 0;
+  // Whether the rest got it is known once the root says so, perhaps only when it is connected again.
+  if (!whole) owed = { wanted: new Map(change), former, why: workspace.said() };
+  ticked.clear(); list(); draw();
+  if (whole) saidGiven(change, former, back);
+  await poll();
+}
+function saidGiven(change, former, back) {
+  const names = [...new Set(change.map(([, name]) => name))], [id] = change[0];
+  const text = back ? t('putBack', { n: change.length }) : t(change.length > 1 ? 'given' : 'givenOne', { n: change.length, name: shortName(id), class: names[0] || t('noClass') });
+  workspace.notice(text, false, '', roster.started ? null : { name: t('undo'), act: () => giveClasses(former, true) });
+}
+/// Those that were to get a class and did not, now that the root says what everyone has.
+function settleOwed() {
+  const { wanted, former, why } = owed, change = [...wanted], missed = change.filter(([id, name]) => said(id)?.class !== name).map(([id]) => id), done = change.filter(([id]) => !missed.includes(id));
+  owed = null;
+  if (!missed.length) { saidGiven(change, former, false); return; }
+  for (const id of missed) ticked.add(id);
+  const names = missed.slice(0, 5).map(shortName).join(', ') + (missed.length > 5 ? ' +' + (missed.length - 5) : '');
+  workspace.notice(t('missedSome', { names }) + ' ' + why, true, '', done.length && !roster.started ? { name: t('undo'), act: () => giveClasses(new Map(done.map(([id]) => [id, former.get(id)])), true) } : null);
+}
+/// Says something of devices in the setup on the root: their places or nicknames. It shows at once, and no more if it cannot be said.
+async function tell(op, words, ids, change) {
+  if (!workspace.observed() || !known()) { workspace.notice(t('notOnRoot'), true); draw(); return false; }
+  const blank = { state: 'known', class: '', type: '', heard: null, name: '', map: '', x: 0, y: 0, nickname: '' }, before = new Map(roster.list.map(d => [d.id, d]));
+  const now = turn => { const have = new Set(roster.list.map(d => d.id)); roster = { ...roster, list: [...roster.list, ...ids.filter(id => !have.has(id)).map(id => ({ ...blank, id }))].map(d => ids.includes(d.id) ? turn(d) : d) }; renderMap(); };
+  now(d => ({ ...d, ...change }));
+  const key = `${op} ${ids[0]}`;
+  unsent.delete(key);
+  const done = await workspace.command(op, { devices: words });
+  if (!done && ids.length === 1) unsent.set(key, { id: ids[0], change, again: () => tell(op, words, ids, change) });
+  now(d => done ? { ...d, ...change } : before.get(d.id) ?? { ...d, ...blank });
+  if (done) keepRoster();
+  return !!done;
+}
+const hex = text => [...new TextEncoder().encode(text)].map(b => b.toString(16).padStart(2, '0')).join('') || '-';
+
+/// The game's own state of a device, or the values its setup gives it, by the names the names table has for them.
+function stateJson(device, parameters = false) {
+  if (bare(device)) return Object.fromEntries(device.values.split('  ').filter(Boolean).map(value => value.split('=')));
+  return named(device, device.values.map((value, i) => [i, value]).filter(([i]) => isParameter(device, i) === parameters));
+}
+/// What else is known of it, for the box's Details.
+function detailJson(device) {
+  if (bare(device)) return { address: device.id || null, name: device.name || said(device.id)?.name || undefined, type: device.type || undefined };
+  return { address: device.id, class: className(device.class), kind: device.kind,
+    heardSecondsAgo: device.heard === null ? null : Math.round(device.heard / 1000), records: device.admitted, broken: device.broken };
+}
+function named(device, values) {
+  const fields = names(device), readable = (value, labels) => labels?.has(value) ? `${labels.get(value)} (${value})` : Number.isSafeInteger(Number(value)) && BigInt(value) <= 0xffffffffn ? Number(value) : shown(value);
+  return Object.fromEntries(values.map(([i, value]) => [fields[i]?.name ?? t('valueN', { n: i }), readable(value, fields[i]?.labels)]));
+}
+
+/// The boxes open over the map: a floating title bar, and whatever `fill` puts under it. Nothing in a box knows of devices, so that
+/// a device's own render can fill one later (docs/organizer-menu.md#boxes). `pinned` ones stay until closed; a box opened by
+/// hovering goes when the pointer does. On a phone they stand side by side along the bottom (style.css).
+const boxes = new Map();
+function openBox(key, pinned) {
+  let box = boxes.get(key);
+  if (!box) {
+    const el = element('section', '', { className: pinned ? 'box pinned' : 'box' }), bar = element('header', ''), title = element('strong', ''), note = element('p', '', { className: 'advice' }), body = element('div', '');
+    const shut = element('button', '', { className: 'icon', innerHTML: icons.close, onclick: () => closeBox(key) });
+    const pen = element('button', '', { className: 'icon', innerHTML: icons.pen, hidden: true });
+    for (const [item, title, label] of [[shut, 'close', 'close'], [pen, 'nicknameTitle', 'nickname']]) { item.dataset.title = title; item.dataset.label = label; item.title = t(title); item.setAttribute('aria-label', t(label)); }
+    bar.append(title, pen, shut); el.append(bar, note, body);
+    box = { el, title, pen, note, body, shut, pinned, fresh: true };
+    boxes.set(key, box); $('boxes').append(el);
+    fillBox(key, box); moveBox(box, ...beside(key, el));
+    let from = null;
+    el.onpointerdown = () => raise(box);
+    bar.onpointerdown = e => { if (!e.target.closest('button,input')) { from = { x: e.clientX - box.x, y: e.clientY - box.y }; bar.setPointerCapture(e.pointerId); } };
+    bar.onpointermove = e => { if (from) moveBox(box, e.clientX - from.x, e.clientY - from.y); };
+    bar.onpointerup = bar.onpointercancel = () => { from = null; };
   }
   if (pinned && (!box.pinned || box.fresh)) { box.fresh = false; box.pinned = true; box.el.classList.add('pinned'); fillBox(key, box); moveBox(box, box.x, box.y); keepBoxes(); list(); draw(); }
   if (pinned) { raise(box); box.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
@@ -485,14 +903,22 @@ const boxesKey = 'bricks-boxes';
 function keepBoxes() { try { sessionStorage.setItem(boxesKey, JSON.stringify([...boxes].filter(([, box]) => box.pinned).map(([key]) => key))); } catch { /* not kept */ } }
 let closedKeys = [];
 function restoreBoxes() { try { closedKeys = JSON.parse(sessionStorage.getItem(boxesKey)) ?? []; } catch { /* none */ } }
+/// The device whose row the mouse is on: its box shows as long as it stays there, also as the rows are made anew.
+let peeked = '';
+function unpeek(key) { if (boxes.get(key)?.pinned === false) { boxes.get(key).el.remove(); boxes.delete(key); } }
+function peek(item, key) {
+  item.onpointerenter = e => { if (e.pointerType === 'mouse' && !workspace.busy()) { if (peeked !== key) unpeek(peeked); peeked = key; openBox(key, false); } };
+  item.onpointerleave = () => { if (peeked === key) peeked = ''; unpeek(key); };
+}
 /// Brings a box in front of the others.
 let front = 3;
 function raise(box) { box.el.style.zIndex = ++front; }
+const dotOf = key => [...document.querySelectorAll('.dot')].find(d => d.dataset.at === 'dot ' + key);
 /// Where a new box goes: beside its dot, else wherever it covers the least of the boxes already there and of the dot.
-function beside(key, el) {
-  const board = $('board').getBoundingClientRect(), dot = [...document.querySelectorAll('.dot')].find(d => d.dataset.at === 'dot ' + key)?.getBoundingClientRect();
+function beside(key, el, gap = 4) {
+  const board = $('board').getBoundingClientRect(), dot = dotOf(key)?.getBoundingClientRect();
   const w = el.offsetWidth, h = el.offsetHeight, wide = Math.max(0, board.width - w), high = Math.max(0, board.height - h);
-  const spots = dot ? [[dot.right - board.left + 4, dot.top - board.top], [dot.left - board.left - w - 4, dot.top - board.top]] : [];
+  const spots = dot ? [[dot.right - board.left + gap, dot.top - board.top], [dot.left - board.left - w - gap, dot.top - board.top]] : [];
   for (const y of [0.1, 0.5, 1]) for (const x of [0, 0.25, 0.5, 0.75, 1]) spots.push([x * wide, y * high]);
   const taken = [...boxes.values()].filter(box => box.el !== el && box.x !== undefined).map(box => [box.x, box.y, box.el.offsetWidth, box.el.offsetHeight]);
   if (dot) taken.push([dot.left - board.left, dot.top - board.top, dot.width, dot.height]);
@@ -500,41 +926,48 @@ function beside(key, el) {
   const inside = spots.map(([x, y]) => [Math.max(0, Math.min(x, wide)), Math.max(0, Math.min(y, high))]);
   return inside.reduce((best, spot) => shared(spot) < shared(best) ? spot : best);
 }
+/// Moves a box off its own dot, which walks or is panned under it; not while the mouse is on the box.
+function clearDots() {
+  for (const [key, box] of boxes) {
+    const dot = dotOf(key)?.getBoundingClientRect(), own = box.el.getBoundingClientRect();
+    if (dot && !box.el.matches(':hover') && dot.left < own.right && dot.right > own.left && dot.top < own.bottom && dot.bottom > own.top) moveBox(box, ...beside(key, box.el, 24));
+  }
+}
 function moveBox(box, x, y) {
   if (workspace.preparing()) return;
   const board = $('board');
   box.x = Math.max(0, Math.min(x, board.clientWidth - box.el.offsetWidth)); box.y = Math.max(0, Math.min(y, board.clientHeight - box.el.offsetHeight));
   box.el.style.left = box.x + 'px'; box.el.style.top = box.y + 'px';
 }
-/// What the root says a device's values should be, in a sentence, where they differ.
-function differs(device) {
-  const drift = Object.entries(device.drift ?? {});
-  return drift.length ? `${Object.entries(named(device, drift)).map(([name, value]) => t('shouldBe', { name, value })).join(', ')}` : '';
-}
 function fillBox(key, box) {
-  const device = devices().find(d => keyOf(d) === key), o = workspace.observed();
+  const device = deviceOf(key), o = workspace.observed();
   box.shut.hidden = !box.pinned; box.pen.hidden = !box.pinned || !device || device.kind === 'planned';
   if (!device) { box.note.textContent = t('gone'); return; }
   const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   const old = !bare(device) && live && (!o || Date.now() - live.read > 15000) ? t('asOf', { time: clock(live.read) }) + ' ' : '';
   set(box.title, nameOf(device)); box.pen.onclick = () => nickname(device, box.title);
-  set(box.note, old + (device.broken ? t('lostTrack') : differs(device)));
+  set(box.note, old + (device.broken ? t('lostTrack') : ''));
   if (!box.pre) {
-    box.pre = element('pre', ''); box.where = element('p', '', { className: 'hint' }); box.place = element('span', ''); box.more = element('details', ''); box.rest = element('pre', '');
-    const summary = element('summary', t('details')); summary.dataset.t = 'details'; box.more.append(summary, box.rest); box.where.append(box.place); box.more.ontoggle = () => moveBox(box, box.x, box.y);
-    box.body.append(box.pre, box.where, box.more);
+    box.pre = element('pre', ''); box.where = element('p', '', { className: 'hint' }); box.place = element('span', ''); box.more = element('details', ''); box.rest = element('pre', ''); box.parameters = element('details', ''); box.fixed = element('pre', '');
+    for (const [fold, text, inside] of [[box.parameters, 'parameters', box.fixed], [box.more, 'details', box.rest]]) {
+      const summary = element('summary', t(text)); summary.dataset.t = text; fold.append(summary, inside); fold.ontoggle = () => moveBox(box, box.x, box.y);
+    }
+    box.where.append(box.place); box.body.append(box.pre, box.where, box.parameters, box.more);
   }
   set(box.pre, JSON.stringify(stateJson(device), null, 1)); set(box.rest, JSON.stringify(detailJson(device), null, 1));
+  const parameters = bare(device) ? {} : stateJson(device, true);
+  set(box.fixed, JSON.stringify(parameters, null, 1)); box.parameters.hidden = !box.pinned || !Object.keys(parameters).length;
   box.more.hidden = !box.pinned;
   set(box.place, [heardLately(device) ? '' : stateOf(device), whereText(device)].filter(Boolean).join(' · '));
   box.where.hidden = !box.place.textContent;
   if (box.x !== undefined) moveBox(box, box.x, box.y);
 }
 
-/// The devices placed on the map shown: what the setup on the root says.
+const unsentPlace = id => unsent.get('place ' + id)?.change.map;
+/// The devices placed on the map shown: what the setup on the root says, and where this page could not yet tell it, which is marked.
 function placements() {
   const name = currentMap()?.name;
-  return name ? (known()?.list ?? []).filter(d => d.map === cut(name)).map(d => ({ device: d.id, x: d.x, y: d.y })) : [];
+  return name ? (known()?.list ?? []).filter(d => d.map === cut(name)).map(d => ({ device: d.id, x: d.x, y: d.y })).filter(d => !unsentPlace(d.device)).concat([...unsent.values()].filter(its => its.change.map === cut(name)).map(({ id, change }) => ({ device: id, x: change.x, y: change.y }))) : [];
 }
 
 /// Saves the shown map's picture, or creates a map of that `name`, and shows it.
@@ -689,7 +1122,7 @@ function initBoard() {
 function dotNames(devices) {
   const out = new Map(), ids = devices.map(d => d.id).filter(Boolean);
   for (const device of devices) {
-    const name = nickOf(device.id) || said(device.id)?.name || (bare(device) ? device.name : '');
+    const name = nickOf(device.id) || labelOf(device.id) || (bare(device) ? device.name : '');
     let n = 2;
     while (n < 12 && ids.some(id => id !== device.id && id.slice(-n) === device.id.slice(-n))) ++n;
     out.set(keyOf(device), name ? name.length > 8 ? [...name].slice(0, 7).join('') + '…' : name : device.id.slice(-n));
@@ -716,10 +1149,10 @@ let dragging = false;
 function dot(device, kind, name, age = heardAge(device)) {
   const key = keyOf(device), item = element('button', '', { className: `dot ${kind} ${classOf(device)}${isNew(device) ? ' new' : ''}${found(device) ? '' : ' dim'}` });
   item.dataset.at = 'dot ' + key;
-  if (!workspace.preparing() && !/ dim| broken| drift/.test(item.className)) item.style.opacity = fade(age);
+  if (!workspace.preparing() && !/ dim| broken/.test(item.className)) item.style.opacity = fade(age);
   item.setAttribute('aria-label', [nameOf(device), stateOf(device)].filter(Boolean).join(', '));
   item.append(element('span', name));
-  const show = () => { if (!dragging && !workspace.busy() && !workspace.preparing()) openBox(key, false); }, hide = () => { if (boxes.get(key)?.pinned === false) { boxes.get(key).el.remove(); boxes.delete(key); } };
+  const show = () => { if (!dragging && !workspace.busy() && !workspace.preparing()) openBox(key, false); }, hide = () => unpeek(key);
   item.onpointerenter = e => { if (e.pointerType === 'mouse') show(); };
   item.onpointerleave = hide; item.onblur = hide;
   item.onfocus = () => { if (item.matches(':focus-visible')) show(); };
@@ -788,7 +1221,7 @@ function draw(quietly = false) {
   const short = dotNames([...drawn.values()]);
   for (const p of list) {
     const device = drawn.get(p.device);
-    if (device) put(dot(device, 'static', short.get(p.device)), p.x / 100, p.y / 100);
+    if (device) put(dot(device, 'static' + (unsentPlace(p.device) ? ' unsent' : ''), short.get(p.device)), p.x / 100, p.y / 100);
   }
   // The rest sit in rings around the fixed device they last met; where that makes a crowd, eight of them do until it is asked for.
   const fixed = new Set(list.map(p => p.device)), around = new Map(), waiting = [], kept = new Map();
@@ -834,7 +1267,7 @@ function draw(quietly = false) {
   if (at.fitted && !at.stay && !allSeen()) home(); else nameDots();
   for (const key of [...boxes.keys()]) {
     const still = boxes.get(key);
-    if (!still.pinned && !heldAt('dot ' + key)?.matches(':hover,:focus-visible') && held !== 'dot ' + key) { still.el.remove(); boxes.delete(key); } else fillBox(key, still);
+    if (!still.pinned && peeked !== key && !heldAt('dot ' + key)?.matches(':hover,:focus-visible') && held !== 'dot ' + key) { still.el.remove(); boxes.delete(key); } else fillBox(key, still);
   }
   $('no-picture').hidden = !!currentMap()?.image;
   if (held) heldAt(held)?.focus();
@@ -893,8 +1326,12 @@ async function uploadImage() {
 /// decides the form, there is one per form (Intl.PluralRules). The names of games, classes and values are the games' own. The glossary
 /// is in docs/organizer-menu.md#languages.
 export const texts = { en: {
-  title: 'Tet · Organizer', loading: 'Loading…', close: 'Close', cancel: 'Cancel', details: 'Details', more: 'More', copy: 'Copy', export: 'Export', noneYet: 'None yet.',
+  title: 'Tet · Organizer', loading: 'Loading…', close: 'Close', cancel: 'Cancel', details: 'Details', parameters: 'Parameters', more: 'More', copy: 'Copy', export: 'Export',
   inOther: 'Česky', otherCode: 'CZ', themeAuto: 'Colours: as the device', themeLight: 'Colours: light', themeDark: 'Colours: dark',
+  sharedN: 'value {n}', eventN: 'event {n}', sharedValue: 'changes in play', warned: 'The game’s own check objects.',
+  conflicts: 'To decide', conflictsN: '{n} to decide', fixedN: 'Fixed · {n}', conflictFix: 'Put the game’s fix in its place', conflictLeave: 'Leave it as it is', conflictBack: 'Take the fix back', fix: 'Fix', keep: 'Keep', fixDoes: 'Fix: the game’s own remedy for “{event}” takes its place', fixTo: 'Fix: {values}', fixNothing: 'Fix: changes nothing now', allOf: 'All like this: {event} · {n}', fixedOf: 'Fixed: {what}.', keptOf: 'Kept: {what}.', willKeep: 'Stays as it is', setSince: 'It has been changed since, so it stays as it is.',
+  technical: 'Technical', notSent: 'not sent', stillIn: 'not taken out yet', sendAgain: 'Send it again', itsPlace: 'its place', cardNumber: '{name}: a number, 0 to {max}', atLeast: '{name}: needed at least {bound} then, is {now} now', atMost: '{name}: needed at most {bound} then, is {now} now', fixesItself: 'fixes itself soon', unneeded: 'no longer needed', earlier: '{ago} ago',
+  params: 'Game values', paramRange: '{min} to {max}', setValue: 'Set', valueSet: '{name}: {was} → {now}.',
   // The bar.
   devices: 'Devices', game: 'Game', map: 'Map', setUp: 'Set up', gameToPlay: 'Game to play', playsWithout: 'Game to play: plays without the last change to its setup', pauseToChoose: 'Pause the game to choose another',
   settingUp: 'Setting up', connectingNow: 'Connecting…', notConnected: 'Not connected', noGameYet: 'No game yet', stopped: 'Stopped', running: 'Running', paused: 'Paused', isReady: 'Ready',
@@ -919,14 +1356,14 @@ export const texts = { en: {
   // What went wrong.
   changedMeanwhile: 'The game changed meanwhile, so nothing was sent.', pauseFirst: 'A game is running. Pause it first.', tooManyRuns: 'This session already has 16 runs. Make the setup ready again.', noSuchGame: 'The root does not have the game “{name}”. Install it from its file.',
   outdated: 'This setup was changed elsewhere since you began. Yours is now a copy: press Save setup to keep it.', otherPage: 'Another page changed this just now. Try again.', failed: 'Operation failed', serviceSilent: 'The organizer’s service does not answer. See that it runs.', stillHere: 'What you typed is still here.', cannotOpen: 'Cannot open workspace: {error}',
-  packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', runNotSaved: 'The run is on the root but could not be saved here.', runNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details.',
+  packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', runNotSaved: 'The run is on the root but could not be saved here.', runNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details, Technical.',
   perhaps: 'The last command may or may not have worked, and was not repeated: look before trying again.', noAnswer: 'No answer from the service that talks to the root. See that it runs.', refused: 'The root refused: {why}.', unclear: 'The root did not answer clearly. Check its cable: it connects by itself.', unclearUsb: 'The root did not answer clearly. Check its cable, then press “USB root” in the app.',
   rootChanged: 'The root changed since the page last read it, so nothing was sent. Look before trying again.', noRoot: 'This service has no root. Plug the root in, stop the service, and start it again naming the root’s port, for example /dev/ttyACM0.', noRootUsb: 'No root is connected. Plug it in, then press “USB root” in the app.', noGameLoaded: 'No game is on the root yet. Press Make ready.',
   namesSize: 'A names file is at most 16 KiB.', pictureDetailed: 'The picture is too detailed to fit.', pictureUnread: 'Cannot read the picture: {error}', mapDeleted: 'Another page deleted this map.',
   lineDevices: 'Devices, line {n}: ', lineCards: 'Cards, line {n}: ', notCard: '“{word}” is not a card: start with uid=, colour= or marking=.', notDevice: '“{word}” is not a device: its address has 12 digits 0-9 and a-f, or write name= and its name.', needsClass: 'say what the card plays in the game, as in “{word} truck”.', notValue: '“{word}” is not a value: write key=number, after the class if there is one.', already: '“{word}” is already on line {n}.',
   // The devices.
-  find: 'Find', findTitle: 'Name, address or value', device: 'device', classN: 'class {n}', fieldN: 'field {n}', valueN: 'value {n}', should: '{value} (should {other})', shouldBe: '{name} should be {value}', notHereYet: 'Not here yet', nobodyMatches: 'Nobody matches “{typed}”.', nobodyYet: 'Nobody yet.', nobodyYetSetting: 'Nobody yet. Devices show here once they join.', reading: 'Reading…', switchOn: 'Switch a device on: it joins by itself.', switchOnTitle: 'Within radio reach of the root, or of a device that has joined. One that says “unassigned” has not been told what it plays.',
-  heardOf: '{n} of {all} heard from in the last minute', allHeard: 'All heard from in the last minute', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago', differs: 'Differs',
+  find: 'Find', findTitle: 'Name, address or value', device: 'device', classN: 'class {n}', fieldN: 'field {n}', valueN: 'value {n}', notHereYet: 'Not here yet', nobodyMatches: 'Nobody matches “{typed}”.', nobodyYet: 'Nobody yet.', nobodyYetSetting: 'Nobody yet. Devices show here once they join.', reading: 'Reading…', switchOn: 'Switch a device on: it joins by itself.', switchOnTitle: 'Within radio reach of the root, or of a device that has joined. One that says “unassigned” has not been told what it plays.',
+  heardOf: '{n} of {all} heard from in the last minute', allHeard: 'All heard from in the last minute', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago',
   stoppedBy: 'Stopped: {error}.', missed: { one: '{n} meeting missed: places may be wrong.', other: '{n} meetings missed: places may be wrong.' }, unnamed: 'Values have no names: add the names file.', readAt: 'Read {time}.', asItWas: 'As it was at {time}', asOf: 'As of {time}.', cannotWatch: 'This game cannot be watched.', cannotWatchWhy: 'Only a full root running the partial-root runtime keeps views of every device. A partial root keeps none, nor does a full root of a game under remoteReconciliation "always".',
   nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this run', gone: 'No longer in the game.', lostTrack: 'Lost track of it: restart it, or else replace it.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
   // The map.
@@ -936,14 +1373,18 @@ export const texts = { en: {
   newSetup: 'New setup', editSetup: 'Edit setup', saveSetup: 'Save setup', saveSetupTitle: 'Nothing is sent to devices', copyOf: '{name} (copy)', setupName: 'Setup name', setupNameAs: 'Saturday woodland game', gameName: 'Game name', gameNameAs: 'The game’s name on the root', gameValues: 'Game values', deviceRows: 'Devices with their own values', deviceRow: 'One device per line', cardRows: 'Cards with their own values', cardRow: 'Cards, one row per line',
   howTo: 'How to write them', howValues: 'Game values are optional key=value pairs (whole numbers) that every device and card reads.', howDevice: 'A device is its 12-digit address, or name= and the name it keeps (1 to 12 letters, digits, - or _); then, if it should not play the class it declares itself, the class; then key=value pairs. An address row wins over a name row. Up to 32 devices.', howCard: 'A card is uid= and 12 digits, or colour= and/or marking= from its label; then always what it plays, such as truck; then key=value pairs. The first matching row counts, uid= before the rest. Up to 32 rows.', howCheck: 'The root checks the setup against the game when the run is created.',
   picture: 'Background picture', removePicture: 'Remove the picture', newMap: 'New map', deleteMap: 'Delete this map', mapShared: 'The running game shows this map too.',
-  prepared: 'Prepared', underName: 'Under another name', setupToPlay: 'Setup to play', nameForIt: 'Name for it', nameForItAs: 'Morning round', readyAsIs: 'Takes the setup as it is now; later edits do not change it', runs: { one: '{n} run', other: '{n} runs' }, lacksChange: 'Without the last change', lacksChangeTitle: 'Made before the last change to its setup: it plays without it', planning: 'Planning number', planningTitle: 'A note for you (the draft seed). It is not sent to devices.', cards: 'Cards:',
+  gamesOf: { one: '{n} game', other: '{n} games' }, readyAgain: 'Make ready again', exportReady: 'Export as it was made ready', underName: 'Under another name', setupToPlay: 'Setup to play', nameForIt: 'Name for it', nameForItAs: 'Morning round', readyAsIs: 'Takes the setup as it is now; later edits do not change it', runs: { one: '{n} run', other: '{n} runs' }, lacksChange: 'Without the last change', lacksChangeTitle: 'Made before the last change to its setup: it plays without it', planning: 'Planning number', planningTitle: 'A note for you (the draft seed). It is not sent to devices.', cards: 'Cards:',
   // The details.
   root: 'Root', run: 'Run', liveView: 'Live view', sentSetup: 'Sent setup', keepRefreshing: 'Keep refreshing', refreshNow: 'Refresh now', linkRun: 'Link a run made elsewhere', linkRunTitle: 'For a run on the root that was not saved here: choose its game in the bar, read the run, then link it. Do not make it ready again.', readRun: 'Read the run', linkIt: 'Link to the session',
   notPreparedHere: 'A game that was not prepared here', gameOnRoot: 'the game on the root', noRunRead: 'No run read yet.', nothingSent: 'Nothing sent from this page yet.', storedSetup: 'Stored setup {id}', runIs: 'Run {run} of session {session}\nRoot {root}\nGame {game} · Setup {setup}', rootIs: 'Root {mac}\nSession {session}\nRun {run} · Sequence {seq}\n{state} · Error: {error}\nRead {time}', idle: 'Paused or idle', rootUnknown: 'Not known. Connect before sending anything.', liveIs: 'Root {mac} · Session {session} · Run {run} · {name} revision {n}, game {game}\nRead {time}',
   object: 'Object {id}', packageIs: 'Object {id} · {size} bytes\nRequires {root} root · {pausable}', pausable: 'Pausable', notPausable: 'Not pausable', cardClass: '{name} (card)', noAdapters: 'no device adapters',
   browserData: 'Browser workspace', serviceData: 'Service workspace', inBrowser: 'Stored in this browser. Clearing site data removes this workspace.', inService: 'Stored by the local service on disk.', toService: 'Use service storage →', toBrowser: 'Use browser storage →', dataRevision: 'Workspace revision {n}',
 }, cs: {
-  title: 'Tet · Organizátor', loading: 'Načítám…', close: 'Zavřít', cancel: 'Zrušit', details: 'Podrobnosti', more: 'Více', copy: 'Kopírovat', export: 'Exportovat', noneYet: 'Zatím nic.',
+  title: 'Tet · Organizátor', loading: 'Načítám…', close: 'Zavřít', cancel: 'Zrušit', details: 'Podrobnosti', parameters: 'Parametry', more: 'Více', copy: 'Kopírovat', export: 'Exportovat',
+  sharedN: 'hodnota {n}', eventN: 'událost {n}', sharedValue: 'mění se hrou', warned: 'Kontrola hry s tím nesouhlasí.',
+  conflicts: 'K rozhodnutí', conflictsN: 'K rozhodnutí: {n}', fixedN: 'Opraveno · {n}', conflictFix: 'Místo toho použít opravu ze hry', conflictLeave: 'Nechat to, jak to je', conflictBack: 'Vzít opravu zpět', fix: 'Opravit', keep: 'Nechat', fixDoes: 'Oprava: místo toho platí, co hra dělá, když „{event}“ neplatí', fixTo: 'Oprava: {values}', fixNothing: 'Oprava: teď nic nezmění', allOf: 'Všechna taková: {event} · {n}', fixedOf: 'Opraveno: {what}.', keptOf: 'Necháno: {what}.', willKeep: 'Zůstane, jak to je', setSince: 'Mezitím se to změnilo, tak to zůstává, jak to je.',
+  technical: 'Technické', notSent: 'neodesláno', stillIn: 'ještě není odebraná', sendAgain: 'Poslat znovu', itsPlace: 'místo', cardNumber: '{name}: číslo od 0 do {max}', atLeast: '{name}: bylo potřeba aspoň {bound}, teď je {now}', atMost: '{name}: smělo být nejvýš {bound}, teď je {now}', fixesItself: 'brzy se opraví samo', unneeded: 'už není potřeba', earlier: 'před {ago}',
+  params: 'Hodnoty hry', paramRange: '{min} až {max}', setValue: 'Nastavit', valueSet: '{name}: {was} → {now}.',
   inOther: 'English', otherCode: 'EN', themeAuto: 'Barvy: podle zařízení', themeLight: 'Barvy: světlé', themeDark: 'Barvy: tmavé',
   devices: 'Zařízení', game: 'Hra', map: 'Mapa', setUp: 'Příprava', gameToPlay: 'Vybraná hra', playsWithout: 'Vybraná hra: hraje se bez poslední změny přípravy', pauseToChoose: 'Jinou hru vyberete, až tuhle pozastavíte',
   settingUp: 'Příprava', connectingNow: 'Připojuji…', notConnected: 'Nepřipojeno', noGameYet: 'Zatím bez hry', stopped: 'Zastaveno', running: 'Běží', paused: 'Pauza', isReady: 'Připraveno',
@@ -964,13 +1405,13 @@ export const texts = { en: {
   lastRead: 'Nepřipojeno. Stav v {time}.', needsGame: 'Zařízení se ukážou, až bude hra připravená.', connectForGames: 'Připojte ústřednu, ať je vidět, jaké má hry.', gamesLater: 'Hry v ústředně se ukážou, až žádná nepoběží.', notOnRoot: 'Místa a jména jsou uložená u hry v ústředně. Nejdřív ji připojte a připravte hru.', cannotLink: 'Tahle ústředna neumí přidělovat druhy: má starý program.', nicknameSetup: 'Přezdívka', left: 'ještě {n}', nicknameSetupQ: 'Přezdívka pro {name}, ve všech kolech s touto přípravou. Prázdná přezdívku zruší.', olderSetup: 'V ústředně je novější verze této přípravy. Zkopírujte ji, uložte pod jiným názvem a připravte kopii.',
   changedMeanwhile: 'Hra se mezitím změnila, nic se neposlalo.', pauseFirst: 'Nějaká hra běží. Nejdřív ji pozastavte.', tooManyRuns: 'Tahle hra už měla 16 kol. Připravte ji znovu.', noSuchGame: 'V ústředně není hra „{name}“. Nahrajte ji ze souboru.',
   outdated: 'Tuhle přípravu mezitím někdo změnil jinde. Z vaší je teď kopie. Uložte ji, ať o ni nepřijdete.', otherPage: 'Právě to někdo změnil na jiné stránce. Zkuste to znovu.', failed: 'Nepovedlo se to', serviceSilent: 'Program organizátora neodpovídá. Podívejte se, jestli běží.', stillHere: 'Co jste napsali, tu zůstalo.', cannotOpen: 'Data nejdou otevřít: {error}',
-  packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', runNotSaved: 'Kolo je v ústředně, ale nepovedlo se ho tady uložit.', runNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a kolo propojte v Podrobnostech.',
+  packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', runNotSaved: 'Kolo je v ústředně, ale nepovedlo se ho tady uložit.', runNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a kolo propojte v Podrobnostech, Technické.',
   perhaps: 'Poslední příkaz možná prošel a možná ne. Znovu se neposlal: než to zkusíte, podívejte se.', noAnswer: 'Program, který mluví s ústřednou, neodpovídá. Podívejte se, jestli běží.', refused: 'Ústředna to odmítla: {why}.', unclear: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, připojí se sama.', unclearUsb: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, a v aplikaci stiskněte „USB root“.',
   rootChanged: 'V ústředně se mezitím něco změnilo, takže se nic neposlalo. Podívejte se, než to zkusíte znovu.', noRoot: 'Program nemá ústřednu. Zapojte ji, program ukončete a spusťte ho znovu s jejím portem, třeba /dev/ttyACM0.', noRootUsb: 'Ústředna není připojená. Zapojte ji a v aplikaci stiskněte „USB root“.', noGameLoaded: 'V ústředně ještě není hra. Připravte ji.',
   namesSize: 'Soubor s názvy má nejvýš 16 KiB.', pictureDetailed: 'Obrázek je moc podrobný, nevejde se.', pictureUnread: 'Obrázek nejde přečíst: {error}', mapDeleted: 'Tuhle mapu smazal někdo na jiné stránce.',
   lineDevices: 'Zařízení, řádek {n}: ', lineCards: 'Karty, řádek {n}: ', notCard: '„{word}“ není karta: začněte uid=, colour= nebo marking=.', notDevice: '„{word}“ není zařízení: adresa má 12 znaků 0-9 a a-f, nebo napište name= a jeho jméno.', needsClass: 'napište, co karta ve hře hraje, třeba „{word} truck“.', notValue: '„{word}“ není hodnota: pište klíč=číslo, až za druhem, pokud tam je.', already: '„{word}“ už je na řádku {n}.',
-  find: 'Hledat', findTitle: 'Jméno, adresa nebo hodnota', device: 'zařízení', classN: 'druh {n}', fieldN: 'údaj {n}', valueN: 'hodnota {n}', should: '{value} (má být {other})', shouldBe: '{name} má být {value}', notHereYet: 'Ještě tu nejsou', nobodyMatches: 'Nikdo neodpovídá „{typed}“.', nobodyYet: 'Zatím nikdo.', nobodyYetSetting: 'Zatím nikdo. Zařízení se tu objeví, až se připojí.', reading: 'Čtu…', switchOn: 'Zapněte zařízení, připojí se samo.', switchOnTitle: 'V dosahu ústředny nebo zařízení, které už je ve hře. Pokud hlásí „unassigned“, neví, co má hrát.',
-  heardOf: 'Za poslední minutu se ozvalo {n} z {all}', allHeard: 'Za poslední minutu se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}', differs: 'Nesedí',
+  find: 'Hledat', findTitle: 'Jméno, adresa nebo hodnota', device: 'zařízení', classN: 'druh {n}', fieldN: 'údaj {n}', valueN: 'hodnota {n}', notHereYet: 'Ještě tu nejsou', nobodyMatches: 'Nikdo neodpovídá „{typed}“.', nobodyYet: 'Zatím nikdo.', nobodyYetSetting: 'Zatím nikdo. Zařízení se tu objeví, až se připojí.', reading: 'Čtu…', switchOn: 'Zapněte zařízení, připojí se samo.', switchOnTitle: 'V dosahu ústředny nebo zařízení, které už je ve hře. Pokud hlásí „unassigned“, neví, co má hrát.',
+  heardOf: 'Za poslední minutu se ozvalo {n} z {all}', allHeard: 'Za poslední minutu se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}',
   stoppedBy: 'Zastaveno: {error}.', missed: { one: 'Chybí {n} setkání: místa nemusí sedět.', few: 'Chybí {n} setkání: místa nemusí sedět.', other: 'Chybí {n} setkání: místa nemusí sedět.' }, unnamed: 'Hodnoty nemají názvy: přidejte soubor s názvy.', readAt: 'Načteno {time}.', asItWas: 'Stav v {time}', asOf: 'Stav v {time}.', cannotWatch: 'Tahle hra se nedá sledovat.', cannotWatchWhy: 'Přehled o všech zařízeních má jen úplný root s partial-root runtime. Částečný root ho nemá, stejně jako úplný root u hry s remoteReconciliation "always".',
   nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro toto kolo', gone: 'Už není ve hře.', lostTrack: 'Nejde dál sledovat: restartujte ho, nebo ho vyměňte.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
   board: 'Mapa hřiště', zoomIn: 'Přiblížit', zoomOut: 'Oddálit', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',
@@ -978,7 +1419,7 @@ export const texts = { en: {
   newSetup: 'Nová příprava', editSetup: 'Upravit přípravu', saveSetup: 'Uložit přípravu', saveSetupTitle: 'Do zařízení se nic neposílá', copyOf: '{name} (kopie)', setupName: 'Název přípravy', setupNameAs: 'Sobotní hra v lese', gameName: 'Název hry', gameNameAs: 'Jak se hra jmenuje v ústředně', gameValues: 'Hodnoty hry', deviceRows: 'Zařízení s vlastními hodnotami', deviceRow: 'Jedno zařízení na řádek', cardRows: 'Karty s vlastními hodnotami', cardRow: 'Karty, jeden zápis na řádek',
   howTo: 'Jak se to píše', howValues: 'Hodnoty hry jsou nepovinné dvojice klíč=číslo (celá čísla), které čte každé zařízení a každá karta.', howDevice: 'Zařízení je jeho adresa o 12 znacích, nebo name= a jméno, které si drží (1 až 12 písmen, číslic, - nebo _). Pak druh, pokud nemá hrát ten, který hlásí samo. Pak dvojice klíč=číslo. Řádek s adresou má přednost před řádkem se jménem. Nejvýš 32 zařízení.', howCard: 'Karta je uid= a 12 znaků, nebo colour= a případně marking= ze štítku. Pak vždycky, co hraje, třeba truck. Pak dvojice klíč=číslo. Platí první řádek, který sedí, uid= před ostatními. Nejvýš 32 řádků.', howCheck: 'Jestli příprava sedí ke hře, ověří ústředna při zakládání kola.',
   picture: 'Obrázek pod mapu', removePicture: 'Odebrat obrázek', newMap: 'Nová mapa', deleteMap: 'Smazat tuto mapu', mapShared: 'Tuhle mapu ukazuje i běžící hra.',
-  prepared: 'Připravené hry', underName: 'Pod jiným názvem', setupToPlay: 'Příprava', nameForIt: 'Název', nameForItAs: 'Dopolední hra', readyAsIs: 'Vezme přípravu, jaká je teď; pozdější úpravy se neprojeví', runs: { one: '{n} kolo', few: '{n} kola', other: '{n} kol' }, lacksChange: 'Bez poslední změny', lacksChangeTitle: 'Vznikla před poslední změnou přípravy a hraje se bez ní', planning: 'Vaše číslo', planningTitle: 'Poznámka pro vás (seed). Do zařízení se neposílá.', cards: 'Karty:',
+  gamesOf: { one: '{n} hra', few: '{n} hry', other: '{n} her' }, readyAgain: 'Připravit znovu', exportReady: 'Exportovat, jak se připravila', underName: 'Pod jiným názvem', setupToPlay: 'Příprava', nameForIt: 'Název', nameForItAs: 'Dopolední hra', readyAsIs: 'Vezme přípravu, jaká je teď; pozdější úpravy se neprojeví', runs: { one: '{n} kolo', few: '{n} kola', other: '{n} kol' }, lacksChange: 'Bez poslední změny', lacksChangeTitle: 'Vznikla před poslední změnou přípravy a hraje se bez ní', planning: 'Vaše číslo', planningTitle: 'Poznámka pro vás (seed). Do zařízení se neposílá.', cards: 'Karty:',
   root: 'Ústředna', run: 'Kolo', liveView: 'Živý přehled', sentSetup: 'Odeslaná příprava', keepRefreshing: 'Průběžně obnovovat', refreshNow: 'Obnovit teď', linkRun: 'Propojit kolo založené jinde', linkRunTitle: 'Pro kolo v ústředně, které se tady neuložilo: nahoře vyberte jeho hru, načtěte kolo a propojte ho. Nepřipravujte ji znovu.', readRun: 'Načíst kolo', linkIt: 'Propojit s hrou',
   notPreparedHere: 'Hra, která nevznikla tady', gameOnRoot: 'hra v ústředně', noRunRead: 'Zatím se žádné nenačetlo.', nothingSent: 'Z této stránky se zatím nic neposlalo.', storedSetup: 'Uložená příprava {id}', runIs: 'Kolo {run} relace {session}\nÚstředna {root}\nHra {game} · Příprava {setup}', rootIs: 'Ústředna {mac}\nRelace {session}\nKolo {run} · Pořadí {seq}\n{state} · Chyba: {error}\nNačteno {time}', idle: 'Pauza nebo nečinná', rootUnknown: 'Neví se. Než něco pošlete, připojte ji.', liveIs: 'Ústředna {mac} · Relace {session} · Kolo {run} · {name} verze {n}, hra {game}\nNačteno {time}',
   object: 'Objekt {id}', packageIs: 'Objekt {id} · {size} bajtů\nPotřebuje root {root} · {pausable}', pausable: 'Jde pozastavit', notPausable: 'Nejde pozastavit', cardClass: '{name} (karta)', noAdapters: 'bez ovladačů zařízení',
@@ -993,7 +1434,7 @@ const refusals = { cs: [
   [/the game info needs setup key (\S+)$/, 'v hodnotách hry chybí $1'], [/the game info does not take setup key (\S+)$/, 'v hodnotách hry nemá být $1'],
   [/singleton class (\S+) must be played by the root$/, 'druh $1 smí hrát jen ústředna'], [/class (\S+) has no device adapter for (\S+)$/, 'druh $1 neumí hrát na zařízení $2'],
   [/class (\S+) is a guest class.*$/, 'druh $1 hrají karty, ne zařízení'], [/class (\S+) is no guest class$/, 'druh $1 nehrají karty'],
-  [/device (\w+) plays already: the game has started$/, 'zařízení $1 už hraje'], [/device (\w+) is not known$/, 'zařízení $1 nezná'], [/class (\S+) cannot be linked$/, 'druh $1 nejde přidělit'], [/^no session is loaded$/, 'není v ní žádná hra'],
+  [/device (\w+) plays already: the game has started$/, 'zařízení $1 už hraje'], [/device (\w+) is not known$/, 'zařízení $1 nezná'], [/class (\S+) cannot be linked$/, 'druh $1 nejde přidělit'], [/^(\S+) is from (\d+) through (\d+)$/, '$1 smí být $2 až $3'], [/^the game has no runtime param (\S+)$/, 'hra nemá hodnotu $1'], [/^the organizer made another change since$/, 'mezitím ji změnil někdo jiný'], [/^the run's timeline or the root's journal is full$/, 'na další změnu už v téhle hře není místo'], [/^no session is loaded$/, 'není v ní žádná hra'],
   [/^object is not in the library$/, 'nemá to uložené'], [/^library is full$/, 'úložiště je plné'], [/^library requires a restart after a storage failure$/, 'selhalo úložiště, restartujte ji'], [/^library changed; refresh catalog$/, 'seznam her se právě změnil, načtěte ho znovu'], [/^unknown command(;.*)?$/, 'tenhle příkaz nezná, má starší program'],
   [/^(unsupported Tet package|truncated Tet data|trailing bytes in Tet package|unknown object kind)$/, 'Tohle není soubor s hrou, nebo je poškozený'],
   [/^Pause the current run before .*$/, 'Nejdřív hru pozastavte'], [/^Invalid artifact size \(maximum 64 KiB\)$/, 'Soubor s hrou je moc velký'],

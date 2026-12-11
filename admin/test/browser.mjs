@@ -11,6 +11,8 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(url + '/?mode=' + mode + '#prepare');
     await page.locator('body[data-ready]').waitFor();
+    // The rest of what can be done with a row is behind its More.
+    const more = async (on, name, item) => { await on.locator('#setup-list').getByRole('button',{name:'More: '+name}).first().click(); await on.locator('.menu').getByRole('button',{name:item,exact:true}).click(); };
     await page.locator('#new-setup').click();
     await page.locator('#setup-form [name=name]').fill('Forest ' + mode);
     await page.locator('#setup-form [name=game]').fill('woodland-v1');
@@ -26,7 +28,7 @@ try {
     await page.getByRole('button',{name:'Save setup',exact:true}).click();
     await page.locator('#notice',{hasText:/^Saved/}).waitFor();
     const downloadPromise = page.waitForEvent('download');
-    await page.locator('#setup-list').getByRole('button',{name:'Export',exact:true}).click();
+    await more(page,'Forest','Export');
     const download = await downloadPromise;
     const exported = await readFile(await download.path());
     // A setup is 'S' then its u16 little-endian length-prefixed name; objects carry no format version byte.
@@ -35,18 +37,18 @@ try {
     assert.equal(exported.subarray(3, 3 + name.length).toString(), name);
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     assert.match(await page.locator('#setup-list').innerText(),/Forest/);
-    await page.locator('#named > summary').click();
+    await more(page,'Forest','Under another name');
     await page.locator('#session-form [name=name]').fill('Morning round');
-    await page.locator('#session-form button').click();
+    await page.locator('#session-form [type=submit]').click();
     await page.locator('#notice', {hasText:/^Prepared/}).waitFor();
-    assert.match(await page.locator('#session-list').innerText(),/Morning round/);
-    await page.locator('#setup-list').getByRole('button',{name:'Edit setup',exact:true}).first().click();
+    assert.match(await page.locator('#setup-list').innerText(),/Morning round/);
+    await more(page,'','Edit setup');
     await page.locator('#setup-form [name=name]').fill('Edited setup');
     await page.getByRole('button',{name:'Save setup',exact:true}).click();
     await page.locator('#notice',{hasText:/^Saved/}).waitFor();
-    assert.match(await page.locator('#session-list').innerText(),/Forest/);
+    assert.match(await page.locator('#setup-list').innerText(),/Edited setup[^]*Morning round\s+Without the last change/);
     const frozenPromise = page.waitForEvent('download');
-    await page.locator('#session-list').getByRole('button',{name:'Export',exact:true}).click();
+    await more(page,'','Export as it was made ready');
     const frozenDownload = await frozenPromise;
     assert.deepEqual(await readFile(await frozenDownload.path()), exported);
 
@@ -54,7 +56,7 @@ try {
     const late = await context.newPage(); late.on('dialog', d => d.accept());
     await late.goto(url + '/?mode=' + mode + '#prepare');
     await late.locator('body[data-ready]').waitFor();
-    await late.locator('#setup-list').getByRole('button',{name:'Edit setup',exact:true}).first().click();
+    await more(late,'','Edit setup');
     await late.locator('#setup-form [name=name]').fill('Late edit');
     await page.locator('#setup-form [name=name]').fill('Elsewhere');
     await page.getByRole('button',{name:'Save setup',exact:true}).click();

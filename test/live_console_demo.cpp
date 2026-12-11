@@ -1,11 +1,12 @@
 // A full root's console on a pseudo-terminal, for trying the organizer's live view (admin/docs/live-view.md) without
 // boards: the full-charging example runs through Node over the Schwi radio in real time, a base root, two chargers and
-// two packs, and the packs keep walking from one charger to the other. The root's console answers `status`, the
+// two packs, and the packs keep walking from one charger to the other. Or raid-boss does, a boss root, two altars and two
+// shrines, with conflicts to decide from when the shrines were out of reach (`conflict`). The root's console answers `status`, the
 // library's read-only queries (`games`, `read`), the views' (`device`, `fields`, `encounters`), linking's (`devices`,
-// `link`, `unlink`, `blink`), an upload's (`drop`, `data`, `put`, `has`), `create`, `load` and `start`/`pause`, as the
+// `link`, `unlink`, `blink`), shared values' (`share`, `conflicts`), an upload's (`drop`, `data`, `put`, `has`), `create`, `load` and `start`/`pause`, as the
 // firmware does, so the admin service can open the printed terminal as its root serial path.
 //
-//   live_console_demo <bayou-js-dir> [link]
+//   live_console_demo <bayou-js-dir> [link] [raid-boss]
 //
 // prints the terminal's path (and links `link` to it) and runs until interrupted; when the admin disconnects it offers a
 // new terminal, as the admin makes its terminal exclusive. Not a test: nothing is checked.
@@ -14,6 +15,7 @@
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
 #include "bricks/tet/console_views.hpp"
+#include "../devices/common/corrections_console.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -41,7 +43,8 @@ using namespace tet::test;
 
 enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
 
-constexpr std::array<const char*, Count> classes{"base", "charger", "charger", "pack", "pack"};
+/// Whether it is raid-boss: its altars stand where the chargers do, its shrines where the packs.
+bool raid = false;
 std::filesystem::path archive;
 
 constexpr std::uint64_t mac(std::size_t index) {
@@ -119,7 +122,9 @@ struct Field {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable {
                 const auto i = index++;
-                return State{.resident = std::make_unique<Resident>(i, classes[i])};
+                constexpr std::array charging{"base", "charger", "charger", "pack", "pack"};
+                constexpr std::array raiding{"boss", "altar", "altar", "shrine", "shrine"};
+                return State{.resident = std::make_unique<Resident>(i, raid ? raiding[i] : charging[i])};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -140,8 +145,11 @@ struct Field {
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(game);
 
-        setup = node(Root).library().put(
-            tet::encode(tet::Setup{.name = "live demo", .revision = 1, .game = index.name}));
+        tet::Setup plan{.name = "live demo", .revision = 1, .game = index.name};
+        for (const auto& key : index.keys)
+            plan.info.push_back({.key = key.key, .value = 100});
+
+        setup = node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -220,6 +228,9 @@ std::string answer(Field& field, std::vector<std::uint8_t>& upload, const std::s
 
         // What may send does so in the simulation, through which a refusal does not pass.
         std::optional<std::string> reply, refusal;
+        char* text = nullptr;
+        std::size_t size = 0;
+        auto* const console = std::exchange(stdout, open_memstream(&text, &size)); // What it prints before its answer.
         field.act(Root, [&](tet::test::Node& n, std::uint64_t at) {
             try {
                 if (verb == "create") {
@@ -230,24 +241,70 @@ std::string answer(Field& field, std::vector<std::uint8_t>& upload, const std::s
                 } else if (verb == "start" || verb == "pause") {
                     verb == "start" ? n.start(at) : n.pause(at);
                     reply = done(0);
+                } else if (verb == "share" || verb == "conflicts") {
+                    tet::Words in(hex);
+                    reply = done(verb == "share" ? corrections_console::share(n, in, at)
+                                                 : corrections_console::conflicts(n, in, at));
                 } else {
                     reply = tet::linking_command(n, line, at);
 
                     if (!reply)
                         reply = tet::params_command(n, line, at);
                 }
-            } catch (const std::runtime_error& error) {
+            } catch (const std::exception& error) {
                 refusal = error.what();
             }
         });
+        std::fclose(std::exchange(stdout, console));
+        const std::string lines = text;
+        std::free(text);
 
         if (!reply)
             throw std::runtime_error(refusal.value_or("unknown command"));
 
-        return *reply;
+        return lines + *reply;
     } catch (const std::exception& error) {
         return "TET ERROR " + verb + ": " + error.what();
     }
+}
+
+/**
+ * Two conflicts to decide, over the boss's hit points. The first shrine is out of reach while the organizer heals the
+ * boss, and nurses and mends what is no longer badly hurt. The second is while the boss is killed and the organizer revives
+ * it, but had healed it before.
+ */
+void conflict(Field& field) {
+    const auto hp = [&] { return field.node(Root).partial()->root()->order()->values()[0].value; };
+    const auto share = [&](int amount) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Add, 0, amount}}, local);
+        });
+        field.pass(3000ms);
+    };
+    const auto press = [&](std::size_t i, const char* event) {
+        field.act(i, [&](tet::test::Node& n, std::uint64_t local) { require(n.input(event, local), event); });
+        field.pass(1000ms);
+    };
+    // Long enough that what settles itself has.
+    const auto away = [&](std::size_t i, auto&& meanwhile) {
+        const auto home = field.sim.position(field.nodes[i]);
+        field.sim.set_position(field.nodes[i], {1000, 1000});
+        meanwhile();
+        field.sim.set_position(field.nodes[i], home);
+        field.pass(120'000ms);
+    };
+
+    share(-920);
+    away(Pat, [&] {
+        share(+500);
+        press(Pat, "nurse");
+        press(Pat, "mend");
+    });
+    away(Quin, [&] {
+        press(Quin, "heal");
+        share(-hp());
+        press(Root, "revive");
+    });
 }
 
 /// Where the packs are at `seconds` into the walk: each a minute's round, Pat at charger A then B, Quin the other way.
@@ -291,18 +348,19 @@ int open_terminal(const std::string& link) {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2 || argc == 3, "usage: live_console_demo <bayou-js-dir> [link]");
+    require(argc >= 2 && argc <= 4, "usage: live_console_demo <bayou-js-dir> [link] [raid-boss]");
     char pattern[] = "/tmp/tet-live-demo-XXXXXX";
     const char* directory = mkdtemp(pattern);
     require(directory != nullptr, "a temporary archive directory");
     archive = std::filesystem::path(directory) / "root";
 
-    const std::string link = argc == 3 ? argv[2] : "";
+    const std::string link = argc > 2 ? argv[2] : "";
+    raid = argc == 4 && std::string(argv[3]) == "raid-boss";
     int terminal = open_terminal(link);
     std::vector<std::uint8_t> upload;
-    Field field(read_package(argv[1], "full-charging"));
+    Field field(read_package(argv[1], raid ? "raid-boss" : "full-charging"));
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
-    field.pass(3000ms);
+    field.pass(raid ? 6000ms : 3000ms);
     for (const auto i : {Pat, Quin}) {
         field.node(i).hardware().set("button", 0);
         field.node(i).hardware().set("battery", 80);
@@ -310,12 +368,17 @@ int main(int argc, char** argv) {
 
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
 
+    if (raid) {
+        field.pass(3000ms);
+        conflict(field);
+    }
+
     const auto start = std::chrono::steady_clock::now();
     std::string pending;
     bool connected = false;
     for (;;) {
         const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        for (const auto pack : {Pat, Quin})
+        for (const auto pack : raid ? std::vector<std::size_t>{} : std::vector<std::size_t>{Pat, Quin})
             field.sim.set_position(field.nodes[pack], walk(pack, elapsed));
 
         field.pass(100ms);

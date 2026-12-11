@@ -14,6 +14,10 @@ class SerialRootConsole final : public RootConsole {
         return stream_.exchange(command);
     }
 
+    std::string listing(std::string_view command, std::vector<std::string>& lines) override {
+        return stream_.listing(command, lines);
+    }
+
     void resync() override {
         stream_.resync();
     }
