@@ -359,9 +359,9 @@ test("the frame budget is the firmware's datagram", async () => {
   const codec = await read("include/bricks/tet/codec.hpp");
   assert.equal(Number(/max_datagram_bytes = (\d+);/.exec(codec)?.[1]), partialFrames.datagramBytes);
   assert.match(codec, /link_datagram_bytes = max_datagram_bytes;/);
-  // The firmware asserts that its Flood over ESP-NOW carries exactly this.
+  // The firmware asserts that disnet's mesh over ESP-NOW carries exactly this.
   assert.match(await read("devices/semaphore/main/main.cpp"),
-    /static_assert\(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes\);/);
+    /static_assert\(bricks::disnet::mesh::payload_bytes == bricks::tet::bayou::max_datagram_bytes\);/);
   // The fixed bytes per frame are the C++ frames' (each also a static_assert there).
   const frames = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/partial/frames.hpp", import.meta.url)), "utf8");
   const constant = (name: string) => Number(new RegExp(`${name} = (\\d+);`).exec(frames)?.[1]);
