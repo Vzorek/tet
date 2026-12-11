@@ -21,7 +21,7 @@ const fullCharging = join(here, "../../games/full-charging");
 
 /** A game of a charger and a player around `body`, which may use `charger`, `player` and every authoring name. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, deviceClass, local, neighborhood, environment, event, observe, absent, all, sequence, seconds, guards, match, physical } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, deviceClass, local, neighborhood, environment, event, observe, absent, all, sequence, seconds, guards, match, physical, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const charger = deviceClass({ name: "charger", state: {
   open: neighborhood.number({ min: 0, max: 1 }, 1),
   level: neighborhood.number({ min: 0, max: 100 }, 10),
@@ -223,8 +223,7 @@ charger.onLeave(card, self => self.state.level.set(card.state.level));`)
   assert.deepEqual((await radio(`player.onLeave(charger.far.where(charger.state.open.atLeast(1)),
   (self, open) => self.state.seen.set(open.id));`)).errors, [], "a where on onLeave");
   // Nor does it trade with the neighbor that left: a transaction's start there is refused as a read.
-  const traded = await read(game(`import { transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-player.onLeave(charger, () => transaction({ onPart: "loss" }).move(player.state.charge, charger.state.secret, 1));`, `, root: "partial"`));
+  const traded = await read(game(`player.onLeave(charger, () => transaction({ onPart: "loss" }).move(player.state.charge, charger.state.secret, 1));`, `, root: "partial"`));
   assert.deepEqual([traded.errors, traded.code],
     [["onLeave sees only the neighbor's id: start a transaction with it in onEnter."], 1018], "a start in onLeave");
 });
@@ -292,14 +291,45 @@ charger.onEnter(card, self => self.state.open.set(1));`), /both bind each other/
   assert.deepEqual(await errors(`charger.onEnter(card, self => self.state.open.set(1));
 charger.onLeave(card, self => self.state.open.set(0));`), "");
   // A guest's event reads its host's neighborhood values, but a visit binds the host: no where.
-  assert.deepEqual(await errors(`const host = charger.far;
+  assert.deepEqual(await errors(`const host = charger.touch;
 card.on("came", card.state.n.set(host.state.open)).precondition(host);`), "");
   assert.match(await errors(`const host = charger.far.where(charger.state.open.atLeast(1));
 card.on("came", card.state.n.set(1)).precondition(host);`), /binding has no where/);
   assert.match(await errors(`const p = player.far;
 card.on("came", card.state.n.set(1)).precondition(p);`), /it binds only its host/);
-  assert.match(await errors(`const c = card.far;
-player.on("c", player.state.charge.add(1)).precondition(c);`), /a guest class is bound only by its host's onEnter/);
+  for (const rule of [`player.on("c", player.state.charge.add(1)).precondition(card.far);`,
+    `player.every(seconds(1), player.state.charge.set(0)).precondition(card.touch.count().atLeast(1));`]) {
+    assert.match(await errors(rule), /Only its hosts read guest class "card": "player" has no onEnter with it/);
+  }
+});
+
+test("a host's rules read a guest it holds as any neighbor, which makes neither use the radio", async () => {
+  const held = (body: string, options = "") => read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
+  n: neighborhood.number({ min: 2, max: 9 }, 2), secret: local.number({ min: 0, max: 9 }, 0) } });
+${body}`, options).replace("classes: [charger, player]", "classes: [card, charger, player]"));
+  for (const meet of ["card.onEnter(charger, () => []);", "charger.onEnter(card, self => self.state.secret.set(card.near.count()));"]) {
+    const { games, errors } = await held(`${meet}
+charger.on("read", charger.state.secret.set(card.touch.state.n));
+charger.on("where", charger.state.secret.add(1)).precondition(card.near.where(card.state.n.atLeast(3)));
+charger.on("none", charger.state.secret.set(0)).precondition(absent(card.far));
+charger.on("max", charger.state.secret.set(card.far.max(card.state.n)));
+charger.every(seconds(1), charger.state.secret.add(1)).precondition(card.near);
+charger.every(seconds(2), charger.state.level.set(card.near.sum(card.state.n)));`);
+    assert.deepEqual(errors, []);
+    const charger = games!.find(item => item.classInfo?.name === "charger")!;
+    const read = charger.operations.find(item => item.name === "read")!;
+    assert.deepEqual(read.captures!.map(item => [item.name, item.observe?.kind, item.min]), [["id", "neighbor", 0], ["state.n", "neighborValue", 2]]);
+    for (const item of neighborhoodPlan(games!, () => true).classes) assert.deepEqual(item, { listens: [] });
+  }
+
+  // Nothing writes the card outside its visit, and what it does not show is not read.
+  const enter = "charger.onEnter(card, self => self.state.open.set(1));\n";
+  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "loss" })
+  .move(card.state.secret, charger.state.secret, 1)).precondition(card.near);`)).errors.join(), /A guest changes only in its visit/);
+  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "loss" })
+  .request(charger.state.secret.add(1))).precondition(card.near);`)).errors.join(), /A guest changes only in its visit/);
+  assert.match((await held(`${enter}charger.on("peek", charger.state.secret.set(card.near.state.secret));`)).errors.join(),
+    /'secret' does not exist/);
 });
 
 test("the build advertises a neighborhood field only where it is read: over the radio, to guests only, or nowhere", async () => {

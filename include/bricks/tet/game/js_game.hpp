@@ -2749,8 +2749,9 @@ class JsGame final {
         case Observation::NeighborhoodMax:
         case Observation::NeighborhoodSum:
         case Observation::NeighborhoodCount:
-            return std::min<std::uint64_t>(reads.neighborhood(observation.kind, observation.code, query(observation)),
-                                           descriptor.max);
+            // With nobody, a max is the field's minimum.
+            return std::clamp<std::uint64_t>(reads.neighborhood(observation.kind, observation.code, query(observation)),
+                                             descriptor.min, descriptor.max);
         case Observation::Neighbor:
             return reads.neighbor(query(observation));
         case Observation::NeighborValue: {

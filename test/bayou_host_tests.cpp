@@ -109,7 +109,7 @@ std::uint32_t at(const bayou::SessionGame::State& state, std::uint16_t offset, s
 
 /// Where the box's fields are in its state, in name order.
 struct Box {
-    static constexpr std::size_t docked = 0, follows = 1, laden = 2, seen = 3, undocked = 5, wares = 6;
+    static constexpr std::size_t docked = 0, follows = 1, laden = 2, seen = 3, served = 4, undocked = 5, wares = 6;
 };
 
 constexpr std::uint64_t root_mac = 11, a_mac = 22, b_mac = 33;
@@ -1513,6 +1513,90 @@ void unheard_pause_under_always(Field& field) {
     field.run(field._now + 100);
 }
 
+/**
+ * A truck held at A is a neighbor of A alone to A's other rules, from its visit until it is taken away: `count` counts
+ * it, `weigh` binds it once it is laden, and `empty` holds without one. One refused, or whose write failed, is none.
+ * The root's view of A and A's replay match without it. `served` is the box's field of that name.
+ */
+template <class Served> void held_truck(Field& field, Served&& served) {
+    auto& a = field.a();
+    auto& reader = a.hardware();
+    const auto counts = [&](tet::test::Node& host) {
+        require(host.input("count", field._now));
+        return served(host);
+    };
+    const auto none = [&] { return !a.input("weigh", field._now) && a.input("empty", field._now) && counts(a) == 0; };
+    FakeCard card(2100);
+    field.run(field._now + 1000);
+    require(none());
+
+    reader._guest = tet::GuestType::Card;
+    require(none());
+    require(field.visit(a, card, "visit").outcome == Outcome::Committed);
+    require(counts(a) == 1 && counts(field.b()) == 0);
+    require(!a.input("weigh", field._now) && !a.input("empty", field._now)); // Not laden.
+
+    field.visit(a, card, "load");
+    auto visit = field.visit(a, card, "load");
+    field.run(field._now + 60'000);
+    require(counts(a) == 1 && a.input("weigh", field._now));
+    require(visit.slot.state[Truck::cargo] >= 2 && served(a) == visit.slot.state[Truck::cargo]);
+
+    // Nothing happens, but it is there.
+    field.visit(a, card, "nothing");
+    require(counts(a) == 1);
+
+    reader._guest.reset(); // Before the next poll.
+    require(none());
+
+    // Taken away, or put there, in a pause.
+    const auto pause = [&](auto change) {
+        field.root().device().pause(field._now);
+        field.run(field._now + 2000);
+        change();
+        field.run(field._now + 1000);
+        field.root().start(field._now);
+        field.run(field._now + 2000);
+    };
+    reader._guest = tet::GuestType::Card;
+    field.visit(a, card, "visit");
+    pause([&] { reader._guest.reset(); });
+    require(none());
+    pause([&] {
+        reader._guest = tet::GuestType::Card;
+        require(field.visit(a, card, "visit").outcome == Outcome::NoEvent);
+    });
+    require(counts(a) == 1);
+
+    // A card refused, and one taken away as it is written.
+    FakeCard locked(2101);
+    locked._uid[0] = 0x05;
+    require(field.visit(a, locked, "visit").outcome == Outcome::Rejected && none());
+    require(field.visit(a, card, "visit").outcome == Outcome::Committed && counts(a) == 1);
+    card.leave_after(0, FakeCard::Leave::Before);
+    require(field.visit(a, card, "visit").outcome == Outcome::NotCommitted && none());
+
+    reader._guest.reset();
+    field.run(field._now + 100);
+}
+
+/// A box with at least 100 served adds its held truck's cargo to them each second, until it is taken away.
+void ticks_by_a_held_truck(Field& field) {
+    const auto served = [&] { return box(field.a(), 0); };
+    FakeCard card(2102);
+    field.run(field._now + 1000);
+    require(field.a().input("empty", field._now) && served() == 100);
+    field.a().hardware()._guest = tet::GuestType::Card;
+    require(field.visit(field.a(), card, "load").slot.state[Truck::cargo] == 2);
+    const auto before = served();
+    field.run(field._now + 3000);
+    const auto after = served();
+    require(after >= before + 4);
+    field.a().hardware()._guest.reset();
+    field.run(field._now + 3000);
+    require(served() == after);
+}
+
 /// What a host holds, its run with its guest classes, measured on the build machine by dropping it.
 void host_node_memory(Field& field, const char* game) {
     const auto before = heap::held;
@@ -1553,6 +1637,12 @@ int main(int argc, char** argv) {
         transaction_cut_after_the_commit(field);
         laden_truck_refuses_a_trade(field);
         cut_between_host_records(field);
+        held_truck(field, [](auto& host) { return box(host, Box::served); });
+        field.settle();
+        const auto state = field.a().partial()->local()->state();
+        require(field.root().partial()->views()->device(a_mac)->view->actual() == state);
+        field.reboot_a();
+        require(field.a().partial()->local()->state() == state);
         host_node_memory(field, "trucks");
     }
     {
@@ -1562,6 +1652,14 @@ int main(int argc, char** argv) {
         Field field(packages, "trucks-always", tet::RootType::Full, archive);
         guests_under_always(field);
         unheard_pause_under_always(field);
+        held_truck(field, [&](auto& host) {
+            return at(host.full()->own()->view(), AlwaysBox::served);
+        });
+        field.settle();
+        const auto state = view(field, a_mac);
+        require(view(field, a_mac, true) == state);
+        field.reboot_a();
+        require(view(field, a_mac) == state);
         host_node_memory(field, "trucks-always");
         field._root.reset();
         std::filesystem::remove_all(archive);
@@ -1573,5 +1671,7 @@ int main(int argc, char** argv) {
     host_requests_first_after_a_cut(field);
     visits_in_halves(field);
     refused_purchase(field);
+    held_truck(field, [](auto& host) { return box(host, 0); });
+    ticks_by_a_held_truck(field);
     std::cout << "guest cards, their hosts' records and the root's views passed\n";
 }

@@ -1560,6 +1560,12 @@ export function readDeviceClasses(
       "Reach.max": "neighborhoodMax", "Reach.sum": "neighborhoodSum", "Reach.count": "neighborhoodCount",
     };
 
+    /** Refuses to read `met`'s devices if they are guests, as only a host holds them (docs/cards.md). */
+    function hosted(met: GameModel, call: Call): void {
+      if (!met.guest || met.guest.hosts.includes(game.classInfo!.code - 1)) return;
+      fail(call, `Only its hosts read guest class "${met.classInfo!.name}": "${game.classInfo!.name}" has no onEnter with it.`);
+    }
+
     /** What `cls.near.max(field)`, `sum(field)` or `count()` records: over the class's devices that far, and passing its `where`. */
     function aggregate(call: Call): Pick<Capture, "min" | "max"> & { observe: NonNullable<Capture["observe"]> } {
       const kind = aggregates[call.kind];
@@ -1571,7 +1577,7 @@ export function readDeviceClasses(
       if (definition === rootDefinition || cls === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
-      if (met.guest) fail(call, "Guests publish nothing: a guest class's devices cannot be read.");
+      hosted(met, call);
       const observe = { range: ranges.indexOf(rangeName as typeof ranges[number]),
         ...(whereNode ? { where: conditions(whereNode, met, cls) } : {}) };
       // A device hears far fewer neighbors than two bytes count.
@@ -1673,15 +1679,11 @@ export function readDeviceClasses(
         (!!reachOf(value) && reachKey(value) === same);
       const bound = games.find(item => item.definition === boundDefinition)?.game;
       if (!bound) fail(call, "Bind a device class of this package.");
-      // A visit binds a guest's event to its host, and a host's onEnter and onLeave to the guest it hosts (docs/cards.md).
-      const visiting = game.guest ? game.guest.hosts.includes(bound.classInfo!.code - 1)
-        : !!encounter && !!bound.guest?.hosts.includes(game.classInfo!.code - 1);
-      if (game.guest && !visiting) {
+      // A visit binds a guest's event to its host (docs/cards.md).
+      if (game.guest && !game.guest.hosts.includes(bound.classInfo!.code - 1)) {
         fail(call, "A guest class has no radio and hears no residents: it binds only its host.");
       }
-      if (bound.guest && !visiting) {
-        fail(call, "Guests publish nothing: a guest class is bound only by its host's onEnter and onLeave.");
-      }
+      hosted(bound, call);
       if (boundDefinition === rootDefinition) {
         fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
       }
@@ -2408,6 +2410,9 @@ export function readDeviceClasses(
       const owner = captures.slots.get("id")!.descriptor;
       const other = games[owner.observe!.code];
       const responder = other.definition;
+      if (other.game.guest && captures.call.kind !== "DeviceClass.onEnter") {
+        fail(last, "A guest changes only in its visit: start the transaction in onEnter, or in a rule of the guest class.");
+      }
       if (responder === definition) fail(last, "A transaction is between two different classes: one could not tell its sides apart.");
       const options = properties(argOf(call, 0), ["onPart", "giveUpAfter"], "transaction options");
       const onPartNode = options.get("onPart");
@@ -3116,9 +3121,10 @@ export function readDeviceClasses(
   for (const [label, param] of runtimeParams) changeParam(label, param);
 
   // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
-  // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides.
+  // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides. A host's
+  // tick only reads a guest.
   const owns = (item: Operation) => !item.encounter && !item.tick ? []
-    : (item.captures ?? []).flatMap(slot => slot.observe?.kind === "neighbor" ? [slot.observe.code] : []);
+    : (item.captures ?? []).flatMap(slot => slot.observe?.kind === "neighbor" && !(item.tick && lowered[slot.observe.code].guest) ? [slot.observe.code] : []);
   for (const [code, game] of lowered.entries()) {
     for (const item of game.operations) {
       const other = owns(item).find(other => other !== code && lowered[other].operations.some(back => owns(back).includes(code)));

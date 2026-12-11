@@ -81,7 +81,7 @@ of a device session. See [device limits](../docs/errors.md).
 `bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
 between two box hosts and an office root, full and partial: state continuity and the
 root's card views, removal during every write of a visit, a host dying before its
-record, host reboot, refused cards, and guest requests through a host's outbox until
+record, host reboot, refused cards, a held card as its host's neighbor, and guest requests through a host's outbox until
 it is full. It prints the host RAM of a guest class, and how often an idle host's renderer
 runs ([presentation](../docs/screens.md)). See [guests](../docs/cards.md).
 

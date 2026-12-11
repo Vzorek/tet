@@ -75,22 +75,13 @@ class Host {
     class Own;
 
     /**
-     * What a visit reads: the host's reads, with the guest a neighbor of class `class_index` whose values are its
-     * state's. A binding of the guest's class binds the guest; for the guest, one of the host's class, `host_class`,
-     * binds the host `host`, whose values are its play's (`Own::value`); any other reads the host's neighbors.
-     * Aggregates do not count the guest. Leaving, the guest has no state: it reads as absent, as the build lets no
-     * `onLeave` read it.
+     * What a visit's guest reads: its host's reads, with its host, of class `host_class`, the neighbor `host`, whose
+     * values are its play's (`Own::value`).
      */
     class Visiting final : public Reads {
       public:
-        Visiting(const Reads& host_reads, DeviceId guest, std::uint32_t class_index, const SessionGame& game,
-                 const SessionGame::State& state, const Own* host_play = nullptr, DeviceId host = 0,
-                 std::uint32_t host_class = 0)
-            : m_host(host_reads), m_guest(guest), m_class(class_index), m_game(&game), m_state(&state),
-              m_play(host_play), m_visited(host), m_visited_class(host_class) {}
-
-        Visiting(const Reads& host_reads, const Leaving& guest)
-            : m_host(host_reads), m_guest(guest.card), m_class(guest.class_index) {}
+        Visiting(const Reads& host_reads, const Own& host_play, DeviceId host, std::uint32_t host_class)
+            : m_host(host_reads), m_play(host_play), m_visited(host), m_visited_class(host_class) {}
 
         /// Field `code` of `state`, a state of `game`, or `absent` if `game` has no such field.
         static std::uint64_t value(const SessionGame& game, const SessionGame::State& state, std::uint32_t code,
@@ -98,6 +89,11 @@ class Host {
             for (std::size_t i = 0; i < game.field_count(); ++i) {
                 if (game.field(i).code == code)
                     return game.value(state, i);
+            }
+
+            for (std::size_t i = 0; i < game.component_count(); ++i) {
+                if (game.component(i).code == code)
+                    return game.value(state, game.field_count() + i);
             }
 
             return absent;
@@ -113,10 +109,7 @@ class Host {
         }
 
         DeviceId neighbor(const NeighborQuery& query) const override {
-            if (query.class_index == m_class)
-                return m_guest;
-
-            return m_visited && query.class_index == m_visited_class ? m_visited : m_host.neighbor(query);
+            return query.class_index == m_visited_class ? m_visited : m_host.neighbor(query);
         }
 
         std::uint64_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override;
@@ -144,23 +137,32 @@ class Host {
 
       private:
         const Reads& m_host;
-        DeviceId m_guest;
-        std::uint32_t m_class;
-        const SessionGame* m_game = nullptr;
-        const SessionGame::State* m_state = nullptr;
-        const Own* m_play = nullptr;
-        DeviceId m_visited = 0;
-        std::uint32_t m_visited_class = 0;
+        const Own& m_play;
+        DeviceId m_visited;
+        std::uint32_t m_visited_class;
     };
 
-    /// The guest of a visit, which a transaction with its host changes: its class, id and reads, what the host reads
-    /// with it a neighbor, its card slot, and the run its rules' contexts name.
+    /// The guest on the reader, a neighbor of its host, with its state as last read from the card or written to it; in a
+    /// visit, as the visit has it.
+    struct Neighbor {
+        DeviceId card;
+        std::uint32_t class_index;
+        const SessionGame& game;
+        CardImage::Slot slot;
+
+        /// Its field `code`, or `absent` if its class has no such field.
+        std::uint64_t value(std::uint32_t code, std::uint32_t absent) const {
+            return Visiting::value(game, slot.state, code, absent);
+        }
+    };
+
+    /// The guest of a visit, which a transaction with its host changes: its class, id and reads, its card slot, and the
+    /// run its rules' contexts name.
     struct Guest {
         SessionGame& game;
         DeviceId card;
         std::uint32_t class_index;
         const Reads& reads;
-        const Reads& host_reads;
         CardImage::Slot& slot;
         std::uint32_t run;
 
@@ -286,6 +288,11 @@ class Host {
         return m_classes.empty();
     }
 
+    /// The guest on the reader, or null if there is none, or it was refused.
+    const Neighbor* neighbor() const {
+        return m_neighbor ? &*m_neighbor : nullptr;
+    }
+
     /**
      * One visit in the run of `timeline`. `input` names the host's hardware event for the card's device adapter.
      * `active` false runs nothing and writes nothing but a provisioning, and before the run's first start not that.
@@ -294,8 +301,7 @@ class Host {
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
                 const Timeline& timeline) {
         // A guest still entered, whose host has not seen it leave, leaves first.
-        if (active)
-            left(own, time);
+        left(own, time, active);
 
         const auto turn = own.begin(time);
         Visit result;
@@ -320,20 +326,19 @@ class Host {
         result.card_id = image.header.card;
         result.slot = image.slot;
         result.outcome = Visit::Outcome::NoEvent;
+        const auto class_index = hosted->class_id - 1;
+        m_neighbor.emplace(Neighbor{
+            .card = image.header.card, .class_index = class_index, .game = *hosted->game, .slot = image.slot});
 
         if (!active)
             return result;
 
-        auto next = image.slot;
-        const auto class_index = hosted->class_id - 1;
-        const Visiting reads(turn.reads, image.header.card, class_index, game(*hosted), next.state);
-        const Visiting guest_reads(turn.reads, image.header.card, class_index, game(*hosted), next.state, &own, m_host,
-                                   m_class);
+        auto& next = m_neighbor->slot;
+        const Visiting reads(turn.reads, own, m_host, m_class);
         Guest guest{.game = game(*hosted),
                     .card = image.header.card,
                     .class_index = class_index,
-                    .reads = guest_reads,
-                    .host_reads = reads,
+                    .reads = reads,
                     .slot = next,
                     .run = m_run};
 
@@ -344,8 +349,10 @@ class Host {
         const auto committed = store.commit(image, next);
         result.outcome = outcome(committed);
 
-        if (committed != CardStore::Commit::Committed)
+        if (committed != CardStore::Commit::Committed) {
+            m_neighbor.reset();
             return result;
+        }
 
         result.slot = next;
         result.number = next.events;
@@ -354,8 +361,14 @@ class Host {
         return result;
     }
 
-    /// The guest of the last committed visit left the reader: `own`'s `onLeave` for it, once per visit.
-    void left(Own& own, DeviceTime time) {
+    /// The guest left the reader, and is no neighbor; `own`'s `onLeave` for that of the last committed visit, once per
+    /// visit, when `active`.
+    void left(Own& own, DeviceTime time, bool active) {
+        m_neighbor.reset();
+
+        if (!active)
+            return;
+
         if (const auto guest = std::exchange(m_guest, std::nullopt))
             own.leave(*guest, time);
     }
@@ -380,6 +393,7 @@ class Host {
     std::uint32_t m_default = 0; ///< The class a card gets that no row matches; 0: none.
     std::vector<Hosted> m_classes;
     std::optional<Leaving> m_guest; ///< The guest of the last committed visit, until it leaves.
+    std::optional<Neighbor> m_neighbor; ///< The guest on the reader.
 
     /// Guest class `class_index` in `engine`, with `layout` on its cards.
     static std::unique_ptr<SessionGame> load(const PackageIndex& index, const PackageCode& code, std::size_t class_index,
@@ -631,10 +645,7 @@ class Host {
 };
 
 inline std::uint64_t Host::Visiting::neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const {
-    if (owner == m_guest)
-        return m_game ? value(*m_game, *m_state, code, absent) : absent;
-
-    return m_play && owner == m_visited ? m_play->value(code, absent) : m_host.neighbor_value(owner, code, absent);
+    return owner == m_visited ? m_play.value(code, absent) : m_host.neighbor_value(owner, code, absent);
 }
 
 } // namespace bricks::tet::bayou

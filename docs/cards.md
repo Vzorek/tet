@@ -25,7 +25,7 @@ export const truck = deviceClass({
 box.provisions(truck);
 
 truck.onEnter(box, (self, host) => guards().when(host.state.open.atLeast(1), self.state.visits.add(1)));
-truck.on("load", transaction({ onPart: "loss" }).moveUpTo(box.state.goods, truck.state.load, 5)).precondition(box.far);
+truck.on("load", transaction({ onPart: "loss" }).moveUpTo(box.state.goods, truck.state.load, 5)).precondition(box.touch);
 ```
 
 A truck counts its visits to open boxes. With `load`, it takes up to 5 goods from the box, as many as there are.
@@ -48,6 +48,12 @@ In this order:
 When the card is gone, the host's `onLeave` runs.
 
 Either the host has `onEnter` and `onLeave` for the card, or the card has `onEnter` for the host, not both. They read the other's `neighborhood` state. To change the other, use a [transaction](rules.md#transactions). In a visit it is done at once, and `moveUpTo` moves as much as fits.
+
+While it is held, a card is a [neighbor](rules.md#devices-near-each-other) of its host: the host's other rules read it as they read any device near, with `truck.touch`, `truck.near.count()` or `absent(truck.far)`. Only a visit can change it.
+
+```ts
+box.on("close", box.state.open.set(0)).precondition(absent(truck.touch));
+```
 
 NOTE: a card taken away too early keeps what it had, and nothing happened. Only in the last moment of writing is that uncertain. Let the screen say when it is done.
 

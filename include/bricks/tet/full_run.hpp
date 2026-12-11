@@ -216,10 +216,10 @@ class FullRun final : public Run {
                              m_device.state().timeline);
     }
 
-    /// The host's `onLeave` for the guest that entered, once the run is active (`Hosting::leave`).
+    /// The host's guest is no neighbor; its `onLeave` for one that entered, once the run is active (`Hosting::leave`).
     void left(std::uint64_t local_ms) override {
-        if (m_host && m_local && m_device.active())
-            m_host->left(m_hosting, device_time(local_ms));
+        if (m_host && m_local)
+            m_host->left(m_hosting, device_time(local_ms), m_device.active());
     }
 
     std::span<const std::uint8_t> view() const noexcept override {
@@ -411,7 +411,7 @@ class FullRun final : public Run {
                 std::optional<bayou::SessionGame::Payload> payload;
 
                 try {
-                    payload = game.encounter(trigger.code, guest.card, view, time.game, guest.host_reads);
+                    payload = game.encounter(trigger.code, guest.card, view, time.game, *m_run.m_live);
                 } catch (const std::runtime_error&) {
                     continue; // A failed poll: not made.
                 }
@@ -442,7 +442,6 @@ class FullRun final : public Run {
         void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
             auto& game = *m_run.m_game;
             m_run.live(time);
-            const bayou::Host::Visiting reads(*m_run.m_live, guest);
 
             for (const auto& trigger : game.triggers()) {
                 if (trigger.kind != bayou::SessionGame::Encounter::Leave ||
@@ -451,7 +450,8 @@ class FullRun final : public Run {
 
                 try {
                     const auto payload =
-                        game.encounter(trigger.code, guest.card, m_run.m_local->replica().view(), time.game, reads);
+                        game.encounter(trigger.code, guest.card, m_run.m_local->replica().view(), time.game,
+                                       *m_run.m_live);
                     bayou::SessionGame::State after;
 
                     if (payload && m_run.admits(*payload, time, after)) {
@@ -936,6 +936,7 @@ class FullRun final : public Run {
 
         m_interactions = std::make_unique<partial::Interactions>(*m_game, *m_neighbors);
         m_interactions->sensors = &m_sensors;
+        m_interactions->guests = m_host.get();
         m_interactions->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
         m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
     }

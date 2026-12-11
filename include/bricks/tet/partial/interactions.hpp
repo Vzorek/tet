@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/guests/host.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
 #include "bricks/tet/shared/held.hpp"
@@ -20,8 +21,8 @@ namespace bricks::tet::partial {
  * @brief What a device's own class makes and reads of its neighborhood and hardware, under either kind of root: its
  * neighbor bindings, `onEnter` and `onLeave`, ticks and physical state.
  *
- * It answers a rule's reads as the device makes an event (`Live`), from the carrier's neighbor table and the device
- * adapter's poll function, finds the neighbors that entered or left a binding (`meet`) and the ticks whose period came
+ * It answers a rule's reads as the device makes an event (`Live`), from the carrier's neighbor table, the guest it holds
+ * and the device adapter's poll function, finds the neighbors that entered or left a binding (`meet`) and the ticks whose period came
  * (`due`). It makes no event itself: under a partial root `LocalPlay` journals them, under a full root `FullRun`
  * submits them to the device's own history. A binding keeps the neighbor it bound last while that one is among the
  * nearest; the poll function runs only when the hardware's version changed since the last poll. Replay never uses it.
@@ -58,6 +59,9 @@ class Interactions {
     /// The shared values this device shows; null in a game without any.
     const shared::Held* shared_values = nullptr;
 
+    /// This device as a host, whose guest is a neighbor at touch; null where it hosts none.
+    const bayou::Host* guests = nullptr;
+
     std::size_t _polls = 0; ///< Calls of the poll function, for tests.
 
     /**
@@ -82,16 +86,24 @@ class Interactions {
 
         std::uint32_t neighborhood(bayou::Observation aggregate, std::uint32_t code,
                                    const bayou::NeighborQuery& among) const override {
+            if (const auto* held = guest(among))
+                return aggregate == bayou::Observation::NeighborhoodCount
+                           ? 1
+                           : static_cast<std::uint32_t>(held->value(code, 0));
+
             return m_interactions.m_carrier.neighborhood().aggregate(
                 aggregate, code,
                 [&](const Neighborhood::Neighbor& neighbor) { return m_interactions.matches(neighbor, among, time.now); });
         }
 
         DeviceId neighbor(const bayou::NeighborQuery& query) const override {
+            if (const auto* held = guest(query))
+                return held->card;
+
             const auto& table = m_interactions.m_carrier.neighborhood();
             auto& bound = m_interactions.m_bound.at(query.binding);
             const auto matches = [&](const Neighborhood::Neighbor& neighbor) {
-                return passes(table, neighbor, query) && (!ticking || m_interactions.owns(neighbor));
+                return passes(query, [&](std::uint32_t code) { return table.value(neighbor, code); }) && (!ticking || m_interactions.owns(neighbor));
             };
             const auto* found =
                 table.nearest(query.class_index, static_cast<Distance>(query.range), matches, bound, time.now);
@@ -101,12 +113,18 @@ class Interactions {
         }
 
         std::uint64_t neighbor_value(DeviceId owner, std::uint32_t code, std::uint32_t absent) const override {
+            if (const auto* held = guest(); held && held->card == owner)
+                return held->value(code, absent);
+
             const auto& table = m_interactions.m_carrier.neighborhood();
             const auto* neighbor = table.find(owner);
             return neighbor ? table.value(*neighbor, code).value_or(absent) : absent;
         }
 
         std::optional<std::uint32_t> heard(DeviceId owner) const override {
+            if (const auto* held = guest(); held && held->card == owner)
+                return time.game;
+
             const auto* neighbor = m_interactions.m_carrier.neighborhood().find(owner);
 
             if (!neighbor)
@@ -119,6 +137,9 @@ class Interactions {
                                            const bayou::NeighborQuery& among) const override {
             if (kind == bayou::Observation::Global)
                 return m_others ? m_others->heard(kind, code, among) : std::nullopt;
+
+            if (guest(among))
+                return time.game;
 
             const auto oldest = m_interactions.m_carrier.neighborhood().oldest(
                 [&](const Neighborhood::Neighbor& neighbor) { return m_interactions.matches(neighbor, among, time.now); });
@@ -145,6 +166,20 @@ class Interactions {
       private:
         Interactions& m_interactions;
         const bayou::Reads* m_others;
+
+        /// The guest this device holds, if any.
+        const bayou::Host::Neighbor* guest() const {
+            return m_interactions.guests ? m_interactions.guests->neighbor() : nullptr;
+        }
+
+        /// The guest this device holds, if `query` covers it.
+        const bayou::Host::Neighbor* guest(const bayou::NeighborQuery& query) const {
+            const auto* held = guest();
+            return held && held->class_index == query.class_index &&
+                           passes(query, [&](std::uint32_t code) { return std::optional(held->value(code, 0)); })
+                       ? held
+                       : nullptr;
+        }
 
         /// Device clock `local_ms`, not after now, in game time.
         std::uint32_t game_time(std::uint64_t local_ms) const {
@@ -336,11 +371,10 @@ class Interactions {
         return m_physical.at(index);
     }
 
-    /// Whether `neighbor` passes the `where` tests of `query`.
-    static bool passes(const Neighborhood& table, const Neighborhood::Neighbor& neighbor,
-                       const bayou::NeighborQuery& query) {
+    /// Whether a neighbor with `value_of` each field code passes the `where` tests of `query`.
+    template <class Value> static bool passes(const bayou::NeighborQuery& query, Value&& value_of) {
         return std::all_of(query.where.begin(), query.where.end(), [&](const bayou::NeighborCondition& test) {
-            const auto value = table.value(neighbor, test.code);
+            const std::optional<std::uint64_t> value = value_of(test.code);
             return value && *value >= test.min && *value <= test.max;
         });
     }
@@ -356,7 +390,8 @@ class Interactions {
         const auto& table = m_carrier.neighborhood();
 
         return neighbor.class_index == query.class_index && neighbor.distance <= static_cast<Distance>(query.range) &&
-               table.present(neighbor, now) && passes(table, neighbor, query);
+               table.present(neighbor, now) &&
+               passes(query, [&](std::uint32_t code) { return table.value(neighbor, code); });
     }
 };
 

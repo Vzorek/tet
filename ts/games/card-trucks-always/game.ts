@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, local, neighborhood, event, seconds, guards }
+import { definePackage, deviceClass, local, neighborhood, event, seconds, guards, all, absent }
   from "../authoring.js";
 
 // The card trucks under remoteReconciliation "always" (docs/cards.md): the box's onEnter and
@@ -41,13 +41,19 @@ export const truck = deviceClass({
 });
 box.provisions(truck);
 
+// The truck on its reader is a neighbor: the box weighs it, when laden, and counts it.
+const laden = truck.touch.where(truck.state.cargo.atLeast(1));
+box.on("weigh", box.state.served.set(laden.state.cargo)).precondition(laden, box.state.served.set(laden.state.cargo));
+box.on("count", box.state.served.set(truck.near.count())).precondition(box.state.served.atLeast(0), box.state.served.add(0));
+box.on("empty", box.state.served.set(100)).precondition(absent(truck.far), box.state.served.set(100));
+
 const load = truck.input("load", { amount: event.u32(1, 5), box: event.device() });
 truck.on(load, truck.state.cargo.add(load.amount)).precondition(truck.state.cargo.atLeast(0));
 const unload = truck.input("unload", { amount: event.u32(1, 5), box: event.device() });
 truck.on(unload, [truck.state.cargo.subtract(unload.amount), truck.state.delivered.add(unload.amount)])
   .precondition(truck.state.cargo.atLeast(unload.amount));
 truck.on("visit", truck.state.visits.add(1)).precondition(truck.state.visits.atMost(254));
-const host = box.far;
+const host = box.touch;
 truck.on("inspect", [truck.state.inspections.add(1), truck.state.watched.set(host.state.seen)]).precondition(host);
 const rest = truck.timer("rest");
 truck.on(rest, truck.state.rests.add(1));
@@ -55,8 +61,8 @@ truck.on(shift, [truck.state.shifts.add(1), truck.state.last.set(shift.data.n), 
   .precondition(truck.state.shifts.atMost(254));
 
 box.onEnter(truck, (self, guest) => guards().when(self.state.docked.atMost(1),
-  [self.state.docked.add(1), self.state.seen.set(guest.state.cargo), self.state.docks.append(guest.state.cargo)]));
-box.onLeave(truck, self => guards().when(self.state.undocked.atMost(999999),
+  [self.state.docked.add(truck.touch.count()), self.state.seen.set(guest.state.cargo), self.state.docks.append(guest.state.cargo)]));
+box.onLeave(truck, self => guards().when(all(self.state.undocked.atMost(999999), truck.touch.count().is(0)),
   [self.state.undocked.add(1), self.state.leaves.append(self.state.undocked)]));
 
 export default definePackage({

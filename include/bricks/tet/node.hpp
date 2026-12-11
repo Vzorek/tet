@@ -613,6 +613,7 @@ class Node {
         if (!m_run)
             return false;
 
+        see_off(local_ms);
         bool applied = false;
         guard([&] { applied = m_run->input(hardware_event, local_ms); });
         // An input may change what the renderer reads outside the state, its adapter module's variables.
@@ -704,12 +705,10 @@ class Node {
         if (m_joining && m_joiner.unanswered())
             m_problem = "waiting for the root";
 
+        see_off(local_ms);
+
         if (m_run)
             guard([&] { m_run->poll(local_ms); });
-
-        // A guest that entered has left once the reader reports none: its host's `onLeave` (docs/cards.md).
-        if (m_run && !m_hardware.guest())
-            guard([&] { m_run->left(local_ms); });
 
         if (!m_hardware.guest())
             m_card = {};
@@ -1122,6 +1121,12 @@ class Node {
     std::unique_ptr<Run> m_run;
     FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
     PartialRun* m_partial = nullptr; ///< m_run, for what only partial-root runs offer.
+
+    /// A guest has left once the reader reports none: it is no neighbor, and its host's `onLeave` runs (docs/cards.md).
+    void see_off(std::uint64_t local_ms) {
+        if (m_run && !m_hardware.guest())
+            guard([&] { m_run->left(local_ms); });
+    }
 
     /// The guest on the reader as the renderer learns of it: what the last visit read of it, once one did.
     std::optional<Guest> guest() {

@@ -710,7 +710,6 @@ void torn_visit_then_ending(const Loader& load) {
                              .card = 9,
                              .class_index = 0,
                              .reads = turn.reads,
-                             .host_reads = turn.reads,
                              .slot = slot,
                              .run = 1};
     require(pack.play->take(sent, guest), "the visit's request fits");
@@ -1301,7 +1300,6 @@ void visit_keeps_the_responder_table(const Loader& load) {
                              .card = 99,
                              .class_index = Pack,
                              .reads = turn.reads,
-                             .host_reads = turn.reads,
                              .slot = slot,
                              .run = 5};
     require(charger.play->take(sent, guest), "the card buys");

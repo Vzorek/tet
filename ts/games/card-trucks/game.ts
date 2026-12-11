@@ -1,5 +1,5 @@
 import {
-  definePackage, deviceClass, local, neighborhood, event, all, guards, seconds,
+  definePackage, deviceClass, local, neighborhood, event, all, absent, guards, seconds,
   transaction,
 } from "../authoring.js";
 
@@ -47,6 +47,12 @@ export const truck = deviceClass({
 // A card that no setup row names becomes a truck at the first box it visits.
 box.provisions(truck);
 
+// The truck on its reader is a neighbor: the box weighs it, when laden, and counts it.
+const laden = truck.touch.where(truck.state.cargo.atLeast(1));
+box.on("weigh", box.state.served.set(laden.state.cargo)).precondition(laden);
+box.on("count", box.state.served.set(truck.near.count()));
+box.on("empty", box.state.served.set(100)).precondition(absent(truck.far));
+
 // Cargo moves between boxes; the host box records which box, by its id, and how much.
 const load = truck.input("load", { amount: event.u32(1, 5), box: event.device() });
 truck.on(load, truck.state.cargo.add(load.amount)).precondition(truck.state.cargo.atLeast(0));
@@ -57,7 +63,7 @@ truck.on(unload, [truck.state.cargo.subtract(unload.amount), truck.state.deliver
 
 truck.on("visit", truck.state.visits.add(1));
 // An inspection reads the cargo its box saw last.
-const host = box.far;
+const host = box.touch;
 truck.on("inspect", [truck.state.inspections.add(1), truck.state.watched.set(host.state.seen)]).precondition(host);
 
 // The box owns a visit: it counts its trucks as they dock and leave, and notes the cargo of each that docks (its
@@ -69,7 +75,7 @@ truck.on("inspect", [truck.state.inspections.add(1), truck.state.watched.set(hos
 const trade = transaction({ onPart: "loss" })
   .moveUpTo(truck.state.wares, box.state.wares, 2)
   .response(all(truck.state.cargo.atMost(10), truck.state.wares.atLeast(1)), []);
-truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.far);
+truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.touch);
 // A truck that enters with more than 10 cargo is laden. The box counts its departures, which see only the truck's id,
 // by seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event
 // of its own, which the root replays.

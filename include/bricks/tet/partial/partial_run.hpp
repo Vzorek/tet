@@ -492,11 +492,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_host->visit(card, input, time(local_ms), m_device.active(), *m_local, m_device.state().timeline);
     }
 
-    /// The hardware reports no guest on the reader: the host's `onLeave` for the guest that entered, once the run is
-    /// active (`LocalPlay::leave`).
+    /// The hardware reports no guest on the reader: the host's guest is no neighbor; its `onLeave` for one that entered,
+    /// once the run is active (`LocalPlay::leave`).
     void left(std::uint64_t local_ms) override {
-        if (m_host && m_local && m_device.active())
-            m_host->left(*m_local, time(local_ms));
+        if (m_host && m_local)
+            m_host->left(*m_local, time(local_ms), m_device.active());
     }
 
     /// The device's own play, or null on the root and on a device without a part.
@@ -779,6 +779,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                     return m_device.game_time_at(local_ms);
                 };
                 m_local->interactions().sensors = &m_sensors;
+                m_local->interactions().guests = m_host.get();
 
                 if (m_full_root)
                     open_records(run);

@@ -159,7 +159,7 @@ The nearest device of that class, at most this far. Far is anything in reach. As
 
 NOTE: `onLeave` knows only the `id` of the one that left.
 
-NOTE: of two classes, only one may have `onEnter`, `onLeave` or `every` that names the other.
+NOTE: of two classes, only one may have `onEnter`, `onLeave` or `every` that names the other. An `every` that names a [card](cards.md) does not count.
 
 ### Distance
 

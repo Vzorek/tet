@@ -199,19 +199,19 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 continue;
 
             try {
-                call = m_game.encounter(trigger.code, guest.card, record.state, time.game, guest.host_reads, m_values);
+                call = m_game.encounter(trigger.code, guest.card, record.state, time.game, *m_visit, m_values);
             } catch (const std::runtime_error&) {
                 call.reset(); // A failed poll: like a false guard.
             }
 
-            if (call && holds(record.state, *call, context(ahead()), guest.host_reads))
+            if (call && holds(record.state, *call, context(ahead()), *m_visit))
                 break;
 
             call.reset();
         }
 
         if (!call ||
-            m_game.execute(record.state, *call, context(ahead()), guest.host_reads, record.sent) !=
+            m_game.execute(record.state, *call, context(ahead()), *m_visit, record.sent) !=
                 Game::Outcome::Applied ||
             !fits(record.sent))
             return false;
@@ -278,8 +278,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /// Plays this device's `onLeave` for the guest's class: of its arms, in order, the first whose guard holds.
     void leave(const bayou::Host::Leaving& guest, bayou::DeviceTime time) override {
-        Live live(m_interactions, time);
-        const bayou::Host::Visiting reads(live, guest);
+        Live reads(m_interactions, time);
 
         for (const auto& trigger : m_game.triggers()) {
             if (trigger.kind != Game::Encounter::Leave || trigger.query.class_index != guest.class_index)
@@ -912,7 +911,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::vector<Candidate> m_candidates;
     bayou::Host::Held m_sent;                  ///< The requests a visit's guest sent.
     Interactions m_interactions;
-    std::optional<Interactions::Live> m_visit; ///< What a visit's guest reads, from `begin`.
+    std::optional<Interactions::Live> m_visit; ///< What this device reads in a visit, from `begin`.
     std::optional<TickRun<Firing>> m_merge; ///< The open run of tick firings, applied but not journaled, if any.
     std::uint32_t m_made = 0;               ///< The session clock at the open run's first period.
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
@@ -990,18 +989,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.respond(start.type, data, m_values, &guest.host_reads);
+            call = m_game.respond(start.type, data, m_values, &*m_visit);
         } catch (const std::runtime_error&) {
             call.reset(); // A failed poll refuses, like a false guard.
         }
 
-        const auto accepted = call && decide(m_game, trial, *side, *call, own, guest.host_reads, data);
+        const auto accepted = call && decide(m_game, trial, *side, *call, own, *m_visit, data);
         report.role = Role::Responder;
         report.ending = accepted ? Ending::Settled : Ending::Refused;
         report.sequence = guest.slot.events;
         report.counterpart = guest.card;
         stage(report, accepted && side->gives() ? Changes::between(m_game, current(), trial) : Changes{},
-              guest.host_reads);
+              *m_visit);
 
         // The guest's `request` or `error` that applies takes the next card event number, as any run of its logic.
         const auto outcome = guest.game.outcome(accepted ? Game::Entry::Settled : Game::Entry::Failed, start.type, data,
@@ -1068,7 +1067,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         report.role = Role::Initiator;
         report.ending = accepted ? Ending::Settled : Ending::Refused;
         report.counterpart = guest.card;
-        stage(report, *changes, guest.host_reads);
+        stage(report, *changes, *m_visit);
         return true;
     }
 

@@ -2,7 +2,12 @@ import { defineAdapter } from "../authoring.js";
 import type { box } from "./game.js";
 
 defineAdapter<typeof box>(game => ({
-  on: { serve: () => game.events.serve() },
+  on: {
+    serve: () => game.events.serve(),
+    weigh: () => game.events.weigh(),
+    count: () => game.events.count(),
+    empty: () => game.events.empty(),
+  },
   // The served count, then the card on the reader: its id once read, or why it was refused; "done" once its visit
   // finished, when the card may leave.
   render(paused, now, reason, guestType, guestId, guestRefused) {

@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, local, event, transaction, guards } from "../authoring.js";
+import { definePackage, deviceClass, local, neighborhood, event, transaction, guards, all, absent, seconds } from "../authoring.js";
 
 // The card trucks under a partial root (docs/cards.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
@@ -29,7 +29,7 @@ box.on("serve", box.state.served.add(1)).precondition(box.state.served.atLeast(0
 export const truck = deviceClass({
   name: "truck", guest: true,
   state: {
-    cargo: local.number({ min: 0, max: 20 }, 0),
+    cargo: neighborhood.number({ min: 0, max: 20 }, 0),
     delivered: local.number({ min: 0, max: 1000000 }, 0),
     inspections: local.number({ min: 0, max: 1000000 }, 0),
     wares: local.number({ min: 0, max: 20 }, 0),
@@ -37,6 +37,14 @@ export const truck = deviceClass({
   },
 });
 box.provisions(truck);
+
+// The truck on its reader is a neighbor: the box weighs it, when laden, and counts it.
+const laden = truck.touch.where(truck.state.cargo.atLeast(1));
+box.on("weigh", box.state.served.set(laden.state.cargo)).precondition(laden);
+box.on("count", box.state.served.set(truck.near.count()));
+box.on("empty", box.state.served.set(100)).precondition(absent(truck.far));
+box.every(seconds(1), box.state.served.add(truck.far.max(truck.state.cargo)))
+  .precondition(all(truck.near, box.state.served.atLeast(100)));
 
 const load = truck.input("load", { amount: event.u32(1, 5), box: event.device() });
 truck.on(load, truck.state.cargo.add(load.amount)).precondition(truck.state.cargo.atLeast(0));
@@ -55,11 +63,11 @@ box.onEnter(truck, self => guards()
     .response(truck.state.cargo.subtract(1))
     .error(self.state.served.add(1)))
   .when(self.state.served.atLeast(1), docked.send({ n: 1 })));
-truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.far);
+truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.touch);
 truck.on("haggle", transaction({ onPart: "loss" })
   .request([truck.state.cargo.subtract(1), truck.state.wares.add(1)])
   .response(box.state.wares.subtract(1))
-  .error(truck.state.inspections.add(1))).precondition(box.far);
+  .error(truck.state.inspections.add(1))).precondition(box.touch);
 
 export default definePackage({
   root: "partial",
