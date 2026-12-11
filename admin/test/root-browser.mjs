@@ -9,7 +9,7 @@ try {
     const page = await context.newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', dialog => dialog.accept());
-    await page.goto(process.env.ADMIN_URL + '/?mode=' + mode + '#prepare');
+    await page.goto(process.env.ADMIN_URL + (mode === 'browser' ? '/?mode=browser' : '/') + '#prepare');
     await page.locator('body[data-ready]').waitFor();
     const more = async (name, item) => { await page.locator('#setup-list').getByRole('button', {name:new RegExp('^More: .*' + name)}).first().click(); await page.locator('.menu').getByRole('button', {name:item,exact:true}).click(); };
     const runs = () => page.locator('#setup-list small').evaluateAll(all => all.reduce((sum, item) => sum + Number(/(\d+) runs?$/.exec(item.textContent)?.[1] ?? 0), 0));

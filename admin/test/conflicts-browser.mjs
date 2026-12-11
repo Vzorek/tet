@@ -9,7 +9,7 @@ try {
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   // What is kept is sent after half a minute, here less.
   await page.addInitScript(() => { const later = setTimeout; window.setTimeout = (act, ms, ...rest) => later(act, ms === 30000 ? 1500 : ms, ...rest); });
-  await page.goto(process.env.ADMIN_URL + '/?mode=service');
+  await page.goto(process.env.ADMIN_URL + '/');
   await page.locator('body[data-ready]').waitFor();
   await page.locator('#live-devices li').nth(4).waitFor();
   await page.locator('#switch a:not([aria-current])').click();

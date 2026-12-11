@@ -387,7 +387,7 @@ int main(int argc, char** argv) {
         const std::string address = asked ? asked : "127.0.0.1";
         bricks::admin::HttpServer server(store, argv[2], port, root.get(), address);
         std::atomic_bool stop{false};
-        std::cout << "Admin: http://" << address << ":" << port << "/?mode=service\n" << std::flush;
+        std::cout << "Admin: http://" << address << ":" << port << "/\n" << std::flush;
         server.run(stop);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

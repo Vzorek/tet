@@ -19,7 +19,7 @@ Both cores are C++, native or as WebAssembly.
 
 ## The hosts
 
-- **The service** (`admin-service`), on a laptop. The workspace is a folder. Only this computer can open it, at `http://127.0.0.1:8787/?mode=service`. The root must be plugged in when it starts; unplugged later, it is found again.
+- **The service** (`admin-service`), on a laptop. The workspace is a folder. Only this computer can open it, at `http://127.0.0.1:8787/`. The root must be plugged in when it starts; unplugged later, it is found again.
 - **Without a service**: a Wasm build makes `static/`, a folder for any web host, at an `https` address. The workspace is in the browser, and the root at its USB. After the first visit it works offline.
 
   ```sh

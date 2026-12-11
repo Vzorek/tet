@@ -13,7 +13,7 @@ ctest --test-dir /tmp/bricks-admin-native --output-on-failure
 /tmp/bricks-admin-native/admin-service /tmp/my-admin-workspace /tmp/bricks-admin-native/web 8787
 ```
 
-Open `http://127.0.0.1:8787/?mode=service`.
+Open `http://127.0.0.1:8787/`.
 
 Build browser mode with an activated Emscripten SDK:
 
@@ -33,7 +33,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/bricks-admin-wasm/
 and test it with `python3 admin/test/offline.py /tmp/bricks-admin-wasm/static` and `node admin/test/usb.mjs /tmp/bricks-admin-wasm/static`.
 
 To have both modes on one origin, give the native service `/tmp/bricks-admin-wasm/web`
-as its second argument and open `/?mode=browser` or `/?mode=service`. Browser and service workspaces are intentionally separate.
+as its second argument and open `/?mode=browser` or `/`. Browser and service workspaces are intentionally separate.
 No automatic mode fallback hides a storage failure.
 
 Run the browser checks against a fresh service workspace with both sets of assets:

@@ -1,7 +1,7 @@
 import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
-const mode = !usb && new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
+const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
 const $ = id => document.getElementById(id);
 let observedRoot = null, checkedAt = '', asking = false, rootMark = 0, playing = null, trouble = '';
 let readAt = 0, seenAs = '', picked = false, agreed = '', listedFor = '';
