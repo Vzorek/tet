@@ -1,0 +1,16 @@
+@startuml
+!include style.iuml
+participant "     A     " as A
+participant "     B     " as B
+participant "     C     " as C
+participant "     D     " as D
+participant "     E     " as E
+rnote over A : sends with\n**TTL 2**
+A -> B : message
+rnote over B : came with **2**,\npasses it on\nwith **1**
+B -> C : message
+rnote over C : came with **1**,\npasses it on\nwith **0**
+C -> D : message
+rnote over D $bad : came with **0**:\n**stops here**
+& rnote over E : hears\nnothing
+@enduml

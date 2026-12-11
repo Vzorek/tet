@@ -70,6 +70,7 @@ A message heard straight from its sender has a strength, in dBm. A device's neig
 
 ## See
 
+- [Timelines](timelines.md): how messages get from device to device, in pictures.
 - [Architecture](architecture.md): what the messages are for.
 - [Full root](full-root.md): shared values.
 - [Console](console.md): `peers` and `status` show what is heard.

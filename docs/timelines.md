@@ -1,0 +1,43 @@
+# Timelines
+
+How messages get from device to device. Time runs down; each arrow is one radio frame, and a red one is lost. What is in each message is in [Radio](radio.md).
+
+Disnet, which sends the frames, neither confirms nor splits messages: Tet does. Only games, setups and sessions go in pieces; everything else fits one frame.
+
+## To neighbors, once
+
+Everybody in reach hears the same frame, and nobody confirms it. A neighbor that misses it waits for the next.
+
+![A device sends that it has 5 goods. Neighbor 1 hears it, neighbor 2 misses it. 5 seconds later the device sends that it has 4, and both hear it.](diagrams/once.svg)
+
+## Flooded
+
+Each device passes the message on with a TTL one less, until it comes with 0. A device that hears it again ignores it.
+
+![Devices A to E are in a row. A sends with TTL 2. It comes to B with 2, which passes it on with 1; to C with 1, which passes it on with 0; to D with 0, where it stops. E hears nothing.](diagrams/flood.svg)
+
+## Reliably
+
+Events are numbered. A device floods them again after 1 s, 2, 4 and then every 8, until the root says that it has them.
+
+![Events 5 and 6 go to the root through a device between. First they are lost. After 1 second they go again and arrive, but the root's ack is lost. 2 seconds later they go once more; the root has them already, skips them and sends the ack again, which arrives.](diagrams/reliable.svg)
+
+With shared values it waits [longer](radio.md#getting-to-the-root).
+
+## In pieces
+
+A device asks for a whole game, and then for what did not arrive. The pieces come in any order.
+
+![A device wants a game of 5 pieces from a neighbor. Pieces 2 and 4 are lost. It asks for 2 and 4, gets them, checks the hash of the whole game and stores it.](diagrams/pieces.svg)
+
+## Brought up to date
+
+What the root commands is in the *register*, which has a number. Neighbors tell each other the one they have, so a device that missed a command gets it from any of them.
+
+![Device B is switched off. The root sends register 8, a start, to device A. Later B is switched on and sends its register, 7. A sees that its 8 is newer and sends it to B, which then plays.](diagrams/catch-up.svg)
+
+## See
+
+- [Radio](radio.md): what is in each message.
+- [Runs](runs.md): starting, pausing, joining.
+- [Development](development.md#diagrams): how to draw these diagrams again.
