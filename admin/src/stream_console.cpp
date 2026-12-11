@@ -1,8 +1,32 @@
 #include "bricks/admin/stream_console.hpp"
 #include <chrono>
+#include <random>
 #include <stdexcept>
 namespace bricks::admin {
 std::string StreamConsole::exchange(std::string_view command) {
+    return ask(command, false);
+}
+
+void StreamConsole::resync() {
+    if (reopen_)
+        reopen_();
+
+    pending_.clear();
+    // A root answers its commands in order, and answers a verb it does not know with that verb. So once it has answered
+    // one that was never asked before, nothing older is still to come.
+    if (!syncs_)
+        syncs_ = std::random_device{}();
+
+    const auto ask_new_verb = [this] { ask("sync" + std::to_string(++syncs_), true); };
+    try {
+        ask_new_verb();
+    } catch (const std::exception&) {
+        // It may have been glued to the end of a command that was cut off.
+        ask_new_verb();
+    }
+}
+
+std::string StreamConsole::ask(std::string_view command, bool skip_strays) {
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::seconds(4);
     auto remaining = [&] {
@@ -29,7 +53,7 @@ std::string StreamConsole::exchange(std::string_view command) {
         remaining();
         auto end = pending_.find('\n');
         if (end != std::string::npos) {
-            if (end > 8192)
+            if (end > 8192 && !skip_strays)
                 throw std::runtime_error("Root console line too long");
 
             auto reply = pending_.substr(0, end);
@@ -41,7 +65,7 @@ std::string StreamConsole::exchange(std::string_view command) {
                 reply.starts_with("TET ERROR " + verb + ":"))
                 return reply;
 
-            if (hard_error_line(reply))
+            if (skip_strays || hard_error_line(reply))
                 continue;
 
             if (reply.starts_with("TET OK ") || reply.starts_with("TET ERROR ") || reply.starts_with("TET STATUS "))
@@ -50,8 +74,12 @@ std::string StreamConsole::exchange(std::string_view command) {
             continue;
         }
 
-        if (pending_.size() > 8192)
-            throw std::runtime_error("Root console line too long");
+        if (pending_.size() > 8192) {
+            if (!skip_strays)
+                throw std::runtime_error("Root console line too long");
+
+            pending_.clear();
+        }
 
         std::uint8_t buffer[1024];
         auto n = transfer_(false, buffer, sizeof(buffer), remaining());

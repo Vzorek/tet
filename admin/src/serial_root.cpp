@@ -1,4 +1,4 @@
-#include "bricks/admin/root.hpp"
+#include "bricks/admin/serial_root.hpp"
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/file.h>
@@ -10,14 +10,29 @@
 #include <stdexcept>
 
 namespace bricks::admin {
-SerialRootConsole::SerialRootConsole(const std::string& path) {
-    fd_ = open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+SerialRootConsole::SerialRootConsole(const std::string& path)
+    : path_(path), stream_([this](bool write, std::uint8_t* bytes, std::size_t size,
+                                  int timeout_ms) { return transfer(write, bytes, size, timeout_ms); },
+                           [this] {
+                               close();
+                               open();
+                           }) {
+    open();
+}
+
+SerialRootConsole::~SerialRootConsole() {
+    close();
+}
+
+void SerialRootConsole::open() {
+    fd_ = ::open(path_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0)
         throw std::runtime_error("Cannot open root console");
 
     termios config{};
     if (flock(fd_, LOCK_EX | LOCK_NB) || tcgetattr(fd_, &config)) {
-        close(fd_);
+        ::close(fd_);
+        fd_ = -1;
         throw std::runtime_error("Cannot exclusively own root console");
     }
 
@@ -27,92 +42,42 @@ SerialRootConsole::SerialRootConsole(const std::string& path) {
     config.c_cflag |= CLOCAL | CREAD;
     config.c_cflag &= ~(HUPCL | CRTSCTS);
     if (tcsetattr(fd_, TCSANOW, &config) || tcflush(fd_, TCIFLUSH) || ioctl(fd_, TIOCEXCL)) {
-        close(fd_);
+        close();
         throw std::runtime_error("Cannot configure root console");
     }
 }
 
-SerialRootConsole::~SerialRootConsole() {
-    if (fd_ >= 0) {
-        ioctl(fd_, TIOCNXCL);
-        close(fd_);
-    }
+void SerialRootConsole::close() {
+    if (fd_ < 0)
+        return;
+
+    // Until this, the terminal refuses to be opened again.
+    ioctl(fd_, TIOCNXCL);
+    ::close(fd_);
+    fd_ = -1;
 }
 
-std::string SerialRootConsole::exchange(std::string_view command) {
+int SerialRootConsole::transfer(bool write, std::uint8_t* bytes, std::size_t size, int timeout_ms) {
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::seconds(4);
-    auto wait = [&](short events) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
-        if (remaining <= 0)
-            throw std::runtime_error("Root console timed out");
-
-        pollfd p{fd_, events, 0};
-        const auto n = poll(&p, 1, static_cast<int>(remaining));
-        if (n < 0 && errno == EINTR)
-            return;
-
-        if (n <= 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL)))
-            throw std::runtime_error("Root console disconnected or timed out");
-    };
-    std::string output(command);
-    output += '\n';
-    std::size_t sent = 0;
-    while (sent < output.size()) {
-        wait(POLLOUT);
-        auto n = write(fd_, output.data() + sent, output.size() - sent);
-        if (n < 0 && (errno == EAGAIN || errno == EINTR))
-            continue;
-
-        if (n <= 0)
-            throw std::runtime_error("Root console write failed");
-
-        sent += n;
-    }
-
-    const auto verb = std::string(command.substr(0, command.find(' ')));
-    const auto ok = "TET OK " + verb + " ", error = "TET ERROR " + verb + ":";
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
-        if (Clock::now() >= deadline)
-            throw std::runtime_error("Root console timed out");
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (left <= 0)
+            return -1;
 
-        auto end = pending_.find('\n');
-        if (end != std::string::npos) {
-            if (end > 8192)
-                throw std::runtime_error("Root console line too long");
-
-            auto line = pending_.substr(0, end);
-            pending_.erase(0, end + 1);
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-
-            if ((verb == "status" && line.starts_with("TET STATUS ")) || line.starts_with(ok) ||
-                line.starts_with(error))
-                return line;
-
-            // Unexpected protocol responses indicate another writer or a stale reply.
-            if (hard_error_line(line))
-                continue;
-
-            if (line.starts_with("TET OK ") || line.starts_with("TET ERROR ") || line.starts_with("TET STATUS "))
-                throw std::runtime_error("Unexpected console response");
-
+        pollfd p{fd_, static_cast<short>(write ? POLLOUT : POLLIN), 0};
+        const auto ready = poll(&p, 1, static_cast<int>(left));
+        if (ready < 0 && errno == EINTR)
             continue;
-        }
 
-        if (pending_.size() > 8192)
-            throw std::runtime_error("Root console line too long");
+        if (ready <= 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL)))
+            return -1;
 
-        wait(POLLIN);
-        char buffer[1024];
-        auto n = read(fd_, buffer, sizeof(buffer));
+        const auto n = write ? ::write(fd_, bytes, size) : ::read(fd_, bytes, size);
         if (n < 0 && (errno == EAGAIN || errno == EINTR))
             continue;
 
-        if (n <= 0)
-            throw std::runtime_error("Root console read failed");
-
-        pending_.append(buffer, n);
+        return static_cast<int>(n);
     }
 }
 } // namespace bricks::admin

@@ -18,7 +18,7 @@ public final class OrganizerService extends Service {
   NotificationManager manager = getSystemService(NotificationManager.class);
   manager.createNotificationChannel(new NotificationChannel("organizer", "Organizer service", NotificationManager.IMPORTANCE_LOW));
   PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-  startForeground(1, new Notification.Builder(this, "organizer").setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle("Bricks Organizer").setContentText("Local service on 127.0.0.1:8787").setContentIntent(open).build());
+  startForeground(1, new Notification.Builder(this, "organizer").setSmallIcon(android.R.drawable.ic_menu_manage).setContentTitle("Tet Organizer").setContentText("Local service on 127.0.0.1:8787").setContentIntent(open).build());
  }
  public int onStartCommand(Intent intent, int flags, int startId) {
   final String usbName = intent == null ? null : intent.getStringExtra("usbName");

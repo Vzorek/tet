@@ -1,7 +1,7 @@
-menu "Bricks organizer"
+menu "Tet organizer"
 config ADMIN_SSID
     string "Private organizer access point name"
-    default "BricksOrganizer"
+    default "TetOrganizer"
 config ADMIN_PASSWORD
     string "AP and HTTP admin password (12-63 characters, required)"
     default ""

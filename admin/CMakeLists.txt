@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(bricks_admin VERSION 0.9.0 LANGUAGES CXX)
+project(bricks_admin VERSION 0.16.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(admin-core src/core.cpp src/root.cpp src/stream_console.cpp src/journal_store.cpp)

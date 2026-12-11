@@ -324,11 +324,7 @@ void setup_valid(const Setup& s) {
 }
 
 std::string artifact(const Setup& s) {
-    auto setup = deployment_setup(s);
-    if (std::none_of(setup.rows.begin(), setup.rows.end(), [](const auto& row) { return row.device(); }))
-        throw std::runtime_error("Assign devices before exporting a setup");
-
-    const auto bytes = bricks::tet::encode(setup);
+    const auto bytes = bricks::tet::encode(deployment_setup(s));
     // Use TET's actual decoder as a final structural check, never a parallel wire implementation.
     (void)bricks::tet::decode_setup(bytes);
     constexpr char hex[] = "0123456789abcdef";
@@ -1060,9 +1056,6 @@ Result execute(std::string_view snapshot, std::string_view command) {
                 std::find_if(state.setups.begin(), state.setups.end(), [&](auto& s) { return s.id == f.at("setup"); });
             if (it == state.setups.end())
                 throw std::runtime_error("Select an existing setup");
-
-            if (it->assignments.find_first_not_of(" \r\n\t") == std::string::npos)
-                throw std::runtime_error("Assign devices before creating a session");
 
             state.sessions.push_back(
                 {"session-" + std::to_string(state.next_id++), f.at("name"), f.at("seed"), *it, {}});

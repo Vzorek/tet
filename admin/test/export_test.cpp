@@ -82,7 +82,11 @@ int main(int argc, char** argv) {
 
     auto blank = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=%0A%20");
     assert(blank.changed);
-    assert(execute(blank.snapshot, "op=export-setup&revision=1&id=setup-1").status == 400);
+    // A setup without devices, which join by themselves, can be exported, made ready and exported frozen.
+    assert(decode(execute(blank.snapshot, "op=export-setup&revision=1&id=setup-1")).rows.empty());
+    auto nobody = execute(blank.snapshot, "op=create-session&revision=1&name=Round&seed=1&setup=setup-1");
+    assert(nobody.changed);
+    assert(decode(execute(nobody.snapshot, "op=export-session-setup&revision=2&id=session-2")).rows.empty());
     // Card rows: optional, kept in order, and exported through TET's setup codec.
     auto cards =
         execute(blank.snapshot, "op=save-setup&revision=1&id=setup-1&name=A&game=demo&assignments=020000000001&"

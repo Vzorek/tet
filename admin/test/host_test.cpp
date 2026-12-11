@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <deque>
 using namespace bricks::admin;
 namespace {
 struct MemorySlots : Slots {
@@ -160,5 +161,31 @@ int main() {
     }
 
     assert(unexpected); // a stray reply still blocks
+
+    // Putting the console back in step: whatever was still to come for older commands, an older sync's echo included,
+    // is passed over; a verb glued to a command that was cut off is not its echo; only the new verb's own refusal is.
+    std::string asked, coming = "TET OK start 0\nTET ERROR sync1: unknown command\n" + std::string(9000, 'x') + "\nTET STATUS root=1\n";
+    int reopened = 0, answered = 0;
+    StreamConsole lost(
+        [&](bool write, std::uint8_t* bytes, std::size_t size, int) {
+            if (write) {
+                asked.assign(reinterpret_cast<char*>(bytes), size - 1);
+                coming += answered++ ? "TET ERROR " + asked + ": unknown command\nTET STATUS root=1 seq=2\n"
+                                     : "TET ERROR pau" + asked + ": unknown command\n";
+                return static_cast<int>(size);
+            }
+
+            if (coming.empty())
+                return -1;
+
+            auto n = std::min<std::size_t>(size, coming.size());
+            std::memcpy(bytes, coming.data(), n);
+            coming.erase(0, n);
+            return static_cast<int>(n);
+        },
+        [&] { ++reopened; });
+    lost.resync();
+    assert(reopened == 1 && answered == 2);
+    assert(lost.exchange("status") == "TET STATUS root=1 seq=2");
     std::cout << "SD cut-point recovery, associations, library queries and shared stream transport, hard-error lines passed\n";
 }

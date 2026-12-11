@@ -130,11 +130,25 @@ Status status(RootConsole& console) {
     return s;
 }
 
+/// The root's refusal (`TET ERROR VERB: REASON`): the exchange stayed in order, so it blocks nothing.
+struct Refused : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+/// @throws Refused If `reply` is the root's refusal of the command, else std::runtime_error.
+[[noreturn]] void refuse(const std::string& reply, std::string_view verb) {
+    if (reply.starts_with("TET ERROR " + std::string(verb) + ":"))
+        throw Refused(reply);
+
+    throw std::runtime_error(reply);
+}
+
 std::uint64_t command(RootConsole& console, const std::string& line) {
     auto response = console.exchange(line);
-    auto prefix = "TET OK " + line.substr(0, line.find(' ')) + " ";
+    const auto verb = line.substr(0, line.find(' '));
+    const auto prefix = "TET OK " + verb + " ";
     if (!response.starts_with(prefix))
-        throw std::runtime_error(response);
+        refuse(response, verb);
 
     return number(std::string_view(response).substr(prefix.size()), 16);
 }
@@ -145,7 +159,7 @@ std::vector<std::uint8_t> read_object(RootConsole& console, std::uint64_t id) {
     do {
         auto line = console.exchange("read " + hex(id) + " " + hex(bytes.size()) + " 100");
         if (!line.starts_with("TET OK read "))
-            throw std::runtime_error(line);
+            refuse(line, "read");
 
         std::istringstream in(line.substr(12));
         std::string size, data, extra;
@@ -198,7 +212,7 @@ std::string catalog(RootConsole& console) {
     for (unsigned i = 0;; ++i) {
         auto line = console.exchange("games " + hex(i) + " " + version);
         if (!line.starts_with("TET OK games "))
-            throw std::runtime_error(line);
+            refuse(line, "games");
 
         std::istringstream in(line.substr(13));
         std::string current, id, size, extra;
@@ -207,7 +221,7 @@ std::string catalog(RootConsole& console) {
 
         number(current, 16);
         if (version != "-" && version != current)
-            throw std::runtime_error("Library changed during catalog read");
+            throw Refused("Library changed during catalog read");
 
         version = current;
         const auto object = number(id, 16);
@@ -246,11 +260,6 @@ std::string catalog(RootConsole& console) {
 
     return out + "]";
 }
-
-/// A read-only query's answer refused by the root (`TET ERROR`): the exchange stayed in order, so it blocks nothing.
-struct Refused : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
 
 /// The words after `TET OK VERB` of a read-only live query. @throws Refused If the root answered `TET ERROR VERB`.
 std::vector<std::string> live_query(RootConsole& console, const std::string& line) {
@@ -522,9 +531,8 @@ RootResult RootProxy::execute(std::string_view form) {
                 auto index = tet::decode_package_index(bytes);
                 package = package_json(index, bytes);
             } else {
-                auto setup = tet::decode_setup(bytes);
-                if (std::none_of(setup.rows.begin(), setup.rows.end(), [](const auto& row) { return row.device(); }))
-                    throw std::invalid_argument("Setup has no devices");
+                // Only its form; it may name no devices, as they join by themselves.
+                (void)tet::decode_setup(bytes);
             }
         }
     } catch (const std::exception& e) {
@@ -537,14 +545,40 @@ RootResult RootProxy::execute(std::string_view form) {
     if (!console_)
         return fail(503, "No root console configured");
 
-    if (blocked_)
-        return fail(
-            503,
-            "Console blocked after an uncertain result. Inspect the root and restart the proxy; do not replay blindly.",
-            true);
+    // Only asking for the status, which changes nothing, clears a failure: the caller then sees the root as it is
+    // before deciding anything. A command never does.
+    if (blocked_ && op != "status")
+        return fail(503, "Console blocked after an uncertain result. Read the status first; do not replay blindly.",
+                    true);
+
+    // Whether a command that changes the root was acknowledged.
+    bool acknowledged = false;
+    const auto lost = [this](const std::exception& e) {
+        blocked_ = true;
+        return fail(503, std::string(e.what()) + ". Outcome may be partial; read the status before sending more.",
+                    true);
+    };
 
     try {
-        auto observed = status(*console_);
+        Status observed;
+        if (!blocked_) {
+            try {
+                observed = status(*console_);
+            } catch (const std::exception&) {
+                if (op != "status")
+                    throw;
+
+                // Such as a root that was plugged in again since.
+                blocked_ = true;
+            }
+        }
+
+        if (blocked_) {
+            console_->resync();
+            blocked_ = false;
+            observed = status(*console_);
+        }
+
         if ((op == "session" || op == "live" || op == "labels") && observed.session == "0000000000000000")
             return fail(409, "No session loaded");
 
@@ -597,9 +631,11 @@ RootResult RootProxy::execute(std::string_view form) {
             if (command(*console_, "put") != expected || command(*console_, "has " + hex(expected)) != 1)
                 throw std::runtime_error("Root did not verify stored object identity");
 
+            acknowledged = true;
             object = hex(expected);
         } else if (op == "create") {
-            if (observed.running == "1")
+            // A run stopped by a hard error still counts as running on the root, and only a new one ends it.
+            if (observed.running == "1" && observed.error == "none")
                 return fail(409, "Pause the current run before creating a session");
 
             // Prove readback support before a mutating create, especially with older console firmware.
@@ -608,11 +644,13 @@ RootResult RootProxy::execute(std::string_view form) {
                 return fail(409, "Root changed during creation preflight; refresh");
 
             object = hex(command(*console_, "create " + fields.at("setup")));
+            acknowledged = true;
         } else {
             if (observed.session == "0000000000000000")
                 return fail(409, "No session loaded");
 
             command(*console_, op);
+            acknowledged = true;
         }
 
         auto after = status(*console_);
@@ -625,10 +663,14 @@ RootResult RootProxy::execute(std::string_view form) {
         return {200, "{\"acknowledged\":true,\"object\":" + quote(object) + ",\"observed\":" + after.json() +
                          (package.empty() ? "" : ",\"package\":" + package) +
                          (runtime.empty() ? "" : ",\"runtime\":" + runtime) + "}"};
+    } catch (const Refused& refused) {
+        // Refused before anything changed: the root is as it was, and its answers are in step.
+        if (!acknowledged)
+            return fail(409, refused.what());
+
+        return lost(refused);
     } catch (const std::exception& e) {
-        blocked_ = true;
-        return fail(503, std::string(e.what()) + ". Outcome may be partial; inspect root before restarting proxy.",
-                    true);
+        return lost(e);
     }
 }
 } // namespace bricks::admin

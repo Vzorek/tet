@@ -67,5 +67,14 @@ std::unique_ptr<bricks::admin::StreamConsole> usb_console() {
 
             const auto n = xStreamBufferReceive(incoming, bytes, count, pdMS_TO_TICKS(timeout));
             return failed ? -1 : static_cast<int>(n);
+        },
+        // After an unplugged or failed root: the next transfer opens the device again.
+        [] {
+            if (device)
+                cdc_acm_host_close(device);
+
+            device = nullptr;
+            xStreamBufferReset(incoming);
+            failed = false;
         });
 }

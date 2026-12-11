@@ -36,11 +36,18 @@ async function notice(text) {
   }
   throw new Error('Expected '+text+', got '+await evaluate("document.getElementById('notice')?.textContent"));
 }
+async function ready() {
+  for (let i=0; i<150; i++) {
+    try { if (await evaluate("'ready' in document.body.dataset")) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('The page did not open its workspace');
+}
 try {
   await call('Page.enable');
   for (const mode of ['service','browser']) {
     await call('Page.navigate', {url:'http://127.0.0.1:8787/?mode='+mode});
-    await notice('Workspace ready.');
+    await ready();
     const name = 'WebView '+mode;
     await evaluate(`(() => {
       document.getElementById('new-setup').click();
@@ -51,8 +58,8 @@ try {
       f.dispatchEvent(new Event('input', {bubbles:true})); f.requestSubmit();
     })()`);
     await notice('Saved.');
-    await call('Page.reload'); await notice('Workspace ready.');
-    assert.ok((await evaluate("document.getElementById('setup-list').innerText")).includes(name));
+    await call('Page.reload'); await ready();
+    assert.ok((await evaluate("document.getElementById('setup-list').textContent")).includes(name));
     console.log('Android WebView '+mode+': saved and reloaded through real host');
   }
   const capture = await call('Page.captureScreenshot', {format:'png'});

@@ -1,4 +1,4 @@
-# Bricks Organizer for Android
+# Tet Organizer for Android
 
 Foreground-service host for the shared C++ organizer, with app-private persistence,
 an embedded page and optional Espressif USB Serial/JTAG root connection. See the

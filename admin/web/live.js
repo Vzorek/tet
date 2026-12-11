@@ -1,49 +1,51 @@
-// Live view of the root's run (docs/live-view.md): the state of every device, named by the game build's names table,
-// and a playing-field map, one of the workspace's maps, where the organizer places static devices and the others are
-// drawn beside the placed device they last met.
+// The map screen's devices (docs/live-view.md): the state of every device of the root's run, named by the game build's
+// names table, in the Devices sidebar; and the playing field, one of the workspace's maps, where the organizer places
+// static devices and the others are drawn beside the placed device they last met.
 const $ = id => document.getElementById(id);
-const refreshMs = 3000;      // Auto-refresh period.
-const onlineMs = 30000;      // Heard within this is "online".
+const onlineMs = 60000, newMs = 20000; // Heard within the one is here, joined within the other is new.
 const imageBytes = 32768;    // The workspace keeps a background image of at most 32 KiB.
 
-let workspace, labels = null, labelsFor = '', runFor = '', live = null, since = 0, timer = null, polling = false;
+/// The line over the list, as the last read left it.
+let status = { text: () => '', bad: false };
+let workspace, refusedFor = '', labels = null, labelsFor = '', runFor = '', live = null, since = 0, polling = false;
 // The names table of the session's game build, parsed; null when the workspace has none for it.
 let table_ = null, tableFor = '';
 // The map shown: its id, chosen by the organizer (docs/live-view.md#which-map-a-run-uses).
 let mapId = '';
 const mapKey = 'bricks-live-map';
-// Per device, per device it met: the number of their newest encounter and whether they are still together.
-const meetings = new Map();
+// The run's encounters the page read, oldest first, each [number, device, neighbor, kind, when it was read (0: from before the page looked)];
+// and from them, per device, where it was last (docs/live-view.md#where-a-device-is-drawn), given the devices fixed as `placesFor`.
+let encounters = [], places = new Map(), placesFor = '';
+// Per device of the run, when the page first saw it; 0 if it was there already. Null until the run is read.
+let joined = null;
 
+/// Returns the function that reads the live view once, and tells whether it could.
 export function initLive(context) {
   workspace = context;
-  $('live-refresh').onclick = () => poll();
-  $('live-auto').onchange = () => { clearInterval(timer); timer = $('live-auto').checked ? setInterval(poll, refreshMs) : null; };
+  $('live-refresh').onclick = () => { refusedFor = ''; return poll(); };
+  $('live-find').oninput = () => { list(); draw(); };
   $('map-image').onchange = uploadImage;
-  $('map-image-remove').onclick = () => saveMap(placements(), 'none');
+  $('map-image-remove').onclick = () => saveMap(all => all, 'none');
   $('map-choice').onchange = () => { choose($('map-choice').value); renderMap(); };
   $('map-new').onclick = async () => {
-    const name = prompt('Name of the new map', 'Playing field');
-    if (name) await saveMap([], 'none', '', '', name);
+    const name = prompt(t('newMapQ'), t('playingField'));
+    if (name) await saveMap(() => [], 'none', '', '', name);
   };
   $('map-delete').onclick = async () => {
     const map = currentMap();
-    if (map && confirm('Delete the map ' + map.name + '? Its placements and image go with it.') &&
+    if (map && confirm(t(sharedMap() ? 'deleteSharedQ' : 'deleteMapQ', { name: map.name })) &&
         await workspace.execute({ op: 'delete-map', revision: workspace.state().revision, id: map.id })) renderMap();
   };
   $('names-file').onchange = uploadNames;
-  const field = $('map-field');
-  field.ondragover = e => e.preventDefault();
-  field.ondrop = e => {
-    e.preventDefault();
-    const device = e.dataTransfer.getData('text/plain');
-    if (/^[0-9a-f]{12}$/.test(device)) place(device, e);
-  };
+  initBoard(); restoreBoxes();
+  return poll;
 }
 
+let wasPreparing = false;
 /// Called when the workspace changed: the maps, their placements and images come from it.
-export function renderMap() {
+export function renderMap(quietly = false) {
   if (!workspace) return;
+  if (wasPreparing !== workspace.preparing()) { wasPreparing = !wasPreparing; mapId = ''; stopPlacing(); }
   const maps = workspace.state().maps || [];
   if (!maps.some(m => m.id === mapId)) mapId = remembered(maps);
   const choice = $('map-choice');
@@ -52,74 +54,172 @@ export function renderMap() {
   const map = currentMap();
   $('map-image-remove').disabled = !map?.image;
   $('map-delete').disabled = !map;
+  $('map-shared').hidden = !sharedMap();
   // After the workspace call that rendered releases the page: reading the image is a workspace call too.
   setTimeout(() => showImage(map), 0);
-  draw();
+  list(); draw(quietly);
 }
 
 function currentMap() { return (workspace.state().maps || []).find(m => m.id === mapId) ?? null; }
 
-/// The map to show: the one last chosen for this root's session, else the one last chosen at all, else the first.
-function remembered(maps) {
-  const stored = key => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
-  for (const id of [stored(mapKey + ':' + labelsFor), stored(mapKey)]) if (maps.some(m => m.id === id)) return id;
+const stored = key => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
+const gameMap = () => mapKey + ':' + labelsFor;
+/// The map to show: the one of this root's session, unless a game is being set up, else the one last chosen at all, else the first.
+function remembered(maps, preparing = workspace.preparing()) {
+  for (const id of [preparing ? '' : stored(gameMap()), stored(mapKey)]) if (maps.some(m => m.id === id)) return id;
   return maps[0]?.id ?? '';
 }
-
+/// Chooses a map for the game being set up. A running one keeps its own.
 function choose(id) {
   mapId = id;
-  try { localStorage.setItem(mapKey, id); if (labelsFor) localStorage.setItem(mapKey + ':' + labelsFor, id); } catch { /* not kept */ }
+  try { localStorage.setItem(mapKey, id); if (labelsFor && workspace.observed()?.running !== '1') localStorage.setItem(gameMap(), id); } catch { /* not kept */ }
 }
+/// Whether the map being set up is the one the running game shows.
+function sharedMap() { return workspace.preparing() && workspace.observed()?.running === '1' && !!mapId && remembered(workspace.state().maps || [], false) === mapId; }
 
-async function root(fields) {
-  const response = await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Root request failed');
-  return result;
+/// One request to the root's service. An error's message is for the organizer; its `detail` is what the service said,
+/// and `uncertain` that nothing is known of the root any more.
+/// A request has two minutes if it may move a whole package or setup, else 20 s: longer than the service takes itself.
+export async function askRoot(fields) {
+  let response, result;
+  const read = ['status', 'live', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'start', 'pause'].includes(fields.op);
+  const perhaps = read ? '' : ' ' + t('perhaps');
+  try {
+    response = await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields), signal: AbortSignal.timeout(quick ? 20000 : 120000) });
+    result = await response.json();
+  } catch (error) {
+    throw Object.assign(new Error(t('noAnswer') + perhaps), { detail: error.message, uncertain: true });
+  }
+  if (response.ok) return result;
+  const detail = result.error || 'Root request failed';
+  const refused = /^TET ERROR \w+: (.*)$/.exec(detail)?.[1];
+  const usb = globalThis.BricksDownloads;
+  const plain = refused && !result.uncertain ? t('refused', { why: heardText(refused) })
+    : result.uncertain ? t(usb ? 'unclearUsb' : 'unclear') + perhaps
+    : /changed/.test(detail) ? t('rootChanged')
+    : /No root console/.test(detail) ? t(usb ? 'noRootUsb' : 'noRoot')
+    : /No session loaded/.test(detail) ? t('noGameLoaded')
+    : heardText(detail);
+  throw Object.assign(new Error(plain), { detail, uncertain: !!result.uncertain });
 }
 
 async function poll() {
-  if (polling || workspace.busy()) return;
+  // A run whose root keeps no views is asked once; the status alone is read after that.
+  if (polling || workspace.busy() || (refusedFor && refusedFor === workspace.observed()?.run)) return false;
   polling = true;
+  const mark = workspace.mark();
   try {
     let result;
-    try { result = await root({ op: 'live', since }); }
+    try { result = await askRoot({ op: 'live', since }); }
     catch (error) {
       // A restarted root numbers its encounter log from 1 again.
-      if (!/restarted/.test(error.message)) throw error;
-      since = 0; meetings.clear(); result = await root({ op: 'live', since });
+      if (!/restarted/.test(error.detail)) throw error;
+      since = 0; encounters = []; places.clear(); joined = null; result = await askRoot({ op: 'live', since });
     }
     const observed = result.observed;
     // Names belong to the session's game; encounters to the run, whose log a new run numbers from 1 again.
     const session = observed.mac + '/' + observed.session, run = session + '/' + observed.run;
     if (session !== labelsFor) {
-      labels = (await root({ op: 'labels' })).labels; labelsFor = session;
+      labels = (await askRoot({ op: 'labels' })).labels; labelsFor = session;
       const maps = workspace.state().maps || [];
-      if (maps.length) mapId = remembered(maps);
+      if (maps.length) {
+        try { if (!stored(gameMap())) localStorage.setItem(gameMap(), remembered(maps)); } catch { /* not kept */ }
+        mapId = remembered(maps);
+      }
     }
     if (labels.game !== tableFor || (!table_ && (workspace.state().names || []).includes(labels.game))) await loadNames(labels.game);
     if (run !== runFor) {
-      runFor = run; meetings.clear();
-      if (since !== 0) { since = 0; result = await root({ op: 'live', since }); }
+      runFor = run; joined = null; recallNicknames(run);
+      const from = since;
+      since = recall(run);
+      if (since !== from) { result = await askRoot({ op: 'live', since }); }
     }
     // The root keeps only its newest encounters: some were dropped if the oldest kept is past the next one wanted.
     const missed = since > 0 && result.encounters.oldest > since + 1 ? result.encounters.oldest - since - 1 : 0;
-    live = result; track(result.encounters); since = result.encounters.newest;
-    const hard = observed.error && observed.error !== 'none' ? ` · Hard error ${observed.error}: the game has stopped` : '';
-    const gap = missed ? ` · ${missed} encounters were dropped before this read; the map may place some devices wrongly` : '';
-    const unnamed = table_ ? '' : ` · No names table for this build (game ${labels.game}): add its names.txt to name the fields`;
-    $('live-status').textContent = `Root ${observed.mac} · Session ${observed.session} · Run ${observed.run} · ${observed.running === '1' ? 'Running' : 'Paused'} · ${labels.name} revision ${labels.revision} · Read ${new Date().toLocaleTimeString()}${hard}${gap}${unnamed}`;
-    $('live-status').className = hard ? 'error' : '';
-    renderMap(); table(); draw();
+    const last = live?.read; live = result; live.read = new Date(); refusedFor = ''; track(result.encounters, joined && last ? last.getTime() : 0); look(result.devices); since = result.encounters.newest; if (result.encounters.entries.length) remember();
+    workspace.observe(observed, mark, labels.name, trouble());
+    const hard = observed.error && observed.error !== 'none', auto = $('live-auto').checked;
+    status = { bad: hard, text: () => [hard && t('stoppedBy', { error: observed.error }), missed && t('missed', { n: missed }), !auto && t('readAt', { time: clock(live.read) }), !table_ && t('unnamed')].filter(Boolean).join(' ') };
+    $('live-detail').textContent = t('liveIs', { mac: observed.mac, session: observed.session, run: observed.run, name: labels.name, n: labels.revision, game: labels.game, time: clock(live.read) });
+    renderMap(true);
+    if (!workspace.preparing()) for (const key of closedKeys.splice(0)) if (devices().some(d => keyOf(d) === key)) openBox(key, true);
+    return true;
   } catch (error) {
-    $('live-status').textContent = /no full root's views/.test(error.message)
-      ? 'This game has no live view: only a full root running the partial-root runtime keeps views of every device. ' +
-        'A partial root keeps none, nor does a full root of a game under remoteReconciliation "always". (' + error.message + ')'
-      : error.message;
-    $('live-status').className = 'error';
-    if (/uncertain|Inspect|inspect/.test(error.message)) { $('live-auto').checked = false; $('live-auto').onchange(); }
+    const none = /no full root's views/.test(error.detail);
+    if (none) { refusedFor = workspace.observed()?.run ?? ''; live = null; }
+    status = { text: () => (none ? t('cannotWatch') : error.message), bad: true };
+    $('live-detail').textContent = (none ? t('cannotWatchWhy') + ' ' : '') + (error.detail ?? '');
+    renderMap();
+    if (error.uncertain) { workspace.observe(null, mark); workspace.notice(error.message, true, error.detail); }
+    return false;
   } finally { polling = false; }
 }
+
+function heardLately(device) { return device.kind !== 'member' || (device.heard !== null && device.heard < onlineMs); }
+/// The devices that need a look, shown in the bar; '' when none does.
+function trouble() {
+  const broken = live.devices.filter(d => d.broken).map(d => shortName(d.id));
+  return broken.length > 1 ? t('brokenMany', { n: broken.length }) : broken[0] ?? '';
+}
+/// Opens the box of the first device that needs a look.
+export function openTrouble() { const device = live?.devices.find(d => d.broken); workspace.showMap(); if (device) openBox(device.id, true); }
+/// Notes when each device of the run was first seen.
+function look(devices) {
+  const first = !joined;
+  joined ??= new Map();
+  for (const d of devices) if (!joined.has(d.id)) joined.set(d.id, first ? 0 : Date.now());
+}
+const isNew = device => Date.now() - (joined?.get(device.id) || 0) < newMs;
+/// How long ago something was, in the words of a glance.
+function ago(ms) { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; }
+/// Whether the devices last read are those of the run on the root.
+function current() { const o = workspace.observed(); return !!live && (!o || (o.session === live.observed.session && o.run === live.observed.run)); }
+/// The root's devices, then those the setup has values for that have not joined.
+function devices() {
+  const seen = current() ? live.devices : [];
+  return [...seen, ...workspace.planned().filter(p => !p.id || !seen.some(d => d.id === p.id)).map(p => ({ ...p, kind: 'planned', key: p.id || 'name=' + p.name }))];
+}
+function keyOf(device) { return device.id || device.key; }
+/// The organizer's own names for the run's devices, by address, kept in this browser only and for this run only.
+const nicknamesKey = 'bricks-nicknames', nicknameLength = 24;
+let nicknames = new Map();
+function recallNicknames(run) {
+  let kept;
+  try {
+    kept = JSON.parse(localStorage.getItem(nicknamesKey));
+    if (kept && kept.run !== run) localStorage.removeItem(nicknamesKey);
+  } catch { /* none */ }
+  nicknames = new Map(kept?.run === run ? kept.names : []);
+}
+function nickname(device) {
+  const typed = prompt(t('nicknameQ', { name: properName(device) }), nicknames.get(device.id) ?? '');
+  if (typed === null) return;
+  const name = [...typed.replace(/\s+/g, ' ').trim()].slice(0, nicknameLength).join('');
+  if (name) nicknames.set(device.id, name); else nicknames.delete(device.id);
+  try { localStorage.setItem(nicknamesKey, JSON.stringify({ run: runFor, names: [...nicknames] })); } catch { /* not kept */ }
+  list(); draw();
+}
+function nameOf(device) { return nicknames.get(device.id) ?? properName(device); }
+/// A device's class and the end of its id, or the name its setup row gives.
+function properName(device) {
+  if (device.kind === 'planned') return device.name || `${className(device.class)} ${device.id.slice(-4)}`;
+  return `${className(device.class)} ${device.id.slice(-4)}`;
+}
+function shortName(id) { const device = devices().find(d => d.id === id); return device ? nameOf(device) : id.slice(-4); }
+function valuesText(device) { return device.kind === 'planned' ? device.values : valuesOf(device); }
+/// What is wrong with a device, if anything.
+function stateOf(device) {
+  if (device.broken) return t('needsLook');
+  if (device.kind === 'planned') return '';
+  if (!heardLately(device)) return device.heard === null ? t('notHeard') : t('heardAgo', { ago: ago(device.heard) });
+  return Object.keys(device.drift).length ? t('differs') : '';
+}
+function classOf(device) {
+  return (device.kind === 'planned' ? 'absent' : heardLately(device) ? 'online' : 'offline') +
+    (device.kind !== 'planned' && Object.keys(device.drift).length ? ' drift' : '') + (device.broken ? ' broken' : '') + (boxes.get(keyOf(device))?.pinned ? ' chosen' : '');
+}
+/// Whether a device matches what is typed in Find: its id, name, class or values.
+function found(device) { return `${keyOf(device)} ${nameOf(device)} ${properName(device)} ${valuesText(device)}`.toLowerCase().includes($('live-find').value.trim().toLowerCase()); }
 
 function placed() { return new Set((currentMap()?.placements || []).map(p => p.device)); }
 
@@ -128,7 +228,7 @@ function placed() { return new Set((currentMap()?.placements || []).map(p => p.d
 async function loadNames(game) {
   tableFor = game; table_ = null;
   if (!(workspace.state().names || []).includes(game)) return;
-  const result = await workspace.execute({ op: 'names', game }, true);
+  const result = await workspace.read({ op: 'names', game });
   if (result?.artifact) table_ = parseNames(result.artifact);
 }
 
@@ -151,39 +251,94 @@ async function uploadNames() {
   const file = $('names-file').files[0];
   $('names-file').value = '';
   if (!file) return;
-  if (file.size > 16384) { workspace.notice('A names table is at most 16 KiB.', true); return; }
+  if (file.size > 16384) { workspace.notice(t('namesSize'), true); return; }
   const result = await workspace.execute({ op: 'save-names', revision: workspace.state().revision, names: await file.text() });
-  if (result) { workspace.notice('Names table saved.'); tableFor = ''; if (live) { await loadNames(labels.game); table(); } }
+  if (result) { workspace.notice(t('namesSaved')); tableFor = ''; if (live) { await loadNames(labels.game); list(); } }
 }
 
-/// Remembers each encounter both ways: an enter or a visit brings two devices together, a leave parts them.
-function track(encounters) {
-  for (const e of encounters.entries) {
-    for (const [one, other] of [[e.device, e.neighbor], [e.neighbor, e.device]]) {
-      if (!meetings.has(one)) meetings.set(one, new Map());
-      meetings.get(one).set(other, { number: e.number, together: e.kind !== 'leave' });
-    }
+/// Follows the devices through newly read encounters.
+function track(read, at) {
+  rememberPins(placed());
+  for (const e of read.entries) { encounters.push([e.number, e.device, e.neighbor, e.kind, at]); meet(placed(), encounters.at(-1)); }
+  encounters.splice(0, encounters.length - 1500);
+}
+/// What one encounter tells of where its devices are. `by` of a place holds the fixed devices it is still with, and since when; a device
+/// that is with none was last seen by its `anchor`.
+function meet(fixed, [number, device, neighbor, kind, at]) {
+  for (const [one, pin] of [[device, neighbor], [neighbor, device]]) {
+    if (fixed.has(one) || !fixed.has(pin)) continue;
+    const by = new Map(places.get(one)?.by);
+    by.delete(pin);
+    if (kind === 'enter') by.set(pin, at);
+    const still = [...by].at(-1);
+    places.set(one, { anchor: still?.[0] ?? pin, at: still?.[1] ?? at, number, by: [...by] });
+  }
+  // Two that move are in one place: where the one seen last was, unless the other is still with a pinned one.
+  if (fixed.has(device) || fixed.has(neighbor) || kind === 'leave') return;
+  for (const [one, other] of [[device, neighbor], [neighbor, device]]) {
+    const own = places.get(one), from = places.get(other);
+    if (!from || own?.by.length) continue;
+    const seen = from.by.length ? { at, number } : from;
+    if (!own || seen.number > own.number) places.set(one, { anchor: from.anchor, at: seen.at, number: seen.number, by: [] });
   }
 }
-
-/// The placed device an unplaced one is with: of those it is still together with, the one met most recently; none if
-/// it left them all.
-function anchorOf(device, fixed) {
-  let best = null;
-  for (const [other, meeting] of meetings.get(device) || []) {
-    if (fixed.has(other) && meeting.together && (!best || meeting.number > best.number)) best = { other, ...meeting };
-  }
-  return best?.other ?? null;
+/// When other devices are pinned than before, works the places out anew. What only forgotten encounters told is kept.
+function rememberPins(fixed) {
+  const key = [...fixed].sort().join();
+  if (key === placesFor) return;
+  const old = places;
+  places = new Map(); placesFor = key;
+  for (const e of encounters) meet(fixed, e);
+  for (const [id, was] of old) if (!places.has(id) && fixed.has(was.anchor)) places.set(id, { ...was, by: was.by.filter(([pin]) => fixed.has(pin)) });
 }
 
-function className(index) { return labels?.classes[index]?.name ?? 'class ' + index; }
+/// Keeps who met whom for a reload or another tab, as the root tells only the newest encounters.
+const placesKey = 'bricks-places';
+function remember() {
+  try { localStorage.setItem(placesKey, JSON.stringify({ run: runFor, since, encounters, places: [...places], placesFor })); } catch { /* not kept */ }
+}
+/// What was kept of `run`'s encounters, and nothing of another's. Returns the number of the newest.
+function recall(run) {
+  let kept;
+  try { kept = JSON.parse(localStorage.getItem(placesKey)); } catch { /* none */ }
+  if (kept?.run !== run) kept = { since: 0, encounters: [], places: [], placesFor: '' };
+  encounters = kept.encounters; places = new Map(kept.places); placesFor = kept.placesFor;
+  return kept.since;
+}
+/// Where a device that moves is, or was last seen; null if the page does not know.
+function whereabouts(device, fixed) {
+  rememberPins(fixed);
+  const there = places.get(device.id);
+  if (!there) return null;
+  if (!there.by.length || heardLately(device)) return { anchor: there.anchor, at: there.at, together: !!there.by.length };
+  // A device switched off never says that it leaves.
+  return { anchor: there.anchor, at: device.heard === null ? 0 : live.read.getTime() - device.heard, together: false };
+}
+/// How plainly what is so many milliseconds old shows, the same everywhere.
+const fading = [[60000, 1], [120000, 0.75], [300000, 0.5], [600000, 0.3], [Infinity, 0.15]];
+function fade(age) { return fading.find(([under]) => age < under || under === Infinity)[1]; }
+/// How long ago the root heard a device, as far as the page knows.
+function heardAge(device) { return device.kind === 'planned' ? 0 : device.heard === null && device.kind === 'member' ? Infinity : (device.kind === 'member' ? device.heard : 0) + (Date.now() - live.read); }
+/// Where a device is and how that is known, for its box.
+function whereText(device) {
+  const fixed = placed();
+  if (fixed.has(device.id)) return '';
+  if (device.kind === 'planned' || device.kind === 'root') return '';
+  const there = whereabouts(device, fixed);
+  if (!there) return fixed.size ? t('placeUnknown') : '';
+  const since = there.at ? ago(Date.now() - there.at) : '';
+  return t(there.together ? since ? 'withSince' : 'withOne' : since ? 'lastSeen' : 'lastSeenOnce', { name: shortName(there.anchor), since });
+}
+
+/// The name of a class: by its index, or as a setup's row gives it, if it does.
+function className(index) { return typeof index === 'string' ? index || t('device') : labels?.classes[index]?.name ?? t('classN', { n: index }); }
 
 /// Per value index, its name and its labels (value → label), from the build's names table by the code the root
 /// described the field or component with; `field N` or `lvar CODE:SLOT` without a table.
 function names(device) {
   const described = live.classes[device.class] || { fields: [], components: [] };
   const named = table_?.get(device.class);
-  const out = described.fields.map((f, i) => ({ name: named?.names.get(f.code) ?? 'field ' + i, labels: named?.labels.get(f.code) }));
+  const out = described.fields.map((f, i) => ({ name: named?.names.get(f.code) ?? t('fieldN', { n: i }), labels: named?.labels.get(f.code) }));
   for (const c of described.components) {
     // A KeyedCounter's slot (LvarKind 3) is a value of its setup key, which the key's labels name.
     const slot = named?.labels.get(c.code)?.get(String(c.slot)) ?? String(c.slot);
@@ -196,7 +351,7 @@ function names(device) {
 /// A labelled value by its label; a value past 32 bits can only be a device id field's 6-byte id, shown as the 12 hex
 /// digits ids are written in.
 function shown(value, labels) {
-  if (labels?.has(value)) return `${labels.get(value)} (${value})`;
+  if (labels?.has(value)) return labels.get(value);
   return BigInt(value) > 0xffffffffn ? BigInt(value).toString(16).padStart(12, '0') : value;
 }
 
@@ -223,69 +378,372 @@ function table() {
     }
     body.append(row);
   }
-  $('live-count').textContent = live.devices.length;
+  if (pinned && (!box.pinned || box.fresh)) { box.fresh = false; box.pinned = true; box.el.classList.add('pinned'); fillBox(key, box); moveBox(box, box.x, box.y); keepBoxes(); list(); draw(); }
+  if (pinned) { raise(box); box.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+}
+function closeBox(key) {
+  boxes.get(key)?.el.remove(); boxes.delete(key);
+  keepBoxes(); list(); draw();
+}
+/// The boxes left open come back after a reload.
+const boxesKey = 'bricks-boxes';
+function keepBoxes() { try { sessionStorage.setItem(boxesKey, JSON.stringify([...boxes].filter(([, box]) => box.pinned).map(([key]) => key))); } catch { /* not kept */ } }
+let closedKeys = [];
+function restoreBoxes() { try { closedKeys = JSON.parse(sessionStorage.getItem(boxesKey)) ?? []; } catch { /* none */ } }
+/// Brings a box in front of the others.
+let front = 3;
+function raise(box) { box.el.style.zIndex = ++front; }
+/// Where a new box goes: beside its dot, else wherever it covers the least of the boxes already there and of the dot.
+function beside(key, el) {
+  const board = $('board').getBoundingClientRect(), dot = [...document.querySelectorAll('.dot')].find(d => d.dataset.at === 'dot ' + key)?.getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight, wide = Math.max(0, board.width - w), high = Math.max(0, board.height - h);
+  const spots = dot ? [[dot.right - board.left + 4, dot.top - board.top], [dot.left - board.left - w - 4, dot.top - board.top]] : [];
+  for (const y of [0.1, 0.5, 1]) for (const x of [0, 0.25, 0.5, 0.75, 1]) spots.push([x * wide, y * high]);
+  const taken = [...boxes.values()].filter(box => box.el !== el && box.x !== undefined).map(box => [box.x, box.y, box.el.offsetWidth, box.el.offsetHeight]);
+  if (dot) taken.push([dot.left - board.left, dot.top - board.top, dot.width, dot.height]);
+  const shared = ([x, y]) => taken.reduce((sum, [bx, by, bw, bh]) => sum + Math.max(0, Math.min(x + w, bx + bw) - Math.max(x, bx)) * Math.max(0, Math.min(y + h, by + bh) - Math.max(y, by)), 0);
+  const inside = spots.map(([x, y]) => [Math.max(0, Math.min(x, wide)), Math.max(0, Math.min(y, high))]);
+  return inside.reduce((best, spot) => shared(spot) < shared(best) ? spot : best);
+}
+function moveBox(box, x, y) {
+  if (workspace.preparing()) return;
+  const board = $('board');
+  box.x = Math.max(0, Math.min(x, board.clientWidth - box.el.offsetWidth)); box.y = Math.max(0, Math.min(y, board.clientHeight - box.el.offsetHeight));
+  box.el.style.left = box.x + 'px'; box.el.style.top = box.y + 'px';
+}
+/// What the root says a device's values should be, in a sentence, where they differ.
+function differs(device) {
+  const drift = Object.entries(device.drift ?? {});
+  return drift.length ? `${Object.entries(named(device, drift)).map(([name, value]) => t('shouldBe', { name, value })).join(', ')}` : '';
+}
+function fillBox(key, box) {
+  const device = devices().find(d => keyOf(d) === key), o = workspace.observed();
+  box.shut.hidden = !box.pinned; box.pen.hidden = !box.pinned || !device || device.kind === 'planned';
+  if (!device) { box.note.textContent = t('gone'); return; }
+  const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  const old = device.kind !== 'planned' && live && (!o || Date.now() - live.read > 15000) ? t('asOf', { time: clock(live.read) }) + ' ' : '';
+  set(box.title, nameOf(device)); box.pen.onclick = () => nickname(device);
+  set(box.note, old + (device.broken ? t('lostTrack') : differs(device)));
+  if (!box.pre) {
+    box.pre = element('pre', ''); box.where = element('p', '', { className: 'hint' }); box.place = element('span', ''); box.more = element('details', ''); box.rest = element('pre', '');
+    const summary = element('summary', t('details')); summary.dataset.t = 'details'; box.more.append(summary, box.rest); box.where.append(box.place); box.more.ontoggle = () => moveBox(box, box.x, box.y);
+    box.body.append(box.pre, box.where, box.more);
+  }
+  set(box.pre, JSON.stringify(stateJson(device), null, 1)); set(box.rest, JSON.stringify(detailJson(device), null, 1));
+  box.more.hidden = !box.pinned;
+  set(box.place, [heardLately(device) ? '' : stateOf(device), whereText(device)].filter(Boolean).join(' · '));
+  box.where.hidden = !box.place.textContent;
+  if (box.x !== undefined) moveBox(box, box.x, box.y);
 }
 
-function placements() { return (currentMap()?.placements || []).map(p => ({ ...p })); }
+function placements() { return currentMap()?.placements || []; }
 
 function rows(list) { return list.map(p => `${p.device} ${p.x} ${p.y}`).join('\n'); }
 
 /// Saves the shown map, or, with `id` empty, creates one (the first placement on a workspace without maps creates
 /// "Playing field") and shows it.
-async function saveMap(list, image = 'keep', type = '', id = currentMap()?.id ?? '', name = currentMap()?.name ?? 'Playing field') {
-  const fields = { op: 'save-map', revision: workspace.state().revision, id, name, placements: rows(list), image };
-  if (type) fields['image-type'] = type;
-  if (!await workspace.execute(fields)) return;
-  if (!id) choose(workspace.state().maps.at(-1).id);
+/// `change` turns the placements into the new ones.
+async function saveMap(change, image = 'keep', type = '', id = null, name = '') {
+  let made;
+  const saved = await workspace.execute(() => {
+    made = !(id ??= currentMap()?.id ?? '');
+    const map = id ? (workspace.state().maps || []).find(m => m.id === id) : null;
+    if (id && !map) throw new Error(t('mapDeleted'));
+    return { op: 'save-map', revision: workspace.state().revision, id, name: name || map?.name || t('playingField'), placements: rows(change(map?.placements || [])), image, ...(type && { 'image-type': type }) };
+  }, false, true);
+  if (!saved) { draw(); return; }
+  if (made) choose(workspace.state().maps.at(-1).id);
   renderMap();
+  return true;
 }
 
-function place(device, event) {
+async function place(device, event) {
   const box = $('map-field').getBoundingClientRect();
   const x = Math.round(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * 10000);
   const y = Math.round(Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)) * 10000);
-  const list = placements().filter(p => p.device !== device);
-  list.push({ device, x, y });
-  saveMap(list);
+  stopPlacing();
+  at.stay = true;
+  if (await saveMap(all => [...all.filter(p => p.device !== device), { device, x, y }])) workspace.notice('');
 }
 
-function marker(id, label, x, y, kind) {
-  const item = document.createElement('div');
-  item.className = 'marker ' + kind; item.style.left = x + '%'; item.style.top = y + '%';
-  item.textContent = label; item.title = id;
+/// The device the next tap on the map places: the way to place one by touch or without dragging.
+let placing = '';
+function startPlacing(device) {
+  placing = device.id; $('board').classList.add('placing');
+  $('placing').hidden = false; $('placing').firstElementChild.textContent = t('clickWhere', { name: nameOf(device) }); $('placing').title = t('placingTitle');
+  $('board').focus();
+}
+function stopPlacing() { placing = ''; $('placing').hidden = true; $('board').classList.remove('placing'); }
+async function unplace(device) {
+  if (await saveMap(all => all.filter(p => p.device !== device))) workspace.notice('');
+}
+
+/// The map's view: the field, `fieldWidth` wide before zooming, at x, y and zoomed by k. `fitted` until the organizer moves it.
+const fieldWidth = 1000, viewKey = 'bricks-view';
+const at = { x: 0, y: 0, k: 1, ratio: 4 / 3, fitted: true };
+function show() {
+  const field = $('map-field'), board = $('board'), { w, h } = room();
+  if (w) {
+    // The middle of the board stays on the map.
+    const clamp = (value, size, length) => Math.min(size / 2, Math.max(size / 2 - length, value));
+    at.x = clamp(at.x, w, fieldWidth * at.k); at.y = clamp(at.y, h, fieldWidth / at.ratio * at.k);
+    try { if (at.fitted) sessionStorage.removeItem(viewKey); else sessionStorage.setItem(viewKey, JSON.stringify([at.x, at.y, at.k])); } catch { /* not kept */ }
+  }
+  field.style.height = fieldWidth / at.ratio + 'px';
+  field.style.transform = `translate(${at.x}px,${at.y}px) scale(${at.k})`;
+  field.style.setProperty('--u', 1 / at.k);
+  board.style.backgroundSize = `${40 * at.k}px ${40 * at.k}px`; board.style.backgroundPosition = `${at.x}px ${at.y}px`;
+}
+/// Where the dots on the field are: fractions of it, and pixels of the screen from there.
+const spots = [];
+function room() { return { w: $('board').clientWidth, h: $('board').clientHeight }; }
+/// The places from which all dots are inside `size`, along one axis, with the field `length` long on the screen.
+function reach(size, length, along) {
+  const margin = 26, at = spots.map(along).map(([part, px]) => part * length + px);
+  return [Math.max(-Infinity, ...at.map(p => margin - p)), Math.min(Infinity, ...at.map(p => size - margin - p))];
+}
+const across = spot => [spot.x, spot.right], down = spot => [spot.y, spot.below];
+function allSeen() {
+  const { w, h } = room(), inside = (value, [low, high]) => value >= low - 1 && value <= high + 1;
+  return at.shown && inside(at.x, reach(w, fieldWidth * at.k, across)) && inside(at.y, reach(h, fieldWidth / at.ratio * at.k, down));
+}
+/// Shows the whole map, or more around it where that cuts a dot off.
+function home() {
+  const { w, h } = room();
+  if (!w || !h) return;
+  const whole = Math.min(w / fieldWidth, h * at.ratio / fieldWidth);
+  // In the middle, moved only as far as shows every dot and no further than shows the whole map.
+  const start = (size, length, along) => { const [low, high] = reach(size, length, along), middle = (size - length) / 2; return low > high ? middle : Math.max(0, Math.min(size - length, Math.max(low, Math.min(high, middle)))); };
+  const set = () => { at.x = start(w, fieldWidth * at.k, across); at.y = start(h, fieldWidth / at.ratio * at.k, down); };
+  at.shown = true; at.k = whole; set();
+  while (at.k > whole / 2 && !allSeen()) { at.k *= 0.96; set(); }
+  at.fitted = true; at.stay = false; at.least = at.k;
+  show(); nameDots();
+}
+/// Zooms about a point of the board, the middle unless given.
+function zoom(by, x = $('board').clientWidth / 2, y = $('board').clientHeight / 2) {
+  const { w, h } = room(), whole = Math.min(w / fieldWidth, h * at.ratio / fieldWidth), k = Math.min(8, Math.max(Math.min(whole, at.least ?? whole), at.k * by)), real = k / at.k;
+  at.x = x - (x - at.x) * real; at.y = y - (y - at.y) * real; at.k = k; at.fitted = false;
+  show(); nameDots();
+}
+function initBoard() {
+  const board = $('board'), fingers = new Map();
+  try { const kept = JSON.parse(sessionStorage.getItem(viewKey)); if (kept) { [at.x, at.y, at.k] = kept; at.fitted = false; show(); } } catch { /* none */ }
+  document.addEventListener?.('keydown', e => {
+    if (e.key !== 'Escape' || placing || workspace.preparing()) return;
+    const top = [...boxes].filter(([, box]) => box.pinned).sort((a, b) => a[1].el.style.zIndex - b[1].el.style.zIndex).at(-1);
+    if (top) closeBox(top[0]);
+  });
+  let moved = false;
+  board.addEventListener('pointermove', () => { mouseAt = Date.now(); });
+  $('tray').firstElementChild.onclick = () => $('tray').classList.toggle('open');
+  $('zoom-in').onclick = () => zoom(1.25); $('zoom-out').onclick = () => zoom(0.8); $('zoom-home').onclick = home;
+  $('placing-stop').onclick = stopPlacing;
+  new ResizeObserver(() => { if (at.fitted) home(); else nameDots(); for (const box of boxes.values()) moveBox(box, box.x, box.y); }).observe(board);
+  // What nothing new is read of goes on fading.
+  setInterval(() => { if (live && Date.now() - live.read > 6000) { list(); draw(true); } else for (const [key, box] of boxes) fillBox(key, box); }, 5000);
+  board.addEventListener('wheel', e => {
+    if (e.target.closest('#bottom,.box')) return;
+    const box = board.getBoundingClientRect();
+    e.preventDefault(); zoom(Math.exp(-e.deltaY / 500), e.clientX - box.left, e.clientY - box.top);
+  }, { passive: false });
+  board.onpointerdown = e => {
+    // Devices are not dragged but where they are placed: pulling at one moves the map.
+    if (e.button || e.target.closest('#bottom,.box') || e.target.closest(workspace.preparing() ? 'button' : 'button:not(.dot)')) return;
+    if (!e.target.closest('.dot')) board.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+    if (fingers.size === 1) moved = false;
+  };
+  board.onpointermove = e => {
+    const finger = fingers.get(e.pointerId);
+    if (!finger) return;
+    if (!moved && fingers.size === 1 && Math.hypot(e.clientX - finger.startX, e.clientY - finger.startY) < 6) return;
+    moved = true; board.setPointerCapture(e.pointerId);
+    const others = [...fingers.values()].filter(f => f !== finger), box = board.getBoundingClientRect(), near = others[0];
+    if (near) {
+      const was = Math.hypot(finger.x - near.x, finger.y - near.y), now = Math.hypot(e.clientX - near.x, e.clientY - near.y);
+      if (was > 10) zoom(now / was, near.x - box.left, near.y - box.top);
+    } else { at.x += e.clientX - finger.x; at.y += e.clientY - finger.y; at.fitted = false; show(); }
+    finger.x = e.clientX; finger.y = e.clientY;
+  };
+  board.onpointerup = board.onpointercancel = e => { fingers.delete(e.pointerId); };
+  board.onclick = e => {
+    if (moved || e.target.closest('button,#bottom,.box')) return;
+    if (placing) place(placing, e);
+  };
+  // Without a pointer: the arrows move the map under its middle, and Enter places there.
+  board.onkeydown = e => {
+    if (e.target !== board) return;
+    const step = { ArrowLeft: [50, 0], ArrowRight: [-50, 0], ArrowUp: [0, 50], ArrowDown: [0, -50] }[e.key], box = board.getBoundingClientRect();
+    if (step) { at.x += step[0]; at.y += step[1]; at.fitted = false; show(); e.preventDefault(); }
+    if (e.key === '+' || e.key === '-') zoom(e.key === '+' ? 1.25 : 0.8);
+    if (e.key === 'Enter' && placing) place(placing, { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 });
+    if (e.key === 'Delete' && placing) { unplace(placing); stopPlacing(); }
+    if (e.key === 'Escape') stopPlacing();
+  };
+  board.ondragover = e => { if (workspace.preparing()) e.preventDefault(); };
+  board.ondrop = e => {
+    e.preventDefault();
+    const device = e.dataTransfer.getData('text/plain');
+    if (workspace.preparing() && /^[0-9a-f]{12}$/.test(device)) place(device, e);
+  };
+}
+
+/// Per device key, what stands under its dot: its nickname or the name its setup gives it, cut short, else the shortest ending of its address, of two
+/// characters or more, that no other of them shares.
+function dotNames(devices) {
+  const out = new Map(), ids = devices.map(d => d.id).filter(Boolean);
+  for (const device of devices) {
+    const name = nicknames.get(device.id) ?? (device.kind === 'planned' ? device.name : '');
+    let n = 2;
+    while (n < 12 && ids.some(id => id !== device.id && id.slice(-n) === device.id.slice(-n))) ++n;
+    out.set(keyOf(device), name ? name.length > 8 ? [...name].slice(0, 7).join('') + '…' : name : device.id.slice(-n));
+  }
+  return out;
+}
+/// Shows the names under the dots where they fit: each below its dot or else above it, clear of the other names and dots. First come the
+/// devices in error and those with an open box, which always show one, then the pinned ones, and last those not heard from.
+function nameDots() {
+  const dots = [...$('map-field').children].filter(item => item.className.startsWith('dot ')), urgent = d => d.matches('.broken,.chosen'), rank = d => urgent(d) ? 0 : d.matches('.static') ? 1 : d.matches('.offline') ? 3 : 2;
+  for (const d of dots) d.classList.remove('above', 'unnamed');
+  const box = d => d.lastElementChild.getBoundingClientRect(), spot = d => { const r = d.getBoundingClientRect(); return { left: r.left + 14, right: r.right - 14, top: r.top + 14, bottom: r.bottom - 14, of: d }; };
+  const taken = [...dots.map(spot), ...[...$('map-field').children].filter(item => item.className === 'more').map(item => item.getBoundingClientRect())], hits = (d, r) => taken.some(t => t.of !== d && r.left - 3 < t.right && t.left < r.right + 3 && r.top < t.bottom && t.top < r.bottom);
+  for (const d of dots.sort((a, b) => rank(a) - rank(b))) {
+    if (hits(d, box(d))) { d.classList.add('above'); if (hits(d, box(d))) { d.classList.remove('above'); if (!urgent(d)) { d.classList.add('unnamed'); continue; } } }
+    const r = box(d); taken.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, of: d });
+  }
+}
+
+/// A device's dot, on the map or in the tray under it: hover or focus shows its box, a tap keeps it open; while a game is set up, a drag moves it,
+/// off the map where it ends on the list.
+/// What it shows is `age` milliseconds old.
+let dragging = false;
+function dot(device, kind, name, age = heardAge(device)) {
+  const key = keyOf(device), item = element('button', '', { className: `dot ${kind} ${classOf(device)}${isNew(device) ? ' new' : ''}${found(device) ? '' : ' dim'}` });
+  item.dataset.at = 'dot ' + key;
+  if (!workspace.preparing() && !/ dim| broken| drift/.test(item.className)) item.style.opacity = fade(age);
+  item.setAttribute('aria-label', [nameOf(device), stateOf(device)].filter(Boolean).join(', '));
+  item.append(element('span', name));
+  const show = () => { if (!dragging && !workspace.busy() && !workspace.preparing()) openBox(key, false); }, hide = () => { if (boxes.get(key)?.pinned === false) { boxes.get(key).el.remove(); boxes.delete(key); } };
+  item.onpointerenter = e => { if (e.pointerType === 'mouse') show(); };
+  item.onpointerleave = hide; item.onblur = hide;
+  item.onfocus = () => { if (item.matches(':focus-visible')) show(); };
+  let from = null, ghost = null, dragged = false;
+  item.onclick = () => { if (dragged) dragged = false; else if (workspace.preparing()) startPlacing(device); else openBox(key, true); };
+  if (!device.id || !workspace.preparing()) return item;
+  item.onpointerdown = e => { if (!e.button && !workspace.busy()) { from = { x: e.clientX, y: e.clientY }; dragged = false; item.setPointerCapture(e.pointerId); } };
+  item.onpointermove = e => {
+    if (!from) return;
+    if (!ghost) {
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 8) return;
+      hide(); dragging = dragged = true; ghost = item.cloneNode(true); ghost.classList.add('ghost'); document.body.append(ghost); item.style.visibility = 'hidden';
+    }
+    ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
+  };
+  item.onpointerup = item.onpointercancel = e => {
+    from = null;
+    if (!ghost) return;
+    ghost.remove(); ghost = null; dragging = false; item.style.visibility = '';
+    const box = $('board').getBoundingClientRect();
+    const over = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+    if (e.type === 'pointerup' && $('devices').contains(document.elementFromPoint(e.clientX, e.clientY))) { item.remove(); unplace(device.id); }
+    else if (e.type === 'pointerup' && over && !$('bottom').contains(document.elementFromPoint(e.clientX, e.clientY))) place(device.id, e);
+    else draw();
+  };
   return item;
 }
+/// Puts a dot on the field, at a hundredth of its size, and `right`, `below` pixels of the screen from there.
+function put(item, x, y, right = 0, below = 0) {
+  item.style.left = `calc(${x}% + ${right.toFixed(1)}px * var(--u))`; item.style.top = `calc(${y}% + ${below.toFixed(1)}px * var(--u))`;
+  spots.push({ x: x / 100, y: y / 100, right, below });
+  $('map-field').append(item);
+}
 
-function draw() {
-  const field = $('map-field');
-  field.querySelectorAll('.marker').forEach(m => m.remove());
-  const known = new Map((live?.devices || []).map(d => [d.id, d]));
-  const label = id => (known.has(id) ? className(known.get(id).class) + ' ' : '') + id.slice(-4);
-  const list = placements();
+/// The fixed devices whose whole crowd is shown.
+const spread = new Set();
+/// Per fixed device, the slot around it of each device there.
+let slots = new Map();
+/// Where slot `n` is: eight in the first ring, spread out as they fill, sixteen in the next, and so on.
+function slotAt(n) {
+  let ring = 1;
+  while (n >= 8 * ring) n -= 8 * ring++;
+  return { angle: 2 * Math.PI * (ring === 1 ? [0, 4, 2, 6, 1, 5, 3, 7][n] / 8 : n / (8 * ring)) - Math.PI / 2, r: 14 + 40 * ring };
+}
+/// Moves the dots from where they were, so that the eye can follow.
+function slide(before) {
+  if (globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches) return;
+  for (const item of $('map-field').children) {
+    const was = before.get(item.dataset.at), now = { left: item.style.left, top: item.style.top };
+    if (was && (was.left !== now.left || was.top !== now.top)) item.animate?.([was, now], { duration: 700, easing: 'ease-in-out' });
+  }
+}
+
+/// Whether the mouse is on a dot, and was moved there lately: nothing may then move under it.
+let mouseAt = 0;
+function aiming() { return Date.now() - mouseAt < 20000 && globalThis.matchMedia?.('(hover:hover)').matches && document.querySelector('#board .dot:hover,#board .more:hover'); }
+/// Draws the dots. `quietly`: not because of anything the organizer did.
+function draw(quietly = false) {
+  if (dragging) return;
+  if (quietly && aiming()) { for (const [key, box] of boxes) fillBox(key, box); return; }
+  const field = $('map-field'), held = document.activeElement?.dataset?.at, before = new Map([...field.children].map(item => [item.dataset.at, { left: item.style.left, top: item.style.top }]));
+  field.replaceChildren();
+  spots.length = 0;
+  const all = devices().filter(d => d.kind !== 'planned' || placed().has(d.id)), list = placements();
+  // A device placed for another game has a place but is not in this one.
+  for (const p of list) if (!all.some(d => d.id === p.device)) all.push({ id: p.device, kind: 'planned', class: '', values: '', name: '', absent: true });
+  const known = new Map(all.filter(d => workspace.preparing() || !hidden.has(keyOf(d))).map(d => [keyOf(d), d]));
+  const short = dotNames([...known.values()]);
   for (const p of list) {
-    const item = marker(p.device, label(p.device), p.x / 100, p.y / 100, 'static');
-    item.draggable = true;
-    item.ondragstart = e => e.dataTransfer.setData('text/plain', p.device);
-    item.ondblclick = () => { if (confirm('Remove ' + p.device + ' from the field?')) saveMap(list.filter(q => q.device !== p.device)); };
-    field.append(item);
+    const device = known.get(p.device);
+    if (device) put(dot(device, 'static', short.get(p.device)), p.x / 100, p.y / 100);
   }
-  // Unplaced devices sit on a ring around the placed device they are with.
-  const fixed = new Set(list.map(p => p.device)), around = new Map(), unlocated = [];
-  for (const [device, info] of known) {
-    if (fixed.has(device) || info.kind === 'root') continue;
-    const anchor = anchorOf(device, fixed);
-    if (!anchor) { unlocated.push(device); continue; }
-    if (!around.has(anchor)) around.set(anchor, []);
-    around.get(anchor).push(device);
+  // The rest sit in rings around the fixed device they last met; where that makes a crowd, eight of them do until it is asked for.
+  const fixed = new Set(list.map(p => p.device)), around = new Map(), waiting = [], kept = new Map();
+  for (const [key, device] of known) {
+    if (workspace.preparing() || fixed.has(key) || device.kind === 'root') continue;
+    const there = whereabouts(device, fixed);
+    if (!there || !known.has(there.anchor)) { waiting.push(device); continue; }
+    if (!around.has(there.anchor)) around.set(there.anchor, []);
+    around.get(there.anchor).push({ device, there });
   }
-  for (const [anchor, devices] of around) {
-    const at = list.find(p => p.device === anchor);
-    devices.forEach((device, i) => {
-      const angle = 2 * Math.PI * i / devices.length - Math.PI / 2;
-      field.append(marker(device, label(device), at.x / 100 + 5 * Math.cos(angle), at.y / 100 + 7 * Math.sin(angle), 'mobile'));
-    });
+  for (const [anchor, met] of around) {
+    const place = list.find(p => p.device === anchor), many = met.length > 9, open = !many || spread.has(anchor);
+    const needed = ({ device }) => device.broken || boxes.get(keyOf(device))?.pinned || ($('live-find').value.trim() && found(device));
+    // Whoever stays keeps its slot, and a newcomer takes the first free one. Only a device that is not shown moves up to one that is.
+    const had = slots.get(anchor), mine = new Map(met.map(({ device }) => [device.id, had?.get(device.id)])), taken = new Set(mine.values());
+    const free = () => { let n = 0; while (taken.has(n)) ++n; taken.add(n); return n; };
+    met.sort((a, b) => a.device.id < b.device.id ? -1 : 1);
+    for (const { device } of met) if (mine.get(device.id) === undefined) mine.set(device.id, free());
+    if (!open) for (const one of met) if (mine.get(one.device.id) >= 8 && !needed(one)) {
+      const n = free();
+      if (n < 8) { taken.delete(mine.get(one.device.id)); mine.set(one.device.id, n); } else taken.delete(n);
+    }
+    kept.set(anchor, mine);
+    const shown = open ? met : met.filter(one => mine.get(one.device.id) < 8 || needed(one));
+    for (const { device, there } of shown) {
+      const { angle, r } = slotAt(mine.get(device.id)), item = dot(device, 'mobile', short.get(keyOf(device)), there.together ? heardAge(device) : Date.now() - there.at);
+      put(item, place.x / 100, place.y / 100, r * Math.cos(angle), r * Math.sin(angle));
+    }
+    if (many) {
+      const more = element('button', open ? t('fewer') : '+' + (met.length - shown.length), { className: 'more', onclick: () => { if (!spread.delete(anchor)) spread.add(anchor); draw(); } });
+      more.dataset.at = 'more ' + anchor; more.setAttribute('aria-label', t(open ? 'showFewerBy' : 'showAllBy', { n: met.length, name: shortName(anchor) }));
+      put(more, place.x / 100, place.y / 100, 28, -21);
+    }
   }
-  $('map-unlocated').textContent = unlocated.length ? 'Not located yet: ' + unlocated.map(label).join(', ') : '';
+  slots = kept;
+  slide(before);
+  const unseen = devices().filter(d => d.id && hidden.has(d.id)).length;
+  const key = t('mapKey') + (unseen ? ' ' + t('hidden', { n: unseen }) : '');
+  $('map-key').title = key; $('map-key').setAttribute('aria-label', key); $('map-key').classList.toggle('on', !!unseen);
+  $('map-unlocated').replaceChildren(...waiting.filter(found).map(device => dot(device, 'waiting', short.get(keyOf(device)))));
+  $('tray').hidden = !waiting.some(found);
+  $('tray').firstElementChild.textContent = t('noPlaceYet', { n: waiting.filter(found).length });
+  if (at.fitted && !at.stay && !allSeen()) home(); else nameDots();
+  for (const key of [...boxes.keys()]) {
+    const still = boxes.get(key);
+    if (!still.pinned && !document.querySelector(`[data-at="dot ${key}"]:is(:hover,:focus-visible)`) && held !== 'dot ' + key) { still.el.remove(); boxes.delete(key); } else fillBox(key, still);
+  }
+  $('no-picture').hidden = !!currentMap()?.image;
+  if (held) document.querySelector(`[data-at="${held}"]`)?.focus();
 }
 
 let imageKey = '';
@@ -294,14 +752,19 @@ async function showImage(map) {
   const key = image ? map.id + ':' + image.type + ':' + image.size + ':' + workspace.state().revision : '';
   if (key === imageKey) return;
   const field = $('map-field');
-  if (!image) { imageKey = key; field.style.backgroundImage = ''; field.style.aspectRatio = ''; return; }
-  const result = await workspace.execute({ op: 'map-image', id: map.id }, true);
+  if (!image) { imageKey = key; field.style.backgroundImage = ''; at.ratio = 4 / 3; if (at.fitted) home(); else show(); return; }
+  const result = await workspace.read({ op: 'map-image', id: map.id });
   if (!result?.artifact) return;
   imageKey = key;
   const bytes = Uint8Array.from(result.artifact.match(/../g), h => parseInt(h, 16));
   const url = URL.createObjectURL(new Blob([bytes], { type: image.type }));
   const picture = new Image();
-  picture.onload = () => { field.style.aspectRatio = `${picture.naturalWidth} / ${picture.naturalHeight}`; };
+  picture.onload = () => {
+    const ratio = picture.naturalWidth / picture.naturalHeight;
+    // Read again after every change of the workspace, it must not move the map then.
+    if (ratio === at.ratio) return;
+    at.ratio = ratio; if (at.fitted) home(); else show();
+  };
   picture.src = url;
   field.style.backgroundImage = `url(${url})`;
 }
@@ -311,6 +774,8 @@ async function uploadImage() {
   const file = $('map-image').files[0];
   $('map-image').value = '';
   if (!file) return;
+  workspace.notice(t('addingPicture'));
+  await new Promise(done => setTimeout(done, 50));
   try {
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
@@ -322,10 +787,148 @@ async function uploadImage() {
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
         if (blob && blob.size <= imageBytes) {
           const hex = Array.from(new Uint8Array(await blob.arrayBuffer()), b => b.toString(16).padStart(2, '0')).join('');
-          return saveMap(placements(), hex, 'image/jpeg');
+          return saveMap(all => all, hex, 'image/jpeg');
         }
       }
     }
-    workspace.notice('The picture does not fit 32 KiB even scaled down.', true);
-  } catch (error) { workspace.notice('Cannot read the picture: ' + error.message, true); }
+    workspace.notice(t('pictureDetailed'), true);
+  } catch (error) { workspace.notice(t('pictureUnread', { error: error.message }), true); }
+}
+
+/// What the pages say, per language, under the same keys in each: English, and Czech. What is in {braces} is filled in. Where a number
+/// decides the form, there is one per form (Intl.PluralRules). The names of games, classes and values are the games' own. The glossary
+/// is in docs/organizer-menu.md#languages.
+export const texts = { en: {
+  title: 'Tet · Organizer', loading: 'Loading…', close: 'Close', cancel: 'Cancel', details: 'Details', more: 'More', copy: 'Copy', export: 'Export', noneYet: 'None yet.',
+  inOther: 'Česky', otherCode: 'CZ', themeAuto: 'Colours: as the device', themeLight: 'Colours: light', themeDark: 'Colours: dark',
+  // The bar.
+  devices: 'Devices', game: 'Game', map: 'Map', setUp: 'Set up', gameToPlay: 'Game to play', playsWithout: 'Game to play: plays without the last change to its setup', pauseToChoose: 'Pause the game to choose another',
+  settingUp: 'Setting up', connectingNow: 'Connecting…', notConnected: 'Not connected', noGameYet: 'No game yet', stopped: 'Stopped', running: 'Running', paused: 'Paused', isReady: 'Ready',
+  oneStopped: '{name} stopped', oneRunning: '{name} is running', onePaused: '{name} is paused', oneThere: '{name} is on the root', old: '{n} s old',
+  connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newRun: 'New run',
+  backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
+  whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new run', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet',
+  stoppedItself: 'The game has stopped by itself. Make a new run to play on.', needsLook: 'Needs a look', errorIs: 'Error: {error}', brokenMany: { one: '{n} device', other: '{n} devices' },
+  // What it asks.
+  startQ: 'Start {name}?', resumeQ: 'Resume {name}?', pauseQ: 'Pause {name}?', newRunQ: 'New run of {name}?', replaceQ: 'Replace {name}?', replace: 'Replace', installQ: 'Install {name}, revision {n}?', install: 'Install',
+  withoutChange: 'Without the last change to its setup.', progressLost: 'All progress so far is lost.', itsProgressLost: 'All its progress is lost.', installNote: 'New runs will use it.',
+  useLostQ: 'Use the run made before?', useIt: 'Use it', useLostNote: 'It is on the root already, and not lost.',
+  discardQ: 'Discard unsaved setup edits?', readyUnsavedQ: 'Make the last saved setup ready? Unsaved edits are not included.', exportUnsavedQ: 'Export the last saved setup? Unsaved edits are not included.',
+  deleteMapQ: 'Delete the map {name}? Its placements and picture go with it.', deleteSharedQ: 'Delete the map {name}? Its placements and picture go with it. The running game shows it.', newMapQ: 'Name of the new map', nicknameQ: 'Nickname for {name}, only in this browser, for this run. Leave it empty for none.',
+  // What it says.
+  saved: 'Saved.', exported: 'Exported.', chooseWhere: 'Choose where to save it.', nameFilledIn: 'Game name filled in.', preparedGoesOn: 'Prepared. {name} goes on.', preparedConnect: 'Prepared. Connect the root, then make it ready.', ready: 'Ready.', readyGame: 'Ready: {name}, revision {n}.', runRead: 'Run read.', gameInstalled: 'Game installed.', linked: 'Linked.', namesSaved: 'Names file saved.', addingPicture: 'Adding the picture…',
+  unsavedBack: 'Your unsaved setup is back. Save it, or press New setup to drop it.', unsavedBackCopy: 'Your unsaved setup is back, as a copy: the setup was changed elsewhere meanwhile. Save it, or press New setup to drop it.',
+  stepConnect: 'Connecting to the root', stepGame: 'Looking for the game on the root', stepUpload: 'Sending the setup', stepCreate: 'Creating the run',
+  // What went wrong.
+  changedMeanwhile: 'The game changed meanwhile, so nothing was sent.', pauseFirst: 'A game is running. Pause it first.', tooManyRuns: 'This session already has 16 runs. Make the setup ready again.', noSuchGame: 'The root does not have the game “{name}”. Install it from its file.',
+  outdated: 'This setup was changed elsewhere since you began. Yours is now a copy: press Save setup to keep it.', otherPage: 'Another page changed this just now. Try again.', failed: 'Operation failed', serviceSilent: 'The organizer’s service does not answer. See that it runs.', stillHere: 'What you typed is still here.', cannotOpen: 'Cannot open workspace: {error}',
+  packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', runNotSaved: 'The run is on the root but could not be saved here.', runNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details.',
+  perhaps: 'The last command may or may not have worked, and was not repeated: look before trying again.', noAnswer: 'No answer from the service that talks to the root. See that it runs, then press Connect.', refused: 'The root refused: {why}.', unclear: 'The root did not answer clearly. Check its cable, then press Connect.', unclearUsb: 'The root did not answer clearly. Check its cable, press “USB root” in the app, then Connect.',
+  rootChanged: 'The root changed since the page last read it, so nothing was sent. Connect and look before trying again.', noRoot: 'This service has no root. Plug the root in, stop the service, and start it again naming the root’s port, for example /dev/ttyACM0.', noRootUsb: 'No root is connected. Plug it in, then press “USB root” in the app.', noGameLoaded: 'No game is on the root yet. Press Make ready.',
+  namesSize: 'A names file is at most 16 KiB.', pictureDetailed: 'The picture is too detailed to fit.', pictureUnread: 'Cannot read the picture: {error}', mapDeleted: 'Another page deleted this map.',
+  lineDevices: 'Devices, line {n}: ', lineCards: 'Cards, line {n}: ', notCard: '“{word}” is not a card: start with uid=, colour= or marking=.', notDevice: '“{word}” is not a device: its address has 12 digits 0-9 and a-f, or write name= and its name.', needsClass: 'say what the card plays in the game, as in “{word} truck”.', notValue: '“{word}” is not a value: write key=number, after the class if there is one.', already: '“{word}” is already on line {n}.',
+  // The devices.
+  find: 'Find', findTitle: 'Name, address or value', device: 'device', classN: 'class {n}', fieldN: 'field {n}', valueN: 'value {n}', should: '{value} (should {other})', shouldBe: '{name} should be {value}', notHereYet: 'Not here yet', nobodyMatches: 'Nobody matches “{typed}”.', nobodyYet: 'Nobody yet.', nobodyYetSetting: 'Nobody yet. Devices show here once they join.', reading: 'Reading…', switchOn: 'Switch a device on: it joins by itself.', switchOnTitle: 'Within radio reach of the root, or of a device that has joined. One that says “unassigned” has not been told what it plays.',
+  heardOf: '{n} of {all} heard from in the last minute', allHeard: 'All heard from in the last minute', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago', differs: 'Differs',
+  stoppedBy: 'Stopped: {error}.', missed: { one: '{n} meeting missed: places may be wrong.', other: '{n} meetings missed: places may be wrong.' }, unnamed: 'Values have no names: add the names file.', readAt: 'Read {time}.', asItWas: 'As it was at {time}', asOf: 'As of {time}.', cannotWatch: 'This game cannot be watched.', cannotWatchWhy: 'Only a full root running the partial-root runtime keeps views of every device. A partial root keeps none, nor does a full root of a game under remoteReconciliation "always".',
+  nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this run', gone: 'No longer in the game.', lostTrack: 'Lost track of it: restart it, or else replace it.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
+  // The map.
+  board: 'Map of the playing field', zoomIn: 'Zoom in', zoomOut: 'Zoom out', wholeMap: 'Show the whole map', addPicture: 'Add a map picture', trayTitle: 'They have met nothing on the map yet. Click to show all.', noPlaceYet: 'No place yet · {n}', mapKey: 'Square: stays there. Round: by the one it last met, fainter the longer ago.', hidden: { one: '{n} hidden.', other: '{n} hidden.' }, showOnMap: 'Show on the map', showOneOnMap: 'Show on the map: {name}', fewer: 'Fewer', showFewerBy: 'Show fewer by {name}', showAllBy: 'Show all {n} by {name}', clickWhere: 'Click where {name} stands', placingTitle: 'Or move the map with the arrows and press Enter. Delete takes it off.', playingField: 'Playing field',
+  // Setting up.
+  listGames: 'Show the games on the root', installFile: 'Install a game from a file', namesFile: 'Names file of the game (names.txt): shows values by name', installRoot: 'Install on the root', useInSetup: 'Use in a setup', noGames: 'No games on this root yet.', revision: 'Revision {n}', revisionOlder: 'Revision {n}, older', nameRevision: '{name}, revision {n}',
+  setups: 'Setups', newSetup: 'New setup', editSetup: 'Edit setup', saveSetup: 'Save setup', saveSetupTitle: 'Nothing is sent to devices', copyOf: '{name} (copy)', setupName: 'Setup name', setupNameAs: 'Saturday woodland game', gameName: 'Game name', gameNameAs: 'The game’s name on the root', gameValues: 'Game values', deviceRows: 'Devices with their own values', deviceRow: 'One device per line', cardRows: 'Cards with their own values', cardRow: 'Cards, one row per line',
+  howTo: 'How to write them', howValues: 'Game values are optional key=value pairs (whole numbers) that every device and card reads.', howDevice: 'A device is its 12-digit address, or name= and the name it keeps (1 to 12 letters, digits, - or _); then, if it should not play the class it declares itself, the class; then key=value pairs. An address row wins over a name row. Up to 32 devices.', howCard: 'A card is uid= and 12 digits, or colour= and/or marking= from its label; then always what it plays, such as truck; then key=value pairs. The first matching row counts, uid= before the rest. Up to 32 rows.', howCheck: 'The root checks the setup against the game when the run is created.',
+  picture: 'Background picture', removePicture: 'Remove the picture', newMap: 'New map', deleteMap: 'Delete this map', mapShared: 'The running game shows this map too.',
+  prepared: 'Prepared', underName: 'Under another name', setupToPlay: 'Setup to play', nameForIt: 'Name for it', nameForItAs: 'Morning round', readyAsIs: 'Takes the setup as it is now; later edits do not change it', runs: { one: '{n} run', other: '{n} runs' }, lacksChange: 'Without the last change', lacksChangeTitle: 'Made before the last change to its setup: it plays without it', planning: 'Planning number', planningTitle: 'A note for you (the draft seed). It is not sent to devices.', cards: 'Cards:',
+  // The details.
+  root: 'Root', run: 'Run', liveView: 'Live view', sentSetup: 'Sent setup', keepRefreshing: 'Keep refreshing', refreshNow: 'Refresh now', linkRun: 'Link a run made elsewhere', linkRunTitle: 'For a run on the root that was not saved here: choose its game in the bar, read the run, then link it. Do not make it ready again.', readRun: 'Read the run', linkIt: 'Link to the session',
+  notPreparedHere: 'A game that was not prepared here', gameOnRoot: 'the game on the root', noRunRead: 'No run read yet.', nothingSent: 'Nothing sent from this page yet.', storedSetup: 'Stored setup {id}', runIs: 'Run {run} of session {session}\nRoot {root}\nGame {game} · Setup {setup}', rootIs: 'Root {mac}\nSession {session}\nRun {run} · Sequence {seq}\n{state} · Error: {error}\nRead {time}', idle: 'Paused or idle', rootUnknown: 'Not known. Connect before sending anything.', liveIs: 'Root {mac} · Session {session} · Run {run} · {name} revision {n}, game {game}\nRead {time}',
+  object: 'Object {id}', packageIs: 'Object {id} · {size} bytes\nRequires {root} root · {pausable}', pausable: 'Pausable', notPausable: 'Not pausable', cardClass: '{name} (card)', noAdapters: 'no device adapters',
+  browserData: 'Browser workspace', serviceData: 'Service workspace', inBrowser: 'Stored in this browser. Clearing site data removes this workspace.', inService: 'Stored by the local service on disk.', toService: 'Use service storage →', toBrowser: 'Use browser storage →', dataRevision: 'Workspace revision {n}',
+}, cs: {
+  title: 'Tet · Organizátor', loading: 'Načítám…', close: 'Zavřít', cancel: 'Zrušit', details: 'Podrobnosti', more: 'Více', copy: 'Kopírovat', export: 'Exportovat', noneYet: 'Zatím nic.',
+  inOther: 'English', otherCode: 'EN', themeAuto: 'Barvy: podle zařízení', themeLight: 'Barvy: světlé', themeDark: 'Barvy: tmavé',
+  devices: 'Zařízení', game: 'Hra', map: 'Mapa', setUp: 'Příprava', gameToPlay: 'Vybraná hra', playsWithout: 'Vybraná hra: hraje se bez poslední změny nastavení', pauseToChoose: 'Jinou hru vyberete, až tuhle pozastavíte',
+  settingUp: 'Příprava', connectingNow: 'Připojuji…', notConnected: 'Nepřipojeno', noGameYet: 'Zatím bez hry', stopped: 'Zastaveno', running: 'Běží', paused: 'Pauza', isReady: 'Připraveno',
+  oneStopped: '{name}: zastaveno', oneRunning: '{name}: běží', onePaused: '{name}: pauza', oneThere: '{name}: v ústředně', old: '{n} s staré',
+  connected: 'Připojeno. Ověřit znovu', connecting: 'Připojuji', connect: 'Připojit ústřednu', makeReady: 'Připravit ke hře', start: 'Spustit', resume: 'Pokračovat', pause: 'Pozastavit', newRun: 'Nové kolo',
+  backToGame: 'Zpátky ke hře', doneSettingUp: 'Hotovo', setUpNext: 'Připravit další hru', setUpGame: 'Připravit hru',
+  whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte nové kolo', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tohle kolo ještě nezačalo',
+  stoppedItself: 'Hra se sama zastavila. Dál se dá hrát v novém kole.', needsLook: 'Potřebuje pomoc', errorIs: 'Chyba: {error}', brokenMany: { one: '{n} zařízení', few: '{n} zařízení', other: '{n} zařízení' },
+  startQ: 'Spustit: {name}?', resumeQ: 'Pokračovat: {name}?', pauseQ: 'Pozastavit: {name}?', newRunQ: 'Nové kolo: {name}?', replaceQ: 'Nahradit: {name}?', replace: 'Nahradit', installQ: 'Nahrát {name}, verzi {n}?', install: 'Nahrát',
+  withoutChange: 'Bez poslední změny nastavení.', progressLost: 'Dosavadní průběh se ztratí.', itsProgressLost: 'Její průběh se ztratí.', installNote: 'Použije se od příštího kola.',
+  useLostQ: 'Použít kolo založené předtím?', useIt: 'Použít', useLostNote: 'V ústředně už je, neztratilo se.',
+  discardQ: 'Zahodit neuložené úpravy?', readyUnsavedQ: 'Připravit naposledy uložené nastavení? Neuložené úpravy v něm nebudou.', exportUnsavedQ: 'Exportovat naposledy uložené nastavení? Neuložené úpravy v něm nebudou.',
+  deleteMapQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek.', deleteSharedQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek. Používá ji běžící hra.', newMapQ: 'Název nové mapy', nicknameQ: 'Přezdívka pro {name}, jen v tomto prohlížeči a pro toto kolo. Prázdná přezdívku zruší.',
+  saved: 'Uloženo.', exported: 'Exportováno.', chooseWhere: 'Vyberte, kam soubor uložit.', nameFilledIn: 'Název hry je vyplněný.', preparedGoesOn: 'Uloženo k připraveným hrám. Dál běží {name}.', preparedConnect: 'Uloženo k připraveným hrám. Připojte ústřednu a pak hru připravte.', ready: 'Připraveno.', readyGame: 'Připraveno: {name}, verze {n}.', runRead: 'Kolo načteno.', gameInstalled: 'Hra nahrána.', linked: 'Propojeno.', namesSaved: 'Soubor s názvy uložen.', addingPicture: 'Přidávám obrázek…',
+  unsavedBack: 'Vaše neuložené nastavení je zpátky. Uložte ho, nebo ho zahoďte přes Nové nastavení.', unsavedBackCopy: 'Vaše neuložené nastavení je zpátky jako kopie, protože ho mezitím někdo změnil jinde. Uložte ho, nebo ho zahoďte přes Nové nastavení.',
+  stepConnect: 'Připojuji ústřednu', stepGame: 'Hledám hru v ústředně', stepUpload: 'Posílám nastavení', stepCreate: 'Zakládám kolo',
+  changedMeanwhile: 'Hra se mezitím změnila, nic se neposlalo.', pauseFirst: 'Nějaká hra běží. Nejdřív ji pozastavte.', tooManyRuns: 'Tahle hra už měla 16 kol. Připravte ji z nastavení znovu.', noSuchGame: 'V ústředně není hra „{name}“. Nahrajte ji ze souboru.',
+  outdated: 'Tohle nastavení mezitím někdo změnil jinde. Z vašeho je teď kopie. Uložte ji, ať o ni nepřijdete.', otherPage: 'Právě to někdo změnil na jiné stránce. Zkuste to znovu.', failed: 'Nepovedlo se to', serviceSilent: 'Program organizátora neodpovídá. Podívejte se, jestli běží.', stillHere: 'Co jste napsali, tu zůstalo.', cannotOpen: 'Data nejdou otevřít: {error}',
+  packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', runNotSaved: 'Kolo je v ústředně, ale nepovedlo se ho tady uložit.', runNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a kolo propojte v Podrobnostech.',
+  perhaps: 'Poslední příkaz možná prošel a možná ne. Znovu se neposlal: než to zkusíte, podívejte se.', noAnswer: 'Program, který mluví s ústřednou, neodpovídá. Podívejte se, jestli běží, a zkuste ústřednu připojit.', refused: 'Ústředna to odmítla: {why}.', unclear: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel a připojte ji znovu.', unclearUsb: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, v aplikaci stiskněte „USB root“ a připojte ji znovu.',
+  rootChanged: 'V ústředně se mezitím něco změnilo, takže se nic neposlalo. Připojte ji a podívejte se, než to zkusíte znovu.', noRoot: 'Program nemá ústřednu. Zapojte ji, program ukončete a spusťte ho znovu s jejím portem, třeba /dev/ttyACM0.', noRootUsb: 'Ústředna není připojená. Zapojte ji a v aplikaci stiskněte „USB root“.', noGameLoaded: 'V ústředně ještě není hra. Připravte ji.',
+  namesSize: 'Soubor s názvy má nejvýš 16 KiB.', pictureDetailed: 'Obrázek je moc podrobný, nevejde se.', pictureUnread: 'Obrázek nejde přečíst: {error}', mapDeleted: 'Tuhle mapu smazal někdo na jiné stránce.',
+  lineDevices: 'Zařízení, řádek {n}: ', lineCards: 'Karty, řádek {n}: ', notCard: '„{word}“ není karta: začněte uid=, colour= nebo marking=.', notDevice: '„{word}“ není zařízení: adresa má 12 znaků 0-9 a a-f, nebo napište name= a jeho jméno.', needsClass: 'napište, co karta ve hře hraje, třeba „{word} truck“.', notValue: '„{word}“ není hodnota: pište klíč=číslo, až za druhem, pokud tam je.', already: '„{word}“ už je na řádku {n}.',
+  find: 'Hledat', findTitle: 'Jméno, adresa nebo hodnota', device: 'zařízení', classN: 'druh {n}', fieldN: 'údaj {n}', valueN: 'hodnota {n}', should: '{value} (má být {other})', shouldBe: '{name} má být {value}', notHereYet: 'Ještě tu nejsou', nobodyMatches: 'Nikdo neodpovídá „{typed}“.', nobodyYet: 'Zatím nikdo.', nobodyYetSetting: 'Zatím nikdo. Zařízení se tu objeví, až se připojí.', reading: 'Čtu…', switchOn: 'Zapněte zařízení, připojí se samo.', switchOnTitle: 'V dosahu ústředny nebo zařízení, které už je ve hře. Pokud hlásí „unassigned“, neví, co má hrát.',
+  heardOf: 'Za poslední minutu se ozvalo {n} z {all}', allHeard: 'Za poslední minutu se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}', differs: 'Nesedí',
+  stoppedBy: 'Zastaveno: {error}.', missed: { one: 'Chybí {n} setkání: místa nemusí sedět.', few: 'Chybí {n} setkání: místa nemusí sedět.', other: 'Chybí {n} setkání: místa nemusí sedět.' }, unnamed: 'Hodnoty nemají názvy: přidejte soubor s názvy.', readAt: 'Načteno {time}.', asItWas: 'Stav v {time}', asOf: 'Stav v {time}.', cannotWatch: 'Tahle hra se nedá sledovat.', cannotWatchWhy: 'Přehled o všech zařízeních má jen úplný root s partial-root runtime. Částečný root ho nemá, stejně jako úplný root u hry s remoteReconciliation "always".',
+  nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro toto kolo', gone: 'Už není ve hře.', lostTrack: 'Nejde dál sledovat: restartujte ho, nebo ho vyměňte.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
+  board: 'Mapa hřiště', zoomIn: 'Přiblížit', zoomOut: 'Oddálit', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',
+  listGames: 'Ukázat hry v ústředně', installFile: 'Nahrát hru ze souboru', namesFile: 'Soubor s názvy (names.txt): hodnoty se ukážou s názvy', installRoot: 'Nahrát do ústředny', useInSetup: 'Použít v nastavení', noGames: 'V ústředně zatím nejsou hry.', revision: 'Verze {n}', revisionOlder: 'Verze {n}, starší', nameRevision: '{name}, verze {n}',
+  setups: 'Nastavení', newSetup: 'Nové nastavení', editSetup: 'Upravit nastavení', saveSetup: 'Uložit nastavení', saveSetupTitle: 'Do zařízení se nic neposílá', copyOf: '{name} (kopie)', setupName: 'Název nastavení', setupNameAs: 'Sobotní hra v lese', gameName: 'Název hry', gameNameAs: 'Jak se hra jmenuje v ústředně', gameValues: 'Hodnoty hry', deviceRows: 'Zařízení s vlastními hodnotami', deviceRow: 'Jedno zařízení na řádek', cardRows: 'Karty s vlastními hodnotami', cardRow: 'Karty, jeden zápis na řádek',
+  howTo: 'Jak se to píše', howValues: 'Hodnoty hry jsou nepovinné dvojice klíč=číslo (celá čísla), které čte každé zařízení a každá karta.', howDevice: 'Zařízení je jeho adresa o 12 znacích, nebo name= a jméno, které si drží (1 až 12 písmen, číslic, - nebo _). Pak druh, pokud nemá hrát ten, který hlásí samo. Pak dvojice klíč=číslo. Řádek s adresou má přednost před řádkem se jménem. Nejvýš 32 zařízení.', howCard: 'Karta je uid= a 12 znaků, nebo colour= a případně marking= ze štítku. Pak vždycky, co hraje, třeba truck. Pak dvojice klíč=číslo. Platí první řádek, který sedí, uid= před ostatními. Nejvýš 32 řádků.', howCheck: 'Jestli nastavení sedí ke hře, ověří ústředna při zakládání kola.',
+  picture: 'Obrázek pod mapu', removePicture: 'Odebrat obrázek', newMap: 'Nová mapa', deleteMap: 'Smazat tuto mapu', mapShared: 'Tuhle mapu ukazuje i běžící hra.',
+  prepared: 'Připravené hry', underName: 'Pod jiným názvem', setupToPlay: 'Nastavení', nameForIt: 'Název', nameForItAs: 'Dopolední hra', readyAsIs: 'Vezme nastavení, jaké je teď; pozdější úpravy se neprojeví', runs: { one: '{n} kolo', few: '{n} kola', other: '{n} kol' }, lacksChange: 'Bez poslední změny', lacksChangeTitle: 'Vznikla před poslední změnou nastavení a hraje se bez ní', planning: 'Vaše číslo', planningTitle: 'Poznámka pro vás (seed). Do zařízení se neposílá.', cards: 'Karty:',
+  root: 'Ústředna', run: 'Kolo', liveView: 'Živý přehled', sentSetup: 'Odeslané nastavení', keepRefreshing: 'Průběžně obnovovat', refreshNow: 'Obnovit teď', linkRun: 'Propojit kolo založené jinde', linkRunTitle: 'Pro kolo v ústředně, které se tady neuložilo: nahoře vyberte jeho hru, načtěte kolo a propojte ho. Nepřipravujte ji znovu.', readRun: 'Načíst kolo', linkIt: 'Propojit s hrou',
+  notPreparedHere: 'Hra, která nevznikla tady', gameOnRoot: 'hra v ústředně', noRunRead: 'Zatím se žádné nenačetlo.', nothingSent: 'Z této stránky se zatím nic neposlalo.', storedSetup: 'Uložené nastavení {id}', runIs: 'Kolo {run} relace {session}\nÚstředna {root}\nHra {game} · Nastavení {setup}', rootIs: 'Ústředna {mac}\nRelace {session}\nKolo {run} · Pořadí {seq}\n{state} · Chyba: {error}\nNačteno {time}', idle: 'Pauza nebo nečinná', rootUnknown: 'Neví se. Než něco pošlete, připojte ji.', liveIs: 'Ústředna {mac} · Relace {session} · Kolo {run} · {name} verze {n}, hra {game}\nNačteno {time}',
+  object: 'Objekt {id}', packageIs: 'Objekt {id} · {size} bajtů\nPotřebuje root {root} · {pausable}', pausable: 'Jde pozastavit', notPausable: 'Nejde pozastavit', cardClass: '{name} (karta)', noAdapters: 'bez ovladačů zařízení',
+  browserData: 'Data v prohlížeči', serviceData: 'Data v programu', inBrowser: 'Uložená v tomto prohlížeči. Smazáním dat stránek zmizí.', inService: 'Uložená místním programem na disku.', toService: 'Použít data v programu →', toBrowser: 'Použít data v prohlížeči →', dataRevision: 'Verze dat {n}',
+} };
+/// What the core and the root say, in English, that an organizer can meet, in another language; the rest shows as it is.
+const refusals = { cs: [
+  [/^device (\w+): /, 'zařízení $1: '], [/^row (\d+): /, 'řádek $1: '],
+  [/unknown class (\S+)$/, 'hra nemá druh $1'], [/class (\S+) requires setup key (\S+)$/, 'druh $1 potřebuje hodnotu $2'], [/class (\S+) does not take setup key (\S+) from its row$/, 'druh $1 nemá hodnotu $2'],
+  [/class (\S+) reads setup key (\S+) from the name or colour its row matched, which must be one of its labels$/, 'druh $1 čte hodnotu $2 ze jména nebo barvy na řádku a tuhle nezná'],
+  [/setup key (\S+) value (\d+) is outside (\S+)$/, 'hodnota $1=$2 není v rozmezí $3'], [/setup key (\S+) value (\d+) is not one of its labels$/, 'hodnota $1 nemůže být $2'],
+  [/the game info needs setup key (\S+)$/, 'v hodnotách hry chybí $1'], [/the game info does not take setup key (\S+)$/, 'v hodnotách hry nemá být $1'],
+  [/singleton class (\S+) must be played by the root$/, 'druh $1 smí hrát jen ústředna'], [/class (\S+) has no device adapter for (\S+)$/, 'druh $1 neumí hrát na zařízení $2'],
+  [/class (\S+) is a guest class.*$/, 'druh $1 hrají karty, ne zařízení'], [/class (\S+) is no guest class$/, 'druh $1 nehrají karty'],
+  [/^object is not in the library$/, 'nemá to uložené'], [/^library is full$/, 'úložiště je plné'], [/^library requires a restart after a storage failure$/, 'selhalo úložiště, restartujte ji'], [/^library changed; refresh catalog$/, 'seznam her se právě změnil, načtěte ho znovu'], [/^unknown command(;.*)?$/, 'tenhle příkaz nezná, má starší program'],
+  [/^(unsupported Tet package|truncated Tet data|trailing bytes in Tet package|unknown object kind)$/, 'Tohle není soubor s hrou, nebo je poškozený'],
+  [/^Pause the current run before .*$/, 'Nejdřív hru pozastavte'], [/^Invalid artifact size \(maximum 64 KiB\)$/, 'Soubor s hrou je moc velký'],
+  [/^Text is empty or exceeds its byte limit$/, 'Text chybí, nebo je moc dlouhý'], [/^Duplicate setup key.*$/, 'Stejný klíč je na jednom řádku dvakrát'], [/^More than 64 setup values.*$/, 'Na jednom řádku je víc než 64 hodnot'],
+  [/^A device row names its class.*$/, 'Druh zařízení patří na začátek řádku, jen jednou'], [/^A card row starts with .*$/, 'Řádek karty začíná uid=, colour= nebo marking=, každé jen jednou'], [/^A card colour fits .*$/, 'Barva karty je 0-255 a značka 0-65535'], [/^A card row names a class after its match$/, 'Na řádku karty chybí, co karta hraje'], [/^A card row matches by .*$/, 'Karta se pozná buď podle uid=, nebo podle colour= a marking='],
+  [/^Setup values use key=.*$/, 'Hodnoty se píšou klíč=číslo'], [/^Control characters .*$/, 'V textu jsou nepovolené znaky'], [/^Workspace is already open .*$/, 'Data už má otevřená jiný program'],
+  [/^A device MAC or name is listed twice$/, 'Jedno zařízení je tu dvakrát'], [/^A card UID is listed twice$/, 'Jedna karta je tu dvakrát'], [/^More than 32 device rows$/, 'Zařízení je víc než 32'], [/^More than 32 card rows$/, 'Řádků s kartami je víc než 32'], [/^Device rows, card rows or game values too large$/, 'Nastavení je moc dlouhé'],
+  [/^At most 64 placed devices$/, 'Na mapě může být nejvýš 64 zařízení'], [/^Map limit reached$/, 'Víc map už se nevejde'], [/^Setup limit reached$/, 'Víc nastavení už se nevejde'], [/^Names table limit reached$/, 'Víc souborů s názvy už se nevejde'], [/^Invalid fields or session limit reached$/, 'Víc připravených her už se nevejde'], [/^Draft runtime history limit reached$/, 'Tahle hra už má nejvíc kol'], [/^Workspace capacity reached.*$/, 'Data jsou plná (128 KiB)'],
+  [/^Select an existing map$/, 'Tahle mapa už není'], [/^(Select an existing|Unknown) setup( or session)?$/, 'Tohle nastavení už není'], [/^Background image must be .*$/, 'Obrázek musí být PNG, JPEG nebo WebP do 32 KiB'], [/^A names? table .*$/, 'Tohle není soubor s názvy'],
+  [/^Runtime session does not match.*$/, 'Kolo v ústředně nepatří k vybrané hře'], [/^Commit durability uncertain.*$/, 'Není jisté, že se to uložilo; načtěte stránku znovu'], [/^Workspace commit failed$/, 'Nepovedlo se uložit na disk'], [/^Close other admin tabs .*$/, 'Zavřete ostatní karty s touto stránkou'], [/^Browser storage transaction failed$/, 'Prohlížeč to neuložil'],
+] };
+const languageKey = 'bricks-language';
+export let language = stored(languageKey) || ((globalThis.navigator?.languages ?? []).map(l => l.slice(0, 2)).find(l => l === 'cs' || l === 'en') ?? 'en');
+if (!texts[language]) language = 'en';
+/// What is said under `key` in the language chosen; `values.n` chooses the form.
+export function t(key, values = {}) {
+  let text = texts[language][key];
+  if (typeof text === 'object') text = text[new Intl.PluralRules(language).select(values.n)] ?? text.other;
+  return text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? '');
+}
+/// What the core or the root said, in the language chosen where that is known.
+export function heardText(text) { return (refusals[language] ?? []).reduce((out, [from, to]) => out.replace(from, to), text); }
+/// How dates and times are written: as the browser does, if that is in the language chosen.
+export function locale() { return navigator.language.startsWith(language) ? navigator.language : language; }
+const clock = date => date.toLocaleTimeString(locale());
+/// Puts the texts on the page: `data-t` is an element's own, `data-title` what it shows when pointed at, `data-label` its name, `data-as`
+/// an example of what to type.
+export function translate(chosen = language) {
+  if (chosen !== language) { language = chosen; try { localStorage.setItem(languageKey, chosen); } catch { /* not kept */ } }
+  document.documentElement.lang = language;
+  for (const item of document.querySelectorAll('[data-t],[data-title],[data-label],[data-as]')) {
+    const d = item.dataset;
+    if (d.t) item.textContent = t(d.t);
+    if (d.title) item.title = t(d.title);
+    if (d.as) item.placeholder = t(d.as);
+    if (d.label || (d.title && item.matches('.icon:not(label),summary[data-icon]'))) item.setAttribute('aria-label', t(d.label || d.title));
+  }
 }

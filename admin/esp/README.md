@@ -15,7 +15,7 @@ idf.py -C admin/esp -B /tmp/bricks-admin-esp menuconfig
 idf.py -C admin/esp -B /tmp/bricks-admin-esp build
 ```
 
-In **Bricks organizer**, set the AP/HTTP password (12–63 characters), SSID and
+In **Tet organizer**, set the AP/HTTP password (12–63 characters), SSID and
 SDMMC CLK/CMD/D0 pins. The default empty password deliberately prevents hosting.
 Copy the complete compiled Wasm web directory to `/web` on the SD card, then mount
 the card in the host. `/workspace` is created on first successful startup.

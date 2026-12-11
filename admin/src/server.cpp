@@ -1,15 +1,18 @@
 #include "bricks/admin/server.hpp"
 #include <sys/select.h>
 #include "bricks/admin/root.hpp"
+#include "bricks/admin/serial_root.hpp"
 #include <memory>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <deque>
 #include <sstream>
 #include <stdexcept>
 
@@ -20,7 +23,7 @@ namespace {
 void send_response(int fd, int status, std::string_view body, std::string_view type = "application/json") {
     std::string data = "HTTP/1.1 " + std::to_string(status) + " Response\r\nContent-Type: " + std::string(type) +
                        "\r\nContent-Length: " + std::to_string(body.size()) +
-                       (status == 401 ? "\r\nWWW-Authenticate: Basic realm=\"Bricks organizer\"" : "") +
+                       (status == 401 ? "\r\nWWW-Authenticate: Basic realm=\"Tet organizer\"" : "") +
                        "\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp"
                        "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n" +
                        std::string(body);
@@ -113,13 +116,27 @@ std::string studio_asset_type(const std::string& web, const std::string& path) {
 void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigned port, bricks::admin::RootProxy* root,
             const std::string& address, const std::string& authorization) {
     timeval timeout{3, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
+    // The whole request, however slowly it trickles in.
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    const auto receive = [&](char* bytes, std::size_t size) -> ssize_t {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (left <= 0)
+            return -1;
+
+        timeval wait{};
+        wait.tv_sec = left / 1000;
+        wait.tv_usec = left % 1000 * 1000;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+        return recv(fd, bytes, size, 0);
+    };
     std::string input;
     char buffer[2048];
     std::size_t end;
     while ((end = input.find("\r\n\r\n")) == std::string::npos) {
-        auto n = recv(fd, buffer, sizeof(buffer), 0);
+        auto n = receive(buffer, sizeof(buffer));
         if (n <= 0)
             return;
 
@@ -207,7 +224,7 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
 
         std::string body = input.substr(end + 4);
         while (body.size() < size) {
-            auto n = recv(fd, buffer, std::min<std::size_t>(sizeof(buffer), size - body.size()), 0);
+            auto n = receive(buffer, std::min<std::size_t>(sizeof(buffer), size - body.size()));
             if (n <= 0)
                 return;
 
@@ -292,18 +309,10 @@ HttpServer::~HttpServer() {
 }
 
 void HttpServer::run(const std::atomic_bool& stop) {
-    while (!stop.load()) {
-        fd_set ready;
-        FD_ZERO(&ready);
-        FD_SET(socket_, &ready);
-        timeval timeout{0, 200000};
-        if (select(socket_ + 1, &ready, nullptr, nullptr, &timeout) <= 0)
-            continue;
-
-        int client = accept(socket_, nullptr, nullptr);
-        if (client < 0)
-            continue;
-
+    // Connections that have sent nothing yet: a browser opens some ahead of need, and they must not hold up the others.
+    constexpr std::size_t max_waiting = 4;
+    std::deque<int> waiting;
+    const auto serve = [this](int client) {
         try {
             handle(client, store_, web_, port_, root_, address_, authorization_);
         } catch (...) {
@@ -311,7 +320,46 @@ void HttpServer::run(const std::atomic_bool& stop) {
         }
 
         close(client);
+    };
+
+    while (!stop.load()) {
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(socket_, &ready);
+        int highest = socket_;
+        for (int client : waiting) {
+            FD_SET(client, &ready);
+            highest = std::max(highest, client);
+        }
+
+        timeval timeout{0, 200000};
+        if (select(highest + 1, &ready, nullptr, nullptr, &timeout) <= 0)
+            continue;
+
+        for (auto client = waiting.begin(); client != waiting.end();) {
+            if (!FD_ISSET(*client, &ready)) {
+                ++client;
+                continue;
+            }
+
+            serve(*client);
+            client = waiting.erase(client);
+        }
+
+        if (!FD_ISSET(socket_, &ready))
+            continue;
+
+        if (const int client = accept(socket_, nullptr, nullptr); client >= 0)
+            waiting.push_back(client);
+
+        if (waiting.size() > max_waiting) {
+            close(waiting.front());
+            waiting.pop_front();
+        }
     }
+
+    for (int client : waiting)
+        close(client);
 }
 } // namespace bricks::admin
 #ifndef BRICKS_ADMIN_EMBEDDED

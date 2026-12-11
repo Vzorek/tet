@@ -5,134 +5,28 @@ import http.client
 import json
 import os
 import pathlib
-import pty
-import select
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
-import struct
 import time
 from urllib.parse import urlencode
 
 executable, web = sys.argv[1:3]
 
-class Root:
-    def __init__(self, fd):
-        self.fd = fd
-        self.stop = False
-        self.commands = []
-        self.staging = b''
-        self.objects = {}
-        self.version = 0
-        self.nonce = 0
-        self.session = 0
-        self.seq = 0
-        self.run = 0
-        self.running = 0
-        self.fail = None
-        self.reject = None
-        self.wrong_hash = False
-        self.wrong_state = False
-        self.oversized_log = False
-        self.corrupt_read = False
-        self.hard_error = None
-        self.hard_error_sent = False
-        self.thread = threading.Thread(target=self.loop)
-        self.thread.start()
-
-    def loop(self):
-        pending = b''
-        while not self.stop:
-            if not select.select([self.fd], [], [], .05)[0]:
-                continue
-            try:
-                pending += os.read(self.fd, 4096)
-            except OSError:
-                continue
-            while b'\n' in pending:
-                line, pending = pending.split(b'\n', 1)
-                line = line.decode().strip()
-                self.commands.append(line)
-                op = line.split(' ')[0]
-                if self.hard_error and not self.hard_error_sent:
-                    # A hard error starts between two requests: the root prints it unsolicited.
-                    os.write(self.fd, f'TET ERROR {self.hard_error}\r\n'.encode())
-                    self.hard_error_sent = True
-                if self.oversized_log:
-                    os.write(self.fd, b'L' * 9000 + b'\n')
-                    continue
-                if self.fail == op:
-                    continue  # Simulate lost acknowledgment, including a late reply in tests.
-                if self.reject == op:
-                    os.write(self.fd, f'TET ERROR {op}: missing game package\n'.encode())
-                    continue
-                if op == 'games':
-                    _, index, version = line.split()
-                    if version != '-' and int(version, 16) != self.version:
-                        os.write(self.fd, b'TET ERROR games: library changed\n')
-                        continue
-                    games = [(key, data) for key, data in self.objects.items() if data[:1] == b'G']
-                    index = int(index, 16)
-                    item = games[index] if index < len(games) else (0, b'')
-                    os.write(self.fd, f'TET OK games {self.version:x} {item[0]:x} {len(item[1]):x}\n'.encode())
-                    continue
-                if op == 'read':
-                    _, key, offset, count = line.split()
-                    data = self.objects[int(key, 16)]
-                    chunk = data[int(offset, 16):int(offset, 16) + int(count, 16)]
-                    if self.corrupt_read and chunk: chunk = bytes([chunk[0] ^ 1]) + chunk[1:]
-                    os.write(self.fd, f'TET OK read {len(data):x} {chunk.hex() or "-"}\n'.encode())
-                    continue
-                if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:016x} run={self.run:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
-                else:
-                    value = 0
-                    if op == 'data':
-                        self.staging += bytes.fromhex(line[5:])
-                        value = len(self.staging)
-                    elif op == 'put':
-                        value = int.from_bytes(hashlib.sha256(self.staging).digest()[:8], 'big')
-                        self.objects[value] = self.staging
-                        self.version += 1
-                        self.staging = b''
-                        if self.wrong_hash:
-                            value += 1
-                    elif op == 'has':
-                        value = int(line[4:], 16) in self.objects
-                    elif op == 'create':
-                        assert int(line[7:], 16) in self.objects
-                        self.nonce += 1
-                        games = [key for key, data in self.objects.items() if data[:1] == b'G']
-                        data = b'N' + struct.pack('<QQQQBB', self.nonce, games[-1] if games else 1, int(line[7:], 16), 0x020000000001, 1, 0)
-                        self.session = int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
-                        self.objects[self.session] = data
-                        self.version += 1
-                        self.seq += 1
-                        self.run = self.seq
-                        self.running = 0
-                        value = self.session
-                    elif op in ('start', 'pause'):
-                        self.running = 0 if self.wrong_state else int(op == 'start')
-                        self.seq += 1
-                    else:
-                        raise AssertionError(line)
-                    reply = f'TET OK {op} {value:x}'
-                # Fragment the reply and interleave ordinary ESP diagnostic lines.
-                data = ('I (234) esp: ordinary log\r\n' + reply + '\r\n').encode()
-                for part in (data[:17], data[17:]):
-                    os.write(self.fd, part)
+from simulated_root import Root
 
 @contextlib.contextmanager
 def service(connected=True):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    master, slave = pty.openpty()
-    root = Root(master)
+    root = Root()
     with tempfile.TemporaryDirectory() as directory:
-        process = subprocess.Popen([executable, directory, web, str(port)] + ([os.ttyname(slave)] if connected else []), stdout=subprocess.DEVNULL)
+        # The service opens the root by one path, as a udev name is: it leads to the new terminal after `plug`.
+        root.path = directory + '-root'
+        os.symlink(os.ttyname(root.slave), root.path)
+        process = subprocess.Popen([executable, directory, web, str(port)] + ([root.path] if connected else []), stdout=subprocess.DEVNULL)
         def request(fields, path='/api/root', origin=None):
             headers = {'Content-Type':'application/x-www-form-urlencoded', 'X-Bricks-Admin':'1'}
             if origin:
@@ -158,8 +52,8 @@ def service(connected=True):
             process.wait(timeout=5)
             root.stop = True
             root.thread.join(timeout=2)
-            os.close(slave)
-            os.close(master)
+            os.unlink(root.path)
+            root.unplug()
 
 def observation(request):
     code, body = request({'op':'status'})
@@ -201,10 +95,57 @@ with service() as (root, request, port):
     code, body = request({'op':'create', **observation(request), 'setup':uploaded['object']})
     assert code == 503 and body['uncertain'], body
     before = len(root.commands)
-    os.write(root.fd, b'TET OK create deadbeef\n')  # late reply must not acknowledge a new request
-    assert request({'op':'status'})[0] == 503
+    # Until the root has been looked at again, nothing more is sent to it.
+    assert request({'op':'pause', **current})[0] == 503
+    assert request({'op':'live', 'since':'0'})[0] == 503
     assert len(root.commands) == before
+    # Looking passes over what still comes for the lost command, even a false status; the first sync goes unanswered.
+    os.write(root.fd, b'TET OK create deadbeef\n')
+    root.late = ['TET OK create deadbeef', 'TET STATUS mac=020000000001 root=1 seq=99 session=00000000000000ee run=00000000000000ee running=1 error=none']
+    root.lose_syncs = 1
+    code, body = request({'op':'status'})
+    assert code == 200 and body['observed']['running'] == '0' and body['observed']['seq'] != '99', body
+    assert [c[:4] for c in root.commands[before:]] == ['sync', 'sync', 'stat'] and root.commands[before] != root.commands[before + 1]
     assert sum(c.startswith('create ') for c in root.commands) == 2  # no retry
+    root.fail = None
+    assert request({'op':'create', **observation(request), 'setup':uploaded['object']})[0] == 200
+
+with service() as (root, request, port):
+    # Unplugged, then plugged in again as a new terminal: connecting is enough.
+    assert request({'op':'status'})[0] == 200
+    root.unplug()
+    os.unlink(root.path)
+    assert request({'op':'status'})[0] == 503
+    os.symlink(root.plug(), root.path)
+    assert request({'op':'status'})[0] == 200
+    # The same, without the admin having noticed.
+    root.unplug()
+    os.unlink(root.path)
+    os.symlink(root.plug(), root.path)
+    assert request({'op':'status'})[0] == 200
+
+with service() as (root, request, port):
+    # Connections that send nothing, and one that trickles, hold up no one for long.
+    idle = [socket.create_connection(('127.0.0.1', port)) for _ in range(6)]
+    began = time.monotonic()
+    assert request({'op':'status'})[0] == 200
+    assert time.monotonic() - began < 1
+    idle[-1].sendall(b'GET / HTTP/1.1\r\n')
+    time.sleep(.5)
+    began = time.monotonic()
+    assert request({'op':'status'})[0] == 200
+    assert time.monotonic() - began < 6
+    for connection in idle: connection.close()
+
+with service() as (root, request, port):
+    # A run that a hard error stopped still counts as running on the root; only a new run ends it.
+    uploaded = request({'op':'upload', **observation(request), 'artifact':artifact(request)})[1]['object']
+    assert request({'op':'create', **observation(request), 'setup':uploaded})[0] == 200
+    assert request({'op':'start', **observation(request)})[0] == 200
+    root.hard_error = 'StorageFull'
+    assert request({'op':'create', **observation(request), 'setup':uploaded})[0] == 200
+    code, body = request({'op':'status'})
+    assert body['observed']['running'] == '0' and body['observed']['error'] == 'none', body
 
 with service() as (root, request, port):
     data = artifact(request)
@@ -226,7 +167,8 @@ with service() as (root, request, port):
     root.oversized_log = True
     code, body = request({'op':'status'})
     assert code == 503 and body['uncertain']
-    assert 'line too long' in body['error']
+    root.oversized_log = False
+    assert request({'op':'status'})[0] == 200
 
 for failure in ('reject', 'wrong_hash', 'wrong_state'):
     with service() as (root, request, port):
@@ -244,10 +186,18 @@ for failure in ('reject', 'wrong_hash', 'wrong_state'):
                 assert request({'op':'create', **observation(request), 'setup':uploaded['object']})[0] == 200
                 root.wrong_state = True
                 code, body = request({'op':'start', **observation(request)})
+        if failure == 'reject':
+            # The root refused: nothing is uncertain, and it can be asked again at once.
+            assert code == 409 and not body['uncertain'] and 'missing game package' in body['error'], (code, body)
+            root.reject = None
+            assert request({'op':'create', **observation(request), 'setup':uploaded['object']})[0] == 200
+            continue
+
         assert code == 503 and body['uncertain'], (failure, code, body)
         before = len(root.commands)
-        assert request({'op':'status'})[0] == 503
+        assert request({'op':'catalog'})[0] == 503
         assert len(root.commands) == before
+        assert request({'op':'status'})[0] == 200
 
 fixture = pathlib.Path(__file__).resolve().parents[2] / 'tet/test/fixtures/package-golden.hex'
 package = fixture.read_text().strip()
@@ -298,7 +248,7 @@ with service() as (root, request, port):
     assert root.commands.count('put') == 1
     before = len(root.commands)
     assert request({'op':'inspect-package', 'artifact':package})[0] == 200
-    assert request({'op':'status'})[0] == 503
+    assert request({'op':'catalog'})[0] == 503
     assert len(root.commands) == before
 
 with service() as (root, request, port):
@@ -307,7 +257,7 @@ with service() as (root, request, port):
     assert code == 200
     root.reject = 'read'
     code, body = request({'op':'create', **observation(request), 'setup':uploaded['object']})
-    assert code == 503 and body['uncertain']
+    assert code == 409, body
     assert not any(c.startswith('create ') for c in root.commands), 'Old firmware must fail before creating a session'
 
 with service() as (root, request, port):
@@ -320,5 +270,5 @@ if '--browser' in sys.argv:
     with service() as (root, request, port):
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
-        assert sum(c.startswith('create ') for c in root.commands) == 4  # workspace recovery never recreates a run
+        assert sum(c.startswith('create ') for c in root.commands) == 4  # Two runs per mode; one that could not be linked is never made again.
 print('Root proxy: package inspection/install/limits, upload hash, noisy serial, controls, stale guards, lost/late replies, staging contamination and origin rejection passed')
