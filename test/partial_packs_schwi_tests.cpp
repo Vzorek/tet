@@ -446,6 +446,12 @@ void lonely_root() {
         agree();
         require(field.node(Root).partial()->root()->timeline_events() == round, "each warning once");
         require(field.pack(Pat, "shielded") == 1 && field.pack(Quin, "shielded") == 1, "the storm reached all");
+
+        const auto shots = field.pack(Pat, "shots");
+        field.set(Pat, "button", 1);
+        watch(3000ms);
+        field.set(Pat, "button", 0);
+        require(about(field.pack(Pat, "shots"), shots + 3), "the ticks go on");
     }
 
     // The charger stays away while all others' power is cut: it comes back with a clock later than anyone's.

@@ -241,7 +241,8 @@ class Interactions {
             const auto period = std::uint64_t{m_ticks[i].period};
             const auto at = game_time / period * period;
 
-            if (m_next[i] == 0)
+            // At the first, and when game time went back, as after a pause learned late.
+            if (m_next[i] == 0 || m_next[i] > at + period)
                 m_next[i] = at + period;
 
             if (m_next[i] > game_time)
