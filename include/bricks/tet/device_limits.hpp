@@ -65,7 +65,7 @@ inline constexpr std::size_t transaction_data_bytes = 4 * transaction_data;
 inline constexpr std::size_t escrows = 4;
 /// The default RAM budget of one device's transaction tables (`partial::Transactions::bytes`), which a package may set
 /// per device type: its escrows, the transactions it closed last, the answers it owes and its
-/// responder table, which takes the rest. 508 B are fixed and an initiator takes 15 B, so 2 KiB holds 102 initiators;
+/// responder table, which takes the rest. 700 B are fixed and an initiator takes 15 B, so 2 KiB holds 89 initiators;
 /// when they are all taken, an offer from a new initiator is not answered. See
 /// tet/docs/neighborhood-interactions.md#limits-1.
 inline constexpr std::size_t transaction_bytes = 2048;

@@ -105,6 +105,10 @@ root.on("e", run(({ api }) => { api.set.last(1); }));`);
   assert.ok(a.includes(effects) && root.includes(effects), a);
   await refused(hp, 'a.on("e", run(({ api }) => { api.set.hp(1); }));', /No shared Latest "hp"/);
   await refused(hp, 'a.on("e", run(({ api }) => { api.read.hp(); }));', /No environment field "hp"/);
+  // Only what may change one has it in its api.
+  await refused(hp, `export const b = deviceClass({ name: "b", state: { m: local.number({ min: 0, max: 9 }, 0) } });
+a.on("e", transaction({ onPart: "loss" }).request(run(() => true), run(({ api }) => { api.add.hp(1); })).response(b.state.m.add(1))).precondition(b.near);`,
+  /No environment counter or shared value that adds "hp"/, "classes: [root, a, b]");
   await refused(hp, 'root.on("e", run(({ global }) => { global.hp = 1; }));', /Property 'hp' does not exist/);
 });
 

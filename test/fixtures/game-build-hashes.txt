@@ -1,10 +1,12 @@
-barter warning GAME1019 ts/games/barter/game.ts:95:16 Class trader's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js 6db35153c7b4eb11a3645418d94995e8f76dfddbb7716d61df9964680d3056ed
-barter/class-2.js 7600ddbcd5b383092338d566bfef2653af4b2bf29b1e5eac0b32f555dee1f36e
-barter/class-3.js 58550fb5c05272158c27a47ef0926e29e68b147e95e4f58f949a3a59ee0a8f40
+barter message GAME1015 ts/games/barter/game.ts:112:22 The timeline holds at least 194 timeline events of the widest type, "round" (7 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
+barter warning GAME1015 ts/games/barter/game.ts:112:22 Timeline event "round" may be pushed an unbounded number of times in one run (after again [game.ts:113] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+barter warning GAME1019 ts/games/barter/game.ts:97:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+barter/class-1.js 5d9cc999ad829f246a99de75b502ccd4886a1827b3413c7fd3f2c96f87337075
+barter/class-2.js c5cc2fa1d3e4247358a22e461e10f77c1b1e486217f06655f7ee41d626a9401b
+barter/class-3.js ef06d6542d52c258b59af471661a4be0343fc3ec34974c91df5267df4c09d805
 barter/adapter-stall-generic.js 47d171ef0c05d4a61995e8bd909b4a15315b3ba204f59c30aa879857cf06bb80
-barter/adapter-trader-generic.js eaabef82e433d5099bdde60f6e475a50041af960cfd32e75afadee2a83a02569
-barter/package.bin 25c8d61cfd82c8c6565e64a61f4fadfcea147b2b9b35666e5b665892597f3cfd
+barter/adapter-trader-generic.js d4ea67962205db1fd65af0f35656faa8453e623ea18e1dd8abd17447847d10d7
+barter/package.bin 46327df6383714e2a5a812571f71e8d1661426f369b285e89bac0e2d51f60a4a
 callbacks warning GAME1003 ts/games/callbacks/game.ts:28:17 buy -> buyDependency: Precondition stability is unverified. A JS callback guard is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:35:45 bonus -> bonusDependency: Precondition stability is unverified. A JS callback is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:41:47 broken -> brokenDependency: Precondition stability is unverified. A JS callback is not verified

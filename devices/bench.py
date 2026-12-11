@@ -186,13 +186,13 @@ def string(text):
 
 
 def setup(name, revision, game, entries):
-    """A setup, as `tet::encode(const Setup&)`: entries of (mac, {key code: value}), no card rows. Boards declare their classes."""
-    out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<H', len(entries))
+    """A setup, as `tet::encode(const Setup&)`: rows of (mac, {key code: value}) that name no class, so boards declare theirs."""
+    out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<BH', 0, len(entries))
     for mac, values in entries:
-        out += struct.pack('<Q', mac) + struct.pack('<B', len(values))
+        out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6] + struct.pack('<BB', 0, len(values))
         for key, value in values.items():
             out += struct.pack('<II', key, value)
-    return out + struct.pack('<H', 0)  # No card rows.
+    return out + struct.pack('<B', 0)  # Nothing said of devices.
 
 
 def leased_boards(log):

@@ -33,11 +33,15 @@ enum class ObjectKind : std::uint8_t {
  * Wire format, little endian: 'S', str16 name, u32 revision, str16 game, values info,
  * u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
- * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking.
+ * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking. After the rows,
+ * u8 devices x {6 B MAC, u8 has, [str8 class], [str8 map, u16 x, u16 y], [str8 nickname]} by ascending MAC, whose has
+ * bits say which of link (b0), place (b1) and nickname (b2) follow, in that order.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per row and for `info`, as `bayou::max_setup_entries`.
     static constexpr std::size_t max_rows = 255;  ///< So that a member names its row in one byte.
+    static constexpr std::size_t max_devices = 255;
+    static constexpr std::size_t max_text = 32; ///< Bytes of a map's name or a nickname.
 
     struct Value {
         std::uint32_t key;
@@ -70,6 +74,30 @@ struct Setup {
         bool operator==(const Row&) const = default;
     };
 
+    /// Where a device stands: on the map of that name, in ten-thousandths of its width and height.
+    struct Place {
+        static constexpr std::uint16_t max = 10'000;
+
+        std::string map{};
+        std::uint16_t x = 0;
+        std::uint16_t y = 0;
+
+        bool operator==(const Place&) const = default;
+    };
+
+    /**
+     * @brief What the organizer says of one device: the class linked to it by hand, which the device reads, and its
+     * place and nickname, which only people do (tet/docs/distribution.md#linking-by-hand).
+     */
+    struct Device {
+        std::uint64_t id = 0;              ///< Its MAC.
+        std::optional<std::string> link{}; ///< The class, or empty: unlinked, whatever class it has of its own.
+        std::optional<Place> place{};
+        std::string nickname{};
+
+        bool operator==(const Device&) const = default;
+    };
+
     std::string name;           ///< Stable across revisions.
     std::uint32_t revision = 0; ///< Increases per revision of the same name.
     std::string game;           ///< Game name, not a version.
@@ -91,6 +119,14 @@ struct Setup {
             return std::nullopt;
 
         return find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; });
+    }
+
+    std::vector<Device> devices{}; ///< By ascending MAC.
+
+    /// What is said of the device with MAC `mac`, if anything.
+    const Device* device(std::uint64_t mac) const {
+        const auto it = std::ranges::find(devices, mac, &Device::id);
+        return it == devices.end() ? nullptr : &*it;
     }
 
     /// Row `index`, or none for `Member::no_row` or an index past the rows.
@@ -193,6 +229,29 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
         detail::put_setup_values(out, row.values);
     }
 
+    if (setup.devices.size() > Setup::max_devices)
+        throw std::runtime_error("setup device capacity exceeded");
+
+    detail::put(out, setup.devices.size(), 1);
+
+    for (const auto& device : setup.devices) {
+        const auto named = !device.nickname.empty();
+        detail::put(out, device.id, 6);
+        detail::put(out, (device.link ? 1u : 0u) | (device.place ? 2u : 0u) | (named ? 4u : 0u), 1);
+
+        if (device.link)
+            detail::put_string(out, *device.link, 1);
+
+        if (device.place) {
+            detail::put_string(out, device.place->map, 1);
+            detail::put(out, device.place->x, 2);
+            detail::put(out, device.place->y, 2);
+        }
+
+        if (named)
+            detail::put_string(out, device.nickname, 1);
+    }
+
     return out;
 }
 
@@ -247,7 +306,8 @@ inline std::vector<Setup::Value> read_setup_values(Reader& in) {
 } // namespace detail
 
 /**
- * @throws std::runtime_error If the bytes are malformed or a MAC, name or UID is listed twice. Which rows make sense
+ * @throws std::runtime_error If the bytes are malformed or a MAC, name or UID is listed twice, or a device out of
+ * order. Which rows make sense
  * for the game is `validate_setup`'s to check.
  */
 inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
@@ -297,6 +357,36 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
             throw std::runtime_error("identifier listed twice in a setup");
 
         out.rows.push_back(std::move(row));
+    }
+
+    const auto devices = in.get(1);
+
+    for (std::uint64_t i = 0; i < devices; ++i) {
+        Setup::Device device{.id = in.get(6)};
+        const auto has = in.get(1);
+
+        if (has > 7 || (!out.devices.empty() && device.id <= out.devices.back().id))
+            throw std::runtime_error("invalid setup device");
+
+        if (has & 1)
+            device.link = in.get_string(1);
+
+        if (has & 2) {
+            device.place.emplace().map = in.get_string(1);
+            device.place->x = static_cast<std::uint16_t>(in.get(2));
+            device.place->y = static_cast<std::uint16_t>(in.get(2));
+        }
+
+        if (has & 4)
+            device.nickname = in.get_string(1);
+
+        const auto& place = device.place;
+
+        if ((has & 4 && device.nickname.empty()) || device.nickname.size() > Setup::max_text ||
+            (place && (place->map.size() > Setup::max_text || place->x > Setup::Place::max || place->y > Setup::Place::max)))
+            throw std::runtime_error("invalid setup device");
+
+        out.devices.push_back(std::move(device));
     }
 
     if (in.remaining() != 0)

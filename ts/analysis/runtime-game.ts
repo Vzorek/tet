@@ -325,9 +325,11 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const mode = entry.mode ?? 0;
     lines.push(`      if (phase === 0) return ${entry.guards.map(item => partialGuard(item, game, mode)).join(' && ') || 'true'};`);
     for (const action of entry.apply) lines.push(`      ${partialStatement(action, game, mode)}`);
-    // The transaction's legs move natively, after the action; its data follow in capture-name order.
+    // The transaction's legs move natively, after the action; its data follow in capture-name order. A field among them is
+    // as the rule left it, which is what the request reads too (n.read(field, 6)).
     if (entry.start) {
-      lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(operand).join(", ")}]);`);
+      const datum = (item: Operand) => item.valueField ? `n.read(${item.valueField - 1}, 6)` : operand(item);
+      lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(datum).join(", ")}]);`);
     }
     lines.push('      return true;');
   }

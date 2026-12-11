@@ -40,7 +40,7 @@ export const partialFrames = {
   offerFixedBytes: 29,
   /**
    * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 28-byte
-   * report, which holds the data; then the physical values its rule read. It travels to a full root as one uplink event.
+   * report, which holds the data; then the physical values its rule read, or 6 B for each of at most 8 changes it held back. It travels to a full root as one uplink event.
    */
   endingRecordFixedBytes: 32,
   /** A recorded game time is a u32. */

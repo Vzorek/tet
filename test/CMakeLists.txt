@@ -691,6 +691,14 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
 
+    # Classes linked to devices by hand, on the raid-boss example (tet/docs/distribution.md#linking-by-hand).
+    add_executable(linking_schwi_tests linking_schwi_tests.cpp)
+    add_dependencies(linking_schwi_tests bayou_js_packages)
+    target_include_directories(linking_schwi_tests PRIVATE
+        ../../disnet/include ../../disnet/test ../../utility/include)
+    target_link_libraries(linking_schwi_tests PRIVATE tet_runtime schwi)
+    add_test(NAME linking_schwi_tests COMMAND linking_schwi_tests ${BAYOU_JS_DIR}/raid-boss/package.bin)
+
     add_executable(library_tests library_tests.cpp)
     target_link_libraries(library_tests PRIVATE tet_runtime)
     add_test(NAME library_tests COMMAND library_tests)

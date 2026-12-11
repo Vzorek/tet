@@ -24,6 +24,7 @@ struct ShellState {
     std::string identity;
     std::string firmware;
     Phase phase = Phase::Idle;
+    bool blink = false; ///< The organizer looks for this device, at this moment of its blinking.
     bool online = false;
     std::uint32_t game_seconds = 0;
     bool operator==(const ShellState&) const = default;
@@ -37,6 +38,9 @@ inline std::string mm_ss(std::uint32_t seconds) {
 }
 
 inline std::string status_center(const ShellState& native, const StatusContribution& game) {
+    if (native.blink)
+        return "<<<<  >>>>";
+
     switch (native.phase) {
     case Phase::Idle: return "Idle";
     case Phase::Loading: return "Loading";

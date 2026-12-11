@@ -6,10 +6,12 @@
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/console_library.hpp"
+#include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/words.hpp"
+#include "../../common/blink_leds.hpp"
 #include "../../common/corrections_console.hpp"
 
 #include "driver/uart.h"
@@ -69,6 +71,9 @@ using bricks::tet::Device;
 
 constexpr const char* device_type = "s3-root";
 constexpr uart_port_t console_uart = UART_NUM_0;
+/// The one LED of an ESP32-S3-DevKitC-1 v1.0 (v1.1 has it on GPIO 38).
+using Leds = bricks::tet::BlinkLeds<1>;
+constexpr gpio_num_t leds_pin = GPIO_NUM_48;
 constexpr std::uint8_t radio_channel = 6;
 /// BENCH ONLY, remove for the field: the lowest power allowed (8 × 0.25 dBm = 2 dBm), because the bench hub cannot
 /// power several boards transmitting at full power. Goes together with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER in
@@ -591,6 +596,11 @@ class Console {
             return;
         }
 
+        if (auto reply = bricks::tet::linking_command(m_node, m_line, now_ms())) {
+            printf("%s\n", reply->c_str());
+            return;
+        }
+
         if (name == "status") {
             print_status(m_node, m_is_root);
             return;
@@ -752,6 +762,13 @@ class Console {
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };
+    node.on_link = [](const std::string& class_name) { store_class(class_name); };
+    Leds leds(leds_pin);
+    node.on_blink = [&leds] {
+        leds.start(now_ms());
+        printf("TET BLINK\n");
+        fflush(stdout);
+    };
     router.register_callback([&](Packet packet) {
         ++stats.received;
         // The signal strength reaches the node only for a frame heard straight from its sender (Flood).
@@ -786,6 +803,7 @@ class Console {
             console.poll();
             node.tick(now_ms());
             watch.poll(node);
+            leds.poll(now_ms());
         } catch (const std::exception& error) {
             printf("TET FAIL %s\n", error.what());
             fflush(stdout);

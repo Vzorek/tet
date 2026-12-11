@@ -501,18 +501,22 @@ inline std::optional<MembersPacket> decode_members_packet(std::span<const std::u
 
 /**
  * @brief `0xc3`: a device asks the root to join the run with its class and the setup row that matched it, by Flood
- * until the register lists it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining).
+ * until the register lists it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining); or it
+ * has no class, and waits until the organizer links one to it (tet/docs/distribution.md#linking-by-hand).
  *
- * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row.
+ * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8
+ * persistent name.
  */
 struct JoinFrame {
     static constexpr std::uint8_t tag = 0xc3;
-    static constexpr std::size_t bytes = 1 + 4 + device_id_bytes + 2;
+    static constexpr std::uint8_t no_class = 0xff; ///< It waits for one.
 
     std::uint32_t run = 0;
     DeviceId id = 0;
     std::uint8_t class_index = 0;
     std::uint8_t row = Member::no_row;
+    std::string type{};
+    std::string name{};
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
@@ -520,18 +524,27 @@ struct JoinFrame {
         detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
         out.push_back(row);
+        detail::put_string(out, type, 1);
+        detail::put_string(out, name, 1);
         return out;
     }
 
     static std::optional<JoinFrame> read(std::span<const std::uint8_t> frame) {
-        if (frame.size() != bytes || frame[0] != tag)
-            return std::nullopt;
+        try {
+            detail::Reader in{.bytes = frame};
 
-        detail::Reader in{.bytes = frame, .offset = 1};
-        JoinFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
-        out.class_index = static_cast<std::uint8_t>(in.get(1));
-        out.row = static_cast<std::uint8_t>(in.get(1));
-        return out.id != 0 ? std::optional(out) : std::nullopt;
+            if (in.get(1) != tag)
+                return std::nullopt;
+
+            JoinFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+            out.class_index = static_cast<std::uint8_t>(in.get(1));
+            out.row = static_cast<std::uint8_t>(in.get(1));
+            out.type = in.get_string(1);
+            out.name = in.get_string(1);
+            return out.id != 0 && in.remaining() == 0 ? std::optional(std::move(out)) : std::nullopt;
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
     }
 };
 

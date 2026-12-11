@@ -131,6 +131,22 @@ void value_problems(const PackageIndex& index, const PackageIndex::Class& type, 
 
 } // namespace detail
 
+/**
+ * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
+ * device adapter for it that is neither a guest's nor the root's own (tet/docs/distribution.md#linking-by-hand).
+ */
+inline bool linkable(const PackageIndex& index, std::string_view name,
+                     const std::optional<std::string>& device_type = std::nullopt) {
+    const auto at = index.find_class(name);
+
+    if (!at || index.classes[*at].guest || index.classes[*at].singleton)
+        return false;
+
+    return std::ranges::any_of(index.adapters, [&](const auto& adapter) {
+        return adapter.class_index == *at && (!device_type || adapter.device_type == *device_type);
+    });
+}
+
 /// The class a device plays: its row's, if the row names one, else the one it declares.
 inline const std::string& played_class(const Setup::Row* row, const std::string& declared) {
     return row && !row->class_name.empty() ? row->class_name : declared;
@@ -287,6 +303,11 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
             add(Code::Row, "class " + row.class_name + " is no guest class");
         else if (!row.device())
             detail::value_problems(index, type, &row, add);
+    }
+
+    for (const auto& device : setup.devices) {
+        if (device.link && !device.link->empty() && !linkable(index, *device.link))
+            out.push_back({.code = Code::Row, .mac = device.id, .text = "class " + *device.link + " cannot be linked"});
     }
 
     return out;

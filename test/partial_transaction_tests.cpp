@@ -71,7 +71,7 @@ constexpr std::uint32_t give_up_ms = 20'000;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 1, Trader = 2;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip, Wealth };
+enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip, Wealth, Bid, Who };
 constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x20006;
 
@@ -2044,6 +2044,60 @@ void held_back(const Loader& load) {
         require(b.trader[Coins] == 5 && b.trader.out(Coins) == 3, "3 of 5 were there to take");
         idle(b);
         require(b.trader[Coins] == 2, "so 3 go");
+    }
+
+    { // Both halves read what the rule's other steps left.
+        Barter b(load);
+        b.press(b.trader, "zbid");
+        idle(b);
+        require(b.trader[Coins] == 9 && b.stall[StallCoins] == 1, "the stall gets what the trader pays");
+    }
+    { // Its error may spend what its own request held.
+        Barter b(load);
+        b.press(b.trader, "zfine");
+        idle(b);
+        require(b.trader[Coins] == 0, "the fine, not the request, is paid");
+    }
+    { // Two transactions do not give the same units.
+        Barter b(load);
+        b.press(b.trader, "spend", 7);
+        b.press(b.trader, "swap");
+        require(b.trader[Coins] == 3 && b.trader.out(Coins) == 2, "2 of 3 coins are given");
+        require(b.world.press(b.trader, "tip") == Play::Result::Refused, "so not all 3 to another");
+        idle(b);
+        b.press(b.trader, "tap");
+        b.world.run(5000);
+        require(b.trader[Goods] == 1000 && b.world.press(b.trader, "sell") == Play::Result::Applied, "full of goods");
+        b.press(b.trader, "earn", 2);
+        require(b.world.press(b.trader, "swap") == Play::Result::Refused, "with no room for one more");
+    }
+    { // What cannot be held back stops the game.
+        Barter b(load);
+        auto stopped = false;
+
+        try {
+            b.world.press(b.trader, "zhalt");
+        } catch (const tet::HardError& error) {
+            stopped = error.code() == tet::Error::Logic;
+        }
+
+        require(stopped, "a held change of a device id stops the game");
+    }
+    { // A timeline event's reaction waits for what is held back, and a correction does not.
+        Barter b(load);
+        b.world.drop = [](const Device&, std::uint8_t, Kind) { return true; };
+        b.press(b.trader, "vend");
+        require(b.trader.out(Coins) == 2, "2 coins held");
+        const auto round = [&] { return b.trader.play->timeline_event(1, 1, {}, b.world.time()); };
+        require(round() == Play::Result::Full && b.trader[Coins] == 10, "the round waits");
+        const partial::Correction::Write write{.code = (Trader + 1) << 16 | (Coins + 1), .value = 1};
+        partial::Correction correction{.device = b.trader.owner, .number = 1};
+        correction.writes = {write};
+        require(b.trader.play->correct(correction) == Play::Result::Applied && b.trader[Coins] == 1, "corrected");
+        b.press(b.trader, "tap");
+        b.world.run(give_up_ms + 1000);
+        require(b.trader[Coins] == 0 && b.trader[Refusals] == 1, "the transaction takes what is left");
+        require(round() == Play::Result::Applied && b.trader[Coins] == 0, "then the round begins");
     }
 
     for (const auto reboots : {false, true}) {

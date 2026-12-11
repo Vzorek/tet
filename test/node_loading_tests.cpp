@@ -203,7 +203,29 @@ void invalid_assignments_do_not_run(const Packages& packages) {
         require(resident.node->_load_attempts == attempts, "it is not evaluated again in the same run");
     };
 
-    check("ghost", {}, "generic", "unknown class ghost");
+    // A class of another game is none here: the device waits for one.
+    Resident ghost(player_mac, "generic", "ghost");
+    ghost.put(packages.partial);
+    const auto setup = ghost.put(tet::encode(lineup(packages.partial_name, 1, {})));
+    ghost.follow(1, ghost.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac})), 1,
+                 0, false);
+    require(ghost.node->status() == Status::Unassigned, "a device with a class the game does not have is unassigned");
+
+    // It said so at once, and does after 10, 20, 40 and from then on every 60 seconds.
+    std::vector<std::uint64_t> said;
+    std::uint64_t now = 0;
+    ghost.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
+        const auto frame = tet::JoinFrame::read(bytes);
+
+        if (frame && frame->class_index == tet::JoinFrame::no_class && frame->type == "generic")
+            said.push_back(now / 10'000);
+    };
+
+    for (; now <= 200'000; now += 100)
+        ghost.node->poll(now);
+
+    require(said == std::vector<std::uint64_t>{1, 3, 7, 13, 19}, "it says so ever less often");
+
     check("player", {}, "door", "class player has no device adapter for door");
     check("player", {{.key = 9, .value = 1}}, "generic", "class player does not take setup key 9 from its row");
 }

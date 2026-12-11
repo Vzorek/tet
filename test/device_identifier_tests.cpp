@@ -86,6 +86,31 @@ void rows() {
                  {.match = Row::uid_match, .id = 0x0411'2233'4455, .class_name = "truck"},
                  {.match = Row::colour_match | Row::marking_match, .colour = 2, .marking = 9, .class_name = "truck"}}};
     require(tet::decode_setup(tet::encode(setup)) == setup, "rows and game info round-trip");
+
+    setup.devices = {{.id = 2, .link = "truck"},
+                     {.id = 3, .link = "", .place = tet::Setup::Place{.map = "home", .x = 1, .y = 10'000}},
+                     {.id = 9, .nickname = "Gate"}};
+    require(tet::decode_setup(tet::encode(setup)) == setup, "what is said of devices round-trips");
+    require(setup.device(9)->nickname == "Gate" && !setup.device(4), "and is found by MAC");
+
+    const auto refused_devices = [&](const std::vector<tet::Setup::Device>& devices) {
+        auto bad = setup;
+        bad.devices = devices;
+
+        try {
+            tet::decode_setup(tet::encode(bad));
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+    require(refused_devices({{.id = 2}, {.id = 2}}) && refused_devices({{.id = 3}, {.id = 2}}), "once and in order");
+    require(refused_devices({{.id = 2, .place = tet::Setup::Place{.x = 10'001}}}) &&
+                refused_devices({{.id = 2, .nickname = std::string(33, 'x')}}),
+            "a place on the map and a short nickname");
+    setup.devices.clear();
+
     require(setup.device_row(3, "B") == 1, "a MAC row before a name row");
     require(setup.device_row(4, "B") == 0 && !setup.device_row(4, "") && !setup.device_row(4, "C"), "by name");
 

@@ -52,6 +52,7 @@ class StatusBar {
             m_firmware_text = native.firmware;
             lv_label_set_text(m_firmware, native.firmware.c_str());
         }
+        lv_obj_set_style_bg_color(m_bar, lv_color_hex(native.blink ? 0x0060ff : 0), 0);
         lv_obj_set_style_text_color(m_center, lv_color_hex(native.phase == Phase::Error ? 0xff5555 : 0xffffff), 0);
         lv_obj_set_style_bg_color(m_dot, lv_color_hex(native.online ? 0x00ff00 : 0xff3333), 0);
         const int size = native.online && (now_ms / 500) % 2 ? 10 : 8;

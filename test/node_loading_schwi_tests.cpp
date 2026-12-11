@@ -327,7 +327,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
             "only the least recently used game was dropped to make room");
 
     for (std::size_t i = 0; i < ids.size(); ++i)
-        require(library.contains(setups[i]) && library.contains(sessions[i]), "setups and sessions stay");
+        require(library.contains(setups[i]) && library.contains(sessions[i]), "sessions and their setups stay");
 
     for (const auto id : ids)
         require(field.node(Near).library().contains(id), "a large library keeps every game");
@@ -354,8 +354,8 @@ void a_game_uploaded_during_play(const Games& games) {
         require(field.plays(Far), "play goes on while the next game is uploaded");
     }
 
-    require(field.node(Far).library().contains(setup), "setups spread before they are used");
-    require(!field.node(Far).library().contains(next), "games are fetched only when a session needs them");
+    require(!field.node(Far).library().contains(setup) && !field.node(Far).library().contains(next),
+            "setups and games are fetched only when a session needs them");
     require(field.node(Far)._load_attempts == attempts, "the running part is not evaluated again");
 
     field.create(setup);

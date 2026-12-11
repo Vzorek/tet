@@ -154,7 +154,7 @@ class Library {
     }
 
     /**
-     * @brief Store an object. Games may be dropped to make space.
+     * @brief Store an object. Setups that nothing uses (`unused_setup`) and games may be dropped to make space.
      * @return Its id.
      * @throws std::runtime_error If it is malformed or does not fit.
      */
@@ -377,11 +377,30 @@ class Library {
         update_free();
     }
 
-    /// Choose what to keep so that `added` more bytes fit, dropping games by last use.
+    /// Whether `item` is a setup with a newer revision, not pinned, that no stored session uses.
+    bool unused_setup(const Item& item) const {
+        if (item.kind != ObjectKind::Setup || m_pinned.contains(item.id) ||
+            newest_setup(decode_setup(read(item.id)).name) == item.id)
+            return false;
+
+        return std::none_of(m_items.begin(), m_items.end(), [&](const Item& other) {
+            return other.kind == ObjectKind::Session && decode_session(read(other.id)).setup == item.id;
+        });
+    }
+
+    /// Choose what to keep so that `added` more bytes fit, dropping unused setups, then games by last use.
     /// @throws std::runtime_error If that is impossible. Nothing is changed then.
     std::vector<Item> choose_kept(std::size_t added, std::size_t capacity) const {
         auto kept = m_items;
         auto total = live_size() + added;
+
+        std::erase_if(kept, [&](const Item& item) {
+            if (!unused_setup(item))
+                return false;
+
+            total -= stored_size(item.size);
+            return true;
+        });
 
         for (const auto id : m_used) {
             if (total <= capacity)

@@ -436,6 +436,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Live reads(m_interactions, time);
         const auto values = react(candidate, type, data, time.game, reads);
 
+        // One that only what an open transaction holds back keeps from reacting waits until it ends.
+        if (!values && !m_book.escrows().empty() && reacts(type, data, time.game, reads))
+            return Result::Full;
+
         // A reaction whose requests find the outbox full waits with its timeline event, so replay meets the same
         // outcome.
         if (!room(m_staged.count))
@@ -838,7 +842,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         void share(const shared::Part& part) override {
-            overflow = overflow || write.parts.size() == shared::Write::max_parts;
+            // The build counts an action's; a callback's that does more stops the game.
+            if (write.parts.size() == shared::Write::max_parts)
+                throw std::runtime_error("an event changes too many shared values");
+
             write.parts.push_back(part);
         }
     };
@@ -1162,6 +1169,23 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_game.inputs(*reaction);
     }
 
+    /// Whether the class would react to a timeline event with data `data` if nothing were reserved.
+    bool reacts(std::uint8_t type, std::span<const std::uint8_t> data, std::uint32_t game_time,
+                const bayou::Reads& live) {
+        auto trial = m_state;
+        bayou::Host::Held sent;
+        auto free = context();
+        free.outgoing = {};
+        free.incoming = {};
+
+        try {
+            const auto reaction = m_game.reaction(type, data, game_time, m_values, &live);
+            return reaction && m_game.execute(trial, *reaction, free, live, sent) == Game::Outcome::Applied;
+        } catch (const std::runtime_error&) {
+            return false; // A failed poll.
+        }
+    }
+
     /**
      * Runs an event on a copy of the state and journals it. One that starts a transaction runs its request on a copy of
      * what it left and holds back the difference (step 1): it is refused without a bound neighbor or if the request
@@ -1178,7 +1202,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         if (m_game.execute(candidate, call, context(), reads, m_staged) != Game::Outcome::Applied || m_staged.overflow)
             return Result::Refused;
 
-        if (!room(m_staged.count))
+        // The transaction it starts ends in a report, which needs room too.
+        if (!room(m_staged.count + (m_staged.started ? 1 : 0)))
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);

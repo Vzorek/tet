@@ -5,6 +5,7 @@
 #include "bricks/tet/full_run.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/linking.hpp"
 #include "bricks/tet/partial/partial_run.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/replicator.hpp"
@@ -18,11 +19,14 @@
 #include <cstdio>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -71,7 +75,7 @@ class Node {
     enum class Status {
         Idle,       ///< No session is loaded.
         Waiting,    ///< A needed object is not stored yet, or the register does not list this device yet (joining).
-        Unassigned, ///< This device declares no class; the game is not needed.
+        Unassigned, ///< This device has no class in this game and waits for the organizer to link one.
         Invalid,    ///< This device cannot join with its class (`Error::Setup`); kept until the run changes.
         Failed,     ///< A hard error stopped the run, loading included; kept until the run changes.
         Loaded,     ///< Playing this device's part, or controlling the session on the root.
@@ -87,6 +91,14 @@ class Node {
 
     /// Told when a hard error stops a run, with the run and why, e.g. to keep it in the `FailureLog`; may be empty.
     std::function<void(Error, std::uint64_t run, std::string_view problem)> on_failure;
+
+    /// Told the class the organizer linked to this device, or an empty one when unlinked, to keep as the class it
+    /// declares at the next boot; may be empty.
+    std::function<void(const std::string& class_name)> on_link;
+
+    /// Told to show the organizer which device this is, for a few seconds; may be empty.
+    std::function<void()> on_blink;
+
     std::size_t _load_attempts = 0; ///< Load evaluations since boot, for diagnostics and tests.
     std::size_t _events = 0;        ///< Hardware inputs that became events since boot, for diagnostics.
 
@@ -128,7 +140,8 @@ class Node {
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
-        m_airtime.attach(m_joiner, Airtime::Priority::Requests);
+        m_airtime.attach(m_is_root ? static_cast<Airtime::Source&>(m_link_sender) : m_joiner,
+                         Airtime::Priority::Requests);
         bind(static_cast<const typename H::Events*>(nullptr));
     }
 
@@ -202,7 +215,11 @@ class Node {
      * @throws std::runtime_error If the setup or its game is not stored, or the game must be rebuilt.
      */
     std::vector<SetupProblem> check_setup(std::uint64_t setup_id) const {
-        const auto setup = decode_setup(m_library.read(setup_id));
+        return check_setup(decode_setup(m_library.read(setup_id)));
+    }
+
+    /// The same of a setup that is not stored.
+    std::vector<SetupProblem> check_setup(const Setup& setup) const {
         const auto game = m_library.newest_game(setup.game);
 
         if (!game)
@@ -243,6 +260,171 @@ class Node {
         m_device.load_session(id, run, local_ms, self);
         follow_register();
         push(local_ms);
+    }
+
+    /// Root: whether the loaded run was ever started.
+    bool started() const {
+        require_run();
+        return m_device.state().timeline.boundaries() != 0;
+    }
+
+    /// Root: the current revision of the loaded session's setup, whose devices section it goes by.
+    std::uint64_t current_setup_id() const {
+        require_run();
+        const auto session = decode_session(m_library.read(m_device.state().session));
+        const auto name = decode_setup(m_library.read(session.setup)).name;
+        return m_library.newest_setup(name).value_or(session.setup);
+    }
+
+    /// Root: the classes of the loaded game an organizer may link to a device of that type (none: of any).
+    std::vector<std::string> linkable_classes(const std::optional<std::string>& device_type) const {
+        const auto index = run_index();
+        std::vector<std::string> out;
+
+        for (const auto& type : index.classes) {
+            if (linkable(index, type.name, device_type))
+                out.push_back(type.name);
+        }
+
+        return out;
+    }
+
+    /**
+     * @brief Root: the devices it knows of, by MAC: the run's members, those waiting for a class and those the setup
+     * names (tet/docs/distribution.md#linking-by-hand).
+     * @throws std::runtime_error If no session is loaded or this device is not the root.
+     */
+    std::vector<ListedDevice> listed_devices() const {
+        using State = ListedDevice::State;
+        require_run();
+        const auto index = run_index();
+        const auto setup = decode_setup(m_library.read(current_setup_id()));
+        std::set<DeviceId> ids;
+
+        for (const auto& member : m_device.state().members)
+            ids.insert(member.id);
+
+        for (const auto& [id, heard] : m_heard) {
+            if (heard.waiting_run == m_device.state().run)
+                ids.insert(id);
+        }
+
+        for (const auto& device : setup.devices)
+            ids.insert(device.id);
+
+        std::vector<ListedDevice> out;
+
+        for (const auto id : ids) {
+            const auto [type, name, heard_ms] = known(id);
+            ListedDevice device{.id = id, .type = type, .heard_ms = heard_ms, .name = name};
+            const auto* said = setup.device(id);
+            const auto* member = m_device.state().member(id);
+            const auto heard = m_heard.find(id);
+
+            if (said) {
+                device.place = said->place;
+                device.nickname = said->nickname;
+            }
+
+            if (member) {
+                device.state = State::Joined;
+                device.class_name = index.classes.at(member->class_index).name;
+            } else if (said && said->link && !said->link->empty()) {
+                device.state = State::Linked;
+                device.class_name = *said->link;
+            } else if (heard != m_heard.end() && heard->second.waiting_run == m_device.state().run) {
+                device.state = State::Waiting;
+            }
+
+            out.push_back(std::move(device));
+        }
+
+        return out;
+    }
+
+    /**
+     * @brief Root: link a class to devices, or unlink them with an empty one: saved in a new revision of the session's
+     * setup. A device that has not joined is told and joins; one that has may change only before the first start, by a
+     * new session of the new revision, which is loaded (tet/docs/distribution.md#linking-by-hand).
+     * @return The new session's id, or 0 if the session stays.
+     * @throws std::runtime_error If the class or a device does not allow it; nothing is changed then.
+     */
+    std::uint64_t link(std::span<const DeviceId> devices, const std::string& class_name, std::uint64_t local_ms) {
+        const auto was_started = started();
+        const auto index = run_index();
+        auto setup = decode_setup(m_library.read(current_setup_id()));
+        const auto before = setup.devices;
+
+        if (!class_name.empty() && !linkable(index, class_name))
+            throw std::runtime_error("class " + class_name + " cannot be linked");
+
+        const auto listed = listed_devices();
+        bool reload = false;
+
+        for (const auto id : devices) {
+            if (id == m_mac)
+                throw std::runtime_error("the root has its own class");
+
+            const auto known = std::ranges::find(listed, id, &ListedDevice::id);
+
+            if (known == listed.end())
+                throw std::runtime_error("device " + mac_text(id) + " is not known");
+
+            const bool joined = known->state == ListedDevice::State::Joined;
+            const bool changes = joined && known->class_name != class_name;
+
+            if (changes && was_started)
+                throw std::runtime_error("device " + mac_text(id) + " plays already: the game has started");
+
+            if (!class_name.empty()) {
+                const auto row = setup.device_row(id, known->name);
+
+                for (const auto& problem : join_problems(index, m_mac, id, row ? setup.row(*row) : nullptr, known->type,
+                                                         class_name)) {
+                    // A device whose type was not heard yet checks that itself.
+                    if (problem.code != SetupProblem::Code::NoAdapter || !known->type.empty())
+                        throw std::runtime_error(problem.describe());
+                }
+            }
+
+            reload = reload || changes;
+            auto at = std::ranges::lower_bound(setup.devices, id, {}, &Setup::Device::id);
+
+            if (at == setup.devices.end() || at->id != id)
+                at = setup.devices.insert(at, Setup::Device{.id = id});
+
+            at->link = class_name;
+        }
+
+        auto saved = current_setup_id();
+
+        if (setup.devices != before) {
+            ++setup.revision;
+
+            // What would refuse the new session does so before anything is saved.
+            if (reload)
+                require_none(check_setup(setup));
+
+            saved = m_library.put(encode(setup));
+        }
+
+        if (reload)
+            return create_session(saved, local_ms);
+
+        for (const auto id : devices) {
+            if (!m_device.state().member(id))
+                tell(id, class_name);
+        }
+
+        return 0;
+    }
+
+    /// Root: devices show themselves to the organizer, those of other runs too; nothing in the game changes.
+    void blink(std::span<const DeviceId> devices) {
+        require_run();
+
+        for (const auto id : devices)
+            m_link_sender.send({.id = id, .what = LinkFrame::What::Blink});
     }
 
     /**
@@ -384,6 +566,13 @@ class Node {
         if (!bytes.empty() && bytes[0] == JoinFrame::tag) {
             if (const auto frame = JoinFrame::read(bytes))
                 join(*frame, local_ms);
+
+            return;
+        }
+
+        if (!bytes.empty() && bytes[0] == LinkFrame::tag) {
+            if (const auto frame = LinkFrame::read(bytes); frame && frame->id == m_mac)
+                linked(sender, *frame);
 
             return;
         }
@@ -652,17 +841,29 @@ class Node {
     /**
      * A device's join, by Flood every `period_ms` while it is joining and the register does not list it, at most
      * `max_tries` times. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
-     * joins, as an uplink's retries are.
+     * joins, as an uplink's retries are. A device without a class says by the same frame that it waits for one, ever
+     * less often, as nothing answers that until the organizer links it.
      */
     class Joiner final : public Airtime::Source {
       public:
         static constexpr std::uint64_t period_ms = 2000;
         static constexpr std::size_t max_tries = 30;
+        static constexpr std::uint64_t first_wait_ms = 10'000;
+        static constexpr std::uint64_t longest_wait_ms = 60'000;
 
         explicit Joiner(Node& node) : m_node(node) {}
 
         std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
             const auto& control = m_node.m_device.state();
+
+            if (m_node.status() == Status::Unassigned) {
+                if (local_ms < m_next)
+                    return std::nullopt;
+
+                m_next = local_ms + m_wait_ms;
+                m_wait_ms = std::min(2 * m_wait_ms, longest_wait_ms);
+                return frame(JoinFrame::no_class, Member::no_row, output);
+            }
 
             if (!m_node.m_joining || control.member(m_node.m_mac) || local_ms < m_next || refused())
                 return std::nullopt;
@@ -675,13 +876,7 @@ class Node {
             if (++m_tries > max_tries)
                 return std::nullopt;
 
-            const auto bytes = JoinFrame{.run = static_cast<std::uint32_t>(control.run),
-                                         .id = m_node.m_mac,
-                                         .class_index = m_member.class_index,
-                                         .row = m_member.row}
-                                   .encode();
-            std::copy(bytes.begin(), bytes.end(), output.begin());
-            return Airtime::Frame{.bytes = bytes.size(), .nearby = false};
+            return frame(m_member.class_index, m_member.row, output);
         }
 
         /// Joins as `member` from now on, as a new run's first try.
@@ -689,6 +884,12 @@ class Node {
             m_member = member;
             m_next = 0;
             m_tries = 0;
+        }
+
+        /// Waits for a class from now on.
+        void wait() {
+            m_next = 0;
+            m_wait_ms = first_wait_ms;
         }
 
         /// The last try went unanswered for a period: the root did not list this device.
@@ -701,6 +902,27 @@ class Node {
         Member m_member{};
         std::uint64_t m_next = 0;
         std::size_t m_tries = 0;
+        std::uint64_t m_wait_ms = first_wait_ms;
+
+        Airtime::Frame frame(std::uint8_t class_index, std::uint8_t row, std::span<std::uint8_t> output) const {
+            const auto bytes = JoinFrame{.run = static_cast<std::uint32_t>(m_node.m_device.state().run),
+                                         .id = m_node.m_mac,
+                                         .class_index = class_index,
+                                         .row = row,
+                                         .type = m_node.m_device_type,
+                                         .name = m_node.m_replicator.identifier()}
+                                   .encode();
+            std::copy(bytes.begin(), bytes.end(), output.begin());
+            return {.bytes = bytes.size(), .nearby = false};
+        }
+    };
+
+    /// What the root heard from a device that joined or waits.
+    struct Heard {
+        std::string type;
+        std::string name;
+        std::uint64_t at_ms = 0;
+        std::uint64_t waiting_run = 0; ///< The run it last waited in, or 0.
     };
 
     H& m_hardware;
@@ -709,7 +931,9 @@ class Node {
     bool m_is_root;
     RootType m_root_capability;
     std::string m_device_type;
-    std::string m_class_name;
+    std::string m_class_name; ///< The class it declares, or the last one linked to it.
+    /// The class the root told this device in this run, empty when unlinked: the organizer's latest word.
+    std::optional<std::string> m_linked;
     std::function<std::uint64_t()> m_random;
     RootServices m_services;
     std::uint64_t m_run_id = 0; ///< Run that m_status describes.
@@ -740,6 +964,8 @@ class Node {
     Device m_device;
     Airtime m_airtime;
     Joiner m_joiner{*this};
+    LinkSender m_link_sender;
+    std::map<DeviceId, Heard> m_heard;
     // Declared last so it is destroyed first: the run borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Run> m_run;
     FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
@@ -809,12 +1035,107 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        require_none(validate_setup(index, setup, own_row(setup), played_class(own_row(setup), m_class_name)));
+        require_none(validate_setup(index, setup, own_row(setup), own_class(setup)));
         check_environment(index, session);
     }
 
     bool can_host(const PackageIndex& index) const {
         return m_is_root && supports_root(m_root_capability, index.required_root);
+    }
+
+    /// Root: the loaded run is this device's to command.
+    void require_run() const {
+        if (!m_is_root)
+            throw std::runtime_error("only the root issues commands");
+
+        if (!m_device.state().seq || m_device.state().root != m_mac)
+            throw std::runtime_error("no session is loaded");
+    }
+
+    PackageIndex run_index() const {
+        require_run();
+        return decode_package_index(
+            m_library.package_source(decode_session(m_library.read(m_device.state().session)).game));
+    }
+
+    static std::string mac_text(DeviceId id) {
+        char text[17];
+        std::snprintf(text, sizeof(text), "%012llx", static_cast<unsigned long long>(id));
+        return text;
+    }
+
+    /// Root: a device's type, persistent name and when it was heard, from its joins, else from its advertisements.
+    std::tuple<std::string, std::string, std::optional<std::uint64_t>> known(DeviceId id) const {
+        if (const auto heard = m_heard.find(id); heard != m_heard.end())
+            return {heard->second.type, heard->second.name, heard->second.at_ms};
+
+        if (const auto peer = m_replicator._peers.find(id); peer != m_replicator._peers.end())
+            return {peer->second.device_type, peer->second.identifier, peer->second.heard_ms};
+
+        return {};
+    }
+
+    /// Root: tells a device its class, or that it has none any more.
+    void tell(DeviceId id, const std::string& class_name) {
+        m_link_sender.send({.run = static_cast<std::uint32_t>(m_device.state().run),
+                            .id = id,
+                            .what = class_name.empty() ? LinkFrame::What::Unlink : LinkFrame::What::Link,
+                            .class_name = class_name});
+    }
+
+    /// A device: the root's word for it. A class counts while the run does not list the device.
+    void linked(std::uint64_t sender, const LinkFrame& frame) {
+        if (frame.what == LinkFrame::What::Blink) {
+            if (on_blink)
+                on_blink();
+
+            return;
+        }
+
+        const auto& control = m_device.state();
+
+        if (m_is_root || !control.seq || frame.run != control.run || sender != control.root || control.member(m_mac))
+            return;
+
+        load();
+
+        if (m_linked == frame.class_name)
+            return;
+
+        m_linked = frame.class_name;
+        keep_class(frame.class_name);
+
+        // Its class is settled anew, also after one it could not join with.
+        stop_joining();
+        m_attempted.reset();
+
+        if (m_error == Error::Setup)
+            m_error.reset();
+
+        if (!m_error)
+            settle(Status::Waiting, "");
+    }
+
+    /// The class linked to this device is its own from now on, also after a reboot.
+    void keep_class(const std::string& class_name) {
+        if (m_class_name == class_name)
+            return;
+
+        m_class_name = class_name;
+
+        if (on_link)
+            on_link(class_name);
+    }
+
+    /// The class this device plays by this setup: the one the root told it in this run, else the one the setup links
+    /// to it, else its row's, else its own. The root's is never linked.
+    std::string own_class(const Setup& setup) const {
+        const auto* said = m_is_root ? nullptr : setup.device(m_mac);
+
+        if (m_linked)
+            return *m_linked;
+
+        return said && said->link ? *said->link : played_class(own_row(setup), m_class_name);
     }
 
     /// Binds each of the hardware's events, so that it reaches the device adapter by its name.
@@ -887,7 +1208,7 @@ class Node {
     /// The setup's problems for this root, its own class's included.
     std::vector<SetupProblem> root_problems(const PackageIndex& index, const Setup& setup) const {
         const auto* row = own_row(setup);
-        const auto& played = played_class(row, m_class_name);
+        const auto played = own_class(setup);
         auto out = validate_setup(index, setup, row, played);
 
         if (!played.empty())
@@ -976,6 +1297,8 @@ class Node {
         unload();
         m_run_id = run;
         m_attempted.reset();
+        m_linked.reset();
+        m_link_sender.clear();
         m_status = Status::Waiting;
         m_problem.clear();
         m_error.reset();
@@ -1027,22 +1350,20 @@ class Node {
         return index ? setup.row(*index) : nullptr;
     }
 
-    /// This device's membership with the class it plays: its row's, else the one it declares.
+    /// This device's membership with the class it plays (`own_class`).
     Member own_member(const PackageIndex& index, const Setup& setup) const {
         const auto row = setup.device_row(m_mac, m_replicator.identifier());
-        const auto& played = played_class(row ? setup.row(*row) : nullptr, m_class_name);
         return {.id = m_mac,
-                .class_index = static_cast<std::uint8_t>(*index.find_class(played)),
+                .class_index = static_cast<std::uint8_t>(*index.find_class(own_class(setup))),
                 .row = row.value_or(Member::no_row)};
     }
 
     /// Why this device cannot join with its class, or empty. Whole-setup problems are the root's to report.
     std::string own_problems(const PackageIndex& index, const Setup& setup, std::uint64_t root) const {
         std::string out;
-        const auto* row = own_row(setup);
 
         for (const auto& problem :
-             join_problems(index, root, m_mac, row, m_device_type, played_class(row, m_class_name))) {
+             join_problems(index, root, m_mac, own_row(setup), m_device_type, own_class(setup))) {
             out += out.empty() ? "" : "; ";
             out += problem.text;
         }
@@ -1052,20 +1373,20 @@ class Node {
 
     /// Root: its own membership, once its class passes the checks every device runs on itself; none without a class.
     std::optional<Member> self_member(const PackageIndex& index, const Setup& setup) const {
-        const auto* row = own_row(setup);
-        const auto& played = played_class(row, m_class_name);
+        const auto played = own_class(setup);
 
         if (played.empty())
             return std::nullopt;
 
-        require_none(join_problems(index, m_mac, m_mac, row, m_device_type, played));
+        require_none(join_problems(index, m_mac, m_mac, own_row(setup), m_device_type, played));
         return own_member(index, setup);
     }
 
     /**
      * Root: lists a device whose join names this run, a class another device may play: a resident class, not the
      * singleton, and a row of the setup or none. Devices are trusted to have checked the rest themselves. A refused
-     * device is not listed and gives up after `Joiner::max_tries`. The members' push is the device's acknowledgement,
+     * device is not listed and gives up after `Joiner::max_tries`. One whose class is not the one the organizer linked
+     * to it, or that waits for one, is told its class instead. The members' push is the device's acknowledgement,
      * pushed again to a listed device.
      */
     void join(const JoinFrame& frame, std::uint64_t local_ms) {
@@ -1074,9 +1395,28 @@ class Node {
         if (!m_is_root || control.seq == 0 || control.root != m_mac || frame.run != control.run)
             return;
 
+        if (m_heard.size() < MembersPacket::max_members || m_heard.contains(frame.id)) {
+            const auto waits = frame.class_index == JoinFrame::no_class ? control.run : 0;
+            m_heard[frame.id] = {.type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_run = waits};
+        }
+
         const auto session = decode_session(m_library.read(control.session));
         const auto index = decode_package_index(m_library.package_source(session.game));
         const auto setup = decode_setup(m_library.read(session.setup));
+
+        if (!control.member(frame.id)) {
+            const auto current = decode_setup(m_library.read(current_setup_id()));
+            const auto* said = current.device(frame.id);
+            const auto* link = said && said->link ? &*said->link : nullptr;
+            const auto its_class =
+                frame.class_index < index.classes.size() ? index.classes[frame.class_index].name : std::string{};
+
+            if (link && *link != its_class) {
+                tell(frame.id, *link);
+                return;
+            }
+        }
+
         const auto row = frame.row == Member::no_row || frame.row < setup.rows.size();
 
         if (frame.class_index >= index.classes.size() || index.classes[frame.class_index].guest ||
@@ -1087,7 +1427,15 @@ class Node {
             push(local_ms);
     }
 
-    /// Session, then setup, then game: a device that declares no class stops before it needs the game.
+    /// A device without a class in this game waits for the organizer to link one, and meanwhile relays and passes
+    /// publications on for the others in a full-root session.
+    void wait_for_class(const Register& control, const Session& session, const Setup& setup) {
+        open_run(control, session, setup, nullptr);
+        m_joiner.wait();
+        settle(Status::Unassigned, "unassigned");
+    }
+
+    /// Session, then setup, then game: a device that has no class stops before it needs the game.
     void attempt(const Register& control) {
         if (!available(control.session, "session"))
             return;
@@ -1103,11 +1451,17 @@ class Node {
         const auto setup = decode_setup(m_library.read(session.setup));
         const bool listed = control.member(m_mac) != nullptr;
 
-        // A resident without a part still relays and passes publications on for the others in a full-root session.
-        if (!m_is_root && !listed && played_class(own_row(setup), m_class_name).empty()) {
-            open_run(control, session, setup, nullptr);
-            settle(Status::Unassigned, "unassigned");
-            return;
+        if (!m_is_root && !listed) {
+            const auto* said = setup.device(m_mac);
+
+            // The setup wins over what the device kept of an earlier link.
+            if (!m_linked && said && said->link)
+                keep_class(*said->link);
+
+            if (own_class(setup).empty()) {
+                wait_for_class(control, session, setup);
+                return;
+            }
         }
 
         if (!available(session.game, "game"))
@@ -1135,6 +1489,12 @@ class Node {
         // Until the register lists it, a device checks its own class, asks to join and routes for the others
         // meanwhile. Once listed, it plays the class it is listed with, whatever it declares now.
         if (!m_is_root && !listed) {
+            // A class of another game is none here.
+            if (!index.find_class(own_class(setup))) {
+                wait_for_class(control, session, setup);
+                return;
+            }
+
             if (const auto problem = own_problems(index, setup, session.root); !problem.empty()) {
                 fail(Error::Setup, problem);
                 return;

@@ -1400,13 +1400,14 @@ class JsGame final {
         if (!handle(*action, 1) || !m_valid)
             return Outcome::Failed;
 
-        // A field keeps the units and the room its open transactions reserve.
+        // A field the action changed keeps the units and the room its open transactions reserve; one that a correction
+        // left short of them fails nothing else.
         for (std::size_t i = 0; i < m_field_count; ++i) {
             const auto& bounds = m_fields[i].field.bounds;
-            const auto at = value(candidate, i);
+            const auto was = value(state, i), at = value(candidate, i);
 
-            if (!detail::within_setup_bounds(at, bounds) || at - bounds.min < outgoing(i) ||
-                bounds.max - at < incoming(i))
+            if (!detail::within_setup_bounds(at, bounds) || (at < was && at - bounds.min < outgoing(i)) ||
+                (at > was && bounds.max - at < incoming(i)))
                 return Outcome::Failed;
         }
 
@@ -2202,7 +2203,7 @@ class JsGame final {
                                                                   double count) {
             registration(Phase::Logic);
             auto* side = last_transaction(word(type), word(role));
-            if (!side || side->leg_count == 0 || side->data_count == side->data.size() || word(count) != 1 ||
+            if (!side || side->data_count == side->data.size() || word(count) != 1 ||
                 word(min) > word(max))
                 throw std::runtime_error("invalid transaction data");
 

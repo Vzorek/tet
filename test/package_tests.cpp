@@ -390,6 +390,27 @@ void library_ranges() {
     require(library.newest_game("golden") == newer, "the newest revision, by header only");
 }
 
+/// Every link by hand makes a revision of the setup: many times more of them than fit.
+void setup_revisions_never_fill_the_library() {
+    esp_partition_t first(8 * 4096), second(8 * 4096);
+    Library library(&first, &second);
+    const auto game = library.put(test::encode_package(golden_spec()));
+
+    Setup setup{.name = "s", .revision = 1, .game = "golden", .devices = {{.id = 1, .link = "player"}}};
+    const auto played = library.put(encode(setup));
+    const auto session = library.put(encode(Session{.nonce = 1, .game = game, .setup = played, .root = 1}));
+    const auto other = library.put(encode(Setup{.name = "other", .revision = 1, .game = "golden"}));
+    std::uint64_t newest = 0;
+
+    for (setup.revision = 2; setup.revision < 1000; ++setup.revision)
+        newest = library.put(encode(setup));
+
+    require(library.newest_setup("s") == newest, "the newest revision is kept");
+    require(library.contains(game) && library.contains(session) && library.contains(played),
+            "and what a session uses, and the game");
+    require(library.contains(other), "and another setup's only revision");
+}
+
 void setups_and_sessions() {
     const Setup setup{
         .name = "evening",
@@ -601,6 +622,7 @@ int main(int argc, char** argv) {
     malformed_packages();
     index_read_cost();
     library_ranges();
+    setup_revisions_never_fill_the_library();
     setups_and_sessions();
     setup_validation();
     environment_start_values();

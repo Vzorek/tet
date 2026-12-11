@@ -45,6 +45,8 @@ export const trader = deviceClass({
     tip: local.number({ min: 1, max: 5 }, 3),
     refused: local.number({ min: 0, max: 99 }, 0),
     wealth: neighborhood.number({ min: 0, max: 20 }, 10),
+    zbid: local.number({ min: 1, max: 9 }, 3),
+    zwho: local.device(),
   },
 });
 trader.on("earn", [trader.state.coins.add(1), trader.state.gold.add(1), trader.state.earned.add(1)])
@@ -97,6 +99,19 @@ trader.on("coax", transaction({ onPart: "loss" })
 trader.on("mix", transaction({ onPart: "loss" })
   .move(stall.state.gems, trader.state.gems, 1)
   .request(trader.state.goods.add(5)).response(open, stall.state.goods.subtract(5))).precondition(counter);
+// No move, and a value the response reads, which another step of the rule changes: both halves read what it left.
+trader.on("zbid", [trader.state.zbid.set(1), transaction({ onPart: "loss" })
+  .request(trader.state.coins.subtract(trader.state.zbid)).response(open, stall.state.coins.add(trader.state.zbid))]).precondition(counter);
+// A fine that only fits once the units of the refused request are free again.
+trader.on("zfine", transaction({ onPart: "loss" }).request(trader.state.coins.subtract(10)).response(stall.state.open.atMost(0), [])
+  .error(trader.state.coins.subtract(10))).precondition(counter);
+// What cannot be held back, which the build does not see in a callback: it stops the game.
+trader.on("zhalt", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.zwho = 1; })))
+  .precondition(counter);
+// A round begins again, also for a trader that holds coins back.
+export const round = hub.timelineEvent("round", {});
+hub.on("again", round.send({}));
+trader.on(round, trader.state.coins.set(0));
 
 export default definePackage({ classes: [hub, stall, trader], root: "partial",
   neighborhood: {

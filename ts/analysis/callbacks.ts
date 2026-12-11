@@ -5,7 +5,7 @@ import { es5Violations, lower } from "./adapter-core.js";
 import { declarationOf, functionStart, inside, isTopLevel, isType, isValueReference, literal, statementOf } from "./closures.js";
 import { decodeMappings, unwrap, type Bundler } from "./definition.js";
 import { callbackCode, wrapCallback } from "./device-class.js";
-import { callbackPartNames, sharedOperations, type Callback, type GameModel } from "./game-model.js";
+import { callbackPartNames, type Callback, type GameModel } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
 // JS callbacks (tet/docs/callback-handlers.md): each is bundled with the project code it uses, checked for what would
@@ -51,7 +51,7 @@ export async function bundleCallbacks(games: readonly GameModel[], program: ts.P
     warnings.push(diagnosticAt(first, `Class ${game.classInfo?.name ?? "game"}'s JS callbacks (${nodes.size}) are not verified: the ` +
       "checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its " +
       "event is never stable.", ts.DiagnosticCategory.Warning));
-    const result = await bundleClass(game.callbacks, program, authoringFiles, build, apiNames(games, game));
+    const result = await bundleClass(game.callbacks, program, authoringFiles, build, callback => apiNames(games, game, callback));
     game.callbackCode = result.code;
     // Two classes may use one function.
     for (const { node, message } of result.problems) {
@@ -111,13 +111,14 @@ interface Part { file: ts.SourceFile; text: string; pieces: { at: number; end: n
 /** What the members of a callback's `api` hold in class `game`, by their type in `authoring.d.ts`: a label, and the names. */
 type ApiNames = ReadonlyMap<string, { label: string; names: ReadonlySet<string> }>;
 
-function apiNames(games: readonly GameModel[], game: GameModel): ApiNames {
+/** The `callback`'s own effects say which shared values it may change: none in a transaction's halves, a reaction or a guest. */
+function apiNames(games: readonly GameModel[], game: GameModel, callback: Callback): ApiNames {
   const shared = (...kinds: string[]) => game.targets.filter(item => item.scope === "environment" && kinds.includes(item.kind)).map(item => item.name);
   // The root class pushes timeline events, and every other sends requests.
   const root = game.callbacks?.some(item => item.root);
-  const values = (operation: string) => games.flatMap(item => item.package?.shared ?? [])
-    .filter(({ kind }) => (sharedOperations[kind] as readonly string[]).includes(operation)).map(item => item.name);
+  const values = (operation: string) => (callback.effects ?? []).filter(item => item.kind === operation).map(item => item.name);
   const names: [string, string, string[]][] = [
+    ["", "", games.flatMap(item => item.package?.shared ?? []).map(item => item.name)],
     ["ApiSend", root ? "timeline event" : "request",
       games.flatMap(item => (root ? item.package?.timelineEvents : item.requests)?.map(sent => sent.name) ?? [])],
     ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
@@ -134,7 +135,7 @@ function apiNames(games: readonly GameModel[], game: GameModel): ApiNames {
 
 /** Bundles a class's callbacks as one script, so that they share what they use, and gives each its `slot`. */
 async function bundleClass(callbacks: readonly Callback[], program: ts.Program, authoringFiles: readonly string[], build: Bundler,
-  api: ApiNames): Promise<{ code?: string; problems: Problem[] }> {
+  api: (callback: Callback) => ApiNames): Promise<{ code?: string; problems: Problem[] }> {
   const authoring = new Set(authoringFiles.map(path => resolve(path)));
   const sources = new Map(program.getSourceFiles()
     .filter(source => !source.isDeclarationFile && !program.isSourceFileFromExternalLibrary(source))
@@ -155,10 +156,11 @@ async function bundleClass(callbacks: readonly Callback[], program: ts.Program, 
       const key = JSON.stringify([ids.get(callback.node), ...values]);
       const known = registered.get(key);
       callback.slot = known?.slot ?? slot;
+      // One function in two places may do in one what it may not in the other.
+      const sorted = sortNames(callback, values, program, authoring, api(callback));
+      problems.push(...sorted.problems);
       if (known) continue;
       registered.set(key, { callback, values, slot: slot++ });
-      const sorted = sortNames(callback, values, program, authoring, api);
-      problems.push(...sorted.problems);
       for (const declaration of sorted.declarations) declarations.add(declaration);
       for (const [declaration, constant] of sorted.constants) constants.set(declaration, constant);
     }
@@ -309,8 +311,13 @@ function sortNames(callback: Callback, values: ReadonlyMap<string, string | unde
     const named = ts.isPropertyAccessExpression(node) ? node.name
       : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression : undefined;
     if (named) {
-      const type = checker.getTypeAtLocation((node as ts.AccessExpression).expression).symbol;
-      const known = type?.declarations?.some(item => authoring.has(resolve(item.getSourceFile().fileName))) ? api.get(type.name) : undefined;
+      const owner = (node as ts.AccessExpression).expression;
+      const type = checker.getTypeAtLocation(owner);
+      // In a transaction's halves the api is untyped: its member tells by its own name, of a shared value's name.
+      const member = type.flags & ts.TypeFlags.Any && ts.isPropertyAccessExpression(owner) && ts.isIdentifier(owner.expression) &&
+        owner.expression.text === "api" && api.get("")!.names.has(named.text) ? owner.name.text : undefined;
+      const known = member ? api.get(`Api${member[0].toUpperCase()}${member.slice(1)}`)
+        : type.symbol?.declarations?.some(item => authoring.has(resolve(item.getSourceFile().fileName))) ? api.get(type.symbol.name) : undefined;
       if (known && !known.names.has(named.text)) {
         problems.push({ node: named, message: `No ${known.label} "${named.text}"${known.names.size ? `: there is ${[...known.names].join(", ")}` : ""}.` });
       }

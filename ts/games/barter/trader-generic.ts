@@ -20,6 +20,9 @@ defineAdapter<typeof trader>(game => ({
     clip: () => game.events.clip(),
     coax: () => game.events.coax(),
     mix: () => game.events.mix(),
+    zbid: () => game.events.zbid(),
+    zfine: () => game.events.zfine(),
+    zhalt: () => game.events.zhalt(),
   },
   render() {
     return `coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +

@@ -34,6 +34,8 @@ int main() {
     require(status_center(native, game) == "Loading");
     native.phase = Phase::Unassigned;
     require(status_center(native, game) == "Unassigned");
+    native.blink = true;
+    require(status_center(native, game) == "<<<<  >>>>"); // The organizer looks for it.
     require(mm_ss(0) == "00:00");
     require(mm_ss(UINT32_MAX) == "71582788:15");
 

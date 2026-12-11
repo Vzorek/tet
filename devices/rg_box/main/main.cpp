@@ -5,6 +5,7 @@
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/console_library.hpp"
+#include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
@@ -297,6 +298,10 @@ using BoxHardware = bricks::tet::rg_box::BoxHardware;
 
 using Node = bricks::tet::Node<BoxHardware>;
 
+/// How long a blink shows in the status bar, after the last one asked for.
+constexpr std::uint64_t blink_ms = 5000;
+std::uint64_t blinking_until = 0;
+
 // The device shell reads runtime state directly; game renderers cannot forge it.
 void update_shell(BoxHardware& hardware, Node& node, bool is_root) {
     using namespace bricks::tet::rg_box;
@@ -318,6 +323,7 @@ void update_shell(BoxHardware& hardware, Node& node, bool is_root) {
     }();
     hardware.update_shell({.identity = hardware.identifier().empty() ? identity : hardware.identifier(), .firmware = esp_app_get_description()->version,
         .phase = phase,
+        .blink = now < blinking_until && now / 250 % 2 == 0,
         .online = root_online(is_root, node.device().state().root, node.replicator()._peers, now),
         .game_seconds = node.device().game_time(now) / 1000}, now);
 }
@@ -447,6 +453,11 @@ class Console {
 
         if (auto query = bricks::tet::views_query(m_node.partial(), device_mac(), m_line, now_ms())) {
             printf("%s\n", query->c_str());
+            return;
+        }
+
+        if (auto reply = bricks::tet::linking_command(m_node, m_line, now_ms())) {
+            printf("%s\n", reply->c_str());
             return;
         }
 
@@ -619,6 +630,8 @@ class Console {
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };
+    node.on_link = [](const std::string& class_name) { store_class(class_name); };
+    node.on_blink = [] { blinking_until = now_ms() + blink_ms; };
     router.register_callback([&](Packet packet) {
         ++stats.received;
         // The signal strength reaches the node only for a frame heard straight from its sender (Flood).
