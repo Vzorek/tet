@@ -1,8 +1,8 @@
 import { defineAdapter } from "../authoring.js";
-import type { boss } from "./game.js";
+import type { game } from "./game.js";
 
 // Device type "generic": the organizer's, which shows the boss and revives it.
-defineAdapter<typeof boss>(game => ({
+defineAdapter<typeof game>(game => ({
   on: { revive: () => game.events.revive() },
   render: () => `boss=${game.global.hp.get()}`,
 }));

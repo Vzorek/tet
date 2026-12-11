@@ -150,13 +150,14 @@ A _resident_ with no _device class_: it only relays.
 
 **Game definition**:
 The abstract definition of a game, independent of any _devices_: its _device
-classes_, their _device adapters_ and its _environmental state_.
+classes_, their _device adapters_, its _values_ and its own rules.
 
 **Game**:
 Short for _game definition_.
 
 **Device class**:
 A role in a _game_, such as `truck` or `box`, with its own _device state_ and events.
+The game's own rules are a class too, `game`, which the _root_ plays.
 _Avoid_: class (alone), role
 
 **Callback**:
@@ -173,20 +174,16 @@ one writer, the device itself; other devices only read them, and a change across
 devices is a _transaction_.
 _Avoid_: in-game state, shared state, shared field
 
-**Environmental state**:
-State of a _game_ with a _partial root_ that is no single _device_'s own: values several
-devices contribute to. Each writes its own component, and the components merge
-monotonically, so they never conflict.
-_Avoid_: shared state
-
-**Shared value**:
-A value of a _game_ with a _full root_ that every _device_ can change and all read. Its
-type says how changes combine: added up, the latest, or both. The _root_ orders the
-changes by when they happened ([shared values](docs/state.md#shared-values)).
-_Avoid_: shared state, global variable
+**Value of the game**:
+A value every _device_ can change and all read; the _game_ has one of each, as against
+_device state_. Its type says how changes combine: added up, the latest, or both. A
+_full root_ orders the changes by when they happened; with a _partial root_ the values
+only grow, so the changes never conflict
+([values of the game](docs/state.md#values-of-the-game)).
+_Avoid_: shared value, shared state, environmental state, global variable
 
 **Conflict**:
-An event whose tests of _shared values_ turn out not to have held, once the _root_ knows
+An event whose tests of the _values of the game_ turn out not to have held, once the _root_ knows
 everything that happened before. Its merge takes its place, or the _organizer_ decides.
 
 **Setup**:
@@ -223,13 +220,12 @@ _Avoid_: notification request
 
 **Root**:
 The one _device_ of a _run_ that referees it: it controls the run and keeps what the
-_game_ must agree on. It implements an implicit root _device class_. _Partial root_ and
+_game_ must agree on. It plays the _device class_ `game`. _Partial root_ and
 _full root_ are its two kinds.
 
 **Partial root**:
 A _root_ that answers _timeline event requests_; devices otherwise act alone. It
-keeps only its own _device state_, which it publishes, and the _environmental state_ every
-device joins, and no view of other devices.
+keeps only its own _device state_ and the _values of the game_, and no view of other devices.
 Say "a game with a partial root".
 _Avoid_: mini root, mini game
 

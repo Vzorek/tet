@@ -145,10 +145,10 @@ export function exampleProject(): Project {
         null,
         2,
       ),
-      "game.ts": `import { definePackage, deviceClass, number } from "./authoring.js";
+      "game.ts": `import { defineGame, definePackage, deviceClass, number } from "./authoring.js";
 
-// The organizer's device.
-export const base = deviceClass({ name: "base", singleton: true, state: {} });
+// What the whole game shares; its adapter is the organizer's screen.
+export const game = defineGame({});
 
 export const player = deviceClass({
   name: "player",
@@ -158,17 +158,17 @@ player.on("discover", player.state.local.discoveries.add(1)).precondition(player
 
 export default definePackage({
   root: "full",
-  classes: [base, player],
+  classes: [player],
   adapters: {
-    base: { generic: "./base-generic.ts" },
+    game: { generic: "./game-generic.ts" },
     player: { generic: "./player-generic.ts" },
   },
 });
 `,
-      "base-generic.ts": `import { defineAdapter } from "./authoring.js";
-import type { base } from "./game.js";
+      "game-generic.ts": `import { defineAdapter } from "./authoring.js";
+import type { game } from "./game.js";
 
-defineAdapter<typeof base>(() => ({
+defineAdapter<typeof game>(() => ({
   on: {},
   render: paused => (paused ? "Paused" : "Playing"),
 }));
@@ -208,7 +208,7 @@ defineAdapter<typeof player>(game => ({
           range: 35,
           deliveryDelayMs: 2,
           devices: [
-            { name: "Root", className: "base", x: 10, y: 10 },
+            { name: "Root", className: "game", x: 10, y: 10 },
             { name: "Red player", className: "player", player: "explorer", x: 15, y: 10 },
             { name: "Blue player", className: "player", player: "explorer", x: 25, y: 25 },
           ],

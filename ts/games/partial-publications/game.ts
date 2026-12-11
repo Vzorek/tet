@@ -1,14 +1,13 @@
-import { definePackage, deviceClass, setup, event, all, Flag, GCounter, number } from "../authoring.js";
+import { definePackage, deviceClass, setup, all, Flag, number, Sum, defineGame } from "../authoring.js";
 
 // `publications` ported to a game with a partial root (docs/rules.md, step 9). Games with a partial root have no global scope, so the
-// player class's global `score` becomes a neighborhood field and its global `trophies` an LVar on the root class; the
-// root's environment `alarms` (its start value drawn by the session) and `siren` stay LVars.
-const root = deviceClass({
-  name: "root", singleton: true,
-  state: { environment: {
-    alarms: GCounter(setup.random.u32(1, 1000)),
+// player class's global `score` becomes a neighborhood field and its global `trophies` a value of the game, as
+// `alarms` (its start value drawn by the session) and `siren` are.
+export const game = defineGame({
+  state: { global: {
+    alarms: Sum(setup.random.u32(1, 1000)),
     siren: Flag(),
-    trophies: GCounter(),
+    trophies: Sum(),
   } },
 });
 
@@ -26,9 +25,9 @@ player.on("score", player.state.neighborhood.score.add(1)).precondition(player.s
 // (docs/rules.md): a field nobody reads is advertised nowhere.
 const near = player.input("echo", { beacon: player.far.max(player.state.neighborhood.beacon), score: player.far.max(player.state.neighborhood.score) });
 player.on(near, player.state.neighborhood.score.add(1)).precondition(all(near.beacon.atLeast(1), player.state.neighborhood.score.atMost(999)));
-player.on("trophy", root.state.environment.trophies.add(1));
-player.on("alarm", root.state.environment.alarms.add(1));
-player.on("siren", root.state.environment.siren.raise());
+player.on("trophy", game.state.global.trophies.add(1));
+player.on("alarm", game.state.global.alarms.add(1));
+player.on("siren", game.state.global.siren.raise());
 
-export default definePackage({ classes: [root, player], root: "partial",
+export default definePackage({ classes: [player], root: "partial",
   adapters: { player: { generic: "./player-generic.ts" } } });

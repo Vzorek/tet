@@ -674,7 +674,7 @@ std::string Engine::inspect_package(const std::vector<std::uint8_t>& package) {
             out << ',';
 
         const auto& type = index.classes[i];
-        out << "{\"name\":" << quote(type.name) << ",\"singleton\":" << (type.singleton ? "true" : "false")
+        out << "{\"name\":" << quote(type.name) << ",\"root\":" << (type.root ? "true" : "false")
             << ",\"guest\":" << (type.guest ? "true" : "false") << ",\"requiredKeys\":[";
         for (std::size_t k = 0; k < type.required.size(); ++k) {
             if (k)

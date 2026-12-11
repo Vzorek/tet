@@ -1192,7 +1192,7 @@ class Node {
         if (!can_host(index))
             throw std::runtime_error("game requires a full root");
 
-        require_none(validate_setup(index, setup, own_row(setup), own_class(setup)));
+        require_none(validate_setup(index, setup));
         check_environment(index, session);
     }
 
@@ -1261,7 +1261,7 @@ class Node {
                                          .setup = setup_id,
                                          .root = m_mac,
                                          .root_type = m_root_capability,
-                                         .environment = resolve_environment(index, own_row(setup), nonce)}));
+                                         .environment = resolve_environment(index, setup, nonce)}));
         load_session(id, local_ms);
         return id;
     }
@@ -1354,6 +1354,12 @@ class Node {
             m_class_name = on_link ? on_link(class_name) : class_name;
     }
 
+    /// The class this device plays in this game: the root plays the game itself.
+    std::string own_class(const PackageIndex& index, const Setup& setup) const {
+        const auto game = std::ranges::find(index.classes, true, &PackageIndex::Class::root);
+        return m_is_root && game != index.classes.end() ? game->name : own_class(setup);
+    }
+
     /// The class this device plays by this setup: the one the root told it in this run, else the one the setup links
     /// to it, else its row's, else its own. The root's is never linked.
     std::string own_class(const Setup& setup) const {
@@ -1434,12 +1440,12 @@ class Node {
 
     /// The setup's problems for this root, its own class's included.
     std::vector<SetupProblem> root_problems(const PackageIndex& index, const Setup& setup) const {
-        const auto* row = own_row(setup);
-        const auto played = own_class(setup);
-        auto out = validate_setup(index, setup, row, played);
+        const auto played = own_class(index, setup);
+        auto out = validate_setup(index, setup);
 
         if (!played.empty())
-            std::ranges::move(join_problems(index, m_mac, m_mac, row, m_device_type, played), std::back_inserter(out));
+            std::ranges::move(join_problems(index, m_mac, m_mac, own_row(setup), m_device_type, played),
+                              std::back_inserter(out));
 
         return out;
     }
@@ -1595,7 +1601,7 @@ class Node {
     Member own_member(const PackageIndex& index, const Setup& setup) const {
         const auto row = setup.device_row(m_mac, m_replicator.identifier());
         return {.id = m_mac,
-                .class_index = static_cast<std::uint8_t>(*index.find_class(own_class(setup))),
+                .class_index = static_cast<std::uint8_t>(*index.find_class(own_class(index, setup))),
                 .row = row.value_or(Member::no_row)};
     }
 
@@ -1604,7 +1610,7 @@ class Node {
         std::string out;
 
         for (const auto& problem :
-             join_problems(index, root, m_mac, own_row(setup), m_device_type, own_class(setup))) {
+             join_problems(index, root, m_mac, own_row(setup), m_device_type, own_class(index, setup))) {
             out += out.empty() ? "" : "; ";
             out += problem.text;
         }
@@ -1614,7 +1620,7 @@ class Node {
 
     /// Root: its own membership, once its class passes the checks every device runs on itself; none without a class.
     std::optional<Member> self_member(const PackageIndex& index, const Setup& setup) const {
-        const auto played = own_class(setup);
+        const auto played = own_class(index, setup);
 
         if (played.empty())
             return std::nullopt;
@@ -1624,8 +1630,8 @@ class Node {
     }
 
     /**
-     * Root: lists a device whose join names this run, a class another device may play: a resident class, not the
-     * singleton, and a row of the setup or none. Devices are trusted to have checked the rest themselves. A refused
+     * Root: lists a device whose join names this run, a class another device may play: a resident class, not
+     * the game, and a row of the setup or none. Devices are trusted to have checked the rest themselves. A refused
      * device is not listed. One whose class is not the one the organizer linked
      * to it, or that waits for one, is told its class instead. The members' push is the device's acknowledgement,
      * pushed again to a listed device.
@@ -1658,7 +1664,7 @@ class Node {
         const auto row = frame.row == Member::no_row || frame.row < setup.rows.size();
 
         if (frame.class_index >= index.classes.size() || index.classes[frame.class_index].guest ||
-            index.classes[frame.class_index].singleton || !row)
+            index.classes[frame.class_index].root || !row)
             return;
 
         if (m_device.join({.id = frame.id, .class_index = frame.class_index, .row = frame.row}, local_ms))
@@ -1729,7 +1735,7 @@ class Node {
         // meanwhile. Once listed, it plays the class it is listed with, whatever it declares now.
         if (!m_is_root && !listed) {
             // A class of another game is none here.
-            if (!index.find_class(own_class(setup))) {
+            if (!index.find_class(own_class(index, setup))) {
                 wait_for_class(control, session, setup);
                 return;
             }

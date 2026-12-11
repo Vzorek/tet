@@ -25,7 +25,7 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const header = `import { deviceClass, setup, event, all, sequence, guards, seconds, definePackage, GCounter, number } from AUTHORING;
+const header = `import { deviceClass, setup, event, all, sequence, guards, seconds, definePackage, Sum, number } from AUTHORING;
 const player = deviceClass({ name: "player", state: { local: { rings: number({ min: 0, max: 9 }, 0) } } });
 const ring = player.state.local.rings.add(1);
 `;
@@ -38,7 +38,7 @@ async function buildErrors(body: string, options: Parameters<typeof buildGame>[2
 
 /** A class with a due-time field (code 2) and a scheduled `ring` that the `arm` event schedules. */
 function scheduled(predicates: GameModel["predicates"], operations: Operation[]): GameModel {
-  return { classInfo: { name: "player", code: 1, singleton: false },
+  return { classInfo: { name: "player", code: 1, root: false },
     fields: [{ name: "rings", section: "state", value: 0, min: 0, max: 9 },
       { name: "ring__due", section: "state", value: 0, min: 0, max: 0xffff_ffff }],
     targets: [], predicates, operations };
@@ -198,8 +198,8 @@ test("a pausable package records each event's creation time, refuses stable even
   assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
   // The counter is global, so the game has a full root.
-  const counted = `import { deviceClass, definePackage, GCounter, number } from AUTHORING;
-const player = deviceClass({ name: "player", state: { local: { seen: GCounter() }, global: { n: number({ min: 0, max: 9 }, 0) } } });
+  const counted = `import { deviceClass, definePackage, Sum, number } from AUTHORING;
+const player = deviceClass({ name: "player", state: { local: { seen: Sum() }, global: { n: number({ min: 0, max: 9 }, 0) } } });
 player.on("add", player.state.global.n.add(1)).precondition(player.state.global.n.atLeast(0));
 `;
   const stable = `${counted}player.on("see", player.state.local.seen.add(1));

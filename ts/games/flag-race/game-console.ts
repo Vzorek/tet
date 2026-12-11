@@ -1,8 +1,8 @@
 import { defineAdapter } from "../authoring.js";
-import type { referee } from "./game.js";
+import type { game } from "./game.js";
 
 // The root's console: the organizer's `tap` awards red, `light` awards blue. The output is JSON for bench scripts.
-defineAdapter<typeof referee>(game => ({
+defineAdapter<typeof game>(game => ({
   on: {
     tap: () => game.events.award(0),
     light: () => game.events.award(1),

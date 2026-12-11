@@ -83,7 +83,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == Root ? "referee" : "player", Router::max_payload_size, index == Root, [this] { return random(); },
+            mac(index), "generic", index == Root ? "game" : "player", Router::max_payload_size, index == Root, [this] { return random(); },
             tet::RootType::Full, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");

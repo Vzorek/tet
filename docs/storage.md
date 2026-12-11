@@ -36,7 +36,7 @@ It names its game, not one version of it. The newest revision of a name counts.
 
 ```
 'N'  u64 random  u64 game  u64 setup  u64 root  u8 full root
-u8 values × { u32 code, u32 value }    the environment's values at the start
+u8 values × { u32 code, u32 value }    the game's values at the start
 ```
 
 ### Game
@@ -73,7 +73,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`L`**: a timeline event and what it did.
 - **`R`**: a request, or the end of a transaction. **`H`**: a promise to give something in one.
 - **`V`**: what a card did here.
-- **`W`**: a change of a shared value. **`A`**: the root's last answer.
+- **`W`**: a change of a value of the game. **`A`**: the root's last answer.
 - **`X`**: a correction.
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 - **`B`**: with `"always"`, in place of all these but the first four.

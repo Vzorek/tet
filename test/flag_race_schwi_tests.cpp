@@ -193,7 +193,7 @@ struct Resident {
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", index == root ? "referee" : "player", Flood::max_payload_size, index == root,
+            "generic", index == root ? "game" : "player", Flood::max_payload_size, index == root,
             [this] { return random(); });
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");

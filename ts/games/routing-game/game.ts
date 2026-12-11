@@ -1,6 +1,5 @@
 import {
-  all, definePackage, defineGameParams, deviceClass, event, guards, match, setup, transaction, GCounter,
-  Max, number, ring,
+  all, definePackage, deviceClass, guards, match, setup, transaction, number, ring, Sum, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -32,13 +31,12 @@ const slots = { values: { none: 0, gray: 1, blue: 2, purple: 3, pink: 4, red: 5,
 const most = 1000;
 
 // The round's game-wide values: the duty of a hop, which every
-// truck reads.
-export const game = defineGameParams({ duty: setup.number({ min: 0, max: 15 }) });
-
-// The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
-// a shared value that the sink sets and every router shows, as the original's `GameWasWon` broadcast.
-export const organizer = deviceClass({ name: "organizer", singleton: true, state: { global: { won: Max({ min: 0, max: 1 }, 0) } } });
-const won = organizer.state.global.won;
+// truck reads; and the win, which the sink sets and every router shows, as the original's `GameWasWon` broadcast.
+export const game = defineGame({
+  params: { duty: setup.number({ min: 0, max: 15 }) },
+  state: { global: { won: Flag() } },
+});
+const won = game.state.global.won;
 
 // What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
 // both ways, so both routers list it), are neighborhood state that only a visiting truck reads, so the build advertises
@@ -47,7 +45,7 @@ const won = organizer.state.global.won;
 const id = number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
 const links = number(setup.number({ min: 0, max: 0x3ff_ffff }));
 const busy = number({ min: 0, max: 1 }, 0);
-const completed = GCounter(0);
+const completed = Sum(0);
 // Crashes here, one per truck that crashed, which the box's crash cue reads: a visit's state shows the router only so.
 const crashes = number({ min: 0, max: 65_535 }, 0);
 // The process's duration in ms (the round's seconds × 1000), storage capacity of each colour, which the router shows
@@ -141,7 +139,7 @@ factory.on(factoryDone, [f.local.busy.set(0), f.global.completed.add(1),
   f.local.stockOut.add(factory.params.outAmount)])
   .precondition(f.local.busy.atLeast(1));
 
-// The sink's completion wins the round, as the rules word it: it raises the organizer's Flag, which spreads from
+// The sink's completion wins the round, as the rules word it: it raises the game's Flag, which spreads from
 // neighbor to neighbor to every router, however far from the sink or the root, and each router shows it.
 const s = sink.state;
 const sinkDone = sink.timer("finish");
@@ -150,7 +148,7 @@ sink.on("start", [s.local.busy.set(1),
   sinkDone.start(sink.params.duration)])
   .precondition(all(s.local.busy.atMost(0), s.local.stock1.atLeast(sink.params.in1Amount),
   s.local.stock2.atLeast(sink.params.in2Amount), s.local.stock3.atLeast(sink.params.in3Amount)));
-sink.on(sinkDone, [s.local.busy.set(0), s.global.completed.add(1), won.max(1)]).precondition(s.local.busy.atLeast(1));
+sink.on(sinkDone, [s.local.busy.set(0), s.global.completed.add(1), won.raise()]).precondition(s.local.busy.atLeast(1));
 
 /*
  * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The
@@ -235,9 +233,9 @@ export default definePackage({
   root: "full",
   allowPause: true,
   pausedEvents: "discard",
-  classes: [organizer, source, factory, sink, truck],
+  classes: [source, factory, sink, truck],
   adapters: {
-    organizer: { generic: "./organizer-generic.ts" },
+    game: { generic: "./game-generic.ts" },
     source: { generic: "./source-generic.ts", rg_box: "./source-rg-box.ts" },
     factory: { generic: "./factory-generic.ts", rg_box: "./factory-rg-box.ts" },
     sink: { generic: "./sink-generic.ts", rg_box: "./sink-rg-box.ts" },

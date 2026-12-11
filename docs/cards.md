@@ -3,8 +3,6 @@
 An NFC card can play a part in a game: a truck that carries goods, a purse, a key. It has state of its own, kept on the card. It acts only while somebody holds it to a device that reads cards, its *host*. Each time is a *visit*.
 
 ```ts
-export const base = deviceClass({ name: "base", singleton: true });
-
 export const box = deviceClass({
   name: "box",
   state: {

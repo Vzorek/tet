@@ -21,8 +21,8 @@ test("full-claims builds its root class for the partial-root runtime and its pla
   try {
     const result = await buildGame(project, dir);
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
-      "adapter-referee-generic.js", "class-1.js", "class-2.js", "package.bin"]);
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-player-generic.js",
+      "class-1.js", "class-2.js", "package.bin"]);
 
     // Header: 'G', name, revision, not pausable with remoteReconciliation "always" (bits 1–2), full root, ABI 1.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
@@ -30,12 +30,12 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     const header = 1 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [4, 1, 1]);
 
-    // Classes in name order: player 1, referee 2. The organizer's call reads the claims LVar and pushes a timeline event.
+    // Classes in name order: player 1, the game 2. The organizer's call reads the claims LVar and pushes a timeline event.
     const player = await readFile(join(dir, "class-1.js"), "utf8");
-    const referee = await readFile(join(dir, "class-2.js"), "utf8");
-    assert.match(referee, /api\.configure\(true, 2, 2\);/);
-    assert.match(referee, /return n\.lvar\(0, 0\) >= 3 && n\.read\(0\) <= 999;/);
-    assert.match(referee, /n\.pushTimelineEvent\(1, \[n\.read\(0\)\]\);/);
+    const game = await readFile(join(dir, "class-2.js"), "utf8");
+    assert.match(game, /api\.configure\(true, 2, 2\);/);
+    assert.match(game, /return n\.lvar\(0, 0\) >= 3 && n\.read\(0\) <= 999;/);
+    assert.match(game, /n\.pushTimelineEvent\(1, \[n\.read\(0\)\]\);/);
 
     // The claim is a stable contribution; the reaction is event 2, the timeline event number first, its guard inside. The
     // player registers the timeline event's layout and sends nothing.
@@ -52,16 +52,16 @@ test("full-claims builds its root class for the partial-root runtime and its pla
 
 test("a game with a full root refuses requests: sending one and declaring one are partial-root only (GAME1003)", async () => {
   const dir = await mkdtemp(join(games, ".full-claims-requests-"));
-  const source = (root: "partial" | "full") => `import { definePackage, deviceClass, event, sequence, GCounter, number } from "../authoring.js";
-const referee = deviceClass({ name: "referee", singleton: true, state: { local: { asked: number({ min: 0, max: 9 }, 0) } } });
-const ping = referee.timelineEvent("ping", { n: event.u32(0, 9) });
-const ask = referee.request("ask", { n: event.u32(0, 9) });
-referee.on(ask, sequence(referee.state.local.asked.add(1), ping.send({ n: ask.data.n })))
-  .precondition(referee.state.local.asked.atMost(8));
+  const source = (root: "partial" | "full") => `import { definePackage, defineGame, deviceClass, event, sequence, Sum, number } from "../authoring.js";
+const game = defineGame({ state: { local: { asked: number({ min: 0, max: 9 }, 0) } } });
+const ping = game.timelineEvent("ping", { n: event.u32(0, 9) });
+const ask = game.request("ask", { n: event.u32(0, 9) });
+game.on(ask, sequence(game.state.local.asked.add(1), ping.send({ n: ask.data.n })))
+  .precondition(game.state.local.asked.atMost(8));
 const player = deviceClass({ name: "player", state: { local: { score: number({ min: 0, max: 9 }, 0) } } });
 player.on("press", sequence(player.state.local.score.add(1), ask.send({ n: player.state.local.score })))
   .precondition(player.state.local.score.atMost(8));
-export default definePackage({ root: "${root}", classes: [referee, player] });
+export default definePackage({ root: "${root}", classes: [player] });
 `;
   try {
     await writeFile(join(dir, "tsconfig.json"), tsconfig);
@@ -84,7 +84,7 @@ test("a device class with timeline events in a game with a full root keeps one h
   const field = (index: number) => ({ name: `f${index}`, scope: "local", section: "state", codecKind: "number", min: 0,
     max: 1, value: 0, initializer: { kind: "literal", value: 0 } });
   const game = (fields: number) => ({
-    classInfo: { name: "player", code: 1, singleton: false }, fields: Array.from({ length: fields }, (_, i) => field(i)),
+    classInfo: { name: "player", code: 1, root: false }, fields: Array.from({ length: fields }, (_, i) => field(i)),
     targets: [], predicates: [], operations: [], package: { timelineEvents: [{ name: "ping", code: 1, data: [] }] },
   }) as unknown as GameModel;
   assert.deepEqual(deviceLimitProblems(game(63)), []);
@@ -96,18 +96,18 @@ test("the root class of a game with a full root may not contribute, and its hist
   const dir = await mkdtemp(join(games, ".full-claims-refused-"));
   try {
     const cases = [
-      [`root.on("bump", root.state.environment.alarms.add(1));`, /Root event root\.bump contributes to an LVar/],
-      [`player.on("alarmed", player.state.local.score.set(1)).precondition(root.state.environment.alarms.atLeast(3), player.state.local.score.set(1));`,
-        /LVar threshold/],
+      [`game.on("bump", game.state.global.alarms.add(1));`, /Root event game\.bump changes a value of the game/],
+      [`player.on("alarmed", player.state.local.score.set(1)).precondition(game.state.global.alarms.atLeast(3), player.state.local.score.set(1));`,
+        /test of a value of the game/],
     ] as const;
     for (const [line, text] of cases) {
-      await writeFile(join(dir, "game.ts"), `import { definePackage, deviceClass, event, GCounter, number } from "../authoring.js";
-const root = deviceClass({ name: "root", singleton: true, state: { local: { seen: number({ min: 0, max: 9 }, 0) }, environment: { alarms: GCounter() } } });
-const ping = root.timelineEvent("ping", { n: event.u32(0, 9) });
+      await writeFile(join(dir, "game.ts"), `import { definePackage, defineGame, deviceClass, event, Sum, number } from "../authoring.js";
+const game = defineGame({ state: { local: { seen: number({ min: 0, max: 9 }, 0) }, global: { alarms: Sum() } } });
+const ping = game.timelineEvent("ping", { n: event.u32(0, 9) });
 const player = deviceClass({ name: "player", state: { local: { score: number({ min: 0, max: 9 }, 0) } } });
 player.on("press", player.state.local.score.add(1)).precondition(player.state.local.score.atMost(8), player.state.local.score.add(1));
 ${line}
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
 `);
       await writeFile(join(dir, "tsconfig.json"), tsconfig);
       const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"));

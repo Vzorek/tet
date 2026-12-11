@@ -117,7 +117,7 @@ void rows() {
     const auto codes = [](const tet::Setup& setup) {
         std::vector<Code> out;
 
-        for (const auto& problem : tet::validate_setup(tet::PackageIndex{}, setup, nullptr, ""))
+        for (const auto& problem : tet::validate_setup(tet::PackageIndex{}, setup))
             out.push_back(problem.code);
 
         return out;

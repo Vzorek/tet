@@ -15,7 +15,7 @@ import { capacityProblems, encodeRuntimePackage, maxPackageSize, packageLimits, 
 import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const imports = `import { definePackage, deviceClass, setup, event, GCounter, number } from ${JSON.stringify(authoring)};\n`;
+const imports = `import { definePackage, defineGame, deviceClass, setup, event, Sum, number } from ${JSON.stringify(authoring)};\n`;
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-golden.hex", import.meta.url));
 
 type Files = Record<string, string>;
@@ -88,10 +88,8 @@ function decodeSetup(bytes: Uint8Array) {
 }
 
 const twoClasses = `
-  const root = deviceClass({
-    name: "root", singleton: true,
-    params: { season: setup.number() },
-    state: { environment: { found: GCounter(setup.number()), storms: GCounter(setup.random.u32(1, 3)) } },
+  const game = defineGame({ params: { season: setup.number() },
+    state: { global: { found: Sum(setup.number()), storms: Sum(setup.random.u32(1, 3)) } },
   });
   export const player = deviceClass({
     name: "player",
@@ -101,7 +99,7 @@ const twoClasses = `
   const inputs = player.input("score", { amount: event.u32(1, 5) });
   player.on(inputs, player.state.local.points.add(inputs.amount))
     .precondition(player.state.local.points.atLeast(0), player.state.local.points.add(inputs.amount));
-  player.on("find", root.state.environment.found.add(1));
+  player.on("find", game.state.global.found.add(1));
 `;
 
 test("setup keys are stable hashes, unchanged by reordering and added declarations", async () => {
@@ -111,16 +109,14 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
       state: { local: { bonus: number(setup.number()), points: number(0) } },
       params: { team: setup.number({ min: 0, max: 3 }, { values: { blue: 1, red: 0 } }) },
     });
-    const root = deviceClass({
-      name: "root", singleton: true,
-      state: { environment: { storms: GCounter(setup.random.u32(1, 3)), found: GCounter(setup.number()) } },
+    const game = defineGame({ state: { global: { storms: Sum(setup.random.u32(1, 3)), found: Sum(setup.number()) } },
       params: { season: setup.number(), alpha: setup.number() },
     });
     const scout = deviceClass({ name: "scout", state: { local: { range: number(setup.number()) } } });
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [scout, player, root] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [scout, player] });
   `;
   const packages: ReturnType<typeof decodeSetup>[] = [];
-  for (const source of [twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });`, reordered]) {
+  for (const source of [twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`, reordered]) {
     await project({ "game.ts": source }, async build => {
       const { result, output, report } = await build();
       assert.ok(result.files.length, report);
@@ -144,25 +140,25 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
     labels: [{ label: "red", value: 0 }, { label: "blue", value: 1 }] });
   assert.deepEqual(packages[1].keys.find(key => key.name === "team"), team);
 
-  // Required keys: the singleton's row supplies environment keys; others only their own.
+  // Required keys: the game's, then a class's own.
   const required = (decoded: ReturnType<typeof decodeSetup>, name: string) =>
     decoded.classes.find(item => item.name === name)!.required.map(index => decoded.keys[index].name).sort();
-  assert.deepEqual(required(packages[0], "root"), ["found", "season"]);
-  assert.deepEqual(required(packages[0], "player"), ["team"]);
-  assert.deepEqual(packages[0].classes.map(item => [item.name, item.flags]), [["player", 2], ["root", 3]]);
-  // Environment initializers: [code, kind, a, b], sorted by code. Root is class 2.
+  assert.deepEqual(required(packages[0], "game"), ["found", "season"]);
+  assert.deepEqual(required(packages[0], "player"), ["season", "team"]);
+  assert.deepEqual(packages[0].classes.map(item => [item.name, item.flags]), [["player", 2], ["game", 3]]);
+  // Environment initializers: [code, kind, a, b], sorted by code. The game is class 2.
   assert.deepEqual(packages[0].environment.map(item => [item.code, item.kind, item.a, item.b]), [
     [0x2_0002, 2, stableSetupKey("found"), 0],
     [0x2_0003, 1, 1, 3],
   ]);
   // The generated logic reads stable keys and takes environment values from the session.
   const player = packages[0].classes[0].logic;
-  assert.match(player, new RegExp(`api\\.field\\(\\[0,0,3,2,${stableSetupKey("team")},`));
-  assert.match(packages[0].classes[1].logic, /api\.target\(\[0,0,4294967295,2,\d+,0,131074,1,0,4,0,0\], 2\)/);
+  assert.match(player, new RegExp(`api\\.field\\(\\[1,0,3,2,${stableSetupKey("team")},`));
+  assert.match(packages[0].classes[1].logic, /api\.target\(\[0,0,4294967295,2,\d+,0,131074,1,0,4,0,0\], 2, 0, 1, false\)/);
 });
 
 test("colliding setup keys are rejected with a request to rename", async () => {
-  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });` }, async build => {
+  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });` }, async build => {
     const { result, report } = await build({ setupKeyHash: () => 7 });
     assert.deepEqual(result.files, []);
     assert.match(report, /error GAME1003: Setup keys "found" and "season" both hash to 0x80000007; rename one of them/);
@@ -203,7 +199,7 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
 });
 
 const adapterGame = twoClasses + `export default definePackage({
-  root: "full", remoteReconciliation: "always", classes: [root, player],
+  root: "full", remoteReconciliation: "always", classes: [player],
   adapters: { player: { "esp32-badge": "./adapters/badge.ts", generic: "./adapters/host.js" } },
 });`;
 const badge = `
@@ -251,7 +247,7 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
 
     let on: Record<string, () => number[]> = {};
     let render: (paused: boolean) => string = () => "";
-    const state = [1, 42];
+    const state = [0, 1, 42];
     runInNewContext(code, { __mjaculusModules: { "tet-bayou": {
       adapter(handlers: typeof on) { on = handlers; },
       renderer(callback: typeof render) { render = callback; },
@@ -274,8 +270,8 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
     ["top-level await", { "adapters/badge.ts": badge + "await 0;\n" }, /await is unsupported/],
     ["logic", { "adapters/badge.ts": badge.replace("import type { player }", "import { player }") + "player.on('again', player.state.local.points.add(1) as never);\n" },
       /declares game logic; device adapters may only "import type" from it/],
-    ["foreign", { "game.ts": adapterGame.replace(`player: {`, `root: { generic: "./adapters/root.ts" }, player: {`),
-      "adapters/root.ts": `import "./badge.js";\n` }, /is the device adapter of class "player"; import shared helpers instead/],
+    ["foreign", { "game.ts": adapterGame.replace(`player: {`, `game: { generic: "./adapters/game.ts" }, player: {`),
+      "adapters/game.ts": `import "./badge.js";\n` }, /is the device adapter of class "player"; import shared helpers instead/],
     ["unknown event", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.lose()") }, /Class "player" has no event "lose"/],
     ["types", { "adapters/badge.ts": badge.replace("game.state.points.get()", "game.params.points.get()") },
       /badge\.ts.*error TS2339: Property 'points' does not exist/],
@@ -301,17 +297,17 @@ test("command-line device adapters cannot duplicate declared ones or name unknow
   await project({ "game.ts": adapterGame, "adapters/badge.ts": badge, ...dependencies }, async (build, dir) => {
     // One entry file per class: each bundle carries only its own class tables.
     const adapter = (className: string, deviceType: string) => ({ className, deviceType, path: join(dir, `adapters/${className}-host.js`) });
-    await writeFile(join(dir, "adapters/root-host.js"), dependencies["adapters/host.js"]);
+    await writeFile(join(dir, "adapters/game-host.js"), dependencies["adapters/host.js"]);
     for (const [extra, expected] of [
       [adapter("player", "generic"), /Duplicate device adapter for class "player" on device type "generic"/],
       [adapter("ghost", "generic"), /names unknown device class "ghost"/],
-      [adapter("root", ""), /empty device type/],
+      [adapter("game", ""), /empty device type/],
     ] as const) {
       const { result, report } = await build({ package: { name: "t", revision: 1, adapters: [extra] } });
       assert.match(report, expected);
       assert.deepEqual(result.files, []);
     }
-    const { result, output, report } = await build({ package: { name: "t", revision: 1, adapters: [adapter("root", "generic")] } });
+    const { result, output, report } = await build({ package: { name: "t", revision: 1, adapters: [adapter("game", "generic")] } });
     assert.ok(result.files.length, report);
     assert.deepEqual(decodeSetup(await readFile(join(output, "package.bin"))).adapters.map(item => [item.classIndex, item.deviceType]),
       [[0, "esp32-badge"], [0, "generic"], [1, "generic"]]);
@@ -348,9 +344,9 @@ const goldenPackage: RuntimePackage = {
     { code: 0x2_0003, kind: "bundle", key: stableSetupKey("armed") },
   ],
   classes: [
-    { name: "player", singleton: false, ownerScoped: true, requiredKeys: [stableSetupKey("team")], logic: "P",
+    { name: "player", root: false, ownerScoped: true, requiredKeys: [stableSetupKey("team")], logic: "P",
       advertise: { periodMs: 2000, values: [{ code: 0x1_0001, width: 2, min: 3 }] }, listens: [{ classIndex: 0, leaveMs: 8000 }] },
-    { name: "root", singleton: true, ownerScoped: true, requiredKeys: [stableSetupKey("armed"), stableSetupKey("team")], logic: "R" },
+    { name: "root", root: true, ownerScoped: true, requiredKeys: [stableSetupKey("armed"), stableSetupKey("team")], logic: "R" },
   ],
   adapters: [
     { className: "root", deviceType: "generic", code: "r" },
@@ -381,7 +377,7 @@ test("package bytes match the shared golden file", async () => {
 
 test("packages over the 64 KiB cache object limit fail the build", () => {
   const base: RuntimePackage = { ...goldenPackage, keys: [], environment: [], adapters: [],
-    classes: [{ name: "c", singleton: false, ownerScoped: true, requiredKeys: [], logic: "" }] };
+    classes: [{ name: "c", root: false, ownerScoped: true, requiredKeys: [], logic: "" }] };
   const overhead = encodeRuntimePackage(base).length;
   const fill = (size: number) => ({ ...base, classes: [{ ...base.classes[0], logic: "x".repeat(size) }] });
   assert.equal(encodeRuntimePackage(fill(maxPackageSize - overhead)).length, maxPackageSize);
@@ -390,7 +386,7 @@ test("packages over the 64 KiB cache object limit fail the build", () => {
 
 test("the build refuses packages beyond the index capacities a device decodes", () => {
   const device = (name: string, requiredKeys: readonly number[] = []) =>
-    ({ name, singleton: false, ownerScoped: true, requiredKeys, logic: "" });
+    ({ name, root: false, ownerScoped: true, requiredKeys, logic: "" });
   const keys = (count: number, labels = 0) => Array.from({ length: count }, (_, i) => ({
     key: 0x8000_0000 + i, name: `k${i}`, kind: "number" as const, min: 0, max: 255,
     labels: Array.from({ length: labels }, (_, value) => ({ label: `v${value}`, value })),

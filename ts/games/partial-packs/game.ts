@@ -1,5 +1,5 @@
 import {
-  definePackage, deviceClass, physical, event, all, runtime, seconds, transaction, GCounter, number,
+  definePackage, deviceClass, physical, event, all, runtime, seconds, transaction, number, Sum, Flag, defineGame,
 } from "../authoring.js";
 
 // A synthetic fixture for a partial root, not a port of any game (GhostBuster is ../ghostbuster): ticks and
@@ -8,25 +8,24 @@ import {
 // trigger and battery are physical state the device adapter polls: holding the trigger fires the beam each second the
 // pack has charge for it, the beam is off each second it is released, and `check` copies the battery into the pack's
 // state. The local-only ticks merge (docs/rules.md); fire does not, as it adds to
-// the base's shots, and turning the beam off is journaled alone, as it changes an advertised value. The base's `storm` warning reaches
+// the game's shots, and turning the beam off is journaled alone, as it changes an advertised value. The game's `storm` warning reaches
 // every pack, which shields itself if its battery holds at least 20 %.
 //
 // Two transactions change both sides (docs/rules.md). A pack buys 100 charge for
 // 10 points at an open charger near it when its `buy` button is pressed (`sale`, loss: what a broken-off sale moved may
 // vanish, never exist twice). A ghost worn down to no health by a beaming pack hands that pack its ectoplasm (`trap`,
 // doubling: better a ghost counted twice than a bust lost).
-export const base = deviceClass({
-  name: "base", singleton: true,
+export const game = defineGame({
   state: {
     local: { storms: number({ min: 0, max: 1000 }, 0) },
-    environment: { shots: GCounter() },
+    global: { shots: Sum() },
   },
 });
 
-export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
-export const warn = base.request("warn", { level: event.u32(0, 10) });
-base.on(warn, [base.state.local.storms.add(1), storm.send({ level: warn.data.level })])
-  .precondition(base.state.local.storms.atMost(999));
+export const storm = game.timelineEvent("storm", { level: event.u32(0, 10) });
+export const warn = game.request("warn", { level: event.u32(0, 10) });
+game.on(warn, [game.state.local.storms.add(1), storm.send({ level: warn.data.level })])
+  .precondition(game.state.local.storms.atMost(999));
 
 export const charger = deviceClass({
   name: "charger",
@@ -78,7 +77,7 @@ export const tent = deviceClass({
 tent.on("pay", tent.state.local.paid.add(tent.params.prize)).precondition(tent.state.local.paid.atMost(tent.params.most));
 
 pack.every(seconds(1), pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));
-pack.every(seconds(1), [pack.state.local.charge.subtract(5), pack.state.neighborhood.beam.set(1), pack.state.local.shots.add(1), base.state.environment.shots.add(1)])
+pack.every(seconds(1), [pack.state.local.charge.subtract(5), pack.state.neighborhood.beam.set(1), pack.state.local.shots.add(1), game.state.global.shots.add(1)])
   .precondition(all(pack.physical.trigger.atLeast(1), pack.state.local.charge.atLeast(5)));
 pack.every(seconds(1), pack.state.neighborhood.beam.set(0)).precondition(pack.physical.trigger.atMost(0));
 const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
@@ -108,7 +107,7 @@ ghost.every(seconds(1), transaction({ onPart: "doubling" })
   .response(pack.state.local.trapped.atMost(7), pack.state.local.busted.add(1)))
   .precondition(all(buster, ghost.state.local.health.atMost(0), ghost.state.local.soul.atLeast(1)));
 
-export default definePackage({ classes: [base, charger, ghost, pack, tent], root: "partial",
+export default definePackage({ classes: [charger, ghost, pack, tent], root: "partial",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } },

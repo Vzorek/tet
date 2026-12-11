@@ -1,4 +1,6 @@
-import { definePackage, deviceClass, all, seconds, run, transaction, GCounter, device, number } from "../authoring.js";
+import {
+  definePackage, deviceClass, all, seconds, run, transaction, device, number, Sum, defineGame,
+} from "../authoring.js";
 
 // A test game for transactions whose giving fields the holders' own rules also change
 // (docs/rules.md), used by partial_transaction_tests. A trader swaps 2
@@ -6,10 +8,7 @@ import { definePackage, deviceClass, all, seconds, run, transaction, GCounter, d
 // in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with
 // a clamp while tapped. A `tip` (loss) moves as many coins as the trader's field says, which the offer carries.
-export const hub = deviceClass({
-  name: "hub", singleton: true,
-  state: { environment: { trades: GCounter() } },
-});
+export const game = defineGame({ state: { global: { trades: Sum() } } });
 
 export const stall = deviceClass({
   name: "stall",
@@ -110,11 +109,11 @@ trader.on("zfine", transaction({ onPart: "loss" }).request(trader.state.local.co
 trader.on("zhalt", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.zwho = 1; })))
   .precondition(counter);
 // A round begins again, also for a trader that holds coins back.
-export const round = hub.timelineEvent("round", {});
-hub.on("again", round.send({}));
+export const round = game.timelineEvent("round", {});
+game.on("again", round.send({}));
 trader.on(round, trader.state.local.coins.set(0));
 
-export default definePackage({ classes: [hub, stall, trader], root: "partial",
+export default definePackage({ classes: [stall, trader], root: "partial",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } },

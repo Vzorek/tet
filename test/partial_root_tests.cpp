@@ -149,7 +149,7 @@ void root_records() {
     require(refused, "values past the layout's");
 }
 
-constexpr std::uint32_t best = 131073, points = 131075;
+constexpr std::uint32_t best = 131074, points = 131075;
 enum Word : std::size_t { Open, RefereeRed, RefereeBlue };
 
 const std::array slots{
@@ -920,7 +920,7 @@ int main(int argc, char** argv) {
     const auto id = library.put(bytes);
     const auto index = bricks::tet::decode_package_index(library.package_source(id));
     const auto load = [&] {
-        const auto class_index = *index.find_class("referee");
+        const auto class_index = *index.find_class("game");
         return bayou::load_class<bayou::SessionGame>(index, library.package_code(id), class_index,
                                                      index.adapter_range(class_index, "generic"),
                                                      bayou::SessionGame::arena_bytes);

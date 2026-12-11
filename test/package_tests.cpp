@@ -104,9 +104,9 @@ PackageSpec golden_spec() {
                       .max = 1,
                       .labels = {}}},
             .environment = {{.code = 131074, .kind = Init::Random, .a = 1, .b = 10},
-                            {.code = 131075, .kind = Init::RootRow, .a = 0x80000002, .b = 0}},
+                            {.code = 131075, .kind = Init::Setup, .a = 0x80000002, .b = 0}},
             .classes = {{.name = "player", .owner_scoped = true, .required = {0}, .logic = "L1"},
-                        {.name = "root", .singleton = true, .owner_scoped = true, .required = {1}, .logic = "L2!"}},
+                        {.name = "root", .root = true, .owner_scoped = true, .required = {1}, .logic = "L2!"}},
             .adapters = {{.class_index = 0, .device_type = "screen", .code = "BB"},
                          {.class_index = 0, .device_type = "button", .code = "A"}},
             .invariants = "I"};
@@ -126,7 +126,7 @@ void golden_package() {
                 !index.allow_pause && index.setup_schema_hash == 0x11223344,
             "header");
     require(index.keys == golden_spec().keys && index.environment == golden_spec().environment, "keys and environment");
-    require(index.classes.size() == 2 && index.classes[1].singleton && !index.classes[0].singleton &&
+    require(index.classes.size() == 2 && index.classes[1].root && !index.classes[0].root &&
                 index.classes[0].owner_scoped && index.classes[1].required == std::vector<std::uint16_t>{1},
             "classes");
     require(index.logic_range(0) == PackageIndex::Range{.offset = 123, .size = 2} &&
@@ -197,8 +197,8 @@ void malformed_packages() {
             "a required key past the keys");
     require(rejects([](auto& s) { s.classes[0].required = {0, 0}; }, "invalid package class key index"),
             "a key required twice");
-    require(rejects([](auto& s) { s.classes[0].singleton = true; }, "package has more than one singleton class"),
-            "two singletons");
+    require(rejects([](auto& s) { s.classes[0].root = true; }, "package has more than one game class"),
+            "two games");
     require(rejects([](auto& s) { s.classes[1].name = "player"; }, "duplicate package class"), "duplicate class");
     require(rejects(
                 [](auto& s) {
@@ -318,11 +318,11 @@ void shared_golden_package(const std::string& path) {
     require(index.environment ==
                 std::vector<PackageIndex::Environment>{{.code = 0x20001, .kind = Init::Literal, .a = 5, .b = 0},
                                                        {.code = 0x20002, .kind = Init::Random, .a = 1, .b = 6},
-                                                       {.code = 0x20003, .kind = Init::RootRow, .a = armed, .b = 0}},
+                                                       {.code = 0x20003, .kind = Init::Setup, .a = armed, .b = 0}},
             "environment, sorted by code");
-    require(index.classes.size() == 2 && index.classes[0].name == "player" && !index.classes[0].singleton &&
+    require(index.classes.size() == 2 && index.classes[0].name == "player" && !index.classes[0].root &&
                 index.classes[0].owner_scoped && index.classes[0].required == std::vector<std::uint16_t>{1} &&
-                index.classes[1].singleton && index.classes[1].required == std::vector<std::uint16_t>{0, 1},
+                index.classes[1].root && index.classes[1].required == std::vector<std::uint16_t>{0, 1},
             "classes with ascending key indexes");
     require(text(bytes, index.logic_range(0)) == "P" && text(bytes, index.logic_range(1)) == "R", "logic");
     require(index.adapters.size() == 3 && text(bytes, *index.adapter_range(0, "badge")) == "b" &&
@@ -576,12 +576,7 @@ void setup_validation() {
         {"extra key", button, "button", "player", {team(0), armed(0)}, {{Code::ExtraKey, button}}},
         {"out of range", button, "button", "player", {team(4)}, {{Code::OutOfRange, button}}},
         {"label not allowed", button, "button", "player", {team(2)}, {{Code::LabelNotAllowed, button}}},
-        {"singleton elsewhere",
-         button,
-         "button",
-         "root",
-         {armed(0)},
-         {{Code::SingletonPlacement, button}, {Code::NoAdapter, button}}},
+        {"the game elsewhere", button, "button", "root", {armed(0)}, {{Code::UnknownClass, button}}},
         {"no device adapter", lamp, "lamp", "player", {team(0)}, {{Code::NoAdapter, lamp}}},
     };
 
@@ -597,15 +592,17 @@ void setup_validation() {
 
     const Setup with_root{.name = "s", .revision = 1, .game = "golden", .rows = {root_entry}};
     const Setup empty{.name = "s", .revision = 1, .game = "golden"};
-    expect("valid setup", validate_setup(index, with_root, row_of(with_root, root), "root"), {});
-    expect("no singleton", validate_setup(index, empty, nullptr, ""),
-           {{Code::SingletonNotOnRoot, 0}, {Code::MissingKey, 0}});
+    expect("valid setup", validate_setup(index, with_root), {});
     // The root's own class is its own join's to check, as any device's.
-    expect("environment key missing", validate_setup(index, empty, nullptr, "root"), {{Code::MissingKey, 0}});
+    expect("no rows", validate_setup(index, empty), {});
+
+    auto plays_game = with_root;
+    plays_game.rows.push_back({.match = Setup::Row::mac_match, .id = button, .class_name = "root"});
+    expect("a row that names the game's class", validate_setup(index, plays_game), {{Code::UnknownClass, button}});
 
     // The root may play a class without a device adapter for its device type: it runs headless.
     auto headless = golden_spec();
-    headless.classes[1].singleton = false;
+    headless.classes[1].root = false;
     headless.environment.pop_back();
     const Setup root_plays{.name = "s",
                            .revision = 1,
@@ -628,12 +625,12 @@ void environment_start_values() {
         .name = "s",
         .revision = 1,
         .game = "golden",
-        .rows = {{.match = Setup::Row::mac_match, .id = 0x10, .values = {{.key = 0x80000002, .value = 1}}}}};
-    const auto values = resolve_environment(index, row_of(setup, 0x10), 0x0123456789abcdefull);
+        .info = {{.key = 0x80000002, .value = 1}}};
+    const auto values = resolve_environment(index, setup, 0x0123456789abcdefull);
     require(values.size() == 2 && values[0].code == 131074 && values[1].code == 131075, "one value per initializer");
     require(values[0].value >= 1 && values[0].value <= 10, "a random value in its range");
-    require(values[1].value == 1, "a value from the root's row");
-    require(resolve_environment(index, row_of(setup, 0x10), 0x0123456789abcdefull) == values, "deterministic");
+    require(values[1].value == 1, "a game-wide value");
+    require(resolve_environment(index, setup, 0x0123456789abcdefull) == values, "deterministic");
 
     // The derivation the TypeScript reference must reproduce; see docs/state.md.
     const auto word = environment_word(0x0123456789abcdefull, 131074);
@@ -645,11 +642,11 @@ void environment_start_values() {
     std::set<std::uint32_t> drawn;
 
     for (std::uint64_t nonce = 1; nonce <= 64; ++nonce)
-        drawn.insert(resolve_environment(index, row_of(setup, 0x10), nonce << 32 | nonce)[0].value);
+        drawn.insert(resolve_environment(index, setup, nonce << 32 | nonce)[0].value);
 
     require(drawn.size() > 5, "the nonce changes the draw");
-    require(!refusal([&] { resolve_environment(index, nullptr, 1); }).empty(),
-            "a root-row value needs the root's entry");
+    require(!refusal([&] { resolve_environment(index, Setup{}, 1); }).empty(),
+            "a game-wide value needs the setup's");
 }
 
 } // namespace
@@ -668,7 +665,7 @@ void shared_guest_golden_package(const std::string& path) {
     require(index.classes[0].provisions == 1, "the box provisions trucks");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "the test encoder writes the same bytes");
 
-    // A guest class cannot be the singleton: it runs on no resident of its own.
+    // A guest class cannot be the game: it runs on no resident of its own.
     const std::string_view name{"\x05\x00truck", 7}; // The class name, not the package name "trucks".
     auto flags = bytes;
     const auto at = std::search(flags.begin(), flags.end(), name.begin(), name.end()) + name.size();
@@ -682,7 +679,7 @@ void shared_guest_golden_package(const std::string& path) {
         refused = true;
     }
 
-    require(refused, "a guest singleton is refused");
+    require(refused, "a guest game is refused");
 }
 
 /// An ABI 2 header is an ABI 1 header with another ABI byte: no device limit, so any number of devices may join.
@@ -706,7 +703,7 @@ void partial_header() {
     for (std::uint64_t mac = 0x100; mac < 0x100 + 254; ++mac)
         setup.rows.push_back({.match = Setup::Row::mac_match, .id = mac, .values = {team}});
 
-    require(validate_setup(index, setup, row_of(setup, root), "root").empty() &&
+    require(validate_setup(index, setup).empty() &&
                 join_problems(index, root, 0x100 + 253, row_of(setup, 0x100 + 253), "button", "player").empty(),
             "a setup of 255 rows, the most, each of whose devices may join");
 }

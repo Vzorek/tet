@@ -123,10 +123,6 @@ class Host {
             return m_host.heard(aggregate, code, among);
         }
 
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            return m_host.global(code);
-        }
-
         std::optional<std::int32_t> shared(std::uint32_t slot) const override {
             return m_host.shared(slot);
         }

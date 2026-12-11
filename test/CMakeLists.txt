@@ -169,7 +169,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/routing-game/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/routing
         DEPENDS game_build ${game_build_sources}
-            ../ts/games/routing-game/game.ts ../ts/games/routing-game/organizer-generic.ts
+            ../ts/games/routing-game/game.ts ../ts/games/routing-game/game-generic.ts
             ../ts/games/routing-game/router-view.ts ../ts/games/routing-game/source-view.ts
             ../ts/games/routing-game/factory-view.ts ../ts/games/routing-game/sink-view.ts
             ../ts/games/routing-game/source-generic.ts ../ts/games/routing-game/factory-generic.ts
@@ -183,7 +183,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/trucks
         DEPENDS game_build ${game_build_sources} ../ts/games/card-trucks/game.ts
             ../ts/games/card-trucks/box-reader.ts ../ts/games/card-trucks/truck-reader.ts
-            ../ts/games/card-trucks/office-laptop.ts
+            ../ts/games/card-trucks/game-laptop.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks-partial/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -198,7 +198,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/trucks-always
         DEPENDS game_build ${game_build_sources} ../ts/games/card-trucks-always/game.ts
             ../ts/games/card-trucks/box-reader.ts ../ts/games/card-trucks-always/truck-reader.ts
-            ../ts/games/card-trucks/office-laptop.ts
+            ../ts/games/card-trucks/game-laptop.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/publications/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -213,7 +213,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/claims
         DEPENDS game_build ${game_build_sources}
             ../ts/games/full-claims/game.ts ../ts/games/full-claims/player-generic.ts
-            ../ts/games/full-claims/referee-generic.ts
+            ../ts/games/full-claims/game-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-publications/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -238,7 +238,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/ghostbuster/game.ts ../ts/games/ghostbuster/artefact-generic.ts
             ../ts/games/ghostbuster/charger-generic.ts ../ts/games/ghostbuster/ghost-generic.ts
-            ../ts/games/ghostbuster/organizer-generic.ts
+            ../ts/games/ghostbuster/game-generic.ts
             ../ts/games/ghostbuster/pack-generic.ts ../ts/games/ghostbuster/portal-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-packs/package.bin
@@ -262,8 +262,8 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/flag-race
         DEPENDS game_build ${game_build_sources}
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
-            ../ts/games/flag-race/referee-generic.ts ../ts/games/flag-race/player-console.ts
-            ../ts/games/flag-race/referee-console.ts
+            ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
+            ../ts/games/flag-race/game-console.ts
         VERBATIM)
     # A full root whose local effects are final (remoteReconciliation "never"), and the same game pausable.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
@@ -274,7 +274,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-paused/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score-paused
         DEPENDS game_build ${game_build_sources}
-            ../ts/games/lights-score/game.ts ../ts/games/lights-score/house-generic.ts
+            ../ts/games/lights-score/game.ts ../ts/games/lights-score/game-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
         VERBATIM)
     # Shared values under a full root (docs/full-root.md).
@@ -284,7 +284,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/raid-boss
         DEPENDS game_build ${game_build_sources}
             ../ts/games/raid-boss/game.ts ../ts/games/raid-boss/altar-generic.ts
-            ../ts/games/raid-boss/boss-generic.ts ../ts/games/raid-boss/shrine-generic.ts
+            ../ts/games/raid-boss/game-generic.ts ../ts/games/raid-boss/shrine-generic.ts
         VERBATIM)
     # Game invariants under a full root, checked by the root over every device's state.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-invariants/package.bin
@@ -300,8 +300,8 @@ if (TET_BUILD_RUNTIME_TESTS)
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/full-charging/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/full-charging
         DEPENDS game_build ${game_build_sources}
-            ../ts/games/full-charging/game.ts ../ts/games/full-charging/base-generic.ts
-            ../ts/games/full-charging/base-s3-root.ts
+            ../ts/games/full-charging/game.ts ../ts/games/full-charging/game-generic.ts
+            ../ts/games/full-charging/game-s3-root.ts
             ../ts/games/full-charging/pack-generic.ts ../ts/games/charging/charger-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-ticks/package.bin
@@ -309,7 +309,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/full-ticks/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/full-ticks
         DEPENDS game_build ${game_build_sources}
-            ../ts/games/full-ticks/game.ts ../ts/games/full-ticks/base-generic.ts
+            ../ts/games/full-ticks/game.ts ../ts/games/full-ticks/game-generic.ts
             ../ts/games/full-ticks/charger-generic.ts ../ts/games/full-ticks/pack-generic.ts
         VERBATIM)
     # The widths example: every width and device id guards on the runtime's JS (docs/storage.md).

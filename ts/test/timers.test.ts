@@ -27,7 +27,7 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
 }
 
 function timed(predicates: GameModel["predicates"], operation: Operation): GameModel {
-  return { classInfo: { name: "player", code: 1, singleton: false },
+  return { classInfo: { name: "player", code: 1, root: false },
     fields: [{ name: "door", section: "state", value: 0, min: 0, max: 1 }, { name: "fuel", section: "state", value: 10, min: 0, max: 10 }],
     targets: [], predicates, operations: [operation] };
 }

@@ -41,9 +41,9 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
+/// The partial-packs example's codes: class indexes charger 0, ghost 1, pack 2; a charger's `open`, the game's
 /// `shots`; the pack's state words and events, in name order, its ticks last in the order declared; its `storm` timeline event.
-constexpr std::uint32_t open = 131073, shots = 65537;
+constexpr std::uint32_t open = 65537, shots = 327682;
 constexpr std::uint8_t storm = 3; ///< After the two of the runtime params.
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
 enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
@@ -55,7 +55,7 @@ struct Setup final : partial::StateCarrier::Directory {
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return 1;
+        return 0;
     }
 };
 
@@ -102,8 +102,8 @@ struct Resident {
 
         // A charger's beacon is its `open`, here a u32.
         const partial::Neighborhood::Plan chargers{.capacity = 3,
-                                                   .leave_ms = {0, 4000, 0},
-                                                   .fields = {{}, {{.code = open, .width = 4, .min = 0}}, {}},
+                                                   .leave_ms = {4000, 0, 0},
+                                                   .fields = {{{.code = open, .width = 4, .min = 0}}, {}, {}},
                                                    .thresholds = {.touch = -31, .near = -33}};
         carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
                                                           partial::StateCarrier::Plan{.neighbors = chargers});

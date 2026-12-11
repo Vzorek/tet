@@ -1,16 +1,12 @@
-import { definePackage, deviceClass, event, seconds, guards, number, ring, stack }
-  from "../authoring.js";
+import { definePackage, deviceClass, event, seconds, guards, all, absent, number, ring, stack, defineGame } from "../authoring.js";
 
 // The card trucks under remoteReconciliation "always" (docs/cards.md): the box's onEnter and
 // onLeave are its own Bayou events, which the root replays and may refuse; the truck's events are final on the card,
 // never corrected. No trades: a transaction needs "never". The run may be paused.
-export const office = deviceClass({
-  name: "office", singleton: true,
-  state: { local: { shifts: number({ min: 0, max: 255 }, 0) } },
-});
-export const shift = office.timelineEvent("shift", { n: event.u32(0, 255) });
-office.on("shift", [office.state.local.shifts.add(1), shift.send({ n: office.state.local.shifts })])
-  .precondition(office.state.local.shifts.atMost(254));
+export const game = defineGame({ state: { local: { shifts: number({ min: 0, max: 255 }, 0) } } });
+export const shift = game.timelineEvent("shift", { n: event.u32(0, 255) });
+game.on("shift", [game.state.local.shifts.add(1), shift.send({ n: game.state.local.shifts })])
+  .precondition(game.state.local.shifts.atMost(254));
 
 // A box docks two trucks at most; a dock it refuses does nothing, as a refused encounter does under "always".
 export const box = deviceClass({
@@ -67,8 +63,8 @@ truck.on(shift, [truck.state.local.shifts.add(1), truck.state.local.last.set(shi
   .precondition(truck.state.local.shifts.atMost(254));
 
 box.onEnter(truck, (self, guest) => guards().when(self.state.local.docked.atMost(1),
-  [self.state.local.docked.add(1), self.state.neighborhood.seen.set(guest.state.neighborhood.cargo), self.state.local.docks.append(guest.state.neighborhood.cargo)]));
-box.onLeave(truck, self => guards().when(self.state.local.undocked.atMost(999999),
+  [self.state.local.docked.add(truck.touch.count()), self.state.neighborhood.seen.set(guest.state.cargo), self.state.local.docks.append(guest.state.cargo)]));
+box.onLeave(truck, self => guards().when(all(self.state.local.undocked.atMost(999999), truck.touch.count().is(0)),
   [self.state.local.undocked.add(1), self.state.local.leaves.append(self.state.local.undocked)]));
 
 export default definePackage({
@@ -76,10 +72,10 @@ export default definePackage({
   remoteReconciliation: "always",
   allowPause: true,
   pausedEvents: "discard",
-  classes: [office, box, truck],
+  classes: [box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {
-    office: { laptop: "../card-trucks/office-laptop.ts" },
+    game: { laptop: "../card-trucks/game-laptop.ts" },
     box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
   },
 });

@@ -11,7 +11,7 @@ const {default:createModule}=await import(pathToFileURL(esmPath));
 const module=await createModule({wasmBinary:await readFile(join(dirname(modulePath),'tet_simulator.wasm'))});
 const hex=(await readFile(process.argv[3])).toString('hex');
 const scenario={seed:42,range:6,devices:[
-  {name:'Referee',className:'referee',x:0,y:0},
+  {name:'Referee',className:'game',x:0,y:0},
   {name:'Ann',className:'player',x:1.5,y:0},
   {name:'Ben',className:'player',x:3,y:0},
   {name:'Cat',className:'player',x:4.5,y:0},

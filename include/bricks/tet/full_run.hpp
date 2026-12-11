@@ -46,7 +46,7 @@ struct RootSessionServices {
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
  * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
  * added at the next poll: every resident learns its owner number and class, and the root opens its history
- * (docs/runs.md). A game with a root class (a singleton with timeline events, built for the partial-root
+ * (docs/runs.md). The class of the game (built for the partial-root
  * runtime) runs it on the root in a `partial::RootPlay` instead of a history, which pushes its timeline events into the
  * register's timeline; devices apply them in order (`partial::TimelineEvents`), each becoming an operation of the
  * device's own history. Requests are partial-root only. A
@@ -526,9 +526,6 @@ class FullRun final : public Run {
     std::vector<PackageIndex::Key> m_keys; ///< The package's setup keys, for `context`.
     std::uint64_t m_package = 0;  ///< On a member, the game's version id.
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
-    /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
-    /// (docs/state.md).
-    bayou::PublicationTraffic::Globals m_heard{m_publications};
     // This device's own class among its neighbors, as under a partial root: the roster names the advertisers, the
     // carrier keeps the neighbor table and sends the advertisement, and what the class reads goes through `m_live`.
     std::unique_ptr<partial::Roster> m_roster;
@@ -542,11 +539,8 @@ class FullRun final : public Run {
     std::uint64_t m_now =
         0; ///< Local time of the poll or frame being handled: a timeline event applied then is stamped with it.
 
-    /// The logic of class `class_id` this resident holds: its own, or on the root another owner's.
+    /// The logic of another owner's class `class_id`, which only the root holds.
     const bayou::SessionGame* class_game(std::uint32_t class_id) const {
-        if (m_game && m_local_owner && m_publications.singleton(class_id) == m_local_owner)
-            return m_game.get();
-
         return m_classes && m_classes->contains(class_id) ? &m_classes->at(class_id) : nullptr;
     }
 
@@ -714,7 +708,7 @@ class FullRun final : public Run {
 
     /**
      * Class code for this run. A device loads its class's logic and its device adapter. The root loads logic for every
-     * class another device may join with, a resident class but a singleton, and loads its own class again with its
+     * class another device may join with, a resident class but the game, and loads its own class again with its
      * device adapter, if it has one, for its own part. The guest classes a device hosts run in its own class's engine.
      */
     void load_games(const Session& session, const Register& control, const PackageIndex& index) {
@@ -725,7 +719,7 @@ class FullRun final : public Run {
             bayou::LoadedGames<>::Selection replayed;
 
             for (std::size_t i = 0; i < index.classes.size(); ++i)
-                replayed.set(i, !index.classes[i].singleton && !index.classes[i].guest);
+                replayed.set(i, !index.classes[i].root && !index.classes[i].guest);
 
             const auto& limits = m_services.memory;
             const auto engines = replayed.count() + (own ? 1 : 0);
@@ -823,7 +817,7 @@ class FullRun final : public Run {
             // Replica still pins stable prerequisites independently of this policy.
             .can_forget = [](void*, const bayou::SessionReplica::OperationType&) { return true; },
             .discard_paused = m_discard,
-            .heard = own && m_live ? static_cast<const bayou::Reads*>(m_live.get()) : &m_heard};
+            .heard = own ? m_live.get() : nullptr};
         auto history = m_resident.is_root ? m_services.open_history(game, config)
                                           : std::make_unique<bayou::DeviceSession>(game, m_device.journal(), config);
 
@@ -938,7 +932,7 @@ class FullRun final : public Run {
         m_interactions->sensors = &m_sensors;
         m_interactions->guests = m_host.get();
         m_interactions->game_time = [this](std::uint64_t local_ms) { return m_device.game_time_at(local_ms); };
-        m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{}, &m_heard);
+        m_live = std::make_unique<partial::Interactions::Live>(*m_interactions, bayou::DeviceTime{});
     }
 
     /// Sets the device time of what the class reads next, a tick's reads with `ticking`.

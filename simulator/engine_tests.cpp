@@ -32,7 +32,7 @@ template <typename Fn> void rejects(Fn fn) {
 Scenario scenario() {
     return {.seed = 42,
             .range = 6,
-            .devices = {{.name = "Referee", .class_name = "referee", .x = 0, .y = 0},
+            .devices = {{.name = "Referee", .class_name = "game", .x = 0, .y = 0},
                         {.name = "Red", .class_name = "player", .x = 1.5, .y = 0, .values = {{"team", 0}}},
                         {.name = "Rose", .class_name = "player", .x = 3, .y = 0, .values = {{"team", 0}}},
                         {.name = "Blue", .class_name = "player", .x = 4.5, .y = 0, .values = {{"team", 1}}}}};

@@ -13,7 +13,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /** The build's errors, its package bytes and class `logic`'s generated code. */
-async function build(source: string, logic = 2) {
+async function build(source: string, logic = 1, global = "lights: Max({ min: 0, max: 1 }, 1)") {
   const dir = await mkdtemp(join(tmpdir(), "tet-split-build-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -21,8 +21,8 @@ async function build(source: string, logic = 2) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, event, observe, transaction, all, sequence, seconds, number } from ${JSON.stringify(authoring)};
-      export const house = deviceClass({ name: "house", singleton: true, state: { global: { lights: number({ min: 0, max: 1 }, 1) } } });
+      import { definePackage, defineGame, deviceClass, event, observe, transaction, all, sequence, seconds, Max, number } from ${JSON.stringify(authoring)};
+      export const game = defineGame({ state: { global: { ${global} } } });
       export const player = deviceClass({ name: "player", state: {
         local: { ecto: number({ min: 0, max: 100 }, 0) },
         neighborhood: { open: number({ min: 0, max: 1 }, 1) },
@@ -50,30 +50,30 @@ const header = (bytes: Buffer) => {
   return { root: bytes[at + 1], abi: bytes[at + 2] };
 };
 
-const bust = `const seen = player.input("bust", { lights: observe.global(house.state.global.lights) });
+const bust = `const seen = player.input("bust", { lights: observe.global(game.state.global.lights) });
   player.on(seen, sequence(player.state.local.ecto.add(1), player.state.global.score.add(1))).precondition(seen.lights.atLeast(1));`;
 
 test("the default mode builds ABI 2 classes with global fields and a global read, and refuses a merge action", async () => {
   const split = await build(`${bust}
-    export default definePackage({ root: "full", classes: [house, player] });`);
+    export default definePackage({ root: "full", classes: [player] });`);
   assert.equal(split.errors, "");
   assert.deepEqual(header(split.bytes!), { root: 1, abi: 2 });
-  assert.match(split.logic, /api\.configure\(true, 2, 2\);/);
-  // Fields by name: ecto 0, late 1, open 2, score 3. The house's lights recorded as kind 8; score global (scope 3) in
+  assert.match(split.logic, /api\.configure\(true, 1, 2\);/);
+  // Fields by name: ecto 0, late 1, open 2, score 3. The game's lights recorded as kind 8; score global (scope 3) in
   // the state.
-  assert.match(split.logic, /api\.observe\(1, 1, 0, 1, 8, 65537, 0, 0\);/);
-  assert.match(split.logic, /api\.field\(\[3,0,1000,0,0,0,131076,0,0,3,2,4\]\);/);
+  assert.match(split.logic, /api\.observe\(1, 1, 0, 1, 8, 0, 0, 0\);/);
+  assert.match(split.logic, /api\.field\(\[3,0,1000,0,0,0,65540,0,0,3,2,4\]\);/);
   const flat = split.logic.replace(/\s+/g, "");
   assert.ok(flat.includes("if(phase===0)returnn.capture(1,0)>=1;n.add(0,1);n.add(3,1);returntrue;"), split.logic);
 
   // Each device is the only writer of its fields: nothing judges the bust again, so it takes no merge action.
   const merged = await build(`${bust.replace("));", "), player.state.global.late.add(1));")}
-    export default definePackage({ root: "full", classes: [house, player] });`);
-  assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of shared values are checked again later/);
+    export default definePackage({ root: "full", classes: [player] });`);
+  assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of values of the game are checked again later/);
 
   // Under "always" the classes stay Bayou's.
-  const always = await build(`${bust.replace("));", "), player.state.local.ecto.subtract(1));")}
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
+  const always = await build(`player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(9), player.state.local.ecto.add(1));
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`, 1, "");
   assert.equal(always.errors, "");
   assert.deepEqual(header(always.bytes!), { root: 1, abi: 1 });
 });
@@ -85,9 +85,9 @@ test("transactions build in the default mode and stay refused under always", asy
     const near = ghost.near;
     player.on("give", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
       .move(player.state.local.ecto, ghost.state.local.soul, 1)).precondition(all(near, player.state.local.ecto.atLeast(1)));
-    export default definePackage({ root: "full", classes: [house, player, ghost]${options} });`;
-  // Classes are coded by name: ghost 1, house 2, player 3; the player initiates against class index 0, the ghost.
-  const split = await build(source(""), 3);
+    export default definePackage({ root: "full", classes: [player, ghost]${options} });`;
+  // Classes are coded by name: ghost 1, player 2, the game 3; the player initiates against class index 0, the ghost.
+  const split = await build(source(""), 2);
   assert.equal(split.errors, "");
   assert.match(split.logic, /api\.transaction\(1, 1, 0, 30000, 0\);/);
   assert.ok(!split.logic.includes("phase === 2"), split.logic);
@@ -105,7 +105,7 @@ test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () =>
   // limits (64 capture elements) reaches the bound, which follows the uplink frame, not the event limits.
   const values = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `v${i}`, code: i + 1, min: 0, max: 0xffff_ffff,
     count: 1, payloadWord: i + 1 }));
-  const game = (n: number): GameModel => ({ classInfo: { name: "player", code: 1, singleton: false }, fields: [], targets: [],
+  const game = (n: number): GameModel => ({ classInfo: { name: "player", code: 1, root: false }, fields: [], targets: [],
     predicates: [], operations: [{ name: "tell", predicate: 0, apply: [], reconcile: [], captures: values(n) }] });
   assert.deepEqual(frameProblems([game(355)], "full", true), []);
   assert.deepEqual(frameProblems([game(356)], "full", true).map(item => item.message), [

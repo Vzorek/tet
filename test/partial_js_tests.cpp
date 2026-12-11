@@ -70,7 +70,7 @@ Bytes copy(std::span<const std::uint8_t> span) {
 
 // The golden package's codes: fnv1a32("tet.setup:team") | 0x80000000, and field codes (class × 65536 + field).
 constexpr std::uint32_t team_key = 0xdd0e9ae0;
-constexpr std::uint32_t carrying = 65538, best = 131073, points = 131075, picks = 65541;
+constexpr std::uint32_t carrying = 65538, best = 131074, points = 131075, picks = 65541;
 
 // Player state words: param team, then carrying, cheer, finished, celebrate's due time (name order), then its own LVar
 // components: best, points at slots 0 and 1, picks.
@@ -171,7 +171,7 @@ void layout(const Golden& golden) {
     require(golden.index.execution == PackageIndex::Execution::Partial && !golden.index.allow_pause);
 
     const auto player = golden.load("player");
-    const auto referee = golden.load("referee");
+    const auto referee = golden.load("game");
     require(player->abi() == 2 && referee->abi() == 2);
     require(player->field_count() == 5 && player->component_count() == 4);
     require(referee->field_count() == 1 && referee->component_count() == 2);
@@ -312,7 +312,7 @@ void reactions_and_schedules(const Golden& golden) {
 }
 
 void referee_rules(const Golden& golden) {
-    const auto owned = golden.load("referee");
+    const auto owned = golden.load("game");
     auto& game = *owned;
     auto state = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .run_seed = 42});
     require(game.value(state, Open) == 1 && game.value(state, RefereeRed) == 0 && game.value(state, RefereeBlue) == 0);
@@ -824,15 +824,12 @@ void adapter_game() {
     require(fails([&] { game.poll(4, sensors, words); }, "no number for battery"));
 }
 
-/// Committed global values as the root published them, by field code.
-struct Published final : bricks::tet::partial::Replay::Recorded {
-    std::map<std::uint32_t, std::uint64_t> values;
-
-    std::optional<std::uint64_t> global(std::uint32_t code) const override {
-        const auto found = values.find(code);
-        return found == values.end() ? std::nullopt : std::optional(found->second);
-    }
-};
+/// The shared value `lights` of `views_logic` as a device shows it, `on` or off.
+bricks::tet::shared::Held lights(bool on) {
+    const std::array slots{
+        bricks::tet::shared::Slot{.kind = bricks::tet::shared::Kind::Latest, .initial = on, .low = 0, .high = 1}};
+    return bricks::tet::shared::Held(slots);
+}
 
 /// Nobody else plays.
 struct Alone final : bricks::tet::partial::StateCarrier::Directory {
@@ -977,7 +974,7 @@ void random_draws() {
 
 /**
  * The full-root class of `views`: local `ecto` (a u16), global `score` (at most 3) and `late`. `bust` reads the
- * singleton's `lights` with `observe.global`, guarded on it, and adds to ecto and score; `copy`, guarded on score, sets
+ * shared value `lights` with `observe.global`, guarded on it, and adds to ecto and score; `copy`, guarded on score, sets
  * late to score and adds to score and ecto; the `drain` tick adds to ecto and late every second. Its reaction to
  * timeline event 1 branches: on a score it adds to ecto, else to score; its rule as the responder of transaction 1, whose leg brings it one ecto, adds
  * 30,000 ecto for each point of score.
@@ -988,10 +985,11 @@ const std::string views_logic = R"(
         n.field([0, 0, 65535, 0, 0, 0, 65537, 0, 0, 1, 2, 0]);
         n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
         n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 3]);
+        n.field([4, 0, 0, 1], 3);
         n.transaction(1, 2, 0, 5000, 0);
         n.leg(1, 2, 0, 1, 0, 0, 0);
         n.event(1, true, 0, 255, 0, 255, 0);
-        n.observe(1, 1, 0, 1, 8, 131073, 0, 0);
+        n.observe(1, 1, 0, 1, 8, 0, 0, 0);
         n.event(2, true, 0, 255, 0, 255, 0);
         n.event(3, true, 0, 255, 0, 255, 0);
         n.tick(3, 1000, 10000);
@@ -1052,7 +1050,7 @@ void views() {
     namespace partial = bricks::tet::partial;
     using Result = partial::LocalPlay::Result;
     enum Word : std::size_t { Ecto, Score };
-    constexpr std::uint32_t lights = 131073;
+    const std::array shown{lights(false), lights(true)};
 
     Game game(views_logic, views_adapter);
     const Alone alone;
@@ -1063,8 +1061,7 @@ void views() {
     for (std::uint32_t seed = 1; seed <= 6; ++seed) {
         Viewed device(game, alone);
         auto& play = device.play;
-        Published heard;
-        play.interactions().published = &heard;
+        play.interactions().shared_values = &shown[0];
         play.snapshot_every = 7;
         play.open(5, 2);
         std::mt19937 random(seed);
@@ -1076,7 +1073,7 @@ void views() {
             const auto action = random() % 10;
 
             if (action <= 1) {
-                heard.values[lights] = random() % 2;
+                play.interactions().shared_values = &shown[random() % 2];
             } else if (action <= 4) {
                 play.input("bust", at(now));
             } else if (action == 5) {
@@ -1114,7 +1111,7 @@ void views() {
         return copy(partial::LocalRecords::encode(request, bytes));
     };
     const Bytes bust =
-        copy(partial::LocalRecords::encode(partial::LocalRecords::Event{.code = 1, .values = Bytes{1}}, bytes));
+        copy(partial::LocalRecords::encode(partial::LocalRecords::Event{.code = 1, .values = Bytes{1}, .write = 0}, bytes));
 
     for (const auto& record : {ending(true), bust, bust, bust, ending(false)})
         answers.admit(record);
@@ -1131,7 +1128,6 @@ void views() {
 void root_views() {
     namespace partial = bricks::tet::partial;
     using Result = partial::RootViews::Result;
-    constexpr std::uint32_t lights = 131073;
 
     const Alone alone;
     const auto load = [](std::size_t) { return std::make_unique<Game>(views_logic, views_adapter); };
@@ -1143,9 +1139,8 @@ void root_views() {
     // Three busts, each heard the lights on.
     auto game = load(0);
     Viewed device(*game, alone);
-    Published heard;
-    heard.values[lights] = 1;
-    device.play.interactions().published = &heard;
+    const auto shown = lights(true);
+    device.play.interactions().shared_values = &shown;
 
     for (const std::uint64_t second : {1, 5, 7})
         require(device.play.input("bust", at(second)) == partial::LocalPlay::Result::Applied);
@@ -1341,7 +1336,7 @@ void callbacks(const char* directory) {
     }
 
     // push, from the root's rule, past a threshold and clamped.
-    const auto base = load("base");
+    const auto base = load("game");
     auto root = base->initial();
     const auto claim = [&] {
         emitted = {};

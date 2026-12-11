@@ -1,10 +1,9 @@
-import { definePackage, deviceClass, setup, all, Flag, GCounter, number } from "../authoring.js";
+import { definePackage, deviceClass, setup, all, Flag, number, Sum, defineGame } from "../authoring.js";
 
-// The root declares the shared fields; the session draws the alarm count's start value once.
-const root = deviceClass({
-  name: "root", singleton: true,
-  state: { environment: {
-    alarms: GCounter(setup.random.u32(1, 1000)),
+// The values of the game; the session draws the alarm count's start value once.
+export const game = defineGame({
+  state: { global: {
+    alarms: Sum(setup.random.u32(1, 1000)),
     siren: Flag(),
   } },
 });
@@ -15,7 +14,7 @@ export const player = deviceClass({
     neighborhood: { beacon: number({ min: 0, max: 1000 }, 0) },
     global: {
       score: number(0),
-      trophies: GCounter(),
+      trophies: Sum(),
     },
   },
 });
@@ -31,7 +30,7 @@ player.on("trophy", player.state.global.trophies.add(1));
 // (docs/full-root.md). The beacon is not published.
 player.on("echo", score)
   .precondition(all(player.far.max(player.state.neighborhood.beacon).atLeast(1), player.state.global.score.atLeast(0)), score);
-player.on("alarm", root.state.environment.alarms.add(1));
-player.on("siren", root.state.environment.siren.raise());
+player.on("alarm", game.state.global.alarms.add(1));
+player.on("siren", game.state.global.siren.raise());
 
-export default definePackage({ classes: [root, player], remoteReconciliation: "always", adapters: { player: { generic: "./player-generic.ts" } } });
+export default definePackage({ classes: [player], remoteReconciliation: "always", adapters: { player: { generic: "./player-generic.ts" } } });

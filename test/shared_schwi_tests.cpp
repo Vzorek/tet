@@ -30,7 +30,7 @@ using namespace std::string_literals;
 
 enum : std::size_t { Root, West, Wing, East, Late, Count };
 
-constexpr std::array classes{"boss", "altar", "altar", "shrine", "altar"};
+constexpr std::array classes{"game", "altar", "altar", "shrine", "altar"};
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -580,8 +580,8 @@ void organizer(Field& field) {
 /// `package`, which has no invariants, with one over the shared value.
 std::vector<std::uint8_t> with_invariant(std::vector<std::uint8_t> package) {
     const std::string code = R"(({ names: ["a hundred left"], shared: ["hp"],
-        classes: [{ name: "altar", fields: [] }, { name: "boss", fields: [] }, { name: "shrine", fields: [] }],
-        check: function (game) { return game.boss[0].state.hp >= 100 ? [] : [[0, false]]; } }))";
+        classes: [{ name: "altar", fields: [] }, { name: "shrine", fields: [] }, { name: "game", fields: [] }],
+        check: function (game) { return game.game[0].state.hp >= 100 ? [] : [[0, false]]; } }))";
     package.resize(package.size() - 4);
 
     for (unsigned i = 0; i < 4; ++i)
@@ -880,7 +880,7 @@ void merges(Field& field) {
     const auto event = "020000000004 " + std::to_string(nursed);
     const auto list = conflicts_console(field, "");
     const auto at = list.find("TET CONFLICT " + event + " ");
-    const auto tail = " 2 3 0 atMost 500 low merge open 0:551\n";
+    const auto tail = " 1 3 0 atMost 500 low merge open 0:551\n";
     require(at != std::string::npos && list.find(tail, at) < list.find('\n', at), "the console lists it");
     require(conflicts_console(field, "apply 020000000004 1").starts_with("no conflict"), "it is told apart by its time");
 

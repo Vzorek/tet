@@ -122,13 +122,13 @@ function apiNames(games: readonly GameModel[], game: GameModel, callback: Callba
     ["ApiSend", root ? "timeline event" : "request",
       games.flatMap(item => (root ? item.package?.timelineEvents : item.requests)?.map(sent => sent.name) ?? [])],
     ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
-    ["ApiRaise", "environment Flag", shared("flag")],
-    ["ApiMax", "environment Max or shared Max", [...shared("max"), ...values("max")]],
-    ["ApiAdd", "environment counter or shared value that adds", [...shared("counter", "keyed"), ...values("add")]],
-    ["ApiSubtract", "shared value that subtracts", values("subtract")],
-    ["ApiMin", "shared Min", values("min")],
-    ["ApiSet", "shared Latest", values("set")],
-    ["ApiRead", "environment field", shared("flag", "max", "counter", "keyed")],
+    ["ApiRaise", "Flag of the game", [...shared("flag"), ...values("raise")]],
+    ["ApiMax", "Max of the game", [...shared("max"), ...values("max")]],
+    ["ApiAdd", "value of the game that adds", [...shared("counter", "keyed"), ...values("add")]],
+    ["ApiSubtract", "value of the game that subtracts", values("subtract")],
+    ["ApiMin", "Min of the game", values("min")],
+    ["ApiSet", "Latest of the game", values("set")],
+    ["ApiRead", "value of the game", shared("flag", "max", "counter", "keyed")],
   ];
   return new Map(names.map(([type, label, list]) => [type, { label, names: new Set(list) }]));
 }

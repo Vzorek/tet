@@ -47,7 +47,7 @@ enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
 using Classes = std::array<const char*, Count>;
 
 /// The class each device declares.
-constexpr Classes classes{"base", "charger", "charger", "pack", "pack"};
+constexpr Classes classes{"game", "charger", "charger", "pack", "pack"};
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive_root;
@@ -643,7 +643,7 @@ void console_views() {
 
     // The root itself, then the four devices, then the end.
     const auto root = query("device 0");
-    check(root.starts_with("TET OK device 5 20000000000 0 root 0 0 0 "), "index 0 is the root: " + root);
+    check(root.starts_with("TET OK device 5 20000000000 2 root 0 0 0 "), "index 0 is the root: " + root);
     check(query("device 5") == "TET OK device 5 0", "an index past the devices ends the list");
     check(refused("device") && refused("device x") && refused("device 1 2"), "malformed queries are refused");
 
@@ -763,7 +763,7 @@ void encounter_log() {
  */
 void always_ticks(const std::vector<std::uint8_t>& ticks) {
     archive = archive_root / "always";
-    Field field(ticks, {"base", "pack", "pack", "pack", "pack"});
+    Field field(ticks, {"game", "pack", "pack", "pack", "pack"});
     open(field, true);
     field.set(Pat, "button", 1);
     field.pass(5000ms);

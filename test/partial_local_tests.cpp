@@ -271,7 +271,7 @@ void local_records() {
 }
 
 /// The golden package's player and the codes it uses.
-constexpr std::uint32_t team_key = 0xdd0e9ae0, best = 131073, points = 131075;
+constexpr std::uint32_t team_key = 0xdd0e9ae0, best = 131074, points = 131075;
 enum Word : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, PointsRed, PointsBlue, Picks };
 
 const std::array slots{

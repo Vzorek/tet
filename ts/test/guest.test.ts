@@ -10,7 +10,7 @@ import { encodeRuntimePackage, type RuntimePackage } from "../analysis/runtime-p
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-guest-golden.hex", import.meta.url));
-const imports = `import { definePackage, deviceClass, setup, event, GCounter, number } from ${JSON.stringify(authoring)};\n`;
+const imports = `import { definePackage, deviceClass, setup, event, Sum, number } from ${JSON.stringify(authoring)};\n`;
 
 /** Golden package with a guest class, shared with the C++ decoder tests. */
 export const guestGoldenPackage: RuntimePackage = {
@@ -21,9 +21,9 @@ export const guestGoldenPackage: RuntimePackage = {
   keys: [],
   environment: [],
   classes: [
-    { name: "box", singleton: false, ownerScoped: true, requiredKeys: [], logic: "B", provisions: 1 },
+    { name: "box", root: false, ownerScoped: true, requiredKeys: [], logic: "B", provisions: 1 },
     {
-      name: "truck", singleton: false, ownerScoped: true, requiredKeys: [], logic: "T",
+      name: "truck", root: false, ownerScoped: true, requiredKeys: [], logic: "T",
       guest: { hosts: 1, statePages: 4 },
     },
   ],
@@ -72,7 +72,7 @@ const loaded = truck.state.local.cargo.add(load.amount);
 truck.on(load, loaded).precondition(truck.state.local.cargo.atLeast(0));`;
 
 test("the build emits a guest class's card layout with class flag b2", async () => {
-  const { report, bytes } = await build(truck(`${cargo}, a: number(0), visits: GCounter()`,
+  const { report, bytes } = await build(truck(`${cargo}, a: number(0), visits: Sum()`,
     `${loadEvent}\ntruck.on("visit", truck.state.local.visits.add(1));`));
   assert.ok(bytes, report);
   const name = bytes.indexOf(Buffer.from("truck"));

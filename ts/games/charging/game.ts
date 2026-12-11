@@ -1,4 +1,6 @@
-import { definePackage, deviceClass, all, seconds, self, guards, GCounter, device, number } from "../authoring.js";
+import {
+  definePackage, deviceClass, all, seconds, self, guards, device, number, Sum, defineGame,
+} from "../authoring.js";
 
 // Neighbor bindings, stale reads, and entering and leaving (docs/rules.md), loosely after the original GhostBuster's chargers,
 // not a port of them. A charger advertises whether it is open and how much charge a draw gives. A player docks when an
@@ -8,10 +10,7 @@ import { definePackage, deviceClass, all, seconds, self, guards, GCounter, devic
 // counts was heard in the last 10 s. A charger may name its warden, a device id it advertises in six bytes, which a
 // player copies from the charger it binds (`watch`). Its fields take every width (docs/storage.md): a
 // u8, u16s, a u32 and device ids.
-export const base = deviceClass({
-  name: "base", singleton: true,
-  state: { environment: { arrivals: GCounter() } },
-});
+export const game = defineGame({ state: { global: { arrivals: Sum() } } });
 
 export const charger = deviceClass({
   name: "charger",
@@ -50,7 +49,7 @@ const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 // rest are separate events, so its journal tells them apart. Each arm is an event of its own.
 player.onEnter(dock, (self, station) => guards()
   .when(self.state.local.docked.atMost(2),
-    [self.state.local.docked.add(1), self.state.local.station.set(station.id), base.state.environment.arrivals.add(1)])
+    [self.state.local.docked.add(1), self.state.local.station.set(station.id), game.state.global.arrivals.add(1)])
   .when(self.state.local.docked.atMost(999), [self.state.local.docked.add(1), self.state.local.station.set(station.id)]));
 player.onLeave(dock, self => guards().when(self.state.local.undocked.atMost(1), self.state.local.undocked.add(1))
   .when(self.state.local.undocked.atMost(999), self.state.local.undocked.add(1)));
@@ -67,7 +66,7 @@ player.on("watch", player.state.local.ward.set(plug.state.warden)).precondition(
 
 player.on("survey", player.state.local.best.set(level)).precondition(all(level.atLeast(1), level.heardWithin(seconds(10))));
 
-export default definePackage({ classes: [base, charger, player], root: "partial",
+export default definePackage({ classes: [charger, player], root: "partial",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in charging_schwi_tests' field

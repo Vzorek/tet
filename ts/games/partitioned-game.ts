@@ -1,6 +1,6 @@
-import { defineGame } from "./authoring.js";
+import { definePartitionedGame } from "./authoring.js";
 
-export default defineGame({
+export default definePartitionedGame({
   fields: { resources: 1, purchases: 0, rejected: 0 },
   targets: { factory: "flag", visits: "counter" },
   predicates: {

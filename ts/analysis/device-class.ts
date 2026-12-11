@@ -1,6 +1,6 @@
 import { dirname, resolve } from "./virtual-path.js";
 import ts from "typescript";
-import { callOf, refOf, stateTypes, type Call, type Ref, type Trace } from "./authoring.js";
+import { callOf, emptyGame, refOf, stateTypes, type Call, type Ref, type Trace } from "./authoring.js";
 import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
@@ -87,8 +87,6 @@ export const frameSizeCode = 1013;
  * while local effects are final (docs/state.md).
  */
 export const reconciliationCode = 1016;
-/** Error: an environment value under a full root in the default mode, where a shared value is meant (docs/state.md). */
-export const sharedCode = 1021;
 /** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (docs/cards.md). */
 export const leaveReadCode = 1018;
 /**
@@ -102,6 +100,8 @@ export const guestHostsCode = 1022;
 export const setupKeyCode = 1023;
 /** What the build says of a function given where a JS callback goes. */
 export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
+/** The kinds of the game's values that only a full root keeps. */
+const fullKinds = ["Bounded", "Min", "Latest"];
 const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
@@ -217,6 +217,12 @@ export function readDeviceClasses(
   if (declarations.length !== constructors.length || new Set(constructors).size !== constructors.length) {
     fail(exportNode, "Export distinct static, immutable device class declarations.");
   }
+  // The game itself is a class of every package, which the root plays: its params, its state and its rules.
+  const declaredGames = definition.trace.classes.filter(item => callOf(item)!.kind === "defineGame");
+  if (declaredGames.length > 1) fail(callOf(declaredGames[1]), "A project declares its game once.");
+  const gameClass = declaredGames[0] ?? emptyGame((wrapper ?? callOf(constructors[0])!).site);
+  const gameCall = callOf(gameClass)!;
+  constructors.push(gameClass);
 
   function fail(where: Where, message: string, code?: number): never {
     const related = !where || !("site" in where || "at" in where) ? [] : definition.callers("at" in where ? where.at : where);
@@ -248,18 +254,18 @@ export function readDeviceClasses(
   }
 
   const arities = new Map([
-    ["definePackage", 1], ["defineGameParams", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
+    ["definePackage", 1], ["defineGame", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
     ["elapsed", 1],
     ["DeviceClass.timer", 1], ["Timer.start", 1], ["Timer.cancel", 0], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
     ["event.u32", 2], ["event.list", 2], ["runtime.number", 2], ["runtime.Flag", 1], ["DeviceClass.input", 2], ["DeviceClass.request", 2],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
-    ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
+    ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["CounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
     ["LvarThreshold.atLeast", 1], ["SharedValue.atLeast", 1], ["SharedValue.atMost", 1], ["SharedValue.add", 1],
     ["SharedValue.subtract", 1], ["SharedValue.max", 1], ["SharedValue.min", 1], ["SharedValue.set", 1],
-    ["observe.global", 1], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
-    ["MaxField.max", 1], ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
+    ["SharedValue.raise", 0], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
+    ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
     ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
@@ -323,7 +329,7 @@ export function readDeviceClasses(
       const input = callIn(call.args[0], "DeviceClass.input") ?? callIn(call.args[0], "DeviceClass.timer");
       if (input && input.owner !== call.owner) fail(argOf(call, 0), "A rule is on its own class's inputs and timers.");
       if (!input && typeof literalOf(argOf(call, 0)) !== "string") {
-        fail(argOf(call, 0), "on takes an event's name, cls.input(...) or cls.timer(...), a timeline event, or on the root class a request.");
+        fail(argOf(call, 0), "on takes an event's name, cls.input(...) or cls.timer(...), a timeline event, or on the game a request.");
       }
       const name = input?.kind === "DeviceClass.timer" ? timerName(input) : nameOf(input ? argOf(input, 0) : argOf(call, 0), "event name");
       if (events.has(name)) fail(call, `Duplicate event "${name}".`);
@@ -492,7 +498,7 @@ export function readDeviceClasses(
 
   // `const won = root.timelineEvent(...)` and `const claim = root.request(...)`.
   function declareRootMember(call: Call, kind: string): void {
-    if (!eventsByClass.has(call.owner as object)) fail(call, "Declare it on an exported device class.");
+    if (call.owner !== gameClass) fail(call, "Only the game has requests and timeline events: game.request, game.timelineEvent.");
     if (kind === "DeviceClass.timelineEvent") {
       if (call.args.length < 2 || call.args.length > 3) fail(call, "timelineEvent requires a name, data and optional options.");
       timelineEventCalls.push(call);
@@ -511,7 +517,7 @@ export function readDeviceClasses(
     const what = callOf(call.args[0]);
     if (what?.kind === "DeviceClass.timelineEvent") return void reactionCalls.push(call);
     if (what?.kind !== "DeviceClass.request") return register(call);
-    if (what.owner !== call.owner) fail(call, "A request's rule is the root class's that declares it: root.on(request, action).");
+    if (what.owner !== call.owner) fail(call, "A request's rule is the game's: game.on(request, action).");
     if (requestRules.has(what)) fail(call, `Request "${literalOf(argOf(what, 0))}" has two rules: give it one.`);
     requestRules.set(what, call);
   }
@@ -548,7 +554,7 @@ export function readDeviceClasses(
   const named = new Map<unknown, Call>();
   for (const cls of definition.trace.classes) {
     const call = callOf(cls)!;
-    const name = literalOf(nameNodeOf(cls));
+    const name = cls === gameClass ? "game" : literalOf(nameNodeOf(cls));
     const other = typeof name === "string" ? named.get(name) : undefined;
     if (other) {
       const at = (item: Call) => {
@@ -556,6 +562,7 @@ export function readDeviceClasses(
         const file = node.getSourceFile();
         return `${file.fileName.split("/").pop()}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
       };
+      if (name === "game") fail(named.get(name) === gameCall ? call : other, 'A device class is not named "game": that is the game itself.');
       fail(call, `Two device classes are named "${name}", at ${at(other)} and ${at(call)}: a class's name is unique in its game.`);
     }
     named.set(name, call);
@@ -594,7 +601,7 @@ export function readDeviceClasses(
       fail(call, `Nothing uses the ${what} "${name()}": say what it does, with cls.on(${what}, action).`);
     }
     if (call.kind === "DeviceClass.request" && !requestRules.has(call)) {
-      fail(call, `Request "${name()}" has no rule: say what the root does for it, with root.on(request, action).`);
+      fail(call, `Request "${name()}" has no rule: say what the root does for it, with game.on(request, action).`);
     }
   }
 
@@ -604,17 +611,12 @@ export function readDeviceClasses(
     return call;
   }
 
-  // `export const game = defineGameParams({...})`: its fields join every class's params
-  // (docs/storage.md).
-  const gameDefinitions = definition.trace.calls.filter(call => call.kind === "defineGameParams");
-  if (gameDefinitions.length > 1) fail(gameDefinitions[1], "A package declares its game-wide values once.");
-  const gameDefinition = gameDefinitions[0];
-
-  /** The values of `defineGameParams`, by name. */
+  /** The params of the game, which every class reads as its own (docs/storage.md). */
   function gameParams(): Map<string, Expr> {
-    if (!gameDefinition) return new Map();
-    const codecs = entriesOf(argOf(gameDefinition, 0));
-    if (!codecs) fail(argOf(gameDefinition, 0) ?? gameDefinition, "Declare the game's params as a static object.");
+    const params = entriesOf(argOf(gameCall, 0))?.get("params");
+    if (!params) return new Map();
+    const codecs = entriesOf(params);
+    if (!codecs) fail(params, "Declare the game's params as a static object.");
     return codecs;
   }
 
@@ -636,8 +638,10 @@ export function readDeviceClasses(
     node: Call; kind: SetupKey["kind"]; min: number; max: number; labels?: SetupKey["labels"];
     source: SetupSource;
   };
-  // While a class's game-wide fields (`defineGameParams`) are read: their setup keys come from the setup's game-wide values.
+  // While fields of the game (`defineGame`) are read: their setup keys come from the setup's game-wide values.
   let gameField = false;
+  /** While the game's state is read, which may draw random values. */
+  let gameState = false;
   const bundle = new Map<string, { descriptor: Extract<Initializer, { kind: "bundle" }>; uses: BundleUse[] }>();
   /** KeyedCounter targets and their declarations; their slots come from the key's range once keys are resolved. */
   const keyedNodes = new Map<Target, Call>();
@@ -754,7 +758,7 @@ export function readDeviceClasses(
       }
       case "setup.random.u32": {
         if (kind === "flag") fail(call, "A flag initializer must be a boolean or setup.Flag().");
-        if (gameField) fail(call, "A game-wide value is literal.number, setup.number or setup.Flag, the same on every device.");
+        if (gameField && !gameState) fail(call, "A game-wide value is literal.number, setup.number or setup.Flag, the same on every device.");
         const low = u32(argOf(call, 0), "setup random minimum", min, max);
         const high = u32(argOf(call, 1), "setup random maximum", low, max);
         return { kind: "random", min: low, max: high };
@@ -771,21 +775,16 @@ export function readDeviceClasses(
   if (constructors.length > maxEntries) fail(exportNode, `At most ${maxEntries} device classes are supported.`);
   const classes = constructors.map(definition => {
     const call = callOf(definition)!;
-    const schema = properties(argOf(call, 0), ["name", "guest", "singleton", "params", "physical", "state"], "a device class");
+    if (definition === gameClass) return { definition, call, name: "game", schema: properties(argOf(call, 0), ["params", "state"], "a game"), guest: undefined };
+    const schema = properties(argOf(call, 0), ["name", "guest", "params", "physical", "state"], "a device class");
     const name = nameOf(schema.get("name") ?? argOf(call, 0), "device-class name");
-    const flag = (key: "guest" | "singleton") => {
-      const node = schema.get(key);
-      const value = node ? literalOf(node) : false;
-      if (typeof value !== "boolean") fail(node, `A device class's ${key} is true or false.`);
-      return value;
-    };
-    const singleton = flag("singleton");
-    const guest = flag("guest") ? { node: schema.get("guest")!, hosts: [] as string[] } : undefined;
-    if (guest && singleton) fail(guest.node, "A guest class runs on no resident of its own; it cannot be the singleton.");
-    return { definition, call, name, singleton, schema, guest };
-  }).sort((a, b) => a.name < b.name ? -1 : 1);
+    const guestNode = schema.get("guest");
+    const isGuest = guestNode ? literalOf(guestNode) : false;
+    if (typeof isGuest !== "boolean") fail(guestNode, "A device class's guest is true or false.");
+    const guest = isGuest ? { node: guestNode!, hosts: [] as string[] } : undefined;
+    return { definition, call, name, schema, guest };
+  }).sort((a, b) => Number(a.definition === gameClass) - Number(b.definition === gameClass) || (a.name < b.name ? -1 : 1)); // the game last
   const names = new Set(classes.map(item => item.name));
-  let singletonClass: object | undefined;
 
   // A guest's hosts are the residents with an onEnter between them, whichever class declares it.
   for (const call of definition.trace.statements.filter(item => item.kind === "DeviceClass.onEnter")) {
@@ -806,33 +805,18 @@ export function readDeviceClasses(
     report(nodeOf(guest.node), guestHostsCode, `Guest class "${name}" is hosted by ${guest.hosts.map(host => `"${host}"`).join(", ")}.`,
       ts.DiagnosticCategory.Message);
   }
-  for (const { definition, call, singleton } of classes) {
-    if (singleton) {
-      if (singletonClass) fail(call, "A game package supports only one singleton device class.");
-      singletonClass = definition;
-    }
-  }
-  // A singleton that declares a request or a timeline event is the root class: the root plays it. Its state has one
-  // writer, the root: its own events (organizer inputs through its device adapter) and its request rules change it.
-  for (const call of [...timelineEventCalls, ...requestCalls]) {
-    if (call.owner !== singletonClass) {
-      fail(call, "Declare requests and timeline events on the singleton class, which the root plays.");
-    }
-  }
-  const runtimeCall = definition.trace.calls.find(call => call.kind.startsWith("runtime."));
-  if (runtimeCall && !singletonClass) {
-    fail(runtimeCall, "A game with runtime params has a singleton class, which the root plays: the organizer changes them there.");
-  }
-  const rootDefinition = timelineEventCalls.length || requestCalls.length || runtimeCall ? singletonClass : undefined;
   type RuntimeParam = { call: Call; min: number; max: number; value: number; fields: { game: GameModel; code: number }[] };
   /** The runtime params by the name the organizer knows them by: `x` of the game, or `class.x` of one class. */
   const runtimeParams = new Map<string, RuntimeParam>();
   for (const call of reactionCalls) {
-    if (call.owner === rootDefinition) fail(call, "Reactions belong to non-root classes; the root class acts in its request rules.");
+    if (call.owner === gameClass) fail(call, "A class of devices reacts to a timeline event, not the game, which sends it.");
   }
 
-  const games = classes.map(({ definition, name, singleton, schema, guest }, index) => {
-    const classInfo = { name, code: index + 1, singleton };
+  /** The game's values, every one by name, until the kind of root is known. */
+  const gameValues: { name: string; codec: Call; factory: string; game: GameModel; fieldCode(): number }[] = [];
+  const games = classes.map(({ definition, name, schema, guest }, index) => {
+    const isGame = definition === gameClass;
+    const classInfo = { name, code: index + 1, root: isGame };
     const game: GameModel = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
     if (guest) {
       game.guest = {
@@ -846,24 +830,25 @@ export function readDeviceClasses(
       (game.provisions ??= []).push({ guest, node: nodeOf(call) });
     }
     const physicalNode = schema.get("physical");
-    if (physicalNode) game.physical = physicalFields(physicalNode, definition, name, !!guest);
+    if (physicalNode) game.physical = physicalFields(physicalNode, name, !!guest);
     let fieldCode = 0;
     const gameCodecs = gameParams();
-    const groups = stateGroups(schema.get("state"));
+    const groups = stateGroups(schema.get("state"), isGame);
     for (const section of ["params", "state"] as const) {
-      const input = schema.get(section);
+      const input = isGame && section === "params" ? undefined : schema.get(section);
       if (section === "params" && !input && !gameCodecs.size) continue;
       const own = section === "state" ? new Map([...groups].map(([name, item]) => [name, item.codec]))
         : input ? entriesOf(input) : new Map<string, Expr>();
       if (!own) fail(input, `Declare a device class's ${section} as a static object of codecs.`);
       const codecs = new Map(own);
       for (const [name, codec] of section === "params" ? gameCodecs : []) {
-        if (codecs.has(name)) fail(own.get(name), `Param "${name}" is also a game-wide value of defineGameParams.`);
+        if (codecs.has(name)) fail(own.get(name), `Param "${name}" is also a param of the game.`);
         codecs.set(name, codec);
       }
       for (const name of [...codecs.keys()].sort()) {
         const input = codecs.get(name)!;
-        gameField = section === "params" && gameCodecs.get(name) === input;
+        gameState = isGame && section === "state";
+        gameField = gameState || section === "params" && gameCodecs.get(name) === input;
         identifier(input, name, section === "params" ? "param name" : "state field name");
         if (section === "params") {
           const runtimeParam = callIn(input.value)?.kind.startsWith("runtime.");
@@ -887,23 +872,23 @@ export function readDeviceClasses(
         const factory = codec?.kind.replace(/^state\./, "");
         if (!codec || !factory || !stateTypes.includes(factory)) fail(input, `Declare each field with a type: ${stateTypes.join(", ")}.`);
         const { scope } = groups.get(name)!;
-        const lvar = scope === "environment" && (factory === "Max" || factory === "KeyedCounter");
+        if (isGame && scope === "global") {
+          if (factory !== "KeyedCounter" && !sharedKinds.some(kind => kind === factory)) {
+            fail(codec, `The game's global state has no ${factory}: it holds ${["KeyedCounter", ...sharedKinds].sort().join(", ")}.`);
+          }
+          gameValues.push({ name, codec, factory, game, fieldCode: () => ++fieldCode });
+          continue;
+        }
         if (factory === "ring" || factory === "stack" || factory === "array") {
           if (scope !== "local") fail(codec, `A ${factory} is only in the group local.`);
           (game.containers ??= []).push(container(codec, name, factory));
           continue;
         }
-        const shared = scope === "global" && sharedKinds.find(kind => kind === factory && kind !== "Flag");
-        if (shared) {
-          sharedValues.push(sharedValue(codec, name, shared, singleton && section === "state" && !gameField));
-          continue;
-        }
-        if (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar) {
-          fail(codec, `The group ${scope} has no ${factory}: it holds number, Flag, GCounter and device.`);
+        if (!["number", "Flag", "Sum", "device"].includes(factory)) {
+          fail(codec, `The group ${scope} has no ${factory}: it holds number, Flag, Sum and device. The game's global state has Max and the like.`);
         }
         if (factory === "device") {
           // A device id (docs/state.md): none at first, six bytes in the state.
-          if (scope === "environment") fail(codec, "Declare device id fields in a device class's state.");
           if (codec.args.length) fail(codec, "A device field takes no arguments: it holds none at first.");
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
             fieldCode: ++fieldCode, codecKind: "device", min: 0, max: maxU32, value: 0 });
@@ -915,49 +900,17 @@ export function readDeviceClasses(
           }
           continue;
         }
-        const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag"
-          : factory === "Max" ? "max" : factory === "KeyedCounter" ? "keyed" : "counter";
-        if (scope === "environment" && (!singleton || codecKind === "number")) {
-          fail(codec, "The group environment holds Flags, GCounters, Maxes and KeyedCounters, in the singleton class.");
-        }
+        const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag" : "counter";
         if (scope === "global") {
           fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
-        }
-        if (scope === "neighborhood" && definition === rootDefinition) {
-          fullOnly.push({ node: nodeOf(codec), what: `neighborhood field "${name}" of the root class`,
-            why: "the root never moves, so no device would read it" });
-        }
-        if (codecKind === "max" || codecKind === "keyed") {
-          partialOnly.push({ node: nodeOf(codec), what: `${factory} "${name}" in the group environment` });
-        }
-        if (codecKind === "keyed") {
-          if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "KeyedCounter requires a setup key and optional labels.");
-          const key = literalOf(argOf(codec, 0));
-          if (typeof key !== "string") fail(argOf(codec, 0), "Use a nonempty literal setup key.");
-          shortString(argOf(codec, 0), key, "setup bundle key");
-          // The counter reads only the key's range, not a value of the root's row; it still shares the key's labels.
-          const use = { node: codec, kind: "number" as const, min: 0, max: maxU32,
-            labels: bundleLabels(argOf(codec, 1), "number", 0, maxU32), source: "row" as const };
-          const existing = bundle.get(key);
-          if (existing) existing.uses.push(use);
-          else bundle.set(key, { descriptor: { kind: "bundle", key: 0, name: key }, uses: [use] });
-          game.targets.push({ name, scope, section, ownerClass: classInfo.code, fieldCode: ++fieldCode, kind: "keyed", key });
-          keyedNodes.set(game.targets[game.targets.length - 1], codec);
-          continue;
         }
         let min = 0;
         let max = codecKind === "flag" ? 1 : maxU32;
         let initial = argOf(codec, 0);
-        if ((codecKind === "number" || codecKind === "max") && codec.args.length === 2) {
+        if (codecKind === "number" && codec.args.length === 2) {
           const limits = properties(argOf(codec, 0), ["min", "max"], "integer codec bounds");
           min = u32(limits.get("min"), "integer codec minimum");
           max = u32(limits.get("max"), "integer codec maximum", min);
-          initial = argOf(codec, 1);
-        } else if (codecKind === "max") {
-          if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "Max requires a range and an optional initializer.");
-          const limits = properties(argOf(codec, 0), ["min", "max"], "Max bounds");
-          min = u32(limits.get("min"), "Max minimum");
-          max = u32(limits.get("max"), "Max maximum", min);
           initial = argOf(codec, 1);
         } else if (codec.args.length > 1) {
           fail(codec, "Provide one initializer, with optional bounds before a number initializer.");
@@ -965,13 +918,10 @@ export function readDeviceClasses(
         // A field that only names a setup number takes its range.
         const start = codecKind === "number" && codec.args.length === 1 && callIn(initial?.value, "setup.number");
         if (start) ({ min, max } = setupNumber(start).range ?? { min, max });
-        const init = codecKind === "max" && !initial
-          ? { kind: "literal" as const, value: min } : initializer(initial, codecKind === "max" ? "number" : codecKind, min, max, name);
+        const init = initializer(initial, codecKind, min, max, name);
         const metadata = { name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode };
         if (codecKind === "number") {
           game.fields.push({ ...metadata, codecKind, min, max, value: init.kind === "literal" ? init.value : min });
-        } else if (codecKind === "max") {
-          game.targets.push({ ...metadata, kind: "max", min, max });
         } else {
           game.targets.push({ ...metadata, kind: codecKind });
         }
@@ -980,14 +930,67 @@ export function readDeviceClasses(
         }
       }
     }
-    gameField = false;
+    gameField = gameState = false;
     return { definition, game };
   });
+  declareGameValues();
+
+  /**
+   * How the game's values are kept (docs/state.md): under a full root as shared values, which the root keeps in order;
+   * under a partial root, and under "always", as LVars, which only grow.
+   */
+  function declareGameValues(): void {
+    const merges = definition.trace.statements.some(call => call.kind.startsWith("Rule.") && call.args.length > 1);
+    const full = declaredRoot === "full" || declaredRoot === undefined && (merges || fullOnly.length > 0 || gameValues.some(item => fullKinds.includes(item.factory)));
+    gameField = gameState = true;
+    for (const { name, codec, factory, game, fieldCode } of gameValues) {
+      const kind = sharedKinds.find(kind => kind === factory);
+      if (kind && fullKinds.includes(kind)) {
+        fullOnly.push({ node: nodeOf(codec), what: `${kind} "${name}" of the game`, why: kind === "Min"
+          ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
+      }
+      if (kind && (fullKinds.includes(kind) || full && (reconciliation ?? "never") === "never")) {
+        sharedValues.push(sharedValue(codec, name, kind));
+        continue;
+      }
+      const metadata = { name, scope: "environment" as const, section: "state" as const, ownerClass: game.classInfo!.code, fieldCode: fieldCode() };
+      if (!kind) {
+        partialOnly.push({ node: nodeOf(codec), what: `KeyedCounter "${name}"` });
+        if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "KeyedCounter requires a setup key and optional labels.");
+        const key = literalOf(argOf(codec, 0));
+        if (typeof key !== "string") fail(argOf(codec, 0), "Use a nonempty literal setup key.");
+        shortString(argOf(codec, 0), key, "setup bundle key");
+        // The counter reads only the key's range, not a value; it still shares the key's labels.
+        const use = { node: codec, kind: "number" as const, min: 0, max: maxU32,
+          labels: bundleLabels(argOf(codec, 1), "number", 0, maxU32), source: "row" as const };
+        const existing = bundle.get(key);
+        if (existing) existing.uses.push(use);
+        else bundle.set(key, { descriptor: { kind: "bundle", key: 0, name: key }, uses: [use] });
+        game.targets.push({ ...metadata, kind: "keyed", key });
+        keyedNodes.set(game.targets[game.targets.length - 1], codec);
+        continue;
+      }
+      const ranged = kind === "Max";
+      if (codec.args.length > (ranged ? 2 : 1)) fail(codec, `${kind} takes ${ranged ? "a range and " : ""}an optional initial value.`);
+      const range = ranged ? properties(argOf(codec, 0), ["min", "max"], "Max bounds") : undefined;
+      const min = range ? u32(range.get("min"), "Max minimum") : 0;
+      const max = range ? u32(range.get("max"), "Max maximum", min) : kind === "Flag" ? 1 : maxU32;
+      const initial = argOf(codec, ranged ? 1 : 0);
+      const init = ranged && !initial ? { kind: "literal" as const, value: min }
+        : initializer(initial, kind === "Flag" ? "flag" : kind === "Sum" ? "counter" : "number", min, max, name);
+      game.targets.push({ ...metadata, initializer: init, ...ranged ? { kind: "max", min, max } : { kind: kind === "Flag" ? "flag" : "counter" } });
+    }
+    gameField = gameState = false;
+    for (const { game } of games) {
+      if (game.targets.length > maxEntries) fail(gameCall, `At most ${maxEntries} values that only grow are supported in one group.`);
+    }
+  }
 
   /** A class's state by name, each in its group: `state: { local: { ... }, global: { ... } }`. */
-  function stateGroups(input: Expr | undefined): Map<string, { scope: FieldScope; codec: Expr }> {
+  function stateGroups(input: Expr | undefined, isGame: boolean): Map<string, { scope: FieldScope; codec: Expr }> {
     const out = new Map<string, { scope: FieldScope; codec: Expr }>();
-    const groups = input ? properties(input, ["local", "neighborhood", "global", "environment"], "state") : new Map<string, Expr>();
+    const groups = input ? properties(input, ["local", "neighborhood", "global"], "state") : new Map<string, Expr>();
+    if (isGame && groups.has("neighborhood")) fail(groups.get("neighborhood"), "The game has no neighborhood state: no device is near the root.");
     for (const [scope, group] of groups) {
       const codecs = entriesOf(group);
       if (!codecs) fail(group, `Declare the group ${scope} as a static object of types.`);
@@ -1001,14 +1004,15 @@ export function readDeviceClasses(
   }
 
   /**
-   * `Sum(initial?)`, or `Bounded|Max|Min|Latest({ min, max }, initial?)` in the group global: a shared value
-   * (docs/state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
+   * `Sum(initial?)`, `Flag(initial?)` or `Bounded|Max|Min|Latest({ min, max }, initial?)` of the game, as a shared value
+   * (docs/state.md). A Min starts at `max`, the others at `min`.
    */
-  function sharedValue(codec: Call, name: string, kind: SharedValue["kind"], declarable: boolean): SharedValue {
-    if (!declarable) fail(codec, "Declare shared values in the singleton class's state.");
-    fullOnly.push({ node: nodeOf(codec), what: `shared value "${name}"`, why: kind === "Max" || kind === "Sum"
-      ? `there, declare it as ${kind === "Max" ? "Max" : "GCounter"} in the group environment`
-      : kind === "Min" ? "no LVar that keeps a minimum is built" : "any device may lower it or overwrite it, so its changes need an order" });
+  function sharedValue(codec: Call, name: string, kind: SharedValue["kind"]): SharedValue {
+    if (kind === "Flag") {
+      const initial = codec.args.length ? literalOf(argOf(codec, 0)) : false;
+      if (typeof initial !== "boolean" || codec.args.length > 1) fail(codec, "A Flag of the game takes an optional literal boolean.");
+      return { name, kind, min: 0, max: 1, value: Number(initial) };
+    }
     const range = kind === "Sum" ? undefined : properties(argOf(codec, 0), ["min", "max"], `${kind} bounds`);
     const min = range ? u32(range.get("min"), `${kind} minimum`, 0, maxShared) : 0;
     const max = range ? u32(range.get("max"), `${kind} maximum`, min, maxShared) : maxShared;
@@ -1053,13 +1057,10 @@ export function readDeviceClasses(
    * A class's physical state, in name order (docs/rules.md): what its poll
    * function reports and its events may read, each value with a range like an event input's.
    */
-  function physicalFields(input: Expr, definition: object, name: string, guest: boolean): PhysicalField[] {
+  function physicalFields(input: Expr, name: string, guest: boolean): PhysicalField[] {
     const codecs = entriesOf(input);
     if (!codecs) fail(input, "Declare a device class's physical state as a static object of codecs.");
     if (guest) fail(input, `Guest class "${name}" declares no physical state: a guest has no hardware of its own.`);
-    if (definition === rootDefinition) {
-      fail(input, `The root class declares no physical state: polling on the root is not built.`);
-    }
     return [...codecs.keys()].sort().map(field => {
       const node = codecs.get(field)!;
       identifier(node, field, "physical field name");
@@ -1075,8 +1076,8 @@ export function readDeviceClasses(
     });
   }
 
-  const root = games.find(({ definition }) => definition === singletonClass);
-  const environmentTargets = root?.game.targets.filter(target => target.scope === "environment") ?? [];
+  const root = games.find(({ definition }) => definition === gameClass)!;
+  const environmentTargets = root.game.targets.filter(target => target.scope === "environment");
   const bundleKeys = [...bundle.keys()].sort();
   const keys = setupKeys(bundleKeys);
   for (const [target, node] of keyedNodes) {
@@ -1370,7 +1371,7 @@ export function readDeviceClasses(
 
   function declared<T extends { call: Call }>(list: readonly T[], input: Expr | undefined, label: string): T {
     const found = list.find(item => item.call === callOf(input?.value));
-    if (!found) fail(input, `Use a ${label} declared with the root class's ${label} method.`);
+    if (!found) fail(input, `Use a ${label} declared with the game's ${label === "request" ? label : "timelineEvent"} method.`);
     return found;
   }
 
@@ -1388,20 +1389,20 @@ export function readDeviceClasses(
     /** The field a handle stands for: a game-wide value (`game.params.x`) is every class's own param. */
     const fieldOf = (value: unknown): FieldRef | undefined => {
       const ref = fieldRefOf(value);
-      return ref && callOf(ref.cls)?.kind === "defineGameParams" ? { ...ref, cls: definition } : ref;
+      return ref && ref.cls === gameClass && ref.section === "params" ? { ...ref, cls: definition } : ref;
     };
     const fieldCodes = new Map(game.fields.map(({ name, section }, index) => [`${section}.${name}`, index + 1]));
     const targetCodes = new Map(game.targets
       .map(({ name, scope }, index) => [`${scope === "environment" ? "environment" : "state"}.${name}`, index + 1]));
 
-    // The scope rule: a class reads another class's fields only through its neighbors, observe or an LVar threshold, and writes them
-    // only by contributing to an LVar or sending a request. This holds in games with a partial or a full root alike.
+    // The scope rule: a class reads another class's fields only through its neighbors, and the game's `global` state, and changes them
+    // only there, in a transaction or by a request. This holds in games with a partial or a full root alike.
     function refuseForeign(node: Where, input: Expr, access: "read" | "write"): void {
       const ref = fieldOf(input.value);
-      if (!ref || ref.cls === definition || !isClass(ref.cls)) return;
+      if (!ref || ref.cls === definition || !isClass(ref.cls) && ref.cls !== gameClass) return;
       fail(node, access === "read"
-        ? `A class reads another class's fields only through its neighbors, observe or an LVar threshold; "${ref.name}" is not this class's.`
-        : `A class changes another class's fields only by contributing to an LVar or sending a request; "${ref.name}" is not this class's.`,
+        ? `A class reads another class's fields only through its neighbors; "${ref.name}" is not this class's.`
+        : `A class changes another class's fields only in a transaction, or the root's by a request; "${ref.name}" is not this class's.`,
       scopeRuleCode);
     }
 
@@ -1453,7 +1454,7 @@ export function readDeviceClasses(
     function targetCode(value: unknown): number | undefined {
       const ref = fieldOf(value);
       if (ref?.section !== "state") return;
-      if (ref.cls === root?.definition) {
+      if (ref.cls === gameClass) {
         const shared = targetCodes.get(`environment.${ref.name}`);
         if (shared !== undefined) return shared;
       }
@@ -1463,18 +1464,18 @@ export function readDeviceClasses(
     /** A shared value of the package, 1-based. */
     function sharedCode(value: unknown): number | undefined {
       const ref = fieldOf(value);
-      const index = ref?.section === "state" && ref.cls === root?.definition ? sharedValues.findIndex(item => item.name === ref.name) : -1;
+      const index = ref?.section === "state" && ref.cls === gameClass ? sharedValues.findIndex(item => item.name === ref.name) : -1;
       return index < 0 ? undefined : index + 1;
     }
 
     /** The shared value a guard or action uses, and whether its rule may. */
     function usesShared(call: Call, context: Context): number {
       if (context === "transaction") {
-        fail(call, "A transaction's halves change their own two devices: change a shared value beside it, as [transaction(...), boss.state.hp.add(1)], " +
+        fail(call, "A transaction's halves change their own two devices: change a value of the game beside it, as [transaction(...), game.state.global.hp.add(1)], " +
           "and test one in its rule's precondition.");
       }
       if (!["event", "root"].includes(context) || game.guest) {
-        fail(call, "Only events read and change shared values yet: not reactions, request rules or guests.");
+        fail(call, "Only events read and change values of the game yet: not reactions, request rules or guests.");
       }
       return sharedCode(call.owner)!;
     }
@@ -1492,11 +1493,11 @@ export function readDeviceClasses(
       const code = targetCode(call.owner);
       if (code === undefined || game.targets[code - 1].kind !== kind) {
         const ref = fieldOf(call.owner);
-        if (ref && root && ref.cls === root.definition && definition !== root.definition) {
-          fail(call, "Only environment fields accept contributions from outside the singleton device class.", scopeRuleCode);
+        if (ref?.cls === gameClass && definition !== gameClass) {
+          fail(call, "Devices change only the game's global state: its local state is the root's alone.", scopeRuleCode);
         }
         refuseForeign(call, ownerOf(call), "write");
-        fail(call, "Contribute to this device class's state or a singleton environment field.");
+        fail(call, "Change this device class's state or the game's global state.");
       }
       return code;
     }
@@ -1553,8 +1554,8 @@ export function readDeviceClasses(
         const owner = [...captures.slots.values()].find(item => item.descriptor.code === slot.descriptor.observe!.of)!;
         return extra(captures, "id__heard", { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: owner.descriptor.code } });
       }
-      if (!kind?.startsWith("neighborhood") && kind !== "global") {
-        fail(node, "Only neighborhood and global reads (cls.near.max, a bound neighbor's state, observe.global) are heard at a time.");
+      if (!kind?.startsWith("neighborhood")) {
+        fail(node, "Only neighborhood reads (cls.near.max, a bound neighbor's state) are heard at a time.");
       }
       return extra(captures, `${slot.descriptor.name}__heard`,
         { min: 0, max: maxU32, observe: { kind: "heard", code: 0, of: slot.descriptor.code } });
@@ -1592,8 +1593,8 @@ export function readDeviceClasses(
       const { cls, range: rangeName, where: whereNode } = encounterTarget(ownerOf(call), method);
       const met = games.find(item => item.definition === cls)?.game;
       if (!met) fail(call, "Read a device class of this package.");
-      if (definition === rootDefinition || cls === rootDefinition) {
-        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      if (definition === gameClass || cls === gameClass) {
+        fail(call, "The game takes no part in neighborhood interactions: no device is near the root.", scopeRuleCode);
       }
       hosted(met, call);
       const observe = { range: ranges.indexOf(rangeName as typeof ranges[number]),
@@ -1684,8 +1685,8 @@ export function readDeviceClasses(
      * reads them. In an onEnter or onLeave event it is always bound, so its owner is at least 1.
      */
     function neighborBinding(call: Call, encounter?: "enter" | "leave", use?: unknown): Binding {
-      if (definition === rootDefinition) {
-        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      if (definition === gameClass) {
+        fail(call, "The game takes no part in neighborhood interactions: no device is near the root.", scopeRuleCode);
       }
       const met = encounterTarget(encounter ? argOf(call, 0)! : { value: use, at: { call, path: [] } }, encounter === "leave" ? "onLeave" : "onEnter");
       const boundDefinition = met.cls;
@@ -1702,8 +1703,8 @@ export function readDeviceClasses(
         fail(call, "A guest class has no radio and hears no residents: it binds only its host.");
       }
       hosted(bound, call);
-      if (boundDefinition === rootDefinition) {
-        fail(call, "The root class takes no part in neighborhood interactions: the root never moves.", scopeRuleCode);
+      if (boundDefinition === gameClass) {
+        fail(call, "The game takes no part in neighborhood interactions: no device is near the root.", scopeRuleCode);
       }
       const range = met.range === undefined ? ranges.length - 1 : ranges.indexOf(met.range as typeof ranges[number]);
       const whereNode = met.where;
@@ -1762,59 +1763,30 @@ export function readDeviceClasses(
     }
 
     // A read of other devices' values names a field of a scope, of any class, and what to take over the owners it covers.
-    const observations: Record<string, { kind: ObservationKind; scope: FieldScope }> = {
-      "observe.environment": { kind: "environment", scope: "environment" },
-      "observe.global": { kind: "global", scope: "global" },
-    };
+    const observations: Record<string, true> = { "observe.global": true };
 
     function observation(call: Call, name: string, code: number): Capture {
-      const kindName = call.kind;
-      const { kind, scope } = observations[kindName];
-      if (kind === "global") {
-        fullOnly.push({ node: nodeOf(call), what: "observe.global", why: "a game with a partial root has no global state" });
-      } else if (kind === "environment") {
-        partialOnly.push({ node: nodeOf(call), what: kindName });
-      }
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
-      const ref = fieldOf(argOf(call, 0)?.value);
-      const shown = kind === "global" ? sharedCode(ref && argOf(call, 0)!.value) : undefined;
-      if (shown !== undefined) {
-        const { min, max } = sharedValues[shown - 1];
-        return { name, code, min, max, count: 1, observe: { kind, code: shown - 1 } };
-      }
-      const owner = ref && games.find(item => item.definition === ref.cls)?.game;
-      const field = owner && ref.section === "state" ? [...owner.fields, ...owner.targets].find(item =>
-        item.name === ref.name && item.section === "state" && item.ownerClass === owner.classInfo!.code) : undefined;
-      if (!owner || !field) fail(argOf(call, 0), "Read a state field of a device class of this package.");
-      if (field.scope !== scope) {
-        fail(argOf(call, 0), `${kindName} reads a ${scope} field; "${ref!.name}" is ${field.scope ?? "local"}.`);
-      }
-      if (owner.guest) fail(argOf(call, 0), "Guests publish nothing: a guest class's fields cannot be read.");
-      if (kind === "global") {
-        // One owner publishes it, so a read names one value; the root class's state is the root's own play, not published.
-        if (!owner.classInfo!.singleton) fail(argOf(call, 0), "observe.global reads a global field of the singleton class.");
-        if (owner === game) fail(argOf(call, 0), "A class reads its own global fields from its state, not through observe.global.");
-        globalReads.push(call);
-      }
-      const target = "kind" in field ? field : undefined;
-      if (!target && (field as { codecKind?: string }).codecKind === "device") {
-        fail(argOf(call, 0), `${kindName} reads numbers; "${ref!.name}" is a device id field, which a neighbor binding reads.`);
-      }
-      // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
-      if (target && kind === "global") partialOnly.push({ node: nodeOf(call), what: `${kindName} of monotonic field "${ref!.name}"` });
-      if (kind === "environment") {
-        if (call.args.length !== (target?.kind === "keyed" ? 2 : 1)) {
-          fail(call, target?.kind === "keyed" ? "Read a KeyedCounter at a slot: observe.environment(field, slot)."
-            : "observe.environment takes a slot only for a KeyedCounter.");
+      const field = argOf(call, 0);
+      const keyed = (target?: Target) => {
+        if (call.args.length !== (target ? 2 : 1)) {
+          fail(call, target ? "Read a KeyedCounter at a slot: observe.global(field, slot)." : "observe.global takes one value of the game.");
         }
-      } else if (call.args.length !== 1) fail(call, `${kindName} takes one field.`);
-      const flag = target ? target.kind === "flag" : (field as { codecKind?: string }).codecKind === "flag";
-      const low = target ? target.kind === "max" ? target.min ?? 0 : 0 : (field as { min?: number }).min ?? 0;
-      const high = flag ? 1 : target ? target.kind === "max" ? target.max ?? maxU32 : maxU32 : (field as { max?: number }).max ?? maxU32;
-      const slot = target?.kind === "keyed" ? keyedSlot(argOf(call, 1), target, undefined, "event") : undefined;
+      };
+      const shown = sharedCode(field?.value);
+      if (shown !== undefined) {
+        keyed();
+        const { min, max } = sharedValues[shown - 1];
+        return { name, code, min, max, count: 1, observe: { kind: "global", code: shown - 1 } };
+      }
+      const target = fieldOf(field?.value)?.cls === gameClass ? game.targets[targetCode(field!.value)! - 1] : undefined;
+      if (target?.scope !== "environment") fail(field, "observe.global reads a value of the game, game.state.global.");
+      keyed(target.kind === "keyed" ? target : undefined);
+      const slot = target.kind === "keyed" ? keyedSlot(argOf(call, 1), target, undefined, "event") : undefined;
       return {
-        name, code, min: low, max: high, count: 1,
-        observe: { kind, code: field.ownerClass! * 0x1_0000 + field.fieldCode!, ...(slot ? { slot } : {}) },
+        name, code, min: target.kind === "max" ? target.min ?? 0 : 0,
+        max: target.kind === "flag" ? 1 : target.kind === "max" ? target.max ?? maxU32 : maxU32, count: 1,
+        observe: { kind: "environment", code: target.ownerClass! * 0x1_0000 + target.fieldCode!, ...(slot ? { slot } : {}) },
       };
     }
 
@@ -2256,7 +2228,7 @@ export function readDeviceClasses(
       const at = callIn(call.owner, "KeyedCounterField.at");
       const code = targetCode(at ? at.owner : call.owner);
       const target = code === undefined ? undefined : game.targets[code - 1];
-      if (!target || target.scope !== "environment") fail(call, "Test an environment field of the root class.");
+      if (!target || target.scope !== "environment") fail(call, "Test a value of the game.");
       if (target.kind === "keyed" && !at) fail(call, "Test one slot of a KeyedCounter: field.at(slot).atLeast(x).");
       return { code: code!, ...(at ? { slot: keyedSlot(argOf(at, 0), target, captures, context) } : {}) };
     }
@@ -2333,14 +2305,15 @@ export function readDeviceClasses(
           const time = heardSlot(captures!, slot, guard);
           return push({ source: "heard", code: time.descriptor.code, value: milliseconds(argOf(guard, 0)) });
         }
-        if (kind.startsWith("SharedValue.")) {
+        if (kind.startsWith("SharedValue.") && sharedCode(guard.owner) !== undefined) {
           return push({ source: "shared", code: usesShared(guard, context), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
             ...operand(argOf(guard, 0), captures), ...conditions?.has(guard) ? { condition: true } : {} });
         }
-        if (kind === "LvarThreshold.atLeast") {
-          if (context === "reaction") fail(guard, "A reaction's guard cannot test an LVar: a timeline event's replay records no read.");
+        if (kind === "LvarThreshold.atLeast" || kind.startsWith("SharedValue.")) {
+          if (kind === "SharedValue.atMost") fail(guard, "Only atLeast tests a value of the game with a partial root: it may grow before the device hears so.");
+          if (context === "reaction") fail(guard, "A reaction's guard cannot test a value of the game: a timeline event's replay records no read.");
           if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
-          if (context === "event") partialOnly.push({ node: nodeOf(guard), what: "an LVar threshold guard", local: true });
+          if (context === "event") partialOnly.push({ node: nodeOf(guard), what: "a test of a value of the game", local: true });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(argOf(guard, 0), captures), ...(slot ? { slot } : {}) });
         }
@@ -2578,7 +2551,7 @@ export function readDeviceClasses(
       if (Array.isArray(value)) return value.forEach(item => holdsBack(item, half, seen));
       const call = callOf(value);
       if (!call) return;
-      if (/^(FlagField\.raise|MaxField\.max|DeviceField\.(set|clear)|ArrayField\.set|ListField\.(append|pop|clear)|Timer\.(start|cancel))$/.test(call.kind)) {
+      if (/^(FlagField\.raise|DeviceField\.(set|clear)|ArrayField\.set|ListField\.(append|pop|clear)|Timer\.(start|cancel))$/.test(call.kind)) {
         fail(call, `A ${half.kind.slice("Transaction.".length)}'s changes are held back until the other side answers, as amounts: numbers and ` +
           "counters. Change this in the event itself, beside the transaction.");
       }
@@ -2605,7 +2578,7 @@ export function readDeviceClasses(
       const kind = call.kind;
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
         const code = contributionCode(call, target);
-        if (!onRoot(context)) partialOnly.push({ node: nodeOf(call), what: "a contribution inside a guarded or reacting action", local: true });
+        if (!onRoot(context)) partialOnly.push({ node: nodeOf(call), what: "a change of a value of the game inside a guarded or reacting action", local: true });
         return { code, kind: "contribute", ...read() };
       };
       switch (kind) {
@@ -2633,26 +2606,30 @@ export function readDeviceClasses(
           return param ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
         }
         case "FlagField.raise": return contribution("flag", () => ({ value: 1 }));
-        case "GCounterField.add": return contribution("counter", () => operand(argOf(call, 0), captures));
-        case "MaxField.max": return contribution("max", () => operand(argOf(call, 0), captures));
+        case "CounterField.add": return contribution("counter", () => operand(argOf(call, 0), captures));
         case "KeyedCounterField.add": {
           const code = contributionCode(call, "keyed");
           const slot = keyedSlot(argOf(call, 0), game.targets[code - 1], captures, context);
           return { code, kind: "contribute", ...operand(argOf(call, 1), captures), slot };
         }
         case "Request.send": {
-          if (onRoot(context)) fail(call, "Events and reactions of non-root classes send requests; the root class does not.");
+          if (onRoot(context)) fail(call, "Devices send requests; the game does not.");
           if (context === "transaction") fail(call, "A transaction's rules send no requests: a settling step cannot wait for room in the outbox.");
           partialOnly.push({ node: nodeOf(call), what: "sending a request" });
           const request = declared(requests, ownerOf(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(argOf(call, 0), request.captures, captures, "request data") };
         }
         case "TimelineEvent.send": {
-          if (!onRoot(context)) fail(call, "Only the root class's events and request rules send timeline events.");
+          if (!onRoot(context)) fail(call, "Only the game's rules send timeline events.");
           const note = declared(timelineEvents, ownerOf(call), "timeline event").timelineEvent;
           return { code: note.code, kind: "push", value: 0, args: argumentsOf(argOf(call, 0), note.data, captures, "timeline event data") };
         }
       }
+      if (kind.startsWith("SharedValue.") && targetCode(call.owner) !== undefined) {
+        const target = kind === "SharedValue.raise" ? "flag" : kind === "SharedValue.max" ? "max" : "counter";
+        return contribution(target, () => target === "flag" ? { value: 1 } : operand(argOf(call, 0), captures));
+      }
+      if (kind === "SharedValue.raise") return { code: usesShared(call, context), kind: "share", value: 1 };
       if (kind.startsWith("SharedValue.")) {
         return { code: usesShared(call, context), kind: "share", ...(kind === "SharedValue.subtract" ? { subtract: true } : {}),
           ...operand(argOf(call, 0), captures) };
@@ -2746,14 +2723,15 @@ export function readDeviceClasses(
       return `every(${shown}, ${shorten(text)})`;
     }
 
-    // A stable event: one Flag raise or GCounter add of a literal, unguarded; it lowers to a contribution.
+    // A stable event: one Flag raise or Sum add of a literal, unguarded; it lowers to a contribution.
     function stableContribution(action: Expr): { code: number; value: number } | undefined {
       const calls = flatten(action, call => call, maxElements, () => undefined);
       if (calls.length !== 1 || !calls[0]) return;
       const [call] = calls;
       const kind = call.kind;
-      if (kind === "FlagField.raise") return { code: contributionCode(call, "flag"), value: 1 };
-      if (kind === "GCounterField.add" && literalOf(argOf(call, 0)) !== undefined) {
+      if (kind.startsWith("SharedValue.") && targetCode(call.owner) === undefined) return;
+      if (kind === "FlagField.raise" || kind === "SharedValue.raise") return { code: contributionCode(call, "flag"), value: 1 };
+      if ((kind === "CounterField.add" || kind === "SharedValue.add") && literalOf(argOf(call, 0)) !== undefined) {
         return { code: contributionCode(call, "counter"), value: u32(argOf(call, 0), "counter contribution", 1) };
       }
     }
@@ -2764,7 +2742,7 @@ export function readDeviceClasses(
      */
     function tickTiming(name: string, event: Call, input: { period: Expr; options?: Expr }) {
       if (game.guest) fail(event, "A guest class has no ticks: it runs only during a visit, on its host.");
-      if (definition === rootDefinition) fail(event, "Ticks on the root class are not built.");
+      if (definition === gameClass) fail(event, "The game has no ticks.");
       const period = milliseconds(input.period);
       if (period < minTickPeriod) fail(input.period, `A tick's period must be at least ${minTickPeriod} ms.`);
       const longest = Math.max(period, defaultMaxMerge);
@@ -2835,7 +2813,7 @@ export function readDeviceClasses(
     const scheduled = new Set<string>();
 
     // The root class's own events (organizer inputs) run on the root, where its state has one writer.
-    const eventContext: Context = definition === rootDefinition ? "root" : "event";
+    const eventContext: Context = definition === gameClass ? "root" : "event";
     for (const name of names) {
       lowering = eventOf(name);
       const event = events.get(name)!;
@@ -2874,7 +2852,7 @@ export function readDeviceClasses(
         unmerged.push({ node: nodeOf(event), name, game, tick: false, encounter: false });
       } else if (eventContext === "root") {
         // Root state is not a history in either kind of game: nothing is merged later.
-        if (merge) fail(merge, "The root class's events take no merge: its state has one writer, the root.");
+        if (merge) fail(merge, "The game's events take no merge: its state has one writer, the root.");
       } else if (merge && game.guest) {
         fail(merge, "A guest's event takes no merge action: a visit is final on the card, and nothing replays it.");
       } else if (merge) {
@@ -2895,7 +2873,7 @@ export function readDeviceClasses(
       const postGuards = post ? readGuards(post) : [];
       const postCodes = predicates(postGuards, captures, eventContext, `${name}Postcondition`, undefined, undefined, new Set(postGuards));
       if (post && postCodes.some(code => game.predicates[code - 1].source !== "shared")) {
-        fail(post, `The postcondition of event "${labelOf(name)}" tests more than shared values, which is not supported yet.`);
+        fail(post, `The postcondition of event "${labelOf(name)}" tests more than values of the game, which is not supported yet.`);
       }
       if (post && postCodes.some(code => ownState(game.predicates[code - 1]))) {
         fail(post, `A bound in the postcondition of event "${labelOf(name)}" is the ${game.classInfo!.name}'s own state, which the event may ` +
@@ -2912,7 +2890,7 @@ export function readDeviceClasses(
       const starts = authored.filter(item => item.kind === "start");
       if (starts.length > 1) fail(action, `Event "${name}" starts at most one transaction.`);
       if (authored.filter(item => item.kind === "share").length > maxSharedParts) {
-        fail(action, `Event "${name}" changes shared values at most ${maxSharedParts} times.`);
+        fail(action, `Event "${name}" changes values of the game at most ${maxSharedParts} times.`);
       }
       const updates = authored.filter(item => item.kind !== "start");
       const apply: Action[] = [...due !== undefined ? [{ code: due, kind: "set" as const, value: 0 }] : [], ...updates];
@@ -2952,28 +2930,28 @@ export function readDeviceClasses(
         const application = literalOf(applier) as Application | undefined;
         const tested = predicateCodes.some(code => game.predicates[code - 1].source === "shared" && game.predicates[code - 1].condition);
         if (tested && postCodes.length) {
-          fail(merge, `The merge of ${label} would not say which condition failed: with a merge, test shared values in the precondition or the postcondition.`);
+          fail(merge, `The merge of ${label} would not say which condition failed: with a merge, test values of the game in the precondition or the postcondition.`);
         }
         if (!tested && (postconditions.get(event)?.args.length ?? 0) < 2) {
-          fail(merge, `The merge of ${label} would never run: only tests of shared values are checked again later, and its precondition has none.`);
+          fail(merge, `The merge of ${label} would never run: only tests of values of the game are checked again later, and its precondition has none.`);
         }
         // What an action that is no change of a shared value is, in plain words.
         const other = (items: readonly Action[]) => {
           const item = items.find(item => item.kind !== "share");
           return item && (item.kind === "callback" ? "runs a JS callback" : item.kind === "start" ? "starts a transaction"
             : item.kind === "send" ? "sends a request" : item.kind === "push" ? "sends a timeline event"
-            : item.kind === "contribute" ? "changes an environment value"
+            : item.kind === "contribute" ? "changes a value of the game"
             : item.kind === "schedule" ? "starts or cancels a timer" : `changes the ${game.classInfo!.name}'s own state`);
         };
         const acts = other(authored);
         if (acts) {
-          fail(merge, `The action of ${label} also ${acts}, which a merge cannot take back yet: an event with a merge changes only shared values.`);
+          fail(merge, `The action of ${label} also ${acts}, which a merge cannot take back yet: an event with a merge changes only values of the game.`);
         }
         if (arms(merge).some(arm => arm.choices.length)) fail(merge, `The merge of ${label} branches, which is not supported yet.`);
         const { apply } = ruleOf(merge, [], captures, eventContext, `${name}Merge`);
         const does = other(apply);
-        if (does) fail(merge, `The merge of ${label} ${does}, which is not supported yet: a merge changes only shared values.`);
-        if (apply.length > maxSharedParts) fail(merge, `The merge of ${label} changes shared values at most ${maxSharedParts} times.`);
+        if (does) fail(merge, `The merge of ${label} ${does}, which is not supported yet: a merge changes only values of the game.`);
+        if (apply.length > maxSharedParts) fail(merge, `The merge of ${label} changes values of the game at most ${maxSharedParts} times.`);
         if (apply.some(ownState)) {
           fail(merge, `An amount in the merge of ${label} is the ${game.classInfo!.name}'s own state, which may be different by then: ` +
             "use a number, a param or an input of the event.");
@@ -3119,12 +3097,9 @@ export function readDeviceClasses(
   // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
 
   const unmerged: { node: ts.Node; name: string; game: GameModel; tick: boolean; encounter: boolean }[] = [];
-  const globalReads: Call[] = [];
   const lowered = games.map(({ definition, game }) => {
     game.package = metadata;
-    // Only the singleton's row supplies environment keys; other classes never see them.
     const reads = [...game.fields, ...game.targets]
-      .filter(field => field.scope !== "environment" || game.classInfo!.singleton)
       .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
     game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
     // A guest has no radio: it never sees environment fields, so a guest class carries only its own.
@@ -3168,7 +3143,7 @@ export function readDeviceClasses(
     definition, fail,
     classes: games.map(({ definition, game }) =>
       ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
-    shared: sharedValues, root: root?.game.classInfo!.name,
+    shared: sharedValues, root: "game",
   }, invariantCalls, invariantsNode);
   oneEncounterPerBinding();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
@@ -3215,14 +3190,14 @@ export function readDeviceClasses(
     const { code, data } = timelineEvents.find(item => item.timelineEvent.name === `param ${label}`)!.timelineEvent;
     const sourceNode = nodeOf(call);
     const set = (field: number) => ({ kind: "set" as const, code: field, value: 0, capture: 1 });
-    const own = fields.find(({ game }) => game === root!.game);
-    root!.game.operations.push({
+    const own = fields.find(({ game }) => game === root.game);
+    root.game.operations.push({
       name: `param ${label}`, key: `param ${label}`, predicate: 0, sourceNode, captures: data, reconcile: [], rejectOnSubmit: true,
       apply: [...own ? [set(own.code)] : [], { kind: "push", code, value: 0, args: [{ value: 0, capture: 1 }] }],
       param: { name: label, value, timelineEvent: code },
     });
     for (const { game, code: field } of fields) {
-      if (game !== root!.game) (game.reactions ??= []).push({ timelineEvent: code, predicates: [], apply: [set(field)], sourceNode });
+      if (game !== root.game) (game.reactions ??= []).push({ timelineEvent: code, predicates: [], apply: [set(field)], sourceNode });
     }
   }
 
@@ -3261,12 +3236,8 @@ export function readDeviceClasses(
   function reconciliationRules(): void {
     const error = ts.DiagnosticCategory.Error;
     const setting = reconciliation ?? "never";
-    if (globalReads.length && (metadata.timelineEvents?.length ?? 0) > 0) {
-      report(nodeOf(globalReads[0]), reconciliationCode, "observe.global reads a singleton device's published value; this package's singleton is " +
-        "its root class, whose state is the root's own play and is not published.", error);
-    }
     if (sharedValues.length && setting === "always") {
-      report(exportNode, reconciliationCode, 'Shared values need remoteReconciliation: "never": under "always" the root replays whole events.', error);
+      report(exportNode, reconciliationCode, `${sharedValues[0].kind} "${sharedValues[0].name}" of the game needs remoteReconciliation: "never": under "always" the root replays whole events.`, error);
     }
     // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing or an
     // encounter.
@@ -3285,11 +3256,6 @@ export function readDeviceClasses(
     if (transaction && setting === "always") {
       report(transaction.sourceNode ?? exportNode, reconciliationCode, `Transaction "${transaction.name}" needs ` +
         'remoteReconciliation: "never": under "always" the root replays whole events in histories, which hold no transaction.', error);
-    }
-    if (setting === "always") return;
-    for (const { name } of environmentTargets) {
-      report(exportNode, sharedCode, `Environment value "${name}" would merge as heard, in no order: under a full root, declare a shared value ` +
-        "(Sum, Max, ... in the group global) instead.", error);
     }
   }
 
@@ -3377,14 +3343,14 @@ type FieldRef = Extract<Ref, { kind: "field" }>;
 
 /** The kinds of the calls that make an action. */
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
-  "FlagField.raise", "GCounterField.add", "MaxField.max", "KeyedCounterField.add", "SharedValue.add",
+  "FlagField.raise", "CounterField.add", "KeyedCounterField.add", "SharedValue.raise", "SharedValue.add",
   "SharedValue.subtract", "SharedValue.max", "SharedValue.min", "SharedValue.set", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
   "Timer.start", "Timer.cancel", "transaction", "Transaction.request", "Transaction.move",
   "Transaction.moveUpTo", "Transaction.response", "Transaction.error", "sequence", "guards", "match", "Arms.when",
   "Arms.else", "run"]);
 /** The kinds of the calls that make a predicate, an invariant or an aggregate. */
-const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", "Reach.count", "observe.environment", "observe.global", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
+const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", "Reach.count", "observe.global", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",
   "conserved", "invariant"]);
 
 /**

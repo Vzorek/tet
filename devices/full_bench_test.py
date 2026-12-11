@@ -231,7 +231,7 @@ def provision():
     for board in boards:
         bench.restart(board, 'wipe')
     command(root, 'root 1')
-    command(root, 'class desk')
+    command(root, 'class game')
     bench.restart(root)
     for board in devices:
         command(board, 'root 0')
@@ -263,7 +263,7 @@ def linking():
     check('a board blinks', wait(until=lambda: 'TET BLINK' in a.lines, limit=10))
     wait(5)
     check('and only that one', not any('TET BLINK' in board.lines for board in (root, b, c)))
-    check('no link to the root\'s class', 'cannot be linked' in refused(root, f'link desk {a.mac:012x}'))
+    check('no link to the root\'s class', 'cannot be linked' in refused(root, f'link game {a.mac:012x}'))
     check('no link of an unknown device', 'is not known' in refused(root, 'link panel 0123456789ab'))
 
     began = time.monotonic()

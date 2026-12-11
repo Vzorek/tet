@@ -1,6 +1,6 @@
 # Smallest game with a partial root
 
-One `player` class whose `discover` button counts in a local `GCounter`, which in a game with a
+One `player` class whose `discover` button counts in a local `Sum`, which in a game with a
 partial root is an ordinary local word with a single writer. The package derives as partial
 (execution ABI 2), so devices play it on the partial-root runtime (`PartialRun`): each discovery is an
 `E` record in the device's journal; besides run control and the cache, the device

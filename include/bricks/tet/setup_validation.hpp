@@ -28,8 +28,6 @@ struct SetupProblem {
         ExtraKey,           ///< The entry has a key its class does not use.
         OutOfRange,         ///< A value outside the key's range.
         LabelNotAllowed,    ///< A value in range, but not one of the key's labels.
-        SingletonNotOnRoot, ///< The root does not declare the singleton class.
-        SingletonPlacement, ///< A device other than the root declares the singleton class.
         NoAdapter,          ///< The class has no device adapter for the device's type.
         GuestClass,         ///< A resident declares a guest class, whose devices visit hosts.
         Row,                ///< A row matches by nothing valid, repeats an identifier, or names a class unfit for it.
@@ -133,13 +131,13 @@ void value_problems(const PackageIndex& index, const PackageIndex::Class& type, 
 
 /**
  * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
- * device adapter for it that is neither a guest's nor the root's own (docs/runs.md).
+ * device adapter for it that is neither a guest's nor the game's (docs/runs.md).
  */
 inline bool linkable(const PackageIndex& index, std::string_view name,
                      const std::optional<std::string>& device_type = std::nullopt) {
     const auto at = index.find_class(name);
 
-    if (!at || index.classes[*at].guest || index.classes[*at].singleton)
+    if (!at || index.classes[*at].guest || index.classes[*at].root)
         return false;
 
     return std::ranges::any_of(index.adapters, [&](const auto& adapter) {
@@ -181,7 +179,7 @@ inline std::vector<bayou::SetupEntry> setup_entries(std::span<const PackageIndex
 
 /**
  * @brief Why device `mac` of type `device_type`, matched by `row` (none: no row), cannot join a run with class
- * `class_name`: the class must be the game's, a resident class, the singleton only on the root, have a device adapter
+ * `class_name`: the class must be one of the game, a resident class, the game's own only on the root, have a device adapter
  * for the type (the root may run headless), and the row must hold exactly the keys the class takes from it, in range.
  * Each device checks itself before it joins, the root when it lists itself (docs/runs.md).
  */
@@ -193,7 +191,7 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::u
     const auto add = [&](Code code, std::string text) { out.push_back({.code = code, .mac = mac, .text = std::move(text)}); };
     const auto class_index = index.find_class(class_name);
 
-    if (!class_index) {
+    if (!class_index || (index.classes[*class_index].root && mac != root_mac)) {
         add(Code::UnknownClass, "unknown class " + class_name);
         return out;
     }
@@ -205,9 +203,6 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::u
         return out;
     }
 
-    if (type.singleton && mac != root_mac)
-        add(Code::SingletonPlacement, "singleton class " + class_name + " must be played by the root");
-
     if (mac != root_mac && !index.adapter_range(*class_index, device_type))
         add(Code::NoAdapter, "class " + class_name + " has no device adapter for " + std::string(device_type));
 
@@ -216,36 +211,20 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::u
 }
 
 /**
- * @brief Every problem that keeps a setup from being played with a game by the root, matched by `root_row` (none: no
- * row), which plays `root_class` (empty: none): every singleton class must be the root's, the environment's setup keys
- * must be in the root's row, the game-wide values must hold exactly the game's game-wide keys, in range, and each row
+ * @brief Every problem that keeps a setup from being played with a game: the game-wide values must hold exactly the
+ * game's game-wide keys, in range, and each row
  * must match by one identifier: a device row by MAC or name alone, naming a resident class or none, a card row by UID
  * alone or by colour and/or marking, naming a guest class and holding exactly its keys (`decode_setup` refuses a MAC,
  * name or UID listed twice), and no row may give more setup values with the game's and its identifier's than a device
  * resolves (`bayou::max_setup_entries`). Each device checks its own class and row with `join_problems`, the root's included.
  */
-inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup,
-                                                const Setup::Row* root_row, const std::string& root_class) {
+inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const Setup& setup) {
     using Code = SetupProblem::Code;
     using Row = Setup::Row;
     std::vector<SetupProblem> out;
     const auto whole = [&](Code code, std::string text) {
         out.push_back({.code = code, .mac = 0, .text = std::move(text)});
     };
-
-    for (const auto& type : index.classes) {
-        if (type.singleton && type.name != root_class)
-            whole(Code::SingletonNotOnRoot, "singleton class " + type.name + " must be played by the root");
-    }
-
-    for (const auto& initializer : index.environment) {
-        const auto present =
-            root_row && std::ranges::any_of(root_row->values, [&](const auto& v) { return v.key == initializer.a; });
-
-        if (initializer.kind == PackageIndex::InitKind::RootRow && !present)
-            whole(Code::MissingKey,
-                  "the environment needs setup key " + detail::key_name(index, initializer.a) + " in the root's row");
-    }
 
     for (const auto& key : index.keys) {
         const auto found = std::ranges::find(setup.info, key.key, &Setup::Value::key);
@@ -290,7 +269,7 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
 
         const auto class_index = index.find_class(row.class_name);
 
-        if (!class_index) {
+        if (!class_index || index.classes[*class_index].root) {
             add(Code::UnknownClass, "unknown class " + row.class_name);
             continue;
         }
@@ -330,9 +309,9 @@ constexpr std::uint32_t environment_word(std::uint64_t nonce, std::uint32_t code
 
 /**
  * @brief The environment start values of a new session, resolved once by its root.
- * @throws std::runtime_error If a value comes from a root setup row that lacks it; `validate_setup` reports that.
+ * @throws std::runtime_error If the setup lacks a value that one comes from; `validate_setup` reports that.
  */
-inline std::vector<Session::Value> resolve_environment(const PackageIndex& index, const Setup::Row* root_row,
+inline std::vector<Session::Value> resolve_environment(const PackageIndex& index, const Setup& setup,
                                                        std::uint64_t nonce) {
     std::vector<Session::Value> out;
 
@@ -343,12 +322,11 @@ inline std::vector<Session::Value> resolve_environment(const PackageIndex& index
             value =
                 bayou::detail::bounded_capture(environment_word(nonce, initializer.code), initializer.a, initializer.b);
 
-        if (initializer.kind == PackageIndex::InitKind::RootRow) {
-            const auto found = root_row ? std::ranges::find(root_row->values, initializer.a, &Setup::Value::key)
-                                        : std::vector<Setup::Value>::const_iterator{};
+        if (initializer.kind == PackageIndex::InitKind::Setup) {
+            const auto found = std::ranges::find(setup.info, initializer.a, &Setup::Value::key);
 
-            if (!root_row || found == root_row->values.end())
-                throw std::runtime_error("the environment needs a setup key missing from the root's row");
+            if (found == setup.info.end())
+                throw std::runtime_error("the environment needs a setup key missing from the game-wide values");
 
             value = found->value;
         }

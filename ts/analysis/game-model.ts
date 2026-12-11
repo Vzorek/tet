@@ -39,9 +39,9 @@ export type Target = FieldMetadata & {
 export const sharedKinds = ["Sum", "Max", "Min", "Flag", "Latest", "Bounded"] as const;
 /** What changes one, by its kind. */
 export const sharedOperations = {
-  Sum: ["add"], Max: ["max"], Min: ["min"], Flag: [], Latest: ["set"], Bounded: ["add", "subtract"],
+  Sum: ["add"], Max: ["max"], Min: ["min"], Flag: ["raise"], Latest: ["set"], Bounded: ["add", "subtract"],
 } as const satisfies Record<typeof sharedKinds[number], readonly string[]>;
-/** A value many devices change, declared `global.<kind>` in the singleton class's state and kept within `min` and `max`. */
+/** A value many devices change, in the game's `global` state, kept within `min` and `max`. */
 export type SharedValue = { name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number };
 /**
  * A container field of a class's local state (docs/state.md): `capacity` elements of `bits` bits,
@@ -271,7 +271,7 @@ export type Reaction = {
 };
 /**
  * Where a setup key's value comes from (docs/storage.md): the device's or card's row, the setup's
- * game-wide values (`defineGameParams`), or the persistent name a device row matched, through the key's labels.
+ * game-wide values (`defineGame`), or the persistent name a device row matched, through the key's labels.
  */
 export type SetupSource = "row" | "game" | "identifier";
 /** A setup key, shared by every field initialized from it. */
@@ -354,7 +354,7 @@ export interface GameModel {
   guest?: GuestClass;
   /** A host class's `provisions(guest)` calls: the guest class (by index) it gives a card no setup row names. */
   provisions?: { guest: number; node: ts.Node }[];
-  classInfo?: { name: string; code: number; singleton: boolean };
+  classInfo?: { name: string; code: number; root: boolean };
   /** Its params that the build fixes (`literal.number`): no field, the number wherever it is read. */
   literals?: { name: string; value: number }[];
   /** Stable setup keys this class's setup row must contain, ascending. */

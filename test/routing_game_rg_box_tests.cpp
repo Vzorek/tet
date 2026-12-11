@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
     auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
     Flash root_flash, box_flash, c_flash;
-    tet::test::Node root(root_flash.storage(), root_mac, "generic", "organizer", bayou::link_datagram_bytes, true,
+    tet::test::Node root(root_flash.storage(), root_mac, "generic", "game", bayou::link_datagram_bytes, true,
                          [] { return 7; }, tet::RootType::Full, std::move(services));
     tet::test::Node box(box_flash.storage(), box_mac, "rg_box", "", bayou::link_datagram_bytes, false,
                         [] { return 1; });

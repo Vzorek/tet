@@ -38,7 +38,7 @@ test("nested scalar conjunction retains every guard in the class's JS", async ()
     const merge = sequence(player.state.local.ore.subtractClamped(capture.cost), player.state.local.fuel.subtractClamped(2));
     player.on(capture, spend).precondition(dependency, merge);
   `, async result => {
-    assert.equal(result.files.length, 2, JSON.stringify(result.diagnostics.map(d => d.messageText)));
+    assert.equal(result.files.length, 3, JSON.stringify(result.diagnostics.map(d => d.messageText)));
     // Fields in name order: fuel 0, ore 1.
     const logic = await readFile(result.files[0], "utf8");
     assert.match(logic, /n\.read\(1\) >= n\.capture\(1, 0\) && n\.read\(0\) >= 2/);

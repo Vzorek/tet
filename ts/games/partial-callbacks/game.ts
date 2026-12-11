@@ -1,20 +1,17 @@
 import {
-  definePackage, deviceClass, literal, run, event, all, seconds, transaction, type CallbackOf,
-  type CallbackApi, Flag, GCounter, device, number,
+  definePackage, deviceClass, literal, run, event, all, seconds, transaction, type CallbackOf, type CallbackApi,
+  Flag, device, number, Sum, defineGame,
 } from "../authoring.js";
 
 // JS callbacks on the partial-root runtime, using their whole api (docs/screens.md); partial_js_tests'
 // callbacks runs them on the runtime's mQuickJS.
-export const base = deviceClass({
-  name: "base", singleton: true,
-  state: { local: { claims: number({ min: 0, max: 1000 }, 0) }, environment: { found: Flag(), total: GCounter() } },
-});
-base.timelineEvent("announce", { amount: event.u32(0, 50) });
+export const game = defineGame({ state: { local: { claims: number({ min: 0, max: 1000 }, 0) }, global: { found: Flag(), total: Sum() } } });
+game.timelineEvent("announce", { amount: event.u32(0, 50) });
 // The root's rule for a request: a callback that sends a timeline event, only past a threshold.
-const claims = base.request("claim", { amount: event.u32(0, 100), parts: event.list(2, event.u32(0, 9)) });
-base.on(claims, run(({ local, inputs, api }) => {
+const claims = game.request("claim", { amount: event.u32(0, 100), parts: event.list(2, event.u32(0, 9)) });
+game.on(claims, run(({ local, inputs, api }) => {
   local.claims += inputs.amount;
-  // The root may read an environment field: it records what it read.
+  // The root may read a value of the game: it records what it read.
   if (local.claims >= 100 || api.read.total() >= 500) api.send.announce({ amount: local.claims });
 }));
 
@@ -34,7 +31,7 @@ export const player = deviceClass({
 const stand = stall.near;
 const points = { amount: event.u32(0, 200) };
 player.on("unknown", run(({ api }) => { api.send["no" + "where"](); }));
-// Two requests from one event, with numbers the api clamps and rounds down, and an LVar after another one.
+// Two requests from one event, with numbers the api clamps and rounds down, and a value of the game after another one.
 const claimed = player.input("claim", points);
 const claim: CallbackOf<typeof player, typeof claimed> = ({ local, inputs, api }) => {
   api.send.claim({ amount: inputs.amount, parts: [1.9, 12] });
@@ -72,4 +69,4 @@ player.on(player.input("wrong", points), run(({ api }) => {
   api.send.claim(data);
 }));
 
-export default definePackage({ root: "partial", classes: [base, player, stall] });
+export default definePackage({ root: "partial", classes: [player, stall] });

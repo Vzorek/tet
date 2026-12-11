@@ -1,8 +1,8 @@
 // Every field has one writer, its own device (docs/full-root.md), through Node over the Schwi radio: the
-// lights-score example, its house (the singleton, with the global `lights`) played on the root and two player devices,
+// lights-score example, whose `lights` the organizer switches on the root, and two player devices,
 // in the default mode: each device plays its class in `LocalPlay` and sends every record to the root, which keeps its
-// view of each (`RootViews`). A bust reads the lights as the player last heard them published (`observe.global`, with
-// the owner's game time at publishing), and that read is a fact: a player out of reach busts after the house switched
+// view of each (`RootViews`). A bust reads the lights as the player's device shows them,
+// and that read is a fact: a player out of reach busts after the organizer switched
 // the lights off, and the root keeps the bust whole, as the player does. Also: a bust made in a pause the player did
 // not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
 // after it. While running the root writes no device's state under remoteReconciliation "never"; while paused the
@@ -109,7 +109,7 @@ struct Field {
         const auto type = sim.add_device_class(
             [ben, index = std::size_t{0}]() mutable {
                 const auto i = index++;
-                return State{.resident = std::make_unique<Resident>(i, i == Root ? "house" : i == Ben ? ben : "player")};
+                return State{.resident = std::make_unique<Resident>(i, i == Ben ? ben : "player")};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -244,33 +244,32 @@ struct Field {
     }
 };
 
-/// The house's lights as `i` heard them published, with the owner's game time when it published them.
-std::optional<bayou::PublicationTraffic::Value> lights(Field& field, std::size_t i) {
-    return field.run(i).publications().global(field.owner(Root), field.run(Root).game()->field(0).code);
+/// The lights as `i` shows them.
+std::optional<std::int32_t> lights(Field& field, std::size_t i) {
+    const auto* local = field.run(i).local();
+    return local && local->shared() ? std::optional(local->shared()->shown(0)) : std::nullopt;
 }
 
 void final_effects(const std::vector<std::uint8_t>& package) {
     Field field(package);
     field.open();
 
-    // The root publishes the house's lights; a player records them, as heard, with each bust.
-    // Republished every refresh, each time with the owner's game time then.
-    require(field.settle([&] { return lights(field, Ann) && lights(field, Ann)->value == 1 && lights(field, Ann)->time; }),
-            "a global value carries the owner's game time at publishing");
+    // A player records the lights, as its device shows them, with each bust.
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann sees the lights on");
     require(field.input(Ann, "bust"), "a bust with the lights on");
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
     require(field.root(Ann, Ecto) == 1 && field.root(Ann, Score) == 1, "the bust counts for the team");
 
-    // Ann is out of reach when the house switches the lights off; she still sees them on and busts.
+    // Ann is out of reach when the organizer switches the lights off; she still sees them on and busts.
     field.away(Ann);
     field.pass(2000ms);
-    require(field.input(Root, "off"), "the house switches the lights off");
+    require(field.input(Root, "off"), "the organizer switches the lights off");
     field.pass(2000ms);
     require(field.input(Ann, "bust"), "Ann busts with the lights she heard");
     require(field.value(Ann, Ecto) == 2 && field.value(Ann, Score) == 2, "on her device the bust is whole");
 
     // Ben heard the lights go off: his guard fails on his device, and nothing is made.
-    require(field.settle([&] { return lights(field, Ben) && lights(field, Ben)->value == 0; }), "Ben heard them go off");
+    require(field.settle([&] { return lights(field, Ben) == 0; }), "Ben heard them go off");
     require(!field.input(Ben, "bust"), "a bust with the lights off is refused on the device");
 
     // A power cut before her bust went out: it is in her journal, unsynced, and goes out after it.
@@ -311,7 +310,7 @@ void final_effects(const std::vector<std::uint8_t>& package) {
 void pausable(const std::vector<std::uint8_t>& package) {
     Field field(package);
     field.open();
-    require(field.settle([&] { return lights(field, Ann) && lights(field, Ann)->value == 1; }), "Ann heard the lights");
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
     require(field.input(Ann, "bust"), "a bust");
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
 
@@ -370,7 +369,7 @@ Write write(Field& field, std::size_t index, std::uint64_t value) {
 void corrections(const std::vector<std::uint8_t>& package) {
     Field field(package);
     field.open();
-    require(field.settle([&] { return lights(field, Ann) && lights(field, Ann)->value == 1; }), "Ann heard the lights");
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
     require(field.input(Ann, "bust"), "a bust");
     require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
 
@@ -443,11 +442,12 @@ void expected_hours(const std::vector<std::uint8_t>& package) {
         field.pass(3000ms);
         return field.node(Root).warning();
     };
-    require(warning(package).empty(), "two players for 8 hours fit");
-
     auto spec = decode_spec(package);
+    spec.expected_hours = 6;
+    require(warning(encode_package(spec)).empty(), "two players for 6 hours fit");
+
     spec.expected_hours = 12;
-    require(warning(encode_package(spec)) == "the root's journal holds about 9 h of 2 devices' records, under the "
+    require(warning(encode_package(spec)) == "the root's journal holds about 7 h of 2 devices' records, under the "
                                              "game's expected 12 h; a full journal stops the run",
             "not for 12");
     std::cout << "a full root checks its journal against the game's expected hours\n";
@@ -580,15 +580,16 @@ void invariants_at_scale(const std::vector<std::uint8_t>& package) {
 void relaying(const std::vector<std::uint8_t>& package, bool ben_plays) {
     Field field(package, ben_plays ? "player" : "");
     field.open();
-    require(field.settle([&] { return lights(field, Ann) && (!ben_plays || lights(field, Ben)); }),
+    require(field.settle([&] { return lights(field, Ann).has_value() && (!ben_plays || lights(field, Ben)); }),
             "the players heard the lights");
 
-    // The walk between the two ends passes a place out of reach of everyone.
-    const auto walk = [&](double x) {
+    // The walk between the two ends passes a place out of reach of everyone. Ben stays at an end until `done`: in a
+    // game with shared values records give way to them, waiting up to a minute to fill a frame.
+    const auto walk = [&](double x, const std::function<bool()>& done) {
         field.place(Ben, 500.0);
         field.pass(6000ms);
         field.place(Ben, x);
-        field.pass(12'000ms);
+        return field.settle(done, 400'000ms);
     };
 
     field.away(Ann);
@@ -599,22 +600,20 @@ void relaying(const std::vector<std::uint8_t>& package, bool ben_plays) {
 
     const auto& records = field.run(Ann).records();
     const auto made = records.made();
-    walk(1003.0);
-    require(field.node(Ben).relay().stored() > 0, "Ben holds Ann's records");
+    require(walk(1003.0, [&] { return field.node(Ben).relay().stored() > 0; }), "Ben holds Ann's records");
 
     if (ben_plays)
         require(field.input(Ben, "bust"), "Ben busts with the lights he heard");
 
     require(field.views(Ann).admitted < made, "the root does not hold them yet");
-    walk(1.5);
-    require(field.views(Ann).admitted == made && field.root(Ann, Score) == 3, "the root holds Ann's records");
+    require(walk(1.5, [&] { return field.views(Ann).admitted == made; }) && field.root(Ann, Score) == 3,
+            "the root holds Ann's records");
     require(records.acked() < made, "Ann does not know yet");
 
     if (ben_plays)
-        require(field.agreed(Ben), "the root holds Ben's own record");
+        require(field.settle([&] { return field.agreed(Ben); }, 400'000ms), "the root holds Ben's own record");
 
-    walk(1003.0);
-    require(field.agreed(Ann), "the root's ack reached Ann");
+    require(walk(1003.0, [&] { return field.agreed(Ann); }), "the root's ack reached Ann");
 
     const auto& relay = field.node(Ben).relay();
     std::cout << "carried by " << (ben_plays ? "a player" : "a device outside the game") << ": " << relay._sent_up
@@ -638,11 +637,11 @@ void carried_in_vain(const std::vector<std::uint8_t>& package) {
     for (int i = 0; i < 3; ++i)
         require(field.input(Ann, "bust"), "Ann busts out of reach");
 
-    field.pass(12'000ms);
-    field.resident(Root).deaf_to = Ben;
     const auto& ben = field.node(Ben).relay();
     const auto& cat = field.node(Cat).relay();
-    require(ben.stored() > 0 && cat.stored() > 0, "both hold Ann's records");
+    // Records give way to shared values, waiting up to a minute to fill a frame.
+    require(field.settle([&] { return ben.stored() > 0 && cat.stored() > 0; }, 400'000ms), "both hold Ann's records");
+    field.resident(Root).deaf_to = Ben;
 
     field.place(Ben, 5.0);
     field.place(Cat, 10.0);
@@ -668,7 +667,8 @@ void brief_visit(const std::vector<std::uint8_t>& package) {
     for (int i = 0; i < 3; ++i)
         require(field.input(Ann, "bust"), "Ann busts out of reach");
 
-    field.pass(12'000ms);
+    // Records give way to shared values, waiting up to a minute to fill a frame.
+    require(field.settle([&] { return field.node(Ben).relay().stored() > 0; }, 400'000ms), "Ben holds Ann's records");
     field.resident(Root).deaf_to = Ben;
     field.place(Ben, 5.0);
     field.pass(58'000ms);
@@ -729,7 +729,7 @@ void nothing_carried_in_reach(const std::vector<std::uint8_t>& package) {
         field.pass(8000ms);
     }
 
-    require(field.agreed(Ann), "the root holds every bust");
+    require(field.settle([&] { return field.agreed(Ann); }, 400'000ms), "the root holds every bust");
     require(relay._sent_up == before && relay.stored() == 0, "Ben sends none of them again");
 }
 

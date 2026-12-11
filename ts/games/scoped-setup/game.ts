@@ -1,11 +1,10 @@
-import { definePackage, deviceClass, setup, GCounter, number } from "../authoring.js";
+import { definePackage, deviceClass, setup, number, Sum, defineGame } from "../authoring.js";
 
-const root = deviceClass({
-  name: "root", singleton: true,
+export const game = defineGame({
   params: { season: setup.number() },
   state: {
-    global: { storm: number({ min: 0, max: 100 }, 0) },
-    environment: { discoveries: GCounter() },
+    local: { storm: number({ min: 0, max: 100 }, 0) },
+    global: { discoveries: Sum() },
   },
 });
 
@@ -23,16 +22,16 @@ export const player = deviceClass({
 
 const award = player.state.global.score.add(player.params.strength);
 player.on("award", award).precondition(player.state.local.health.atLeast(1), award);
-player.on("discover", root.state.environment.discoveries.add(1));
+player.on("discover", game.state.global.discoveries.add(1));
 
-const storm = root.state.global.storm.set(100);
-root.on("storm", storm).precondition(root.state.global.storm.atLeast(0), storm);
+const storm = game.state.local.storm.set(100);
+game.on("storm", storm).precondition(game.state.local.storm.atLeast(0));
 
 export default definePackage({
   root: "full",
   // bayou_js_tests runs it on Bayou histories (docs/full-root.md).
   remoteReconciliation: "always",
-  classes: [root, player],
+  classes: [player],
   // Device type "generic"; the device adapter and its helper module bundle into one script.
   adapters: { player: { generic: "./player-generic.ts" } },
 });

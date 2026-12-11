@@ -10,7 +10,7 @@ import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const use = `import { defineGame as define, definePackage, deviceClass, random, runtime, sequence, setup, Flag, GCounter, number } from ${JSON.stringify(authoring)};\n`;
+const use = `import { definePartitionedGame as define, defineGame, definePackage, deviceClass, random, runtime, sequence, setup, Flag, Sum, number } from ${JSON.stringify(authoring)};\n`;
 const params = `
   fields: { resources: 1, applied: 0 },
   targets: { visits: "counter", factory: "flag" },
@@ -52,7 +52,7 @@ function diagnostics(result: BuildResult): string {
   return result.diagnostics.map(item => formatDiagnostic(item)).join("");
 }
 
-test("builds a defineGame game deterministically, whatever the order of its operations", async () => {
+test("builds a definePartitionedGame game deterministically, whatever the order of its operations", async () => {
   await scenario(async build => {
     const spend = `spend: {
       predicate: "stock", apply: [{ field: "resources", kind: "subtract", value: 1 }],
@@ -158,8 +158,8 @@ test("device event captures build the same, independent of map property order", 
   await scenario(async build => {
     const first = await build(randomClass(randomMap));
     const reordered = await build(randomClass('{ loot: random.list(3, random.u32(1, 10)), damage: random.u32(5, 20) }'));
-    assert.equal(first.result.files.length, 2, diagnostics(first.result));
-    assert.equal(reordered.result.files.length, 2, diagnostics(reordered.result));
+    assert.equal(first.result.files.length, 3, diagnostics(first.result));
+    assert.equal(reordered.result.files.length, 3, diagnostics(reordered.result));
     assert.match(diagnostics(first.result), /warning GAME100[13]/);
     // Both captures are drawn at random: their last argument says no payload word records them.
     const logic = await readFile(join(first.generated, "class-1.js"), "utf8");
@@ -207,9 +207,9 @@ test("device class rejects forged stable actions and dynamic registrations", asy
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
-    const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: GCounter()} } });
+    const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: Sum()} } });
       p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
-    assert.equal(stable.result.files.length, 2, diagnostics(stable.result));
+    assert.equal(stable.result.files.length, 3, diagnostics(stable.result));
   });
 });
 
@@ -217,7 +217,7 @@ test("device class rejects forged stable actions and dynamic registrations", asy
 test("the build writes the admin's names table beside the package, naming that package by its SHA-256", async () => {
   await scenario(async build => {
     const { result, generated } = await build(`
-      export const boss = deviceClass({ name: "boss", singleton: true, state: {} });
+      export const game = defineGame({ state: {} });
       export const pack = deviceClass({ name: "pack", params: {
         capacity: setup.number({ min: 0, max: 100 }),
         luck: setup.random.u32(0, 9),
@@ -227,21 +227,21 @@ test("the build writes the admin's names table beside the package, naming that p
         team: number(setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } })),
       } } });
       pack.on("drain", pack.state.local.charge.subtract(1)).precondition(pack.state.local.charge.atLeast(1));
-      export default definePackage({ root: "full", classes: [boss, pack] });
+      export default definePackage({ root: "full", classes: [pack] });
     `);
     assert.equal(result.namesFile, join(generated, "names.txt"), diagnostics(result));
     const bytes = await readFile(join(generated, "package.bin"));
     const names = await readFile(result.namesFile!, "utf8");
     assert.equal(names.split("\n")[0], `TETNAMES1 ${createHash("sha256").update(bytes).digest("hex")}`);
-    const code = (name: string) => new RegExp(`^value 1 (\\d+) ${name}$`, "m").exec(names)![1];
-    assert.match(names, /^class 1 pack$/m);
-    assert.match(names, /^value 1 131073 /m);
+    const code = (name: string) => new RegExp(`^value 0 (\\d+) ${name}$`, "m").exec(names)![1];
+    assert.match(names, /^class 0 pack$/m);
+    assert.match(names, /^value 0 65537 /m);
     assert.deepEqual([...names.matchAll(/^label .*$/gm)].map(match => match[0]),
-      [`label 1 ${code("team")} 0 red`, `label 1 ${code("team")} 1 blue`]);
+      [`label 0 ${code("team")} 0 red`, `label 0 ${code("team")} 1 blue`]);
     // A param says where its value comes from; a state field the setup starts is none.
     assert.deepEqual([...names.matchAll(/^param .*$/gm)].map(match => match[0]).sort(),
-      [`param 1 ${code("capacity")} setup`, `param 1 ${code("drain")} runtime`, `param 1 ${code("luck")} random`].sort());
-    assert.match(names, /^event 1 1 drain$/m);
+      [`param 0 ${code("capacity")} setup`, `param 0 ${code("drain")} runtime`, `param 0 ${code("luck")} random`].sort());
+    assert.match(names, /^event 0 1 drain$/m);
     // The names stay off the devices: this game has no device adapter, so no field name is in its package.
     assert.ok(!bytes.includes(Buffer.from("charge")));
   });

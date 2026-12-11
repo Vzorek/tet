@@ -204,8 +204,8 @@ struct Games {
     std::vector<std::uint8_t> partial;
     std::string name;
 
-    /// The game with a partial root under another name, with bundles padded to span many chunks.
-    std::vector<std::uint8_t> named(const std::string& game, std::size_t padding = 4000) const {
+    /// The game with a partial root under another name, with each of its two classes' bundles padded to span many chunks.
+    std::vector<std::uint8_t> named(const std::string& game, std::size_t padding = 2000) const {
         return package_variant(partial, {.name = game, .revision = 1, .padding = padding});
     }
 };
@@ -266,7 +266,7 @@ void neighbours_serve_without_the_root(const Games& games) {
 
 void restarts_during_a_transfer(const Games& games) {
     Field field;
-    const auto game = field.put(Root, games.named("alpha", 12'000));
+    const auto game = field.put(Root, games.named("alpha", 6'000));
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
 
     field.pass(600ms);
@@ -297,16 +297,16 @@ void late_join(const Games& games) {
     field.resident(Far).class_name = "player";
     field.restart(Far);
     field.pass(10'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.node(Root).device().state().members.size() == 2,
-            "Far joins the running run");
+    require(field.node(Far).status() == Status::Loaded && field.node(Root).device().state().members.size() == 3,
+            "Far joins the running run, beside the root");
     require(field.plays(Far), "and Far plays");
 }
 
 void cache_pressure_drops_unused_games(const Games& games) {
     Field field(8);
     std::vector<std::uint64_t> ids, setups, sessions;
-    // About 6.7 KiB per game: Far's small library holds two of them, not three.
-    const auto padding = 6700 - games.partial.size();
+    // About 6.7 KiB per game, its two classes padded alike: Far's small library holds two of them, not three.
+    const auto padding = (6700 - games.partial.size()) / 2;
 
     for (const auto* name : {"alpha", "beta", "gamma"}) {
         ids.push_back(field.put(Root, games.named(name, padding)));
@@ -346,7 +346,7 @@ void a_game_uploaded_during_play(const Games& games) {
     require(field.plays(Far), "the first game runs");
 
     const auto attempts = field.node(Far)._load_attempts;
-    const auto next = field.put(Root, games.named("delta", 12'000));
+    const auto next = field.put(Root, games.named("delta", 6'000));
     const auto setup = field.put(Root, tet::encode(lineup("delta", 1)));
     // Five events: partial-root sessions keep at most eight per device.
     for (int i = 0; i < 5; ++i) {
@@ -366,7 +366,7 @@ void a_game_uploaded_during_play(const Games& games) {
 /// A game of nearly the largest object size, from the root along the line: when each resident first holds it.
 void download_time(const Games& games) {
     Field field;
-    const auto padding = tet::Library::max_object_size - games.partial.size() - 1024;
+    const auto padding = (tet::Library::max_object_size - games.partial.size() - 1024) / 2;
     const auto game = field.put(Root, games.named("alpha", padding));
     const auto size = field.node(Root).library().find(game)->size;
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));

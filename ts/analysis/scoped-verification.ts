@@ -180,7 +180,7 @@ interface Input {
 }
 
 function isRootClass(game: GameModel): boolean {
-  return !!game.classInfo?.singleton && !!(game.requests?.length || game.package?.timelineEvents?.length);
+  return !!game.classInfo?.root;
 }
 
 /** The ways an event's merge runs, in order. */
@@ -422,7 +422,7 @@ function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[]
     }
     // What a shared value is, only the device that made the event knows.
     if (predicate?.source === "shared") {
-      if (!space) throw new Unsupported("A shared value's guard is not verified");
+      if (!space) throw new Unsupported("A value of the game's guard is not verified");
       return space.havoc("bool", false);
     }
     if (predicate?.source === "time") {

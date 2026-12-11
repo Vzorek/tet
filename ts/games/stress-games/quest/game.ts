@@ -1,17 +1,14 @@
-import { definePackage, deviceClass, literal, event, random, setup, Flag, GCounter, number } from "../../authoring.js";
+import { defineGame, definePackage, deviceClass, literal, event, random, setup, Flag, Sum, number } from "../../authoring.js";
 
-const root = deviceClass({
-  name: "root", singleton: true,
+const game = defineGame({
   params: {
     chapter: setup.number({ min: 0, max: 15 }),
   },
   state: {
-    local: { dispatchCredits: number({ min: 0, max: 1000 }, 60) },
-    neighborhood: {
+    local: {
+      dispatchCredits: number({ min: 0, max: 1000 }, 60),
       rescueSlots: number({ min: 0, max: 100 }, 12),
       recoveryTeams: number({ min: 0, max: 100 }, 8),
-    },
-    global: {
       chapterDays: number({ min: 0, max: 1000 }, 0),
       hazard: number({ min: 0, max: 100 }, 0),
       safeRoutes: number({ min: 0, max: 100 }, 4),
@@ -20,114 +17,83 @@ const root = deviceClass({
       relayPower: number({ min: 0, max: 100 }, 80),
       medicalReserve: number({ min: 0, max: 1000 }, 100),
     },
-    environment: {
-      questsRecorded: GCounter(),
-      suppliesDelivered: GCounter(),
+    global: {
+      questsRecorded: Sum(),
+      suppliesDelivered: Sum(),
       sanctuaryOpened: Flag(),
     },
   },
 });
 
 const advanceChapterDay = [
-  root.state.global.chapterDays.add(1),
-  root.state.global.supplyFund.add(6),
+  game.state.local.chapterDays.add(1),
+  game.state.local.supplyFund.add(6),
 ];
-root.on("advanceChapterDay", advanceChapterDay).precondition(root.state.global.chapterDays.atLeast(0), advanceChapterDay);
+game.on("advanceChapterDay", advanceChapterDay);
 
 const triggerBlackout = [
-  root.state.global.relayPower.subtractClamped(35),
-  root.state.global.hazard.add(15),
+  game.state.local.relayPower.subtractClamped(35),
+  game.state.local.hazard.add(15),
 ];
-root.on("triggerBlackout", triggerBlackout).precondition(root.state.global.relayPower.atLeast(0), triggerBlackout);
+game.on("triggerBlackout", triggerBlackout);
 
 const authorizeSafeRoute = [
-  root.state.local.dispatchCredits.subtract(5),
-  root.state.global.safeRoutes.add(1),
+  game.state.local.dispatchCredits.subtract(5),
+  game.state.local.safeRoutes.add(1),
 ];
-const reconcileAuthorizeSafeRoute = [
-  root.state.local.dispatchCredits.subtractClamped(5),
-  root.state.global.safeRoutes.add(1),
-];
-root.on("authorizeSafeRoute", authorizeSafeRoute)
-  .precondition(root.state.local.dispatchCredits.atLeast(5), reconcileAuthorizeSafeRoute);
+game.on("authorizeSafeRoute", authorizeSafeRoute).precondition(game.state.local.dispatchCredits.atLeast(5));
 
 const routeClosure = [
-  root.state.global.safeRoutes.subtractClamped(1),
-  root.state.global.hazard.add(8),
+  game.state.local.safeRoutes.subtractClamped(1),
+  game.state.local.hazard.add(8),
 ];
-root.on("routeClosure", routeClosure).precondition(root.state.global.safeRoutes.atLeast(0), routeClosure);
+game.on("routeClosure", routeClosure);
 
 const fundRecovery = [
-  root.state.global.supplyFund.subtract(12),
-  root.state.neighborhood.recoveryTeams.add(2),
+  game.state.local.supplyFund.subtract(12),
+  game.state.local.recoveryTeams.add(2),
 ];
-const reconcileFundRecovery = [
-  root.state.global.supplyFund.subtractClamped(12),
-  root.state.neighborhood.recoveryTeams.add(2),
-];
-root.on("fundRecovery", fundRecovery).precondition(root.state.global.supplyFund.atLeast(12), reconcileFundRecovery);
+game.on("fundRecovery", fundRecovery).precondition(game.state.local.supplyFund.atLeast(12));
 
 const deployRecovery = [
-  root.state.neighborhood.recoveryTeams.subtract(2),
-  root.state.global.hazard.subtractClamped(10),
+  game.state.local.recoveryTeams.subtract(2),
+  game.state.local.hazard.subtractClamped(10),
 ];
-const reconcileDeployRecovery = [
-  root.state.neighborhood.recoveryTeams.subtractClamped(2),
-  root.state.global.hazard.subtractClamped(10),
-];
-root.on("deployRecovery", deployRecovery).precondition(root.state.neighborhood.recoveryTeams.atLeast(2), reconcileDeployRecovery);
+game.on("deployRecovery", deployRecovery).precondition(game.state.local.recoveryTeams.atLeast(2));
 
 const recommissionRelay = [
-  root.state.global.supplyFund.subtract(10),
-  root.state.global.relayPower.add(20),
+  game.state.local.supplyFund.subtract(10),
+  game.state.local.relayPower.add(20),
 ];
-const reconcileRecommissionRelay = [
-  root.state.global.supplyFund.subtractClamped(10),
-  root.state.global.relayPower.add(20),
-];
-root.on("recommissionRelay", recommissionRelay)
-  .precondition(root.state.global.supplyFund.atLeast(10), reconcileRecommissionRelay);
+game.on("recommissionRelay", recommissionRelay).precondition(game.state.local.supplyFund.atLeast(10));
 
 const collectDonations = [
-  root.state.global.supplyFund.add(15),
-  root.state.global.medicalReserve.add(8),
+  game.state.local.supplyFund.add(15),
+  game.state.local.medicalReserve.add(8),
 ];
-root.on("collectDonations", collectDonations).precondition(root.state.global.publicTrust.atLeast(20), collectDonations);
+game.on("collectDonations", collectDonations).precondition(game.state.local.publicTrust.atLeast(20));
 
 const deployMedics = [
-  root.state.global.medicalReserve.subtract(8),
-  root.state.neighborhood.rescueSlots.add(3),
+  game.state.local.medicalReserve.subtract(8),
+  game.state.local.rescueSlots.add(3),
 ];
-const reconcileDeployMedics = [
-  root.state.global.medicalReserve.subtractClamped(8),
-  root.state.neighborhood.rescueSlots.add(3),
-];
-root.on("deployMedics", deployMedics).precondition(root.state.global.medicalReserve.atLeast(8), reconcileDeployMedics);
+game.on("deployMedics", deployMedics).precondition(game.state.local.medicalReserve.atLeast(8));
 
 const dispatchRescue = [
-  root.state.neighborhood.rescueSlots.subtract(1),
-  root.state.global.publicTrust.add(5),
+  game.state.local.rescueSlots.subtract(1),
+  game.state.local.publicTrust.add(5),
 ];
-const reconcileDispatchRescue = [
-  root.state.neighborhood.rescueSlots.subtractClamped(1),
-  root.state.global.publicTrust.add(5),
-];
-root.on("dispatchRescue", dispatchRescue).precondition(root.state.neighborhood.rescueSlots.atLeast(1), reconcileDispatchRescue);
+game.on("dispatchRescue", dispatchRescue).precondition(game.state.local.rescueSlots.atLeast(1));
 
 const publishWelfareReport = [
-  root.state.global.publicTrust.add(root.state.global.safeRoutes),
+  game.state.local.publicTrust.add(game.state.local.safeRoutes),
 ];
-root.on("publishWelfareReport", publishWelfareReport)
-  .precondition(root.state.global.safeRoutes.atLeast(0), publishWelfareReport);
+game.on("publishWelfareReport", publishWelfareReport);
 
 const refillDispatch = [
-  root.state.local.dispatchCredits.add(12),
+  game.state.local.dispatchCredits.add(12),
 ];
-root.on("refillDispatch", refillDispatch).precondition(root.state.local.dispatchCredits.atLeast(0), refillDispatch);
-
-root.on("countRescue", root.state.environment.questsRecorded.add(1));
-root.on("countDelivery", root.state.environment.suppliesDelivered.add(1));
-root.on("openSanctuary", root.state.environment.sanctuaryOpened.raise());
+game.on("refillDispatch", refillDispatch);
 
 const player = deviceClass({
   name: "player",
@@ -169,7 +135,7 @@ const player = deviceClass({
       clothDelivered: number(),
       sealsDelivered: number(),
       batteryDelivered: number(),
-      rescuesFiled: GCounter(),
+      rescuesFiled: Sum(),
     },
   },
 });
@@ -367,7 +333,7 @@ const reconcileTradeMaps = [
 ];
 player.on("tradeMaps", tradeMaps).precondition(player.state.neighborhood.maps.atLeast(2), reconcileTradeMaps);
 
-player.on("recordQuest", root.state.environment.questsRecorded.add(1));
+player.on("recordQuest", game.state.global.questsRecorded.add(1));
 player.on("fileRescue", player.state.global.rescuesFiled.add(1));
 player.on("rallyTeam", player.state.neighborhood.teamRally.raise());
 
@@ -396,7 +362,7 @@ const station = deviceClass({
     global: {
       signal: number({ min: 0, max: 100 }, 50),
       fulfilledOrders: number({ min: 0, max: 1000 }, 0),
-      referrals: GCounter(),
+      referrals: Sum(),
       relayActive: Flag(),
     },
   },
@@ -515,6 +481,8 @@ station.on("relayInterference", relayInterference).precondition(station.state.gl
 
 station.on("fileReferral", station.state.global.referrals.add(1));
 station.on("enableRelay", station.state.global.relayActive.raise());
-station.on("recordSupplies", root.state.environment.suppliesDelivered.add(1));
+station.on("recordSupplies", game.state.global.suppliesDelivered.add(1));
 
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });
+player.on("openSanctuary", game.state.global.sanctuaryOpened.raise());
+
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player, station] });

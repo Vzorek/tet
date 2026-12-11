@@ -18,34 +18,33 @@ test("scoped registration keeps operand indices and owner-qualified field codes"
       include: ["game.ts"],
     }));
     const declarations = `
-      import { definePackage, deviceClass, setup, Flag, GCounter, number } from ${JSON.stringify(authoring)};
-      const root = deviceClass({
-        name: "root", singleton: true,
-        state: { environment: { stock: GCounter(setup.number()) } },
+      import { definePackage, defineGame, deviceClass, setup, Flag, Sum, number } from ${JSON.stringify(authoring)};
+      const game = defineGame({ state: { global: { stock: Sum(setup.number()) } },
       });
       const player = deviceClass({
         name: "player",
         params: { stock: setup.random.u32(1, 10) },
-        state: { local: { stock: number({ min: 5, max: 20 }, 10) }, global: { visits: GCounter(), won: Flag() } },
+        state: { local: { stock: number({ min: 5, max: 20 }, 10) }, global: { visits: Sum(), won: Flag() } },
       });
+      const scout = deviceClass({ name: "scout" });
       const spend = player.state.local.stock.subtract(player.params.stock);
       player.on("spend", spend).precondition(player.state.local.stock.atLeast(player.params.stock), spend);
-      player.on("restock", root.state.environment.stock.add(1));
+      player.on("restock", game.state.global.stock.add(1));
     `;
     const packages = [];
-    for (const [index, order] of ["root, player", "player, root"].entries()) {
+    for (const [index, order] of ["scout, player", "player, scout"].entries()) {
       await writeFile(join(temp, "game.ts"), declarations + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [${order}] });`);
       const result = await buildGame(config, join(temp, `generated-${index}`));
-      assert.equal(result.files.length, 3, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
+      assert.equal(result.files.length, 4, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
       packages.push(await Promise.all(result.files.map(file => readFile(file))));
     }
     assert.deepEqual(packages[0], packages[1], "the build sorts classes by name");
     const player = packages[0][0].toString("utf8");
-    // Info `stock` is field 1 of class 1 (code 0x1_0001), state `stock` field 2 (0x1_0002, bounds 5..20); the root's
-    // environment counter is 0x2_0001; `visits` and `won` follow at 0x1_0003 and 0x1_0004.
+    // Info `stock` is field 1 of class 1 (code 0x1_0001), state `stock` field 2 (0x1_0002, bounds 5..20); the game's
+    // counter is 0x3_0001; `visits` and `won` follow at 0x1_0003 and 0x1_0004.
     assert.match(player, /api\.field\(\[0,1,10,1,1,10,65537,/);
     assert.match(player, /api\.field\(\[1,5,20,0,10,0,65538,/);
-    assert.match(player, /api\.target\(\[0,0,4294967295,2,\d+,0,131073,/);
+    assert.match(player, /api\.target\(\[0,0,4294967295,2,\d+,0,196609,/);
     assert.match(player, /api\.target\(\[1,0,4294967295,0,0,0,65539,/);
     assert.match(player, /api\.target\(\[2,0,1,0,0,0,65540,/);
     // The guard and the action read the param as an operand.

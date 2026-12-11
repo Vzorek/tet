@@ -118,8 +118,8 @@ struct Field {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable {
                 const auto i = index++;
-                constexpr std::array charging{"base", "charger", "charger", "pack", "pack"};
-                constexpr std::array raiding{"boss", "altar", "altar", "shrine", "shrine"};
+                constexpr std::array charging{"game", "charger", "charger", "pack", "pack"};
+                constexpr std::array raiding{"game", "altar", "altar", "shrine", "shrine"};
                 return State{.resident = std::make_unique<Resident>(i, raid ? raiding[i] : charging[i])};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {

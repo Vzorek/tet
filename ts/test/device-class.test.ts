@@ -15,7 +15,7 @@ async function lower(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-device-class-"));
   try {
     const file = join(dir, "game.mts");
-    const imports = "defineGameParams, definePackage, deviceClass, literal, runtime, setup, event, random, type ReadableU32Field, type U32Field, Flag, GCounter, number";
+    const imports = "defineGame, definePackage, deviceClass, literal, runtime, setup, event, random, type ReadableU32Field, type U32Field, Flag, Sum, number";
     await writeFile(file, `import { ${imports} } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};\n${source}`);
     const program = ts.createProgram([file], {
       strict: true, module: ts.ModuleKind.NodeNext, target: ts.ScriptTarget.ES2022,
@@ -32,9 +32,9 @@ async function lower(source: string) {
 
 test("class lowering keeps setup codes, param slots and environment contributions distinct", async () => {
   const [player, root] = await lower(`
-    const root = deviceClass({ name: "root", singleton: true, state: {
-      global: { own: GCounter(2) },
-      environment: { count: GCounter(setup.number()) },
+    const game = defineGame({ state: {
+      local: { own: Sum(2) },
+      global: { count: Sum(setup.number()) },
     } });
     const player = deviceClass({
       name: "player",
@@ -44,17 +44,17 @@ test("class lowering keeps setup codes, param slots and environment contribution
       },
       state: {
         local: { health: number(setup.number({ min: 0, max: 100 })) },
-        global: { count: GCounter(1) },
+        global: { count: Sum(1) },
       },
     });
     player.on("own", player.state.global.count.add(1));
-    player.on("shared", root.state.environment.count.add(2));
+    player.on("shared", game.state.global.count.add(2));
     player.on("heal", player.state.local.health.set(player.params.health))
       .precondition(player.state.local.health.atLeast(player.params.health), player.state.local.health.set(0));
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
+    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
   `);
-  assert.deepEqual(player.classInfo, { name: "player", code: 1, singleton: false });
-  assert.deepEqual(root.classInfo, { name: "root", code: 2, singleton: true });
+  assert.deepEqual(player.classInfo, { name: "player", code: 1, root: false });
+  assert.deepEqual(root.classInfo, { name: "game", code: 2, root: true });
   assert.deepEqual(player.fields.map(f => [f.section, f.name, f.fieldCode, f.scope, f.initializer]), [
     ["params", "health", 1, "local", { kind: "random", min: 1, max: 10 }],
     ["params", "ready", 2, "local", { kind: "bundle", key: 0xd69fe2e8, name: "ready" }],
@@ -62,7 +62,7 @@ test("class lowering keeps setup codes, param slots and environment contribution
   ]);
   assert.deepEqual(player.targets[0], root.targets[0]);
   assert.deepEqual([player.targets[0].ownerClass, player.targets[0].fieldCode, player.targets[0].initializer],
-    [2, 1, { kind: "bundle", key: 0x8535c9f8, name: "count" }]);
+    [2, 2, { kind: "bundle", key: 0x8535c9f8, name: "count", source: "game" }]);
   assert.deepEqual([player.targets[1].ownerClass, player.targets[1].fieldCode], [1, 3]);
   assert.deepEqual(player.operations.slice(1).map(op => op.contribution), [{ code: 2, value: 1 }, { code: 1, value: 2 }]);
   assert.deepEqual(player.predicates.map(p => [p.code, p.valueField]), [[3, 1]]);
@@ -111,16 +111,15 @@ test("a param the build fixes is a number anywhere, and a field may start from a
 
 test("a runtime param is set by the organizer's event on the root and a reaction in each other class", async () => {
   const games = await lower(`
-    const game = defineGameParams({ hit: runtime.number({ min: 1, max: 1000 }, 50), open: runtime.Flag(true) });
-    const boss = deviceClass({ name: "boss", singleton: true, state: { local: { hp: number(0) } } });
+    const game = defineGame({ params: { hit: runtime.number({ min: 1, max: 1000 }, 50), open: runtime.Flag(true) }, state: { local: { hp: number(0) } } });
     const altar = deviceClass({ name: "altar", params: { rest: runtime.number({ min: 0, max: 9 }, 3) }, state: { local: { hits: number(0) } } });
     const card = deviceClass({ name: "card", guest: true });
     altar.onEnter(card, () => altar.state.local.hits.add(1));
     altar.on("hit", altar.state.local.hits.add(game.params.hit)).precondition(altar.state.local.hits.atMost(altar.params.rest));
-    boss.on("revive", boss.state.local.hp.set(game.params.hit));
-    export default definePackage({ root: "full", classes: [boss, altar, card] });
+    game.on("revive", game.state.local.hp.set(game.params.hit));
+    export default definePackage({ root: "full", classes: [altar, card] });
   `);
-  const [boss, altar, card] = ["boss", "altar", "card"].map(name => games.find(game => game.classInfo?.name === name)!);
+  const [boss, altar, card] = ["game", "altar", "card"].map(name => games.find(game => game.classInfo?.name === name)!);
   assert.deepEqual(altar.package!.timelineEvents!.map(item => [item.name, item.code, item.data[0].min, item.data[0].max]),
     [["param altar.rest", 1, 0, 9], ["param hit", 2, 1, 1000], ["param open", 3, 0, 1]]);
   const params = altar.fields.filter(item => item.section === "params").map(item => [item.name, item.value]);
@@ -136,7 +135,7 @@ test("a runtime param is set by the organizer's event on the root and a reaction
 
   // It is no number the build knows, so no limit of a field.
   await assert.rejects(lower(`const max = runtime.number({ min: 0, max: 9 }, 1);
-    export default deviceClass({ name: "root", singleton: true, params: { max }, state: { local: { n: number({ min: 0, max }) } } });`),
+    export default deviceClass({ name: "player", params: { max }, state: { local: { n: number({ min: 0, max }) } } });`),
   /'min' does not exist/);
 });
 
@@ -144,21 +143,15 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
   const invalidCases = [
     [`export default deviceClass({
       name: "player",
-      state: { environment: { count: GCounter() } }
-    });`, /in the singleton class/],
-    [`export default deviceClass({
-      name: "root", singleton: true,
       params: { flag: Flag() as never }, state: {}
     });`, /A param is setup.number/],
-    [`export default deviceClass({ name: "player", params: { n: runtime.number({ min: 0, max: 9 }, 5) } });`,
-      /A game with runtime params has a singleton class/],
-    [`const root = deviceClass({ name: "root", singleton: true, params: { n: runtime.number({ min: 0, max: 9 }, 10) } });
-      export default definePackage({ root: "full", classes: [root] });`, /value at the start must be a literal integer from 0 through 9/],
-    [`const root = deviceClass({ name: "root", singleton: true });
-      const card = deviceClass({ name: "card", guest: true, params: { n: runtime.number({ min: 0, max: 9 }, 1) } });
+    [`export const game = defineGame({ params: { n: runtime.number({ min: 0, max: 9 }, 10) } });
+      const player = deviceClass({ name: "player" });
+      export default definePackage({ root: "full", classes: [player] });`, /value at the start must be a literal integer from 0 through 9/],
+    [`const card = deviceClass({ name: "card", guest: true, params: { n: runtime.number({ min: 0, max: 9 }, 1) } });
       const host = deviceClass({ name: "host", state: { local: { seen: number() } } });
       host.onEnter(card, () => host.state.local.seen.add(1));
-      export default definePackage({ root: "full", classes: [root, host, card] });`, /a card hears no change/],
+      export default definePackage({ root: "full", classes: [host, card] });`, /a card hears no change/],
     [`export default deviceClass({ name: "player", params: { n: literal.number(1.5) } });`, /literal.number takes a whole number/],
     [`export default deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 5 }, setup.number({ min: 0, max: 9 })) } } });`,
       /A field's setup value lies within its own range, 0 through 5/],
@@ -166,13 +159,13 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
       name: "player",
       state: { local: { health: number({ min: 0, max: 10 }, setup.random.u32(0, 11)) } }
     });`, /setup random maximum/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { global: { count: GCounter() } } });
+    [`const game = defineGame({ state: { local: { count: Sum() } } });
       const player = deviceClass({ name: "player", state: {} });
-      player.on("contribute", root.state.global.count.add(1));
-      export default definePackage({ root: "full", classes: [root, player] });`, /Only environment fields/],
+      player.on("contribute", game.state.local.count.add(1));
+      export default definePackage({ root: "full", classes: [player] });`, /Devices change only the game's global state/],
     [`const player = deviceClass({
       name: "player",
-      state: { local: { hits: number() }, global: { count: GCounter() } }
+      state: { local: { hits: number() }, global: { count: Sum() } }
     });
     const hit = player.state.local.hits.add(1);
     const forgedScalar = player.state.global.count as unknown as ReadableU32Field;

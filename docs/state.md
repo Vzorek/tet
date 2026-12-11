@@ -3,9 +3,8 @@
 State is what a game remembers: a player's lives, who carries the flag, the health of a boss. Each piece is in a *group*, which says who sees it, and has a *type*, which says what it can hold and how it changes.
 
 ```ts
-export const boss = deviceClass({
-  name: "boss",
-  singleton: true,
+export const game = defineGame({
+  params: { strong: runtime.number({ min: 1, max: 1000 }, 200) },
   state: { global: { hp: Bounded({ min: 0, max: 1000 }, 1000) } },
 });
 export const altar = deviceClass({
@@ -13,10 +12,10 @@ export const altar = deviceClass({
   state: { local: { hits: number({ min: 0, max: 999 }, 0) } },
 });
 
-altar.on("hit", [altar.state.local.hits.add(1), boss.state.global.hp.subtract(100)]).precondition(boss.state.global.hp.atLeast(1));
+altar.on("hit", [altar.state.local.hits.add(1), game.state.global.hp.subtract(100)]).precondition(game.state.global.hp.atLeast(1));
 ```
 
-Each altar counts its own hits. All altars together bring down one boss.
+Each altar counts its own hits. All altars together bring down one boss: its `hp` is state of the game.
 
 ## Groups
 
@@ -24,24 +23,24 @@ Each altar counts its own hits. All altars together bring down one boss.
 | --- | --- | --- | --- |
 | `local` | its device | its device | any |
 | `neighborhood` | devices near it too | its device | any |
-| `global` | the whole game | its device; a [shared value](#shared-values): any device | full |
-| `environment` | the whole game | any device | partial |
+| `global` of a class | the organizer | its device | full |
+| `global` of the [game](rules.md#the-game) | the whole game | any device | any |
 
 A name is in one group, and rules use it with that group: `altar.state.local.hits`. Of a neighbor only `neighborhood` can be read, so there the group is left out: `charger.near.state.open`.
 
-State that any device changes belongs to the game. Declare it in the class marked `singleton`; every other class declares what each of its devices has.
+A class declares what each of its devices has. `defineGame` declares what there is once: its `global` state is the [values of the game](#values-of-the-game), its `local` state is what only the root knows.
 
 The [kind of root](#settings) is chosen for the whole game.
 
-NOTE: of `global` state, other devices read only numbers of the `singleton` class, and not even those in a game with timeline events or runtime params. Use a [shared value](#shared-values).
+NOTE: devices do not read `global` state of each other. Use a [value of the game](#values-of-the-game).
 
 ## Types
 
-- **`number`**, **`Flag`**, **`GCounter`**, **`device`**: a number; true, for good, once raised; a number that only grows; the id of a device or none.
+- **`number`**, **`Flag`**, **`Sum`**, **`device`**: a number; true, for good, once raised; a number that only grows; the id of a device or none.
 - **`ring`**, **`stack`**, **`array`**: lists of numbers or devices. Only in `local`.
-- **Merging types**: data that many devices change at once. Tet joins their changes into one result. For [shared values](#shared-values) and [environment values](#environment-values).
+- **Merging types**: data that many devices change at once. Tet joins their changes into one result. For the [values of the game](#values-of-the-game).
 
-NOTE: rules cannot test a device's own `Flag` or `GCounter`, and with a full root its neighbors cannot read one. Use a number.
+NOTE: rules cannot test a device's own `Flag` or `Sum`, and with a full root its neighbors cannot read one. Use a number.
 
 ## Who decides
 
@@ -50,14 +49,14 @@ Devices do not always hear each other, so two may act on different knowledge. Wh
 | Style | For | Who decides | Changed later |
 | --- | --- | --- | --- |
 | Final at once | a device's own state | the device | never, unless the [settings](#settings) say so |
-| Merged | environment values | nobody: all changes count | only grows |
-| Ordered | shared values | the device, then the root | by the root or the organizer |
-| Asked | anything the root's class keeps | the root, before it happens | never |
+| Merged | values of the game, with a partial root | nobody: all changes count | only grows |
+| Ordered | values of the game, with a full root | the device, then the root | by the root or the organizer |
+| Asked | the game's `local` state | the root, before it happens | never |
 
 - **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `remoteReconciliation: "always"`, this state is *ordered* too.
 - **Merged**: the order does not matter, so there is nothing to disagree about.
 - **Ordered**: the device acts at once. The root puts all changes in order and tests the conditions again. What fails there is a [conflict](#conflicts).
-- **Asked**: the device sends a [request](rules.md#the-root) and waits. The root takes requests as they arrive. With a partial root.
+- **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive. With a partial root.
 
 Two devices next to each other can also agree on a change of both, in a [transaction](rules.md#transactions).
 
@@ -67,37 +66,31 @@ Use *ordered* where players should see the result at once, *asked* where it must
 
 In `definePackage`:
 
-- **`root: "partial"`**: the root decides only what it is asked. Has environment values and requests.
-- **`root: "full"`**: the root follows every device. Has global state and shared values. Without `root`, the build chooses by what the game uses.
+- **`root: "partial"`**: the root decides only what it is asked. Has requests.
+- **`root: "full"`**: the root follows every device. Has global state of classes, and all values of the game. Without `root`, the build chooses by what the game uses.
 - **`remoteReconciliation: "never"`**: a device's own state is final at once. The default.
-- **`remoteReconciliation: "always"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without shared values and transactions.
+- **`remoteReconciliation: "always"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions.
 
 On one rule: the [merge](#merge) and [who applies it](#application).
 
-## Environment values
+## Values of the game
 
-In the group `environment`, with a partial root. They only grow, and devices learn of a change as it spreads.
+In the group `global` of `defineGame`. Any device changes them. Test and change them in rules as `game.state.global.<name>`.
 
-- **`Flag()`**: `.raise()`
-- **`GCounter(<initial = 0>)`**: `.add(<n>)`
-- **`Max({ min, max }, <initial = min>)`**: `.max(<n>)`
-- **`KeyedCounter("<name>")`**: a counter for each value of the `setup` param of that name, at most 16, such as points per team. `.add(<key>, <n>)`; `.at(<key>)` is one of them.
+| Type | Holds | Change | Root |
+| --- | --- | --- | --- |
+| `Flag()` | true, for good, once raised | `.raise()` | any |
+| `Sum(<initial = 0>)` | only grows | `.add(<n>)` | any |
+| `Max({ min, max }, <initial = min>)` | the largest given | `.max(<n>)` | any |
+| `Min({ min, max }, <initial = max>)` | the smallest given | `.min(<n>)` | full |
+| `Bounded({ min, max }, <initial = min>)` | stops at its bounds | `.add(<n>)`, `.subtract(<n>)` | full |
+| `Latest({ min, max }, <initial = min>)` | the last one set | `.set(<n>)` | full |
+| `KeyedCounter("<name>")` | a counter for each value of the `setup` param of that name, at most 16 | `.add(<key>, <n>)` | partial |
 
-Test with `.atLeast(<n>)`. Read in an action with `observe.environment(<value>)`, or `(<value>, <key>)`.
+- **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
+- **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `remoteReconciliation: "always"`.
 
-## Shared values
-
-In the group `global` of the singleton class, with a full root, and not `remoteReconciliation: "always"`. A shared value is data of a merging type that any device changes and the root keeps in order.
-
-A device that changes it shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since.
-
-These types are numbers, from 0 to 2147483647:
-
-- **`Bounded({ min, max }, <initial = min>)`**: stops at its bounds. `.add(<n>)`, `.subtract(<n>)`
-- **`Sum(<initial = 0>)`**: only grows. `.add(<n>)`
-- **`Max({ min, max }, <initial = min>)`**: the largest given. `.max(<n>)`
-- **`Min({ min, max }, <initial = max>)`**: the smallest given. `.min(<n>)`
-- **`Latest({ min, max }, <initial = min>)`**: the last one set. `.set(<n>)`
+The rest of this page, up to the changes by the organizer, is about a full root.
 
 ### Changing
 
@@ -105,13 +98,15 @@ In the action of `on` an event, an input or a timer; in a device also of `every`
 
 `n` is a number, a param, a field of the device's own state, or a value the event recorded, such as its input. One event makes at most 4 changes.
 
-Not in a reaction to a timeline event, in the rule of a request, or in a guest class. Not in the two halves of a transaction, but beside it: `[transaction(...), boss.state.global.hp.add(1)]`.
+Not in a reaction to a timeline event or in a guest class. Not in the two halves of a transaction, but beside it: `[transaction(...), game.state.global.hp.add(1)]`.
 
 ### Testing
 
 - **`.atLeast(<n>)`**, **`.atMost(<n>)`**: in a [condition](#conditions), or in the `when` of a `guards()`.
 
-NOTE: there is no `is`, and `match()` takes no shared value.
+NOTE: there is no `is`, and `match()` takes no value of the game.
+
+NOTE: with a partial root there is only `.atLeast(<n>)`.
 
 ### Reading
 
@@ -123,18 +118,18 @@ NOTE: there is no `is`, and `match()` takes no shared value.
     state: { local: { seen: number({ min: 0, max: 1000 }, 0) } },
   });
 
-  scout.on("look", scout.state.local.seen.set(observe.global(boss.state.global.hp)));
+  scout.on("look", scout.state.local.seen.set(observe.global(game.state.global.hp)));
   ```
 
 - **In a JS callback**: an input of the event gives the number, `api.<operation>.<value>` changes it.
 
   ```ts
-  const look = scout.input("peek", { hp: observe.global(boss.state.global.hp) });
+  const look = scout.input("peek", { hp: observe.global(game.state.global.hp) });
   scout.on(look, run(({ inputs, api }) => api.add.hp(inputs.hp > 500 ? 1 : 5)));
   ```
 
 - **In a device adapter**: `game.global.hp.get()`. The screen follows a change within a second.
-- **In an invariant**: `state.hp` in one of the singleton class, `boss.state.global.hp` in `total` and the like.
+- **In an invariant**: `state.hp` in one of the game, `game.state.global.hp` in `total` and the like.
 
 ### Order
 
@@ -146,7 +141,7 @@ NOTE: the clocks of two devices can differ by a second. Closer changes may be sw
 
 ## Conditions
 
-The device tests a condition before it acts, whatever the style. With shared values, the root tests it again.
+The device tests a condition before it acts, whatever the style. With values of the game, the root tests it again.
 
 ### `.precondition(<test>, [<merge>], [<application>])`
 
@@ -154,10 +149,10 @@ Must hold for the event to happen.
 
 ### `.postcondition(<test>, [<merge>], [<application>])`
 
-Must hold after the event's own changes, or the event does not happen at all. Tests only shared values, against a number, a param or an input. After `on` an event, an input or a timer, and after `every`.
+Must hold after the event's own changes, or the event does not happen at all. Tests only values of the game, against a number, a param or an input. After `on` an event, an input or a timer, and after `every`.
 
 ```ts
-altar.on("spare", boss.state.global.hp.subtract(100)).postcondition(boss.state.global.hp.atLeast(1));
+altar.on("spare", game.state.global.hp.subtract(100)).postcondition(game.state.global.hp.atLeast(1));
 ```
 
 A hit that must not kill.
@@ -166,27 +161,27 @@ A rule has at most one of each; `all(...)` joins several tests.
 
 ## Conflicts
 
-Only with shared values. The device tests the value it shows. The root tests again, with the value there was when the event happened. If the test fails there, the event is a conflict.
+Only with values of the game and a full root. The device tests the value it shows. The root tests again, with the value there was when the event happened. If the test fails there, the event is a conflict.
 
 > The boss has 100 left. Two altars hit it, out of reach of each other. On both, the test holds. The root puts the hits in order: the first leaves 0, so the second is a conflict.
 
 A conflict stands, and is listed for the organizer, unless a merge says otherwise. Conflicts come and go: a change heard late can make a test fail, or hold again.
 
-NOTE: the root tests again only the shared values in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does.
+NOTE: the root tests again only the values of the game in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does.
 
 ### `<merge>`
 
-What happens in place of the conflict: changes of shared values, or `[]` for nothing.
+What happens in place of the conflict: changes of values of the game, or `[]` for nothing.
 
 ```ts
-altar.on("heal", boss.state.global.hp.add(100)).precondition(boss.state.global.hp.atMost(500), [], "auto");
+altar.on("heal", game.state.global.hp.add(100)).precondition(game.state.global.hp.atMost(500), [], "auto");
 ```
 
 A heal only for a badly hurt boss. If it turns out that it was not, the heal is taken back.
 
-- The event and its merge change only shared values: no own state, no JS callback, no timer.
+- The event and its merge change only values of the game: no own state, no JS callback, no timer.
 - The merge has no `guards()` or `match()`, and at most 4 changes. Its amounts are numbers, params or inputs.
-- A rule has one merge. The condition without it then tests no shared value.
+- A rule has one merge. The condition without it then tests no value of the game.
 - Not for `every`.
 
 ### `<application>`
@@ -201,14 +196,12 @@ Who applies the merge.
 
 On the [admin page](admin.md), while the game runs:
 
-- **Shared values**: *Game values* sets one. That overrides what happened before it, also what is heard later.
+- **Values of the game**: *Game values* sets one. That overrides what happened before it, also what is heard later.
 - **Conflicts**: the bell lists them. *Fix* applies the rule's merge, *Keep* leaves the event as it is.
-- **Runtime params**: *Game values* sets the amounts a game lets the organizer change:
+- **Runtime params**: *Game values* sets the `runtime` params:
 
   ```ts
-  const game = defineGameParams({ strong: runtime.number({ min: 1, max: 1000 }, 200) });
-
-  altar.on("slam", boss.state.global.hp.subtract(game.params.strong)).precondition(boss.state.global.hp.atLeast(1));
+  altar.on("slam", game.state.global.hp.subtract(game.params.strong)).precondition(game.state.global.hp.atLeast(1));
   ```
 
   An event counts with the param as its device knew it then.
@@ -218,4 +211,4 @@ On the [admin page](admin.md), while the game runs:
 - [Rules](rules.md): events, conditions, requests, transactions.
 - [Screens](screens.md): showing state; `run()`.
 - [Errors](errors.md): what the build refuses, and the limits.
-- The example games `raid-boss` (shared values) and `flag-race` (environment values), in `ts/games/`.
+- The example games `raid-boss` (full root) and `flag-race` (partial root), in `ts/games/`.

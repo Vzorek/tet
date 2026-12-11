@@ -23,7 +23,7 @@ export interface Call {
 
 /**
  * What a handle stands for. A neighbor binding's `id` is its capture named "id"; `data` captures are a
- * timeline event's. A field's `cls` is its class, or the `defineGameParams` value for a game-wide one; `classId` is a
+ * timeline event's. A field's `cls` is its class, or the `defineGame` value for a game-wide one; `classId` is a
  * class's `id` (`self.id`, or the neighbor's in an encounter meeting that class, by the class's own name).
  */
 export type Ref =
@@ -53,6 +53,11 @@ export function callOf(value: unknown): Call | undefined {
   return typeof value === "object" && value !== null ? (value as { [callKey]?: Call })[callKey] : undefined;
 }
 
+/** The game a project declares none of: what `defineGame({})` makes, as if at `site`. */
+export function emptyGame(site: Error): object {
+  return Object.defineProperty({}, callKey, { value: { kind: "defineGame", args: [{}], site } satisfies Call });
+}
+
 export function refOf(value: unknown): Ref | undefined {
   return typeof value === "object" && value !== null ? (value as { [refKey]?: Ref })[refKey] : undefined;
 }
@@ -72,13 +77,13 @@ const deviceMethods: Methods = {
   present: "DeviceField.present", absent: "DeviceField.absent",
 };
 const threshold: Methods = { atLeast: "LvarThreshold.atLeast" };
-/** A shared value's methods by its codec's kind (docs/state.md). */
+/** A value of the game's methods by its codec's kind (docs/state.md). */
 const sharedMethods: Record<string, Methods> = {
-  Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
+  Flag: { raise: "SharedValue.raise" }, Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
 };
 /** The types of state, as docs/state.md names them. */
-export const stateTypes = ["number", "Flag", "GCounter", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "KeyedCounter"];
+export const stateTypes = ["number", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "KeyedCounter"];
 const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
@@ -110,7 +115,7 @@ export function siteError(): Error {
 }
 
 /** Calls that declare a part of the game besides the statements: refused, as those are, in an encounter's callback. */
-const declarations = new Set(["DeviceClass", "defineGame", "defineGameParams", "definePackage"]);
+const declarations = new Set(["DeviceClass", "defineGame", "definePartitionedGame", "definePackage"]);
 
 export interface Authoring {
   api: Record<string, unknown>;
@@ -220,18 +225,18 @@ export function createAuthoring(): Authoring {
     const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
     const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
     if (section !== "state") return own(ref, section === "params" && ["setup.Flag", "runtime.Flag"].includes(kindOf(codec) ?? "") ? {} : u32Reads);
-    const environment = scope === "environment";
-    if (scope === "global" && factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
-    switch (factory) {
-      case "device": return own(ref, deviceMethods);
-      case "Flag": return own(ref, { raise: "FlagField.raise", ...environment ? threshold : {} });
-      case "GCounter": return own(ref, { add: "GCounterField.add", ...environment ? threshold : {} });
-      case "Max": return own(ref, { max: "MaxField.max", ...threshold });
-      case "KeyedCounter": {
+    if (kindOf(cls) === "defineGame" && scope === "global") {
+      if (factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
+      if (factory === "KeyedCounter") {
         const target = own(ref, { add: "KeyedCounterField.add" });
         return Object.defineProperty(target, "at", { value: (...args: unknown[]) =>
           record("KeyedCounterField.at", args, target, threshold) });
       }
+    }
+    switch (factory) {
+      case "device": return own(ref, deviceMethods);
+      case "Flag": return own(ref, { raise: "FlagField.raise" });
+      case "Sum": return own(ref, { add: "CounterField.add" });
       case "ring": case "stack": case "array": {
         const device = kindOf(callOf(codec)!.args[1]) === "state.device";
         const target = own(ref, factory === "array" ? { set: "ArrayField.set" }
@@ -254,8 +259,8 @@ export function createAuthoring(): Authoring {
   function capture(binding: object, name: string, spec: unknown, data = false): object {
     const ref: Ref = { kind: "capture", binding, name, ...data ? { data } : {} };
     const kind = kindOf(spec) ?? "";
-    if (kind === "observe.environment") return handle(ref, observed);
-    if (kind.startsWith("observe.") || kind.startsWith("Reach.")) return handle(ref, stale);
+    if (kind === "observe.global") return handle(ref, observed);
+    if (kind.startsWith("Reach.")) return handle(ref, stale);
     if (kind.endsWith(".list")) {
       const target = handle(ref, {}, {});
       return Object.defineProperties(target, {
@@ -295,8 +300,8 @@ export function createAuthoring(): Authoring {
     readonly state: Record<string, Record<string, object>> = {};
     readonly physical: Record<string, object> = {};
 
-    constructor(args: unknown[]) {
-      record("DeviceClass", args, undefined, {}, this);
+    constructor(kind: "DeviceClass" | "defineGame", args: unknown[]) {
+      record(kind, args, undefined, {}, this);
       if (!closed && !running) trace.classes.push(this);
       const sections = codecs(args[0]);
       for (const [group, items] of Object.entries(codecs(sections.state))) {
@@ -404,14 +409,6 @@ export function createAuthoring(): Authoring {
   const declaration = (kind: string) => (...args: unknown[]) =>
     record(kind, args, undefined, {}, plain(args[0]) ? { ...args[0] } : {});
 
-  /** `defineGameParams({...})`: `params` holds a handle per game-wide value, a field of this value (device-class.ts). */
-  function defineGameParams(...args: unknown[]): object {
-    const game = record("defineGameParams", args, undefined, {}, {} as Record<string, unknown>);
-    game.params = Object.fromEntries(Object.entries(codecs(args[0]))
-      .map(([name, item]) => [name, typeof item === "number" ? item : field(game, "params", name, item)]));
-    return game;
-  }
-
   /** `literal.number(n)` is `n`, which the build fixes: a bad one is reported where it was given. */
   function literalNumber(...args: unknown[]): unknown {
     const [n] = args;
@@ -422,9 +419,10 @@ export function createAuthoring(): Authoring {
   }
 
   const api: Record<string, unknown> = {
-    deviceClass: (...args: unknown[]) => new DeviceClass(args),
-    defineGame: declaration("defineGame"),
-    defineGameParams,
+    deviceClass: (...args: unknown[]) => new DeviceClass("DeviceClass", args),
+    // The game itself is a class, the root's (device-class.ts).
+    defineGame: (...args: unknown[]) => new DeviceClass("defineGame", args),
+    definePartitionedGame: declaration("definePartitionedGame"),
     definePackage: declaration("definePackage"),
     run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)), match: (...args: unknown[]) => arms(record("match", args)),
     all: plainCall("all"), elapsed: plainCall("elapsed"),
@@ -447,8 +445,7 @@ export function createAuthoring(): Authoring {
     // adapter is bundled on its own (adapter-core.ts).
     defineAdapter: () => undefined, definePoll: () => undefined,
     observe: {
-      environment: (...args: unknown[]) => record("observe.environment", args, undefined, u32Reads),
-      global: (...args: unknown[]) => record("observe.global", args, undefined, { ...u32Reads, heardWithin: "Stale.heardWithin" }),
+      global: (...args: unknown[]) => record("observe.global", args, undefined, u32Reads),
     },
   };
   return {

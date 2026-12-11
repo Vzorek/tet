@@ -20,7 +20,7 @@ A new project holds a small game, "Discovery trail". Press **▶ Run**: after so
 On the left are the files:
 
 - `game.ts`: the rules
-- `player-generic.ts`, `base-generic.ts`: buttons and screens
+- `player-generic.ts`, `game-generic.ts`: buttons and screens
 - `scenario.json`: which devices play, and where they stand
 - `players.ts`: how the simulated players behave
 
@@ -29,12 +29,9 @@ On the left are the files:
 Replace `game.ts` with this:
 
 ```ts
-import { absent, defineGameParams, definePackage, deviceClass, runtime, seconds, transaction, number } from "./authoring.js";
+import { absent, defineGame, definePackage, deviceClass, runtime, seconds, transaction, number } from "./authoring.js";
 
-const game = defineGameParams({ warmth: runtime.number({ min: 0, max: 100 }, 5) });
-
-// The organizer's device.
-export const base = deviceClass({ name: "base", singleton: true });
+export const game = defineGame({ params: { warmth: runtime.number({ min: 0, max: 100 }, 5) } });
 
 export const fire = deviceClass({
   name: "fire",
@@ -54,21 +51,22 @@ player.onEnter(fire.near, transaction({ onPart: "loss" })
 
 export default definePackage({
   root: "full",
-  classes: [base, fire, player],
+  classes: [fire, player],
   adapters: {
-    base: { generic: "./base-generic.ts" },
+    game: { generic: "./game-generic.ts" },
     fire: { generic: "./fire-generic.ts" },
     player: { generic: "./player-generic.ts" },
   },
 });
 ```
 
-There are three kinds of devices, the *classes*. Each has its own state:
+There are two kinds of devices, the *classes*. Each has its own state:
 
 - A **fire** cools down by one every second, from 50 to 0.
 - A **player** who chops gets a piece of wood, but not near the fire. Five is the most: a field never leaves its limits.
 - When a player comes near the fire, they [trade](rules.md#transactions): one piece of wood for 5 heat.
-- The **base** is the organizer's. Every game has one such device, which runs it.
+
+The **game** is what they share. The organizer's device, the *root*, runs it.
 
 `warmth` is a number that you can change while the game runs.
 
@@ -111,7 +109,7 @@ Replace `scenario.json`. The map is 80 by 60 metres; near means 10 metres.
   "touch": 4,
   "near": 10,
   "devices": [
-    { "name": "Base", "className": "base", "x": 40, "y": 57 },
+    { "name": "Base", "className": "game", "x": 40, "y": 57 },
     { "name": "Fire", "className": "fire", "x": 40, "y": 30 },
     { "name": "Ann", "className": "player", "player": "woodcutter", "x": 30, "y": 50 },
     { "name": "Ben", "className": "player", "player": "woodcutter", "x": 50, "y": 50 }

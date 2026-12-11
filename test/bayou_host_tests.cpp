@@ -118,7 +118,7 @@ constexpr std::uint64_t root_mac = 11, a_mac = 22, b_mac = 33;
 std::uint64_t box(tet::test::Node& host, std::size_t index) {
     return host.partial()->local()->value(index);
 }
-constexpr std::size_t box_class = 0, truck_class = 2; // Classes in name order: box, office, truck.
+constexpr std::size_t box_class = 0, truck_class = 1; // Classes in order: box, truck, the game.
 
 /// A host's play that journals nothing, as one that loses power before its journal append.
 class Lost final : public bayou::Host::Own {
@@ -295,7 +295,7 @@ void package_carries_the_card_layout(const std::string& packages) {
     require(truck && *truck == (tet::PackageIndex::Guest{.hosts = 1u << box_class, .state_pages = 6}));
     require(truck->used_pages() == 6 + 2 * 10 && truck->fits(0));
 
-    // A guest class needs a host class, and cannot be the singleton; a host provisions a guest class it hosts.
+    // A guest class needs a host class, and cannot be the game; a host provisions a guest class it hosts.
     auto spec = tet::test::decode_spec(bytes);
     require(tet::test::encode_package(spec) == bytes);
     const auto refused = [&](auto change) {
@@ -313,7 +313,7 @@ void package_carries_the_card_layout(const std::string& packages) {
     require(refused([](auto& s) { s.classes[truck_class].guest->hosts = 1u << truck_class; }));
     require(refused([](auto& s) { s.classes[truck_class].guest->hosts = 8; }));
     require(refused([](auto& s) { s.classes[truck_class].guest->state_pages = 65; }));
-    require(refused([](auto& s) { s.classes[truck_class].singleton = true; }));
+    require(refused([](auto& s) { s.classes[truck_class].root = true; }));
     require(refused([](auto& s) { s.classes[box_class].provisions = box_class; }));
     require(!refused([](auto& s) { s.classes[box_class].provisions.reset(); }));
 
@@ -335,14 +335,14 @@ void setup_card_rows(const std::string& packages) {
             {.match = Card::uid_match, .id = 0x1122'3344'5566, .class_name = "truck"},
             {.match = Card::colour_match | Card::marking_match, .colour = 3, .marking = 700, .class_name = "truck"}}};
     require(tet::decode_setup(tet::encode(setup)) == setup);
-    require(tet::validate_setup(index, setup, nullptr, "office").empty());
+    require(tet::validate_setup(index, setup).empty());
 
     const auto problems = [&](Card row) {
         auto copy = setup;
         copy.rows.push_back(std::move(row));
         std::vector<Code> out;
 
-        for (const auto& problem : tet::validate_setup(index, copy, nullptr, "office"))
+        for (const auto& problem : tet::validate_setup(index, copy))
             out.push_back(problem.code);
 
         return out;
@@ -1105,7 +1105,7 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
         return bayou::load_class<bayou::SessionGame>(index, code, at, index.adapter_range(at, "generic"),
                                                      bayou::SessionGame::arena_bytes);
     };
-    const auto organizer = *index.find_class("organizer");
+    const auto organizer = *index.find_class("game");
     const auto truck = *index.find_class("truck");
     bool refused = false;
 

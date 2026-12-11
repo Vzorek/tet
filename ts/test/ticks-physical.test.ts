@@ -23,7 +23,7 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A game of a charger and a pack with a trigger and a battery around `body`. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, deviceClass, physical, event, absent, all, sequence, seconds, GCounter, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, defineGame, deviceClass, physical, event, absent, all, sequence, seconds, Sum, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const charger = deviceClass({ name: "charger", state: { neighborhood: {
   open: number({ min: 0, max: 1 }, 1),
 } } });
@@ -72,8 +72,8 @@ const reads = (games: GameModel[], name: string) => (operation(games, name).capt
 
 test("a tick that only contributes still ticks", async () => {
   const { games, errors } = await read(game(`
-export const hub = deviceClass({ name: "hub", singleton: true, state: { environment: { shots: GCounter() } } });
-pack.every(seconds(1), hub.state.environment.shots.add(1));`).replace("[charger, pack]", "[charger, pack, hub]"));
+export const game = defineGame({ state: { global: { shots: Sum() } } });
+pack.every(seconds(1), game.state.global.shots.add(1));`));
   assert.deepEqual(errors, []);
   assert.deepEqual(pack(games!).operations.map(item => [item.tick?.period, !!item.contribution]), [[1000, false]]);
 });
@@ -129,22 +129,22 @@ pack.every(seconds(1), pack.state.local.charge.add(c.n)).precondition(pack.state
   physical: { f: physical.Flag() }, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 card.onEnter(charger, () => []);`).replace("classes: [charger, pack]", "classes: [card, charger, pack]"));
   assert.match(guest.errors.join("\n"), /declares no physical state/);
-  const root = await read(game(`export const base = deviceClass({ name: "base", singleton: true, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
-export const ping = base.timelineEvent("ping", { n: event.u32(0, 1) });
-base.every(seconds(1), base.state.local.n.add(1)).precondition(base.state.local.n.atMost(8));`)
-    .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
-  assert.match(root.errors.join("\n"), /Ticks on the root class are not built/);
+  const root = await read(game(`export const game = defineGame({ state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
+export const ping = game.timelineEvent("ping", { n: event.u32(0, 1) });
+game.every(seconds(1), game.state.local.n.add(1)).precondition(game.state.local.n.atMost(8));`)
+    .replace("classes: [charger, pack]", "classes: [charger, pack], root: \"partial\""));
+  assert.match(root.errors.join("\n"), /Property 'every' does not exist/);
 });
 
 test("a reaction records the physical values it reads after the timeline event's data", async () => {
   const { games, errors } = await read(game(`
-export const base = deviceClass({ name: "base", singleton: true, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
-export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
-export const warn = base.request("warn", { level: event.u32(0, 10) });
-base.on(warn, sequence(base.state.local.n.add(1), storm.send({ level: warn.data.level })))
-  .precondition(base.state.local.n.atMost(8));
+export const game = defineGame({ state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
+export const storm = game.timelineEvent("storm", { level: event.u32(0, 10) });
+export const warn = game.request("warn", { level: event.u32(0, 10) });
+game.on(warn, sequence(game.state.local.n.add(1), storm.send({ level: warn.data.level })))
+  .precondition(game.state.local.n.atMost(8));
 pack.on(storm, pack.state.local.cell.set(pack.physical.battery)).precondition(pack.physical.battery.atLeast(20));`)
-    .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
+    .replace("classes: [charger, pack]", "classes: [charger, pack], root: \"partial\""));
   assert.deepEqual(errors, []);
   const reaction = pack(games!).reactions![0]!;
   assert.deepEqual(reaction.physical!.map(item => item.observe), [{ kind: "physical", code: 0 }]);

@@ -136,7 +136,7 @@ struct Resident {
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == root ? "boss" : index % 2 ? "altar" : "shrine", Flood::max_payload_size,
+            mac(index), "generic", index == root ? "game" : index % 2 ? "altar" : "shrine", Flood::max_payload_size,
             index == root, [this] { return random(); }, tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);

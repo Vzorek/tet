@@ -8,7 +8,7 @@ import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
-// execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `semaphore`
+// execution ABI 2 whose game the root plays, with `generic` device adapters for host tests and `semaphore`
 // device adapters for the bench.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
@@ -18,8 +18,8 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     const result = await buildGame(project, dir);
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-player-generic.js",
-      "adapter-player-semaphore.js", "adapter-referee-generic.js", "adapter-referee-semaphore.js", "class-1.js",
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-semaphore.js", "adapter-player-generic.js",
+      "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin"]);
 
     // Header: 'G', name, revision, not pausable, partial root, ABI 2.
@@ -30,10 +30,10 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     const header = 1 + 2 + name.length + 4;
     assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
-    // Classes in name order: player 1, referee 2; timeline events bonus 1, won 2. The player's claim reads its team's
+    // Classes in name order: player 1, game 2; timeline events bonus 1, won 2. The player's claim reads its team's
     // points as a threshold and sends the request; a score records what it heard of the carriers and adds a point.
     const player = await readFile(join(dir, "class-1.js"), "utf8");
-    const referee = await readFile(join(dir, "class-2.js"), "utf8");
+    const game = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(player, /if \(phase === 0\) return n\.lvar\(0, n\.read\(0\)\) >= 10;\n\s*n\.request\(1, \[n\.read\(0\)\]\);/);
     assert.match(player, /api\.observe\(3, 1, 0, 4294967295, 3, 65539, 0, 2\);/);
     assert.match(player, /n\.contribute\(0, n\.read\(0\), 1\);/);
@@ -42,12 +42,12 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
 
     // The claim rule: first to arrive while open with 10 points wins, once. The organizer's award is a root event that
     // contributes to the LVar and pushes a timeline event the award's number.
-    assert.match(referee, /api\.rule\(2, 1\);/);
-    assert.match(referee, /return n\.read\(1\) >= 1 && n\.lvar\(0, n\.capture\(1, 0\)\) >= 10;\n\s*n\.set\(1, 0\);\n\s*n\.pushTimelineEvent\(2, \[n\.capture\(1, 0\)\]\);/);
-    assert.match(referee, /n\.add\(0, 1\);\n\s*n\.contribute\(0, n\.capture\(1, 0\), 5\);\n\s*n\.pushTimelineEvent\(1, \[n\.read\(0\), n\.capture\(1, 0\)\]\);/);
+    assert.match(game, /api\.rule\(2, 1\);/);
+    assert.match(game, /return n\.read\(1\) >= 1 && n\.lvar\(0, n\.capture\(1, 0\)\) >= 10;\n\s*n\.set\(1, 0\);\n\s*n\.pushTimelineEvent\(2, \[n\.capture\(1, 0\)\]\);/);
+    assert.match(game, /n\.add\(0, 1\);\n\s*n\.contribute\(0, n\.capture\(1, 0\), 5\);\n\s*n\.pushTimelineEvent\(1, \[n\.read\(0\), n\.capture\(1, 0\)\]\);/);
 
     // The console's two inputs on both classes, with JSON output for bench scripts.
-    for (const adapter of ["adapter-player-semaphore.js", "adapter-referee-semaphore.js"]) {
+    for (const adapter of ["adapter-player-semaphore.js", "adapter-game-semaphore.js"]) {
       const code = await readFile(join(dir, adapter), "utf8");
       assert.match(code, /tap: function/);
       assert.match(code, /light: function/);

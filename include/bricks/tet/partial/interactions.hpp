@@ -52,10 +52,6 @@ class Interactions {
     /// event that reads physical state is refused.
     const Sensors* sensors = nullptr;
 
-    /// The singleton's global values this device heard published, for `observe.global` (a game with a full root); null
-    /// where none are, when a read records the field's minimum.
-    const bayou::Reads* published = nullptr;
-
     /// The shared values this device shows; null in a game without any.
     const shared::Held* shared_values = nullptr;
 
@@ -64,19 +60,15 @@ class Interactions {
 
     std::size_t _polls = 0; ///< Calls of the poll function, for tests.
 
-    /**
-     * @brief What a device answers while it makes an event: what it has heard and what its hardware reports.
-     *
-     * Global values (`observe.global`, games with a full root) come from `others`, if given, else from `published`.
-     */
+    /// What a device answers while it makes an event: what it has heard and what its hardware reports.
     class Live final : public bayou::Reads {
       public:
         bayou::DeviceTime time;
         /// A tick binds only a neighbor whose encounter this device runs: of its own class, one with a higher id.
         bool ticking = false;
 
-        Live(Interactions& interactions, bayou::DeviceTime device_time, const bayou::Reads* others = nullptr)
-            : time(device_time), m_interactions(interactions), m_others(others ? others : interactions.published) {}
+        Live(Interactions& interactions, bayou::DeviceTime device_time)
+            : time(device_time), m_interactions(interactions) {}
 
         std::uint32_t lvar(std::uint32_t code, std::uint32_t slot) const override {
             const auto& table = m_interactions.m_carrier.lvars();
@@ -133,11 +125,8 @@ class Interactions {
             return game_time(neighbor->heard_ms);
         }
 
-        std::optional<std::uint32_t> heard(bayou::Observation kind, std::uint32_t code,
+        std::optional<std::uint32_t> heard(bayou::Observation, std::uint32_t,
                                            const bayou::NeighborQuery& among) const override {
-            if (kind == bayou::Observation::Global)
-                return m_others ? m_others->heard(kind, code, among) : std::nullopt;
-
             if (guest(among))
                 return time.game;
 
@@ -148,10 +137,6 @@ class Interactions {
                 return std::nullopt;
 
             return game_time(*oldest);
-        }
-
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            return m_others ? m_others->global(code) : std::nullopt;
         }
 
         std::optional<std::int32_t> shared(std::uint32_t slot) const override {
@@ -165,7 +150,6 @@ class Interactions {
 
       private:
         Interactions& m_interactions;
-        const bayou::Reads* m_others;
 
         /// The guest this device holds, if any.
         const bayou::Host::Neighbor* guest() const {

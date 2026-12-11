@@ -54,7 +54,7 @@ async function buildGolden(source = partialGoldenSource) {
     }, include: ["game.ts"] }));
     const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { package: {
       name: "partial-golden", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: join(dir, "player.js") },
-        { className: "referee", deviceType: "generic", path: join(dir, "referee.js") }],
+        { className: "game", deviceType: "generic", path: join(dir, "referee.js") }],
     } });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error);
     const report = result.diagnostics.map(item => formatDiagnostic(item)).join("");
@@ -78,19 +78,19 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   const header = 1 + 2 + name.length + 4;
   assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
 
-  // Classes in name order: player is class 1, referee class 2. Each line below was checked against the source.
+  // Classes in name order: player is class 1, the game class 2. Each line below was checked against the source.
   const player = files.get("class-1.js")!.toString("utf8");
-  const referee = files.get("class-2.js")!.toString("utf8");
+  const game = files.get("class-2.js")!.toString("utf8");
   const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n")), lines.join("\n"));
   has(player, "api.configure(true, 1, 2);");
-  // Targets in declaration order: referee.best (Max 0..300), referee.points (KeyedCounter, slots 0 and 1) and the
-  // player's local GCounter picks. The player class contributes to all three, so it keeps a component word for each.
+  // Targets in declaration order: game.best (Max 0..300), game.points (KeyedCounter, slots 0 and 1) and the
+  // player's local Sum picks. The player class contributes to all three, so it keeps a component word for each.
   // Each carries its width and offset last: the Max by its range (u16), a KeyedCounter u32 a slot, after the fields.
-  has(player, "api.target([0,0,300,0,0,0,131073,1,0,4,2,8], 1, 0, 1, true);",
+  has(player, "api.target([0,0,300,0,0,0,131074,1,0,4,2,8], 1, 0, 1, true);",
     "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,10], 3, 0, 2, true);",
     "api.target([2,0,4294967295,0,0,0,65541,0,0,1,4,18], 2, 0, 1, true);");
-  // The referee contributes to points (award) but never to best: no component for best.
-  has(referee, "api.target([0,0,300,0,0,0,131073,1,0,4,0,0], 1, 0, 1, false);",
+  // The game contributes to points (award) but never to best: no component for best.
+  has(game, "api.target([0,0,300,0,0,0,131074,1,0,4,0,0], 1, 0, 1, false);",
     "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 3, 0, 2, true);");
   // score: the device adapter's speed is word 1; the device records its reads after it, the sum of carrying and the
   // team's points, the slot from param 0 (team).
@@ -108,19 +108,19 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   assert.ok(player.includes("n.contribute(1, n.read(0), 1);\nn.contribute(0, 0, n.capture(3, 0));"));
   assert.ok(player.includes("return n.capture(1, 0) >= 1 && n.read(3) <= 0;"));
   assert.ok(player.includes("n.set(4, n.eventTime()); n.add(4, 1000);"));
-  // The referee: award is an organizer event, then the rule for claim (request type 1).
-  has(referee, "api.event(1, true, 0, 255, 0, 255, 0);", "api.captureDefinition(1, 1, 0, 1, 1, 1);",
+  // The game: award is an organizer event, then the rule for claim (request type 1).
+  has(game, "api.event(1, true, 0, 255, 0, 255, 0);", "api.captureDefinition(1, 1, 0, 1, 1, 1);",
     "api.rule(2, 1);", "api.captureDefinition(2, 1, 0, 1, 1, 1);");
-  has(referee, "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);", "api.message(1, 2, 0, 1, 1);");
-  assert.ok(referee.includes("return n.read(0) >= 1 && n.lvar(1, n.capture(1, 0)) >= 10;"));
-  assert.ok(referee.includes("n.pushTimelineEvent(2, [7, 300, n.capture(1, 0)]);"));
-  assert.ok(referee.includes("return n.read(0) <= 1;"));
+  has(game, "api.message(1, 1, 0, 1, 1);", "api.message(1, 2, 0, 1000, 2);", "api.message(1, 2, 0, 1, 1);");
+  assert.ok(game.includes("return n.read(0) >= 1 && n.lvar(1, n.capture(1, 0)) >= 10;"));
+  assert.ok(game.includes("n.pushTimelineEvent(2, [7, 300, n.capture(1, 0)]);"));
+  assert.ok(game.includes("return n.read(0) <= 1;"));
 });
 
 test("device adapters supply only their own inputs: the device records reads (observe) itself", async () => {
   const { files } = await buildGolden();
   assert.ok(files.has("adapter-player-generic.js"));
-  const game = { classInfo: { name: "p", code: 1, singleton: false }, fields: [], targets: [], predicates: [], operations: [{
+  const game = { classInfo: { name: "p", code: 1, root: false }, fields: [], targets: [], predicates: [], operations: [{
     name: "watch", predicate: 0, apply: [], reconcile: [], captures: [
       { name: "a", code: 1, min: 0, max: 9, count: 1, payloadWord: 2, observe: { kind: "neighborhoodSum" as const, code: 65537 } },
       { name: "b", code: 2, min: 0, max: 9, count: 2, payloadWord: 1 },
@@ -129,7 +129,7 @@ test("device adapters supply only their own inputs: the device records reads (ob
 });
 
 test("games with a full root still refuse the partial-root runtime's constructs", async () => {
-  const full = await buildGolden(partialGoldenSource.replace("classes: [referee, player] }", 'root: "full", classes: [referee, player] }'));
+  const full = await buildGolden(partialGoldenSource.replace("classes: [player] }", 'root: "full", classes: [player] }'));
   assert.match(full.report, /needs a game with a partial root; this package declares root: "full"/);
   assert.equal(full.files.size, 0);
 });

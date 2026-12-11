@@ -10,7 +10,7 @@
   "values": {"artefacts": 3, "portals": 2},
   "actions": [],
   "devices": [
-    {"name": "Base", "className": "organizer", "x": 40, "y": 57},
+    {"name": "Base", "className": "game", "x": 40, "y": 57},
     {"name": "West", "className": "charger", "x": 14, "y": 22},
     {"name": "Middle", "className": "charger", "x": 42, "y": 34},
     {"name": "East", "className": "charger", "x": 66, "y": 26},

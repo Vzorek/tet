@@ -1,14 +1,13 @@
-import { definePackage, deviceClass, event, all, absent, guards, seconds, transaction, GCounter, number } from "../authoring.js";
+import {
+  definePackage, deviceClass, event, all, absent, guards, seconds, transaction, number, Sum, defineGame,
+} from "../authoring.js";
 
 // The office is the root's class: under a full root it keeps the views of every device, the trucks' too. The
 // organizer's "shift" pushes a timeline event, which a truck applies at its next visit.
-export const office = deviceClass({
-  name: "office", singleton: true,
-  state: { local: { shifts: number({ min: 0, max: 255 }, 0) } },
-});
-export const shift = office.timelineEvent("shift", { n: event.u32(0, 255) });
-office.on("shift", [office.state.local.shifts.add(1), shift.send({ n: office.state.local.shifts })])
-  .precondition(office.state.local.shifts.atMost(254));
+export const game = defineGame({ state: { local: { shifts: number({ min: 0, max: 255 }, 0) } } });
+export const shift = game.timelineEvent("shift", { n: event.u32(0, 255) });
+game.on("shift", [game.state.local.shifts.add(1), shift.send({ n: game.state.local.shifts })])
+  .precondition(game.state.local.shifts.atMost(254));
 
 // A box is a resident with an NFC reader. It counts the trucks it served, and the visits that entered and left it.
 export const box = deviceClass({
@@ -41,7 +40,7 @@ export const truck = deviceClass({
       rests: number({ min: 0, max: 255 }, 0),
       wares: number({ min: 0, max: 20 }, 0),
       watched: number({ min: 0, max: 20 }, 0), // its box's seen at its last inspection
-      visits: GCounter(),
+      visits: Sum(),
     },
     neighborhood: { cargo: number({ min: 0, max: 20 }, 0) }, // its host box reads it
   },
@@ -84,9 +83,9 @@ truck.on("buy", transaction({ onPart: "loss" }).move(box.state.local.wares, truc
 // of its own, which the root replays.
 box.onEnter(truck, (self, guest) => guards()
   .when(all(self.state.local.docked.atMost(999999), self.state.neighborhood.seen.atMost(10)),
-    [self.state.local.docked.add(1), self.state.neighborhood.seen.set(guest.state.neighborhood.cargo), trade])
+    [self.state.local.docked.add(1), self.state.neighborhood.seen.set(guest.state.cargo), trade])
   .when(all(self.state.local.docked.atMost(999999), self.state.local.follows.atMost(999)),
-    [self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.neighborhood.cargo),
+    [self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.cargo),
       trade]));
 box.onLeave(truck, self => guards()
   .when(all(self.state.local.undocked.atMost(999999), self.state.neighborhood.seen.atMost(10)), self.state.local.undocked.add(1))
@@ -99,9 +98,9 @@ truck.on(shift, [truck.state.local.shifts.add(1), truck.state.local.last.set(shi
 
 export default definePackage({
   root: "full",
-  classes: [office, box, truck],
+  classes: [box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {
-    office: { laptop: "./office-laptop.ts" }, box: { reader: "./box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
+    game: { laptop: "./game-laptop.ts" }, box: { reader: "./box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
   },
 });

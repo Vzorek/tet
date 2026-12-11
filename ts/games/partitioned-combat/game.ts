@@ -1,7 +1,7 @@
-import { defineGame } from "../authoring.js";
+import { definePartitionedGame } from "../authoring.js";
 
 // An attack admitted while its attacker locally appeared alive still lands on replay.
-export default defineGame({
+export default definePartitionedGame({
   fields: { aHealth: 100, bHealth: 100, reconciledKills: 0 },
   targets: {},
   predicates: {

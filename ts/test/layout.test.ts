@@ -19,7 +19,7 @@ const authoring = join(here, "../../games/authoring.d.ts");
 
 /** A partial-root game of a dock and a player around `body`, which may use every authoring name. */
 function game(body: string, root = "partial"): string {
-  return `import { definePackage, deviceClass, event, all, sequence, transaction, self, guards, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, defineGame, deviceClass, event, all, sequence, transaction, self, guards, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const dock = deviceClass({ name: "dock", state: {
   local: { stock: number({ min: 0, max: 100_000 }, 100) },
   neighborhood: {
@@ -160,18 +160,18 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
       const fields = Array.from({ length: 30 }, (_, i) => `d${String(i).padStart(2, "0")}: device()`);
       const keyed = Array.from({ length: counters }, (_, i) => `k${i}: KeyedCounter("team", teams)`);
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, deviceClass, sequence, setup, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+        import { definePackage, defineGame, deviceClass, sequence, setup, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
         const teams = { values: { ${Array.from({ length: 16 }, (_, i) => `t${i}: ${i}`).join(", ")} } } as const;
-        export const root = deviceClass({ name: "root", singleton: true, state: { environment: { ${keyed.join(", ")} } } });
+        export const game = defineGame({ state: { global: { ${keyed.join(", ")} } } });
         export const player = deviceClass({
           name: "player",
           params: { team: setup.number({ min: 0, max: 15 }, teams) },
           state: { local: { n: number({ min: 0, max: 9 }, 0), ${fields.join(", ")} } },
         });
         player.on("tap",
-          sequence(player.state.local.n.add(1), ${Array.from({ length: counters }, (_, i) => `root.state.environment.k${i}.add(0, 1)`).join(", ")}))
+          sequence(player.state.local.n.add(1), ${Array.from({ length: counters }, (_, i) => `game.state.global.k${i}.add(0, 1)`).join(", ")}))
           .precondition(player.state.local.n.atMost(8));
-        export default definePackage({ root: "partial", classes: [root, player] });
+        export default definePackage({ root: "partial", classes: [player] });
       `);
       const result = await buildGame(config, join(temp, `out-${counters}`), { resourceLimit: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
@@ -199,7 +199,7 @@ test("the verifier takes a u8 field over its range", async () => {
     }));
     const build = async (guard: number) => {
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, deviceClass, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+        import { definePackage, defineGame, deviceClass, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
         export const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 255 }, 0) } } });
         player.on("tap", player.state.local.n.add(1)).precondition(player.state.local.n.atMost(${guard}));
         export default definePackage({ root: "partial", classes: [player] });
@@ -222,10 +222,10 @@ test("the build lays a class out in bytes, in name order, and prints it", async 
   const temp = await mkdtemp(join(tmpdir(), "tet-layout-widths-"));
   try {
     const result = await buildGame(join(here, "../../games/widths/tsconfig.json"), temp, { resourceLimit: 0 });
-    assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
+    assert.equal(result.files.length, 3, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
     // Fields in name order, as the build sorts them: host, large, medium, owner, small. bayou_js_tests' widths::run runs it.
     assert.equal(result.layouts, ["class player: 19 of 256 B", "    0  6 B host", "    6  4 B large", "   10  2 B medium",
-      "   12  6 B owner", "   18  1 B small"].join("\n"));
+      "   12  6 B owner", "   18  1 B small", "class game: 0 of 256 B"].join("\n"));
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

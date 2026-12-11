@@ -49,8 +49,8 @@ test("partial-packs: each tick's period and merge bound are in the package, and 
 });
 
 /** Ticks of a game with a full root that reconciles always: local, global-writing and random-drawing. */
-const alwaysTicks = `import { definePackage, deviceClass, physical, random, seconds, number } from ${JSON.stringify(authoring)};
-export const house = deviceClass({ name: "house", singleton: true, state: { local: { n: number({ min: 0, max: 1 }, 0) } } });
+const alwaysTicks = `import { definePackage, defineGame, deviceClass, physical, random, seconds, number } from ${JSON.stringify(authoring)};
+export const game = defineGame({ state: { local: { n: number({ min: 0, max: 1 }, 0) } } });
 export const pack = deviceClass({
   name: "pack",
   physical: { trigger: physical.Flag() },
@@ -70,7 +70,7 @@ const dice = random.capture({ roll: random.u32(0, 100) });
 pack.every(seconds(1), pack.state.local.luck.set(dice.roll)).precondition(pack.state.local.luck.atMost(100));
 export default definePackage({ root: "full", remoteReconciliation: "always", allowPause: true,
   pausedEvents: "discard",
-  classes: [house, pack] });
+  classes: [pack] });
 `;
 
 test("ticks build under remoteReconciliation \"always\" without a merge action", async () => {

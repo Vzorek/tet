@@ -46,7 +46,7 @@ The MCP server `tet` can build, test and read the manual too. Edit the files dir
 ## What to know
 
 - Rules run once, when the game is built, to describe it. So `if`, `&&` and `+` cannot look at state: use `.precondition()`, `guards()`, `all()` and `.add()`.
-- A game has one `singleton` class, the organizer's device. It is near nobody, so what stands in the field needs a class of its own.
+- `defineGame` is what the whole game shares; the organizer's device, the root, runs it as the class `game`. It is near nobody, so what stands in the field needs a class of its own.
 - Say `root: "full"`, unless you know why not.
 - Devices know who is near (`touch`, `near`, `far`), not where they are. No GPS, no internet, no phones.
 - Numbers are whole, and not below 0. They stop at their limits.

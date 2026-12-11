@@ -140,7 +140,7 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == Root ? "organizer" : "", Router::max_payload_size, index == Root,
+            mac(index), "generic", index == Root ? "game" : "", Router::max_payload_size, index == Root,
             [this] { return random(); }, tet::RootType::Full, std::move(services));
         if (index != Root)
             node->set_identifier(std::string(1, static_cast<char>('A' + index - 1)));

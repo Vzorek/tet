@@ -1,6 +1,5 @@
 import { definePackage, deviceClass, event, setup, number } from "../authoring.js";
 
-const root = deviceClass({ name: "root", singleton: true, state: {} });
 const player = deviceClass({
   name: "player",
   params: {
@@ -30,4 +29,4 @@ player.on(incoming, hit).precondition(player.state.local.health.atLeast(1), hit)
 
 // The game that keeps today's whole-event replay covered: the root sends `storm` down into a player's history, which
 // only remoteReconciliation: "always" allows, and its merge actions write local fields.
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });

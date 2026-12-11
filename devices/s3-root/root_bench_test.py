@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An s3-root alone, chosen as root, so a full root: boot, memory, a game with a full root in the default mode
-(full-charging, the root playing its singleton `base`), its journal across a restart and a crash, and a game under
-`remoteReconciliation: "always"` (timers, the root playing a `player`) whose history is archived in `tet_archive`, across
+(full-charging), its journal across a restart and a crash, and a game under
+`remoteReconciliation: "always"` (timers) whose history is archived in `tet_archive`, across
 a restart and a crash. Destroys what is on the board. See devices/README.md.
 
     benchd lease soc=esp32s3 psram=octal --ttl 20m \\
@@ -145,12 +145,12 @@ def run():
     command(root, f'hear {root.mac:x}')
     bench.restart(root, 'wipe')
     command(root, 'root 1')
-    command(root, 'class base')
+    command(root, 'class game')
     bench.restart(root)
     s = memory('after boot, blank')
     check('blank, root', s['items'] == 0 and s['seq'] == 0 and s['root'] == 1, s)
 
-    # 2. A game with a full root, default mode: the root plays its singleton
+    # 2. A game with a full root, default mode
     began = time.monotonic()
     game = bench.put(root, charging)
     first = bench.put(root, setup('bench', 1, 'full-charging', []))
@@ -194,7 +194,7 @@ def run():
     bench.restart(root, 'wipe')
     measure('archive mount after a wipe (formats it)', [line for line in boot_lines(began)
                                                         if line.startswith('TET ARCHIVE')])
-    command(root, 'class player')
+    command(root, 'class game')
     bench.restart(root)
     began = time.monotonic()
     bench.put(root, timers)

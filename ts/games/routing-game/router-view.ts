@@ -30,7 +30,7 @@ export interface Router {
   completed: number;
   /** Trucks that crashed here. */
   crashes: number;
-  /** The organizer's shared value: the sink completed. */
+  /** The game's value: the sink completed. */
   won: boolean;
   /** `start`'s guard would hold: not running, and storage holds every input amount. */
   ready: boolean;

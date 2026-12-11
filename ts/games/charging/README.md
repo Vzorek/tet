@@ -2,7 +2,7 @@
 
 The example game of [neighborhood interactions](../../../docs/rules.md)
 in a game with a partial root: neighbor bindings, how old a neighborhood read is, and
-entering and leaving. A `base` (the root) counts arrivals in an environment counter.
+entering and leaving. The game counts arrivals in a Sum.
 A `charger` advertises whether it is `open` and its `level`; its buttons close, open and
 boost it. A `player` docks when an open charger comes near (`onEnter` "arrive": counts
 `docked`, keeps the charger's owner id in `station`, adds an arrival) and undocks when it

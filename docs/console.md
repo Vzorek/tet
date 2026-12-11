@@ -171,7 +171,7 @@ A device's state as the root knows it: `TET OK device <count> <mac> <class> <kin
 
 ### `fields <class>`
 
-What those values are: `TET OK fields <class> <fields> <components> <list>`. Each field is `<code>.<scope>.<min>.<max>`, scope 1 local, 2 neighborhood, 3 global; then each component of an environment value, `<code>.<kind>.<slot>`.
+What those values are: `TET OK fields <class> <fields> <components> <list>`. Each field is `<code>.<scope>.<min>.<max>`, scope 1 local, 2 neighborhood, 3 global; then each component of a value of the game, with a partial root, `<code>.<kind>.<slot>`.
 
 ### `encounters <since>`
 
@@ -183,11 +183,11 @@ Up to 16 meetings numbered after `since`: `TET OK encounters <newest> <oldest> <
 
 ### `share`
 
-*Full root.* Prints `TET SHARED <value> <amount>` for each [shared value](state.md#shared-values), decimal. Result: the number of the organizer's last change.
+*Full root.* Prints `TET SHARED <value> <amount>` for each [value of the game](state.md#values-of-the-game), decimal. Result: the number of the organizer's last change.
 
 ### `share [after <number>] (set|add) <value> <amount> [(set|add) ...]`
 
-*Full root.* Changes up to 4 shared values at once. `<value>` is its number from `share`; both are decimal. Result: the change's number.
+*Full root.* Changes up to 4 values of the game at once. `<value>` is its number from `share`; both are decimal. Result: the change's number.
 
 `after <number>` refuses it unless the last change had that number: safe to repeat.
 

@@ -103,9 +103,7 @@ enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 }
  * number, the owner id a neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
  * time at which another read's value was heard (`Heard`), or a physical value the device's poll function reported
  * (`Physical`). See docs/rules.md and #physical-state.
- * A game with a full root also records a global field of a singleton class as this device heard it published
- * (`Global`), with the owner's game time at publishing as its heard time; see
- * docs/state.md.
+ * A game with a full root also records a shared value as this device shows it (`Global`); see docs/state.md.
  */
 enum class Observation : std::uint8_t {
     Environment = 1,

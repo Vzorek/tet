@@ -174,7 +174,7 @@ void labels() {
     spec.required_root = tet::RootType::Full;
     spec.reconciliation = tet::Reconciliation::Never;
     spec.execution = tet::PackageIndex::Execution::Partial;
-    spec.classes = {{.name = "base", .singleton = true, .owner_scoped = true, .logic = "x"},
+    spec.classes = {{.name = "game", .root = true, .owner_scoped = true, .logic = "x"},
                     {.name = "pack", .owner_scoped = true, .logic = "y"}};
     const auto package = tet::test::encode_package(spec);
     const auto game = tet::object_id(package);
@@ -189,7 +189,7 @@ void labels() {
     assert(result.status == 200);
     assert(result.body.find("\"labels\":{\"game\":\"" + id(game) + "\",\"name\":\"charging\",\"revision\":3,") !=
            std::string::npos);
-    assert(result.body.find("\"classes\":[{\"name\":\"base\",\"guest\":false},{\"name\":\"pack\",\"guest\":false}]") !=
+    assert(result.body.find("\"classes\":[{\"name\":\"game\",\"guest\":false},{\"name\":\"pack\",\"guest\":false}]") !=
            std::string::npos);
 }
 } // namespace

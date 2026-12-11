@@ -1,6 +1,5 @@
 import {
-  all, defineGameParams, definePackage, deviceClass, physical, run, runtime, seconds, setup, Bounded, Max,
-  number,
+  all, definePackage, deviceClass, physical, run, runtime, seconds, setup, Bounded, number, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -18,24 +17,21 @@ const most = 60_000;
 const mostRate = 1_000;
 
 // How many there are, which the setup says: a device that no one has heard of must not be missed.
-export const game = defineGameParams({
-  artefacts: setup.number({ min: 1, max: mostRate }),
-  portals: setup.number({ min: 1, max: mostRate }),
-});
-
-// The root's. Its shared values are what every device must know of the others: how many artefacts are charged, how
+// Its values are what every device must know of the others: how many artefacts are charged, how
 // many portals are closed, and the two things that happen once, for good.
-export const organizer = deviceClass({
-  name: "organizer",
-  singleton: true,
+export const game = defineGame({
+  params: {
+    artefacts: setup.number({ min: 1, max: mostRate }),
+    portals: setup.number({ min: 1, max: mostRate }),
+  },
   state: { global: {
     charged: Bounded({ min: 0, max: mostRate }, 0),
     closed: Bounded({ min: 0, max: mostRate }, 0),
-    unlocked: Max({ min: 0, max: 1 }, 0),
-    won: Max({ min: 0, max: 1 }, 0),
+    unlocked: Flag(),
+    won: Flag(),
   } },
 });
-const { charged, closed, unlocked, won } = organizer.state.global;
+const { charged, closed, unlocked, won } = game.state.global;
 
 // A charger; its held button is the admin signal.
 export const charger = deviceClass({
@@ -135,12 +131,12 @@ artefact.on("softer", a.local.drainRate.subtract(1)).precondition(a.local.drainR
 artefact.on("empty", a.local.charge.set(0)).precondition(a.local.charge.atLeast(1));
 // Phase 1: every artefact at its goal at the same time. Each says when it is and when it no longer is; once all of them
 // are, the charged ones unlock the portals. Each says so
-// itself, rather than only the first: of two at once the second would be a conflict for the organizer.
+// itself, rather than only the first: of two at once the second would be a conflict for the game.
 artefact.every(seconds(1), [charged.add(1), a.local.counted.set(1)])
   .precondition(all(a.local.counted.atMost(0), run(({ local, params }) => local.charge * 100 >= params.goal * params.capacity)));
 artefact.every(seconds(1), [charged.subtract(1), a.local.counted.set(0)])
   .precondition(all(a.local.counted.atLeast(1), run(({ local, params }) => local.charge * 100 < params.goal * params.capacity)));
-artefact.every(seconds(1), [unlocked.max(1), a.local.counted.set(2)])
+artefact.every(seconds(1), [unlocked.raise(), a.local.counted.set(2)])
   .precondition(all(a.local.counted.is(1), charged.atLeast(game.params.artefacts)));
 
 export const portal = deviceClass({
@@ -173,19 +169,19 @@ portal.on("next", o.local.hue.add(1)).precondition(all(open, o.local.hue.atMost(
 portal.on("wrap", o.local.hue.set(0)).precondition(all(open, o.local.hue.atLeast(4)));
 // Phase 2: the players win when every portal is closed.
 portal.every(seconds(1), [closed.add(1), o.local.counted.set(1)]).precondition(all(o.local.counted.atMost(0), o.local.energy.atMost(0)));
-portal.every(seconds(1), [won.max(1), o.local.counted.set(2)])
+portal.every(seconds(1), [won.raise(), o.local.counted.set(2)])
   .precondition(all(o.local.counted.is(1), closed.atLeast(game.params.portals)));
 
 export default definePackage({
   root: "full",
-  classes: [artefact, charger, ghost, organizer, pack, portal],
+  classes: [artefact, charger, ghost, pack, portal],
   // A change is advertised at once; a device that goes silent still counts for 3 s.
   neighborhood: { advertiseEvery: seconds(1), leaveAfter: seconds(3) },
   adapters: {
     artefact: { generic: "./artefact-generic.ts" },
     charger: { generic: "./charger-generic.ts" },
     ghost: { generic: "./ghost-generic.ts" },
-    organizer: { generic: "./organizer-generic.ts" },
+    game: { generic: "./game-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
     portal: { generic: "./portal-generic.ts" },
   },

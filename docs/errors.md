@@ -16,12 +16,11 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
 - **`GAME1015`**: how many timeline events fit in a run. As a warning: the root may send more. Then the rest are refused, and the game goes on.
-- **`GAME1016`**: `remoteReconciliation` does not allow this: with `"always"`, there are no shared values and no transactions.
+- **`GAME1016`**: `remoteReconciliation` does not allow this: with `"always"`, there are no transactions, and values of the game only grow.
 - **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root, or `"always"`.
 - **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
 - **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
 - **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.
-- **`GAME1021`**: an `environment` value under a full root. Use a [shared value](state.md#shared-values).
 - **`GAME1022`**: tells which classes are hosts of a card.
 - **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
 
@@ -29,16 +28,16 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 
 A game:
 
-- 32 classes, one of them `singleton`
+- 32 classes, the game among them
 - 1362 bytes of timeline events in a run. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
 - 64 setup values, counted over all classes
-- 255 [shared values](state.md#shared-values)
+- 255 [values of the game](state.md#values-of-the-game)
 - 64 KB, once built
 
 A class:
 
 - 32 numbers and device ids, with its setup values and timers
-- 8 flags and counters, with the game's `environment` values
+- 8 flags and counters, with the game's values in a game with a partial root
 - 256 bytes of state. A number takes one byte up to 255, two up to 65535, else four; a device id six.
 - 32 events, each `when` counted as one
 - 64 values in all its events: inputs, what they read of neighbors, random numbers
@@ -48,14 +47,14 @@ A class:
 An event:
 
 - 32 inputs
-- 4 changes of shared values
+- 4 changes of values of the game
 
 A run:
 
 - 180 devices
-- 65535 requests, or changes of shared values, from each device
+- 65535 requests, or changes of values of the game, from each device
 
-A number is whole, from 0 to 4294967295; a shared value's up to 2147483647. A timer or period is at least a second.
+A number is whole, from 0 to 4294967295; a value of the game's up to 2147483647. A timer or period is at least a second.
 
 A project in Studio has at most 64 files, 64 folders and 2 MB; the simulator, 32 devices.
 

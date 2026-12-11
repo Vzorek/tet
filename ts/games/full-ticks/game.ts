@@ -1,11 +1,11 @@
-import { definePackage, deviceClass, physical, all, seconds, device, number } from "../authoring.js";
+import { definePackage, deviceClass, physical, all, seconds, device, number, Flag, defineGame } from "../authoring.js";
 
 // Ticks under remoteReconciliation "always" (docs/state.md): each firing
 // is its own operation, and one the root refuses at commit does nothing. While its trigger is held a pack fires a shot a
 // second for five charges; the base's organizer may empty a pack's charge from the root. A pack also docks at a charger
 // that comes near and undocks when it goes, noting each one's device id: the encounter events of a
 // game that runs as a `FullRun`, whose neighbor ids must come through whole.
-export const base = deviceClass({ name: "base", singleton: true, state: { local: { round: number({ min: 0, max: 1 }, 0) } } });
+export const game = defineGame({ state: { local: { round: number({ min: 0, max: 1 }, 0) } } });
 
 export const charger = deviceClass({
   name: "charger",
@@ -31,9 +31,9 @@ const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 pack.onEnter(dock, (self, station) => self.state.local.station.set(station.id));
 pack.onLeave(dock, (self, station) => self.state.local.left.set(station.id));
 
-export default definePackage({ classes: [base, charger, pack], root: "full", remoteReconciliation: "always",
+export default definePackage({ classes: [charger, pack], root: "full", remoteReconciliation: "always",
   adapters: {
-    base: { generic: "./base-generic.ts" },
+    game: { generic: "./game-generic.ts" },
     charger: { generic: "./charger-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
   } });

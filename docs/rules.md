@@ -1,9 +1,9 @@
 # Rules
 
-A game is a set of *device classes*: the roles that devices play, such as player or charger. A class has [state](state.md), params and rules. A rule says what its devices do when something happens.
+A game has *device classes*: the roles that devices play, such as player or charger. A class has [state](state.md), params and rules. A rule says what its devices do when something happens. What belongs to no device belongs to the [game](#the-game).
 
 ```ts
-export const base = deviceClass({ name: "base", singleton: true });
+export const game = defineGame({ params: { price: runtime.number({ min: 1, max: 100 }, 10) } });
 
 export const player = deviceClass({
   name: "player",
@@ -26,11 +26,10 @@ Rules run when the game is built, once, to describe the game. So `if` and `&&` c
 
 ## Classes
 
-### `deviceClass({ name, singleton, guest, params, physical, state })`
+### `deviceClass({ name, guest, params, physical, state })`
 
-Only `name` is needed, unlike any other in the game.
+Only `name` is needed, unlike any other in the game, and not `game`.
 
-- **`singleton: true`**: the class of the root, the one device that runs the game. A game has at most one. It is nobody's neighbor, and has no `every`.
 - **`guest: true`**: a class of [cards](cards.md).
 - **`physical`**: readings of buttons and sensors, such as `{ trigger: physical.Flag() }`. See [screens](screens.md#readings).
 
@@ -44,11 +43,7 @@ Numbers that rules read and do not change: `player.params.team`.
 - **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the run.
 - **`literal.number(<n>)`**: fixed in the game.
 
-`defineGameParams({ ... })` declares params that all classes share:
-
-```ts
-const game = defineGameParams({ price: runtime.number({ min: 1, max: 100 }, 10) });
-```
+Params of the [game](#the-game) are for all classes: `game.params.price`.
 
 State can also begin from a `setup` value: `number(setup.number({ min: 1, max: 9 }))`.
 
@@ -56,7 +51,7 @@ NOTE: two setup values with one name are one value, also in different classes.
 
 ### `definePackage({ classes, adapters, ... })`
 
-The game itself: `export default definePackage(...)`. Other settings: [`root`, `remoteReconciliation`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a run to last; 8 if not given).
+What the game consists of: `export default definePackage(...)`. Other settings: [`root`, `remoteReconciliation`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a run to last; 8 if not given).
 
 ## When
 
@@ -65,7 +60,7 @@ The game itself: `export default definePackage(...)`. Other settings: [`root`, `
 - **`"name"`**: a [device adapter](screens.md) says it happened.
 - **`<class>.input("name", { ... })`**: the same, with values: `event.u32(<min>, <max>)`, `event.device()`, `event.list(<length>, <element>)`.
 - **`<class>.timer("name")`**: a timer ran out.
-- **a timeline event or a request**: see [the root](#the-root).
+- **a timeline event or a request**: see [the game](#the-game).
 
 ```ts
 const pay = player.input("pay", { amount: event.u32(1, 50) });
@@ -98,7 +93,7 @@ player.on(rest, player.state.neighborhood.power.set(100));
 An action changes state: `<field>.<change>(...)`. An array of actions is done as a whole or not at all.
 
 - **number**: `set`, `add`, `subtract`. They stop at the field's limits.
-- **`Flag`**: `raise`. **`GCounter`**: `add`.
+- **`Flag`**: `raise`. **`Sum`**: `add`.
 - **`device`**: `set`, `clear`.
 - **`ring`**, **`stack`**: `append`, `pop`, `clear`. A full ring forgets its oldest; a full stack refuses the event. **`array`**: `set(<index>, <value>)`.
 
@@ -119,7 +114,7 @@ player.on("dig", player.state.local.gold.add(dice.roll));
 
 ### `.precondition(<test>)`
 
-If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `onLeave`, use `guards()`. [More](state.md#conditions) about conditions, and what they do to shared values.
+If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `onLeave`, use `guards()`. [More](state.md#conditions) about conditions, and what they do to values of the game.
 
 - **number**: `atLeast`, `atMost`, `is`, `isNot`.
 - **`device`**: `is`, `isNot`, `present()`, `absent()`.
@@ -204,15 +199,24 @@ A half changes only numbers; a `move` only those in `local` state. A change past
 
 NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade gives up the oldest.
 
-## The root
+## The game
 
-### `<singleton>.timelineEvent("name", { ... })`
+### `defineGame({ params, state })`
+
+What the whole game has. `export const game = defineGame({ ... })`, at most one.
+
+- **`params`**: [params](#params) that all classes read.
+- **`state`**: `global`, the [values of the game](state.md#values-of-the-game), and `local`, which only the root sees and changes.
+
+The root runs the rules of the game, with `on` and timers. They have no merge. It is nobody's neighbor, and has no `every`. Its [device adapters](screens.md) are those of `game`: the buttons and the screen of the organizer.
+
+### `game.timelineEvent("name", { ... })`
 
 A message to all devices. Each gets it, also one that was away. The root sends it in a rule with `.send({ ... })`; a class reacts with `on`.
 
 ```ts
-export const alarm = base.timelineEvent("alarm", { team: event.u32(0, 1) });
-base.on("red", alarm.send({ team: 0 }));
+export const alarm = game.timelineEvent("alarm", { team: event.u32(0, 1) });
+game.on("red", alarm.send({ team: 0 }));
 player.on(alarm, player.state.neighborhood.power.set(100)).precondition(player.params.team.is(alarm.data.team));
 ```
 
@@ -220,14 +224,14 @@ player.on(alarm, player.state.neighborhood.power.set(100)).precondition(player.p
 
 NOTE: a run has room for some hundred of them. Use them for what matters: a winner, a new round.
 
-### `<singleton>.request("name", { ... })`
+### `game.request("name", { ... })`
 
 A question to the root, with a partial root. A device sends it with `.send({ ... })`; the root's `on` decides. There is no answer: the root can send a timeline event.
 
 ```
-const claim = base.request("claim", { team: event.u32(0, 1) });
+const claim = game.request("claim", { team: event.u32(0, 1) });
 player.on("claim", claim.send({ team: player.params.team }));
-base.on(claim, won.send({ team: claim.data.team })).precondition(...);
+game.on(claim, won.send({ team: claim.data.team })).precondition(...);
 ```
 
 ### Invariants

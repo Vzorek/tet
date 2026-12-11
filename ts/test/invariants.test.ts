@@ -45,7 +45,7 @@ function check(bundle: string, players: number[][], start: number[][] = players)
   const { names, classes, check: run } = runInNewContext(bundle) as {
     names: string[]; classes: { name: string; fields: (string | number)[] }[]; check: (game: unknown, start: (type: number, index: number) => number) => unknown;
   };
-  assert.deepEqual(JSON.parse(JSON.stringify(classes)), [{ name: "player", fields: ["ecto", 0, "score", 1, "seen", 2, "token", 3] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(classes)), [{ name: "player", fields: ["ecto", 0, "score", 1, "seen", 2, "token", 3] }, { name: "game", fields: [] }]);
   const game = (rows: number[][]) => ({ player: rows.map(([id, ...values]) =>
     ({ id, state: { ecto: values[0], score: values[1], seen: values[2], token: values[3] } })) });
   // Arrays of the bundle's realm, as plain data of this one.

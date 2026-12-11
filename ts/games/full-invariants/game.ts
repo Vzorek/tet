@@ -6,10 +6,6 @@ import { definePackage, deviceClass, invariant, total, exactlyOne, conserved, nu
 // players' scores add up past 4 (an aggregate), when the token is held by none or two (escrow), and when a player's
 // score is above its ectoplasm (a function of the whole game). Gems never change, so they are conserved; with them and
 // four other fields a player has eight, for the check at scale (`invariants_at_scale`).
-export const house = deviceClass({
-  name: "house", singleton: true,
-  state: { global: { lights: number({ min: 0, max: 1 }, 1) } },
-});
 
 export const player = deviceClass({
   name: "player",
@@ -38,7 +34,7 @@ export default definePackage({
   root: "full",
   allowPause: true,
   pausedEvents: "discard",
-  classes: [house, player],
+  classes: [player],
   adapters: { player: { generic: "./player-generic.ts" } },
   invariants: [
     invariant("one token", exactlyOne(player.state.local.token)),

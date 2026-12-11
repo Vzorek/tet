@@ -265,7 +265,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
     keys: shared?.keys ?? [], environment: shared?.environment ?? [],
     classes: games.map((g, i) => ({
-      name: g.classInfo?.name ?? "game", singleton: g.classInfo?.singleton ?? false, ownerScoped: !!g.classInfo,
+      name: g.classInfo?.name ?? "game", root: g.classInfo?.root ?? false, ownerScoped: !!g.classInfo,
       requiredKeys: g.requiredKeys ?? [], logic: sources[i],
       ...(layouts[i].layout ? { guest: layouts[i].layout } : {}),
       ...(g.provisions?.length ? { provisions: g.provisions[0].guest } : {}),
@@ -352,12 +352,11 @@ function responds(game: Game, games: readonly Game[]): number {
 }
 
 /**
- * Whether a class of a full package is its root class: the singleton, when the package has timeline events (a game with a full root
- * has no requests). The root runs it on the partial-root runtime (ABI 2 logic in an ABI 1 package), not in a history
- * (docs/full-root.md).
+ * Whether a class of a full package is the game itself, the class of the root. The root runs it on the partial-root
+ * runtime (ABI 2 logic in an ABI 1 package), not in a history (docs/full-root.md).
  */
 export function isRootClass(game: Game): boolean {
-  return !!game.classInfo?.singleton && (game.package?.timelineEvents?.length ?? 0) > 0;
+  return !!game.classInfo?.root;
 }
 
 /**
@@ -369,16 +368,16 @@ export function isRootClass(game: Game): boolean {
  * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
  * In the default mode (`local`) the devices play in `LocalPlay`, whose carrier spreads environment Flags and GCounters
  * as LVars under either kind of root, so an event's threshold guards and contributions inside its action are built
- * there; `observe.environment` and a reaction's are not, as no game with a full root runs them yet.
+ * there; `observe.global` of one and a reaction's are not, as no game with a full root runs them yet.
  */
 function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
-  if (target) return { message: `Environment field "${target.name}" (${target.kind}) needs the partial-root runtime.` };
+  if (target) return { message: `${target.kind === "max" ? "Max" : "KeyedCounter"} "${target.name}" of the game needs a partial root or remoteReconciliation "never".` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));
-    if (event) return { node: event.sourceNode, message: `Root event ${name}.${event.name} contributes to an LVar.` };
+    if (event) return { node: event.sourceNode, message: `Root event ${name}.${event.name} changes a value of the game.` };
     return;
   }
 
@@ -386,16 +385,16 @@ function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; messag
     // Neighborhood, physical and global reads are recorded under both kinds of root; LVars are the partial root's
     // (docs/full-root.md), but for an event's threshold guards and contributions in the
     // default mode.
-    const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "an LVar read (observe.environment)"
+    const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "observe.global"
       : local ? undefined
-      : operationPredicates(game, operation).some(item => item.source === "lvar") ? "an LVar threshold guard"
-      : operation.apply.some(item => item.kind === "contribute") ? "a contribution inside its action" : undefined;
+      : operationPredicates(game, operation).some(item => item.source === "lvar") ? "a test of a value of the game"
+      : operation.apply.some(item => item.kind === "contribute") ? "a change of one inside its action" : undefined;
     if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };
   }
 
   const reaction = (game.reactions ?? []).find(item => ruleArms(item).some(arm => arm.apply.some(action => action.kind === "contribute") ||
     arm.predicates.some(code => game.predicates[code - 1]?.source === "lvar")));
-  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} contributes or reads an LVar threshold, which needs the partial-root runtime.` };
+  if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} changes or tests a value of the game, which needs the partial-root runtime.` };
 }
 
 /**
@@ -407,13 +406,13 @@ export function requiredRoot(games: readonly Game[]): "partial" | "full" {
   return games.every(g => g.classInfo && g.requiredRoot === "partial") ? "partial" : "full";
 }
 
-/** A legacy single-object game: the default export of `defineGame(definition)`, read as plain data. */
+/** A legacy single-object game: the default export of `definePartitionedGame(definition)`, read as plain data. */
 async function readGame(source: Definition, options: BuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
-  const definitions = source.roots.flatMap(root => callIn(root.exports.default, "defineGame") ?? []);
+  const definitions = source.roots.flatMap(root => callIn(root.exports.default, "definePartitionedGame") ?? []);
   if (definitions.length !== 1) {
     const at = definitions[1] ? source.node(definitions[1]) : source.roots[0]?.file;
     if (!at) throw new Error("The project has no TypeScript game source.");
-    throw new InvalidDefinition(at, "The project must default-export one statically resolved framework defineGame declaration.");
+    throw new InvalidDefinition(at, "The project must default-export one statically resolved framework definePartitionedGame declaration.");
   }
   const definition = definitions[0];
   const node = (expr: Given | undefined) => source.node(expr?.at ?? definition);
@@ -428,7 +427,7 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
 
   function assertKeys(entries: ReadonlyMap<string, Given>, keys: readonly string[]): void {
     for (const [key, expr] of entries) {
-      if (!keys.includes(key)) throw new InvalidDefinition(node(expr), `Unsupported defineGame property "${key}".`);
+      if (!keys.includes(key)) throw new InvalidDefinition(node(expr), `Unsupported definePartitionedGame property "${key}".`);
     }
   }
 
@@ -468,7 +467,7 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
     .map(([name, value]) => ({ name, value: u32(value, `initial value of ${name}`) }));
   const targets = named(properties(root.get("targets"), "target table"), "targets").map(([name, expr]): Target => {
     const kind = requireValue(expr, "target kind");
-    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node(expr), "defineGame targets are flags and counters.");
+    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node(expr), "definePartitionedGame targets are flags and counters.");
     return { name, kind };
   });
   const predicates = named(properties(root.get("predicates"), "predicate table"), "predicates").map(([name, expr]): Predicate => {
@@ -539,7 +538,7 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
     }
     if (!contribution && guard?.source === "target") {
       diagnostics.push(diagnostic(node(predicateName ?? expr), 1003,
-        `${name}: A ledger guard requires a permanent contribution in a defineGame game.`));
+        `${name}: A ledger guard requires a permanent contribution in a definePartitionedGame game.`));
     }
 
     const verification = fieldsOfOperation.get("verification");
@@ -565,11 +564,11 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
 
 async function verifyDefinedGame(value: unknown, resourceLimit?: number): Promise<VerificationResult> {
   if (value === undefined || !value || typeof value !== "object" || Array.isArray(value)) {
-    return { status: "unknown", reason: "A defineGame proof must be literal model data." };
+    return { status: "unknown", reason: "A definePartitionedGame proof must be literal model data." };
   }
   const query = value as unknown as VerificationQuery;
   if (!query.model?.fields || typeof query.model.fields !== "object" || Array.isArray(query.model.fields)) {
-    return { status: "unknown", reason: "A defineGame proof must declare the bounded fields in its model." };
+    return { status: "unknown", reason: "A definePartitionedGame proof must declare the bounded fields in its model." };
   }
   const domain: Expr[] = [];
   for (const [name, sort] of Object.entries(query.model.fields)) {

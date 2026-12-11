@@ -20,7 +20,7 @@ export function runtimeGameSource(game: GameModel): string {
   const layout = layoutOf(game, false);
   for (const [index, field] of game.fields.entries()) {
     // Setup is supplied by the session before a replica is constructed. Literal
-    // defaults are also registered, so legacy defineGame needs no setup record.
+    // defaults are also registered, so legacy definePartitionedGame needs no setup record.
     lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
   }
   containerFields(game, layout, lines);
@@ -149,7 +149,7 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
 
 /**
  * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
- * and its local Flag and GCounter fields, which have one writer and are their own only component. Each takes one
+ * and its local Flag and Sum fields, which have one writer and are their own only component. Each takes one
  * state word after the scalar fields, a KeyedCounter one per slot (docs/radio.md).
  */
 export function ownComponents(game: GameModel): number[] {
@@ -277,7 +277,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
     if (operation.next) lines.push(`  api.arm(${entry}, ${operation.next});`);
     if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
-    // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
+    // The stable form (an unguarded Flag raise or Sum add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
     if (operation.param) {
@@ -560,7 +560,7 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 
 // Metadata describes storage/setup only. There are deliberately no action opcodes.
 // Bundle initializers carry the stable setup key. Environment fields are external
-// in every class, the singleton included: the root resolves them once per session.
+// in every class, the game included: the root resolves them once per session.
 // The last word is the declared scope, which tells a device what to publish
 // (docs/full-root.md); a field without one is local.
 // Last, the value's width and offset in the class's state (docs/storage.md); a monotonic field kept outside

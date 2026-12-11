@@ -40,7 +40,7 @@ test("an event's code and mark bytes and recorded values fit a device's payload 
       player.on(inputs, set).precondition(player.state.local.health.atLeast(0), set);
     `;
     const atLimit = await build(source(23), "accepted");
-    assert.equal(atLimit.files.length, 2, atLimit.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
+    assert.equal(atLimit.files.length, 3, atLimit.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
     const tooLarge = await build(source(24), "rejected");
     assert.deepEqual(tooLarge.files, []);
     assert.match(tooLarge.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""), /Event player\.set takes 98 B as a payload; a device accepts at most 96 B/);

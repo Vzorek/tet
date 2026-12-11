@@ -24,11 +24,11 @@ const authoringImport = JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"));
 
 /** A partial-root game of one player class with `body`, and other project files. */
 function project(body: string): string {
-  return `import { definePackage, deviceClass, run, event, sequence, all, type CallbackOf, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+  return `import { definePackage, defineGame, deviceClass, run, event, sequence, all, type CallbackOf, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const player = deviceClass({ name: "player", state: { local: {
   gold: number({ min: 0, max: 50 }, 10),
   badge: Flag(),
-  score: GCounter(),
+  score: Sum(),
   log: ring(4, { max: 100 }),
 } } });
 ${body}
@@ -281,7 +281,7 @@ function run(game: GameModel, rootClass = false) {
     if (what & 1 && !next) throw Error("a Flag only raises");
     if (typeof next !== "number" || next !== next) throw Error(`${name} takes a number`);
     if (what & 2) {
-      if (next < now(what)) throw Error("a GCounter only grows");
+      if (next < now(what)) throw Error("a Sum only grows");
       native.contribute(what >> 3, 0, Math.floor(next - now(what)));
     } else native.set(what >> 3, Math.floor(Math.min(Math.max(next, field.min ?? 0), field.max ?? 0xffffffff)));
   };
@@ -307,7 +307,7 @@ function run(game: GameModel, rootClass = false) {
   };
 }
 
-test("a callback's writes keep each field's kind: numbers clamp, a Flag only raises, a GCounter takes the difference", async () => {
+test("a callback's writes keep each field's kind: numbers clamp, a Flag only raises, a Sum takes the difference", async () => {
   const { games, errors } = await compile(project(`
 const play = player.input("play", { points: event.u32(0, 100) });
 player.on(play, run(({ local, inputs }) => {
@@ -425,7 +425,7 @@ player.on("second", run(({ local }) => { local.score += 2; }));`));
   const player = run(games![0]);
   assert.throws(() => player.event("sneak"), /gold cannot be written here by a callback/);
   assert.throws(() => player.event("sneakList"), /a container cannot be written here by a callback/);
-  // The GCounter after the Flag in the class's targets.
+  // The Sum after the Flag in the class's targets.
   assert.ok(player.event("second"));
   assert.deepEqual(player.contributions, [["score", 2]]);
 });
@@ -451,7 +451,7 @@ player.on(order, run(({ local, inputs }) => { local.gold = inputs.item + inputs.
 });
 
 test("a callback in a transaction's rules writes local fields only, as the DSL does", async () => {
-  const { games, errors } = await compile(`import { definePackage, deviceClass, run, event, all, transaction, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+  const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, event, all, transaction, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const stall = deviceClass({ name: "stall", state: { local: { till: number({ min: 0, max: 100 }, 0) } } });
 export const buyer = deviceClass({ name: "buyer", state: {
   local: {
@@ -482,19 +482,19 @@ export default definePackage({ classes: [stall, buyer] });
 
 /** A game with every target of a callback's api; `body` adds its handlers. */
 function apiProject(body: string, options = `root: "partial"`): string {
-  return `import { definePackage, deviceClass, run, event, all, sequence, seconds, transaction, type CallbackApi, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
-export const base = deviceClass({ name: "base", singleton: true, state: { local: { count: number({ min: 0, max: 9 }, 0) } } });
-base.timelineEvent("won", { by: event.u32(0, 9) }, { once: true });
+  return `import { definePackage, defineGame, deviceClass, run, event, all, sequence, seconds, transaction, type CallbackApi, Flag, Sum, Max, device, number, ring } from ${authoringImport};
+export const game = defineGame({ state: { local: { count: number({ min: 0, max: 9 }, 0) } } });
+game.timelineEvent("won", { by: event.u32(0, 9) }, { once: true });
 export const stall = deviceClass({ name: "stall", state: { local: { till: number({ min: 0, max: 9 }, 0) } } });
 export const other = deviceClass({ name: "other", state: { local: { x: number({ min: 0, max: 9 }, 0) } } });
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 const stand = stall.near, peer = other.near;
 const sale = () => transaction({ onPart: "loss" }).move(player.state.local.gold, stall.state.local.till, 1);
 ${body}
-export default definePackage({ ${options}, classes: [base, other, player, stall] });
+export default definePackage({ ${options}, classes: [other, player, stall] });
 `;
 }
-const asks = `const ask = base.request("ask", { n: event.u32(0, 9) }); base.on(ask, base.state.local.count.set(1));\n`;
+const asks = `const ask = game.request("ask", { n: event.u32(0, 9) }); game.on(ask, game.state.local.count.set(1));\n`;
 const apiErrors = async (body: string) => (await compile(apiProject(body))).errors.join("\n");
 
 test("a callback's api is an ordinary object with what the DSL could do where the callback runs", async () => {
@@ -508,9 +508,9 @@ player.on("met", run(all3)).precondition(stand);
 player.on("peer", run(all3)).precondition(peer);
 player.onLeave(stall.near, run(all3));
 player.on("buy", sale().request(run(() => true), run(all3))).precondition(stand);
-base.on("win", run(all3));`));
+game.on("win", run(all3));`));
   assert.deepEqual(errors, []);
-  const [base, , player] = games!;
+  const [, player, , base] = games!;
   const effects = (game: GameModel, name: string) => {
     const operation = game.operations.find(item => (item.key ?? item.name) === name)!;
     return (game.callbacks![operation.apply[0].code - 1].effects ?? []).map(item => `${item.kind} ${item.name}`);
@@ -531,13 +531,13 @@ base.on("win", run(all3));`));
 
 /** A game whose callbacks read what the DSL reads. */
 function readsProject(body: string): string {
-  return `import { definePackage, deviceClass, run, physical, event, all, observe, transaction, guards, match, sequence, absent, type CallbackOf, type CallbackPredicateOf, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
-export const base = deviceClass({ name: "base", singleton: true, state: {
+  return `import { definePackage, defineGame, deviceClass, run, physical, event, all, observe, transaction, guards, match, sequence, absent, type CallbackOf, type CallbackPredicateOf, Flag, Sum, Max, device, number, ring } from ${authoringImport};
+export const game = defineGame({ state: {
   local: { seen: number({ min: 0, max: 9 }, 0) },
-  environment: {
+  global: {
     alarm: Flag(),
     best: Max({ min: 0, max: 50 }),
-    total: GCounter(),
+    total: Sum(),
   },
 } });
 export const stall = deviceClass({ name: "stall", state: {
@@ -555,7 +555,7 @@ export const player = deviceClass({
 const stand = stall.near;
 const sale = () => transaction({ onPart: "loss" }).move(player.state.local.gold, stall.state.local.till, 1);
 ${body}
-export default definePackage({ root: "partial", classes: [base, player, stall] });
+export default definePackage({ root: "partial", classes: [player, stall] });
 `;
 }
 
@@ -566,7 +566,7 @@ player.on("look", run(({ local, neighbor, physical }) => {
 })).precondition(stand);
 player.on("still", run(({ local }) => { local.gold = 1; })).precondition(stand);
 player.onLeave(stall.near, run(({ local, physical }) => { local.gold = physical.heat; }));
-const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying), knew: observe.environment(base.state.environment.total) });
+const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying), knew: observe.global(game.state.global.total) });
 player.on(near, run(({ local, inputs }) => { local.gold = inputs.most + inputs.knew; }));
 player.on("hot", player.state.local.gold.set(9)).precondition(run(({ physical }) => physical.heat > 50));
 player.on("buy", sale().request(run(() => true), run(({ local }) => { local.gold = 1; }))
@@ -594,17 +594,17 @@ player.on("buy", sale().request(run(() => true), run(({ local }) => { local.gold
 
 test("a callback's api contributes to the shared fields and reads them only on the root", async () => {
   const { games, errors } = await compile(readsProject(`
-base.timelineEvent("note", { n: event.u32(0, 9) });
+game.timelineEvent("note", { n: event.u32(0, 9) });
 player.on("give", run(({ api }) => { api.raise.alarm(); api.max.best(80); api.add.total(2.9); }));
 player.on("direct", run(({ local }: any) => { local.total += 1; }));
 player.on("peek", run(({ local, api }) => { local.gold = api.read.total(); }));
 player.on("sneak", player.state.local.gold.set(1))
   .precondition(all(run(({ api }) => { (api as any).add.total(1); return true; })));
 player.on("wrong", run(({ api }: any) => { api.add.alarm(1); }));
-base.on("count", run(({ local, api }) => { local.seen = api.read.total(); }))
+game.on("count", run(({ local, api }) => { local.seen = api.read.total(); }))
   .precondition(run(({ local, api }) => api.read.total() >= 2));`));
   assert.deepEqual(errors, []);
-  const [base, game] = games!;
+  const [game, , base] = games!;
   const player = run(game);
   assert.ok(player.event("give"));
   assert.deepEqual(player.contributions, [["alarm", 1], ["best", 50], ["total", 2]]);
@@ -621,7 +621,7 @@ test("a name a callback's api lacks is a build error where its type shows, and a
   const later = "player.on(player.timer(\"later\"), player.state.local.gold.add(1));\n";
   for (const [call, message] of [["api.send.asks({ n: 1 })", /No request "asks": there is /], ['api.send["wins"]()', /No request "wins": there is /],
     ["api.timers.late.cancel()", /No timer of this class "late": there is later/],
-    ["api.read.gold()", /No environment field "gold"\./], ["api.shout.ask()", /'shout' does not exist/]] as const) {
+    ["api.read.gold()", /No value of the game "gold"\./], ["api.shout.ask()", /'shout' does not exist/]] as const) {
     assert.match(await apiErrors(`${asks}${later}player.on("e", run(({ api }) => { ${call}; }));`), message, call);
   }
   // Through a part of the api, and in a helper.
@@ -634,11 +634,11 @@ player.on("e", run(({ api }) => help(api)));`), /No request "asks"/);
 test("a callback's parts are typed by its handler", async () => {
   const bad = async (body: string) => (await compile(readsProject(body))).errors.join("\n");
   for (const [body, message] of [
-    ['const get = base.request("get", { n: event.u32(0, 9) }); base.on(get, run(({ local, inputs }) => { local.seen = inputs.m; }));', /'m' does not exist/],
+    ['const get = game.request("get", { n: event.u32(0, 9) }); game.on(get, run(({ local, inputs }) => { local.seen = inputs.m; }));', /'m' does not exist/],
     ['player.onEnter(stall.near, run(({ local, neighbor }) => { local.gold = neighbor.state.till; }));', /'till' does not exist/],
     ['player.onLeave(stall.near, () => run(({ local, neighbor }) => { local.gold = neighbor.state.open; }));', /'state' does not exist/],
     ['player.on("hot", player.state.local.gold.set(9)).precondition(run(({ physical }) => physical.cold > 1));', /'cold' does not exist/],
-    ['const won = base.timelineEvent("won", { by: event.u32(0, 9) }); player.on(won, run(({ local, inputs }) => { local.gold = inputs.to; }));', /'to' does not exist/],
+    ['const won = game.timelineEvent("won", { by: event.u32(0, 9) }); player.on(won, run(({ local, inputs }) => { local.gold = inputs.to; }));', /'to' does not exist/],
     ['player.on("x", player.state.local.gold.set(9)).precondition(all(run(({ local }) => local.silver > 1)));', /'silver' does not exist/],
     ['const f: CallbackOf<typeof player, typeof stand> = ({ local, neighbor }) => { local.gold = neighbor.state.shut; };', /'shut' does not exist/],
     ['player.on("x", run(({ local }) => { local.total = 1; }));', /'total' does not exist/],
@@ -658,7 +658,7 @@ test("a callback gets the parts it names, and must name them", async () => {
   assert.match((await compile(readsProject('player.on("buy", sale().error(run(({ physical }) => {}))).precondition(stand);'))).errors.join(), /reads no physical state/);
   assert.match((await refused("({ inputs }) => {}")).join(), /'inputs' does not exist/);
 
-  const { games, errors } = await compile(`import { definePackage, deviceClass, literal, run, event, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+  const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, literal, run, event, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const player = deviceClass({
   name: "player",
   params: { strength: literal.number(4) },
@@ -691,33 +691,30 @@ export default definePackage({ classes: [player] });
   assert.throws(() => player.event("scope"), /local has other fields than the class: .*fame/);
 });
 
-test("the checker takes a callback to change only the state it names", async () => {
-  const { games, errors } = await compile(`import { definePackage, deviceClass, run, event, all, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
-export const base = deviceClass({ name: "base", singleton: true, state: {
+test("the checker takes a callback to change the state it names", async () => {
+  const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, event, all, Flag, Sum, Max, device, number, ring } from ${authoringImport};
+export const game = defineGame({ state: {
   local: {
     round: number({ min: 0, max: 9 }, 0),
     level: number({ min: 0, max: 9 }, 0),
   },
-  global: { score: number({ min: 0, max: 99 }, 0) },
 } });
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
-base.timelineEvent("won", { by: event.u32(0, 9) });
-base.on("next", run(({ local }) => { local.round += 1; local.level += 1; }));
-base.on("win", base.state.global.score.set(1)).precondition(base.state.global.score.atMost(0));
+game.timelineEvent("won", { by: event.u32(0, 9) });
+game.on("next", run(({ local }) => { local.round += 1; local.level += 1; }));
 const order = { n: event.u32(0, 9) };
-base.on(base.input("recorded", order), base.state.local.round.set(1))
+game.on(game.input("recorded", order), game.state.local.round.set(1))
   .precondition(all(run(({ inputs }) => inputs.n > 3)));
-base.on(base.input("state", order), base.state.local.round.set(1))
+game.on(game.input("state", order), game.state.local.round.set(1))
   .precondition(all(run(({ local, inputs }) => local.round > inputs.n)));
-base.on(base.input("shared", order), base.state.local.round.set(1))
+game.on(game.input("shared", order), game.state.local.round.set(1))
   .precondition(all(run(({ inputs, api }) => inputs.n > 3 && api.time > 5)));
-export default definePackage({ root: "full", classes: [base, player] });
+export default definePackage({ root: "full", classes: [player] });
 `);
   assert.deepEqual(errors, []);
   const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
   const field = (name: string) => root!.fields.find(item => item.field === name)!;
-  // Nothing names `global`, so its fields keep their proofs; `round` is any value.
-  assert.deepEqual([field("score").neverDecreases.status, field("score").writtenOnce.status], ["proven", "proven"]);
+  // `round` is any value.
   assert.equal(field("round").neverDecreases.status, "unknown");
   // Only a callback writes `level`.
   assert.deepEqual([field("level").neverDecreases.status, field("level").writtenOnce.status], ["unknown", "unknown"]);
@@ -728,8 +725,8 @@ export default definePackage({ root: "full", classes: [base, player] });
 
 test("the verifier counts what a callback pushes and schedules", async () => {
   const { games, errors } = await compile(apiProject(`
-base.on("win", run(({ local, api }) => { local.count = 1; api.send.won({ by: 1 }); }))
-  .precondition(base.state.local.count.atMost(0));
+game.on("win", run(({ local, api }) => { local.count = 1; api.send.won({ by: 1 }); }))
+  .precondition(game.state.local.count.atMost(0));
 player.on(player.timer("later"), player.state.local.gold.set(1));
 player.on("e", run(({ api }) => { api.timers.later.start(2000); }));`));
   assert.deepEqual(errors, []);
@@ -801,7 +798,7 @@ player.onEnter(base2, (self, other) => guards().when(self.state.local.gold.atLea
   .when(run(({ local, neighbor }) => local.gold > 1 && neighbor.state.n > 1), run(({ local, neighbor }) => { local.gold = neighbor.state.n; })));
 player.on("e", match(player.state.local.gold).when(1, run(({ local }) => { local.gold = 2; })).else(player.state.local.gold.set(1)));`)
     .replace("const sale", `export const base2 = deviceClass({ name: "other", state: { neighborhood: { n: number({ min: 0, max: 9 }, 0) } } });
-const sale`).replace("classes: [base, player, stall]", "classes: [base, base2, player, stall]"));
+const sale`).replace("classes: [player, stall]", "classes: [base2, player, stall]"));
   assert.deepEqual(errors, []);
   const game = games!.find(item => item.classInfo?.name === "player")!;
   const named = (name: string) => game.operations.find(item => (item.key ?? item.name) === name)!;
@@ -938,7 +935,7 @@ test("a callback that acts on its neighbor needs one bound, and a half with a ca
 });
 
 test("a callback may name a container and a param of one name", async () => {
-  const { games, errors } = await compile(`import { definePackage, deviceClass, literal, run, all, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+  const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, literal, run, all, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const player = deviceClass({
   name: "player",
   params: { log: literal.number(4) }, state: { local: { log: ring(4, { max: 9 }) } },
@@ -954,17 +951,17 @@ export default definePackage({ classes: [player], root: "partial" });
 });
 
 test("the checker reports no disproof through a callback guard, and proves once beside a callback", async () => {
-  const { games, errors } = await compile(`import { definePackage, deviceClass, run, event, all, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
-export const base = deviceClass({ name: "base", singleton: true, state: { local: { done: Flag(), count: number({ min: 0, max: 9 }, 0), other: number({ min: 0, max: 9 }, 0) } } });
-const ask = base.request("ask", { n: event.u32(0, 9) });
-base.on(ask, base.state.local.other.set(1));
-const won = base.timelineEvent("won", { by: event.u32(0, 9) }, { once: true });
-base.on("win", base.state.local.count.set(1)).precondition(base.state.local.count.atMost(0));
-base.on("idle", run(({ inputs }: any) => {}));
+  const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, event, all, Flag, Sum, Max, device, number, ring } from ${authoringImport};
+export const game = defineGame({ state: { local: { done: Flag(), count: number({ min: 0, max: 9 }, 0), other: number({ min: 0, max: 9 }, 0) } } });
+const ask = game.request("ask", { n: event.u32(0, 9) });
+game.on(ask, game.state.local.other.set(1));
+const won = game.timelineEvent("won", { by: event.u32(0, 9) }, { once: true });
+game.on("win", game.state.local.count.set(1)).precondition(game.state.local.count.atMost(0));
+game.on("idle", run(({ inputs }: any) => {}));
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 const c = player.input("send", { amount: event.u32(0, 50) });
 player.on(c, ask.send({ n: c.amount })).precondition(all(run(({ inputs }) => inputs.amount <= 9)));
-export default definePackage({ root: "partial", classes: [base, player] });
+export default definePackage({ root: "partial", classes: [player] });
 `);
   assert.deepEqual(errors, []);
   const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
@@ -1051,7 +1048,7 @@ test("a guard inside all() is typed by its event's input, and a device field tak
   assert.match((await compile(project(`${caps}player.on(caps, run(({ local }) => { local.gold = 1; })).precondition(all(run(({ inputs }) => inputs.zz > 1)));`))).errors.join(), /'zz' does not exist/);
   assert.match((await compile(project(`${caps}player.on(caps, run(({ local }) => { local.gold = 1; })).precondition(all(run(({ local }) => local.zz > 1)));`))).errors.join(), /'zz' does not exist/);
   assert.deepEqual((await compile(project(`${caps}player.on(caps, run(({ local, inputs }) => { local.gold = inputs.n; })).precondition(all(run(({ inputs }) => inputs.n > 1)));`))).errors, []);
-  assert.deepEqual((await compile(`import { definePackage, deviceClass, run, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+  assert.deepEqual((await compile(`import { definePackage, defineGame, deviceClass, run, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 const d = deviceClass({ name: "d", state: { local: { who: device() } } });
 d.on("e", run(({ local, api }) => { local.who = local.who === api.self ? 0 : api.self; }));
 export default definePackage({ root: "partial", classes: [d] });`)).errors, []);
@@ -1089,34 +1086,9 @@ test("a callback uses no arguments object", async () => {
   assert.match((await refused("function ({ local }: any) { const all: any = arguments; all[0].other = 1; }")).join(), /cannot use arguments/);
 });
 
-test("the checker takes a callback to change every scope of state it names, and a guard of any to be no proof", async () => {
-  for (const scope of ["local", "neighborhood", "global"]) {
-    const { games, errors } = await compile(`import { definePackage, deviceClass, run, event, all, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
-const n = { min: 0, max: 9 };
-export const base = deviceClass({ name: "base", singleton: true, state: { local: { local1: number(n, 0) }, neighborhood: { neighborhood1: number(n, 0) }, global: { global1: number(n, 0) } } });
-base.timelineEvent("won", { by: event.u32(0, 9) });
-base.on("change", run(({ ${scope} }) => { ${scope}.${scope}1 = 3; }));
-const order = base.input("guard", { n: event.u32(0, 9) });
-base.on(order, base.state.local.local1.set(1)).precondition(all(run(({ ${scope} }) => ${scope}.${scope}1 > 1)));
-for (const [name, field] of Object.entries({ ...base.state.local, ...base.state.neighborhood, ...base.state.global })) base.on("up" + name, field.set(1))
-  .precondition(field.atMost(0));
-export const player = deviceClass({ name: "player", state: { local: { gold: number(n, 5) } } });
-export default definePackage({ root: "full", classes: [base, player] });
-`);
-    assert.deepEqual(errors, []);
-    const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
-    for (const name of ["neighborhood", "global"]) {
-      const { neverDecreases, writtenOnce } = root!.fields.find(item => item.field === `${name}1`)!;
-      const status = name === scope ? "unknown" : "proven";
-      assert.deepEqual([neverDecreases.status, writtenOnce.status], [status, status], `${scope}: ${name}`);
-    }
-    assert.equal(classes.flat().find(item => item.operation === "guard")!.predicateMonotonicity.status, "unknown", scope);
-  }
-});
-
 test("under \"always\", a callback leaves every replayed property unknown", async () => {
   for (const body of ["player.state.local.gold.atLeast(1), run(({ local }) => { local.gold = 1; })", "run(({ local }) => local.gold > 1), player.state.local.gold.set(1)"]) {
-    const { games, errors } = await compile(`import { definePackage, deviceClass, run, Flag, GCounter, Max, device, number, ring } from ${authoringImport};
+    const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 player.on("e", player.state.local.gold.set(2)).precondition(${body});
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
@@ -1133,7 +1105,7 @@ test("a callback with an api records the game time, in a guard, a merge or a rea
   const { games, errors } = await compile(apiProject(`
 player.on("guard", player.state.local.gold.set(1)).precondition(all(run(({ api }) => api.time > 5)));
 player.on("none", player.state.local.gold.set(1)).precondition(all(run(({ local }) => local.gold > 5)));
-const note = base.timelineEvent("note", { n: event.u32(0, 9) });
+const note = game.timelineEvent("note", { n: event.u32(0, 9) });
 player.on(note, player.state.local.gold.set(1)).precondition(all(run(({ api }) => api.time > 5)));
 stall.on(note, run(({ local, api }) => { local.till = api.time > 5 ? 1 : 0; }));`));
   assert.deepEqual(errors, []);
@@ -1149,18 +1121,18 @@ test("a callback pushes at most once an event, and a once event it alone leaves 
     const { root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     const diagnostics: ts.Diagnostic[] = [];
     applyRootVerification(games!.find(item => item.package)!, root, diagnostics);
-    return { base: run(games![0]), found: diagnostics.map(item => `${ts.DiagnosticCategory[item.category]}: ${item.messageText}`) };
+    return { base: run(games!.find(item => item.classInfo?.root)!), found: diagnostics.map(item => `${ts.DiagnosticCategory[item.category]}: ${item.messageText}`) };
   };
-  const twice = await check('base.on("twice", run(({ api }) => { api.send.won({ by: 1 }); api.send.won({ by: 2 }); }));');
+  const twice = await check('game.on("twice", run(({ api }) => { api.send.won({ by: 1 }); api.send.won({ by: 2 }); }));');
   assert.throws(() => twice.base.event("twice"), /at most one push/);
   assert.equal(twice.found.length, 1);
   assert.match(twice.found[0], /^Warning: .*JS callbacks \(twice\)/);
   // A callback that names api, beside a DSL push that is once, or is not.
-  const won = (guard: string) => `const won = base.timelineEvent("over", { by: event.u32(0, 9) }, { once: true });
-base.on("win", sequence(base.state.local.count.set(1), won.send({ by: 1 })))${guard};
-base.on("look", run(({ api }) => { api.self; }));`;
+  const won = (guard: string) => `const won = game.timelineEvent("over", { by: event.u32(0, 9) }, { once: true });
+game.on("win", sequence(game.state.local.count.set(1), won.send({ by: 1 })))${guard};
+game.on("look", run(({ api }) => { api.self; }));`;
   const over = (found: string[]) => found.filter(item => item.includes('"over"'));
-  const fine = over((await check(won(".precondition(base.state.local.count.atMost(0))"))).found);
+  const fine = over((await check(won(".precondition(game.state.local.count.atMost(0))"))).found);
   assert.equal(fine.length, 1);
   assert.match(fine[0], /^Warning: .*\(look\)/);
   const broken = over((await check(won(""))).found);

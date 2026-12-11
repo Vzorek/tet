@@ -28,12 +28,10 @@ export interface AdapterTables {
   params: Record<string, [number, number]>;
   state: Record<string, [number, number]>;
   /**
-   * Monotonic Flags and GCounters by name -> [target index, 4 for a flag, else 3]: the class's own (`lvars`, which the
-   * adapter reads as `state`) and the environment's.
+   * The class's own Flags and Sums by name -> [target index, 4 for a flag, else 3], which the adapter reads as `state`.
    */
   lvars: Record<string, [number, number]>;
-  environment: Record<string, [number, number]>;
-  /** Shared values by name -> [slot, 5] (docs/state.md), which a guest shows none of. */
+  /** The game's values by name -> [slot, 5] or, as an LVar, [target index, 3] (docs/state.md), which a guest shows none of. */
   global: Record<string, [number, number]>;
   /** Its device adapters run on its hosts, whose screens name a card's events (docs/screens.md). */
   guest: boolean;
@@ -64,7 +62,7 @@ export interface BundledAdapter {
 
 export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
-    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, environment: {}, global: {},
+    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, global: {},
     guest: game.guest !== undefined,
     scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
@@ -83,8 +81,9 @@ export function adapterTables(game: GameModel): AdapterTables {
   }
   for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
   for (const [index, target] of game.targets.entries()) {
-    if (target.kind !== "flag" && target.kind !== "counter") continue;
-    tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, target.kind === "flag" ? 4 : 3];
+    if (target.scope === "environment") {
+      if (target.kind !== "keyed") tables.global[target.name] = [index, 3];
+    } else tables.lvars[target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
   if (!tables.guest) {
     for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
@@ -112,7 +111,6 @@ export function tableText(tables: AdapterTables): string {
     ...Object.entries(tables.events).map(([name, [code]]) => ["events", name, code]),
     ...Object.entries({ ...tables.state, ...tables.lvars }).map(([name, entry]) => ["state", name, ...entry]),
     ...Object.entries(tables.params).map(([name, entry]) => ["params", name, ...entry]),
-    ...Object.entries(tables.environment).map(([name, entry]) => ["environment", name, ...entry]),
     ...Object.entries(tables.global).map(([name, entry]) => ["global", name, ...entry]),
     ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
     ...tables.physical.length ? [["physical", ...tables.physical]] : [],
@@ -126,7 +124,7 @@ export function tableText(tables: AdapterTables): string {
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number }): any {
   const due: Record<string, number> = {};
-  const game: any = { events: {}, state: {}, params: {}, environment: {}, global: {}, time: { get: () => native.gameTime() },
+  const game: any = { events: {}, state: {}, params: {}, global: {}, time: { get: () => native.gameTime() },
     scheduled: (name: string) => {
       if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };
@@ -136,7 +134,7 @@ export function adapterGame(text: string,
     const at = Number(code);
     if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
     else if (part === "scheduled") due[name] = at;
-    else if (part !== "state" && part !== "params" && part !== "environment" && part !== "global") continue;
+    else if (part !== "state" && part !== "params" && part !== "global") continue;
     else if (kind === "5") game[part][name] = { get: () => native.read(at, 5) };
     else if (kind === "2") {
       game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
@@ -327,8 +325,8 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
   }
 }
 
-// `game.events.<name>` must name this class's event, with its recorded input count, and `game.global.<name>` a shared
-// value that this class shows.
+// `game.events.<name>` must name this class's event, with its recorded input count, and `game.global.<name>` a value of
+// the game that this class shows.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
 ): ts.Diagnostic[] {
@@ -354,8 +352,8 @@ function eventUses(
   const checkShared = (access: ts.Node, name: string): void => {
     if (name in tables.global) return;
     result.push(adapterDiagnostic(tables.guest
-      ? `Class "${tables.className}" does not show shared value "${name}": a guest knows none.`
-      : `The game has no shared value "${name}".`, access));
+      ? `Class "${tables.className}" does not show value "${name}" of the game: a guest knows none.`
+      : `The game has no value "${name}".`, access));
   };
   const visit = (node: ts.Node): void => {
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]

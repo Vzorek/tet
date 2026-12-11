@@ -57,23 +57,23 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; the advertised `open` and
-/// `beam`; each class's state words in name order; the transactions; the base's `shots`.
-constexpr std::size_t Charger = 1, Ghost = 2, Pack = 3;
-constexpr std::uint32_t open_code = 0x20001, beam_code = 0x40001, shots = 65537;
+/// The partial-packs example's codes: class indexes charger 0, ghost 1, pack 2; the advertised `open` and
+/// `beam`; each class's state words in name order; the transactions; the game's `shots`.
+constexpr std::size_t Charger = 0, Ghost = 1, Pack = 2;
+constexpr std::uint32_t open_code = 0x10001, beam_code = 0x30001, shots = 0x50002;
 enum PackWord : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
 enum ChargerWord : std::size_t { Open, Stock, Till };
 enum GhostWord : std::size_t { Health, Soul };
 constexpr std::uint8_t trap = 1, sale = 2; // Coded in the order the classes are read.
 constexpr std::uint32_t give_up_ms = 20'000;
 
-/// The barter test game's codes: class indexes hub 0, stall 1, trader 2; each class's state words in name order;
+/// The barter test game's codes: class indexes stall 0, trader 1; each class's state words in name order;
 /// the transactions; the stall's advertised `open`.
-constexpr std::size_t Stall = 1, Trader = 2;
+constexpr std::size_t Stall = 0, Trader = 1;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
 enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip, Wealth, Bid, Who };
 constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9; // Coded in the order the rules are read, by name.
-constexpr std::uint32_t stall_open_code = 0x20006;
+constexpr std::uint32_t stall_open_code = 0x10006;
 
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
 
@@ -188,12 +188,12 @@ struct Device {
                                          .thresholds = {.touch = -34, .near = -42}};
 
         if (directory.barter)
-            plan.leave_ms = type == Trader ? std::vector<std::uint32_t>{0, 4000, 0}
-                                           : std::vector<std::uint32_t>{0, 0, 4000};
+            plan.leave_ms = type == Trader ? std::vector<std::uint32_t>{4000, 0}
+                                           : std::vector<std::uint32_t>{0, 4000};
         else if (type == Pack)
-            plan.leave_ms = {0, 4000, 4000, 0};
+            plan.leave_ms = {4000, 4000, 0};
         else
-            plan.leave_ms = {0, 0, 0, 4000};
+            plan.leave_ms = {0, 0, 4000};
 
         carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, directory, slots,
                                                           partial::StateCarrier::Plan{.advertise_ms = 1000,

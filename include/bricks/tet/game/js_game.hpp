@@ -129,16 +129,8 @@ class Reads {
     }
 
     /// The game time at which this device last heard the neighbor heard longest ago among those an aggregate covers, or
-    /// nothing if it covers none; for `Global`, the game time at which field `code` was published.
+    /// nothing if it covers none.
     virtual std::optional<std::uint32_t> heard(Observation, std::uint32_t, const NeighborQuery&) const {
-        return std::nullopt;
-    }
-
-    /**
-     * Global field `code` of a singleton class: on a device, its latest value heard published, or nothing if none
-     * was; on the full root judging a commit, its owner's committed value.
-     */
-    virtual std::optional<std::uint64_t> global(std::uint32_t) const {
         return std::nullopt;
     }
 
@@ -1548,10 +1540,6 @@ class JsGame final {
             return m_base.heard(aggregate, code, among);
         }
 
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            return m_base.global(code);
-        }
-
         std::optional<std::int32_t> shared(std::uint32_t slot) const override {
             return m_base.shared(slot);
         }
@@ -1827,7 +1815,7 @@ class JsGame final {
     }
 
     /**
-     * External fields take their baseline from `external`. So does the singleton's own environment field when
+     * External fields take their baseline from `external`. So does a value of the game when
      * `external` has its code: the root resolved it once for the session, and every owner must start from it.
      */
     static std::uint32_t setup_value(const Definition& entry, const SetupContext& setup,
@@ -2762,14 +2750,10 @@ class JsGame final {
         }
         case Observation::Physical:
             return reads.physical(observation.code);
-        case Observation::Global:
-            // A shared value's slot, below every field code.
-            if (observation.code < m_shared.size()) {
-                const auto shown = reads.shared(observation.code);
-                return shown ? static_cast<std::uint32_t>(*shown) : descriptor.min;
-            }
-
-            return std::min(reads.global(observation.code).value_or(descriptor.min), descriptor.max);
+        case Observation::Global: {
+            const auto shown = reads.shared(observation.code);
+            return shown ? static_cast<std::uint32_t>(*shown) : descriptor.min;
+        }
         case Observation::Heard:
             break;
         }
@@ -2778,11 +2762,6 @@ class JsGame final {
         // aggregate covers. With nobody, and never later than, the event's own game time.
         const auto& timed = *read_of(event, observation.slot);
         const auto owner = timed.kind == Observation::Neighbor ? bound(event, observation.slot, values) : DeviceId{0};
-
-        // A global value carries its owner's game time at publishing; one never heard is as old as the game.
-        if (timed.kind == Observation::Global)
-            return std::min(reads.heard(Observation::Global, timed.code, {}).value_or(0), game_time);
-
         const auto heard = timed.kind == Observation::Neighbor ? (owner ? reads.heard(owner) : std::nullopt)
                                                                : reads.heard(timed.kind, timed.code, query(timed));
         return std::min(heard.value_or(game_time), game_time);
@@ -2857,8 +2836,7 @@ class JsGame final {
         }
         case Observation::Heard: {
             const auto* timed = read_of(operation, slot);
-            return timed && (timed->kind == Observation::Neighbor || aggregates(timed->kind) ||
-                             timed->kind == Observation::Global);
+            return timed && (timed->kind == Observation::Neighbor || aggregates(timed->kind));
         }
         default:
             return true;
@@ -3133,20 +3111,16 @@ class JsGame final {
 
     /**
      * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes: lines of tab-separated words, an
-     * event's `events`, its name and code; a field's `state`, `params` or `environment`, its name, its index and whether it
-     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); a shared value's
-     * `global`, its name, its slot and 5; `scheduled`, an event's
+     * event's `events`, its name and code; a field's `state` or `params`, its name, its index and whether it
+     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); a value of the
+     * game's `global`, its name and its LVar's index and 3, or its slot and 5; `scheduled`, an event's
      * name and the field of its due time; and `physical`, then the names of the physical fields.
      */
     jac::Value adapter_game(const std::string& tables) {
         const auto context = m_seat.machine().context();
         const auto game = jac::Object::create(context);
 
-        for (const char* part : {"events", "state", "params", "environment", "global"}) {
-            // A game without shared values pays no room for them.
-            if (part == std::string_view("global") && m_shared.empty())
-                continue;
-
+        for (const char* part : {"events", "state", "params", "global"}) {
             const auto members = jac::Object::create(context);
             js_set(game, part, members.getVal());
             table_lines(tables, part, [&](Words line) {
@@ -3459,7 +3433,7 @@ class JsGame final {
             if (effect.what == "send" || effect.what == "push" || effect.what == "schedule")
                 throw std::runtime_error("this callback's api cannot do that");
 
-            share(effect.code, callback_number(a, 0, 0x7fffffff), effect.what == "subtract");
+            share(effect.code, effect.what == "raise" ? 1 : callback_number(a, 0, 0x7fffffff), effect.what == "subtract");
             break;
         }
         case Method::Contribute:
@@ -3796,13 +3770,8 @@ class JsGame final {
             if (element >= descriptor.count)
                 break;
 
-            if (descriptor.recorded) {
-                // A global read takes the value its reads answer, where they do, else the record's: replay answers
-                // none.
-                const auto* read = m_reads ? global_read(code) : nullptr;
-                const auto answered = read ? m_reads->global(read->code) : std::nullopt;
-                return answered ? std::min(*answered, descriptor.max) : load_value(m_values, descriptor.at(element));
-            }
+            if (descriptor.recorded)
+                return load_value(m_values, descriptor.at(element));
 
             if (m_context.id.sequence == 0)
                 break;
@@ -3813,12 +3782,6 @@ class JsGame final {
         }
 
         throw std::runtime_error("invalid event capture");
-    }
-
-    /// The running event's global read with capture code `code`, if that capture is one.
-    const Read* global_read(std::uint32_t code) const {
-        const auto* read = read_of(m_events[m_entry], code);
-        return read && read->kind == Observation::Global ? read : nullptr;
     }
 
     /// Shared value `slot` as the device shows it, where it does.
@@ -4010,7 +3973,7 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     // In a game with a full root under "always" the root class runs the partial-root runtime on the root
     // (`partial::RootPlay`), and a guest class on its host (`Host`): only they may.
     const auto& entry = index.classes[class_index];
-    const auto partial_class = index.execution == PackageIndex::Execution::BayouJs && (entry.singleton || entry.guest) &&
+    const auto partial_class = index.execution == PackageIndex::Execution::BayouJs && (entry.root || entry.guest) &&
                                game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial);
 
     if (game->abi() != static_cast<std::uint32_t>(index.execution) && !partial_class)

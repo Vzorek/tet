@@ -18,7 +18,7 @@ namespace bricks::tet::test {
 struct PackageSpec {
     struct Class {
         std::string name;
-        bool singleton = false;
+        bool root = false;
         bool owner_scoped = false;
         std::vector<std::uint16_t> required{};
         std::string logic{};
@@ -67,7 +67,10 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     for (const auto& key : spec.keys) {
         detail::put(out, key.key, 4);
         detail::put_string(out, key.name, 1);
-        detail::put(out, static_cast<std::uint8_t>(key.kind), 1);
+        detail::put(out,
+                    static_cast<std::uint8_t>((key.kind == PackageIndex::KeyKind::Flag ? 1 : 0) |
+                                              static_cast<unsigned>(key.source) << 1),
+                    1);
         detail::put(out, key.min, 4);
         detail::put(out, key.max, 4);
         detail::put(out, key.labels.size(), 1);
@@ -92,7 +95,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     for (const auto& type : spec.classes) {
         detail::put_string(out, type.name, 2);
         detail::put(out,
-                    (type.singleton ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0) |
+                    (type.root ? 1 : 0) | (type.owner_scoped ? 2 : 0) | (type.guest ? 4 : 0) |
                         (type.advertises ? 8 : 0) | (type.hears.empty() ? 0 : 16) | (type.initiators ? 32 : 0) |
                         (type.provisions ? 64 : 0),
                     1);
@@ -195,7 +198,7 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,
-                               .singleton = type.singleton,
+                               .root = type.root,
                                .owner_scoped = type.owner_scoped,
                                .required = type.required,
                                .logic = text(type.logic),
@@ -228,15 +231,15 @@ inline std::vector<std::uint8_t> read_package(const std::string& directory, cons
 }
 
 /**
- * @brief The scoped-setup example with another start for its environment field `discoveries` (code 131074, field 2
- * of the singleton `root`, class code 2), which the build declares as the literal 0.
+ * @brief The scoped-setup example with another start for the game's value `discoveries` (code 131075, field 3 of the
+ * class `game`, code 2), which the build declares as the literal 0.
  */
 inline std::vector<std::uint8_t> scoped_package(const std::string& directory,
                                                 PackageIndex::Environment discovery_start) {
     auto spec = decode_spec(read_package(directory, "scoped"));
 
     if (spec.environment.size() != 1 || spec.environment[0].code != discovery_start.code)
-        throw std::runtime_error("the scoped example's environment changed");
+        throw std::runtime_error("the scoped example's game values changed");
 
     spec.environment = {discovery_start};
     return encode_package(spec);

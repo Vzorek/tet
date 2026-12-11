@@ -49,7 +49,7 @@ struct PackageSource {
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending
  * (docs/radio.md). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
  * docs/storage.md). str32 invariants: the code a full root checks its game invariants with, empty
- * for none (docs/full-root.md). Class flags: b0 singleton, b1 owner scoped, b2
+ * for none (docs/full-root.md). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
  * host class mask, u8 state pages. See docs/storage.md. A class another class hears (b3) then has u32
  * advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that hears others
@@ -116,12 +116,12 @@ struct PackageIndex {
         bool operator==(const Key&) const = default;
     };
 
-    enum class InitKind : std::uint8_t { Literal = 0, Random = 1, RootRow = 2 };
+    enum class InitKind : std::uint8_t { Literal = 0, Random = 1, Setup = 2 };
 
     /**
      * @brief How the root computes one environment start value when it creates a session.
      *
-     * Literal: `a`. Random: in `a..b`, from the session nonce and `code`. RootRow: the root's setup value of key `a`.
+     * Literal: `a`. Random: in `a..b`, from the session nonce and `code`. Setup: the setup's game-wide value of key `a`.
      */
     struct Environment {
         std::uint32_t code;
@@ -210,7 +210,7 @@ struct PackageIndex {
 
     struct Class {
         std::string name;
-        bool singleton;
+        bool root; ///< The game itself, which the root plays.
         bool owner_scoped;
         std::vector<std::uint16_t> required; ///< Indexes into `keys`.
         Range logic;
@@ -478,10 +478,10 @@ inline void read_environment(RangedReader& in, PackageIndex& out) {
                                                     .a = static_cast<std::uint32_t>(in.get(4)),
                                                     .b = static_cast<std::uint32_t>(in.get(4))};
         const auto random = initializer.kind == PackageIndex::InitKind::Random;
-        const auto root_row = initializer.kind == PackageIndex::InitKind::RootRow;
+        const auto from_setup = initializer.kind == PackageIndex::InitKind::Setup;
 
-        if (kind > static_cast<std::uint8_t>(PackageIndex::InitKind::RootRow) ||
-            (random && initializer.a > initializer.b) || (root_row && !out.find_key(initializer.a)))
+        if (kind > static_cast<std::uint8_t>(PackageIndex::InitKind::Setup) ||
+            (random && initializer.a > initializer.b) || (from_setup && !out.find_key(initializer.a)))
             throw std::runtime_error("invalid package environment initializer");
 
         if (!out.environment.empty() && out.environment.back().code >= code)
@@ -537,15 +537,15 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
 
     for (std::uint64_t i = 0; i < count; ++i) {
         PackageIndex::Class type{
-            .name = in.get_string(2), .singleton = false, .owner_scoped = false, .required = {}, .logic = {}};
+            .name = in.get_string(2), .root = false, .owner_scoped = false, .required = {}, .logic = {}};
         const auto flags = in.get(1);
 
-        // A guest class runs on no resident of its own, so it cannot be the singleton, and has no radio to advertise,
+        // A guest class runs on no resident of its own, so it cannot be the game, and has no radio to advertise,
         // hear or answer transactions with, nor hosts cards.
         if (flags > 127 || (flags & 5) == 5 || ((flags & 4) && (flags & 120)))
             throw std::runtime_error("invalid package class flags");
 
-        type.singleton = (flags & 1) != 0;
+        type.root = (flags & 1) != 0;
         type.owner_scoped = (flags & 2) != 0;
 
         if (flags & 4)
@@ -600,11 +600,11 @@ inline void read_classes(RangedReader& in, PackageIndex& out) {
         if (out.find_class(type.name))
             throw std::runtime_error("duplicate package class");
 
-        const auto second_singleton = type.singleton && std::any_of(out.classes.begin(), out.classes.end(),
-                                                                    [](const auto& c) { return c.singleton; });
+        const auto second_root = type.root && std::any_of(out.classes.begin(), out.classes.end(),
+                                                                    [](const auto& c) { return c.root; });
 
-        if (second_singleton)
-            throw std::runtime_error("package has more than one singleton class");
+        if (second_root)
+            throw std::runtime_error("package has more than one game class");
 
         out.classes.push_back(std::move(type));
     }

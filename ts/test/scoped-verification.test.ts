@@ -11,7 +11,7 @@ import type { GameModel, Operation } from "../analysis/game-model.js";
 import type { Expr } from "../verification/model.js";
 
 function fixture(operations: Operation[]): GameModel {
-  return { classInfo: { name: "player", code: 1, singleton: false },
+  return { classInfo: { name: "player", code: 1, root: false },
     fields: [{ name: "fuel", section: "state", value: 10, min: 0, max: 10 },
       { name: "limit", section: "params", value: 2, min: 2, max: 2 }], targets: [],
     predicates: [{ name: "fuelEnough", source: "field", code: 1, value: 2 }], operations };

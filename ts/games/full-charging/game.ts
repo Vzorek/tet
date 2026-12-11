@@ -1,5 +1,6 @@
 import {
-  definePackage, deviceClass, physical, event, guards, all, seconds, self, invariant, total, device, number,
+  definePackage, deviceClass, physical, event, guards, all, seconds, self, invariant, total, device, number, Flag,
+  defineGame,
 } from "../authoring.js";
 
 // The charging and partial-packs neighborhood interactions under a full root (docs/full-root.md
@@ -17,16 +18,11 @@ import {
 // six bytes, into a device id field. The organizer's `warn` pushes a storm, and every pack whose battery holds
 // at least 20 % shields itself. The root warns the organizer (docs/rules.md)
 // when a pack counts more departures than arrivals, or when the packs hold more than 5,000 charge in all.
-export const base = deviceClass({
-  name: "base", singleton: true,
-  state: { local: {
-    storms: number({ min: 0, max: 1000 }, 0),
-  } },
-});
+export const game = defineGame({ state: { local: { storms: number({ min: 0, max: 1000 }, 0) } } });
 
-export const storm = base.timelineEvent("storm", { n: event.u32(0, 1000) });
-base.on("warn", [base.state.local.storms.add(1), storm.send({ n: base.state.local.storms })])
-  .precondition(base.state.local.storms.atMost(999));
+export const storm = game.timelineEvent("storm", { n: event.u32(0, 1000) });
+game.on("warn", [game.state.local.storms.add(1), storm.send({ n: game.state.local.storms })])
+  .precondition(game.state.local.storms.atMost(999));
 
 export const charger = deviceClass({
   name: "charger",
@@ -99,13 +95,13 @@ pack.on(storm, pack.state.local.shielded.set(1))
   .precondition(all(pack.physical.battery.atLeast(20), pack.state.local.shielded.atMost(0)));
 pack.invariant("each departure follows an arrival", state => state.undocked <= state.docked);
 
-export default definePackage({ classes: [base, charger, pack], root: "full", allowPause: true, pausedEvents: "discard",
+export default definePackage({ classes: [charger, pack], root: "full", allowPause: true, pausedEvents: "discard",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in full_neighbor_schwi_tests' field
   },
   adapters: {
-    base: { generic: "./base-generic.ts", "s3-root": "./base-s3-root.ts" },
+    game: { generic: "./game-generic.ts", "s3-root": "./game-s3-root.ts" },
     charger: { generic: "../charging/charger-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
   },

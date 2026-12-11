@@ -14,7 +14,7 @@ A record that does not replay marks the device *broken*: the root stores what it
 
 ## Shared values
 
-Many devices change a [shared value](state.md#shared-values), and all see one result:
+Many devices change a [value of the game](state.md#values-of-the-game), and all see one result:
 
 1. A device's event makes a *write*: which value, how it changes, when. The device counts it on top of what it knows and shows it.
 2. The write is flooded. Others count it too.
@@ -28,9 +28,9 @@ NOTE: order is as good as the devices' clocks: within a second or so.
 
 ## Conflicts
 
-An event may have tests of shared values, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
+An event may have tests of these values, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
 
-If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes shared values only; the device's own state stays as it was.
+If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was.
 
 The admin page shows them; so does `conflicts` on the [console](console.md). What the organizer decides is a record too, so a root that loses its power keeps it.
 
@@ -54,7 +54,7 @@ A game with `remoteReconciliation: "always"` works otherwise; it is run by `Full
 
 Each device has a history of its events, apart from the others'. The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
 
-There are no shared values, transactions, invariants, views on the admin page, or corrections.
+There are no transactions, invariants, views on the admin page, or corrections.
 
 ## See
 

@@ -42,7 +42,7 @@ async function buildScenario(source: string, check: (result: BuildResult) => voi
       writeFile(join(temp, "package.json"), '{"type":"module"}'),
       writeFile(config, JSON.stringify(projectConfig)),
       writeFile(join(temp, "game.ts"), `
-        import { definePackage, deviceClass, event, random, sequence, Flag, GCounter, number } from ${JSON.stringify(authoring)};
+        import { definePackage, defineGame, deviceClass, event, random, sequence, Flag, Sum, number } from ${JSON.stringify(authoring)};
         ${source}
       `),
     ]);
@@ -59,7 +59,7 @@ async function buildScenario(source: string, check: (result: BuildResult) => voi
 
 function fullClass(fields: number, events: number, targets = 32): string {
   const rows = Array.from({ length: fields }, (_, index) => `stock${index}: number(1)`);
-  const counters = Array.from({ length: targets }, (_, index) => `delivery${index}: GCounter()`);
+  const counters = Array.from({ length: targets }, (_, index) => `delivery${index}: Sum()`);
   const registrations = Array.from({ length: events }, (_, index) =>
     `owner.on("spend${index}", debit).precondition(owner.state.local.stock0.atLeast(1), debt);`);
   return `
@@ -73,7 +73,7 @@ function fullClass(fields: number, events: number, targets = 32): string {
 
 test("accepts 32 scalar fields, events and predicates and 8 monotonic fields in the same class", async () => {
   await buildScenario(fullClass(32, 32, 8), result => {
-    assert.equal(result.files.length, 2, reports(result));
+    assert.equal(result.files.length, 3, reports(result));
     assert.equal(result.diagnostics.filter(diagnostic => diagnostic.code === 1001).length, 32);
   });
 });
@@ -94,7 +94,7 @@ test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates 
   ];
   const updates = Array(64).fill("owner.state.local.stock.add(captured.inputs.at(23))");
   await buildScenario(captureScenario(members.join(", "), updates.join(", ")), result => {
-    assert.equal(result.files.length, 2, reports(result));
+    assert.equal(result.files.length, 3, reports(result));
   });
 });
 
@@ -125,13 +125,13 @@ const errors = [
   {
     title: "cross-owner scalar predicates",
     source: `
-      const root = deviceClass({ name: "root", singleton: true, state: { global: { storm: number(5) } } });
+      const game = defineGame({ state: { local: { storm: number(5) } } });
       const owner = deviceClass({ name: "owner", state: { local: { stock: number(1) } } });
       const action = owner.state.local.stock.add(1);
-      owner.on("spend", action).precondition(root.state.global.storm.atLeast(5), action);
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
+      owner.on("spend", action).precondition(game.state.local.storm.atLeast(5), action);
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
     `,
-    expected: /error GAME1011: A class reads another class.s fields only through its neighbors, observe or an LVar threshold/,
+    expected: /error GAME1011: A class reads another class.s fields only through its neighbors/,
   },
   {
     title: "a conjunction of two stock predicates",
@@ -149,13 +149,11 @@ const errors = [
   {
     title: "two stable contributions in one event",
     source: `
-      const root = deviceClass({
-        name: "root", singleton: true,
-        state: { environment: { shipments: GCounter(), railOpen: Flag() } },
+      const game = defineGame({ state: { global: { shipments: Sum(), railOpen: Flag() } },
       });
       const owner = deviceClass({ name: "owner", state: { local: { stock: number(1) } } });
-      owner.on("deliver", sequence(root.state.environment.shipments.add(1), root.state.environment.railOpen.raise()));
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, owner] });
+      owner.on("deliver", sequence(game.state.global.shipments.add(1), game.state.global.railOpen.raise()));
+      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
     `,
     expected: /without a merge action needs remoteReconciliation: "never" or a game with a partial root/,
   },

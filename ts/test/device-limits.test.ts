@@ -42,7 +42,7 @@ test("a full root's payload takes its code and mark bytes and its values at thei
 function game(counts: { fields?: number; targets?: number; events?: number; captures?: number; words?: number }): GameModel {
   const captures = Array.from({ length: counts.captures ?? 0 }, (_, i) => ({ name: `c${i}`, code: i + 1, min: 0, max: 1, count: 1 }));
   return {
-    classInfo: { name: "player", code: 1, singleton: false },
+    classInfo: { name: "player", code: 1, root: false },
     fields: Array.from({ length: counts.fields ?? 1 }, (_, i) => ({ name: `f${i}`, value: 0 })),
     targets: Array.from({ length: counts.targets ?? 0 }, (_, i) => ({ name: `t${i}`, kind: "counter" as const })),
     predicates: [],

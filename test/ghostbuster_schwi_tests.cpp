@@ -37,7 +37,7 @@ std::optional<std::int8_t> dbm(double rssi) {
 enum : std::size_t { Root, Charger, Ghost, Artefact, Portal, Pat, Quin, LateArtefact, LatePortal, Count };
 
 /// The class each device declares.
-constexpr std::array<const char*, Count> classes{"organizer", "charger", "ghost", "artefact", "portal", "pack", "pack", "artefact", "portal"};
+constexpr std::array<const char*, Count> classes{"game", "charger", "ghost", "artefact", "portal", "pack", "pack", "artefact", "portal"};
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive;

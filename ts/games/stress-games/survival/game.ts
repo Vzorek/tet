@@ -1,14 +1,13 @@
-import { definePackage, deviceClass, literal, event, random, setup, Flag, GCounter, number } from "../../authoring.js";
+import { defineGame, definePackage, deviceClass, literal, event, random, setup, Flag, Sum, number } from "../../authoring.js";
 
-const root = deviceClass({
-  name: "root", singleton: true,
+const game = defineGame({
   params: {
     season: setup.number({ min: 0, max: 15 }),
   },
   state: {
-    local: { repairBudget: number({ min: 0, max: 400 }, 40) },
-    neighborhood: { radioRadius: number({ min: 0, max: 100 }, 60) },
-    global: {
+    local: {
+      repairBudget: number({ min: 0, max: 400 }, 40),
+      radioRadius: number({ min: 0, max: 100 }, 60),
       stormLevel: number({ min: 0, max: 100 }, 0),
       airQuality: number({ min: 0, max: 100 }, 100),
       daysElapsed: number({ min: 0, max: 1000 }, 0),
@@ -17,107 +16,84 @@ const root = deviceClass({
       floodDepth: number({ min: 0, max: 100 }, 0),
       smokeDensity: number({ min: 0, max: 100 }, 0),
     },
-    environment: {
-      routesMapped: GCounter(),
-      sheltersCertified: GCounter(),
+    global: {
+      routesMapped: Sum(),
+      sheltersCertified: Sum(),
       evacuationOpen: Flag(),
     },
   },
 });
 
 const advanceDay = [
-  root.state.global.daysElapsed.add(1),
-  root.state.global.airQuality.subtractClamped(2),
+  game.state.local.daysElapsed.add(1),
+  game.state.local.airQuality.subtractClamped(2),
 ];
-root.on("advanceDay", advanceDay).precondition(root.state.global.daysElapsed.atLeast(0), advanceDay);
+game.on("advanceDay", advanceDay);
 
 const stormWarning = [
-  root.state.global.stormLevel.add(25),
-  root.state.neighborhood.radioRadius.subtractClamped(15),
-  root.state.global.airQuality.subtractClamped(10),
+  game.state.local.stormLevel.add(25),
+  game.state.local.radioRadius.subtractClamped(15),
+  game.state.local.airQuality.subtractClamped(10),
 ];
-root.on("stormWarning", stormWarning).precondition(root.state.global.stormLevel.atLeast(0), stormWarning);
+game.on("stormWarning", stormWarning);
 
 const stormPasses = [
-  root.state.global.stormLevel.subtractClamped(25),
-  root.state.global.smokeDensity.subtractClamped(12),
-  root.state.global.airQuality.add(10),
+  game.state.local.stormLevel.subtractClamped(25),
+  game.state.local.smokeDensity.subtractClamped(12),
+  game.state.local.airQuality.add(10),
 ];
-root.on("stormPasses", stormPasses).precondition(root.state.global.stormLevel.atLeast(0), stormPasses);
+game.on("stormPasses", stormPasses);
 
 const flashFlood = [
-  root.state.global.floodDepth.add(20),
-  root.state.global.gridPower.subtractClamped(10),
+  game.state.local.floodDepth.add(20),
+  game.state.local.gridPower.subtractClamped(10),
 ];
-const reconcileFlashFlood = [
-  root.state.global.floodDepth.add(20),
-  root.state.global.gridPower.subtractClamped(10),
-];
-root.on("flashFlood", flashFlood).precondition(root.state.global.stormLevel.atLeast(10), reconcileFlashFlood);
+game.on("flashFlood", flashFlood).precondition(game.state.local.stormLevel.atLeast(10));
 
 const drainFloodwater = [
-  root.state.global.floodDepth.subtract(10),
-  root.state.global.airQuality.add(5),
+  game.state.local.floodDepth.subtract(10),
+  game.state.local.airQuality.add(5),
 ];
-const reconcileDrainFloodwater = [
-  root.state.global.floodDepth.subtractClamped(10),
-  root.state.global.airQuality.add(5),
-];
-root.on("drainFloodwater", drainFloodwater).precondition(root.state.global.floodDepth.atLeast(10), reconcileDrainFloodwater);
+game.on("drainFloodwater", drainFloodwater).precondition(game.state.local.floodDepth.atLeast(10));
 
 const receiveRelief = [
-  root.state.global.reliefStock.add(20),
+  game.state.local.reliefStock.add(20),
 ];
-root.on("receiveRelief", receiveRelief).precondition(root.state.global.daysElapsed.atLeast(0), receiveRelief);
+game.on("receiveRelief", receiveRelief);
 
 const releaseRelief = [
-  root.state.global.reliefStock.subtract(15),
+  game.state.local.reliefStock.subtract(15),
 ];
-const reconcileReleaseRelief = [
-  root.state.global.reliefStock.subtractClamped(15),
-];
-root.on("releaseRelief", releaseRelief).precondition(root.state.global.reliefStock.atLeast(15), reconcileReleaseRelief);
+game.on("releaseRelief", releaseRelief).precondition(game.state.local.reliefStock.atLeast(15));
 
 const restoreGrid = [
-  root.state.local.repairBudget.subtract(10),
-  root.state.global.gridPower.add(20),
+  game.state.local.repairBudget.subtract(10),
+  game.state.local.gridPower.add(20),
 ];
-const reconcileRestoreGrid = [
-  root.state.local.repairBudget.subtractClamped(10),
-  root.state.global.gridPower.add(20),
-];
-root.on("restoreGrid", restoreGrid).precondition(root.state.local.repairBudget.atLeast(10), reconcileRestoreGrid);
+game.on("restoreGrid", restoreGrid).precondition(game.state.local.repairBudget.atLeast(10));
 
 const gridFailure = [
-  root.state.global.gridPower.subtractClamped(30),
-  root.state.neighborhood.radioRadius.subtractClamped(10),
+  game.state.local.gridPower.subtractClamped(30),
+  game.state.local.radioRadius.subtractClamped(10),
 ];
-root.on("gridFailure", gridFailure).precondition(root.state.global.gridPower.atLeast(0), gridFailure);
+game.on("gridFailure", gridFailure);
 
 const collectRepairGrant = [
-  root.state.local.repairBudget.add(15),
+  game.state.local.repairBudget.add(15),
 ];
-root.on("collectRepairGrant", collectRepairGrant).precondition(root.state.local.repairBudget.atLeast(0), collectRepairGrant);
+game.on("collectRepairGrant", collectRepairGrant);
 
 const boostRadio = [
-  root.state.global.gridPower.subtract(10),
-  root.state.neighborhood.radioRadius.add(15),
+  game.state.local.gridPower.subtract(10),
+  game.state.local.radioRadius.add(15),
 ];
-const reconcileBoostRadio = [
-  root.state.global.gridPower.subtractClamped(10),
-  root.state.neighborhood.radioRadius.add(15),
-];
-root.on("boostRadio", boostRadio).precondition(root.state.global.gridPower.atLeast(10), reconcileBoostRadio);
+game.on("boostRadio", boostRadio).precondition(game.state.local.gridPower.atLeast(10));
 
 const airborneDust = [
-  root.state.global.smokeDensity.add(20),
-  root.state.global.airQuality.subtractClamped(15),
+  game.state.local.smokeDensity.add(20),
+  game.state.local.airQuality.subtractClamped(15),
 ];
-root.on("airborneDust", airborneDust).precondition(root.state.global.airQuality.atLeast(0), airborneDust);
-
-root.on("recordRoute", root.state.environment.routesMapped.add(1));
-root.on("certifyShelter", root.state.environment.sheltersCertified.add(1));
-root.on("openEvacuation", root.state.environment.evacuationOpen.raise());
+game.on("airborneDust", airborneDust);
 
 const player = deviceClass({
   name: "player",
@@ -147,7 +123,7 @@ const player = deviceClass({
     },
     global: {
       rescues: number({ min: 0, max: 1000 }, 0),
-      fieldNotes: GCounter(),
+      fieldNotes: Sum(),
     },
   },
 });
@@ -291,7 +267,7 @@ const reconcileShelterRest = [
 player.on("shelterRest", shelterRest).precondition(player.state.neighborhood.campSupplies.atLeast(2), reconcileShelterRest);
 
 player.on("publishNotes", player.state.global.fieldNotes.add(1));
-player.on("reportMappedRoute", root.state.environment.routesMapped.add(1));
+player.on("reportMappedRoute", game.state.global.routesMapped.add(1));
 player.on("markShelterReady", player.state.neighborhood.shelterReady.raise());
 
 const station = deviceClass({
@@ -319,7 +295,7 @@ const station = deviceClass({
       integrity: number({ min: 0, max: 100 }, 100),
       patientsTreated: number({ min: 0, max: 1000 }, 0),
       supplyCrates: number({ min: 0, max: 1000 }, 0),
-      inspections: GCounter(),
+      inspections: Sum(),
     },
   },
 });
@@ -431,6 +407,8 @@ station.on("dispatchRations", dispatchRations)
 
 station.on("logInspection", station.state.global.inspections.add(1));
 station.on("installBeacon", station.state.neighborhood.beaconInstalled.raise());
-station.on("fileCertification", root.state.environment.sheltersCertified.add(1));
+station.on("fileCertification", game.state.global.sheltersCertified.add(1));
 
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player, station] });
+player.on("openEvacuation", game.state.global.evacuationOpen.raise());
+
+export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player, station] });

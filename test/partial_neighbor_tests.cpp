@@ -41,9 +41,9 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-/// The charging example's codes: class indexes base 0, charger 1, player 2; a charger's `level`, `open` and `warden`; the
+/// The charging example's codes: class indexes charger 0, player 1; a charger's `level`, `open` and `warden`; the
 /// player's state words and events, in name order.
-constexpr std::uint32_t level = 131073, open = 131074, warden = 131075, arrivals = 65537;
+constexpr std::uint32_t level = 65537, open = 65538, warden = 65539, arrivals = 196609;
 enum Word : std::size_t { Best, Charge, Docked, Drawn, Station, Undocked, Ward, Arrivals };
 /// Each arm of the player's onEnter and onLeave is an event of its own: Arrive and Return are enter_charger's, Depart and
 /// Away leave_charger's.
@@ -57,7 +57,7 @@ struct Setup final : partial::StateCarrier::Directory {
     }
 
     std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return 1;
+        return 0;
     }
 };
 
@@ -70,8 +70,8 @@ const std::vector<partial::Neighborhood::Field> charger_beacon{
 /// A player hears chargers, which leave after 4 s, as the example declares; touch from −31 dBm and near from −33 here.
 partial::Neighborhood::Plan chargers() {
     return {.capacity = 3,
-            .leave_ms = {0, 4000, 0},
-            .fields = {{}, charger_beacon, {}},
+            .leave_ms = {4000, 0, 0},
+            .fields = {charger_beacon, {}, {}},
             .thresholds = {.touch = -31, .near = -33}};
 }
 
@@ -153,29 +153,29 @@ struct Resident {
 /// The nearest present neighbor that matches: by distance, then the one bound last among equals, then the strongest
 /// signal (an unmeasured one weakest), then the smallest owner id.
 void nearest() {
-    partial::Neighborhood table({.capacity = 8, .leave_ms = {0, 1000}, .fields = {{}, charger_beacon}, .thresholds = {-31, -33}});
+    partial::Neighborhood table({.capacity = 8, .leave_ms = {1000, 0}, .fields = {charger_beacon, {}}, .thresholds = {-31, -33}});
     const auto values = beacon(0, 1);
     const auto closed = beacon(0, 0);
     const auto any = [](const partial::Neighborhood::Neighbor&) { return true; };
     const auto owner = [&](auto&& matches, std::uint32_t previous = 0, Distance range = Distance::Far,
                            std::uint64_t now = 10) {
-        const auto* found = table.nearest(1, range, matches, previous, now);
+        const auto* found = table.nearest(0, range, matches, previous, now);
         return found ? bricks::tet::DeviceId{found->owner} : 0u;
     };
 
     require(owner(any) == 0, "nobody heard");
-    table.hear(3, 1, 1, values, std::int8_t{-33}, 0);
-    table.hear(4, 1, 1, values, std::int8_t{-32}, 0);
-    table.hear(8, 1, 1, values, std::int8_t{-32}, 0);
+    table.hear(3, 0, 1, values, std::int8_t{-33}, 0);
+    table.hear(4, 0, 1, values, std::int8_t{-32}, 0);
+    table.hear(8, 0, 1, values, std::int8_t{-32}, 0);
     require(table.find(3)->distance == Distance::Near && table.find(4)->distance == Distance::Near, "both near");
     require(owner(any) == 4, "the stronger of two near, and of equal strengths the smaller owner id");
     require(owner(any, 3) == 3, "the one bound last while it is among the nearest");
-    table.hear(5, 1, 1, values, std::int8_t{-30}, 0);
+    table.hear(5, 0, 1, values, std::int8_t{-30}, 0);
     require(owner(any, 3) == 5, "a nearer one wins over the one bound last");
     require(owner(any, 0, Distance::Near) == 5 && owner(any, 0, Distance::Touch) == 5, "touch is within near");
 
-    table.hear(6, 1, 1, values, std::nullopt, 0);
-    table.hear(7, 1, 1, closed, std::int8_t{-50}, 0);
+    table.hear(6, 0, 1, values, std::nullopt, 0);
+    table.hear(7, 0, 1, closed, std::int8_t{-50}, 0);
     const auto far = [](const partial::Neighborhood::Neighbor& n) { return n.owner == 6 || n.owner == 7; };
     require(table.find(6)->distance == Distance::Far && table.find(7)->distance == Distance::Far, "both far");
     require(owner(far) == 7, "an unmeasured neighbor is the weakest");
@@ -183,10 +183,10 @@ void nearest() {
     const auto opened = [&](const partial::Neighborhood::Neighbor& n) { return table.value(n, open) == 1u; };
     require(owner(opened, 0, Distance::Far) == 5 && owner(far) == 7, "where filters");
     require(owner(any, 0, Distance::Far, 1000) == 0, "nobody is present after the leave time");
-    require(!table.nearest(2, Distance::Far, any, 0, 10), "another class");
+    require(!table.nearest(1, Distance::Far, any, 0, 10), "another class");
 
     // An aggregate's age is its oldest contributor's; one that left counts no more.
-    table.hear(3, 1, 1, values, std::int8_t{-33}, 400);
+    table.hear(3, 0, 1, values, std::int8_t{-33}, 400);
     const auto oldest = [&](std::uint64_t now) {
         return table.oldest([&](const partial::Neighborhood::Neighbor& n) { return table.present(n, now); });
     };
@@ -194,9 +194,9 @@ void nearest() {
 
     // Each entering is a new visit; hearing a present neighbor again is the same one.
     const auto visit = table.find(3)->visit;
-    table.hear(3, 1, 2, values, std::int8_t{-33}, 800);
+    table.hear(3, 0, 2, values, std::int8_t{-33}, 800);
     require(table.find(3)->visit == visit, "still the same visit");
-    table.hear(3, 1, 2, values, std::int8_t{-33}, 1800);
+    table.hear(3, 0, 2, values, std::int8_t{-33}, 1800);
     require(table.find(3)->visit != visit, "a neighbor heard after leaving enters again");
 }
 
@@ -328,11 +328,11 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     const partial::Interactions::Live live(r.play->interactions(), {.now = 2000, .game = 2000});
     using enum bayou::Observation;
     const std::array is_open{bayou::NeighborCondition{.code = open, .min = 1, .max = 1}};
-    const bayou::NeighborQuery touch{.class_index = 1, .range = 0}, near{.class_index = 1, .range = 1},
-        open_touch{.class_index = 1, .range = 0, .where = is_open}, players{.class_index = 2};
-    require(live.neighborhood(NeighborhoodCount, 1, near) == 3 && live.neighborhood(NeighborhoodCount, 1, touch) == 2 &&
-                live.neighborhood(NeighborhoodCount, 1, open_touch) == 1 &&
-                live.neighborhood(NeighborhoodCount, 2, players) == 0,
+    const bayou::NeighborQuery touch{.class_index = 0, .range = 0}, near{.class_index = 0, .range = 1},
+        open_touch{.class_index = 0, .range = 0, .where = is_open}, players{.class_index = 1};
+    require(live.neighborhood(NeighborhoodCount, 0, near) == 3 && live.neighborhood(NeighborhoodCount, 0, touch) == 2 &&
+                live.neighborhood(NeighborhoodCount, 0, open_touch) == 1 &&
+                live.neighborhood(NeighborhoodCount, 1, players) == 0,
             "a count");
     require(live.neighborhood(NeighborhoodSum, level, near) == 120 && live.neighborhood(NeighborhoodSum, level, touch) == 110 &&
                 live.neighborhood(NeighborhoodMax, level, open_touch) == 20,

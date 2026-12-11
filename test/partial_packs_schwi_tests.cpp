@@ -40,7 +40,7 @@ using Status = Node::Status;
 enum : std::size_t { Root, Charger, Pat, Quin, Ghost, Tent };
 
 /// The class each device declares.
-constexpr const char* classes[] = {"base", "charger", "pack", "pack", "ghost", "tent"};
+constexpr const char* classes[] = {"game", "charger", "pack", "pack", "ghost", "tent"};
 
 std::vector<std::uint8_t> package;
 

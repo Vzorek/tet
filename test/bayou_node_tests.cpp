@@ -95,7 +95,7 @@ void router_shares_budget_with_traffic() {
 
 void environment_is_shared(const std::string& packages, const std::filesystem::path& directory) {
     const auto bytes = tet::test::scoped_package(
-        packages, {.code = 131074, .kind = tet::PackageIndex::InitKind::Random, .a = 1000, .b = 2000});
+        packages, {.code = 131075, .kind = tet::PackageIndex::InitKind::Random, .a = 1000, .b = 2000});
     const auto name = tet::decode_package_index(bytes).name;
     Flash root_flash, red_flash, blue_flash;
     // One loaded engine replays the players; the root's own part has another.
@@ -103,7 +103,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
                                               {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
     tet::test::Node root(
-        root_flash.storage(), 11, "laptop", "root", tet::bayou::link_datagram_bytes, true, [] { return 0x0123456789abcdefull; }, tet::RootType::Full,
+        root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 0x0123456789abcdefull; }, tet::RootType::Full,
         services);
     tet::test::Node red(red_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
     tet::test::Node blue(blue_flash.storage(), 33, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 10; });
@@ -111,8 +111,8 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
         .name = "environment",
         .revision = 1,
         .game = name,
-        .rows = {{.match = tet::Setup::Row::mac_match, .id = 11, .values = {{.key = season_key, .value = 5}}},
-                 {.match = tet::Setup::Row::mac_match, .id = 22, .values = {{.key = team_key, .value = 0}}},
+        .info = {{.key = season_key, .value = 5}},
+        .rows = {{.match = tet::Setup::Row::mac_match, .id = 22, .values = {{.key = team_key, .value = 0}}},
                  {.match = tet::Setup::Row::mac_match, .id = 33, .values = {{.key = team_key, .value = 1}}}}};
     const auto setup_id = root.library().put(tet::encode(setup));
     root.library().put(bytes);
@@ -121,7 +121,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
 
     auto wrong = setup;
     wrong.name = "wrong";
-    wrong.rows[0].values.clear();
+    wrong.info.clear();
     std::string refused;
     try {
         root.create_session(root.library().put(tet::encode(wrong)), 0);
@@ -129,7 +129,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
         refused = error.what();
     }
 
-    require(refused == "invalid setup: device 00000000000b: class root requires setup key season");
+    require(refused == "invalid setup: the game info needs setup key season");
     require(root.device().state().seq == 0);
 
     std::uint64_t now = 0;
@@ -142,11 +142,11 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
 
     const auto session_id = root.create_session(setup_id, 0);
     const auto session = tet::decode_session(root.library().read(session_id));
-    require(session.environment.size() == 1 && session.environment[0].code == 131074);
+    require(session.environment.size() == 1 && session.environment[0].code == 131075);
     const auto start = session.environment[0].value;
     require(start >= 1000 && start <= 2000);
     require(start ==
-            bricks::tet::bayou::detail::bounded_capture(tet::environment_word(session.nonce, 131074), 1000, 2000));
+            bricks::tet::bayou::detail::bounded_capture(tet::environment_word(session.nonce, 131075), 1000, 2000));
 
     for (auto* player : {&red, &blue}) {
         player->library().put(bytes);
@@ -162,8 +162,8 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
 
     require(root.problem().empty() && red.problem().empty() && blue.problem().empty());
     require(root.status() == tet::test::Node::Status::Loaded && red.status() == tet::test::Node::Status::Loaded);
-    require(root.owner(2)->stable_value(0) == start && root.owner(3)->stable_value(0) == start &&
-            root.owner(4)->stable_value(0) == start);
+    // The root plays the game itself, beside the histories: owner 2 is its own, not a history.
+    require(!root.owner(2) && root.owner(3)->stable_value(0) == start && root.owner(4)->stable_value(0) == start);
     require(red.owner(3)->stable_value(0) == start && blue.owner(4)->stable_value(0) == start);
     require(!root.render(0) && !root.input("storm", now));
 
@@ -174,8 +174,6 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
         blue.poll(now);
     }
 
-    // The root's own part runs: it submits through its own engine.
-    require(root.submit(2, {1}, now) == bayou::Result::Applied);
     require(red.submit(3, {2}, now) == bayou::Result::Applied);
     for (const auto end = now + 40'000; now < end; now += 100) {
         root.poll(now);
@@ -184,7 +182,6 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     }
 
     require(root.owner(3)->view() == red.owner(3)->view() && root.owner(3)->stable_value(0) == start + 1);
-    require(owner_value(root, 2, 1) == 100);
 }
 
 /**
@@ -197,7 +194,7 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
     const auto name = tet::decode_package_index(bytes).name;
     const auto services = [&] {
         return bayou::file_root_services(directory / "timers", {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                                .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                                .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
     };
     const bayou::OperationId opened{.origin = 1, .sequence = 1}, scored{.origin = 1, .sequence = 2};
     Flash root_flash, player_flash;
@@ -237,23 +234,23 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(player.render(5000) == "t=4000 now=5000 presses=0 since=5000 opened=0 score=0");
 
         // The door's timer holds from ten seconds of game time on.
-        require(!player.input("open", 10'999) && owner_value(player, 2, 0) == 0);
+        require(!player.input("open", 10'999) && owner_value(player, 3, 0) == 0);
 
         // Cut off, the player device has not heard of the root's pause and keeps counting. The timers game does not
         // allow pausing; Device::pause stands in for the pause a root restart makes, which every game has.
         partition = true;
         root.device().pause(6000);
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
-        require(player.input("open", 12'000) && owner_value(player, 2, 0) == 1);
-        recorded_open = player.owner(2)->operation(opened)->payload;
+        require(player.input("open", 12'000) && owner_value(player, 3, 0) == 1);
+        recorded_open = player.owner(3)->operation(opened)->payload;
         require(recorded_open == tet::test::event_payload<bayou::SessionGame::Payload>(1, {{11'000}}));
 
         // Reconciliation keeps the result: the root replays the recorded time, not its own timeline.
         partition = false;
         now = 12'000;
         run(50'000);
-        require(owner_value(root, 2, 0) == 1 && root.owner(2)->progress().committed == 1);
-        require(root.owner(2)->operation(opened)->payload == *recorded_open);
+        require(owner_value(root, 3, 0) == 1 && root.owner(3)->progress().committed == 1);
+        require(root.owner(3)->operation(opened)->payload == *recorded_open);
 
         // Having heard of the pause, the player device's game time stands still until the root starts again.
         require(player.render(now) == "paused t=5000 now=50000 presses=2 since=38000 opened=1 score=0");
@@ -264,11 +261,11 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         // The score timer fires at one minute of recorded game time and not a millisecond earlier.
         require(!player.input("score", resumed + 54'999));
         require(player.input("score", resumed + 55'000));
-        recorded_score = player.owner(2)->operation(scored)->payload;
+        recorded_score = player.owner(3)->operation(scored)->payload;
         require(recorded_score == tet::test::event_payload<bayou::SessionGame::Payload>(2, {{3, 1}, {60'000}}));
         run(resumed + 100'000);
-        require(root.owner(2)->view() == player.owner(2)->view() && owner_value(root, 2, 1) == 3);
-        require(root.owner(2)->progress().committed == 2 && player.owner(2)->progress().committed == 2);
+        require(root.owner(3)->view() == player.owner(3)->view() && owner_value(root, 3, 1) == 3);
+        require(root.owner(3)->progress().committed == 2 && player.owner(3)->progress().committed == 2);
     }
 
     // Restart: both recover the recorded times from storage, with the same results.
@@ -277,9 +274,9 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
     root.poll(0);
     player.poll(0);
     require(root.problem().empty() && player.problem().empty());
-    require(root.owner(2)->view() == player.owner(2)->view() && owner_value(player, 2, 1) == 3);
-    require(root.owner(2)->operation(opened)->payload == *recorded_open);
-    require(root.owner(2)->operation(scored)->payload == *recorded_score);
+    require(root.owner(3)->view() == player.owner(3)->view() && owner_value(player, 3, 1) == 3);
+    require(root.owner(3)->operation(opened)->payload == *recorded_open);
+    require(root.owner(3)->operation(scored)->payload == *recorded_score);
 }
 
 // The schedule example: events by sorted name, fields by sorted name with the due times after them.
@@ -294,7 +291,7 @@ struct RootField {
           partial(
               root_flash.storage(), 33, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 12; }, tet::RootType::Full,
               bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                  .total_arena_bytes = bayou::SessionGame::arena_bytes})) {
+                                                  .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes})) {
         const auto setup_id =
             partial.library().put(tet::encode(tet::Setup{.name = "schedule",
                                                          .revision = 1,
@@ -336,7 +333,7 @@ struct RootField {
     void run(std::uint64_t until) {
         for (; now < until; now += 100) {
             partial.poll(now);
-            const auto* own = player->owner(2);
+            const auto* own = player->owner(3);
             const auto before = own ? own->executions() : 0;
             player->poll(local());
 
@@ -350,11 +347,11 @@ struct RootField {
     }
 
     const bayou::SessionReplica& history() const {
-        return *player->owner(2);
+        return *player->owner(3);
     }
 
     std::uint32_t value(std::size_t index) const {
-        return owner_value(*player, 2, index);
+        return owner_value(*player, 3, index);
     }
 
     std::vector<std::uint8_t> bytes, session, setup;
@@ -477,7 +474,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
     const auto services = [&] {
         return bayou::file_root_services(directory / "pausable",
                                          {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                          .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                          .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
     };
     const bayou::OperationId before_pause{.origin = 1, .sequence = 1}, during_pause{.origin = 1, .sequence = 2},
         after_pause{.origin = 1, .sequence = 3}, by_root{.origin = 0, .sequence = 1};
@@ -522,35 +519,35 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         partition = true;
         root.pause(5000);
         require(player.render(8000) == "t=7000 presses=1 rings=0 ticks=0 left=0");
-        require(player.input("press", 8000) && owner_value(player, 2, presses) == 2);
-        const auto unheard = player.owner(2)->operation(during_pause)->payload;
+        require(player.input("press", 8000) && owner_value(player, 3, presses) == 2);
+        const auto unheard = player.owner(3)->operation(during_pause)->payload;
         require(bayou::load_value(unheard, {.offset = 2, .width = 4}) == 7000 &&
                 bayou::load_value(unheard, {.offset = 6, .width = 4}) == 8000);
 
         partition = false;
         now = 8000;
         run(50'000);
-        const auto& history = *root.owner(2);
-        require(history.progress().committed == 2 && player.owner(2)->progress().committed == 2);
+        const auto& history = *root.owner(3);
+        require(history.progress().committed == 2 && player.owner(3)->progress().committed == 2);
         require(history.discarded(during_pause) && !history.discarded(before_pause));
-        require(player.owner(2)->discarded(during_pause));
-        require(owner_value(root, 2, presses) == 1 && player.owner(2)->view() == history.view());
+        require(player.owner(3)->discarded(during_pause));
+        require(owner_value(root, 3, presses) == 1 && player.owner(3)->view() == history.view());
 
         // Having heard of the pause, the player device's game time went back from 7000 to 4000, and stays there.
         require(player.render(now) == "paused t=4000 presses=1 rings=0 ticks=0 left=0");
         root.start(now);
         run(now + 2000);
         require(player.input("press", now));
-        require(bayou::load_value(player.owner(2)->operation(after_pause)->payload, {.offset = 2, .width = 4}) == 6000);
+        require(bayou::load_value(player.owner(3)->operation(after_pause)->payload, {.offset = 2, .width = 4}) == 6000);
 
         // The root submits into the player's history with its own game time, 6100 a poll later.
-        require(root.submit(2, {press}, now) == bayou::Result::Applied);
-        require(bayou::load_value(root.owner(2)->operation(by_root)->payload, {.offset = 2, .width = 4}) ==
+        require(root.submit(3, {press}, now) == bayou::Result::Applied);
+        require(bayou::load_value(root.owner(3)->operation(by_root)->payload, {.offset = 2, .width = 4}) ==
                 root.device().game_time(now));
         run(now + 20'000);
-        require(root.owner(2)->progress().committed == 4 && player.owner(2)->view() == root.owner(2)->view());
-        require(owner_value(root, 2, presses) == 3);
-        final = root.owner(2)->view();
+        require(root.owner(3)->progress().committed == 4 && player.owner(3)->view() == root.owner(3)->view());
+        require(owner_value(root, 3, presses) == 3);
+        final = root.owner(3)->view();
     }
 
     // Both recover the same state from storage, skipped events still skipped.
@@ -559,7 +556,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
     root.poll(0);
     player.poll(0);
     require(root.problem().empty() && player.problem().empty());
-    require(root.owner(2)->view() == final && player.owner(2)->view() == final);
+    require(root.owner(3)->view() == final && player.owner(3)->view() == final);
 }
 
 int main(int argc, char** argv) {
@@ -589,7 +586,7 @@ int main(int argc, char** argv) {
         const auto policy_directory = directory / (timeout_fallback ? "fallback" : "watermark");
         auto services =
             bayou::file_root_services(policy_directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                         .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                         .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
         if (!timeout_fallback)
             services.commitment = {.select = bayou::CommitPolicy::watermark};
 
@@ -622,7 +619,7 @@ int main(int argc, char** argv) {
         Flash flash;
         auto services =
             bayou::file_root_services(directory / "invalid", {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                              .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                              .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
         services.commitment.select = nullptr;
         bool rejected = false;
         try {
@@ -640,7 +637,7 @@ int main(int argc, char** argv) {
     std::uint64_t session_id = 0;
     {
         auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                              .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                              .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
         tet::test::Node root(root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
         tet::test::Node player(player_flash.storage(), 22, "generic", "game", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const auto game = root.library().put(bytes);
@@ -732,7 +729,7 @@ int main(int argc, char** argv) {
 
     {
         auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                              .total_arena_bytes = bayou::SessionGame::arena_bytes});
+                                                              .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
         tet::test::Node root(root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
         tet::test::Node player(player_flash.storage(), 22, "generic", "game", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         root.poll(0);

@@ -206,7 +206,7 @@ test("an action or predicate nothing declared uses is refused where it was made"
 
 test("an invariant's function from a let is refused: the root would run its declaration's text", async () => {
   const invariant = (declaration: string) => `import { definePackage, deviceClass, Flag, number } from "./authoring.js";
-export const p = deviceClass({ name: "p", singleton: true, state: { local: { a: number({ min: 0, max: 100 }, 0) } } });
+export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 0) } } });
 p.on("e", p.state.local.a.add(1));
 ${declaration}
 p.invariant("small", check);
@@ -279,7 +279,7 @@ function counter(name: string, step: number) {
 export const x = counter("x", 1), y = counter("y", 2);
 export default definePackage({ root: "partial", classes: [x, y] });
 `);
-  assert.deepEqual(result.metadata?.classes.map(item => item.name), ["x", "y"]);
+  assert.deepEqual(result.metadata?.classes.map(item => item.name), ["x", "y", "game"]);
 });
 
 test("a device adapter's file among the roots is not run as part of the definition", async () => {
@@ -304,12 +304,12 @@ test("a definition that does not bundle is reported at the import", async () => 
 
 test("state is declared in groups, each name in one, and a type only in a group that can hold it", async () => {
   const declare = (state: string) => `import { definePackage, deviceClass, Flag, Max, number, ring } from "./authoring.js";
-export const p = deviceClass({ name: "p", singleton: true, state: ${state} as any });${tail}`;
+export const p = deviceClass({ name: "p", state: ${state} as any });${tail}`;
   for (const [state, message] of [
     ["{ local: { a: number(0) }, global: { a: number(0) } }", /"a" is in two groups, local and global: a name is in one/],
     ["{ neighborhood: { seen: ring(4, { max: 3 }) } }", /A ring is only in the group local/],
     ["{ local: { best: Max({ min: 0, max: 3 }) } }", /The group local has no Max/],
-    ["{ environment: { n: number(0) } }", /The group environment holds/],
+    ["{ environment: { n: number(0) } }", /Unsupported state property "environment"/],
     ["{ a: number(0) }", /Unknown property "a" in state|state/],
   ] as const) assert.match((await refused(declare(state))).message, message, state);
 });

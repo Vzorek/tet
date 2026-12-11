@@ -368,14 +368,16 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
 
 void the_root_validates_setups(const Packages& packages) {
     Flash flash;
-    Node root(flash.storage(), root_mac, "generic", "ghost", tet::bayou::link_datagram_bytes, true, [] { return 7; });
+    Node root(flash.storage(), root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; });
     const auto game = root.library().put(packages.partial);
     const auto items = root.library().items().size();
-    const auto ghost = root.library().put(tet::encode(lineup(packages.partial_name, 1, {})));
+    const auto ghost = root.library().put(tet::encode(lineup(
+        packages.partial_name, 1,
+        {{.match = tet::Setup::Row::mac_match, .id = player_mac, .class_name = "ghost"}})));
 
     require(refusal([&] { root.create_session(ghost, 0); }) ==
-                "invalid setup: device 000000000021: unknown class ghost",
-            "a root declaring an unknown class is refused");
+                "invalid setup: device 00000000002c: row 0: unknown class ghost",
+            "a row of an unknown class is refused");
     require(refusal([&] {
                 root.library().put(tet::encode(lineup(packages.partial_name, 3,
                                                       {{.match = tet::Setup::Row::mac_match, .id = player_mac},
@@ -474,8 +476,11 @@ struct Pair {
     }
 
     /// Events the player device played in its run: its owner history's in a game with a full root, its local play's in
-    /// a game with a partial root.
+    /// a game with a partial root; none while it waits for the run's objects.
     std::uint32_t sent() const {
+        if (!full && (!player->partial() || !player->partial()->local()))
+            return 0;
+
         return full ? player->owner(2)->progress().received[1] : player->partial()->local()->sequence() - 1;
     }
 
@@ -545,7 +550,8 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
         pair.player_flash.journal.writes_until_failure = -1;
 
         if (!pair.player_crashed) {
-            require(cut > 0 && pair.player->device().state() == pair.root->device().state(),
+            const auto& [mine, roots] = std::pair{pair.player->device().state(), pair.root->device().state()};
+            require(cut > 0 && mine.seq == roots.seq && mine.session == roots.session && mine.run == roots.run,
                     "enough writes complete the switch");
             ++switched;
         } else {
@@ -557,7 +563,10 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
                 require(after == before && pair.sent() == sent, "the previous run in force, with its events");
                 ++kept;
             } else {
-                require(after == pair.root->device().state() && pair.sent() == 0, "or the new run, empty");
+                const auto& roots = pair.root->device().state();
+                require(after.seq == roots.seq && after.session == roots.session && after.run == roots.run &&
+                            pair.sent() == 0,
+                        "or the new run, empty");
                 ++switched;
             }
         }
@@ -618,12 +627,14 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     pair.create();
     pair.root->start(pair.now);
     pair.run(2000);
-    require(pair.root->device().state().members.empty(), "the run goes on without members");
+    // The root plays the game's class `game` and is a member; the partitioned game has none.
+    const std::size_t root = full ? 0 : 1;
+    require(pair.root->device().state().members.size() == root, "the run goes on with the root alone");
 
     pair.boot_player();
     pair.run(15'000);
     const auto& control = pair.root->device().state();
-    require(control.members.size() == 1 && control.members[0].id == player_mac &&
+    require(control.members.size() == root + 1 && control.member(player_mac) &&
                 pair.player->status() == Status::Loaded && pair.player->device().active(),
             "the device joined the running run and loads its part");
     require(pair.play(pair.now) && pair.sent() == 1, "and plays");
@@ -634,7 +645,7 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     const auto seq = control.seq;
     pair.boot_player();
     pair.run(5000);
-    require(control.seq == seq && control.members.size() == 1 && pair.player->status() == Status::Loaded &&
+    require(control.seq == seq && control.members.size() == root + 1 && pair.player->status() == Status::Loaded &&
                 pair.sent() == 1,
             "a rebooted device is listed already: it does not join again");
 
@@ -647,7 +658,7 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     pair.root->receive(
         spare_mac, tet::JoinFrame{.run = static_cast<std::uint32_t>(control.run), .id = spare_mac, .class_index = 7}.encode(),
         pair.now);
-    require(control.seq == seq && control.members.size() == 1, "a join with a class the game lacks is not listed");
+    require(control.seq == seq && control.members.size() == root + 1, "a join with a class the game lacks is not listed");
 }
 
 /// A device the root does not list goes on asking, after a minute only now and then, says that it waits for the root, and

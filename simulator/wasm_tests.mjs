@@ -11,7 +11,7 @@ const {default: createModule} = await import(pathToFileURL(esmPath));
 const module = await createModule({wasmBinary: await readFile(join(dirname(modulePath), 'tet_simulator.wasm'))});
 const hex = await readFile(fileURLToPath(new URL('../test/fixtures/package-partial-golden.hex', import.meta.url)), 'utf8');
 const scenario = {seed:42,range:6,devices:[
-  {name:'Referee',className:'referee',x:0,y:0},
+  {name:'Referee',className:'game',x:0,y:0},
   {name:'Red',className:'player',x:1.5,y:0,values:{team:0}},
   {name:'Rose',className:'player',x:3,y:0,values:{team:0}},
   {name:'Blue',className:'player',x:4.5,y:0,values:{team:1}},
@@ -68,7 +68,7 @@ if (process.argv[3]) {
 }
 for (const patch of [{devices:[]}, {pollMs:-1}, {range:-1}, {loss:0.1}])
   assert.throws(()=>new module.TetSimulator(hex,JSON.stringify({...scenario,...patch})));
-// A device declares its class itself, so a second device of the root's singleton class is a valid scenario:
+// A device declares its class itself, so a second device of the game's own class is a valid scenario:
 // its own node takes no class, as a physical device would, instead of the scenario being rejected.
 {
   const sim = new module.TetSimulator(hex, JSON.stringify({...scenario, devices:[...scenario.devices, scenario.devices[0]]}));
@@ -76,7 +76,7 @@ for (const patch of [{devices:[]}, {pollMs:-1}, {range:-1}, {loss:0.1}])
     sim.advanceTo(3000);
     const extra = JSON.parse(sim.readFrame()).devices[4];
     assert.equal(extra.status, 'Unassigned');
-    assert.match(extra.problem, /singleton class referee must be played by the root/);
+    assert.match(extra.problem, /unknown class game/);
   } finally { sim.delete(); }
 }
 console.log('Real TET Wasm round trip, replay and validation passed' + (process.argv[3] ? '; native state/hardware/trace parity passed' : ''));

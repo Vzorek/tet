@@ -75,7 +75,7 @@ test("runtime packages need the root of their kind; legacy games always need a f
     publications: "full", // global fields; games/partial-publications is its partial-root port
     "owner-combat": "full",
     "scoped-setup": "full",
-    "partitioned-combat": "full", // legacy defineGame with scalar actions
+    "partitioned-combat": "full", // legacy definePartitionedGame with scalar actions
     "stress-games/survival": "full",
     "stress-games/territory": "full",
     "stress-games/quest": "full",
@@ -88,7 +88,7 @@ test("runtime packages need the root of their kind; legacy games always need a f
 
 test("requiredRoot follows the kind of device classes and is full for legacy games", () => {
   const operation = { name: "hit", predicate: 1, apply: [{ code: 1, kind: "subtract" as const, value: 1 }], reconcile: [] };
-  const classGame = (declared: "partial" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, singleton: false },
+  const classGame = (declared: "partial" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, root: false },
     fields: [], targets: [], predicates: [], operations: [operation] });
   const legacy = (operations: typeof operation[]) => ({ fields: [], targets: [], predicates: [], operations });
   assert.equal(requiredRoot([classGame("partial")]), "partial");

@@ -276,16 +276,6 @@ class PublicationTraffic final : public TrafficClass {
         return Value{.value = *value, .revision = stored->revision, .time = stored->time};
     }
 
-    /// The owner playing singleton class `class_id`: the first of that class joined.
-    std::optional<std::uint32_t> singleton(std::uint32_t class_id) const {
-        for (const auto& member : m_run.roster) {
-            if (member.class_id == class_id)
-                return member.owner;
-        }
-
-        return std::nullopt;
-    }
-
     /// A class's global fields as publications carry them.
     template <class Game> static std::vector<Field> globals(const Game& game) {
         std::vector<Field> out;
@@ -300,38 +290,6 @@ class PublicationTraffic final : public TrafficClass {
 
         return out;
     }
-
-    /// `observe.global` as publications answer it: each singleton's global values.
-    class Globals final : public Reads {
-      public:
-        explicit Globals(const PublicationTraffic& traffic) : m_traffic(traffic) {}
-
-        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
-            throw std::runtime_error("a global read reads no LVar");
-        }
-
-        std::uint32_t neighborhood(Observation, std::uint32_t, const NeighborQuery&) const override {
-            throw std::runtime_error("a global read reads no neighborhood value");
-        }
-
-        std::optional<std::uint64_t> global(std::uint32_t code) const override {
-            const auto value = find(code);
-            return value ? std::optional(value->value) : std::nullopt;
-        }
-
-        std::optional<std::uint32_t> heard(Observation kind, std::uint32_t code, const NeighborQuery&) const override {
-            const auto value = kind == Observation::Global ? find(code) : std::nullopt;
-            return value ? std::optional(value->time) : std::nullopt;
-        }
-
-      private:
-        const PublicationTraffic& m_traffic;
-
-        std::optional<Value> find(std::uint32_t code) const {
-            const auto who = m_traffic.singleton(code >> 16);
-            return who ? m_traffic.global(*who, code) : std::nullopt;
-        }
-    };
 
     /**
      * The environment field's value as far as this resident knows: its start value joined with every component heard.

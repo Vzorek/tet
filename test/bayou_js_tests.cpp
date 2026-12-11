@@ -156,16 +156,16 @@ constexpr std::uint32_t team_key = 0xdd0e9ae0, season_key = 0xf568ac3c;
 
 void scoped_setup(const Stored& package) {
     esp_partition_t flash(8 * 4096);
-    const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
-    const std::array external{bayou::SetupEntry{.key = 131074, .value = 3}};
+    const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}, bayou::SetupEntry{.key = season_key, .value = 77}};
+    const std::array external{bayou::SetupEntry{.key = 131075, .value = 3}};
     Game::State original;
     {
         const auto owned = package.load("player");
         auto& game = *owned;
         const bayou::SetupContext setup{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row};
         original = game.initial(setup, external);
-        require(game.value(original, 0) >= 1 && game.value(original, 0) <= 10 && game.value(original, 1) == 1 &&
-                game.value(original, 2) == 100);
+        require(game.value(original, 1) >= 1 && game.value(original, 1) <= 10 && game.value(original, 2) == 1 &&
+                game.value(original, 3) == 100);
         require(game.initial_targets(setup, external)[0] == 3);
         // The example's generic device adapter, bundled from TypeScript with its helper module.
         require(game.render(original, false, {}) == "blue [##########] 0" &&
@@ -176,21 +176,21 @@ void scoped_setup(const Stored& package) {
         require(game.recover(journal, replica, 100, 1, setup, external));
         submit(replica, 1, 1);
         submit(replica, 2, 2);
-        require(game.value(replica.view(), 3) == game.value(original, 0) && replica.stable_value(0) == 4);
+        require(game.value(replica.view(), 4) == game.value(original, 1) && replica.stable_value(0) == 4);
     }
 
-    const std::array different_row{bayou::SetupEntry{.key = team_key, .value = 0}};
+    const std::array different_row{bayou::SetupEntry{.key = team_key, .value = 0}, bayou::SetupEntry{.key = season_key, .value = 77}};
     const auto owned = package.load("player");
     auto& game = *owned;
     const bayou::SetupContext changed{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 999, .row = different_row};
-    require(game.value(game.initial(changed, external), 1) == 0);
+    require(game.value(game.initial(changed, external), 2) == 0);
     auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
     require(log.has_value());
     Journal journal(*log, epoch.epoch);
     Replica replica(epoch, 1, game.application(), game.targets(), {}, Journal::persist, &journal);
     require(game.recover(journal, replica, 100, 1));
-    require(game.value(replica.view(), 0) == game.value(original, 0) && game.value(replica.view(), 1) == 1 &&
-            game.value(replica.view(), 3) == game.value(original, 0));
+    require(game.value(replica.view(), 1) == game.value(original, 1) && game.value(replica.view(), 2) == 1 &&
+            game.value(replica.view(), 4) == game.value(original, 1));
     require(replica.stable_value(0) == 4);
 }
 
@@ -199,9 +199,9 @@ void root_with_loaded_classes(const Stored& package) {
     const bayou::LoadedGameLimits limits{.class_arena_bytes = Game::arena_bytes,
                                          .total_arena_bytes = 2 * Game::arena_bytes};
     const bayou::Epoch<2> other_epoch{.epoch = epoch.epoch, .members = {11, 33}, .authority = 0};
-    const std::array first_row{bayou::SetupEntry{.key = team_key, .value = 0}};
-    const std::array second_row{bayou::SetupEntry{.key = team_key, .value = 1}};
-    const std::array external{bayou::SetupEntry{.key = 131074, .value = 3}};
+    const std::array first_row{bayou::SetupEntry{.key = team_key, .value = 0}, bayou::SetupEntry{.key = season_key, .value = 77}};
+    const std::array second_row{bayou::SetupEntry{.key = team_key, .value = 1}, bayou::SetupEntry{.key = season_key, .value = 77}};
+    const std::array external{bayou::SetupEntry{.key = 131075, .value = 3}};
     const bayou::SetupContext first_setup{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = first_row};
     const bayou::SetupContext second_setup{.mac = {6, 5, 4, 3, 2, 1}, .run_seed = 42, .row = second_row};
     esp_partition_t first_flash(8 * 4096), second_flash(8 * 4096);
@@ -216,7 +216,7 @@ void root_with_loaded_classes(const Stored& package) {
         require(!player.has_renderer() && !player.input("award", player.initial(first_setup, external), {}));
         const auto first_initial = player.initial(first_setup, external);
         const auto second_initial = player.initial(second_setup, external);
-        require(player.value(first_initial, 1) == 0 && player.value(second_initial, 1) == 1);
+        require(player.value(first_initial, 2) == 0 && player.value(second_initial, 2) == 1);
         const std::array root_row{bayou::SetupEntry{.key = season_key, .value = 77}};
         require(loaded.at(2).value(loaded.at(2).initial({.mac = {}, .run_seed = 0, .row = root_row}), 0) == 77);
         require(player.initial(first_setup, external) == first_initial);
@@ -236,9 +236,9 @@ void root_with_loaded_classes(const Stored& package) {
         submit(second, 1, 1);
         submit(first, 1, 2);
         submit(second, 2, 2);
-        require(player.value(first.view(), 3) == 2 * player.value(first_initial, 0));
-        require(player.value(second.view(), 3) == player.value(second_initial, 0));
-        require(player.value(first.view(), 1) == 0 && player.value(second.view(), 1) == 1);
+        require(player.value(first.view(), 4) == 2 * player.value(first_initial, 1));
+        require(player.value(second.view(), 4) == player.value(second_initial, 1));
+        require(player.value(first.view(), 2) == 0 && player.value(second.view(), 2) == 1);
         require(first.stable_value(0) == 3 && second.stable_value(0) == 4);
         require(first.commit(3) == bayou::Result::Applied);
         require(second.commit(3) == bayou::Result::Applied);
@@ -250,7 +250,7 @@ void root_with_loaded_classes(const Stored& package) {
         require(second_journal.checkpoint(second) == bayou::WriteResult::Accepted);
 
         // A bad third owner's setup must not poison either loaded class or history.
-        const std::array invalid_row{bayou::SetupEntry{.key = team_key, .value = 2}};
+        const std::array invalid_row{bayou::SetupEntry{.key = team_key, .value = 2}, bayou::SetupEntry{.key = season_key, .value = 77}};
         bool failed = false;
         try {
             player.initial({.mac = {}, .run_seed = 0, .row = invalid_row}, external);
@@ -278,8 +278,8 @@ void root_with_loaded_classes(const Stored& package) {
     require(first.stable_value(0) == 3 && second.stable_value(0) == 4);
     submit(second, 1, 4);
     submit(first, 1, 4);
-    require(player.value(second.view(), 3) == player.value(second_final, 3) + player.value(second_final, 0));
-    require(player.value(first.view(), 3) == player.value(first_final, 3) + player.value(first_final, 0));
+    require(player.value(second.view(), 4) == player.value(second_final, 4) + player.value(second_final, 1));
+    require(player.value(first.view(), 4) == player.value(first_final, 4) + player.value(first_final, 1));
 
     bool rejected = false;
     try {

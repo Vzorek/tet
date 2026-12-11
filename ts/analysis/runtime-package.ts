@@ -59,7 +59,8 @@ export interface RuntimePackage {
   environment: readonly EnvironmentInitializer[];
   classes: readonly {
     name: string;
-    singleton: boolean;
+    /** The game itself, which the root plays. */
+    root: boolean;
     ownerScoped: boolean;
     /** Stable keys, each present in `keys`. */
     requiredKeys: readonly number[];
@@ -184,7 +185,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   for (const device of game.classes) {
     out.string(device.name, 2, "class name");
     const listens = device.listens ?? [];
-    out.integer(Number(device.singleton) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2 |
+    out.integer(Number(device.root) | Number(device.ownerScoped) << 1 | Number(!!device.guest) << 2 |
       Number(!!device.advertise) << 3 | Number(listens.length > 0) << 4 | Number(!!device.responds) << 5 |
       Number(device.provisions !== undefined) << 6, 1, "class flags");
     if (device.guest) {

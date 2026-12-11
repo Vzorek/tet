@@ -15,7 +15,7 @@ const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer
 
 /** The partial golden game with its `definePackage` call replaced by `definition`. */
 function game(definition: string): string {
-  return partialGoldenSource.replace("export default definePackage({ classes: [referee, player] });", definition);
+  return partialGoldenSource.replace("export default definePackage({ classes: [player] });", definition);
 }
 
 async function build(source: string) {
@@ -67,24 +67,25 @@ test("by default a class that reads its own neighborhood values advertises every
   assert.deepEqual([errors, warnings.filter(item => !item.startsWith("1015 "))], [[], []]);
   assert.deepEqual(warnings.filter(item => item.startsWith("1015 ")).map(item => item.split(" (")[0]),
     ['1015 Timeline event "bonus" may be pushed an unbounded number of times in one run']);
-  // Classes in name order: player 0, referee 1. Only the player reads a neighborhood value, a player's carrying.
+  // Classes in name order: player 0, the game 1. Only the player reads a neighborhood value, a player's carrying.
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
-  assert.deepEqual(neighborhoodOf(bytes!, "referee"), { advertise: undefined, listens: [] });
+  assert.deepEqual(neighborhoodOf(bytes!, "game"), { advertise: undefined, listens: [] });
   assert.deepEqual([...bytes!.subarray(-7)], [0, 0, 8, 0, 0, 0, 0],
     "no device types, the runtime's defaults; no publications; a run is expected to last 8 hours; no invariants");
 });
 
 test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
-  const { errors, warnings, bytes } = await build(game(`export default definePackage({ classes: [referee, player],
+  const { errors, warnings, bytes } = await build(game(`export const scout = deviceClass({ name: "scout" });
+export default definePackage({ classes: [player, scout],
   neighborhood: { advertiseEvery: 10_000, pairs: [
     { listener: player, neighbor: player, advertiseEvery: 2000, leaveAfter: 5000 },
-    { listener: referee, neighbor: player },
+    { listener: scout, neighbor: player },
   ], distance: { generic: { touch: -45, near: -65 }, badge: { touch: -40, near: -60 } } } });`));
   assert.deepEqual(errors, []);
   const pairs = warnings.filter(item => !item.startsWith("1015 "));
   assert.equal(pairs.length, 2, pairs.join("\n"));
-  assert.match(pairs[0]!, /^1014 The neighborhood pair referee hearing player has no effect/);
+  assert.match(pairs[0]!, /^1014 The neighborhood pair scout hearing player has no effect/);
   assert.match(pairs[1]!, /^1014 player takes a player to have left after 5000 ms, under three of its 2000 ms/);
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 5000 }] });
@@ -97,7 +98,7 @@ test("timing per pair, distance per device type, and warnings for doubtful timin
 });
 
 test("table budgets per device type: the build prints what they hold and refuses one that holds nothing", async () => {
-  const { errors, bytes, layouts } = await build(game(`export default definePackage({ classes: [referee, player],
+  const { errors, bytes, layouts } = await build(game(`export default definePackage({ classes: [player],
   deviceTypes: { generic: { neighborhoodBytes: 4096 } } });`));
   assert.deepEqual(errors, []);
   // A player's entry is 26 B and its one-byte beacon: 151 in 4 KiB, 303 in the default 8 KiB.
@@ -106,14 +107,14 @@ test("table budgets per device type: the build prints what they hold and refuses
   assert.match(layouts, /^device type generic \(4096 B neighbors, 2048 B transactions\): player 151 neighbors \(1 B beacons\)$/m);
   assert.match(layouts, /^other device types \(8192 B neighbors, 2048 B transactions\): player 303 neighbors \(1 B beacons\)$/m);
   const refused = async (deviceTypes: string) => (await build(game(
-    `export default definePackage({ classes: [referee, player], deviceTypes: ${deviceTypes} });`))).errors.join("\n");
+    `export default definePackage({ classes: [player], deviceTypes: ${deviceTypes} });`))).errors.join("\n");
   assert.match(await refused("{ generic: { neighborhoodBytes: 20 } }"), /player's neighbor table on device type generic holds no neighbor in 20 B/);
   assert.match(await refused("{ generic: { neighborhoodBytes: 70000 } }"), /neighborhoodBytes must be a literal integer from 1 through 65535/);
 });
 
 test("the neighborhood option is checked", async () => {
   const refused = async (neighborhood: string) =>
-    (await build(game(`export default definePackage({ classes: [referee, player], neighborhood: ${neighborhood} });`))).errors.join("\n");
+    (await build(game(`export default definePackage({ classes: [player], neighborhood: ${neighborhood} });`))).errors.join("\n");
   assert.match(await refused("{ advertiseEvery: 500 }"), /advertiseEvery must be at least 1000 ms/);
   assert.match(await refused("{ leaveAfter: 0 }"), /leaveAfter must be more than 0 ms/);
   assert.match(await refused("{ pairs: [{ listener: player, neighbor: player }, { listener: player, neighbor: player }] }"),
@@ -124,11 +125,11 @@ test("the neighborhood option is checked", async () => {
 });
 
 test("a game declares how many hours a run lasts, which a full root checks its journal against", async () => {
-  const { errors, bytes } = await build(game("export default definePackage({ classes: [referee, player], expectedHours: 12 });"));
+  const { errors, bytes } = await build(game("export default definePackage({ classes: [player], expectedHours: 12 });"));
   assert.deepEqual(errors, []);
   assert.equal(bytes!.at(-5), 12, "the package's last byte before its invariants");
   const refused = async (hours: string) => (await build(game(
-    `export default definePackage({ classes: [referee, player], expectedHours: ${hours} });`))).errors.join("\n");
+    `export default definePackage({ classes: [player], expectedHours: ${hours} });`))).errors.join("\n");
   for (const hours of ["0", "256", "1.5"]) {
     assert.match(await refused(hours), /Package expectedHours must be a whole number of hours from 1 to 255/, hours);
   }

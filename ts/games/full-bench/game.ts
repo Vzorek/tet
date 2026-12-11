@@ -1,23 +1,21 @@
 import {
-  defineGameParams, definePackage, deviceClass, run, runtime, seconds, transaction, Bounded, Sum, number,
+  definePackage, deviceClass, run, runtime, seconds, transaction, Bounded, Sum, number, defineGame,
 } from "../authoring.js";
 
 // The four-board run's game (devices/full_bench_test.py): what a game with a full root in the default mode does, with
 // the bench console's two buttons. All share the boss's hit points and a pot; a panel also pays a stall, the other class,
 // so that there are two to link. Each board's light button goes to its next event, its tap makes that event.
-const game = defineGameParams({
-  hit: runtime.number({ min: 1, max: 1000 }, 100),
-  hurt: runtime.number({ min: 0, max: 1000 }, 500),
-});
-
-// The root's: its tap brings a killed boss back.
-export const desk = deviceClass({
-  name: "desk",
-  singleton: true,
+export const game = defineGame({
+  params: {
+    hit: runtime.number({ min: 1, max: 1000 }, 100),
+    hurt: runtime.number({ min: 0, max: 1000 }, 500),
+  },
   state: { global: { hp: Bounded({ min: 0, max: 1000 }, 1000), pot: Sum(0) } },
 });
-const { hp, pot } = desk.state.global;
-desk.on("revive", hp.add(1000)).precondition(hp.atMost(0), []);
+
+const { hp } = game.state.global;
+// The organizer brings a killed boss back.
+game.on("revive", hp.add(1000)).precondition(hp.atMost(0), []);
 
 export const stall = deviceClass({
   name: "stall",
@@ -61,10 +59,10 @@ panel.onLeave(stall.far, panel.state.local.left.add(1));
 
 export default definePackage({
   root: "full",
-  classes: [desk, panel, stall],
+  classes: [panel, stall],
   neighborhood: { advertiseEvery: seconds(1), leaveAfter: seconds(10) },
   adapters: {
-    desk: { "s3-root": "./desk-console.ts" },
+    game: { "s3-root": "./game-console.ts" },
     panel: { semaphore: "./panel-console.ts" },
     stall: { semaphore: "./stall-console.ts" },
   },

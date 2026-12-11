@@ -218,7 +218,7 @@ def run():
         check(f'{board.name} prints TET READY after a wipe',
               any(line.startswith('TET READY') for line in boot_lines(board, since)))
     command(root, 'root 1')
-    command(root, 'class referee')
+    command(root, 'class game')
     bench.restart(root)
     for board in panels:
         command(board, 'root 0')

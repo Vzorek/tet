@@ -18,9 +18,9 @@ test("the routing game builds for a full root in the default mode, with truck gu
     const result = await buildGame(project, out, { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
-    // Classes by name: factory, organizer, sink, source, truck. Only routers and the root have adapters.
+    // Classes by name: factory, sink, source, truck, then the game. Only routers and the root have adapters.
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-factory-generic.js",
-      "adapter-factory-rg_box.js", "adapter-organizer-generic.js", "adapter-sink-generic.js", "adapter-sink-rg_box.js",
+      "adapter-factory-rg_box.js", "adapter-game-generic.js", "adapter-sink-generic.js", "adapter-sink-rg_box.js",
       "adapter-source-generic.js", "adapter-source-rg_box.js", "class-1.js", "class-2.js", "class-3.js", "class-4.js",
       "class-5.js", "package.bin"]);
     // No arm of the truck's visits is shadowed by the arms before it.
@@ -39,9 +39,9 @@ test("the routing game builds for a full root in the default mode, with truck gu
 
     // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
     // tests the bit of the truck's last router in the host's links.
-    const source = await readFile(join(out, "class-4.js"), "utf8");
+    const source = await readFile(join(out, "class-3.js"), "utf8");
     assert.match(source, /n\.set\(\d+, n\.eventTime\(\)\); n\.add\(\d+, n\.read\(\d+\)\);/);
-    const truck = await readFile(join(out, "class-5.js"), "utf8");
+    const truck = await readFile(join(out, "class-4.js"), "utf8");
     assert.match(truck, /!bit\(n\.read\(\d+, 2, 0\), n\.capture\(\d+, 0\)\)/);
     // The truck's visit is its one `enter` at each router class, an arm of its guards and match an event, tried in
     // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo leg moves as much as
@@ -128,7 +128,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.equal(JSON.parse(a.render(false)).popup, undefined);
 
     // Running, the bar counts down to the rules' own due time of `finish`, which a restart keeps; nothing finishes by
-    // hand, the rules schedule it. The completed runs are the class's GCounter.
+    // hand, the rules schedule it. The completed runs are the class's Sum.
     a.values.set(a.tables.state.busy[0], 1);
     a.values.set(a.tables.state.finish__due[0], 2500);
     a.clock.now = 500;

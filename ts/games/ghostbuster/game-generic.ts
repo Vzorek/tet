@@ -1,8 +1,8 @@
 import { defineAdapter } from "../authoring.js";
-import type { organizer } from "./game.js";
+import type { game } from "./game.js";
 
 // Device type "generic", for the root: nothing to press; it shows how far the players are.
-defineAdapter<typeof organizer>(game => ({
+defineAdapter<typeof game>(game => ({
   on: {},
   render(paused) {
     if (paused) return "paused";

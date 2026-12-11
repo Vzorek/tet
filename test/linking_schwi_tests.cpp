@@ -49,7 +49,7 @@ struct Resident {
     std::unique_ptr<tet::test::Node> node;
 
     explicit Resident(std::size_t i)
-        : index(i), class_name(i == Root ? "boss" : i == Own ? "altar" : ""), skew(1000 + 333'333 * i), random(i),
+        : index(i), class_name(i == Root ? "game" : i == Own ? "altar" : ""), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this, lost = std::mt19937(static_cast<unsigned>(i))](Packet packet) mutable {

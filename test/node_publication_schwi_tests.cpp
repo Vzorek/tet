@@ -106,7 +106,7 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
-/// Resident 0 is the root and is given the singleton class. Residents hear each other within 6 m.
+/// Resident 0 is the root and plays the game. Residents hear each other within 6 m.
 class Field {
   public:
     std::chrono::milliseconds now{0};
@@ -121,7 +121,7 @@ class Field {
                 const auto plays = std::ranges::find(players, index) != players.end();
                 const auto i = index++;
                 return State{.resident = std::make_unique<Resident>(i, full, m_directory,
-                                                                    i == 0 ? "root" : plays ? "player" : "")};
+                                                                    i == 0 ? "game" : plays ? "player" : "")};
             },
             schwi::on<Act>([this](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);

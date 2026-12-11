@@ -90,9 +90,8 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * (docs/full-root.md). A device sends every
  * record but a `P` to the root through a `RecordUplink` in place of the outbox, which is also its journal's reclaiming
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
- * (`bayou::PublicationTraffic`) carry the root's committed global values of each device and of its own class, keyed by
- * each member's place in the register plus two: a device reads the singleton's with `observe.global`. Every device
- * relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the run is
+ * (`bayou::PublicationTraffic`) carry the root's committed global values of each device, keyed by its place in the
+ * register plus two. Every device relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the run is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
  * record arrives, and a device applies one only while it knows the run is paused at the pause the correction names
  * (docs/full-root.md). The root checks the package's game invariants over every
@@ -641,8 +640,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// Records admitted, root events, devices in the views and shared writes counted then.
     std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::uint32_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
-    /// Global values as a device heard them published: the singletons' for `observe.global`.
-    bayou::PublicationTraffic::Globals m_singletons{m_publications};
     std::size_t m_members = 0;                ///< Members of the register joined to the publications.
     std::uint32_t m_run = 0;
     std::vector<Airtime::Source*> m_attached;
@@ -892,7 +889,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_records.open(run, m_resident.mac, m_device.journal(), m_resident.random());
         m_device.journal().use(&m_records);
         m_local->uploads = &m_records;
-        m_local->interactions().published = &m_singletons;
     }
 
     /// The root's views of every device, each device's class loaded at its first member; members join them now.

@@ -57,7 +57,7 @@ struct OwnerSessionConfig {
      * time `now`; empty while run control does not yet cover `created`. Unset: nothing is skipped.
      */
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
-    /// The device's own history: the global values it heard published, which its events' global reads record.
+    /// The device's own history: what its events' reads of other devices record; null reads none.
     const Reads* heard = nullptr;
 };
 

@@ -44,7 +44,7 @@ It may read:
 
 - **`game.state.<field>.get()`**: the class's own state. A list has `size()`, `at(<index>)`, `last()`, `has(<value>)`.
 - **`game.params.<name>.get()`**: its params.
-- **`game.global.<name>.get()`**: a shared value. **`game.environment.<name>.get()`**: an environment `Flag` or `GCounter`.
+- **`game.global.<name>.get()`**: a [value of the game](state.md#values-of-the-game); a `Flag` is 1 once raised.
 - **`game.time.get()`**: how long the game has run, in ms.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.
 
@@ -77,8 +77,6 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 What a button or sensor says at the moment, such as "held down". Declare it in the class:
 
 ```ts
-export const base = deviceClass({ name: "base", singleton: true });
-
 export const pack = deviceClass({
   name: "pack",
   physical: { trigger: physical.Flag() },
@@ -127,8 +125,8 @@ It names the parts it needs:
 
 - **`api.send.<message>({ ... })`**: a request, or on the root a timeline event.
 - **`api.timers.<timer>.start(<ms>)`**, **`.cancel()`**
-- **`api.add.<value>(<n>)`**, **`subtract`**, **`max`**, **`min`**, **`set`**, **`raise`**: change a [shared](state.md#shared-values) or [environment](state.md#environment-values) value. For a `KeyedCounter`, the key comes first.
-- **`api.read.<value>()`**: an environment value, on the root.
+- **`api.add.<value>(<n>)`**, **`subtract`**, **`max`**, **`min`**, **`set`**, **`raise`**: change a [value of the game](state.md#values-of-the-game). For a `KeyedCounter`, the key comes first.
+- **`api.read.<value>()`**: a value of the game, on the root, with a partial root.
 - **`api.time`**, **`api.self`**: the game's time in ms, the device's id. A request and a transaction have no time.
 
 ### What it may do

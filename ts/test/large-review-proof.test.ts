@@ -105,7 +105,7 @@ new BayouReplica(
 
 test("stable action resolution cannot borrow a value from a type assertion", async () => {
   const result = await project(`
-import { deviceClass, type StableAction, Flag } from ${JSON.stringify(authoring)};
+import { defineGame, deviceClass, type StableAction, Flag } from ${JSON.stringify(authoring)};
 const device = deviceClass({ name: "device", state: { local: { unlocked: Flag() } } });
 const expected = { action: device.state.local.unlocked.raise() };
 const empty = {};
@@ -179,7 +179,7 @@ test("the build requires the actual framework game factory", async () => {
 import * as authoring from ${JSON.stringify(authoring)};
 declare function opaqueFactory(): typeof authoring;
 const counterfeit = opaqueFactory();
-export default counterfeit.defineGame({
+export default counterfeit.definePartitionedGame({
   fields: {},
   targets: { unlocked: "flag" },
   predicates: {},

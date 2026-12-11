@@ -1,7 +1,7 @@
 # Device class stress games
 
-Each project exports a singleton root, a player and a station. The root owns the
-milestones in the environmental state. Player and station events have their own mutable
+Each project exports a game, a player and a station. The milestones are
+values of the game. Player and station events have their own mutable
 state and owner link. The setup bundles supply one root setting and a team or
 location identifier for the two other classes. All bundle values may be set to
 `1` for the supplied workloads. The player and station also draw their own
@@ -37,7 +37,7 @@ survivor who should be prevented from exploring during the root storm would need
 a cross-owner predicate (the compiler rejects the following rule):
 
 ```ts
-player.on("exploreDuringAlert", explorationFinds).precondition(root.state.stormLevel.atLeast(25), explorationFinds);
+player.on("exploreDuringAlert", explorationFinds).precondition(game.state.local.stormLevel.atLeast(25), explorationFinds);
 ```
 
 Which revision of the root weather belongs in the player's local admission and
@@ -51,7 +51,7 @@ the following predicate expression has no public combinator and lowering
 rejects the JavaScript logical expression:
 
 ```ts
-station.state.ore.atLeast(recipe.recipeOre) && station.state.energy.atLeast(10)
+station.state.local.ore.atLeast(recipe.recipeOre) && station.state.local.energy.atLeast(10)
 ```
 
 Should secondary resources gate admission independently, and should
@@ -66,10 +66,10 @@ A permanent registration permits one flag raise or counter increment. The
 following atomic milestone combination is rejected by the compiler:
 
 ```ts
-station.on("completeRailShipment", sequence(root.state.shipmentsDelivered.add(1), root.state.railLinkOpen.raise()));
+station.on("completeRailShipment", sequence(game.state.global.shipmentsDelivered.add(1), game.state.global.railLinkOpen.raise()));
 ```
 
-A threshold on the environment count cannot drive a conditional flag raise in
+A threshold on a value of the game cannot drive a conditional flag raise in
 the public device class API. The root's `commissionRail` and `openSanctuary`
 milestones are explicit inputs. If those decisions should depend on completion
 counts, decide whether the evidence is the currently visible count or a
