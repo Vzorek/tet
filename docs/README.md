@@ -6,7 +6,16 @@ A *designer* writes a game, an *organizer* runs it, and *players* carry the devi
 
 ## Making a game
 
-- [tutorial.md](tutorial.md): make your first game in Studio and try it in the simulator
+The quickest way is to ask an AI agent. Give it this:
+
+```
+Set up the tooling of https://github.com/Vzorek/tet for making games on this computer.
+```
+
+Then tell it what game you want: who plays, where, for how long, and how one wins.
+
+- [tet.md](tet.md): the `tet` command, which you or the agent install: make, build and test games
+- [tutorial.md](tutorial.md): make your first game by hand in Studio
 - [rules.md](rules.md): say what happens and when: buttons, timers, conditions, devices near each other
 - [state.md](state.md): what devices remember and share, and who decides when they disagree
 - [cards.md](cards.md): use NFC cards
@@ -23,7 +32,6 @@ A *designer* writes a game, an *organizer* runs it, and *players* carry the devi
 
 Tools:
 
-- [tet.md](tet.md): the `tet` command: build, test and install games without Studio, also for AI agents
 - [console.md](console.md): debug a device with typed commands
 
 Devices:

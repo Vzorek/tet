@@ -1,74 +1,41 @@
 # Tet
 
-Outdoor games on small devices that talk by radio.
+Outdoor games on small devices that players carry: the devices notice who is near and keep the rules of the game. You say what game you want, an AI agent makes it, and you try it on your computer.
 
-A game is written in TypeScript, tried in a simulator, and played by people who carry the devices around. The [documentation](docs/README.md) says how; [start with a game](docs/tutorial.md).
+## Make a game
 
-## Building
+Give this to your AI agent, such as Claude Code or Codex:
 
-Needs Node.js 24 or newer, CMake and a C++20 compiler. From this folder, first what the rest is built with:
-
-```sh
-npm install --prefix ts
-npm run build --prefix ts
+```
+Set up the tooling of https://github.com/Vzorek/tet for making games on this computer.
 ```
 
-Then Studio, where games are made; this also needs [Emscripten](https://emscripten.org/):
+In a few minutes it is ready. Then ask for a game:
+
+> Make a game of tag for three children in a park. Whoever is "it" gets a point each second. After ten minutes, the fewest points win.
+
+> Make a game for two teams of five, an hour in a forest. There are four towers. A team takes a tower by standing at it, and holds it until the other team comes. Invent something for the slow runners.
+
+Say who plays, where, for how long, and how one wins. The agent asks about the rest, then opens the game in your browser, where simulated players play it. Say what to change. You need devices only to play outdoors.
+
+By hand, with [Node.js](https://nodejs.org) 24 or newer:
 
 ```sh
-npm install --prefix studio
-npm --prefix studio run build:wasm
-npm --prefix studio run build:deployment
-npm --prefix studio run dev
+npm install -g https://github.com/Vzorek/tet/releases/latest/download/tet.tgz
+tet init my-game
+tet studio my-game
 ```
 
-Or the tests:
+Then follow [your first game](docs/tutorial.md), or look into the [documentation](docs/README.md).
 
-```sh
-cmake -S test -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j3
-ctest --test-dir build --output-on-failure
-npm test --prefix ts
-```
+**If you are an AI agent** who is to set up Tet or make a game: follow [SETUP.md](SETUP.md) ([as plain text](https://raw.githubusercontent.com/Vzorek/tet/main/SETUP.md)). The rest of this page, and AGENTS.md, are for those who change Tet itself.
 
-More is in [development](docs/development.md): the folders, the tests, the firmware.
+## Play outdoors
 
-## The parts
+- **You have devices with Tet on them**: [run the game](docs/admin.md).
+- **You have [compatible boards](docs/devices.md#types)**: [put Tet on them](docs/devices.md) first.
+- **You have other hardware**: ask your agent to [port Tet](docs/porting.md) to it.
 
-- [`ts/`](ts): the game language and its compiler
-- [`include/`](include): the runtime
-- [`devices/`](devices/README.md): the firmwares
-- [`studio/`](studio/README.md): the editor, with a [`simulator/`](simulator/README.md)
-- [`tooling/`](tooling/README.md): the `tet` command
-- [`admin/`](admin/README.md): the organizer's page
+## Change Tet itself
 
-## Bricks
-
-Tet builds with components of [bricks](https://github.com/haberturdeur/bricks): Chronicler, Disnet, Events, MFRC522, mJaculus, Schwi and
-Utility. [`bricks.commit`](bricks.commit) says which commit of it. Everything fetches that
-commit by itself:
-
-- host builds and the simulator through CMake's FetchContent ([`cmake/bricks.cmake`](cmake/bricks.cmake));
-- firmwares through the component manager, each from its `main/idf_component.yml`;
-- Studio, which needs Schwi's browser sources, into `.bricks/`.
-
-To move to another commit, which must be pushed, run
-
-```sh
-scripts/bricks.py pin <commit>
-```
-
-and then `idf.py reconfigure` in each of `devices/`, which brings its lock up to date. The
-commit is then in `bricks.commit`, the manifests and the locks; the `bricks_commit` test fails
-when they differ. The namespaces (`bricks::tet`) and include
-paths (`<bricks/tet/...>`) are from when Tet lived in bricks.
-
-**With a checkout of bricks**, to try a change to a component before it is pushed, set
-
-```sh
-export BRICKS_DIR=~/bricks
-```
-
-before configuring a build. Host builds take it as `-DBRICKS_DIR=` too. It may be
-at any commit. A configured build directory keeps the one it was configured with, and a firmware's
-build rewrites its `dependencies.lock`, which is not to be committed then.
+[Development](docs/development.md) says how to build and test it.
