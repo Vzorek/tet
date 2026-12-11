@@ -35,14 +35,14 @@ struct Pins {
     /// In the order of `buttons`. To ground when pressed, with no resistor of their own.
     static constexpr std::array<gpio_num_t, 10> buttons{GPIO_NUM_47, GPIO_NUM_7,  GPIO_NUM_1,  GPIO_NUM_6, GPIO_NUM_5,
                                                         GPIO_NUM_8,  GPIO_NUM_14, GPIO_NUM_10, GPIO_NUM_4, GPIO_NUM_9};
-    static constexpr gpio_num_t display = GPIO_NUM_45; ///< 100 WS2812B, the 10×10.
+    static constexpr gpio_num_t display = GPIO_NUM_45; ///< 100 WS2812B, the 10×10: LED y * 10 + x (Display.cpp).
     static constexpr gpio_num_t status = GPIO_NUM_46;  ///< 5 WS2812C, above the 10×10.
     static constexpr gpio_num_t led_power = GPIO_NUM_0; ///< High: both strips have power.
 };
 
 /**
  * The board's buttons and its two LED strips, and the serial console. A press is the event of its button's name, as is
- * `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render shows a colour on each strip
+ * `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the LEDs of both strips
  * (`decode_screen`) and is printed as `TET OUTPUT <ms> <output>` when it changes. A hard error turns the status strip red
  * and the 10×10 dark, and prints `TET ERROR <Name>`. `blink` flashes both strips white for 5 s.
  */
@@ -120,7 +120,8 @@ class LogicHardware {
             return;
 
         m_error = error;
-        m_screen = Screen{._status = {._red = 255}, ._display = {}};
+        m_screen = Screen{};
+        m_screen._status.fill(Colour{._red = 255});
         printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
         fflush(stdout);
     }
@@ -172,10 +173,13 @@ class LogicHardware {
 
     void show(std::uint64_t now_ms) {
         constexpr Colour white{._red = 255, ._green = 255, ._blue = 255};
-        const bool lit = now_ms < m_blink_until_ms && now_ms / s_phase_ms % 2 == 0;
-        const auto screen = now_ms < m_blink_until_ms ? Screen{._status = lit ? white : Colour{},
-                                                                ._display = lit ? white : Colour{}}
-                                                      : m_screen;
+        auto screen = m_screen;
+
+        if (now_ms < m_blink_until_ms) {
+            const bool lit = now_ms / s_phase_ms % 2 == 0;
+            screen._status.fill(lit ? white : Colour{});
+            screen._display.fill(lit ? white : Colour{});
+        }
 
         if (screen == m_sent && now_ms < m_sent_ms + s_refresh_ms)
             return;

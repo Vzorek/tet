@@ -7,11 +7,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace bricks::tet::logic2 {
 
-/// A chain of WS2812 LEDs (colours in G, R, B order), all of them in one colour. Sent by the RMT, as
+/// A chain of WS2812 LEDs (colours in G, R, B order). Sent by the RMT, as
 /// devices/common/blink_leds.hpp sends the semaphore's.
 class Strip {
   public:
@@ -35,16 +36,16 @@ class Strip {
         ESP_ERROR_CHECK(rmt_enable(m_channel));
     }
 
-    /// Sends the colour to every LED, dimmed to at most `s_level` of 255.
-    void show(Colour colour) {
+    /// Sends each LED its colour, in wiring order, dimmed to at most `s_level` of 255. As many as the strip has.
+    void show(std::span<const Colour> colours) {
         // The last frame was sent long ago (at most 3 ms for 100 LEDs); the bytes are the driver's until then.
         if (rmt_tx_wait_all_done(m_channel, 10) != ESP_OK)
             return;
 
-        for (std::size_t i = 0; i < m_bytes.size(); i += 3) {
-            m_bytes[i] = dim(colour._green);
-            m_bytes[i + 1] = dim(colour._red);
-            m_bytes[i + 2] = dim(colour._blue);
+        for (std::size_t i = 0; i < colours.size() && 3 * i < m_bytes.size(); ++i) {
+            m_bytes[3 * i] = dim(colours[i]._green);
+            m_bytes[3 * i + 1] = dim(colours[i]._red);
+            m_bytes[3 * i + 2] = dim(colours[i]._blue);
         }
 
         const rmt_transmit_config_t config{};

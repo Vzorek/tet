@@ -41,7 +41,7 @@ RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two cros
 - **Root**: partial.
 - **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
 - **Readings**: each button by its name, 1 while it is held.
-- **Screen**: [a colour](screens.md#the-logic-board) on each strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red. When the organizer looks for it, both flash white.
+- **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red. When the organizer looks for it, both flash white.
 - **Console**: at the USB port of the USB-UART bridge.
 - **Pins**: those of version 2.0, in `devices/logic2/main/hardware.hpp`. Version 2.1 is taken to have the same; this is not checked.
 

@@ -75,16 +75,29 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 
 ### The Logic board
 
-A `logic2` shows one colour on each of its two LED strips. Return JSON with the colours as `#rrggbb`:
+A `logic2` has two LED strips. Draw on them with `devices/logic2/screen.js`, and return `show()`:
 
 ```
-render: paused => JSON.stringify({ status: paused ? "#000000" : "#00ff00", display: "#ff0000" })
+import { display, status, show } from "../../../devices/logic2/screen.js";
+
+const green = { r: 0, g: 255, b: 0 };
+
+render: paused => {
+  display.clear();
+  for (let x = 0; x < game.state.power.get() / 10; x++) display.set(x, 9, green);  // a bar that grows
+  status.set(0, paused ? { r: 255, g: 0, b: 0 } : { r: 0, g: 0, b: 0 });
+  return show();
+}
 ```
 
-- **`status`**: the 5 LEDs on top.
-- **`display`**: the 10×10.
+- **`display.set(x, y, { r, g, b })`**: an LED of the 10×10, column `x` from the left and row `y` from the top, 0 to 9. Values 0 to 255.
+- **`status.set(i, { r, g, b })`**: one of the 5 LEDs on top, `i` from the left, 0 to 4.
+- **`display.clear()`**, **`status.clear()`**: all dark.
+- **`show()`**: what `render` returns.
 
-A strip left out is dark. So are both for plain text. Anything else in the JSON, or a colour in another form, makes both dark. Single LEDs cannot be set.
+What is drawn stays until it is changed, also between renders.
+
+`show()` returns `{"status": ..., "display": ...}`, 6 hex digits (`rrggbb`) for each LED in the strip's wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. So are both for plain text, or for a text of another length.
 
 ## Readings
 

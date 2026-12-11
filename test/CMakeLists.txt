@@ -264,6 +264,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/referee-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/referee-console.ts ../ts/games/flag-race/player-logic2.ts
+            ../devices/logic2/screen.js ../devices/logic2/screen.d.ts
         VERBATIM)
     # A full root whose local effects are final (remoteReconciliation "never"), and the same game pausable.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
