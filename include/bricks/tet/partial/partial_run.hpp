@@ -268,11 +268,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
         }
 
-        // A request counts by the device it names: Flood relays it, so the sender need not be that resident.
+        // A request counts by the device it names: the mesh relays it, so the sender need not be that resident.
         if (bytes[0] != RequestFrame::tag)
             return;
 
-        // A duplicate from the device itself is sent again because its ack did not arrive: the root's Flood missed.
+        // A duplicate from the device itself is sent again because its ack did not arrive: the root's flood missed.
         // Another device's copy, carried here, is not.
         const auto duplicates = m_root->_duplicates;
         m_root->receive(bytes);
@@ -578,7 +578,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const std::unique_ptr<LocalPlay>& m_play;
     };
 
-    /// What a resident under a full root passes on, as one airtime source: frames it relays, by Flood, at most one per
+    /// What a resident under a full root passes on, as one airtime source: frames it relays, flooded, at most one per
     /// `relay_interval_ms` as through a `HistoryRouter`, and the publications, to neighbours only.
     class Passing final : public Airtime::Source {
       public:
@@ -864,7 +864,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_views)
             add(m_root->corrections(), Airtime::Priority::Corrections);
 
-        // Only a partial-root run reports what Flood failed to deliver, so the TTL adapts while one is loaded.
+        // Only a partial-root run reports what failed to arrive, so the TTL adapts while one is loaded.
         m_outbox.report(m_airtime.flood());
         m_records.report(m_airtime.flood());
         m_airtime.flood().adapt(true);

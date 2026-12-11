@@ -11,9 +11,8 @@
 
 namespace bricks::tet::bayou {
 
-/// One datagram: ESP-NOW v2's 1470-byte payload (`ESP_NOW_MAX_DATA_LEN_V2`) less disnet's `EspNow` header (source,
-/// target, sequence: 16) and `Flood` header (TTL, origin: 7), `Flood<EspNow>::max_payload_size` on the firmware. Every
-/// tet frame fits it (docs/radio.md).
+/// One datagram: the payload of disnet's mesh on every link (`disnet::mesh::payload_bytes`), ESP-NOW v2's 1470-byte
+/// frame less the mesh's header with a target (23). Every tet frame fits it (docs/radio.md).
 inline constexpr std::size_t max_datagram_bytes = 1447;
 
 /// Every tet frame fits one datagram; transports with more framing overhead can supply a smaller DatagramBytes to the

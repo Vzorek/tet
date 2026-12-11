@@ -22,11 +22,8 @@ namespace bricks::tet::simulator {
 namespace {
 using namespace std::chrono_literals;
 using Node = tet::test::Node;
-using Router = tet::test::Router;
-using Transport = tet::test::SchwiTransport;
-using Address = tet::test::SchwiAddress;
-using Packet = tet::test::Packet;
 using schwi::detail::append_json_string;
+using tet::test::MeshNetwork;
 
 std::string quote(const std::string& text) {
     std::string out;
@@ -106,7 +103,7 @@ std::optional<std::int8_t> dbm(double rssi) {
 struct Resident {
     /// What is lost when the device is switched off; its flash stays.
     struct Powered {
-        Router router;
+        std::unique_ptr<MeshNetwork> network;
         std::unique_ptr<Node> node;
     };
 
@@ -120,13 +117,14 @@ struct Resident {
     // As on a device: a 576 KiB journal (docs/storage.md).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
-    Transport transport;
     std::unique_ptr<Powered> powered;
+    std::function<std::uint64_t(std::size_t)> mac_of; ///< A device's MAC by its index.
+    std::optional<schwi::Context> context;            ///< Of the event being handled.
     std::size_t frames = 0;
 
     Resident(DeviceConfig device, std::size_t index, std::uint32_t seed, std::filesystem::path archive)
-        : config(std::move(device)), index(index), archive(std::move(archive)), random((std::uint64_t{seed} << 32) + index),
-          transport(Address{static_cast<std::uint8_t>(index + 1)}) {}
+        : config(std::move(device)), index(index), archive(std::move(archive)),
+          random((std::uint64_t{seed} << 32) + index) {}
 
     Node* node() const {
         return powered ? powered->node.get() : nullptr;
@@ -138,7 +136,8 @@ struct Resident {
     }
 
     /// `mac_of` gives a device's MAC by its index.
-    void switch_on(std::function<std::uint64_t(std::size_t)> mac_of) {
+    void switch_on(std::function<std::uint64_t(std::size_t)> macs) {
+        mac_of = std::move(macs);
         booted = now;
         Node::RootServices services;
 
@@ -148,40 +147,38 @@ struct Resident {
                                                     .total_arena_bytes = (PackageIndex::max_classes + 1) *
                                                                          bayou::SessionGame::arena_bytes});
 
-        powered.reset(new Powered{.router = Router(transport, Router::Config{.ttl = tet::fixed_flood_ttl}), .node = {}});
+        powered.reset(
+            new Powered{.network = std::make_unique<MeshNetwork>(config.mac, [this] { return local(); }), .node = {}});
         powered->node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, config.mac,
-            config.device_type, config.class_name, Router::max_payload_size, index == 0,
-            [this] { return random(); }, RootType::Full, std::move(services));
+            config.device_type, config.class_name, MeshNetwork::payload_bytes, index == 0, [this] { return random(); },
+            RootType::Full, std::move(services));
         auto& node = *powered->node;
 
         node.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             ++frames;
-            powered->router.send(packet({payload.begin(), payload.end()}),
-                                 options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl);
-            return bricks::disnet::mesh::SendResult::Queued;
+            return powered->network->send(options, payload);
         };
-        transport.register_callback([this](Packet received) {
-            if (powered)
-                powered->router.handle_packet(std::move(received));
-        });
-        powered->router.register_callback([this, mac_of = std::move(mac_of)](Packet received) {
-            if (received.source.value > 0)
-                powered->node->receive(mac_of(received.source.value - 1), received.payload, local(), received.rssi);
-        });
+        node.writable = [this] { return powered->network->writable(); };
+
+        if (context)
+            powered->network->bind(*context);
+
+        powered->network->receive = [this](const bricks::disnet::mesh::Received& message) {
+            powered->node->receive(message);
+        };
     }
 
     void switch_off() {
         powered.reset();
     }
 
-    static Packet packet(const std::vector<std::uint8_t>& bytes) {
-        return {.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes};
-    }
-
     void bind(schwi::Context& context) {
         now = std::chrono::duration_cast<std::chrono::milliseconds>(context.now().time_since_epoch()).count();
-        transport.bind(context);
+        this->context.emplace(context);
+
+        if (powered)
+            powered->network->bind(context);
     }
 };
 
@@ -297,7 +294,8 @@ struct Engine::Impl {
                         state.resident->bind(ctx);
 
                         if (state.resident->powered)
-                            state.resident->transport.handle_radio_receive(packet.payload, dbm(packet.rssi));
+                            state.resident->powered->network->heard(state.resident->mac_of(packet.source.value),
+                                                                    packet.payload, dbm(packet.rssi));
                     })),
             schwi::on<schwi::ObjectiveReached>(
                 std::function<void(schwi::Context&, State&, const schwi::ObjectiveReached&)>(

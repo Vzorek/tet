@@ -848,7 +848,7 @@ class FullRun final : public Run {
     /**
      * Both ends of the uplink (docs/radio.md): a resident sends its own operations through it, and the root
      * acknowledges what each owner's history holds. Duplicates on the root and retries on a resident are failed
-     * deliveries for the resident's Flood TTL, which adapts for the run.
+     * deliveries for the resident's flood TTL, which adapts for the run.
      */
     void open_uplink(std::uint32_t run) {
         if (m_resident.is_root) {

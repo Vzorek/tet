@@ -43,7 +43,7 @@ class Airtime {
   public:
     /// Fixed priorities, highest first, as in docs/radio.md.
     enum class Priority : std::uint8_t {
-        Command = 1,      ///< The root's register push, by Flood: a start, a pause, a run, a timeline event.
+        Command = 1,      ///< The root's register push, flooded: a start, a pause, a run, a timeline event.
         Ack = 2,          ///< The root's acknowledgements of uplink events.
         Register = 3,     ///< Run control passed on between neighbours.
         Shared = 4,       ///< Shared values, before the events that changed them (`shared::Gossip`).
@@ -56,7 +56,7 @@ class Airtime {
 
     using Config = AirtimeConfig;
 
-    /// A frame a source wrote into the output: its size, and whether it goes to neighbours only instead of by Flood.
+    /// A frame a source wrote into the output: its size, and whether it goes to neighbours only instead of flooded.
     struct Frame {
         std::size_t bytes = 0;
         bool nearby = true;
@@ -186,7 +186,7 @@ class Airtime {
         return std::max<std::size_t>(1, (bytes + m_config.token_bytes - 1) / m_config.token_bytes);
     }
 
-    /// The TTL of frames sent by Flood.
+    /// The TTL of flooded frames and those toward the root.
     FloodTtl& flood() {
         return m_flood;
     }

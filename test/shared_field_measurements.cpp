@@ -7,7 +7,7 @@
 // One run a process, as ns-3 allows no more. Each phase prints one line.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
-#include "bricks/tet/radio/flood_adapter.hpp"
+#include "support/flood_sender.hpp"
 #include "support/schwi_common.hpp"
 
 #include "bricks/schwi/ns3_radio.hpp"

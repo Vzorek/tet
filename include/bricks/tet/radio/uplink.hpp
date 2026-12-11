@@ -17,13 +17,13 @@ namespace bricks::tet {
  * either game type.
  *
  * Events are numbered from 1 per run and owner; the root acknowledges cumulatively, the highest sequence it holds.
- * Stop-and-wait: a `0xc1` frame holds the oldest unacknowledged event and as many following as fit, sent by Flood. It
- * is sent at once when there is something new, then again after 1 s, doubling to 8 s, until the root acknowledges or
- * the run changes; there is no giving up within a run. A frame sent again because the last one's timer ran out is a
- * failed delivery, reported to the resident's Flood TTL. While the root is out of reach (`stream`), frames go out every
- * second and each continues after the last event sent, back to the oldest after the newest, so a resident passing by
- * collects the whole backlog. In a game with shared values it gives way to them (`give_way`). What an event is and what an acknowledgment marks are the game type's (`Events`). See
- * docs/radio.md.
+ * Stop-and-wait: a `0xc1` frame holds the oldest unacknowledged event and as many following as fit, sent toward the
+ * root. It is sent at once when there is something new, then again after 1 s, doubling to 8 s, until the root
+ * acknowledges or the run changes; there is no giving up within a run. A frame sent again because the last one's timer
+ * ran out is a failed delivery, reported to the resident's flood TTL. While the root is out of reach (`stream`), frames
+ * go out every second and each continues after the last event sent, back to the oldest after the newest, so a resident
+ * passing by collects the whole backlog. In a game with shared values it gives way to them (`give_way`). What an event
+ * is and what an acknowledgment marks are the game type's (`Events`). See docs/radio.md.
  */
 class Uplink final : public Airtime::Source {
   public:

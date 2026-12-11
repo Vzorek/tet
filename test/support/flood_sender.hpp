@@ -9,8 +9,8 @@
 namespace bricks::tet {
 
 /**
- * @brief Sends `Node`'s frames by a bricks `Flood` router: a neighbourhood frame with TTL 1, any other with its TTL.
- * The router has no queue, so every frame is queued at once.
+ * @brief Sends `Node`'s frames by a bricks `Flood` router, for the measurements that still compare with it: a
+ * neighbourhood frame with TTL 1, any other with its TTL. The router has no queue, so every frame is queued at once.
  */
 template <class Router>
 std::function<disnet::mesh::SendResult(const disnet::mesh::SendOptions&, std::span<const std::uint8_t>)>

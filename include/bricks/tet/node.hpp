@@ -959,16 +959,16 @@ class Node {
         return m_airtime;
     }
 
-    /// The same, to configure its Flood TTL (`Airtime::flood`).
+    /// The same, to configure its flood TTL (`Airtime::flood`).
     Airtime& airtime() {
         return m_airtime;
     }
 
   private:
     /**
-     * A device's join, by Flood while it is joining and the register does not list it: `quick_tries` times every
+     * A device's join, toward the root while it is joining and the register does not list it: `quick_tries` times every
      * `period_ms`, then every `slow_ms` and up to `slow_spread_ms` more, so that a hundred devices without a root do
-     * not fill the air. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
+     * not fill the air. Each join sent again is a failed delivery for the flood TTL, which adapts while the device
      * joins, as an uplink's retries are. A device without a class says by the same frame that it waits for one, ever
      * less often, as nothing answers that until the organizer links it.
      */
@@ -1780,7 +1780,7 @@ class Node {
      * it routes for the others, in a partial-root session it plays nothing.
      */
     void open_run(const Register& control, const Session& session, const Setup& setup, const PackageIndex* index) {
-        // The old run goes first: it detaches its sources and resets the Flood TTL, which the new one then sets.
+        // The old run goes first: it detaches its sources and resets the flood TTL, which the new one then sets.
         unload();
         RunResident resident{.mac = m_mac, .is_root = m_is_root, .device_type = m_device_type, .random = m_random};
         const auto partial =

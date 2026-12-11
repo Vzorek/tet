@@ -10,8 +10,8 @@ namespace bricks::tet {
 /// The least TTL of a flooded frame or one toward the root: 1 would reach the neighbours only.
 inline constexpr std::uint8_t min_flood_ttl = 2;
 
-/// The TTL of every frame sent by Flood while no run adapts it: the hops it travels. 3 keeps the reach it had when Flood's
-/// TTL counted repeats and this was 2: in a crowd, the third rebroadcast makes up for frames lost to collisions
+/// The TTL of every flooded frame while no run adapts it: the hops it travels. 3 keeps the reach it had when the TTL
+/// counted repeats and this was 2: in a crowd, the third rebroadcast makes up for frames lost to collisions
 /// (linking_schwi_tests' relinked params arrive within 3 s only so).
 inline constexpr std::uint8_t fixed_flood_ttl = 3;
 
@@ -26,7 +26,8 @@ struct FloodTtlConfig {
 };
 
 /**
- * @brief The TTL a resident gives Flood: raised while deliveries keep failing, lowered now and then to try less.
+ * @brief The TTL a resident gives flooded frames and those toward the root: raised while deliveries keep failing,
+ * lowered now and then to try less.
  *
  * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a resident each uplink frame it sends
  * again because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was
@@ -42,7 +43,7 @@ class FloodTtl {
 
     explicit FloodTtl(Config config = {}) : m_config(bounded(config)), m_ttl(m_config.start) {}
 
-    /// The TTL for the next frame sent by Flood.
+    /// The TTL for the next flooded frame or one toward the root.
     std::uint8_t ttl() const {
         return m_adapting ? m_ttl : fixed_flood_ttl;
     }
@@ -64,7 +65,7 @@ class FloodTtl {
         m_changed_ms.reset();
     }
 
-    /// A frame sent by Flood was not delivered: raises the TTL once enough have failed since it last changed.
+    /// A frame was not delivered: raises the TTL once enough have failed since it last changed.
     void missed(std::uint64_t now) {
         if (!m_adapting || ++m_misses < m_config.misses)
             return;

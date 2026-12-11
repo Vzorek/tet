@@ -55,18 +55,17 @@ struct Resident {
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
-    SchwiTransport transport;
-    std::unique_ptr<Router> router;
+    std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
     double loss = 0;
     bool reorder = false;
-    std::vector<std::vector<std::byte>> held; ///< Radio frames held back to be delivered in shuffled order.
+    std::vector<std::pair<tet::DeviceId, std::vector<std::byte>>>
+        held; ///< Radio frames held back, by sender, to be delivered shuffled.
     std::vector<std::pair<std::uint64_t, std::uint8_t>> sent; ///< Local time and first byte of every frame sent.
 
     Resident(std::size_t i, bool full_root, std::filesystem::path directory, std::string class_name)
-        : index(i), full(full_root), archive(std::move(directory)), random(i + 17),
-          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
+        : index(i), full(full_root), archive(std::move(directory)), random(i + 17) {
+        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         tet::test::Node::RootServices services;
 
         if (index == 0 && full)
@@ -75,34 +74,19 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", std::move(class_name), Router::max_payload_size, index == 0,
-            [this] { return random(); },
-            full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
+            mac(index), "generic", std::move(class_name), MeshNetwork::payload_bytes, index == 0,
+            [this] { return random(); }, full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
-            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
-            [[maybe_unused]] const std::uint8_t ttl =
-                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
-            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
-                transmit(bytes, 1);
-            } else {
-                transmit(bytes, ttl);
-            }
-            return bricks::disnet::mesh::SendResult::Queued;
+            require(payload.size() <= MeshNetwork::payload_bytes, "every packet must fit the transport");
+            sent.emplace_back(local(), payload[0]);
+            return network->send(options, payload);
         };
-        router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+        node->writable = [this] { return network->writable(); };
+        network->receive = [this](const bricks::disnet::mesh::Received& message) { node->receive(message); };
     }
 
     std::uint64_t local() const {
         return static_cast<std::uint64_t>(now.count()) + 1000;
-    }
-
-    void transmit(const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-        require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
-        sent.emplace_back(local(), bytes[0]);
-        router->send({.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes},
-                     ttl);
     }
 
     std::size_t count(std::uint8_t tag, std::size_t from = 0) const {
@@ -146,9 +130,9 @@ class Field {
                         return;
 
                     if (resident.reorder)
-                        resident.held.push_back(event.payload);
+                        resident.held.emplace_back(mac(event.source.value), event.payload);
                     else
-                        resident.transport.handle_radio_receive(event.payload);
+                        resident.network->heard(mac(event.source.value), event.payload);
                 }));
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -266,7 +250,7 @@ class Field {
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        resident.transport.bind(ctx);
+        resident.network->bind(ctx);
     }
 
     /// Frames held back since the last poll arrive now, shuffled.
@@ -275,8 +259,8 @@ class Field {
         resident.held.clear();
         std::shuffle(held.begin(), held.end(), m_random);
 
-        for (const auto& payload : held)
-            resident.transport.handle_radio_receive(payload);
+        for (const auto& [from, payload] : held)
+            resident.network->heard(from, payload);
     }
 };
 

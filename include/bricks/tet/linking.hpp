@@ -20,7 +20,7 @@
 namespace bricks::tet {
 
 /**
- * @brief `0xcb`: the root tells one device its class by Flood, that it has none any more, or to show itself.
+ * @brief `0xcb`: the root tells one device its class, flooded, that it has none any more, or to show itself.
  *
  * Wire format, little endian: the tag, u32 run, the device's 6-byte id, u8 what, and for a link str8 class.
  */
@@ -115,7 +115,7 @@ class LinkSender final : public Airtime::Source {
 };
 
 /**
- * @brief `0xcc`: a device tells the root by Flood which card is on its reader, or that none is any more.
+ * @brief `0xcc`: a device tells the root which card is on its reader, or that none is any more.
  *
  * Wire format, little endian: the tag, u32 run, the card's 6-byte id (0: none), u8 class index (`no_class`: it has none
  * in this run, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking.

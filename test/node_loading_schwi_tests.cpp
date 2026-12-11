@@ -39,18 +39,16 @@ struct Resident {
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first, second;
     std::mt19937_64 random;
-    SchwiTransport transport;
-    std::unique_ptr<Router> router;
+    std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<Node> node;
     double loss = 0;
     std::size_t chunks_sent = 0;
     std::size_t frames_sent = 0;
 
     Resident(std::size_t i, std::size_t library_sectors)
-        : index(i), class_name(i == Near || i == Far ? "player" : ""), skew(1000 + 333'333 * i), first(library_sectors * 4096), second(library_sectors * 4096), random(i),
-          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        : index(i), class_name(i == Near || i == Far ? "player" : ""), skew(1000 + 333'333 * i),
+          first(library_sectors * 4096), second(library_sectors * 4096), random(i) {
         boot();
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
     std::uint64_t local() const {
@@ -59,39 +57,26 @@ struct Resident {
 
     void boot() {
         node.reset();
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
+        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", class_name, Router::max_payload_size, index == Root, [this] { return random(); });
+            "generic", class_name, MeshNetwork::payload_bytes, index == Root, [this] { return random(); });
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
-            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
-            [[maybe_unused]] const std::uint8_t ttl =
-                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
-            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
-                require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
-                ++frames_sent;
+            require(payload.size() <= MeshNetwork::payload_bytes, "every packet must fit the transport");
+            ++frames_sent;
 
-                if (bytes[0] == tet::Replicator::chunk_magic)
-                    ++chunks_sent;
+            if (payload[0] == tet::Replicator::chunk_magic)
+                ++chunks_sent;
 
-                router->send(packet(bytes), 1);
-            } else {
-                ++frames_sent;
-                router->send(packet(bytes), ttl);
-            }
-            return bricks::disnet::mesh::SendResult::Queued;
+            return network->send(options, payload);
         };
-        router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+        node->writable = [this] { return network->writable(); };
+        network->receive = [this](const bricks::disnet::mesh::Received& message) { node->receive(message); };
     }
 
     void erase_library() {
         first.bytes.assign(first.size, 0xFF);
         second.bytes.assign(second.size, 0xFF);
-    }
-
-    static Packet packet(const std::vector<std::uint8_t>& bytes) {
-        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
     }
 };
 
@@ -123,7 +108,7 @@ struct Field {
                     bind(ctx, *state.resident);
 
                     if (std::uniform_real_distribution<>(0, 1)(random) >= state.resident->loss)
-                        state.resident->transport.handle_radio_receive(event.payload);
+                        state.resident->network->heard(mac(event.source.value), event.payload);
                 }));
 
         for (std::size_t i = 0; i < Count; ++i) {
@@ -134,7 +119,7 @@ struct Field {
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        resident.transport.bind(ctx);
+        resident.network->bind(ctx);
     }
 
     Resident& resident(std::size_t i) {
