@@ -23,7 +23,7 @@ const maxTableSize = 32;
 const maxActions = 8;
 
 export interface BuildOptions {
-  timeoutMs?: number;
+  resourceLimit?: number;
   authoringFileName?: string;
   package?: {
     name: string;
@@ -156,7 +156,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   }
   if (diagnostics.some(isError)) return { diagnostics };
   // The whole package at once: what one class sends bounds what another reads (scoped-verification.md).
-  const scopedPackage = await verifyScopedPackage(classes ?? [], { timeoutMs: options.timeoutMs });
+  const scopedPackage = await verifyScopedPackage(classes ?? [], { resourceLimit: options.resourceLimit });
   const verification = scopedPackage.classes.flat();
   for (const [index, scoped] of (classes ?? []).entries()) applyScopedVerification(scoped, scopedPackage.classes[index], diagnostics);
   const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
@@ -543,7 +543,7 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
       const raw = literalOf(verification);
       const queries = raw === undefined ? [undefined] : Array.isArray(raw) ? raw : [raw];
       for (const query of queries) {
-        const result = await verifyDefinedGame(query, options.timeoutMs);
+        const result = await verifyDefinedGame(query, options.resourceLimit);
         if (result.status === "disproven") {
           diagnostics.push(diagnostic(node(verification), 1002,
             `${name}: The property is false in the supplied model. Counterexample: ${JSON.stringify(result.counterexample)}`,
@@ -559,7 +559,7 @@ async function readGame(source: Definition, options: BuildOptions, diagnostics: 
   return { fields, targets, predicates, operations };
 }
 
-async function verifyDefinedGame(value: unknown, timeoutMs?: number): Promise<VerificationResult> {
+async function verifyDefinedGame(value: unknown, resourceLimit?: number): Promise<VerificationResult> {
   if (value === undefined || !value || typeof value !== "object" || Array.isArray(value)) {
     return { status: "unknown", reason: "A defineGame proof must be literal model data." };
   }
@@ -575,7 +575,7 @@ async function verifyDefinedGame(value: unknown, timeoutMs?: number): Promise<Ve
     domain.push({ kind: "le", left: field, right: { kind: "int", value: maxU32 } });
   }
   if (query.model.invariant) domain.push(query.model.invariant);
-  return verify({ ...query, model: { ...query.model, invariant: { kind: "and", operands: domain } } }, { timeoutMs });
+  return verify({ ...query, model: { ...query.model, invariant: { kind: "and", operands: domain } } }, { resourceLimit });
 }
 
 /** Each device type's distance thresholds and table budgets, from `neighborhood.distance` and `deviceTypes`. */

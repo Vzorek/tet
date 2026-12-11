@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -21,8 +22,8 @@ namespace bricks::tet {
 /**
  * @brief Persistent store of games, setups and sessions.
  *
- * Games are a cache: the least recently used one is dropped when space runs out. Setups and
- * sessions stay. Objects are appended to one of two partitions; when it is full, the live ones are
+ * Games are a cache: the least recently used one is dropped when space runs out. Of setups and sessions, what nothing
+ * needs is dropped then (`needed`). Objects are appended to one of two partitions; when it is full, the live ones are
  * copied to the other, which takes over once its commit record is written.
  */
 class Library {
@@ -40,6 +41,10 @@ class Library {
     };
 
     std::uint64_t _version = 0; ///< Increases with every change of the contents.
+
+    /// Not the root's: a full library drops played sessions too, but the last `last_played`.
+    bool _drops_played = false;
+    static constexpr std::size_t last_played = 3;
 
     Library(chronicler::PartitionHandle first, chronicler::PartitionHandle second) : m_halves{first, second} {
         std::optional<std::uint64_t> epoch;
@@ -155,7 +160,7 @@ class Library {
     }
 
     /**
-     * @brief Store an object. What nothing needs (`unused`) and games may be dropped to make space.
+     * @brief Store an object. What nothing needs (`needed`) and games may be dropped to make space.
      * @return Its id.
      * @throws std::runtime_error If it is malformed or does not fit.
      */
@@ -409,35 +414,56 @@ class Library {
         return std::find(m_used.begin(), m_used.end(), session) != m_used.end();
     }
 
-    /// Whether nothing needs `item`, a session or a setup: a session that was never started; a setup with a newer
-    /// revision that no other session uses; or one that this firmware does not read. What is pinned is needed.
-    bool unused(const Item& item) const {
-        if (item.kind == ObjectKind::Game || m_pinned.contains(item.id))
-            return false;
+    /// The sessions and setups that something needs: what is pinned; the sessions that were started, or of those only the
+    /// last `last_played`; the setups of all these; and the newest revision of every setup. Not one that this firmware
+    /// does not read, unless it is pinned.
+    std::set<std::uint64_t> needed() const {
+        std::set<std::uint64_t> out = m_pinned;
+        std::size_t played = 0;
 
-        try {
-            if (item.kind == ObjectKind::Session)
-                return !started(item.id);
+        for (auto id = m_used.rbegin(); id != m_used.rend(); ++id) {
+            const auto* item = find(*id);
 
-            const auto setup = decode_setup(read(item.id));
-            return newest_setup(setup.name, setup.game) != item.id &&
-                   std::none_of(m_items.begin(), m_items.end(), [&](const Item& other) {
-                       return other.kind == ObjectKind::Session && !unused(other) &&
-                              decode_session(read(other.id)).setup == item.id;
-                   });
-        } catch (const std::runtime_error&) {
-            return true;
+            if (item && item->kind == ObjectKind::Session && (!_drops_played || played++ < last_played))
+                out.insert(*id);
         }
+
+        for (const auto id : std::vector(out.begin(), out.end())) {
+            const auto* item = find(id);
+
+            if (!item || item->kind != ObjectKind::Session)
+                continue;
+
+            try {
+                out.insert(decode_session(read(id)).setup);
+            } catch (const std::runtime_error&) {
+                if (!m_pinned.contains(id))
+                    out.erase(id);
+            }
+        }
+
+        std::map<std::pair<std::string, std::string>, std::pair<std::uint32_t, std::uint64_t>> newest;
+
+        each_setup([&](std::uint64_t id, const Setup& setup) {
+            auto& best = newest[{setup.name, setup.game}];
+            best = std::max(best, {setup.revision, id});
+        });
+
+        for (const auto& [name, setup] : newest)
+            out.insert(setup.second);
+
+        return out;
     }
 
-    /// Choose what to keep so that `added` more bytes fit, dropping what is unused, then games by last use.
+    /// Choose what to keep so that `added` more bytes fit, dropping what nothing needs, then games by last use.
     /// @throws std::runtime_error If that is impossible. Nothing is changed then.
     std::vector<Item> choose_kept(std::size_t added, std::size_t capacity) const {
+        const auto needs = needed();
         auto kept = m_items;
         auto total = live_size() + added;
 
         std::erase_if(kept, [&](const Item& item) {
-            if (!unused(item))
+            if (item.kind == ObjectKind::Game || needs.contains(item.id))
                 return false;
 
             total -= stored_size(item.size);
@@ -458,7 +484,9 @@ class Library {
         }
 
         if (total > capacity)
-            throw std::runtime_error("library is full");
+            throw std::runtime_error(_drops_played ? "library is full"
+                                                   : "library is full: the root keeps every game it has played, so it "
+                                                     "holds no more until it is wiped");
 
         return kept;
     }

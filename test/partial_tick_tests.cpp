@@ -44,7 +44,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
 /// The partial-packs example's codes: class indexes base 0, charger 1, ghost 2, pack 3; a charger's `open`, the base's
 /// `shots`; the pack's state words and events, in name order, its ticks last in the order declared; its `storm` timeline event.
 constexpr std::uint32_t open = 131073, shots = 65537;
-constexpr std::uint8_t storm = 1;
+constexpr std::uint8_t storm = 3; ///< After the two of the runtime params.
 enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, Trapped };
 enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
 
@@ -376,14 +376,15 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     Resident r(load, flash, true, &sensors, true);
     r.tick(0);
 
-    for (std::uint64_t at = 1000; at <= 10'000; at += 1000)
+    for (std::uint64_t at = 1000; at <= 9000; at += 1000)
         require(r.tick(at) == 2, "a drain and an idle each second");
 
-    require(r.kinds().empty() && r.play->merged() == 20 && r[Charge] == 50, "ten periods applied in RAM, none journaled");
-    require(r.play->sequence() == 21, "each merged firing took its event sequence");
+    require(r.kinds().empty() && r.play->merged() == 18 && r[Charge] == 51, "nine periods applied in RAM, none journaled");
 
-    // The 10 s bound: the eleventh period closes the run as one record and opens another.
-    require(r.tick(11'000) == 2 && r.kinds() == "C" && r.play->merged() == 2, "closed at its bound");
+    // The 10 s bound: the tenth period closes the run as one record, the eleventh opens another.
+    require(r.tick(10'000) == 2 && r.kinds() == "C" && r.play->merged() == 0 && r[Charge] == 50, "closed at its bound");
+    require(r.play->sequence() == 21, "each merged firing took its event sequence");
+    require(r.tick(11'000) == 2 && r.kinds() == "C" && r.play->merged() == 2, "and another opens");
     const auto first = r.runs().front();
     require(first.count == 10 && (first.codes == std::vector<std::uint32_t>{Drain, Idle}), "ten periods of two ticks");
 
@@ -437,6 +438,13 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(r.runs().size() == closed + 1 && r.runs().back().codes == std::vector<std::uint32_t>{Drain, Idle},
             "the drain's last run closed");
     require(r.play->merged() == 1, "the idle alone opens a new run");
+
+    // A period in which no tick applies closes the run too, as nothing can extend it: no later firing has to come.
+    sensors.set("button", 1);
+    const auto before = r.kinds().size();
+    require(r.tick(at += 1000) == 0 && r.play->merged() == 0 && r.kinds().size() == before + 1, "ticks that stop close it");
+    r.tick(at += 1000);
+    require(r.kinds().size() == before + 1, "once");
 }
 
 /// A power cut loses the firings since the last `C`: the device comes back as if it had been off for them, its

@@ -20,7 +20,7 @@ const raise = ledgerEffect("raise", {
 
 async function analyze(
   source: string,
-  { timeoutMs, extra = {} }: { timeoutMs?: number; extra?: Record<string, string> } = {},
+  { resourceLimit, extra = {} }: { resourceLimit?: number; extra?: Record<string, string> } = {},
 ): Promise<ts.DiagnosticWithLocation[]> {
   const directory = mkdtempSync(join(tmpdir(), "tet-analyzer-"));
   try {
@@ -34,7 +34,7 @@ async function analyze(
     writeFileSync(join(directory, "game.ts"), source);
     const { program, diagnostics } = loadProject(directory);
     assert.ok(program, diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
-    return await analyzeProgram(program, { timeoutMs, frameworkFileName: framework.replace(/\.js$/, ".ts") });
+    return await analyzeProgram(program, { resourceLimit, frameworkFileName: framework.replace(/\.js$/, ".ts") });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -139,7 +139,7 @@ const verification = [{ model, property: "invariant-preservation", operation: "v
 defineOperation({ name: "violate", effect: raise, requiresStable: true, verification });
 `;
   assert.match(messages(await analyze(source)), /error GAME1002: violate: .*Counterexample/);
-  assert.match(messages(await analyze(source, { timeoutMs: 0 })), /error GAME1003: violate: .*budget is zero/);
+  assert.match(messages(await analyze(source, { resourceLimit: 0 })), /error GAME1003: violate: .*resource limit is zero/);
 });
 
 test("uses ambient guards as implicit dependencies of conditional ledger effects", async () => {

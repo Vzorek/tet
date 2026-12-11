@@ -34,7 +34,7 @@ type Declaration = {
 
 export interface AnalyzerOptions {
   frameworkFileName?: string;
-  timeoutMs?: number;
+  resourceLimit?: number;
 }
 
 const frameworkFiles = [
@@ -372,7 +372,7 @@ export async function analyzeForEmit(program: ts.Program, options: AnalyzerOptio
     const queries = Array.isArray(input) ? input : [input];
     declaration.verification = [];
     for (const query of queries) {
-      const result = await verify(query as unknown as VerificationQuery, { timeoutMs: options.timeoutMs });
+      const result = await verify(query as unknown as VerificationQuery, { resourceLimit: options.resourceLimit });
       declaration.verification.push(result);
       if (result.status === "disproven") {
         record(declaration, 1002, node, `Verification disproved the declared property. ${describeVerification(result)}`.trim());

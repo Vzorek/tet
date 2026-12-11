@@ -180,14 +180,15 @@ class BasicDevice {
 
     /**
      * @brief Whether a game timeline event of `type` with `args` fits the timeline now, leaving room for one more
-     * organizer pause and resume and a root restart's; its time difference taken at its widest. The root asks before it
-     * journals the record that pushes it; one that does not fit is refused and the game goes on.
+     * organizer pause and resume and a root restart's; its time difference taken at its widest, and `more` bytes
+     * beside. The root asks before it journals the record that pushes it; one that does not fit is refused and the game
+     * goes on.
      */
-    bool fits(std::uint8_t type, std::span<const std::uint8_t> args) const {
+    bool fits(std::uint8_t type, std::span<const std::uint8_t> args, std::size_t more = 0) const {
         const auto bytes = Timeline::event_fixed_bytes + args.size();
         const auto& timeline = m_register.timeline;
         return type >= 1 && type <= TimelineEntry::last_game_type && args.size() <= TimelineEntry::max_args &&
-               timeline.bytes() + bytes + reserve() <= Timeline::capacity;
+               timeline.bytes() + bytes + reserve() + more <= Timeline::capacity;
     }
 
     /**

@@ -1,6 +1,6 @@
 import {
   definePackage, deviceClass, local, neighborhood, environment, physical, event, all,
-  seconds, transaction,
+  runtime, seconds, transaction,
 } from "../authoring.js";
 
 // A synthetic fixture for a partial root, not a port of any game (GhostBuster is ../ghostbuster): ticks and
@@ -66,6 +66,14 @@ export const ghost = deviceClass({
   },
 });
 
+/** Pays visitors; the organizer may change both during the game: what it pays, and up to how much in all. */
+export const tent = deviceClass({
+  name: "tent",
+  params: { prize: runtime.number({ min: 1, max: 10 }, 2), most: runtime.number({ min: 0, max: 900 }, 2) },
+  state: { paid: local.number({ min: 0, max: 1000 }, 0) },
+});
+tent.on("pay", tent.state.paid.add(tent.params.prize)).precondition(tent.state.paid.atMost(tent.params.most));
+
 pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));
 pack.every(seconds(1), [pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1), base.state.shots.add(1)])
   .precondition(all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)));
@@ -97,11 +105,12 @@ ghost.every(seconds(1), transaction({ onPart: "doubling" })
   .response(pack.state.trapped.atMost(7), pack.state.busted.add(1)))
   .precondition(all(buster, ghost.state.health.atMost(0), ghost.state.soul.atLeast(1)));
 
-export default definePackage({ classes: [base, charger, ghost, pack], root: "partial",
+export default definePackage({ classes: [base, charger, ghost, pack, tent], root: "partial",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } },
   },
   adapters: {
     charger: { generic: "./charger-generic.ts" }, ghost: { generic: "./ghost-generic.ts" }, pack: { generic: "./pack-generic.ts" },
+    tent: { generic: "./tent-generic.ts" },
   } });

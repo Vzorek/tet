@@ -112,7 +112,7 @@ test("does not grant permanent authorization to mutable guards or unknown proofs
     const output = await build(`export default define({ ${params} operations: {
       bad: { predicate: "stock", contribution: { target: "factory", value: 1 }, requiresStable: true },
       timedOut: { contribution: { target: "visits", value: 1 }, requiresStable: true, ${proof} },
-    } });`, { timeoutMs: 0 });
+    } });`, { resourceLimit: 0 });
     assert.match(diagnostics(output.result), /error GAME1001: bad -> stock/);
     assert.match(diagnostics(output.result), /error GAME1003: timedOut: .*zero/);
     assert.deepEqual(await readdir(output.generated), []);

@@ -18,7 +18,7 @@ const packs = join(here, "../../games/partial-packs");
 async function build(project: string): Promise<{ errors: string[]; logic: string }> {
   const out = await mkdtemp(join(tmpdir(), "tet-merging-out-"));
   try {
-    const result = await buildGame(project, out, { timeoutMs: 2_000 });
+    const result = await buildGame(project, out, { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     const files = (await readdir(out)).filter(name => name.endsWith(".js") && !name.startsWith("adapter-"));

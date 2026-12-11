@@ -13,7 +13,7 @@ const project = fileURLToPath(new URL("../../games/ghostbuster/tsconfig.json", i
 test("GhostBuster builds for a full root; its rules are the original's and none touches a ghost but its own button", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-ghostbuster-"));
   try {
-    const result = await buildGame(project, out, { timeoutMs: 5000 });
+    const result = await buildGame(project, out, { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), [

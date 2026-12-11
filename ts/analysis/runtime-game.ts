@@ -281,7 +281,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
     if (operation.param) {
-      lines.push(`  api.param(${entry}, ${JSON.stringify(operation.param.name)}, ${operation.param.timelineEvent}, ${operation.param.value});`);
+      lines.push(`  api.param(${entry}, ${operation.param.timelineEvent}, [${JSON.stringify(operation.param.name)}, ${operation.param.value}]);`);
     }
     entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
       ...(operation.post ? { post: operation.post.map(index => game.predicates[index - 1]) } : {}),

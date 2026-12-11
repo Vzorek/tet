@@ -938,10 +938,7 @@ class JsGame final {
     }
 
     /// The root class's event that changes `param` to `value`, or nothing if it is out of its range.
-    std::optional<Call> change(const RuntimeParam& param, std::uint32_t value, RecordBytes out) const {
-        if (value < param.bounds.min || value > param.bounds.max)
-            return std::nullopt;
-
+    Call change(const RuntimeParam& param, std::uint32_t value, RecordBytes out) const {
         const auto width = value_width(param.bounds.max);
         store_value(out, {.width = width}, value);
         return Call{.code = param.event, .values = out.first(width)};
@@ -2294,8 +2291,8 @@ class JsGame final {
             operation.due_field = static_cast<std::uint16_t>(field);
         }));
         // The root class's last event is the organizer's change of a runtime param, which pushes timeline event `type`:
-        // param(event, name, type, start).
-        module.addExport("param", ff.newFunction([this](double event, std::string name, double type, double start) {
+        // param(event, type, [name, start]).
+        module.addExport("param", ff.newFunction([this](double event, double type, jac::Value data) {
             registration(Phase::Logic);
             const auto inputs = m_entry_count ? captures(m_events[m_entry_count - 1]) : std::span<const RandomCapture>{};
 
@@ -2303,10 +2300,11 @@ class JsGame final {
                 inputs[0].count != 1 || word(type) == 0 || word(type) > 0xff)
                 throw std::runtime_error("invalid runtime param");
 
-            m_params.push_back({.name = std::move(name),
+            const auto values = data.to<jac::Array>();
+            m_params.push_back({.name = values.get<std::string>(0),
                                 .event = static_cast<std::uint8_t>(m_entry_count),
                                 .type = static_cast<std::uint8_t>(word(type)),
-                                .start = word(start),
+                                .start = word(values.get<double>(1)),
                                 .bounds = {.min = inputs[0].min, .max = word(static_cast<double>(inputs[0].max))}});
         }));
         // install(handler, callbacks): the table of the class's JS callbacks, if it has any (`m_callbacks`).

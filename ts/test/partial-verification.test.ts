@@ -24,7 +24,7 @@ async function build(source: string): Promise<Built> {
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
-    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { timeoutMs: 2_000 });
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error).map(item => ({
       code: item.code, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
       at: item.file && item.start !== undefined ? item.file.text.slice(item.start, item.start + item.length!) : "",
@@ -240,7 +240,7 @@ export default definePackage({ classes: [root, p] });
   const player = games.find(item => item.classInfo?.name === "p")!;
   player.predicates.push({ name: "sneaky", source: "lvar", code: 1, value: 1 });
   player.reactions![0].predicates = [player.predicates.length];
-  const { classes, root } = await verifyScopedPackage(games, { timeoutMs: 2_000 });
+  const { classes, root } = await verifyScopedPackage(games, { resourceLimit: 10_000_000 });
   const reaction = classes[games.indexOf(player)].find(item => item.role === "reaction")!;
   assert.equal(reaction.invariantPreservation.status, "unknown");
   assert.equal(reaction.predicateAlwaysTrue.status, "unknown");

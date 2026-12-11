@@ -1930,6 +1930,9 @@ export function readDeviceClasses(
         if (code !== undefined) return { value: 0, valueField: code };
         if (ref.kind === "field") {
           refuseForeign(input, input, "read");
+          if (game.guest && callIn(input.value)?.kind.startsWith("runtime.")) {
+            fail(input, "A guest class has no runtime params: a card hears no change.");
+          }
           fail(input, "Use a numeric scalar field from this device class as the operand.");
         }
         const slot = captureSlot(input, captures);

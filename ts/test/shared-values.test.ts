@@ -28,7 +28,7 @@ ${events}
 export default definePackage({ ${options.includes("classes:") ? "" : "classes: [root, a],"} ${options} });
 `);
     if (view) await writeFile(join(dir, "view.ts"), view);
-    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { resourceLimit: 0 });
     const texts = (category: ts.DiagnosticCategory) => result.diagnostics.filter(item => item.category === category)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     const logic = async (code: number) => result.files.length ? await readFile(join(dir, "out", `class-${code}.js`), "utf8") : "";

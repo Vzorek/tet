@@ -370,7 +370,7 @@ player.on("pay", run(({ local }) => { local.gold -= 5; })).precondition(all(play
 player.on("add", player.state.gold.add(1));
 player.on("check", player.state.badge.raise()).precondition(all(run(({ local }) => local.gold > 3)));`));
   assert.deepEqual(errors, []);
-  const results = new Map((await verifyScopedPackage(games!, { timeoutMs: 2_000 })).classes[0].map(item => [item.operation, item]));
+  const results = new Map((await verifyScopedPackage(games!, { resourceLimit: 10_000_000 })).classes[0].map(item => [item.operation, item]));
   // A DSL guard stays proven monotonic, beside an event whose callback may set its field to anything.
   assert.equal(results.get("pay")!.predicateMonotonicity.status, "proven");
   assert.equal(results.get("add")!.predicateMonotonicity.status, "proven");
@@ -696,7 +696,7 @@ base.on(base.input("shared", order), base.state.round.set(1))
 export default definePackage({ root: "full", classes: [base, player] });
 `);
   assert.deepEqual(errors, []);
-  const { classes, root } = await verifyScopedPackage(games!, { timeoutMs: 2_000 });
+  const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
   const field = (name: string) => root!.fields.find(item => item.field === name)!;
   // Nothing names `global`, so its fields keep their proofs; `round` is any value.
   assert.deepEqual([field("score").neverDecreases.status, field("score").writtenOnce.status], ["proven", "proven"]);
@@ -715,7 +715,7 @@ base.on("win", run(({ local, api }) => { local.count = 1; api.send.won({ by: 1 }
 player.on(player.timer("later"), player.state.gold.set(1));
 player.on("e", run(({ api }) => { api.timers.later.start(2000); }));`));
   assert.deepEqual(errors, []);
-  const { root } = await verifyScopedPackage(games!, { timeoutMs: 2_000 });
+  const { root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
   const won = root!.timelineEvents.find(item => item.timelineEvent === "won")!;
   assert.deepEqual(won.emitters, ["win"]);
   assert.equal(won.once.status, "unknown");
@@ -949,7 +949,7 @@ player.on(c, ask.send({ n: c.amount })).precondition(all(run(({ inputs }) => inp
 export default definePackage({ root: "partial", classes: [base, player] });
 `);
   assert.deepEqual(errors, []);
-  const { classes, root } = await verifyScopedPackage(games!, { timeoutMs: 2_000 });
+  const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
   assert.equal(classes.flat().find(item => item.operation === "send")!.outputBounds.status, "unknown");
   assert.equal(root!.timelineEvents[0].once.status, "proven");
 });
@@ -1086,7 +1086,7 @@ export const player = deviceClass({ name: "player", state: { gold: local.number(
 export default definePackage({ root: "full", classes: [base, player] });
 `);
     assert.deepEqual(errors, []);
-    const { classes, root } = await verifyScopedPackage(games!, { timeoutMs: 2_000 });
+    const { classes, root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     for (const name of ["neighborhood", "global"]) {
       const { neverDecreases, writtenOnce } = root!.fields.find(item => item.field === `${name}1`)!;
       const status = name === scope ? "unknown" : "proven";
@@ -1104,7 +1104,7 @@ player.on("e", player.state.gold.set(2)).precondition(${body});
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
 `);
     assert.deepEqual(errors, []);
-    const result = (await verifyScopedPackage(games!, { timeoutMs: 2_000 })).classes.flat()[0];
+    const result = (await verifyScopedPackage(games!, { resourceLimit: 10_000_000 })).classes.flat()[0];
     for (const key of ["invariantPreservation", "preconditionStability", "commutativity", "invariantConfluence"] as const) {
       assert.equal(result[key].status, "unknown", `${body}: ${key}`);
     }
@@ -1128,7 +1128,7 @@ test("a callback pushes at most once an event, and a once event it alone leaves 
   const check = async (body: string) => {
     const { games, errors } = await compile(apiProject(body));
     assert.deepEqual(errors, []);
-    const { root } = await verifyScopedPackage(games!, { timeoutMs: 2_000 });
+    const { root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     const diagnostics: ts.Diagnostic[] = [];
     applyRootVerification(games!.find(item => item.package)!, root, diagnostics);
     return { base: run(games![0]), found: diagnostics.map(item => `${ts.DiagnosticCategory[item.category]}: ${item.messageText}`) };

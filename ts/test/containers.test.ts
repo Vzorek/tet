@@ -22,7 +22,7 @@ async function build(source: string) {
       include: ["game.ts"],
     }));
     await writeFile(join(dir, "game.ts"), imports + source);
-    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { resourceLimit: 0 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error).map(item => ({
       code: item.code, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
     }));

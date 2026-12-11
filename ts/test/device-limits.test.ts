@@ -105,7 +105,7 @@ test("the runtime build reports an event whose payload is too large at the event
         player.on(inputs, set).precondition(player.state.health.atLeast(0), set);
         export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
-      const result = await buildGame(config, join(temp, `out-${count}`), { timeoutMs: 0 });
+      const result = await buildGame(config, join(temp, `out-${count}`), { resourceLimit: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
     };
 

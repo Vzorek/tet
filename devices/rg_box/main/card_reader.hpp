@@ -68,7 +68,7 @@ class CardReader {
             return std::nullopt;
         }
         CardPresence::Uid uid(m_reader.uid.uidByte, m_reader.uid.uidByte + m_reader.uid.size);
-        if (!m_presence.observe(uid)) {
+        if (!m_presence.observe(uid, !plan.empty())) {
             m_reader.PICC_HaltA();
             return std::nullopt;
         }

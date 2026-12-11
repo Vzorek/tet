@@ -56,9 +56,7 @@ export interface VerificationQuery {
 }
 
 export interface VerificationOptions {
-  /** Z3 solving time in milliseconds. Zero skips solving. */
-  readonly timeoutMs?: number;
-  /** Z3 resource budget. The units are solver-defined. Omit for no explicit resource limit. */
+  /** How much Z3 may do, in its own units, so that a proof's result never depends on how busy the computer is. Zero skips solving. */
   readonly resourceLimit?: number;
 }
 

@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
-import { verify } from "../verification/verifier.js";
+import { verify, VerificationTimeout } from "../verification/verifier.js";
 import {
   callbackEffects,
   callbackWrites,
@@ -417,7 +417,8 @@ function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[]
     if (predicate?.source === "callback") {
       if (!space) throw new Unsupported("A JS callback guard is not verified");
       const { parts } = game.callbacks![predicate.code - 1];
-      return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical", "params"].includes(part)));
+      return space.havoc("bool", parts.every(part => ["inputs", "neighbor", "physical"].includes(part) ||
+        part === "params" && !game.fields.some(field => field.runtime)));
     }
     // What a shared value is, only the device that made the event knows.
     if (predicate?.source === "shared") {
@@ -828,6 +829,7 @@ async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, c
       }
     }
   } catch (error) {
+    if (error instanceof VerificationTimeout) throw error;
     const failed = unknown(error instanceof Error ? error.message : String(error));
     for (const key of keys) results.set(key, failed);
   }
@@ -835,12 +837,18 @@ async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, c
 }
 
 /**
+ * How much Z3 may do for one query. Every proof of the repo's games takes less (at most 252,000); more would slow the
+ * largest builds, as it goes to counterexamples never found (measured 2026-12-11).
+ */
+const scopedResourceLimit = 400_000;
+
+/**
  * Verify every class of one package. First, in rounds, what each input sends is proven within its declared ranges
  * (reading every value whose senders are not yet proven over u32); then each input is verified with the proven
  * values narrowed to their ranges. Then the root class's `once` timeline events and field reports.
  */
 export async function verifyScopedPackage(classes: readonly GameModel[], options: VerificationOptions = {}): Promise<ScopedPackageVerification> {
-  options = { ...options, timeoutMs: options.timeoutMs ?? 100 };
+  options = { ...options, resourceLimit: options.resourceLimit ?? scopedResourceLimit };
   const open = catalogOf(classes);
   const plans = classes.map(game => {
     const partial = game.package?.kind === "partial";
@@ -899,6 +907,7 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
           }
         }
       } catch (error) {
+        if (error instanceof VerificationTimeout) throw error;
         const failed = unknown(error instanceof Error ? error.message : String(error));
         result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
       }
@@ -970,6 +979,7 @@ async function atMostOnce(game: GameModel, inputs: readonly Input[], candidates:
       if (result.status !== "proven") return combine(results);
     }
   } catch (error) {
+    if (error instanceof VerificationTimeout) throw error;
     return unknown(error instanceof Error ? error.message : String(error));
   }
   return combine(results);
@@ -1017,6 +1027,7 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
         if (result.status !== "proven") break;
       }
     } catch (error) {
+      if (error instanceof VerificationTimeout) throw error;
       neverDecreases = unknown(error instanceof Error ? error.message : String(error));
     }
     const writtenOnce = writers.length === 0 ? proven : await atMostOnce(game, inputs, writers,

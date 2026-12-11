@@ -129,6 +129,8 @@ class Node {
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
+        m_library._drops_played = !m_is_root;
+
         m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             if (send)
                 send(bytes, ttl);
@@ -262,10 +264,10 @@ class Node {
         return m_device.state().timeline.boundaries() != 0;
     }
 
-    /// The run if it was first started, else 0: cards are initialized from then on.
+    /// The loaded run if it was first started, else 0: cards are initialized from then on.
     std::uint64_t started_run() const {
         const auto& control = m_device.state();
-        return control.seq != 0 && control.timeline.boundaries() != 0 ? control.run : 0;
+        return status() == Status::Loaded && control.timeline.boundaries() != 0 ? control.run : 0;
     }
 
     /// Root: the setup whose devices section the loaded session goes by (`current`).
@@ -412,8 +414,18 @@ class Node {
             saved = m_library.put(encode(setup));
         }
 
-        if (reload)
-            return make_session(saved, setup, decode_session(m_library.read(session)).game, local_ms);
+        if (reload) {
+            // The organizer's params count in the new run too.
+            m_now = local_ms;
+            load();
+            const auto kept = m_run ? params(local_ms) : std::vector<Param>{};
+            const auto id = make_session(saved, setup, decode_session(m_library.read(session)).game, local_ms);
+
+            for (const auto& param : kept)
+                change(param.name, param.value, local_ms);
+
+            return id;
+        }
 
         for (const auto id : devices) {
             if (!m_device.state().member(id))
@@ -502,22 +514,19 @@ class Node {
     std::vector<Param> params(std::uint64_t local_ms) {
         std::vector<Param> out;
 
-        for (const auto& param : runtime_params(local_ms)) {
-            out.push_back({.name = param.name, .value = param.start, .bounds = param.bounds});
-
-            for (const auto& entry : m_device.state().timeline._entries) {
-                if (entry.type == param.type)
-                    out.back().value = static_cast<std::uint32_t>(bayou::load_value(
-                        entry.args, {.width = static_cast<std::uint8_t>(std::min<std::size_t>(entry.args.size(), 4))}));
-            }
-        }
+        for (const auto& param : runtime_params(local_ms))
+            out.push_back({.name = param.name, .value = param_value(param), .bounds = param.bounds});
 
         return out;
     }
 
+    /// Bytes of the timeline that the organizer's changes of params leave to the game's own events: a quarter.
+    static constexpr std::size_t param_reserve = Timeline::capacity / 4;
+
     /**
-     * @brief Root: the organizer's change of the runtime param named `name`, at any time of the run.
-     * @throws std::runtime_error If no session is loaded, the game has no such param, `value` is out of its range, or
+     * @brief Root: the organizer's change of the runtime param named `name`, at any time of the run. Its own
+     * value again costs nothing.
+     * @throws std::runtime_error If no run is loaded, the game has no such param, `value` is out of its range, or
      * the timeline or the journal is full. Nothing is changed then.
      */
     void change(const std::string& name, std::uint32_t value, std::uint64_t local_ms) {
@@ -529,7 +538,13 @@ class Node {
                 throw std::runtime_error(name + " is from " + std::to_string(param.bounds.min) + " through " +
                                          std::to_string(param.bounds.max));
 
-            if (!m_run->change(param, value, local_ms))
+            if (value == param_value(param))
+                return;
+
+            const std::array<std::uint8_t, 4> widest{};
+            const std::span args(widest.data(), bayou::value_width(param.bounds.max));
+
+            if (!m_device.fits(param.type, args, param_reserve) || !m_run->change(param, value, local_ms))
                 throw std::runtime_error("the run's timeline or the root's journal is full");
 
             return;
@@ -633,10 +648,13 @@ class Node {
 
         if (!bytes.empty() && bytes[0] == GuestFrame::tag) {
             if (const auto frame = GuestFrame::read(bytes); frame && m_is_root && m_device.state().member(sender)) {
-                if (frame->card == 0)
+                if (frame->card == 0) {
                     m_guests.erase(sender);
-                else
+                } else {
+                    // A card lies on one reader: the last to say so.
+                    std::erase_if(m_guests, [&](const auto& guest) { return guest.second.frame.card == frame->card; });
                     m_guests[sender] = {.frame = *frame, .at_ms = local_ms};
+                }
             }
 
             return;
@@ -662,11 +680,16 @@ class Node {
         m_device.poll(local_ms);
         load();
 
-        // A session once started is kept for good (`Library::unused`).
+        // Started sessions are the last to be dropped (`Library::needed`). It is no reason to stop the game if the library
+        // cannot note it; the next boot tries again.
         if (const auto& control = m_device.state(); control.session != m_started && control.timeline.boundaries() != 0 &&
                                                     m_library.contains(control.session)) {
             m_started = control.session;
-            guard([&] { m_library.touch(control.session); });
+
+            try {
+                m_library.touch(control.session);
+            } catch (const std::exception&) {
+            }
         }
 
         if (m_device.full() && !m_error && m_run)
@@ -714,8 +737,8 @@ class Node {
     /**
      * @brief Run one visit of a card to this host: the card's class executes `input` against the card's state.
      *
-     * While paused no event runs; a card is still provisioned. In labelling mode the card's persistent page is written
-     * instead, and no game runs. Both runs host guests (`Run::visit`). See tet/docs/guests.md.
+     * While paused no event runs; from the run's first start on a card is still provisioned. In labelling mode the
+     * card's persistent page is written instead, and no game runs. Both runs host guests (`Run::visit`). See tet/docs/guests.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         const auto id = bayou::CardStore::id(card).value_or(0);
@@ -1168,12 +1191,29 @@ class Node {
             throw std::runtime_error("no session is loaded");
     }
 
-    /// Root: the loaded run's; nothing before its game is here.
+    /// Root: the last change of a param, or its start value.
+    std::uint32_t param_value(const bayou::RuntimeParam& param) const {
+        auto out = param.start;
+
+        for (const auto& entry : m_device.state().timeline._entries) {
+            if (entry.type == param.type)
+                out = static_cast<std::uint32_t>(bayou::load_value(
+                    entry.args, {.width = static_cast<std::uint8_t>(std::min<std::size_t>(entry.args.size(), 4))}));
+        }
+
+        return out;
+    }
+
+    /// Root: the loaded run's.
     std::span<const bayou::RuntimeParam> runtime_params(std::uint64_t local_ms) {
         require_run();
         m_now = local_ms;
         load();
-        return m_run ? m_run->runtime_params() : std::span<const bayou::RuntimeParam>{};
+
+        if (!m_run)
+            throw std::runtime_error("the game does not run here" + (m_problem.empty() ? "" : ": " + m_problem));
+
+        return m_run->runtime_params();
     }
 
     /// The newest revision of `setup`'s name and game.
@@ -1411,7 +1451,14 @@ class Node {
             ids.push_back(session.game);
         }
 
-        m_library.pin({ids.begin(), ids.end()});
+        std::set<std::uint64_t> pinned(ids.begin(), ids.end());
+
+        // The revision the session goes by, which may be neither its own nor the newest.
+        if (m_is_root && m_device.state().root == m_mac &&
+            std::ranges::all_of(ids, [&](std::uint64_t id) { return m_library.contains(id); }))
+            pinned.insert(current().id);
+
+        m_library.pin(std::move(pinned));
         m_replicator.require(std::move(ids));
     }
 

@@ -30,7 +30,7 @@ async function build(source: string, root = "full") {
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");
-    const result = await buildGame(join(dir, "tsconfig.json"), out, { timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { resourceLimit: 0 });
     const format = (category: number) =>
       result.diagnostics.filter(item => item.category === category).map(item => formatDiagnostic(item)).join("");
     const bundle = result.files.find(file => file.endsWith("invariants.js"));

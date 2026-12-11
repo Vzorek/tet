@@ -49,7 +49,7 @@ async function build(source: string) {
     }));
     await writeFile(join(dir, "game.ts"), imports + source);
     const output = join(dir, "out");
-    const result = await buildGame(join(dir, "tsconfig.json"), output, { timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), output, { resourceLimit: 0 });
     const report = result.diagnostics.map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(output, "package.bin")) : undefined;
     return { report, bytes };

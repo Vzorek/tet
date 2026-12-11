@@ -621,6 +621,38 @@ void cut_before_it_hears(Field& field) {
     require(field.plays(One, "heal"), "it plays all the same");
 }
 
+/// A relink makes a new session, which keeps the organizer's params; one that was started stays in a full library.
+void params_relinked(Field& field) {
+    require(field.console("param hit 10") == "TET OK param hit 10" && field.becomes(One, "waiting -"), "ready");
+    const auto bytes = field.node(Root).device().state().timeline.bytes();
+    require(field.console("param hit 10") == "TET OK param hit 10" &&
+                field.node(Root).device().state().timeline.bytes() == bytes,
+            "the same value costs nothing");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "joined");
+    const auto run = field.run();
+    field.console("link shrine " + field.text(One));
+    require(field.run() != run && field.console("params 0") == "TET OK params 1 hit 10 1 1000", "a new run, the value");
+    require(field.becomes(One, "joined shrine"), "and again");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(Own, "hit") && field.shows(Own, "boss=990"), "played with");
+
+    auto& library = field.node(Root).library();
+    const auto played = field.node(Root).device().state().session;
+    auto setup = tet::decode_setup(library.read(field.setup));
+    setup.revision = 100;
+    const auto newest = library.put(tet::encode(setup));
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(newest, local); });
+    field.pass(100ms);
+
+    for (setup.revision = 101; setup.revision < 3000; ++setup.revision)
+        library.put(tet::encode(setup));
+
+    require(library.items().size() < 2000, "it was full and dropped what nothing needs");
+    require(library.contains(newest) && library.contains(played), "not what was played");
+}
+
 /// The organizer changes a runtime param (tet/docs/scoped-setup.md#runtime-params): before the start, during the game,
 /// while a device is out of reach and while the game is paused; a late device and reboots.
 void params_changed(Field& field) {
@@ -685,6 +717,7 @@ void params_changed(Field& field) {
     for (; changes < 1000 && !answer.starts_with("ERROR"); ++changes)
         answer = field.console("param hit " + std::to_string(1 + changes % 2));
 
+    require(field.node(Root).device().fits(1, {}, tet::test::Node::param_reserve - 20), "the game keeps its room");
     require(answer == "ERROR the run's timeline or the root's journal is full" && changes > 100, "until it is full");
     std::cout << changes - 1 << " more changes fit\n";
     require(field.console("params 1") == "TET OK params 3 hit " + std::to_string(1 + (changes - 2) % 2) + " 1 1000",
@@ -710,7 +743,7 @@ int main(int argc, char** argv) {
 
     for (const auto test : {told_later, revisions, declared_again, told_wrongly, said_by_radio, told_again,
                             cut_before_it_hears, told_while_joining,
-                            cut_before_the_session, params_changed}) {
+                            cut_before_the_session, params_relinked, params_changed}) {
         Field field(package);
         test(field);
     }

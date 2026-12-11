@@ -115,7 +115,7 @@ test("changes catalog identity when an accepted descriptor changes", async () =>
 test("emits baseline for unknown proof, and omits disproven or ambiguous descriptors", async () => {
   await project(async build => {
     const constructor = 'const a = new Replica(config, "a", application);';
-    const unknown = await build(operation("visit", 1, trueInvariant) + constructor, { timeoutMs: 0 });
+    const unknown = await build(operation("visit", 1, trueInvariant) + constructor, { resourceLimit: 0 });
     assert.match(diagnostics(unknown.result), /warning GAME1003/);
     assert.equal(unknown.result.catalog, undefined);
     assert.match(unknown.source ?? "", /new Replica\(config, "a", application\)/);
@@ -131,7 +131,7 @@ test("emits baseline for unknown proof, and omits disproven or ambiguous descrip
 test("does not write new output when required semantic proof fails", async () => {
   await project(async build => {
     const checked = await build(operation("visit", 1, `requiresStable: true, ${trueInvariant}`) +
-      'new Replica(config, "a", application);', { timeoutMs: 0 });
+      'new Replica(config, "a", application);', { resourceLimit: 0 });
     assert.match(diagnostics(checked.result), /error GAME1003/);
     assert.deepEqual(checked.result.files, []);
     assert.deepEqual(await readdir(checked.outDir), []);

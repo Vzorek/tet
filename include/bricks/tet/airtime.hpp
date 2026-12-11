@@ -71,7 +71,8 @@ class Airtime {
         virtual std::optional<Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
     };
 
-    static constexpr std::size_t max_sources = 10;
+    /// A full root's device with shared values has the most, ten: five of Node and five of its run.
+    static constexpr std::size_t max_sources = 12;
 
     std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send; ///< By Flood; may be empty.
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;

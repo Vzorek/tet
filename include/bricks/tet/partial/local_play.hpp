@@ -44,8 +44,8 @@ namespace bricks::tet::partial {
  * game time. An event that reads physical state polls the device adapter's poll function first, unless the hardware's
  * version says nothing changed since the last poll, and records what it read. Consecutive periods of the same tick
  * firings, with the same recorded values and no outward effect, are applied in RAM and journaled as one `C` record
- * (`TickRun`) when the run closes: before any other record, at a pause, at the ticks' merge bound, or when a period
- * differs. An event that starts a transaction reserves its legs in RAM as its `E` record
+ * (`TickRun`) when the run closes: before any other record, at a pause, or once nothing can extend it, at the ticks'
+ * merge bound or when its next period's firings differ or there are none. An event that starts a transaction reserves its legs in RAM as its `E` record
  * applies; offers and answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the run is paused,
  * each step journaled before the frame that depends on it: a part's ending, an `R` record of type 0, which is also its
  * report to the root. A responder applies nothing until its ending: its accept is RAM, and the
@@ -1720,8 +1720,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                .values = std::vector<std::uint8_t>(call->values.begin(), call->values.end())});
         }
 
-        if (firings.empty())
+        if (firings.empty()) {
+            if (m_merge && !m_merge->open(time.game))
+                close();
+
             return 0;
+        }
 
         if (!m_merge || !m_merge->extends(firings, period, time.game) || m_merge->count == LocalRecords::max_periods) {
             close();
@@ -1739,8 +1743,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         ++m_merge->count;
         m_state = candidate;
-        m_sequence += static_cast<std::uint32_t>(m_merge->firings.size());
-        return m_merge->firings.size();
+        const auto applied = m_merge->firings.size();
+        m_sequence += static_cast<std::uint32_t>(applied);
+
+        if (!m_merge->room())
+            close();
+
+        return applied;
     }
 
     /// Whether going from `before` to `after` reaches beyond the device: an advertised value or an LVar component.

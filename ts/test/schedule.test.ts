@@ -48,7 +48,7 @@ test("the schedule example builds; scheduled events read a mutable due time and 
   const output = await mkdtemp(join(tmpdir(), "tet-schedule-example-"));
   try {
     const project = fileURLToPath(new URL("../../games/schedule/tsconfig.json", import.meta.url));
-    const result = await buildGame(project, output, { timeoutMs: 2000 });
+    const result = await buildGame(project, output, { resourceLimit: 10_000_000 });
     assert.deepEqual(errors(result.diagnostics), []);
     for (const name of ["ring", "tick"]) {
       const verification = result.verification?.find(item => item.operation === name);

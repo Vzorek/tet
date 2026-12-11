@@ -27,7 +27,7 @@ async function build(source: string) {
       ${source}
     `);
     const out = join(dir, "out");
-    const result = await buildGame(join(dir, "tsconfig.json"), out, { timeoutMs: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { resourceLimit: 0 });
     const errors = result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
     const logic = result.files.length ? await readFile(join(out, "class-2.js"), "utf8") : "";

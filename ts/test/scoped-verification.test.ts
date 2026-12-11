@@ -41,7 +41,7 @@ test("scoped SMT treats arithmetic admission and immutable params separately fro
 });
 
 test("scoped SMT returns unknown for budgets and unsupported actions", async () => {
-  const [timeout] = await verifyScopedGame(fixture([spend]), { timeoutMs: 0 });
+  const [timeout] = await verifyScopedGame(fixture([spend]), { resourceLimit: 0 });
   assert.equal(timeout.preconditionStability.status, "unknown");
   assert.equal(timeout.predicateAlwaysTrue.status, "unknown");
   const invalid = { ...spend, apply: [{ code: 1, kind: "multiply", value: 2 }] } as unknown as Operation;
@@ -109,7 +109,7 @@ export default definePackage({root: "full", remoteReconciliation: "always", clas
     assert.equal(proven.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length, 0, proven.diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
     assert.equal(proven.verification?.[0].predicateElided, true);
     assert.match(await readFile(join(dir, "proven", "class-1.js"), "utf8"), /if \(phase === 0\) \{\s+return true;/);
-    const skipped = await buildGame(join(dir, "tsconfig.json"), join(dir, "skipped"), { timeoutMs: 0 });
+    const skipped = await buildGame(join(dir, "tsconfig.json"), join(dir, "skipped"), { resourceLimit: 0 });
     assert.equal(skipped.verification?.[0].predicateElided, false);
     assert.match(await readFile(join(dir, "skipped", "class-1.js"), "utf8"), /if \(phase === 0\) \{\s+return n\.read\(0\) >= 0;/);
     const diagnostic = skipped.diagnostics.find(d => d.code === 1003);

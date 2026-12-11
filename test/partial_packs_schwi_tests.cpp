@@ -37,10 +37,10 @@ namespace tet = bricks::tet;
 using Node = tet::test::BasicNode<>;
 using Status = Node::Status;
 
-enum : std::size_t { Root, Charger, Pat, Quin, Ghost };
+enum : std::size_t { Root, Charger, Pat, Quin, Ghost, Tent };
 
 /// The class each device declares.
-constexpr const char* classes[] = {"base", "charger", "pack", "pack", "ghost"};
+constexpr const char* classes[] = {"base", "charger", "pack", "pack", "ghost", "tent"};
 
 std::vector<std::uint8_t> package;
 
@@ -115,8 +115,8 @@ struct Field {
     std::chrono::milliseconds now{0};
     std::uint64_t setup = 0;
 
-    /// The base, the charger and two packs; a ghost too if `ghost`, 5 m beyond the base from the charger.
-    explicit Field(bool ghost = false) : count(ghost ? 5 : 4) {
+    /// The base, the charger and two packs; with more `devices` a ghost, 5 m beyond the base from the charger, and a tent.
+    explicit Field(std::size_t devices = 4) : count(devices) {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
@@ -129,7 +129,7 @@ struct Field {
             }));
 
         // The base in the middle, 5 m from the charger and each pack: no pack hears the charger near yet.
-        const std::array<schwi::Position, 5> at{{{0, 0}, {0, 5}, {5, 0}, {-5, 0}, {0, -5}}};
+        const std::array<schwi::Position, 6> at{{{0, 0}, {0, 5}, {5, 0}, {-5, 0}, {0, -5}, {1, -5}}};
 
         for (std::size_t i = 0; i < count; ++i) {
             nodes.push_back(sim.add_device(type));
@@ -338,6 +338,27 @@ std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::Transaction
     return count;
 }
 
+/// The organizer's changes of a class's runtime params, which a rule gives and guards by, under a partial root.
+void params() {
+    Field field(6);
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    field.pass(5000ms);
+    const auto change = [&](const char* name, std::uint32_t value) {
+        field.act(Root, [&](Node& n, std::uint64_t local) { n.change(name, value, local); });
+        field.pass(3000ms);
+    };
+
+    change("tent.prize", 3);
+    field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(3000ms);
+    require(field.input(Tent, "pay") && field.shown(Tent) == "paid=3", "the value from before the start");
+    require(!field.input(Tent, "pay") && field.shown(Tent) == "paid=3", "enough by its guard");
+    change("tent.most", 3);
+    require(field.input(Tent, "pay") && field.shown(Tent) == "paid=6", "the guard follows the change");
+    change("tent.most", 5);
+    require(!field.input(Tent, "pay"), "and the next");
+}
+
 /// Packs walk up to the charger and buy; one walks off before its offer is heard; a beaming pack traps the ghost.
 void trade() {
     using Role = tet::bayou::TransactionRole;
@@ -345,7 +366,7 @@ void trade() {
     constexpr std::uint8_t trap = 1, sale = 2; // Coded in the order the classes are read.
     enum : std::size_t { Busted = 1, Charge = 3, Points = 4, Trapped = 7, Stock = 1, Till = 2, Soul = 1 };
 
-    Field field(true);
+    Field field(5);
     field.set(Pat, "battery", 80);
     field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
@@ -442,6 +463,7 @@ int main(int argc, char** argv) {
     package.assign(std::istreambuf_iterator<char>(input), {});
     play();
     trade();
+    params();
 
     // Journal use of one pack over five minutes, extrapolated to an hour.
     const auto merged = measure(true);

@@ -37,7 +37,7 @@ async function project(files: Files, run: (build: (options?: BuildOptions) => Pr
     let serial = 0;
     await run(async options => {
       const output = join(dir, `out-${++serial}`);
-      const result = await buildGame(join(dir, "tsconfig.json"), output, { timeoutMs: 0, ...options });
+      const result = await buildGame(join(dir, "tsconfig.json"), output, { resourceLimit: 0, ...options });
       return { result, output, report: result.diagnostics.map(item => formatDiagnostic(item)).join("") };
     }, dir);
   } finally {

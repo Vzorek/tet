@@ -23,8 +23,17 @@ template <class Firing> struct TickRun {
 
     /// Whether `next`, the firings of one period of `next_period` at `game_time`, is this run's next period.
     bool extends(const std::vector<Firing>& next, std::uint32_t next_period, std::uint64_t game_time) const {
-        return firings == next && period == next_period && game_time == first + std::uint64_t{count} * period &&
-               std::uint64_t{count + 1} * period <= span;
+        return firings == next && period == next_period && game_time == first + std::uint64_t{count} * period && room();
+    }
+
+    /// Whether another period fits its span.
+    bool room() const {
+        return (std::uint64_t{count} + 1) * period <= span;
+    }
+
+    /// Whether its next period is still to come, the periods through `game_time` having been made.
+    bool open(std::uint64_t game_time) const {
+        return room() && game_time < first + std::uint64_t{count} * period;
     }
 };
 

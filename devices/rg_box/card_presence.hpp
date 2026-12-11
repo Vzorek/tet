@@ -11,7 +11,8 @@ namespace bricks::tet::rg_box {
 class CardPresence {
   public:
     using Uid = std::vector<std::uint8_t>;
-    bool observe(std::optional<Uid> uid) {
+    /// Whether `uid` was just laid there; `visits` if it is visited then.
+    bool observe(std::optional<Uid> uid, bool visits = true) {
         if (!uid) {
             if (m_misses < 3) ++m_misses;
             if (m_misses >= 3)
@@ -19,13 +20,14 @@ class CardPresence {
             return false;
         }
         m_misses = 0;
-        if (m_uid == uid && !m_again)
+        if (m_uid == uid && !(m_again && visits))
             return false;
-        m_again = false;
+        if (visits)
+            m_again = false;
         m_uid = std::move(uid);
         return true;
     }
-    /// The next card seen counts as just come, also one that lies there already.
+    /// The next card that is visited counts as just come, also one that lies there already.
     void again() { m_again = true; }
     bool present() const { return m_uid.has_value(); }
   private:

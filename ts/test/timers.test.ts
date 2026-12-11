@@ -85,7 +85,7 @@ test("the timers example builds with timers, and its device adapter gets the dev
   const output = await mkdtemp(join(tmpdir(), "tet-timers-example-"));
   try {
     const project = fileURLToPath(new URL("../../games/timers/tsconfig.json", import.meta.url));
-    const result = await buildGame(project, output, { timeoutMs: 2000 });
+    const result = await buildGame(project, output, { resourceLimit: 10_000_000 });
     assert.deepEqual(errors(result.diagnostics), []);
     assert.equal(result.diagnostics.some(d => ts.flattenDiagnosticMessageText(d.messageText, "\n").startsWith("open ")), false);
     const logic = await readFile(join(output, "class-1.js"), "utf8");

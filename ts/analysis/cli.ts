@@ -14,15 +14,15 @@ async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       project: { type: "string", short: "p" },
-      "timeout-ms": { type: "string" },
+      "proof-limit": { type: "string" },
     },
   });
-  const timeoutMs = values["timeout-ms"] === undefined ? undefined : Number(values["timeout-ms"]);
-  if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)) {
-    throw new Error("--timeout-ms requires a nonnegative integer.");
+  const resourceLimit = values["proof-limit"] === undefined ? undefined : Number(values["proof-limit"]);
+  if (resourceLimit !== undefined && (!Number.isSafeInteger(resourceLimit) || resourceLimit < 0)) {
+    throw new Error("--proof-limit requires a nonnegative integer.");
   }
   const { program, diagnostics: typeDiagnostics } = loadProject(values.project ?? defaultProject());
-  const semanticDiagnostics = program ? await analyzeProgram(program, { timeoutMs }) : [];
+  const semanticDiagnostics = program ? await analyzeProgram(program, { resourceLimit }) : [];
   const diagnostics = [...typeDiagnostics, ...semanticDiagnostics];
   for (const diagnostic of diagnostics) {
     process.stderr.write(formatDiagnostic(diagnostic));

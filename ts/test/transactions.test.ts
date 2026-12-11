@@ -207,7 +207,7 @@ test("atomic events: an output after a clamp reads the field before it, so reser
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
-    const { classes } = await verifyScopedPackage(games!, { timeoutMs: 5_000 });
+    const { classes } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     return classes.flat().find(item => item.deviceClass === "pack" && item.operation === "tally")!.outputBounds.status;
   };
   const plain = await sent(tally(""));
@@ -224,7 +224,7 @@ pack.on("fill", sequence(${update}level.send({ c: pack.state.charge }))).precond
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
-    const { classes } = await verifyScopedPackage(games!, { timeoutMs: 5_000 });
+    const { classes } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     return classes.flat().find(item => item.deviceClass === "pack" && item.operation === "fill")!.outputBounds.status;
   };
   const plain = await sent(fill(""));
@@ -466,16 +466,16 @@ function packageClasses(bytes: Uint8Array) {
 test("partial-packs: sale and trap build; the package marks responders; starting events never merge", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-transactions-gb-"));
   try {
-    const result = await buildGame(join(packs, "tsconfig.json"), out, { timeoutMs: 2_000 });
+    const result = await buildGame(join(packs, "tsconfig.json"), out, { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
-    // Classes: base 0, charger 1, ghost 2, pack 3. The charger responds to packs (sale), the pack to ghosts (trap); a
+    // Classes: base 0, charger 1, ghost 2, pack 3, tent 4. The charger responds to packs (sale), the pack to ghosts (trap); a
     // class hears only the classes it reads or binds.
     const classes = packageClasses(await readFile(join(out, "package.bin")));
     assert.deepEqual(classes.map(item => [item.name, item.flags & 32, item.responds]),
-      [["base", 0, 0], ["charger", 32, 1 << 3], ["ghost", 0, 0], ["pack", 32, 1 << 2]]);
-    assert.deepEqual(classes.map(item => [item.heard, item.flags & 8]), [[0, 0], [0, 8], [1 << 3, 0], [1 << 1, 8]]);
+      [["base", 0, 0], ["charger", 32, 1 << 3], ["ghost", 0, 0], ["pack", 32, 1 << 2], ["tent", 0, 0]]);
+    assert.deepEqual(classes.map(item => [item.heard, item.flags & 8]), [[0, 0], [0, 8], [1 << 3, 0], [1 << 1, 8], [0, 0]]);
 
     const files = await readdir(out);
     assert.ok(files.includes("adapter-ghost-generic.js"));

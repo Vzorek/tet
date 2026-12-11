@@ -259,20 +259,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /**
-     * The organizer's change of a runtime param, also while paused (tet/docs/scoped-setup.md#runtime-params): nothing
-     * changes if the value is out of its range (`Refused`), or the timeline or the journal is full.
+     * The organizer's change of a runtime param to a value in its range that the timeline has room for (`Node::change`),
+     * also while paused (tet/docs/scoped-setup.md#runtime-params). Nothing changes if the journal is full.
      */
     Result change(const bayou::RuntimeParam& param, std::uint32_t value, bayou::DeviceTime time) {
-        const auto call = m_game.change(param, value, m_values);
-
-        if (!call)
-            return Result::Refused;
-
-        if (m_full || (fits && !fits({.type = param.type, .data = {call->values.begin(), call->values.end()}})))
+        if (m_full)
             return Result::Full;
 
         m_session = std::max(m_session, time.session);
-        return event_record(*call);
+        return event_record(m_game.change(param, value, m_values));
     }
 
     /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.

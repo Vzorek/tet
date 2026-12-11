@@ -126,7 +126,7 @@ test("exact arithmetic, boolean terms, and assignment to multiple fields", async
   assert.deepEqual(states.after, { n: start.toString(), flag: false });
 });
 
-test("unsupported, missing, ill-sorted, and time-budgeted models remain unknown", async () => {
+test("unsupported, missing, ill-sorted, and limited models remain unknown", async () => {
   const property = "invariant-preservation";
   assert.equal((await check({ property, operation: "absent" })).status, "unknown");
   assert.equal((await check({ property, operation: "increment" }, { invariant: undefined })).status, "unknown");
@@ -136,7 +136,7 @@ test("unsupported, missing, ill-sorted, and time-budgeted models remain unknown"
   assert.equal((await check({ property, operation: "bad" }, {
     transitions: { bad: { assignments: { n: { kind: "unsupported" } as unknown as Expr } } },
   })).status, "unknown");
-  assert.equal((await verify({ model, property, operation: "increment" }, { timeoutMs: 0 })).status, "unknown");
+  assert.equal((await verify({ model, property, operation: "increment" }, { resourceLimit: 0 })).status, "unknown");
 });
 
 test("effect preservation covers states reached after a rule leaves the invariant", async () => {
@@ -169,9 +169,24 @@ test("effect preservation covers states reached after a rule leaves the invarian
 
 test("Z3 reports unknown when a nonzero solver budget is exhausted", async () => {
   const result = await verify({ model, property: "invariant-preservation", operation: "increment" }, {
-    timeoutMs: 1_000,
     resourceLimit: 1,
   });
   assert.equal(result.status, "unknown");
   assert.match(result.reason, /^Z3:/);
+});
+
+test("a proof takes as much of its limit whatever was solved before", async () => {
+  const query: VerificationQuery = { model, property: "commutativity", operation: "decrement", concurrentOperation: "reset" };
+  const limits = [1, 10, 20, 40, 60, 80, 100, 150, 200, 300, 400, 600, 800, 1_000, 10_000];
+  const results = async (between: () => Promise<unknown>) => {
+    const out: string[] = [];
+    for (const resourceLimit of limits) {
+      out.push((await verify(query, { resourceLimit })).status);
+      await between();
+    }
+    return out;
+  };
+  const alone = await results(async () => undefined);
+  assert.ok(alone.includes("unknown") && alone.at(-1) !== "unknown");
+  assert.deepEqual(await results(() => verify({ model, property: "invariant-preservation", operation: "increment" })), alone);
 });

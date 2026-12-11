@@ -78,8 +78,8 @@ test("SMT guard elision changes executable runtime JS; unknown keeps the guard",
   const output = await mkdtemp(join(tmpdir(), "tet-runtime-proof-"));
   const project = fileURLToPath(new URL("../../games/scoped-setup/tsconfig.json", import.meta.url));
   try {
-    const proven = await buildGame(project, join(output, "proven"), { timeoutMs: 2000 });
-    const unknown = await buildGame(project, join(output, "unknown"), { timeoutMs: 0 });
+    const proven = await buildGame(project, join(output, "proven"), { resourceLimit: 10_000_000 });
+    const unknown = await buildGame(project, join(output, "unknown"), { resourceLimit: 0 });
     assert.equal(proven.verification?.find(p => p.operation === "storm")?.predicateElided, true);
     assert.equal(unknown.verification?.find(p => p.operation === "storm")?.predicateElided, false);
     const optimized = await readFile(join(output, "proven", "class-2.js"), "utf8");

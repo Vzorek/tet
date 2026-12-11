@@ -245,7 +245,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/partial-packs
         DEPENDS game_build ${game_build_sources}
             ../ts/games/partial-packs/game.ts ../ts/games/partial-packs/pack-generic.ts
-            ../ts/games/partial-packs/charger-generic.ts ../ts/games/partial-packs/ghost-generic.ts
+            ../ts/games/partial-packs/charger-generic.ts ../ts/games/partial-packs/ghost-generic.ts ../ts/games/partial-packs/tent-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/barter/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js

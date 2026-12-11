@@ -479,6 +479,48 @@ void links_never_fill_the_library() {
     require(library.contains(other), "and another game's only revision");
 }
 
+/// A device that is not the root drops what it played long ago; the root keeps it and says that it is full.
+void played_sessions() {
+    for (const bool root : {false, true}) {
+        esp_partition_t first(8 * 4096), second(8 * 4096);
+        Library library(&first, &second);
+        library._drops_played = !root;
+        const auto game = library.put(test::encode_package(golden_spec()));
+        std::vector<std::uint64_t> setups, sessions;
+        std::string problem;
+
+        // The loaded one is older than the last three.
+        for (std::uint32_t i = 0; i < 1000 && problem.empty(); ++i) {
+            try {
+                setups.push_back(library.put(encode(Setup{.name = "s", .revision = i + 1, .game = "golden"})));
+                sessions.push_back(
+                    library.put(encode(Session{.nonce = i, .game = game, .setup = setups.back(), .root = 1})));
+                library.touch(sessions.back());
+                library.pin({sessions.front(), setups.front(), game});
+            } catch (const std::runtime_error& error) {
+                problem = error.what();
+            }
+        }
+
+        if (root) {
+            require(problem.starts_with("library is full: the root keeps every game") && sessions.size() > 10,
+                    "the root is full");
+
+            for (std::size_t i = 0; i < sessions.size(); ++i)
+                require(library.contains(sessions[i]) && library.contains(setups[i]), "and keeps all");
+
+            continue;
+        }
+
+        require(problem.empty() && library.contains(sessions[0]) && library.contains(setups[0]), "the loaded one stays");
+        require(library.contains(game) && !library.contains(sessions[1]) && !library.contains(setups[1]),
+                "an old one is dropped");
+
+        for (auto i = sessions.size() - Library::last_played; i < sessions.size(); ++i)
+            require(library.contains(sessions[i]) && library.contains(setups[i]), "the last three stay");
+    }
+}
+
 void setups_and_sessions() {
     const Setup setup{
         .name = "evening",
@@ -691,6 +733,7 @@ int main(int argc, char** argv) {
     index_read_cost();
     library_ranges();
     links_never_fill_the_library();
+    played_sessions();
     check_linking_formats();
     setups_and_sessions();
     setup_validation();

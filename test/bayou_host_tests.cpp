@@ -858,10 +858,6 @@ void labelling(Field& field) {
     require(field.visit(host, first, "load").outcome == Outcome::Committed);
 }
 
-/**
- * The renderer learns of the card on the reader as plain arguments: the type while the hardware reports one, the card id
- * once a visit read it, or why the visit refused it; nothing once the card is gone. The box's renderer shows them.
- */
 /// What the root's console says of the card on box A's reader: its id, class, colour, marking and whether it was heard.
 std::string guest_at_a(Field& field) {
     for (int at = 0; at < 4; ++at) {
@@ -924,10 +920,18 @@ void guest_on_a_host(Field& field) {
     reader._guest = tet::GuestType::Card;
     field.visit(field.a(), card, "load");
     field.run(field._now + 1000);
+    require(guest_at_a(field) == "- - - - -");
     reader._guest.reset();
 
     for (int i = 0; i < 50; ++i) {
         field.run(field._now + 100);
+        require(guest_at_a(field) == "- - - - -");
+    }
+
+    // Another run's word, and a stranger's, is none.
+    for (const auto& [sender, other_run] : {std::pair{a_mac, 1u}, std::pair{a_mac + 100, 0u}}) {
+        const auto run = static_cast<std::uint32_t>(field.root().device().state().run) + other_run;
+        field.root().receive(sender, tet::GuestFrame{.run = run, .card = card.id()}.encode(), field._now);
         require(guest_at_a(field) == "- - - - -");
     }
 
@@ -946,6 +950,10 @@ void guest_on_a_host(Field& field) {
     field.run(field._now + 5000);
 }
 
+/**
+ * The renderer learns of the card on the reader as plain arguments: the type while the hardware reports one, the card id
+ * once a visit read it, or why the visit refused it; nothing once the card is gone. The box's renderer shows them.
+ */
 void rendering_a_visit(Field& field) {
     auto& host = field.a();
     auto& reader = host.hardware();

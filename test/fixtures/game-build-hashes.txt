@@ -149,14 +149,16 @@ partial-counter/adapter-player-generic.js 4a11c5b16d455495a4213aec3b2f747afc0963
 partial-counter/package.bin 542ba6470edd7c80bd6163a50fb9f615ea02dc9b258a49061ee8eb525641af45
 partial-packs message GAME1015 ts/games/partial-packs/game.ts:27:22 The timeline holds at least 170 timeline events of the widest type, "storm" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 partial-packs warning GAME1015 ts/games/partial-packs/game.ts:27:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:28] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-packs/class-1.js 5eb297342a70df1405be2f112625afd12d19ddda7f14effee23047c0ed3e65e0
-partial-packs/class-2.js 836adce15569290c7212a37cb8ea4fb0459c74d370780eafdc517e0367da58f6
-partial-packs/class-3.js a31981a9996b1e6537f1e7c8d619b18ec471c411b05ad20f28dbe0ca7d7df3f8
-partial-packs/class-4.js d67722640762316b036b6a3b565fb26da40a031b6aa4da9ae99ba0fed94fa56b
+partial-packs/class-1.js 43299344da1ddb86f57fa4f702bc8868d8449c9dcf603856a2cb78abfea20edf
+partial-packs/class-2.js cccfa440b28ba037508e77a3bd381adc6f03712b8f2eb5d13af42315df62630c
+partial-packs/class-3.js 96f1a3c51efb2714cee19cb91b0f9773c3ebee9c770f30d6560de0a879b91d99
+partial-packs/class-4.js 573712f000685f1e2d71789286119eb224ee90ff58f116d861b62a109af92120
+partial-packs/class-5.js 3cf546212c82c1e6779e1815eeb4df534e86938b827fab0f6b2f8f7241451221
 partial-packs/adapter-charger-generic.js 0ae8193297576bef8ab9c7e119faa72afe4180b90dc5e4fbe4b9968771e70ad6
 partial-packs/adapter-ghost-generic.js 1f82f1a22e4bc491f1644a7029a0b9a1d6d6035155d1f2dd48f877ccac105eb8
 partial-packs/adapter-pack-generic.js e3d56ac69c340e2e0727a181c42ee9aa88f57296045c7508c8559cb4ec5ca33e
-partial-packs/package.bin 2a9b3c6df2746d829d4773718a811c5f501b7851efa4994308e2ced942a5b19c
+partial-packs/adapter-tent-generic.js 448bc13809e205dac85889f7ed0db2b616039945519dd68fb000a364d5b41a67
+partial-packs/package.bin 96534d47dba72884ac5990fd38b7ae2cd3edc1875deac623657ed28c2c2fbd87
 partial-publications/class-1.js 552a74f3a753a1f8bc45a5276003820b4f32cfbe07d540e3170d72e32409dfc3
 partial-publications/class-2.js 43fa89994c0a1aa033646836647f98a6721bd7e116ed41236b33dd20a8354bc1
 partial-publications/adapter-player-generic.js 1287a0e985efeb50005cff2cac00c5bae20ee9a3819758894247c58b9de4ac13

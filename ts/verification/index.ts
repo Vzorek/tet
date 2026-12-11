@@ -3,4 +3,4 @@ export type {
   VerificationCounterexample, VerificationOptions, VerificationProperty,
   VerificationQuery, VerificationResult,
 } from "./model.js";
-export { verify } from "./verifier.js";
+export { verify, VerificationTimeout } from "./verifier.js";

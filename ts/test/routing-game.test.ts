@@ -15,7 +15,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
   const out = await mkdtemp(join(tmpdir(), "tet-routing-"));
   try {
     // A generous solver budget makes every router result decisive.
-    const result = await buildGame(project, out, { timeoutMs: 5000 });
+    const result = await buildGame(project, out, { resourceLimit: 10_000_000 });
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
     // Classes by name: factory, organizer, sink, source, truck. Only routers and the root have adapters.
@@ -68,7 +68,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
 test("the routing game's rg_box adapters render the box screen and make only start", async () => {
   const out = await mkdtemp(join(tmpdir(), "tet-routing-rg-box-"));
   try {
-    await buildGame(project, out, { timeoutMs: 5000 });
+    await buildGame(project, out, { resourceLimit: 10_000_000 });
 
     // Execute a bundled device adapter at the runtime's binding boundary: the render envelope and the button inputs
     // must agree, pause and the popup included.

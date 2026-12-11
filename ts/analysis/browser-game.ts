@@ -26,7 +26,7 @@ export interface BrowserBuildOptions {
   loadLogic?: GameCompilerHost["loadLogic"];
   name?: string;
   revision?: number;
-  timeoutMs?: number;
+  resourceLimit?: number;
   /** Virtual tsconfig path. Without a config, /game.ts is the entry point. */
   project?: string;
   authoringFileName?: string;
@@ -106,7 +106,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     await initializeVerification();
     const build = options.platform?.build ?? (await import("esbuild-wasm")).build;
     const result = await compileGame(program, {
-      timeoutMs: options.timeoutMs, package: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
+      resourceLimit: options.resourceLimit, package: { name: options.name ?? "browser-game", revision: options.revision ?? 1 },
     }, {
       authoringFiles: [authoring], defaultPackageName: options.name ?? "browser-game", build,
       bundleAdapters: (entries, classes, adapterOptions) => bundleAdapters(entries, classes,

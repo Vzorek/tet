@@ -172,7 +172,7 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
           .precondition(player.state.n.atMost(8));
         export default definePackage({ root: "partial", classes: [root, player] });
       `);
-      const result = await buildGame(config, join(temp, `out-${counters}`), { timeoutMs: 0 });
+      const result = await buildGame(config, join(temp, `out-${counters}`), { resourceLimit: 0 });
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
     };
     const fits = await build(1);
@@ -220,7 +220,7 @@ test("the verifier takes a u8 field over its range", async () => {
 test("the build lays a class out in bytes, in name order, and prints it", async () => {
   const temp = await mkdtemp(join(tmpdir(), "tet-layout-widths-"));
   try {
-    const result = await buildGame(join(here, "../../games/widths/tsconfig.json"), temp, { timeoutMs: 0 });
+    const result = await buildGame(join(here, "../../games/widths/tsconfig.json"), temp, { resourceLimit: 0 });
     assert.equal(result.files.length, 2, result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
     // Fields in name order, as the build sorts them: host, large, medium, owner, small. bayou_js_tests' widths::run runs it.
     assert.equal(result.layouts, ["class player: 19 of 256 B", "    0  6 B host", "    6  4 B large", "   10  2 B medium",
