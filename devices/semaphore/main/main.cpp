@@ -703,7 +703,7 @@ class Console {
         router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
     };
     node.send = send;
-    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, 0); };
+    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };

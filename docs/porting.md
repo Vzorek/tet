@@ -26,7 +26,7 @@ A class that is a `Hardware` (`include/bricks/tet/hardware.hpp`):
 - **the storage**: three flash partitions, one for the journal and two for games; see [storage](storage.md#partitions);
 - **the device's id**: its MAC address;
 - **its type**: the name of the folder;
-- **the radio**, for packets up to 1447 bytes: `send(packet, ttl)`, which others repeat up to `ttl` times, and `send_nearby(packet)`, which nobody repeats. `Flood` of bricks does the repeating. `from` is who sent a packet first; give `strength` only if it was heard straight from there;
+- **the radio**, for packets up to 1447 bytes: `send(packet, ttl)`, which travels up to `ttl` hops, and `send_nearby(packet)`, which nobody repeats (`ttl` 1, `nearby_ttl`). `Flood` of bricks does the repeating. `from` is who sent a packet first; give `strength` only if it was heard straight from there;
 - **`on_failure`**: writes a hard error to the log of failures;
 - **whether it is the root**, and whether it can be a full one;
 - **random numbers**.

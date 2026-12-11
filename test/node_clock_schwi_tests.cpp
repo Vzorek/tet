@@ -77,7 +77,7 @@ struct Resident {
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
-            router->send(packet(bytes), 0);
+            router->send(packet(bytes), 1);
         };
         // Receiving a history datagram reads session time, so it fails like a poll once the clock is exhausted (it
         // still relays datagrams then).

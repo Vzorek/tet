@@ -113,7 +113,7 @@ struct Resident {
                      .target = SchwiAddress{.value = static_cast<std::uint8_t>(origins - origin)},
                      .source_seq = 0,
                      .payload = {bytes.begin(), bytes.end()}},
-                    0);
+                    1);
     }
 
     void publish(const Publish& event) {

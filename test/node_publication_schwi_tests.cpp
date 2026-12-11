@@ -79,7 +79,7 @@ struct Resident {
             [this] { return random(); },
             full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 0); };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 1); };
         router->register_callback(
             [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });

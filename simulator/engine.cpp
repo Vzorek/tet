@@ -161,7 +161,7 @@ struct Resident {
         };
         node.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             ++frames;
-            powered->router.send(packet(bytes), 0);
+            powered->router.send(packet(bytes), tet::nearby_ttl);
         };
         transport.register_callback([this](Packet received) {
             if (powered)

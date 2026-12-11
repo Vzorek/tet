@@ -100,7 +100,7 @@ struct Resident {
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 0); };
+        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });

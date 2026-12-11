@@ -205,7 +205,7 @@ struct Resident {
             require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
             ++sent[bytes[0]];
             ++frames;
-            router->send(packet(bytes), 0);
+            router->send(packet(bytes), 1);
         };
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
