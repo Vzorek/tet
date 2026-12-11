@@ -134,6 +134,19 @@ try {
       await page.locator('#conflict-fixed').getByRole('button', {name:'Take the fix back'}).last().click();
       for (let i = 0; sent.length < 3 && i < 50; ++i) await page.waitForTimeout(200);
       await page.locator('#board').hover(); await page.locator('#conflict-fixed summary', {hasText:'1'}).waitFor();
+      // What the root warns of rings it too, until the root says so no more.
+      let warning = 'the timeline is full: 2 timeline events refused; the game goes on; invariant "hp" does not hold';
+      await page.route('**/api/root', async route => {
+        const response = await route.fetch(), body = await response.json();
+        if (body.observed) body.observed.warning = warning;
+        await route.fulfill({response, json:body}).catch(() => {});
+      });
+      await page.locator('#bar-bell.high', {hasText:'2'}).click();
+      assert.deepEqual(await page.locator('#warning-list .row').allInnerTexts(), ['Too many messages to everyone\nNot sent: 2. The rest of the game works.',
+        'Something in the game is not as it should be\nhp. The game goes on. Its designer knows what it means.']);
+      warning = '';
+      await page.locator('#bar-bell').waitFor({state:'hidden'}); assert.equal(await page.locator('#warnings').isVisible(), false);
+      await page.unrouteAll({behavior:'ignoreErrors'});
     }
     await page.locator('#toggle-panel').click();
     // Setting up the next game leaves the running one alone, up to pressing Make ready.

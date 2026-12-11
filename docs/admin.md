@@ -83,7 +83,7 @@ All can be undone for half a minute.
 
 ## When something goes wrong
 
-A red **!** in the bar says that the root has stopped, or lost track of a device. Other errors show only on the device. See [troubleshooting](troubleshooting.md).
+The bell also shows what the root warns of. A red **!** in the bar says that the root has stopped, or lost track of a device. Other errors show only on the device. See [troubleshooting](troubleshooting.md).
 
 ## See
 

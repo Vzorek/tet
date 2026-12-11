@@ -1,4 +1,4 @@
-import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, withoutClass } from './live.js';
+import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = !usb && new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
@@ -755,13 +755,23 @@ async function share(slot, change, amount, run = runKey(), after = '') {
   arrived('shared ' + slot, amount); showParams();
   notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === runKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
 }
+/// What the root says is wrong with it, or warns of: each a title and a detail.
+function warned() {
+  const o = observedRoot;
+  return o ? [...o.problem ? [{ title: stopped() ? errorText(o.error) : t('rootSays'), detail: o.problem }] : [], ...warnings(o.warning ?? '')] : [];
+}
+let warnedOf = '';
 /// The bell in the bar, and what it tells of in the panel (docs/admin-internals.md).
 const conflictKey = c => `${c.device} ${c.time} ${c.event}`;
 function undecided() { return (shared?.conflicts ?? []).filter(c => c.state === 'open' && !keeping.has(conflictKey(c))); }
 function showBell() {
-  const ring = observedRoot && sharedFor === runKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), label = t('conflictsN', { n: ring.length });
-  bell.hidden = !ring.length; bell.className = 'icon ' + (ring.some(c => c.severity === 'high') ? 'high' : 'low');
-  if (bell.title !== label) { bell.innerHTML = icons.bell; bell.append(make('span', ring.length)); bell.title = label; bell.setAttribute('aria-label', label); }
+  const ring = observedRoot && sharedFor === runKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), told = warned();
+  const label = [told.length && t('warningsN', { n: told.length }), ring.length && t('conflictsN', { n: ring.length })].filter(Boolean).join(' · '), n = ring.length + told.length;
+  bell.hidden = !n; bell.className = 'icon ' + (told.length || ring.some(c => c.severity === 'high') ? 'high' : 'low');
+  if (bell.title !== label) { bell.innerHTML = icons.bell; bell.append(make('span', n)); bell.title = label; bell.setAttribute('aria-label', label); }
+  const now = JSON.stringify(told);
+  $('warnings').hidden = !told.length;
+  if (now !== warnedOf) { warnedOf = now; $('warning-list').replaceChildren(...told.map(w => { const item = row(w.title, w.detail); item.classList.add('conflict', 'high'); return item; })); }
 }
 /// A choice: an icon and a word. Not by the second click of two, which was meant for what stood there before.
 let changedAt = 0;
@@ -932,7 +942,7 @@ document.addEventListener('visibilitychange', refresh);
 function chooseSession() { uploadedSetup = null; failed = null; rootButtons(); }
 $('root-draft').onchange = () => { picked = true; chooseSession(); renderMap(); };
 $('install-here').onclick = () => $('package-file').click();
-$('bar-bell').onclick = () => { side('panel', true); $('conflicts').scrollIntoView({ block: 'nearest' }); $('conflict-list').querySelector('button')?.focus(); };
+$('bar-bell').onclick = () => { side('panel', true); $(warned().length ? 'warnings' : 'conflicts').scrollIntoView({ block: 'nearest' }); $('conflict-list').querySelector('button')?.focus(); };
 $('bar-trouble').onclick = () => { if (stopped()) notice($('bar-trouble').title, true, t('errorIs', { error: observedRoot.error })); else { location.hash = 'map'; openTrouble(); } };
 
 async function checkGame() {

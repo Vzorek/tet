@@ -58,7 +58,7 @@ def service(connected=True):
 def observation(request):
     code, body = request({'op':'status'})
     assert code == 200, body
-    return {k:v for k,v in body['observed'].items() if k != 'error'}
+    return {k:v for k,v in body['observed'].items() if k not in ('error', 'problem', 'warning')}
 
 def artifact(request):
     code, body = request(dict(op='save-setup',revision=0,id='',name='Test',game='test',assignments='020000000001 ' + ' '.join(f'key{i}={i}' for i in range(64))), '/api/workspace')

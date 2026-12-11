@@ -33,7 +33,7 @@ If it shows on the root, the others play on, but without what needs the root. Ma
 
 ## A warning
 
-The game goes on. The admin page shows the last of these; the others are under `warning` in the root's [`status`](console.md#status):
+The game goes on. The bell of the admin page shows:
 
 - *A check objects*: something that must always be true is not. The designer knows what it means.
 - *The timeline is full*: the root can send no more messages to all. The rest of the game works.

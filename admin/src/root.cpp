@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 
 namespace bricks::admin {
 namespace {
@@ -97,11 +98,42 @@ Fields parse(std::string_view form) {
 
 struct Status {
     std::string mac, session, run, seq, running, error;
+    std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
+
     std::string json() const {
         return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"run\":" + quote(run) +
-               ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) + ",\"error\":" + quote(error) + "}";
+               ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) + ",\"error\":" + quote(error) +
+               ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) + "}";
+    }
+
+    /// Whether `other` is the same state, whatever each warns of.
+    bool same(const Status& other) const {
+        const auto state = [](const Status& s) { return std::tie(s.mac, s.session, s.run, s.seq, s.running, s.error); };
+        return state(*this) == state(other);
     }
 };
+
+/// The text ` name="…"` of a status line, which may hold quotes itself: it ends where the next field begins.
+std::string status_text(std::string_view line, std::string_view name) {
+    const auto start = " " + std::string(name) + "=\"";
+    const auto at = line.find(start);
+
+    if (at == std::string_view::npos)
+        return {};
+
+    const auto text = line.substr(at + start.size());
+
+    for (auto end = text.find('"'); end != std::string_view::npos; end = text.find('"', end + 1)) {
+        const auto next = text.substr(end + 1);
+        const auto field = next.find_first_not_of("abcdefghijklmnopqrstuvwxyz_", 1);
+
+        if (next.empty() || (next[0] == ' ' && field > 1 && field != std::string_view::npos && next[field] == '='))
+            return std::string(text.substr(0, end));
+    }
+
+    return {};
+}
+
 Status status(RootConsole& console) {
     auto line = console.exchange("status");
     if (!line.starts_with("TET STATUS "))
@@ -124,7 +156,9 @@ Status status(RootConsole& console) {
              hex(number(fields.at("run"), 16)),
              std::to_string(number(fields.at("seq"), 10)),
              fields.at("running"),
-             fields.at("error")};
+             fields.at("error"),
+             status_text(line, "problem"),
+             status_text(line, "warning")};
     if (s.mac.size() != 12 || s.mac == "000000000000" || (s.running != "0" && s.running != "1"))
         throw std::runtime_error("Invalid root status");
 
@@ -1139,7 +1173,7 @@ RootResult RootProxy::execute(std::string_view form) {
 
             // Prove readback support before a mutating create, especially with older console firmware.
             tet::decode_setup(read_object(*console_, number(fields.at("setup"), 16)));
-            if (status(*console_).json() != observed.json())
+            if (!status(*console_).same(observed))
                 return fail(409, "Root changed during creation preflight; refresh");
 
             object = hex(create(*console_, number(fields.at("setup"), 16)));

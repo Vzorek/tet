@@ -70,7 +70,7 @@ let seen = null, preparing = false;
 const roster = { setup: 'aa', started: false, classes: { badge: ['pack', 'charger'], lamp: ['charger'] }, list: [
   told(A, 'joined', { class: 'charger', map: 'Forest', x: 2500, y: 5000 }), told(B, 'joined', { class: 'charger', map: 'Forest', x: 7500, y: 5000 }), told(pat, 'joined', { class: 'pack' }),
   told(waits, 'waiting') ] };
-const { eventName, initLive, parseNames, sharedName, withoutClass } = await import('../web/live.js');
+const { eventName, initLive, parseNames, sharedName, warnings, withoutClass } = await import('../web/live.js');
 // Two maps; the page shows the first. The workspace has the names table of game aa.
 const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\nvalue 1 131075 reach\nparam 1 131075 setup\n' +
   'label 1 131074 1 Blue team\nshared 0 boss_hp\nevent 1 2 drink_a_potion\n';
@@ -477,5 +477,8 @@ replies = [() => ({ status: 409, body: { error: "device: no full root's views ar
 await poll();
 assert.match($('live-status').textContent, /cannot be watched/);
 assert.match($('live-detail').textContent, /remoteReconciliation "always"/);
+
+// A warning names the devices as the page does.
+assert.equal(warnings(`invariant "hp" does not hold: device ${pat}, ${B} and 2 more`)[0].detail, 'hp: Q7, badge 0002, + 2. The game goes on. Its designer knows what it means.');
 
 console.log('Live page: anchors, runs, names tables, maps, hard error, gaps, cards and views refused passed');

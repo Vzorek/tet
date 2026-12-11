@@ -152,6 +152,23 @@ void live() {
     assert(idle_proxy.execute("op=live&since=0").status == 409);
 }
 
+/// What the root says is wrong reaches the page in its words, quotes and all.
+void warnings() {
+    ScriptedRoot root;
+    root.replies = {{"status", status + " problem=\"a \"b\" c\" warning=\"invariant \"hp\" does not hold: device 020000000003; "
+                                        "conflicts: 1\" node_us=5 output={\"a\":\"b\"}"}};
+    RootProxy proxy(root);
+    const auto told = proxy.execute("op=status");
+    assert(told.status == 200 && told.body.find("\"problem\":\"a \\\"b\\\" c\"") != std::string::npos);
+    assert(told.body.find("\"warning\":\"invariant \\\"hp\\\" does not hold: device 020000000003; conflicts: 1\"") !=
+           std::string::npos);
+
+    for (const auto* rest : {" problem=\"\" warning=\"\" output=null", ""}) {
+        root.replies = {{"status", status + rest}};
+        assert(proxy.execute("op=status").body.find("\"problem\":\"\",\"warning\":\"\"") != std::string::npos);
+    }
+}
+
 void labels() {
     tet::test::PackageSpec spec{.name = "charging", .revision = 3};
     spec.required_root = tet::RootType::Full;
@@ -179,6 +196,7 @@ void labels() {
 
 int main() {
     live();
+    warnings();
     labels();
     std::cout << "Live view and labels passed\n";
 }

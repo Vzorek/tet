@@ -51,7 +51,7 @@ class RootConsole {
                           static_cast<unsigned long long>(state.session), static_cast<unsigned long long>(state.run),
                           state.timeline.running(),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
-            return out;
+            return out + (" problem=\"" + root.problem() + "\" warning=\"" + root.warning() + "\"");
         }
 
         if (auto out = library_query(root.library(), line))

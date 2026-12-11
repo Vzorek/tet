@@ -3,7 +3,7 @@
 // Usage: node admin/test/page-texts.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const { texts, t, translate } = await import('../web/live.js');
+const { texts, t, translate, warnings } = await import('../web/live.js');
 const read = name => readFileSync(new URL('../web/' + name, import.meta.url), 'utf8');
 const html = read('index.html'), css = read('style.css');
 const [code, tables] = read('live.js').split('export const texts');
@@ -39,6 +39,20 @@ globalThis.document = { documentElement: {}, querySelectorAll: () => [] };
 translate('cs');
 assert.deepEqual([1, 2, 4, 5, 0, 22].map(n => t('runs', { n })), ['1 kolo', '2 kola', '4 kola', '5 kol', '0 kol', '22 kol']);
 assert.equal(document.documentElement.lang, 'cs');
+
+// What the root warns of, each in plain words; not what the page shows elsewhere.
+assert.deepEqual(warnings(''), []);
+assert.deepEqual(warnings('device 020000000003 is no longer replayed: no such event; conflicts: 2'), []);
+const warning = ['the timeline is full: 2 timeline events refused; the game goes on',
+  'the root\'s journal holds about 5 h of 9 devices\' records, under the game\'s expected 12 h; a full journal stops the run',
+  'device 020000000003 is no longer replayed: bad; conflicts: 1', 'invariant "hp" does not hold', 'invariant "all" threw',
+  'invariants not checked: out of memory'].join('; ');
+assert.deepEqual(warnings(warning), [{ title: 'Příliš mnoho zpráv pro všechny', detail: 'Neodeslaných: 2. Zbytek hry funguje.' },
+  { title: 'Ústředně možná dojde místo', detail: 'Vystačí asi na 5 h a hra má trvat 12 h. Až dojde, hra se zastaví.' },
+  { title: 'Něco ve hře není, jak má být', detail: 'hp. Hra běží dál. Co to znamená, ví její autor.' },
+  { title: 'Jedna z kontrol, které hra má, nefunguje', detail: 'all. Hra běží dál. Co to znamená, ví její autor.' },
+  { title: 'Hra se sama nekontroluje', detail: 'Jinak běží dál. out of memory' }]);
+assert.deepEqual(warnings('anything new'), [{ title: 'Ústředna hlásí', detail: 'anything new' }]);
 
 // Contrast: 4.5 for text, 3 for what marks a control or a state.
 const variables = block => Object.fromEntries([...block.matchAll(/--([\w-]+):(#[0-9a-f]{6})\w*/g)].map(m => [m[1], m[2]]));
