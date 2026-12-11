@@ -637,6 +637,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     /// Records admitted, root events, devices in the views and shared writes counted then.
     std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::uint32_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
+    bool m_root_open = false;      ///< The root's play replayed its journal: what it learns now, it journals.
     std::size_t m_members = 0;                ///< Admissions joined to the views and publications.
     std::uint32_t m_session = 0;
     std::vector<Airtime::Source*> m_attached;
@@ -764,6 +765,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                     open_views(session, index, code, external);
 
                 m_root->open(session, m_resident.mac, context, external);
+                m_root_open = true;
                 m_device.recovered_time(m_root->session());
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
@@ -1020,8 +1022,13 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                 continue;
             }
 
-            if (const auto* known = m_views->device(admission.id))
+            if (const auto* known = m_views->device(admission.id)) {
                 m_publications.remove(known->owner);
+
+                // Live, the root journals that the view starts over; at boot its journal says so already.
+                if (m_root_open)
+                    m_root->restarted(admission.id);
+            }
 
             const auto& device = m_views->add(admission.id, owner, admission.class_index, setup_row(admission.id));
             m_publications.add({.owner = owner,

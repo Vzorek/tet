@@ -329,6 +329,23 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /**
+     * Under a full root, `device` was admitted again with another class and its view starts over: journaled as an `O`
+     * record, so that boot replays to the new view only its records from here on (docs/full-root.md).
+     * @return False if the journal refused it; the root stops acknowledging then.
+     */
+    bool restarted(DeviceId device) {
+        const Restart restart{.device = device};
+        const auto record = restart.encode(m_buffer);
+
+        if (m_full || !record || !m_journal.append(*record)) {
+            m_full = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Under a full root, the organizer's pause correction of device `device`: `writes` set its values, absolute, at the
      * session's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
      * local or neighborhood LVar, goes to it, journaled as one `X` record before it is sent. Returns its number. A shared
@@ -939,9 +956,20 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_since = 0;
     }
 
-    /// Rebuilds the root from its session: newest first to the newest `P`, then forward from it through the class.
+    /// Rebuilds the root from its session: newest first to the newest `P`, then forward from it through the class. A
+    /// device's `D` records before its last `O` were of a class it no longer plays, whose view is gone.
     void recover() {
         std::optional<std::size_t> from;
+        std::map<DeviceId, std::size_t> restarted;
+
+        if (views) {
+            m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (Restart::is(bytes))
+                    restarted[Restart::decode(bytes).device] = index;
+
+                return true;
+            });
+        }
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -962,8 +990,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                 if (from && index <= *from)
                     return true;
 
+                if (views && Restart::is(bytes))
+                    return true;
+
                 if (views && DeviceRecord::is(bytes)) {
-                    admit(DeviceRecord::decode(bytes));
+                    const auto record = DeviceRecord::decode(bytes);
+
+                    if (const auto last = restarted.find(record.device); last == restarted.end() || index > last->second)
+                        admit(record);
+
                     return true;
                 }
 

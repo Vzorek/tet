@@ -379,6 +379,45 @@ void played(Field& field) {
     require(field.plays(One, "hit") && field.plays(Late, "hit") && field.session() == session, "after reboots too");
 }
 
+/// Until the root has every record of `i` and its view is `i`'s state, as the class `i` plays now.
+bool agrees(Field& field, std::size_t i) {
+    const auto settled = [&] {
+        const auto* own = field.node(i).partial();
+        const auto* root = field.node(Root).partial();
+        const auto* view = own && root && root->views() ? root->views()->device(mac(i)) : nullptr;
+        return view && view->class_index == own->class_index() && view->admitted == own->records().made() &&
+               view->view->actual() == own->local()->state() && view->broken.empty();
+    };
+
+    // Behind shared values a device's records wait to fill a frame, or for its sign of life.
+    for (int waited = 0; waited < 600 && !settled(); ++waited)
+        field.pass(1000ms);
+
+    return settled();
+}
+
+/// A class changed in the game, then the root and the device reboot: the root's view is of the new class alone, with
+/// the device's records since the change, and both play on.
+void changed_then_rebooted(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && field.plays(One, "hit") && agrees(field, One), "it plays altar");
+
+    field.console("link shrine " + field.text(One));
+    require(field.becomes(One, "joined shrine") && field.plays(One, "heal") && agrees(field, One),
+            "changed in the game, it plays shrine");
+
+    field.restart(Root);
+    field.restart(One);
+    field.pass(5000ms);
+    field.start();
+    require(agrees(field, One), "after both reboot the root holds its shrine view, without the altar records");
+    require(field.plays(One, "heal") && !field.input(One, "hit") && agrees(field, One), "and they play on");
+}
+
 /// A root that restarts forgets who waits; a device linked but not told yet learns its class all the same.
 void told_later(Field& field) {
     require(field.becomes(One, "waiting -"), "a device waits");
@@ -697,7 +736,7 @@ int main(int argc, char** argv) {
         played(field);
     }
 
-    for (const auto test : {told_later, numbers, declared_again, told_wrongly, said_by_radio, told_again,
+    for (const auto test : {changed_then_rebooted, told_later, numbers, declared_again, told_wrongly, said_by_radio, told_again,
                             cut_before_it_hears, told_while_joining, params_relinked, params_changed}) {
         Field field(package);
         test(field);
