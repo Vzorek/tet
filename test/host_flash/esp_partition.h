@@ -22,6 +22,7 @@ struct esp_partition_t {
     int writes_until_failure = -1;
     int erases_until_failure = -1;
     std::size_t bytes_written = 0; ///< Bytes every successful write passed, to measure flash wear.
+    mutable std::size_t reads = 0; ///< To measure what finding records costs.
     /// A power cut: once it returns true for a write's bytes, that write and every later one fail.
     std::function<bool(std::span<const std::uint8_t>)> cut_before;
     bool cut = false;
@@ -31,6 +32,7 @@ inline esp_err_t esp_partition_read(const esp_partition_t* p, std::size_t offset
     if (offset > p->size || size > p->size - offset)
         return ESP_FAIL;
 
+    ++p->reads;
     std::memcpy(out, p->bytes.data() + offset, size);
     return ESP_OK;
 }

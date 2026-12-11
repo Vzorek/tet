@@ -63,6 +63,14 @@ flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74
 flag-race/adapter-referee-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-referee-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
 flag-race/package.bin cfd3c6be049dac489a1bc6ee5cec373a5bfc4d23a7329471daa05369f160bf94
+full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+full-bench/class-1.js 8adccb1976491646568f65a4920f195856adcbaf8c0006a078452b3a72c286b0
+full-bench/class-2.js b0b872903f36048af2367793114465672525fdfa00496ac89f4bdbf8dda21bda
+full-bench/class-3.js c6093344619177312fc77eb031eca85089a1b65d2df5366dc5f1f9eee711e694
+full-bench/adapter-desk-s3-root.js 2b9341e4e25c7ec0b1d68576c73ec4e01ec79a8bc0c5c83d0c40c5632a22bae0
+full-bench/adapter-panel-semaphore.js 8331086d5241407365610f7aedba8bd844f62d408e34c848f93675c6e430903a
+full-bench/adapter-stall-semaphore.js 0818c55dacc06d8c746604bf424c4b5a3dd7c833f22dca9e4d0a27a7a8d21388
+full-bench/package.bin 129c49e9e8d86cd398e1f9d4dfb450eaac0cd72402bde788c17dff50c1d4e4ae
 full-charging message GAME1015 ts/games/full-charging/game.ts:28:22 The timeline holds at least 151 timeline events of the widest type, "storm" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 full-charging warning GAME1015 ts/games/full-charging/game.ts:28:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:30] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging/class-1.js 1e5c83bc58794cd1b58600eefa7f7a7420737ffd4c285a21d8656b8df7ff5990

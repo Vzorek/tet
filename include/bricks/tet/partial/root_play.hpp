@@ -566,24 +566,27 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (found == m_index.end())
             return std::nullopt;
 
-        auto& log = m_journal.log();
+        // Newest first, as the one just made is asked for most: the devices' records since the index's one may be many.
+        std::optional<TimelineEvent> out;
 
-        for (auto i = position(found->second); i < log.size(); ++i) {
-            const auto bytes = std::span<const std::uint8_t>(m_buffer).first(log.read(i, m_buffer));
+        m_journal.records(
+            [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t) {
+                if (entry.handle.entry_id < found->second)
+                    return false;
 
-            if (!RootRecord::is(bytes))
-                continue;
+                if (!RootRecord::is(bytes))
+                    return true;
 
-            const auto record = RootRecord::decode(bytes, m_game);
+                const auto record = RootRecord::decode(bytes, m_game);
 
-            if (record.pushed() && record.timeline_events == number)
-                return record.emitted;
+                if (record.pushed() && record.timeline_events == number)
+                    out = record.emitted;
 
-            if (record.timeline_events > number)
-                break;
-        }
+                return !out && record.timeline_events >= number;
+            },
+            DeviceJournal::Order::NewestFirst);
 
-        return std::nullopt;
+        return out;
     }
 
     /// LVar slot `slot` as the root's rules read it: the joined table, floored by what journaled records read.
@@ -1052,23 +1055,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         });
 
         m_unindexed.reset();
-    }
-
-    /// The run's index of the record with `entry_id`: entry ids grow with the index.
-    std::size_t position(std::uint32_t entry_id) const {
-        auto& log = m_journal.log();
-        std::size_t low = 0, high = log.size();
-
-        while (low < high) {
-            const auto middle = low + (high - low) / 2;
-
-            if (log.entry_id(middle) < entry_id)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-
-        return low;
     }
 
     void replay(const RootRecord& record) {

@@ -157,9 +157,79 @@ void retry_checkpoint_in_empty_sealed_head(int cut) {
     require(restarted->read(1, copy) == copy.size() && copy == checkpoint, "checkpoint is durable");
 }
 
+/// A board goes over its whole journal several times at every boot: that must not read flash for each record.
+void iterating_reads_whole_sectors() {
+    esp_partition_t flash(8 * 4096);
+    auto log = Chronicler::create(&flash, 1, false);
+    const std::vector<std::uint8_t> record(16, 7);
+    constexpr std::uint32_t count = 900; // Four sectors and a half.
+
+    for (std::uint32_t i = 0; i < count; ++i)
+        require(log.push_preserving(record, false, 0, nullptr, nullptr).has_value(), "the record fits");
+
+    std::vector<std::uint32_t> ids[2];
+    for (const auto order : {Chronicler::IterationOrder::OldestFirst, Chronicler::IterationOrder::NewestFirst}) {
+        const auto at = order == Chronicler::IterationOrder::NewestFirst;
+        const auto loaded = Chronicler::load(&flash, 1, false);
+        flash.reads = 0;
+        loaded->iterate(
+            [](const Chronicler::IterationEntry& entry, std::span<const std::uint8_t> bytes, void* out) {
+                require(bytes.size() == 16 && bytes[0] == 7, "the record is whole");
+                static_cast<std::vector<std::uint32_t>*>(out)->push_back(entry.handle.entry_id);
+                return true;
+            },
+            &ids[at], Chronicler::IterationScope::CurrentSession, order);
+        require(flash.reads < 50, "a sector takes a few reads");
+    }
+
+    require(ids[0].size() == count, "every record is visited");
+    std::reverse(ids[1].begin(), ids[1].end());
+    require(ids[0] == ids[1], "newest first visits the same records backwards");
+}
+
+/// A device finds each record to send by its id, among all sectors, then reads it: that must not load sectors.
+void searching_by_id_is_cheap() {
+    esp_partition_t flash(8 * 4096);
+    auto log = Chronicler::create(&flash, 1, false);
+    const std::vector<std::uint8_t> record(16, 7);
+    constexpr std::uint32_t count = 900;
+
+    for (std::uint32_t i = 0; i < count; ++i)
+        require(log.push_preserving(record, false, 0, nullptr, nullptr).has_value(), "the record fits");
+
+    const auto loaded = Chronicler::load(&flash, 1, false);
+    std::vector<std::uint8_t> copy(record.size());
+
+    for (std::uint32_t i = 0; i < count; ++i)
+        require(loaded->entry_id(i) == i + 1, "a record's id");
+
+    require(loaded->read(300, copy) == copy.size(), "a record in the second sector");
+    flash.reads = 0;
+
+    for (std::uint32_t id = 301; id < 401; ++id) {
+        std::size_t low = 0, high = count;
+
+        while (low < high) {
+            const auto middle = low + (high - low) / 2;
+
+            if (loaded->entry_id(middle) < id)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        require(low == id - 1, "the search finds the record");
+        require(loaded->read(low, copy) == copy.size() && copy == record, "the record is whole");
+    }
+
+    require(flash.reads < 100 * 100, "a search and a read cost a few reads each");
+}
+
 } // namespace
 
 int main() {
+    iterating_reads_whole_sectors();
+    searching_by_id_is_cheap();
     protects_live_records_before_overwrite();
     for (int cut = 0; cut != 30; ++cut)
         survive_interrupted_rollover(false, cut);

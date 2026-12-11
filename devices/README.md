@@ -42,6 +42,18 @@ benchd lease soc=esp32s3 psram=octal --ttl 20m \
 ([devices](../docs/devices.md#s3-root)); the package dirs are the output of
 `game-build-cli.js --project games/<game>/tsconfig.json`.
 
+## Four boards
+
+```sh
+(cd tet/ts && npm run compile && node dist/analysis/game-build-cli.js \
+    --project games/full-bench/tsconfig.json --out-dir <package dir>)
+benchd lease soc=esp32s3 psram=octal --slot a:soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 15m \
+    -- python tet/devices/full_bench_test.py <part> <out dir> <s3-root build> <semaphore build> <package dir>
+```
+
+[`full_bench_test.py`](full_bench_test.py) plays a game with a full root on an s3-root and three semaphores
+([results](../docs/devices.md#four-boards)). Its parts, in order: `flash`, `play`, `soak <minutes>`, `life`.
+
 ## rg_box
 
 ```sh

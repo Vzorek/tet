@@ -339,6 +339,10 @@ void snapshots(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
                 play.timeline_event(42) == timeline_events[41],
             "after");
 
+    // The index leads to event 33, 260 claims before event 42: going over those one by one held a board up for seconds.
+    flash.reads = 0;
+    require(play.timeline_event(42) == timeline_events[41] && flash.reads < 50, "and cheap to fetch");
+
     for (std::uint32_t n = 1; n <= 61; ++n)
         require(play.timeline_event(n) == timeline_events[n - 1], "every timeline event reads back the same");
 

@@ -49,6 +49,8 @@ class Board:
             try:
                 self.close()
                 self.port = serial.Serial(self.path, 115200, timeout=0)
+                # Until now the host's terminal echoed what the board printed back to it: end that line.
+                self.port.write(b'\n')
                 return
             except (serial.SerialException, OSError) as error:
                 if time.monotonic() > end:
@@ -92,7 +94,7 @@ class Board:
                 self.error = line.split()[2]
             if line.startswith('TET READY '):
                 self.mac = int(line.split()[2], 16)
-            if 'TET FAIL' in line or 'Guru Meditation' in line or 'abort()' in line or 'assert failed' in line:
+            if any(sign in line for sign in ('TET FAIL', 'Guru Meditation', 'abort()', 'assert failed', 'task_wdt')):
                 self.fails.append(line)
             self.lines.append(line)
             self.stamped.append((time.monotonic(), line))
@@ -122,8 +124,8 @@ class Bench:
             time.sleep(.005)
         return until is None
 
-    def command(self, board, text, timeout=8):
-        """Run a command, returning the number it answers with."""
+    def query(self, board, text, timeout=8):
+        """Run a command: the words it answers with, and the lines printed since."""
         name = text.split()[0]
         start = len(board.lines)
         if not text.startswith('data'):
@@ -138,10 +140,17 @@ class Bench:
             return bool(found)
 
         if not self.wait(until=answered, limit=timeout):
+            board.write('status')  # A line broken by what the console still held when it was opened is lost.
+
+        if not self.wait(until=answered, limit=timeout):
             raise BoardError(f'{board.name}: no answer to {text[:40]}')
         if found[0].startswith('TET ERROR'):
             raise BoardError(f'{board.name}: {found[0]}')
-        return int(found[0].split()[3], 16)
+        return found[0].split()[3:], board.lines[start:]
+
+    def command(self, board, text, timeout=8):
+        """Run a command, returning the number it answers with."""
+        return int(self.query(board, text, timeout)[0][0], 16)
 
     def status(self, board, timeout=8):
         start = len(board.lines)
@@ -153,7 +162,10 @@ class Bench:
             return bool(found)
 
         if not self.wait(until=answered, limit=timeout):
-            raise BoardError(f'{board.name}: no status')
+            board.write('status')  # The first answer may follow on half a line that the console held when it was opened.
+
+            if not self.wait(until=answered, limit=timeout):
+                raise BoardError(f'{board.name}: no status')
         head, output = found[0].split(' output=', 1)
         values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', head))
         out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'run') else v.strip('"')
@@ -168,7 +180,8 @@ class Bench:
         self.log(f'{board.name}> {text}')
         board.write(text)
         ready = lambda: any(line.startswith('TET READY') for line in board.lines[start:])
-        if not self.wait(until=ready, limit=30):
+        # A wipe erases the whole journal, 7 MiB on an s3-root.
+        if not self.wait(until=ready, limit=120 if text == 'wipe' else 30):
             # The greeting may be lost while USB comes back.
             board.open()
             if self.status(board)['uptime'] > 35000:
@@ -186,10 +199,13 @@ def string(text):
 
 
 def setup(name, revision, game, entries):
-    """A setup, as `tet::encode(const Setup&)`: rows of (mac, {key code: value}) that name no class, so boards declare theirs."""
+    """A setup, as `tet::encode(const Setup&)`: rows of (mac, {key code: value}, class), without the class for a board
+    that declares its own."""
     out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<BH', 0, len(entries))
-    for mac, values in entries:
-        out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6] + struct.pack('<BB', 0, len(values))
+    for mac, values, *name in entries:
+        row_class = name[0].encode() if name else b''
+        out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6]
+        out += struct.pack('<B', len(row_class)) + row_class + struct.pack('<B', len(values))
         for key, value in values.items():
             out += struct.pack('<II', key, value)
     return out + struct.pack('<B', 0)  # Nothing said of devices.

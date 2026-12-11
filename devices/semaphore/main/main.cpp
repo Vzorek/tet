@@ -86,6 +86,11 @@ struct Stats {
     unsigned received = 0;
     unsigned overflowed = 0;
     std::int64_t longest_loop_us = 0;
+    /// What `longest_loop_us`, which counts `status` itself, does not tell apart: the longest time that a pass's packets and
+    /// `Node::poll` took, the longest `Node::tick`, and the last console command but `status`.
+    std::int64_t longest_node_us = 0;
+    std::int64_t longest_tick_us = 0;
+    std::int64_t command_us = 0;
 };
 
 Stats stats;
@@ -427,14 +432,15 @@ void print_status(Node& node, bool is_root) {
         printf("%02x:%u,", kind, count);
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
-           "output=%s\n",
+           "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
            static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.warning().c_str(),
+           stats.longest_node_us, stats.longest_tick_us, stats.command_us,
            node.render(now_ms()).value_or("null").c_str());
     fflush(stdout);
-    stats.longest_loop_us = 0;
+    stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
 
 /// BENCH ONLY: prints `TET PARTIAL made=… acked=… events=…` whenever a partial-root run's requests made, requests the
@@ -499,6 +505,7 @@ class Console {
         bricks::tet::Words in(m_line);
         std::string name;
         in >> name;
+        const auto began = esp_timer_get_time();
 
         try {
             run(name, in);
@@ -507,6 +514,9 @@ class Console {
         }
 
         fflush(stdout);
+
+        if (name != "status")
+            stats.command_us = esp_timer_get_time() - began;
     }
 
     static std::uint64_t read_hex(bricks::tet::Words& in) {
@@ -740,8 +750,11 @@ class Console {
             if (allocation_failed.exchange(false))
                 node.stop(bricks::tet::Error::Memory, "an allocation failed");
 
+            stats.longest_node_us = std::max(stats.longest_node_us, esp_timer_get_time() - began);
             console.poll();
+            const auto ticking = esp_timer_get_time();
             node.tick(now_ms());
+            stats.longest_tick_us = std::max(stats.longest_tick_us, esp_timer_get_time() - ticking);
             watch.poll(node);
             leds.poll(now_ms());
         } catch (const std::exception& error) {

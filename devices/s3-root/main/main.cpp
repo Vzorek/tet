@@ -93,6 +93,11 @@ struct Stats {
     unsigned received = 0;
     unsigned overflowed = 0;
     std::int64_t longest_loop_us = 0;
+    /// What `longest_loop_us`, which counts `status` itself, does not tell apart: the longest time that a pass's packets and
+    /// `Node::poll` took, the longest `Node::tick`, and the last console command but `status`.
+    std::int64_t longest_node_us = 0;
+    std::int64_t longest_tick_us = 0;
+    std::int64_t command_us = 0;
 };
 
 Stats stats;
@@ -463,15 +468,33 @@ void restart() {
     esp_restart();
 }
 
-/// The device journal's records in this run and their bytes, counted on demand: Chronicler keeps no byte total.
+/// The device journal's records in this run and their bytes (Chronicler keeps no byte total). Only those new since the
+/// last call are counted, as counting all takes longer and longer.
 std::pair<std::size_t, std::size_t> journal_use(Node& node) {
+    static std::pair<std::size_t, std::size_t> use;
+    static std::uint32_t first = 0;
+    auto& [records, bytes] = use;
     auto& log = node.device().journal().log();
-    std::size_t bytes = 0;
+    const auto size = log.size();
+    const auto id = size ? log.entry_id(0) : 0;
 
-    for (std::size_t i = 0; i < log.size(); ++i)
-        bytes += log.entry_size(i);
+    if (id != first || size < records) {
+        use = {};
+        log.iterate(
+            [](const auto&, std::span<const std::uint8_t> record, void*) {
+                ++use.first;
+                use.second += record.size();
+                return true;
+            },
+            nullptr);
+    }
 
-    return {log.size(), bytes};
+    first = id;
+
+    for (; records < size; ++records)
+        bytes += log.entry_size(records);
+
+    return use;
 }
 
 void print_status(Node& node, bool is_root) {
@@ -495,7 +518,7 @@ void print_status(Node& node, bool is_root) {
 
     printf(" heap=%u minheap=%u block=%u internal=%u mininternal=%u psram=%u/%u journal=%u/%uB stack=%u loop_us=%lld "
            "archive=%u/%uB archived=%u/%uB uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
-           "output=%s\n",
+           "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
@@ -507,9 +530,10 @@ void print_status(Node& node, bool is_root) {
            static_cast<unsigned>(archive._used), static_cast<unsigned>(archive._total),
            static_cast<unsigned>(archive._files), static_cast<unsigned>(archive._bytes), now_ms(),
            static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.warning().c_str(),
+           stats.longest_node_us, stats.longest_tick_us, stats.command_us,
            node.render(now_ms()).value_or("null").c_str());
     fflush(stdout);
-    stats.longest_loop_us = 0;
+    stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
 
 /// BENCH ONLY: prints `TET PARTIAL made=… acked=… events=…` whenever a partial-root run's requests made, requests the
@@ -574,6 +598,7 @@ class Console {
         bricks::tet::Words in(m_line);
         std::string name;
         in >> name;
+        const auto began = esp_timer_get_time();
 
         try {
             run(name, in);
@@ -582,6 +607,9 @@ class Console {
         }
 
         fflush(stdout);
+
+        if (name != "status")
+            stats.command_us = esp_timer_get_time() - began;
     }
 
     static std::uint64_t read_hex(bricks::tet::Words& in) {
@@ -819,8 +847,11 @@ class Console {
             if (allocation_failed.exchange(false))
                 node.stop(bricks::tet::Error::Memory, "an allocation failed");
 
+            stats.longest_node_us = std::max(stats.longest_node_us, esp_timer_get_time() - began);
             console.poll();
+            const auto ticking = esp_timer_get_time();
             node.tick(now_ms());
+            stats.longest_tick_us = std::max(stats.longest_tick_us, esp_timer_get_time() - ticking);
             watch.poll(node);
             leds.poll(now_ms());
         } catch (const std::exception& error) {
